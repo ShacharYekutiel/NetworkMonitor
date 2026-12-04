@@ -9,7 +9,10 @@ from the keytab file; no GSS import here (that is `gss.py`). Collector code.
 - **Keytab**: the sealed secret (base64, ≤ 64 KiB) written to `<data>/run/winrm-<id>.keytab`
   (0600) only while a ticket is obtained, then deleted — also on error.
 - **Errors**: MIT minor codes → IT.8.7 reasons (`clock_skew`, `spn_unknown`, `auth_failed`,
-  `kdc_unreachable`, `realm_unknown`); texts never carry a secret."""
+  `kdc_unreachable`, `realm_unknown`); texts never carry a secret. [infra-S6] `spn_unknown` names
+  the principal krb5 actually requested (parsed from MIT's "Server … not found in Kerberos
+  database"; `HTTP/<host>` only when that cannot be parsed); every text has its Hebrew
+  (`KerberosError.message_he`)."""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import binascii
 import contextlib
 import ipaddress
 import os
+import re
 import secrets
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,7 +45,7 @@ REASONS: dict[int, tuple[str, str]] = {
         "clock_skew", "the clocks of this server and the KDC differ by more than 5 minutes"
     ),
     KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN: (
-        "spn_unknown", "the KDC does not know the service principal HTTP/{host}"
+        "spn_unknown", "the KDC does not know the service principal {principal}"
     ),
     KRB5KDC_ERR_C_PRINCIPAL_UNKNOWN: ("auth_failed", "the KDC does not know this user"),
     KRB5KDC_ERR_PREAUTH_FAILED: ("auth_failed", "the password or keytab was not accepted"),
@@ -53,14 +57,52 @@ REASONS: dict[int, tuple[str, str]] = {
     KRB5_REALM_CANT_RESOLVE: ("realm_unknown", "no KDC is known for the realm"),
 }  # fmt: skip
 
+# [infra-S6] the Hebrew of every text of this module (REASONS and the fixed ones), same format keys
+HE: dict[str, str] = {
+    "the clocks of this server and the KDC differ by more than 5 minutes":
+        "השעונים של השרת הזה ושל ה-KDC שונים ביותר מ-5 דקות",
+    "the KDC does not know the service principal {principal}":
+        "ה-KDC אינו מכיר את שם השירות \u200e{principal}\u200e",
+    "the KDC does not know this user": "ה-KDC אינו מכיר את המשתמש הזה",
+    "the password or keytab was not accepted": "הסיסמה או קובץ ה-keytab לא התקבלו",
+    "the account's password has expired": "תוקף הסיסמה של החשבון פג",
+    "the keytab holds no key for this user": "בקובץ ה-keytab אין מפתח עבור המשתמש הזה",
+    "no KDC of the realm answered": "אף KDC של התחום לא ענה",
+    "no KDC is known for the realm": "לא ידוע KDC עבור התחום",
+    "Kerberos authentication failed": "\u200fאימות Kerberos נכשל",
+    "Kerberos needs the server's DNS name": "\u200fKerberos צריך את שם ה-DNS של השרת",
+    "the stored keytab is not valid base64": "קובץ ה-keytab השמור אינו base64 תקין",
+    "the stored keytab is empty or larger than 64 KiB": "קובץ ה-keytab השמור ריק או גדול מ-64 KiB",
+    "this gssapi cannot use a password (use a keytab)":
+        "ספריית gssapi זו אינה יכולה להשתמש בסיסמה (יש להשתמש בקובץ keytab)",
+}  # fmt: skip
+
+# MIT's text of KDC_ERR_S_PRINCIPAL_UNKNOWN: "Server HTTP/exch01.corp.test@EXAMPLE.TEST not found
+# in Kerberos database" (the name after qualify_shortname / domain_realm, as the KDC was asked)
+SERVER_NOT_FOUND = re.compile(
+    r"\bServer ([A-Za-z0-9._:/@$-]{1,255}) not found in Kerberos database", re.IGNORECASE
+)
+
+
+def requested_principal(text: str) -> str | None:
+    """The service principal krb5 asked the KDC for, from MIT's message (None: not in it)."""
+    m = SERVER_NOT_FOUND.search(text or "")
+    return m.group(1) if m else None
+
 
 class KerberosError(Exception):
-    """A Kerberos failure with its IT.8.7 reason (`auth_failed` is the back-off class)."""
+    """A Kerberos failure with its IT.8.7 reason (`auth_failed` is the back-off class).
+    `message_he`: its Hebrew (from `HE` when not given; None when the text has none)."""
 
-    def __init__(self, reason: str, message: str) -> None:
+    def __init__(self, reason: str, message: str, message_he: str | None = None) -> None:
         super().__init__(message)
         self.reason = reason
         self.message = message
+        self.message_he = message_he if message_he is not None else HE.get(message)
+
+    def l10n(self) -> dict[str, str]:
+        """`message_l10n` (`he` falls back to the English text only when no Hebrew exists)."""
+        return {"en": self.message, "he": self.message_he or self.message}
 
 
 # MIT's message texts (a SPNEGO context reports mech-local minor codes, so the text decides)
@@ -75,20 +117,29 @@ TEXT_RULES: tuple[tuple[str, int], ...] = (
 )
 
 
-def error_of(code: int | None, text: str, spn_host: str = "") -> KerberosError:
+def error_of(
+    code: int | None, text: str, spn_host: str = "", spn: str | None = None
+) -> KerberosError:
+    """`spn`: the full service principal asked for when not `HTTP/<spn_host>` (SQL Server's
+    `MSSQLSvc/<host>:<port>`); `spn_unknown` names the one in MIT's text before either."""
     if code is not None and code in REASONS:
         reason, msg = REASONS[code]
-        return KerberosError(reason, msg.format(host=spn_host))
+        asked = requested_principal(text) or spn or f"HTTP/{spn_host}"
+        return KerberosError(reason, msg.format(principal=asked), HE[msg].format(principal=asked))
     low = text.lower()
     if "not found in kerberos database" in low:
         # "Server HTTP/x@R not found …" (the SPN) or "Client u@R not found …" (the user)
         which = (
             KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN if "server " in low else KRB5KDC_ERR_C_PRINCIPAL_UNKNOWN
         )
-        return error_of(which, "", spn_host)
+        return error_of(which, text, spn_host, spn)
+    if "does not specify default realm" in low and spn_host and "." not in spn_host:
+        # [infra-S6] a short name kept as entered (qualify_shortname = ""): the client realm's KDC
+        # did not know it (referral), and MIT's fallback needs a default realm the file lacks
+        return error_of(KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN, "", spn_host, spn)
     for needle, c in TEXT_RULES:
         if needle in low:
-            return error_of(c, "", spn_host)
+            return error_of(c, "", spn_host, spn)
     return KerberosError("auth_failed", "Kerberos authentication failed")
 
 

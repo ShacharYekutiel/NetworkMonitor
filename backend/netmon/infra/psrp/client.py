@@ -50,9 +50,10 @@ class PsrpError(Exception):
     """A failed step (`connect`, `tls`, `auth`, `runspace`, `commands`, `query`) with a reason
     (api.md `psrp_error` reasons). Messages are ours or sanitised (NL-3)."""
 
-    def __init__(self, step: str, reason: str, message: str) -> None:
+    def __init__(self, step: str, reason: str, message: str, message_he: str | None = None) -> None:
         super().__init__(message)
         self.step, self.reason, self.message = step, reason, message
+        self.message_he = message_he  # [infra-S6] a Kerberos failure's Hebrew (else conntest's)
 
 
 # ------------------------------------------------------------------ 1. logging pin (NL-3)

@@ -107,7 +107,7 @@ def _psrp_error(exc: Exception) -> PsrpError:
     if isinstance(exc, wauth.AuthRefused):
         return PsrpError(exc.step, exc.reason, str(exc))
     if isinstance(exc, kerberos.KerberosError):
-        return PsrpError("auth", exc.reason, exc.message)
+        return PsrpError("auth", exc.reason, exc.message, exc.message_he)
     if isinstance(exc, WsmanError):
         if exc.step == "connect" or exc.reason in ("refused", "unreachable"):
             return PsrpError("connect", exc.reason or "unreachable", exc.message)

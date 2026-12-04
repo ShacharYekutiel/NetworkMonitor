@@ -149,7 +149,7 @@ class GssKerberos:
         except kerberos.KerberosError:
             raise
         except gssapi.exceptions.GSSError as exc:
-            raise kerberos.error_of(_code(exc), str(exc), self.spn_host) from None
+            raise kerberos.error_of(_code(exc), str(exc), self.spn_host, self.spn) from None
 
     @property
     def complete(self) -> bool:

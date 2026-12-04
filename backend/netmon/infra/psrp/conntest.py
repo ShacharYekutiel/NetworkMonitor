@@ -20,13 +20,64 @@ from netmon.infra.psrp.session import PsrpLimits, PsrpSession, Server, _psrp_err
 
 STEPS = ("resolve", "connect", "tls", "auth", "runspace", "commands")
 
+# [infra-S6] `message_l10n.he` of the 502: a Kerberos failure brings its own Hebrew
+# (`kerberos.HE`); our fixed texts below; else the reason's text; else the step's, with the
+# (sanitised) English detail after it
+HE: dict[str, str] = {
+    "the PSRP library is not installed": "ספריית PSRP אינה מותקנת",
+    "the cmdlet connection must use HTTPS (setting infra_exchange_psrp_https_only)":
+        "חיבור פקודות הניהול חייב להשתמש ב-HTTPS (ההגדרה infra_exchange_psrp_https_only)",
+    "no member server to connect to": "אין שרת חבר שאפשר להתחבר אליו",
+    "the server did not open a session in time": "השרת לא פתח סשן בזמן",
+    "the server refused the session": "השרת דחה את הסשן",
+    "the session did not open": "הסשן לא נפתח",
+    "the session is not open": "הסשן אינו פתוח",
+    "unexpected session-key request": "בקשה לא צפויה למפתח סשן",
+    "a session key is never exchanged": "מפתח סשן לעולם אינו מוחלף",
+}  # fmt: skip
+REASON_HE: dict[str, str] = {
+    "not_installed": "ספריית PSRP אינה מותקנת",
+    "https_required": "חיבור פקודות הניהול חייב להשתמש ב-HTTPS",
+    "refused": "השרת דחה את החיבור",
+    "unreachable": "לא ניתן להגיע לשרת בכתובת ובפורט האלה",
+    "timeout": "השרת לא ענה בזמן",
+    "tls": "לא ניתן לבדוק את האישור של השרת",
+    "endpoint_not_found": "נקודת הקצה \u200e/PowerShell/\u200e לא נמצאה בשרת",
+    "runspace_refused": "השרת דחה את פתיחת ה-runspace",
+    "auth_failed": "שם המשתמש, הסיסמה או קובץ ה-keytab לא התקבלו",
+}
+STEP_HE: dict[str, str] = {
+    "resolve": "איתור השרת",
+    "connect": "החיבור",
+    "tls": "\u200fTLS",
+    "auth": "האימות",
+    "runspace": "פתיחת ה-runspace",
+    "commands": "רשימת הפקודות",
+}
+
+
+def hebrew(step: str, reason: str, message: str) -> str:
+    if message in HE:
+        return HE[message]
+    if reason in REASON_HE:
+        return REASON_HE[reason]
+    return f"שלב {STEP_HE.get(step, step)} נכשל: \u200e{message}"
+
 
 class PsrpTestError(Exception):
     """`502 psrp_error`: `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`."""
 
-    def __init__(self, step: str, reason: str, message: str, steps: list[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        step: str,
+        reason: str,
+        message: str,
+        steps: list[dict[str, Any]],
+        message_he: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.step, self.reason, self.message, self.steps = step, reason, message, steps
+        self.message_he = message_he or hebrew(step, reason, message)
 
     def detail(self) -> dict[str, Any]:
         return {
@@ -34,7 +85,7 @@ class PsrpTestError(Exception):
             "steps": self.steps,
             "certificate_sha256": None,
             "reason": self.reason,
-            "message_l10n": {"en": self.message[:300], "he": self.message[:300]},
+            "message_l10n": {"en": self.message[:300], "he": self.message_he[:300]},
         }
 
 
@@ -91,7 +142,7 @@ async def run(
                 steps.append(_step(name, False, err.message, t))
                 break
             steps.append(_step(name, True, "ok", t))
-        raise PsrpTestError(failed_at, err.reason, err.message, steps)
+        raise PsrpTestError(failed_at, err.reason, err.message, steps, err.message_he)
     for name in ("connect", "tls", "auth", "runspace"):
         steps.append(_step(name, True, "ok", t))
     t = time.monotonic()
