@@ -67,6 +67,9 @@ from netmon.api import (
     infra_clusters as infra_clusters_api,  # [infra-S4]
 )
 from netmon.api import (
+    infra_exchange as infra_exchange_api,  # [infra-S6]
+)
+from netmon.api import (
     infra_objects as infra_objects_api,  # [infra-S1] S1-05
 )
 from netmon.api import (
@@ -287,6 +290,7 @@ def create_app(
         infra_servers_api.router,  # [infra-S3] 409 feature_disabled while infra_servers OFF
         infra_clusters_api.router,  # [infra-S4] 409 feature_disabled while infra_servers OFF
         infra_sql_api.router,  # [infra-S5] 409 feature_disabled while infra_applications OFF
+        infra_exchange_api.router,  # [infra-S6] 409 feature_disabled while infra_applications OFF
         infra_objects_api.router,  # [infra-S1] S1-05 the inventory object list (same rule)
         alerting.router,
         notification_log_api.router,  # [notif-log]

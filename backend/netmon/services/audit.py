@@ -584,12 +584,18 @@ async def record_settings(
             continue
         if key.startswith(FEATURE_PREFIX) and key.endswith(FEATURE_SUFFIX):
             feature = key[len(FEATURE_PREFIX) : -len(FEATURE_SUFFIX)]
+            changes = {key: [bool(old), bool(new)]}
+            from netmon.services.features import dependents_of  # [infra-S6]
+
+            deps = dependents_of(feature, after)  # stored ON features that need this one
+            if deps:
+                changes["reactivated" if new else "inactive"] = [None, deps]
             await record(
                 session,
                 ctx.with_enabled(True) if feature == "audit" else ctx,
                 "feature.enable" if new else "feature.disable",
                 entity("feature", None, feature),
-                {key: [bool(old), bool(new)]},
+                changes,
             )
             continue
         others_old[key] = old

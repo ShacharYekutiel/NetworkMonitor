@@ -6373,7 +6373,8 @@ type ExchangePreview = {
   versions: { version: string; servers: number; version_status: Binding["version_status"]; support: Binding["support"] }[];
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
 type ExchangeCmdlets = {
-  feature_on: boolean;                 // infra_mgmt_cmdlets toggle
+  feature_on: boolean;                 // feature_state == "on"
+  feature_state: "on" | "off" | "inactive";  // inactive: infra_mgmt_cmdlets stored ON, infra_applications OFF
   opt_in: boolean; opt_in_by: string | null; opt_in_at: string | null;
   credential: boolean;                 // a psrp credential resolves for the organisation device
   privileges: PrivilegeReport;
@@ -6406,7 +6407,8 @@ type ExchangeOrg = {
 | `POST /api/devices/{id}/bindings` (`exchange_server`) | admin | F0 body (`queue_warning`, `queue_down`, `poison_warning` params, null = follow the setting) | F0; companion offer `exchange_endpoints` (params `cert_warning_days`, `cert_down_days`) as S3 companions |
 | `GET /api/infra/exchange` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": ExchangeOrg[], "next_cursor"}` |
 | `GET /api/infra/exchange/{binding_id}` | viewer | — | `ExchangeOrg`; `422 not_exchange_binding` |
-| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422` an item not in the current preview (`unknown_server`); audit `infra_exchange.members` (counts) |
+| `GET /api/infra/exchange/{binding_id}/members/preview` | admin | — | `200 {"items": ExchangeServerRow[]}` from the organisation's **stored** `servers` set (the last collection), matched to today's devices (DNS name, then short name; ambiguous → `skip` + `candidates`); **no remote call** (an already bound organisation cannot dry-run again: `409 exchange_org_bound`). This is "the current preview" of `…/members`. `404`; `422 not_exchange_binding` |
+| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422` an item not in the current preview (`GET …/members/preview`: the stored set) (`unknown_server`); audit `infra_exchange.members` (counts) |
 | `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg` |
 | `PUT /api/infra/exchange/{binding_id}/cmdlets` | admin | `{"enabled": true, "confirm": "enable_cmdlets"}` \| `{"enabled": false}` | `ExchangeCmdlets`; enabling: `409 feature_disabled` (`infra_mgmt_cmdlets`), `422 no_psrp_credential`, `422 confirm_required`; runs the privilege check first (an excess with the protection ON → enabled but `privileges.state = "blocked"`); audit `infra_exchange.cmdlets_on` / `.cmdlets_off` |
 | `POST /api/infra/exchange/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `ExchangeCmdlets`; `409 privileges_changed`; audit `infra_exchange.risk_accept` / `.risk_withdraw` |
@@ -6420,3 +6422,14 @@ Errors: `409 feature_disabled`, `409 privileges_changed`, `409 exchange_org_boun
 `infra_exchange.blocked` / `.unblocked`. Audit values carry ids, counts, cmdlet names and allow-list refs only (NL-3).
 WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>, "action"}`. Settings: architecture
 § IT.11.13, top-level `Settings` keys; QA's OFF golden gains them.
+
+**Feature dependency `infra_mgmt_cmdlets` → `infra_applications`** (network lead's condition on 58d6ccb):
+- `PUT /api/settings` turning `feature_infra_mgmt_cmdlets_enabled` ON while `infra_applications` is (or turns) OFF →
+  `422 feature_dependency` (`details: [{"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}]`),
+  nothing applied. Turning `infra_applications` OFF while the cmdlets stay stored ON is allowed: option B is then
+  **inactive** (no PSRP connection; its sensors `unknown` "Management cmdlets are off") until the area is ON again.
+- `ExchangeCmdlets.feature_state` (Types above) shows it; `PUT /api/settings` and the features read are unchanged (the
+  UI derives the rest from the stored values).
+- Audit: the `feature.enable` / `feature.disable` row of `infra_applications` carries
+  `"reactivated": [null, ["infra_mgmt_cmdlets"]]` / `"inactive": [null, ["infra_mgmt_cmdlets"]]` when the cmdlets
+  are stored ON.

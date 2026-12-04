@@ -26,6 +26,8 @@ from netmon.infra.bindings import resolve
 from netmon.infra.bindings import service as svc
 from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
+from netmon.infra.exchange import org as exchange_org  # [infra-S6] S6-06
+from netmon.infra.exchange import store as exchange_store  # [infra-S6] S6-10
 from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
 from netmon.infra.servers import bind as server_bind  # [infra-S3] S3-09
@@ -120,6 +122,7 @@ async def _preview(
         storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
         winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
         sql=await sql_store.preview_hook(session, device, snapshot),  # [infra-S5] S5-08
+        exchange=await exchange_org.preview_hook(session, device, snapshot),  # [infra-S6]
         settings=await sql_store.preview_settings(session, snapshot),  # [infra-S5] set max
         cluster=(  # [infra-S4] S4-07
             await cluster_bind.preview_hook(session, device.id, via.id, snapshot)
@@ -258,6 +261,15 @@ async def create_binding(
     sql_report = await sql_store.before_bind(session, device, body.sql, params)  # [infra-S5]
     if sql_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
+    exchange_read = None  # [infra-S6] S6-06 one exchange_org binding per organisation
+    if exchange_org.applies(template["id"]):
+        exchange_read = await exchange_org.read_queries(
+            session, device, snapshot, [exchange_org.ORG_QUERY, exchange_org.SERVERS_QUERY]
+        )
+        device = await svc.device_or_404(session, device_id)
+        await exchange_org.check_org(
+            session, exchange_org.org_of_rows(exchange_org.rows_of(exchange_read, "org"))
+        )
     probe = await _probe(session, seed or device, snapshot)
     about = None
     if seed is not None:  # [infra-S4] 422 seed_not_cluster_node before anything is created
@@ -314,6 +326,15 @@ async def create_binding(
     await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
     await server_bind.after_bind(session, rt, b, device, winrm_report, actx)  # [infra-S3] S3-09
     await sql_store.after_bind(session, rt, b, device, sql_report, actx)  # [infra-S5] S5-08
+    if exchange_read is not None:  # [infra-S6] the organisation row in this transaction
+        await exchange_org.after_bind(
+            session,
+            b,
+            exchange_org.org_of_rows(exchange_org.rows_of(exchange_read, exchange_org.ORG_QUERY)),
+            exchange_org.server_rows(
+                exchange_org.rows_of(exchange_read, exchange_org.SERVERS_QUERY)
+            ),
+        )
     if seed is not None:  # [infra-S4] S4-07 the cluster source row, the bind-time node choice
         await cluster_bind.after_bind(session, b, seed, about, body.cluster, actx)
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
@@ -330,6 +351,7 @@ async def create_binding(
     rt.config_changed("device", device.id, "updated")
     storage_bind.frame(rt, b.template_id, b.id, "created")  # [infra-S2] S2-09
     sql_store.frame(rt, b.template_id, b.id, "created")  # [infra-S5] S5-08
+    exchange_store.frame(rt, b.template_id, b.id, "created")  # [infra-S6]
     return JSONResponse(out, status_code=201)
 
 
@@ -758,6 +780,7 @@ async def delete_binding(
     rt.config_changed("device", device.id, "updated")
     storage_bind.frame(rt, template_id, binding_id, "deleted")  # [infra-S2] S2-09
     sql_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S5] S5-08
+    exchange_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S6]
     return Response(status_code=204)
 
 

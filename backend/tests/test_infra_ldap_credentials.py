@@ -592,7 +592,9 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
     from netmon.api import bindings as api_bindings
     from netmon.infra.collector.runtime import EXCH_CTX_KEYS, InfraCollector
 
-    vals = {"infra_ldap_page_size": 250, "infra_ldap_timeout_s": 12, "infra_probe_timeout_s": 4}
+    vals = {"infra_ldap_page_size": 250, "infra_ldap_timeout_s": 12, "infra_probe_timeout_s": 4,
+            "infra_psrp_operation_timeout_s": 90, "infra_psrp_max_objects": 700,
+            "infra_exchange_psrp_https_only": False}  # fmt: skip
     assert set(EXCH_CTX_KEYS.values()) == set(vals)
     c = InfraCollector(rt, clock=lambda: 1000.0)
     try:
@@ -612,7 +614,8 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
             assert getattr(pctx, field) == vals[key], field
     finally:
         await c.end()
-        await admin.put("/api/settings", json={k: LIMITS_CONTRACT[k][0] for k in vals})
+        back = {k: LIMITS_CONTRACT[k][0] for k in vals if k in LIMITS_CONTRACT}
+        await admin.put("/api/settings", json={**back, "infra_exchange_psrp_https_only": True})
 
 
 def test_mgmt_cmdlets_on_needs_both() -> None:

@@ -44,6 +44,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import text as sa_text
+
 from netmon.infra.bindings import resolve
 from netmon.infra.bindings.service import (
     AREA_FEATURES,
@@ -169,7 +171,13 @@ EXCH_CTX_KEYS = {
     "ldap_page_size": "infra_ldap_page_size",
     "ldap_timeout_s": "infra_ldap_timeout_s",
     "probe_timeout_s": "infra_probe_timeout_s",
+    "psrp_operation_timeout_s": "infra_psrp_operation_timeout_s",  # option B (B7's session)
+    "psrp_max_objects": "infra_psrp_max_objects",
+    "exchange_psrp_https_only": "infra_exchange_psrp_https_only",
 }
+# [infra-S6] S6-09 the text of a cmdlet-fed sensor while option B is off (api.md `Sensor`)
+CMDLETS_OFF_MESSAGE = "Management cmdlets are off"
+PSRP_SOURCE = "psrp"
 
 VSPHERE_CTX_KEYS = (
     "vsphere_update_interval_s",
@@ -241,6 +249,18 @@ FACTS_INTERVAL_S = 3600  # [infra-S4] S4-04 a facts-only query (lead's brief)
 def _interval(sensors: list[Any], default: int) -> int:
     vals = [int(s.interval_s) for s in sensors if s.interval_s]
     return max(10, min(vals) if vals else int(default))
+
+
+async def _cmdlets_bindings(session: Any, rt: Any) -> set[int]:
+    """[infra-S6] S6-09 the `exchange_org` bindings whose option B may run: both toggles ON and
+    the organisation's opt-in ON (the privilege block is the shared gate of `_collect`)."""
+    f = getattr(rt, "features", None)
+    if f is None or not (f.enabled("infra_applications") and f.enabled("infra_mgmt_cmdlets")):
+        return set()
+    rows = await session.execute(
+        sa_text("SELECT binding_id FROM infra_exchange_orgs WHERE cmdlets_opt_in")
+    )
+    return {int(r.binding_id) for r in rows.all()}
 
 
 def plan_binding(
@@ -433,6 +453,9 @@ class InfraCollector:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._probe_due: dict[int, float] = {}  # binding -> next version probe
+        # [infra-S6] S6-09 member server -> monotonic time until which it is not asked to serve
+        # the cmdlets (infra_exchange_psrp_server_retry_s; display copy in server_failures)
+        self._psrp_retry: dict[int, float] = {}
         self._first_probe: set[int] = set()  # [infra-S1] new via-bindings: probe at once
         self._first_probed: set[int] = set()
         self._support_next: Any = None  # [infra-S1] S1-17 next daily support pass (wall clock)
@@ -714,6 +737,7 @@ class InfraCollector:
                             plan.units[u.key] = u
                             active_sources.add((u.device_id, u.source))
             by_id = {b.id: b for b in bindings}
+            cmdlets_on = await _cmdlets_bindings(session, self.rt)  # [infra-S6] S6-09
             probe_now: list[int] = []  # [infra-S1] new via-bindings: no version detected yet
             # [infra-S1] via-bindings whose host no longer exists in vCenter (owner decision 2:
             # nothing paused or deleted; the sensors read unknown with the reason)
@@ -758,6 +782,12 @@ class InfraCollector:
                     units = plan_binding(b, live, plan.devices[vc.id], b.object_ref)
                 else:
                     units = plan_binding(b, live, plan.devices[b.device_id])
+                if any(u.source == PSRP_SOURCE for u in units) and b.id not in cmdlets_on:
+                    # [infra-S6] option B off (a toggle or the opt-in): no PSRP job at all;
+                    # its sensors read unknown "Management cmdlets are off"
+                    off = {t.sensor_id for u in units if u.source == PSRP_SOURCE for t in u.targets}
+                    feature_off_sensors += [(sid, CMDLETS_OFF_MESSAGE) for sid in sorted(off)]
+                    units = [u for u in units if u.source != PSRP_SOURCE]
                 for u in units:
                     plan.units[u.key] = u
                 if b.resolved.get("members") and units:  # [infra-S4] a cluster binding
@@ -786,6 +816,62 @@ class InfraCollector:
         if feature_off_sensors:
             await self._mark_feature_off(feature_off_sensors)
         self._wake.set()
+
+    async def _psrp_servers(self, org_device_id: int) -> list[dict[str, Any]]:
+        """[infra-S6] S6-09 (NL-1) the organisation's member servers (`member_of`, source
+        `ldap`) in its server order, enabled devices only, without those inside their retry
+        pause: `[{device_id, name, host}]`."""
+        from netmon.infra import credentials as cr
+
+        now = self.clock()
+        async with self.rt.sessionmaker() as session:
+            rows = await cr.psrp_members(session, org_device_id)
+            enabled = {
+                int(r.id)
+                for r in (
+                    await session.execute(
+                        sa_text("SELECT id FROM devices WHERE id = ANY(:d) AND enabled"),
+                        {"d": [int(m.id) for m in rows]},
+                    )
+                ).all()
+            }
+        return [
+            {"device_id": int(m.id), "name": m.name, "host": m.host}
+            for m in rows
+            if int(m.id) in enabled and self._psrp_retry.get(int(m.id), 0.0) <= now
+        ]
+
+    async def _psrp_failures(self, org_device_id: int, facts: Mapping[str, Any]) -> None:
+        """[infra-S6] S6-09 `facts["psrp"]["server_failures"]` of a job: each failed server
+        waits `infra_exchange_psrp_server_retry_s` (in memory); the list is stored for display
+        (`ExchangeCmdlets.server_failures`, codes only: NL-3)."""
+        import json
+
+        from netmon.services import settings as settings_svc
+
+        fails = [f for f in facts.get("server_failures") or [] if isinstance(f, Mapping)]
+        if "server_failures" not in facts:
+            return
+        async with self.rt.sessionmaker() as session:
+            retry = float(await settings_svc.get(session, "infra_exchange_psrp_server_retry_s"))
+            now = self.clock()
+            shown: dict[str, Any] = {}
+            for f in fails:
+                try:
+                    did = int(f["device_id"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                self._psrp_retry[did] = now + retry
+                shown[str(did)] = {"reason": str(f.get("reason") or "unreachable")[:64],
+                                   "at": f.get("at")}  # fmt: skip
+            await session.execute(
+                sa_text(
+                    "UPDATE infra_exchange_orgs o SET server_failures = CAST(:f AS jsonb) "
+                    "FROM template_bindings b WHERE b.id = o.binding_id AND b.device_id = :d"
+                ),
+                {"f": json.dumps(shown), "d": org_device_id},
+            )
+            await session.commit()
 
     async def _plan_clusters(self, session: Any, plan: Plan) -> None:
         """[infra-S4] S4-05 the member nodes of each cluster binding, in collection order: the
@@ -1473,10 +1559,17 @@ class InfraCollector:
                 previous_facts={"privileges": facts},
                 deadline_s=max(job.deadline_s, PRIVILEGE_CHECK_DEADLINE_S),
             )
+        if gk[1] == PSRP_SOURCE:  # [infra-S6] S6-09 the member servers (NL-1), in order
+            servers = await self._psrp_servers(gk[0])
+            job = dataclasses.replace(
+                job, previous_facts={**(job.previous_facts or {}), "psrp": {"servers": servers}}
+            )
         # the job crosses the interface as plain data (as it will to a remote collector)
         job = CollectJob.from_dict(dataclasses.asdict(job))
         result = await self.pool.run_job(job, self.exec_ctx(), self.open_credential)
         result = CollectResult.from_dict(dataclasses.asdict(result))
+        if gk[1] == PSRP_SOURCE:  # [infra-S6] S6-09 the retry clock and its display copy
+            await self._psrp_failures(gk[0], (result.facts or {}).get("psrp") or {})
         self.jobs_run += 1
         self.queries_run += len(job.queries)
         by_key = {(u.binding_id, u.query.query_id): u for u in to_run}

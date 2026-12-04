@@ -96,12 +96,28 @@ INFRA_FEATURES: tuple[str, ...] = (
     "infra_storage",
     "infra_hardware",
     "infra_applications",
-    "infra_mgmt_cmdlets",  # [infra-S6] not an area (INFRA_AREA_FEATURES stops before it)
+    "infra_mgmt_cmdlets",  # [infra-S6] not an area (NON_AREA_FEATURES); needs infra_applications
 )
+# [infra-S6] a feature that runs only while another is ON: stored ON with that one OFF it is
+# "inactive" (nothing runs; the setting is kept and comes back with the other one)
+FEATURE_REQUIRES: dict[str, str] = {"infra_mgmt_cmdlets": "infra_applications"}
+
+
+def dependents_of(feature: str, values: Any) -> list[str]:
+    """The features stored ON that require `feature`."""
+    return [
+        n
+        for n, req in FEATURE_REQUIRES.items()
+        if req == feature and bool(values.get(f"feature_{n}_enabled"))
+    ]
+
+
 # [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
-INFRA_AREA_FEATURES: tuple[str, ...] = INFRA_FEATURES[
-    2 : INFRA_FEATURES.index("infra_mgmt_cmdlets")
-]
+# [infra-S6] explicit exclusion: an area appended later is never dropped silently
+NON_AREA_FEATURES: tuple[str, ...] = ("dashboards", "user_teams", "infra_mgmt_cmdlets")
+INFRA_AREA_FEATURES: tuple[str, ...] = tuple(
+    f for f in INFRA_FEATURES if f not in NON_AREA_FEATURES
+)
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1
 ]

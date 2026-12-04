@@ -258,10 +258,12 @@ async def test_preview_supported_version(
         "winrm",  # [infra-S3] S3-09: null for templates of another source
         "cluster",  # [infra-S4] S4-07: null for every template but the cluster one
         "sql",  # [infra-S5] S5-08: null for every template but mssql_instance
+        "exchange",  # [infra-S6] S6-06: null for every template but exchange_org
         "companions",  # [infra-S3] S3-12: [] without companions
     }
     assert p["vsphere"] is None and p["storage"] is None and p["winrm"] is None
     assert p["cluster"] is None and p["sql"] is None  # [infra-S5]
+    assert p["exchange"] is None  # [infra-S6]
     assert (p["template_id"], p["template_version"]) == (TID, 1)
     assert p["params"] == {"port": appliance.port, "service_prefix_excluded": "test_"}
     assert (p["detected_version"], p["version_status"]) == ("2.4.1", "supported")
