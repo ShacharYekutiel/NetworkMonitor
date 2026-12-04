@@ -169,7 +169,13 @@ class Outcome:
 
 
 def _attrs(st: Mapping[str, StoredInstance], spec: Mapping[str, Any], c: Classified) -> dict:
-    return st[c.key].attributes if c.key in st else attributes_of(spec, c.row)
+    """The attributes the instance sensors and rollups read: the values observed now. [infra-S3]
+    S3-Q1 ruling (lead 2026-12-04): a `track: event` attribute's confirmation delays only its
+    stored value / history and the change event (`attrs.refresh_plan`), never the status — a
+    stopped service is down at the first collection after it; flapping is the sensors'
+    down-after-N-checks settings. (`st` is kept for the call sites; unused.)"""
+    del st
+    return attributes_of(spec, c.row)
 
 
 def rollup_row(c: Classified, attributes: Mapping[str, Any]) -> dict[str, Any]:
