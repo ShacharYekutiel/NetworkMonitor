@@ -27,6 +27,17 @@ import {
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { formatDateTime } from '../lib/format';
+// [infra-F0] F0-F2 (shared: filter + buttons + the schema-2 card)
+import { serviceInfo } from '../api/infra';
+import { ImportTemplateButton } from '../components/infra/templates/ImportTemplate';
+import { ServiceTemplateCard } from '../components/infra/templates/ServiceTemplateCard';
+import {
+  filterTemplates,
+  hasServiceTemplates,
+  serviceTemplateCount,
+  TemplateFilter,
+  type TemplateFilterValue,
+} from '../components/infra/templates/TemplateFilter';
 import {
   describeEntry,
   describeMatch,
@@ -256,9 +267,12 @@ export function TemplatesPage() {
       void qc.invalidateQueries({ queryKey: ['deviceTemplate'] });
     },
   });
-  const items = q.data
+  const [filter, setFilter] = useState<TemplateFilterValue>('all');
+  const all = q.data
     ? [...q.data.items].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
     : [];
+  const withService = hasServiceTemplates(all);
+  const items = withService ? filterTemplates(all, filter) : all;
   const groups = groupByVendor(items);
   const lib = q.data?.library;
 
@@ -272,6 +286,7 @@ export function TemplatesPage() {
           isAdmin && (
             <>
               <TemplateDraftButton />
+              <ImportTemplateButton />
               <Button busy={reload.isPending} onClick={() => reload.mutate()}>
                 <RefreshIcon size={14} /> {t('templates.reload')}
               </Button>
@@ -292,17 +307,23 @@ export function TemplatesPage() {
         </Notice>
       )}
       {lib && isAdmin && <ErrorsPanel errors={lib.errors} />}
+      {/* [infra-S1] S1-F8: the service templates' own count (the library line counts device templates) */}
+      {withService && (
+        <TemplateFilter value={filter} onChange={setFilter} count={serviceTemplateCount(all)} />
+      )}
       {q.data && !items.length && <Empty>{t('templates.none')}</Empty>}
       {/* prototype .three: one grid of cards, by vendor (the vendor above each name) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {groups.flatMap((g) =>
-          g.items.map((tpl) => (
-            <TemplateCard
-              key={tpl.id}
-              tpl={tpl}
-              vendor={g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric')}
-            />
-          )),
+          g.items.map((tpl) => {
+            const vendor = g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric');
+            const info = serviceInfo(tpl);
+            return info ? (
+              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
+            ) : (
+              <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
+            );
+          }),
         )}
       </div>
     </div>

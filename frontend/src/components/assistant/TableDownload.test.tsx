@@ -29,7 +29,11 @@ function stubFetch(status = 200, headers: Record<string, string> = {}) {
       if (auth) return new Response(JSON.stringify(auth.body), { status: auth.status });
       calls.push({ url });
       if (url.startsWith('/api/assistant/') && status === 200)
-        return new Response(new Blob(['x']), {
+        // a string body, not `new Blob([...])`: under jsdom `Blob` is jsdom's class while `Response`
+        // is Node's (undici). Node 22's undici takes the foreign Blob for a real one and calls its
+        // missing .stream() (TypeError -> the component's error toast, nothing saved); newer Node
+        // versions stringify it. A string reads the same on every Node version.
+        return new Response('x', {
           status: 200,
           headers: {
             'Content-Disposition': `attachment; filename="netmon-list_problems-20261130-1400.${url.includes('csv') ? 'csv' : 'xlsx'}"`,

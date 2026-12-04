@@ -1,0 +1,404 @@
+# [infra-S6] S6-04 an Exchange organisation (architecture § IT.11.8 / IT.11.9; data-model
+# § [infra-S6] Sets): bound on the organisation's service device, read from Active Directory's
+# configuration naming context through the device's `ldap` credential (search only; the
+# credential's own domain controllers, never the device's host). The rows gain their names
+# (servers, DAGs, preferred and mounted-on servers) in the organisation join
+# (netmon/infra/exchange/join.py); "mounted on" comes from the member servers' exchange_server
+# bindings or, with option B, from Get-MailboxDatabase -Status — never read twice.
+#
+# Option B (`requires_opt_in: mgmt_cmdlets`): the approved Get-* cmdlets over PSRP, only while
+# infra_mgmt_cmdlets is ON and the organisation opted in; otherwise their sensors read unknown
+# "Management cmdlets are off". Every LDAP attribute and cmdlet property is **unverified** per
+# version (the LDAP sim and PSRP stub fixtures, then the owner's stop).
+schema: 2
+id: exchange_org
+version: 2
+vendor: microsoft
+verified: false
+verified_note: "Checked against the LDAP simulator and the PSRP stub's synthetic organisation only; not yet a real Exchange organisation"
+name: {en: "Exchange organisation", he: "ארגון Exchange"}
+description:
+  en: "Microsoft Exchange organisation from Active Directory: servers, DAGs, mailbox databases with their copies and preferred servers; with the management cmdlets also copy health and server component states"
+  he: "ארגון ‏Microsoft Exchange מתוך Active Directory: שרתים, DAGs, מסדי תיבות דואר עם העותקים והשרתים המועדפים שלהם; עם פקודות הניהול גם תקינות העותקים ומצב רכיבי השרתים"
+priority: 0
+match: []
+requires: {source: ldap, feature: infra_applications}
+applies_to: {infra_kind: [service]}
+# [infra-S6] v2: the support of the versions the organisation's servers report (the card's
+# `versions[]`), as exchange_server's (no version probe here: the organisation has no version)
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "Microsoft Lifecycle and Exchange Server build numbers pages, read 2026-12-04: only Subscription Edition is in support; 2019 and 2016 ended 2025-10-14 (paid extended updates are not counted)"
+  he: "דפי מחזור החיים ומספרי הגרסאות של Exchange Server של Microsoft, נקראו 2026-12-04: רק Subscription Edition בתמיכה; התמיכה ב-2019 וב-2016 הסתיימה ב-2025-10-14 (עדכונים מורחבים בתשלום אינם נספרים)"
+supported_versions:
+  - range: ">=15.2.2562"  # SE (RTM 15.2.2562.17, every SE update is 15.2.2562.x; verified)
+    phases:
+      - {phase: mainstream, ends: null}
+  - range: ">=15.2,<15.2.2562"  # 2019
+    phases:
+      - {phase: extended, ends: "2025-10-14"}
+  - range: ">=15.1,<15.2"  # 2016
+    phases:
+      - {phase: extended, ends: "2025-10-14"}
+best_effort_below: "15.1"
+priority_class: availability
+queries:
+  - id: org
+    name: {en: "Organisation", he: "ארגון"}
+    interval_s: 3600
+    timeout_s: 60
+    kind: ldap_read
+    naming_context: configuration
+    base: "CN=Microsoft Exchange,CN=Services"
+    scope: one
+    object_class: msExchOrganizationContainer
+    attributes: [name, objectGUID]
+    max_rows: 10
+  - id: servers
+    name: {en: "Exchange servers", he: "שרתי Exchange"}
+    interval_s: 600
+    timeout_s: 60
+    kind: ldap_read
+    naming_context: configuration
+    base: "CN=Microsoft Exchange,CN=Services"
+    scope: sub
+    object_class: msExchExchangeServer
+    attributes: [name, networkAddress, serialNumber, msExchCurrentServerRoles, objectGUID, msExchMDBAvailabilityGroupLink]
+  - id: dags
+    name: {en: "Database availability groups", he: "קבוצות זמינות מסדים (DAG)"}
+    interval_s: 600
+    timeout_s: 60
+    kind: ldap_read
+    naming_context: configuration
+    base: "CN=Microsoft Exchange,CN=Services"
+    scope: sub
+    object_class: msExchMDBAvailabilityGroup
+    attributes: [name, msExchMDBAvailabilityGroupIPv4Addresses, objectGUID]
+  - id: databases
+    name: {en: "Mailbox databases", he: "מסדי תיבות דואר"}
+    interval_s: 600
+    timeout_s: 60
+    kind: ldap_read
+    naming_context: configuration
+    base: "CN=Microsoft Exchange,CN=Services"
+    scope: sub
+    object_class: msExchPrivateMDB
+    attributes: [name, msExchOwningServer, msExchMasterServerOrAvailabilityGroup, objectGUID]
+  - id: db_copies
+    name: {en: "Database copies", he: "עותקי מסדים"}
+    interval_s: 600
+    timeout_s: 60
+    kind: ldap_read
+    naming_context: configuration
+    base: "CN=Microsoft Exchange,CN=Services"
+    scope: sub
+    object_class: msExchMDBCopy
+    attributes: [name, msExchHostServerLink, msExchActivationPreference]
+  # ---- option B: the approved management cmdlets (S6b), opted in per organisation
+  - id: copy_status
+    name: {en: "Database copy status", he: "מצב עותקי מסדים"}
+    interval_s: 300
+    timeout_s: 120
+    kind: mgmt_cmdlet
+    ref: exchange.copy_status
+    requires_opt_in: mgmt_cmdlets
+    # without -Server the cmdlet answers the serving server's copies only: run per member
+    for_each_member: true
+  - id: database_status
+    name: {en: "Database status", he: "מצב מסדים"}
+    interval_s: 300
+    timeout_s: 120
+    kind: mgmt_cmdlet
+    ref: exchange.database_status
+    requires_opt_in: mgmt_cmdlets
+  - id: component_state
+    name: {en: "Server component states", he: "מצב רכיבי השרתים"}
+    interval_s: 300
+    timeout_s: 120
+    kind: mgmt_cmdlet
+    ref: exchange.component_state
+    requires_opt_in: mgmt_cmdlets
+    for_each_member: true
+  - id: cmdlet_queues
+    name: {en: "Transport queues (cmdlets)", he: "תורי שליחה (פקודות ניהול)"}
+    interval_s: 300
+    timeout_s: 120
+    kind: mgmt_cmdlet
+    ref: exchange.queues
+    requires_opt_in: mgmt_cmdlets
+    for_each_member: true
+  - id: certificates
+    name: {en: "Exchange certificates", he: "תעודות Exchange"}
+    interval_s: 3600
+    timeout_s: 120
+    kind: mgmt_cmdlet
+    ref: exchange.certificates
+    requires_opt_in: mgmt_cmdlets
+    for_each_member: true
+sensors:
+  - id: organisation
+    name: {en: "Exchange organisation", he: "ארגון Exchange"}
+    query: org
+    availability: true
+    channels:
+      - key: readable
+        name: {en: "Directory answered", he: "הספרייה ענתה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+instance_sets:
+  - id: servers
+    name: {en: "Exchange servers", he: "שרתי Exchange"}
+    query: servers
+    key: objectGUID
+    label: name
+    attributes: [dns_name, version, roles, dag]
+    track: [version]
+    max: 500
+    missing_policy: warning
+  - id: dags
+    name: {en: "Database availability groups", he: "קבוצות זמינות מסדים (DAG)"}
+    query: dags
+    key: objectGUID
+    label: name
+    attributes: [servers, ipv4]
+    max: 100
+    missing_policy: warning
+  - id: databases
+    name: {en: "Mailbox databases", he: "מסדי תיבות דואר"}
+    query: databases
+    key: objectGUID
+    label: name
+    attributes: [owning, dag, preferred_server, copies, mounted_on, on_preferred, mounted, size_mb, last_full_backup_at]
+    track: [mounted_on]
+    max: 500
+    missing_policy: warning
+  - id: copies
+    name: {en: "Database copies", he: "עותקי מסדים"}
+    query: db_copies
+    key: dn  # the copy's DN under its database: unique per database and server
+    label: database
+    attributes: [database, server, activation_preference]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  # ---- option B
+  - id: copy_status
+    name: {en: "Database copy status", he: "מצב עותקי מסדים"}
+    query: copy_status
+    key: Name  # <database>\<server>
+    label: Name
+    attributes: [Status, ContentIndexState, CopyQueueLength, ReplayQueueLength, LastInspectedLogTime]
+    auto_add: [[{field: Name, op: ne, value: ""}]]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+    sensor:
+      name: {en: "Copy {label}", he: "עותק {label}"}
+      channels:
+        # unverified per version (CLIXML fixtures + the stop)
+        - key: status
+          name: {en: "Copy status", he: "מצב העותק"}
+          compute: {op: value_map, field: Status, map: {Healthy: up, Mounted: up, Seeding: warning, Initializing: warning, Resynchronizing: warning, SeedingSource: warning, Suspended: warning, Failed: down, FailedAndSuspended: down, ServiceDown: down, Dismounted: down}, default: unknown}
+          primary: true
+        - key: content_index
+          name: {en: "Content index", he: "אינדקס התוכן"}
+          compute: {op: value_map, field: ContentIndexState, map: {Healthy: up}, default: warning}
+  - id: database_status
+    name: {en: "Database status", he: "מצב מסדים"}
+    query: database_status
+    key: Name
+    label: Name
+    attributes: [MountedOnServer, Mounted, DatabaseSize, LastFullBackup]  # read by the organisation join
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: component_state
+    name: {en: "Server component states", he: "מצב רכיבי השרתים"}
+    query: component_state
+    key: state_key  # <server>/<Component>
+    label: Component
+    attributes: [server, Component, State]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: cmdlet_queues
+    name: {en: "Transport queues (cmdlets)", he: "תורי שליחה (פקודות ניהול)"}
+    query: cmdlet_queues
+    key: Identity  # <server>\<queue>
+    label: Identity
+    attributes: [server, DeliveryType, Status, MessageCount, NextHopDomain]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: certificates
+    name: {en: "Exchange certificates", he: "תעודות Exchange"}
+    query: certificates
+    key: cert_key  # <server>/<Thumbprint>
+    label: Subject
+    attributes: [server, Thumbprint, Issuer, NotAfter, Services, Status, IsSelfSigned]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+rollups:
+  - id: databases_not_preferred
+    name: {en: "Databases not on their preferred server", he: "מסדים שאינם על השרת המועדף שלהם"}
+    set: databases
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not on the preferred server", he: "לא על השרת המועדף"}
+        compute: {op: count_where, where: {field: on_preferred, op: equals, value: 0}}
+        warning_max: 0
+        status_from: {setting: infra_exchange_db_not_preferred_status}  # owner item 26
+        primary: true
+  - id: servers_in_maintenance
+    name: {en: "Servers in maintenance", he: "שרתים במצב תחזוקה"}
+    set: component_state
+    list_field: server
+    channels:
+      - key: count
+        name: {en: "In maintenance", he: "במצב תחזוקה"}
+        compute: {op: count_where, where: [{field: Component, op: equals, value: ServerWideOffline}, {field: State, op: equals, value: Inactive}]}
+        warning_max: 0
+        status_from: {setting: infra_exchange_maintenance_status}  # owner item 27
+        primary: true
+  - id: copies_unhealthy
+    name: {en: "Database copies not healthy", he: "עותקי מסדים שאינם תקינים"}
+    set: copy_status
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not healthy", he: "לא תקינים"}
+        compute: {op: count_where, where: {field: Status, op: not_in, value: [Healthy, Mounted]}}
+        warning_max: 0
+        primary: true
+views:
+  - id: servers
+    title: {en: "Exchange servers", he: "שרתי Exchange"}
+    set: servers
+    # S6-05: the server's own exchange_server binding's `queues` sensor (never read again)
+    backed_by: {template: exchange_server, match: exchange_queue}
+    columns:
+      - {field: label, title: {en: "Server", he: "שרת"}}
+      - {field: attr.version, title: {en: "Version", he: "גרסה"}}
+      - {field: attr.roles, title: {en: "Roles", he: "תפקידים"}}
+      - {field: attr.dag, title: {en: "DAG", he: "DAG"}}
+      - {field: backed_by.status, title: {en: "Queues", he: "תורים"}}
+      - {field: backed_by.attr.delivery, title: {en: "Delivery queues", he: "תורי מסירה"}}
+      - {field: backed_by.attr.poison, title: {en: "Poison", he: "הודעות פגומות"}}
+      - {field: backed_by.device, title: {en: "Device", he: "התקן"}}
+    default_sort: [{field: label, dir: asc}]
+    card_fields: [attr.version, backed_by.status]
+  - id: dags
+    title: {en: "Database availability groups", he: "קבוצות זמינות מסדים (DAG)"}
+    set: dags
+    # S6-05: the S4 failover-cluster binding of the same name (a DAG without an administrative
+    # access point has none: empty cells)
+    backed_by: {template: windows_failover_cluster, match: dag_cluster}
+    columns:
+      - {field: label, title: {en: "DAG", he: "DAG"}}
+      - {field: attr.servers, title: {en: "Servers", he: "שרתים"}}
+      - {field: attr.ipv4, title: {en: "IP addresses", he: "כתובות IP"}}
+      - {field: backed_by.label, title: {en: "Cluster", he: "אשכול"}}
+      - {field: backed_by.device, title: {en: "Cluster device", he: "התקן האשכול"}}
+    default_sort: [{field: label, dir: asc}]
+    card_fields: [attr.servers, backed_by.label]
+  - id: databases
+    title: {en: "Mailbox databases", he: "מסדי תיבות דואר"}
+    set: databases
+    # S6-05: the mounting server's mounted_databases row (its exchange_server binding)
+    backed_by: {template: exchange_server, match: exchange_db_mount}
+    columns:
+      - {field: label, title: {en: "Database", he: "מסד"}}
+      - {field: attr.dag, title: {en: "DAG", he: "DAG"}}
+      - {field: attr.preferred_server, title: {en: "Preferred server", he: "שרת מועדף"}}
+      - {field: attr.mounted_on, title: {en: "Mounted on", he: "מחובר על"}}
+      - {field: attr.on_preferred, title: {en: "On preferred", he: "על המועדף"}}
+      - {field: attr.copies, title: {en: "Copies", he: "עותקים"}}
+      - {field: backed_by.device, title: {en: "Mounting server", he: "השרת המחבר"}}
+      - {field: backed_by.status, title: {en: "Server status", he: "מצב השרת"}}
+    default_sort: [{field: attr.on_preferred, dir: asc}]
+    card_fields: [attr.mounted_on, attr.on_preferred]
+  - id: copy_status
+    title: {en: "Database copy status", he: "מצב עותקי מסדים"}
+    set: copy_status
+    columns:
+      - {field: label, title: {en: "Copy", he: "עותק"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.Status, title: {en: "Copy status", he: "מצב העותק"}}
+      - {field: attr.ContentIndexState, title: {en: "Content index", he: "אינדקס התוכן"}}
+      - {field: attr.CopyQueueLength, title: {en: "Copy queue", he: "תור העתקה"}}
+      - {field: attr.ReplayQueueLength, title: {en: "Replay queue", he: "תור החלה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.Status]
+dashboards:
+  - id: organisation
+    title: {en: "Exchange organisation", he: "ארגון Exchange"}
+    variables:
+      - {key: org, type: binding, label: {en: "Organisation", he: "ארגון"}, default: null, filter: {template: exchange_org}}
+    widgets:
+      - id: not_preferred
+        type: value
+        x: 0
+        y: 0
+        w: 4
+        h: 3
+        title: {en: "Databases not on their preferred server", he: "מסדים שאינם על השרת המועדף"}
+        bind: {template_sensor: {template: exchange_org, sensor: databases_not_preferred, channel: count, scope: {var: org}}}
+        options: {}
+      - id: maintenance
+        type: value
+        x: 4
+        y: 0
+        w: 4
+        h: 3
+        title: {en: "Servers in maintenance", he: "שרתים במצב תחזוקה"}
+        bind: {template_sensor: {template: exchange_org, sensor: servers_in_maintenance, channel: count, scope: {var: org}}}
+        options: {}
+      - id: copies
+        type: value
+        x: 8
+        y: 0
+        w: 4
+        h: 3
+        title: {en: "Copies not healthy", he: "עותקים לא תקינים"}
+        bind: {template_sensor: {template: exchange_org, sensor: copies_unhealthy, channel: count, scope: {var: org}}}
+        options: {}
+      - id: servers
+        type: table
+        x: 0
+        y: 3
+        w: 12
+        h: 5
+        title: null
+        bind: {view: {template: exchange_org, view: servers, scope: {var: org}}}
+        options: {}
+      - id: databases
+        type: table
+        x: 0
+        y: 8
+        w: 12
+        h: 6
+        title: null
+        bind: {view: {template: exchange_org, view: databases, scope: {var: org}}}
+        options: {}
+      - id: dags
+        type: table
+        x: 0
+        y: 14
+        w: 6
+        h: 4
+        title: null
+        bind: {view: {template: exchange_org, view: dags, scope: {var: org}}}
+        options: {}
+      - id: copy_status
+        type: table
+        x: 6
+        y: 14
+        w: 6
+        h: 4
+        title: null
+        bind: {view: {template: exchange_org, view: copy_status, scope: {var: org}}}
+        options: {}
+    mobile: {order: [not_preferred, maintenance, copies, servers, databases, dags, copy_status], heights: {}}

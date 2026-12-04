@@ -77,6 +77,8 @@ def window_out(w: MaintenanceWindow, tz: str, now: Any, names: dict[str, dict[in
         "created_by": names["u"].get(w.created_by) if w.created_by is not None else None,
         "created_at": iso(w.created_at),
         "updated_at": iso(w.updated_at),
+        # [infra-S1] present only on a window opened for a host in vSphere maintenance mode
+        **({"infra_follow": w.infra_follow} if getattr(w, "infra_follow", None) else {}),
     }
 
 
@@ -269,6 +271,14 @@ async def patch_window(
     w = await session.get(MaintenanceWindow, window_id)
     if w is None:
         raise not_found("Maintenance window")
+    if w.infra_follow:  # [infra-S1] network-line condition: read-only for edit, deletable
+        raise ApiError(
+            409,
+            "infra_follow_window",
+            "This window follows VMware maintenance mode and cannot be edited; delete it to end "
+            "it early",
+            [{"window_id": w.id, "infra_follow": w.infra_follow}],
+        )
     if "name" in body.model_fields_set and body.name is None:
         raise validation_error(["body", "name"], "must not be null")
     before = _stored(w)

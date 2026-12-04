@@ -98,6 +98,8 @@ class Runtime:
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
+        self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
+        self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -183,6 +185,7 @@ class Runtime:
             self.engine, int(retention_days), disabled=s.netmon_disable_timescale
         )
         self.timescale_enabled = ts.enabled
+        settings_svc.set_db_mode(ts.enabled)  # [infra-F0] IT-X6 adaptive setting defaults
         self.retention_policy_ok = ts.retention_policy
         # [2b-3] pg_trgm for the trap/syslog text search (failure -> sequential scans)
         from netmon.db.extensions import ensure_trgm
@@ -212,6 +215,8 @@ class Runtime:
             await template_registry.reload(self, broadcast=False)
         except Exception:  # noqa: BLE001 - the server always starts
             log.exception("Loading the template library failed")
+        # [dash-D1] the Overview dashboard follows the code constant (logs, never fails)
+        await __import__("netmon.dashboards.store", fromlist=["x"]).sync_overview_at_start(self)
         # [2b-2] the OUI vendor table (~40k rows) is parsed once, off the event loop
         from netmon.ports import oui
 
@@ -280,6 +285,16 @@ class Runtime:
 
         self.ai_features = AiFeatures(self)
         self.features.register(self.ai_features)
+        # [infra-F0] F0-09 lag / load measurement (in memory; runs whatever the toggles)
+        from netmon.infra.load import LoadMonitor
+
+        self.infra_load = LoadMonitor(self)
+        self.features.register(self.infra_load)
+        if run_poller:  # [infra-F0] binding sensors' collector (runs while an infra area is ON)
+            from netmon.infra.collector.runtime import InfraCollector
+
+            self.infra_collector = InfraCollector(self)
+            self.features.register(self.infra_collector)
         try:
             await assistant_agent.mark_interrupted(self)
         except Exception:  # noqa: BLE001
@@ -538,25 +553,37 @@ class Runtime:
 
         from netmon.models import Device, Sensor
         from netmon.poller.sensor_types import PASSIVE_TYPES
-        from netmon.services.sensors import set_sensor_status
+        from netmon.services.sensors import lock_roots, set_sensor_status
 
+        conds = [
+            Sensor.enabled.is_(True),
+            Device.enabled.is_(True),
+            # down/warning keep their status so alerting stays consistent
+            # (no repeated DOWN, and a later recovery still sends UP)
+            Sensor.status == "up",
+            Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
+            text(
+                "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
+                "now() - make_interval(secs => sensors.interval_s * 3))"
+            ),
+        ]
         async with self.sessionmaker() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(Sensor.id).join(Device, Device.id == Sensor.device_id).where(*conds)
+                    )
+                ).scalars()
+            )
+            # [next] group -> device -> sensor (no deadlock with a device / group delete)
+            await lock_roots(session, ids)
             rows = (
                 await session.execute(
                     select(Sensor, Device)
                     .join(Device, Device.id == Sensor.device_id)
-                    .where(
-                        Sensor.enabled.is_(True),
-                        Device.enabled.is_(True),
-                        # down/warning keep their status so alerting stays consistent
-                        # (no repeated DOWN, and a later recovery still sends UP)
-                        Sensor.status == "up",
-                        Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
-                        text(
-                            "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
-                            "now() - make_interval(secs => sensors.interval_s * 3))"
-                        ),
-                    )
+                    .where(Sensor.id.in_(ids), *conds)
+                    .order_by(Sensor.id)
+                    .with_for_update(of=Sensor)
                 )
             ).all()
             evs = []

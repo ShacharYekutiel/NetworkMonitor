@@ -163,7 +163,20 @@ RUN pip install --upgrade pip \
  && pip check \
  # [1.3.3] re2: google-re2 bundles libre2 in its manylinux wheel (no apt package); confirm
  # the wheel imports here so a broken install fails the build rather than at runtime.
- && python -c "import asyncssh, gssapi, ldap3, re2; print('asyncssh', asyncssh.__version__, '/ gssapi ok / re2 ok')"
+ && python -c "import asyncssh, gssapi, ldap3, re2; print('asyncssh', asyncssh.__version__, '/ gssapi ok / re2 ok')" \
+ # [infra-S1] pyvmomi (vSphere SOAP API, Apache-2.0) is a main dependency: the vSphere
+ # collector imports it lazily, so only an explicit import here proves it is in the image.
+ && python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))" \
+ # [infra-S3] pyspnego (WinRM SPNEGO / NTLM / Kerberos, MIT) is a main dependency, pure
+ # Python; imported lazily by the WinRM collector, so prove it here (no system package).
+ && python -c "import spnego, importlib.metadata as m; print('pyspnego', m.version('pyspnego'))" \
+ # [infra-S5] python-tds (SQL Server TDS client, MIT, pure Python) is a main dependency; its TLS
+ # layer imports OpenSSL.SSL (pyOpenSSL, Apache-2.0) on top of `cryptography`. Both are imported
+ # lazily by the SQL Server collector, so prove them here (no system package).
+ && python -c "import pytds, OpenSSL.SSL, importlib.metadata as m; print('python-tds', m.version('python-tds'), '/ pyOpenSSL', m.version('pyOpenSSL'))" \
+ # [infra-S6] psrpcore (PSRP messages for the Exchange cmdlet collector, MIT, pure Python,
+ # sans-IO) is a main dependency; imported lazily, so prove it here (no system package).
+ && python -c "import psrpcore, importlib.metadata as m; print('psrpcore', m.version('psrpcore'))"
 
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
@@ -195,7 +208,7 @@ RUN groupadd --system --gid "${NETMON_GID}" netmon \
 COPY --from=backend /opt/netmon/venv /opt/netmon/venv
 # The compiled gssapi extension must load against the runtime's shared libraries (a
 # missing libgssapi-krb5-2 would otherwise only show up when Kerberos SSO is turned on).
-RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2" \
+RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2, pyVmomi, spnego, pytds, OpenSSL.SSL, psrpcore" \
  && /opt/netmon/venv/bin/pip check
 
 ENV PATH=/opt/netmon/venv/bin:$PATH \

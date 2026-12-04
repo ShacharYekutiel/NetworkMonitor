@@ -7,20 +7,25 @@ import contextlib
 import heapq
 import logging
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import select
 
 from netmon.models import Device, Sensor
 from netmon.poller.processor import execute_check, persist
-from netmon.poller.sensor_types import PASSIVE_TYPES
+from netmon.poller.sensor_types import BINDING_ONLY_SOURCES, PASSIVE_TYPES
 from netmon.services.sensors import build_context, effective_paused
 
 if TYPE_CHECKING:
     from netmon.runtime import Runtime
 
 log = logging.getLogger("netmon.poller.scheduler")
+# Types this scheduler never runs: passive event sensors ([2b-3]) and [infra-F0] binding-only
+# sensors (collected by the infrastructure collector from their binding's snapshot)
+UNSCHEDULED_TYPES: tuple[str, ...] = (*PASSIVE_TYPES, *BINDING_ONLY_SOURCES)
 
 
 @dataclass
@@ -30,6 +35,22 @@ class _Entry:
     scheduled: float
 
 
+class _SlotObserved:
+    """[infra-F0] IT-X28: the concurrency semaphore, unchanged, plus a call when the slot is
+    taken (the run starts): observation only."""
+
+    def __init__(self, sem: asyncio.Semaphore, on_start: Callable[[], object]) -> None:
+        self._sem = sem
+        self._on_start = on_start
+
+    async def __aenter__(self) -> None:
+        await self._sem.acquire()
+        self._on_start()
+
+    async def __aexit__(self, *exc: object) -> None:
+        self._sem.release()
+
+
 class Scheduler:
     def __init__(self, rt: Runtime) -> None:
         self.rt = rt
@@ -37,6 +58,9 @@ class Scheduler:
         self._entries: dict[int, _Entry] = {}
         self._running: set[int] = set()
         self._followup: set[int] = set()  # [2b-1] run once more after the current run
+        # [infra-F0] IT-X28 (observation only): sensors whose run was started by the loop and
+        # has not got its concurrency slot yet -> scheduled loop time
+        self._slot_wait: dict[int, float] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._gen = 0
         self._wake = asyncio.Event()
@@ -64,7 +88,7 @@ class Scheduler:
                 .where(
                     Sensor.enabled.is_(True),
                     Device.enabled.is_(True),
-                    Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3] event sensors are passive
+                    Sensor.type.not_in(UNSCHEDULED_TYPES),  # [2b-3] passive, [infra-F0] binding
                 )
             )
             now = self._loop_time()
@@ -99,7 +123,7 @@ class Scheduler:
                     .where(Sensor.id == sensor_id)
                 )
             ).first()
-        if row is None or not row[1] or not row[2] or row[3] in PASSIVE_TYPES:
+        if row is None or not row[1] or not row[2] or row[3] in UNSCHEDULED_TYPES:
             self.remove(sensor_id)
             return
         interval = int(row[0])
@@ -166,7 +190,10 @@ class Scheduler:
                     log.debug("Sensor %s still running; skipping this run", sid)
                     continue
                 self._running.add(sid)
-                task = asyncio.create_task(self._run_one(sid))
+                self._slot_wait[sid] = when
+                # [infra-F0] F0-09: the scheduled start as a wall-clock time (lag observation)
+                scheduled_at = datetime.now(UTC) - timedelta(seconds=self._loop_time() - when)
+                task = asyncio.create_task(self._run_one(sid, scheduled_at=scheduled_at))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
             timeout = None
@@ -175,7 +202,33 @@ class Scheduler:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
 
-    async def _run_one(self, sensor_id: int, remove_on_pause: bool = True) -> None:
+    def waiting(self) -> list[tuple[int, float]]:
+        """[infra-F0] IT-X28: runs due and not started, as (sensor id, age in seconds): started
+        by the loop and still waiting for a concurrency slot (or for the check to begin).
+        Observation only: nothing here changes when or whether a check runs."""
+        try:
+            now = self._loop_time()
+        except RuntimeError:
+            return []
+        return [(sid, now - when) for sid, when in list(self._slot_wait.items()) if when < now]
+
+    def _observe_lag(
+        self, sensor_id: int, scheduled_at: datetime, started_at: datetime, values: dict
+    ) -> None:
+        """[infra-F0] F0-09: lag = actual start (after the concurrency slot) − scheduled start,
+        handed to the in-memory load monitor; observation only, never changes the run."""
+        load = getattr(self.rt, "infra_load", None)
+        if load is None:
+            return
+        try:
+            rows = sum(1 for v in (values or {}).values() if v is not None)
+            load.observe(sensor_id, (started_at - scheduled_at).total_seconds(), rows)
+        except Exception:  # noqa: BLE001 - a measurement never breaks a check
+            log.debug("Lag observation failed", exc_info=True)
+
+    async def _run_one(
+        self, sensor_id: int, remove_on_pause: bool = True, scheduled_at: datetime | None = None
+    ) -> None:
         try:
             async with self.rt.sessionmaker() as session:
                 sensor = await session.get(Sensor, sensor_id)
@@ -183,7 +236,7 @@ class Scheduler:
                     self.remove(sensor_id)
                     return
                 device = await session.get(Device, sensor.device_id)
-                if sensor.type in PASSIVE_TYPES:
+                if sensor.type in UNSCHEDULED_TYPES:
                     self.remove(sensor_id)
                     return
                 if device is None or effective_paused(sensor, device):
@@ -191,13 +244,27 @@ class Scheduler:
                         self.remove(sensor_id)
                     return
                 ctx = await build_context(session, sensor, device)
-            raw, duration, checked_at = await execute_check(ctx, self.rt.semaphore)
+            sem = self.rt.semaphore
+            if sem is None:
+                self._slot_wait.pop(sensor_id, None)
+            observed = (
+                cast(
+                    "asyncio.Semaphore",
+                    _SlotObserved(sem, lambda: self._slot_wait.pop(sensor_id, None)),
+                )
+                if sem is not None
+                else None
+            )
+            raw, duration, checked_at = await execute_check(ctx, observed)
+            if scheduled_at is not None:
+                self._observe_lag(sensor_id, scheduled_at, checked_at, raw.values)
             await persist(self.rt, sensor_id, raw, duration, checked_at)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Check of sensor %s failed", sensor_id)
         finally:
+            self._slot_wait.pop(sensor_id, None)
             self._running.discard(sensor_id)
             if sensor_id in self._followup:
                 self._followup.discard(sensor_id)

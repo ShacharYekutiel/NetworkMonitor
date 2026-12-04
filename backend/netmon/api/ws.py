@@ -8,12 +8,27 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from netmon.api.errors import ApiError
+from netmon.realtime.hub import WS_SUBSCRIPTION_MAX_IDS_DEFAULT, parse_id_topic
 from netmon.services.auth import COOKIE_NAME
 from netmon.services.serialize import me_out
 
 log = logging.getLogger("netmon.ws")
 router = APIRouter()
 WS_TOPICS = ("syslog", "trap")  # [2b-3]
+
+
+async def _max_ids(rt: object) -> int:
+    """[dash-D1] `ws_subscription_max_ids`. The settings key is registered by task D1-B3
+    (`services/settings.py`); until it exists (or if the read fails) the documented default
+    applies."""
+    from netmon.services import settings as settings_svc
+
+    try:
+        async with rt.sessionmaker() as session:  # type: ignore[attr-defined]
+            value = await settings_svc.get(session, "ws_subscription_max_ids")
+    except Exception:  # noqa: BLE001 - unknown key before D1-B3, or the database is down
+        return WS_SUBSCRIPTION_MAX_IDS_DEFAULT
+    return value if isinstance(value, int) and value > 0 else WS_SUBSCRIPTION_MAX_IDS_DEFAULT
 
 
 def _origin_ok(ws: WebSocket, trust_proxy: bool) -> bool:
@@ -60,18 +75,15 @@ async def websocket(ws: WebSocket) -> None:
             if isinstance(msg, dict) and msg.get("type") == "ping":
                 client.queue.put_nowait(make_message("pong", {}))
             elif isinstance(msg, dict) and msg.get("type") in ("subscribe", "unsubscribe"):
-                # [2b-3] live views; unknown topics are ignored
+                # [2b-3] live views; [dash-D1] `filtered` and id topics. Unknown and malformed
+                # topics are ignored; a socket that never subscribes `filtered` receives every
+                # frame, as before.
                 topics = msg.get("topics")
-                wanted = (
-                    {t for t in topics if t in WS_TOPICS} if isinstance(topics, list) else set()
-                )
-                if msg["type"] == "subscribe":
-                    client.topics |= wanted
-                else:
-                    client.topics -= wanted
-                client.queue.put_nowait(
-                    make_message("subscribed", {"topics": sorted(client.topics)})
-                )
+                max_ids = WS_SUBSCRIPTION_MAX_IDS_DEFAULT
+                if isinstance(topics, list) and any(parse_id_topic(t) for t in topics):
+                    max_ids = await _max_ids(rt)
+                reply = client.apply_subscription(msg["type"], topics, max_ids)
+                client.queue.put_nowait(make_message("subscribed", reply))
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001

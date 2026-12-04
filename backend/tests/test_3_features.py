@@ -6,7 +6,7 @@ from __future__ import annotations
 import httpx
 
 from netmon.runtime import Runtime
-from netmon.services.features import FEATURES, PHASE3_FEATURES
+from netmon.services.features import FEATURES, INFRA_FEATURES, PHASE3_FEATURES
 from tests.conftest import requires_db as _requires_db
 from tests.test_2b3_ingest import features
 
@@ -17,7 +17,8 @@ P3 = ("config_backup", "flows", "new_device_alerts", "sso_kerberos", "sso_oidc",
 
 
 def test_registry() -> None:
-    assert PHASE3_FEATURES == P3 and len(FEATURES) == 29  # [3b] +11, [severity] +1
+    network = [f for f in FEATURES if f not in INFRA_FEATURES]  # infra: test_infra_features.py
+    assert PHASE3_FEATURES == P3 and len(network) == 29  # [3b] +11, [severity] +1
 
 
 async def test_defaults_and_toggle(rt: Runtime, admin: httpx.AsyncClient) -> None:

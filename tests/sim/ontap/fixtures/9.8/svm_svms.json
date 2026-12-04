@@ -1,0 +1,22 @@
+{
+ "records": [
+  {
+   "name": "svm1",
+   "state": "running",
+   "subtype": "default",
+   "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+  },
+  {
+   "name": "svm2",
+   "state": "running",
+   "subtype": "default",
+   "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+  },
+  {
+   "name": "svm_dr",
+   "state": "stopped",
+   "subtype": "dp_destination",
+   "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+  }
+ ]
+}

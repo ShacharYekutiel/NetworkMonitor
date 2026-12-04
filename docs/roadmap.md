@@ -365,15 +365,41 @@ Revisit full microservices only with data: a customer whose size cannot be serve
 development teams that need independent releases. Remote probes for isolated sites remain a separate deferred item
 (phase 4b).
 
+## Infrastructure monitoring and dashboard builder (parallel line, second team; owner decision 2026-12-02)
+Scheduled as a **line parallel to the network line**, built by a second team on the long-lived branch `infra`
+(merged from `main` after every network release). It supersedes the earlier "after the network part is finished";
+the network line's versions and order above are unchanged (1.8.1 and 1.9.0 stay network). **No version numbers are
+reserved:** each slice gets the next number from the release owner when it is accepted and ready to merge, and a slice
+whose toggle is OFF can ship dark earlier. Design: [infra-monitoring.md](infra-monitoring.md) (revision 2.1); owner
+summary (Hebrew): [infra-monitoring-summary.he.md](infra-monitoring-summary.he.md); contracts of the first slices:
+`[teams-T]`, `[dash-D1]`, `[infra-F0]` in data-model.md / api.md / architecture.md (§ IT).
+
+| Order | Slice | Content | Toggle (OFF by default) | Real-equipment stop |
+|---|---|---|---|---|
+| from the start, in parallel | **D1 Dashboard builder** | personal / team / shared dashboards over today's sensors, built-in "Overview" = today's home page, drag to move and resize (desktop and phone), variables, import / export, kiosk rotation, server-side WebSocket subscription | `dashboards` | owner tries it on the network side |
+| from the start, in parallel | **T Teams** (membership only) | teams per scoped-permissions § 9.1: local, AD group, Entra group / app role; membership refreshed at login; team dashboards | `user_teams` | — |
+| from the start, in parallel | **F0 Foundations** | collector framework, query kinds and safety classes, service templates `schema: 2`, bindings with preview, instance sets, rollups, views, server page skeleton, template import / export, load harness. **If the measured one-server ceiling is below the design target, the owner decides before S1 starts** | five area toggles `infra_*` | — |
+| 1 | S1 VMware | vCenter / ESXi, VM list, promote, maintenance follow | `infra_virtualization` | vCenter |
+| 2 | S2 NetApp | ONTAP REST, capacity forecast | `infra_storage` | NetApp |
+| 3 | S3 Windows servers | WinRM, `windows_server`, generic Windows service template, AD import | `infra_servers` | Windows servers |
+| 4 | S4 Failover Cluster | `root\MSCluster` | `infra_servers` | failover cluster |
+| 5 | S5 SQL Server | read-only SQL, all supported versions, AG / FCI | `infra_applications` | SQL Server |
+| 6 | S6 Exchange (+ S6b management cmdlets, own toggle) | DAG, databases, copies; optional read-only cmdlet list | `infra_applications`, `infra_mgmt_cmdlets` | Exchange SE |
+| 7 | S7 SharePoint | plain read paths, no cmdlets | `infra_applications` | SharePoint SE |
+| after F0 | S8 Custom script sensor | local files placed by the OS administrator, separate runner identity | `custom_scripts` | owner's engineer |
+| later | hardware (Redfish), Linux, AD / DNS / DHCP, Hyper-V, other databases and storage vendors, web sites | | per area | as equipment allows |
+
+Critical path: F0 → S3 → S4 → S6. Scale-out beyond one server is not in these slices (it belongs to the process-roles
+work below).
+
 ## Designs for later (not scheduled, not part of the release plan)
 - **Scoped permissions** (docs/scoped-permissions.md, Hebrew summary docs/scoped-permissions-summary.he.md): teams
   (directory groups or local), default roles (Viewer, Operator, Editor, Scope administrator) plus custom roles from a
   permission catalogue, assigned on the whole system, a group subtree or one device; visibility outside the scope
   selectable (hidden / read-only); system-wide settings stay with system administrators. Design only; 13 owner
   decisions open; position in the release order not decided.
-- **Infrastructure monitoring** (docs/infra-monitoring.md, Hebrew summary docs/infra-monitoring-summary.he.md):
-  servers, virtualization, storage, server hardware, services and applications. Owner decision: after the network
-  part is finished; not scheduled.
+  Its `teams` / `team_members` tables are built now by the infrastructure line's slice T (membership only, exactly
+  as its § 9.1), so the later scoped-permissions work adds roles and assignments on top without migrating them.
 
 ## Later / ideas
 - Per-port PoE status table.

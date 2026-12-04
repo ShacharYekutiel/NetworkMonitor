@@ -289,7 +289,7 @@ wait_for() { # name, command...
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.5
   done
-  echo "e2e: $name did not become ready"; tail -50 "$LOGS"/*.log; exit 1
+  echo "e2e: $name did not become ready"; tail -n 50 "$LOGS"/*.log; exit 1
 }
 wait_for backend curl -fsS "http://127.0.0.1:$APP_PORT/api/health"
 wait_for http_target curl -fsS "http://127.0.0.1:$HTTP_PORT/health"

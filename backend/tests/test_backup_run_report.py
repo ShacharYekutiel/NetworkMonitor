@@ -345,6 +345,8 @@ async def test_acknowledged_device_left_out(
         if len(await q(rt, "SELECT 1 FROM alert_state WHERE hold_reason = 'backup_run'")) == 3:
             break
         await asyncio.sleep(0.02)
+    else:
+        pytest.fail("the three failures were not held for the run")
     [sid] = [
         x["id"]
         for x in await q(
@@ -360,10 +362,25 @@ async def test_acknowledged_device_left_out(
     # the hanging device: the run ends at its deadline
     run = next(iter(r._runs.values()))  # noqa: SLF001
     await tick(rt, clock, (run.deadline - clock.now()).total_seconds() + 1)
-    for _ in range(200):
-        if not r._runs:  # noqa: SLF001
+    # The dispatcher ends the run at its deadline: it drops it from `_runs` first, then
+    # closes the run row and releases the held rows (DB round trips, in its own task that
+    # rt.drain() does not wait for). Wait for that committed state, not for `_runs`.
+    for _ in range(500):
+        ended = await q(
+            rt,
+            "SELECT 1 FROM config_backup_runs WHERE id = :i AND ended_at IS NOT NULL",
+            i=run.id,
+        )
+        held = await q(
+            rt,
+            "SELECT 1 FROM alert_state WHERE backup_run_id = :i AND hold_reason = 'backup_run'",
+            i=run.id,
+        )
+        if ended and not held:
             break
         await asyncio.sleep(0.02)
+    else:
+        pytest.fail("the run was not ended and released after its deadline")
     await rt.drain()
     for t in list(r._running.values()):  # noqa: SLF001
         t.cancel()

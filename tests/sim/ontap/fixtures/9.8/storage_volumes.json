@@ -1,0 +1,1284 @@
+{
+ "records": [
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": true,
+   "name": "svm1_root",
+   "nas": {
+    "path": "/"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 1020054733,
+    "size": 1073741824,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 53687091
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "09ebeef0-8e5e-5ac5-a87a-3985f7630ec6"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": true,
+   "name": "svm2_root",
+   "nas": {
+    "path": "/"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 1020054733,
+    "size": 1073741824,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 53687091
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "d29befe5-e4fd-51bc-97f5-5daac27a6648"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": true,
+   "name": "svm_dr_root",
+   "nas": {
+    "path": "/"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 1020054733,
+    "size": 1073741824,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 53687091
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "rw",
+   "uuid": "11b1f009-4e12-5524-a735-b991efd7b0c0"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_001",
+   "nas": {
+    "path": "/vol_svm1_001"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 173946175488,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 40802189312
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "a94f293c-cf95-52f9-8d51-ca3d07b219bc"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_002",
+   "nas": {
+    "path": "/vol_svm1_002"
+   },
+   "snapmirror": {
+    "is_protected": true
+   },
+   "space": {
+    "available": 231928233984,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 90194313216
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "9c72f18f-d451-5b42-988e-175ef8d8d5d2"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_003",
+   "nas": {
+    "path": "/vol_svm1_003"
+   },
+   "snapmirror": {
+    "is_protected": true
+   },
+   "space": {
+    "available": 270582939648,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 158913789952
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "b9292f31-a900-52f4-b6c7-60580a95a66a"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_004",
+   "nas": {
+    "path": "/vol_svm1_004"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 289910292481,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 246960619519
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "d74a5e0c-171d-5bc9-b6a8-03605e06301f"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_005",
+   "nas": {
+    "path": "/vol_svm1_005"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 48318382081,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 59055800319
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "6e0368e7-8a67-5cdc-b50d-acfc61f0d1bc"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_006",
+   "nas": {
+    "path": "/vol_svm1_006"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 77309411328,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 137438953472
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "8c78a7d3-7b04-53bd-b97b-d7f543a8f512"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_007",
+   "nas": {
+    "path": "/vol_svm1_007"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 86973087744,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 235149459456
+   },
+   "state": "offline",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "c6ec9102-3d33-55fe-ae72-db3c583dca7c"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_008",
+   "nas": {
+    "path": "/vol_svm1_008"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 77309411328,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 352187318272
+   },
+   "state": "restricted",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "756c1402-10fc-5301-9d17-d154a145705a"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_009",
+   "nas": {
+    "path": "/vol_svm1_009"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 483183820800,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 53687091200
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "11004526-5035-5769-b5b4-3ed6abaa243f"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_010",
+   "nas": {
+    "path": "/vol_svm1_010"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 86973087744,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 20401094656
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "b162b6f7-bb95-5bfa-a05e-18a5b94abb99"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_011",
+   "nas": {
+    "path": "/vol_svm1_011"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 7516192768,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 207232172032
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "801644bd-e1ec-5165-ad2f-25197defb170"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_012",
+   "nas": {
+    "path": "/vol_svm1_012"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 202937204736,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 119185342464
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "aff27925-303d-5232-b357-0b6d565056c2"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_013",
+   "nas": {
+    "path": "/vol_svm1_013"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 231928233984,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 197568495616
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "cdf3fbea-ddfc-5894-949d-a552f456e0b6"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_014",
+   "nas": {
+    "path": "/vol_svm1_014"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 241591910401,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 295279001599
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "d951cfda-3862-5c66-a29b-18a29e47439f"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_015",
+   "nas": {
+    "path": "/vol_svm1_015"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 38654705664,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 68719476736
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "8ff96fc1-035e-5fb0-bdc8-53af5d877df2"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_016",
+   "nas": {
+    "path": "/vol_svm1_016"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 57982058496,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 156766306304
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "d63813de-bc10-5825-8935-24719d9ec910"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_017",
+   "nas": {
+    "path": "/vol_svm1_017"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 57982058497,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 264140488703
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "3ef288f1-58ae-50a5-acc7-cd5c53e7ce9a"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_018",
+   "nas": {
+    "path": "/vol_svm1_018"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 386547056640,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 42949672960
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "9487631d-5e6d-57ed-a5c5-a5e89b225dd9"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_019",
+   "nas": {
+    "path": "/vol_svm1_019"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 434865438720,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 102005473280
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "e02d807f-52c7-5b94-8fba-74fe36e5f872"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm1_020",
+   "nas": {
+    "path": "/vol_svm1_020"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 77309411328,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 30064771072
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "type": "rw",
+   "uuid": "9760da10-91f5-56a5-90cf-4dbde685629b"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_021",
+   "nas": {
+    "path": "/vol_svm2_021"
+   },
+   "snapmirror": {
+    "is_protected": true
+   },
+   "space": {
+    "available": 135291469824,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 79456894976
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "82492925-c203-59ca-b97d-726b09403d42"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_022",
+   "nas": {
+    "path": "/vol_svm2_022"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 173946175488,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 148176371712
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "90ffddb7-c166-532a-963a-4e444ab49048"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_023",
+   "nas": {
+    "path": "/vol_svm2_023"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 193273528321,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 236223201279
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "fe27352a-8508-5d63-99a5-62338540430e"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_024",
+   "nas": {
+    "path": "/vol_svm2_024"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 193273528320,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 343597383680
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "85cd4073-90f2-579f-a928-af9e4c1853cb"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_025",
+   "nas": {
+    "path": "/vol_svm2_025"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 3758096384,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 103616086016
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "ee5888c4-266e-5e6d-8aed-5d2969f6c8ee"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_026",
+   "nas": {
+    "path": "/vol_svm2_026"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 38654705664,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 176093659136
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "554d7797-fba5-5d16-9fea-9ed041afbb8b"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_027",
+   "nas": {
+    "path": "/vol_svm2_027"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 289910292480,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 32212254720
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "78ccfba7-0a4a-5fa0-8b75-a3fc2db3a898"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_028",
+   "nas": {
+    "path": "/vol_svm2_028"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 347892350976,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 81604378624
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "2268a40e-6f7e-57e0-b8ff-ce4a92bdbd80"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_029",
+   "nas": {
+    "path": "/vol_svm2_029"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 386547056640,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 150323855360
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "5bde6e7e-eb0a-5645-9f84-6d7242d9b320"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_030",
+   "nas": {
+    "path": "/vol_svm2_030"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 67645734912,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 39728447488
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "68b9d08d-53db-584f-8afd-8219df36f306"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_031",
+   "nas": {
+    "path": "/vol_svm2_031"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 115964116992,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 98784247808
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "61677e8c-2fef-5f6d-950b-ee4db8c76e65"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm2_032",
+   "nas": {
+    "path": "/vol_svm2_032"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 144955146241,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 177167400959
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "type": "rw",
+   "uuid": "c543eae4-aada-53ff-9fcd-7b7eebcf7660"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm_dr_033",
+   "nas": {
+    "path": "/vol_svm_dr_033"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 154618822656,
+    "size": 429496729600,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 274877906944
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "dp",
+   "uuid": "e6f9f47c-fb5b-556b-8a9b-25a4fa466a3d"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n2",
+     "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm_dr_034",
+   "nas": {
+    "path": "/vol_svm_dr_034"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 144955146240,
+    "size": 536870912000,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 391915765760
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "dp",
+   "uuid": "4ca0094d-81b9-51e0-b95a-8e0f0711907e"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n2",
+     "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm_dr_035",
+   "nas": {
+    "path": "/vol_svm_dr_035"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 19327352832,
+    "size": 107374182400,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 88046829568
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "dp",
+   "uuid": "2dd41ee1-ea83-55bc-bbd5-ba15504e1c5f"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr1_n1",
+     "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm_dr_036",
+   "nas": {
+    "path": "/vol_svm_dr_036"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 193273528320,
+    "size": 214748364800,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 21474836480
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "dp",
+   "uuid": "418608b4-0ceb-550a-aef8-25e5d3269560"
+  },
+  {
+   "aggregates": [
+    {
+     "name": "aggr2_n1",
+     "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+    }
+   ],
+   "is_svm_root": false,
+   "name": "vol_svm_dr_037",
+   "nas": {
+    "path": "/vol_svm_dr_037"
+   },
+   "snapmirror": {
+    "is_protected": false
+   },
+   "space": {
+    "available": 260919263232,
+    "size": 322122547200,
+    "snapshot": {
+     "reserve_percent": 5
+    },
+    "used": 61203283968
+   },
+   "state": "online",
+   "style": "flexvol",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "type": "dp",
+   "uuid": "a4366696-39e1-5fcb-85bc-06cc036e944d"
+  }
+ ]
+}

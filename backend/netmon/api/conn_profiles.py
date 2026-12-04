@@ -40,10 +40,14 @@ def _like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _check_kind(kind: str, loc: list[str | int]) -> conn_profiles.KindSpec:
-    sp = conn_profiles.KINDS.get(kind)
+def _check_kind(kind: str, loc: list[str | int], rt: Any = None) -> conn_profiles.KindSpec:
+    sp = conn_profiles.ALL_KINDS.get(kind)
     if sp is None:
-        raise validation_error(loc, f"unknown kind (one of {sorted(conn_profiles.KINDS)})")
+        raise validation_error(loc, f"unknown kind (one of {sorted(conn_profiles.ALL_KINDS)})")
+    if sp.node_table and rt is not None:  # [infra-F0] / [infra-S2] the kind's own area ON
+        from netmon.infra.credentials import require_kind
+
+        require_kind(rt, kind)
     return sp
 
 
@@ -62,15 +66,27 @@ async def _unique_name(session: DB, kind: str, name: str, exclude: int | None) -
         )
 
 
+async def _check_policy(session: DB, kind: str, pending: Any) -> None:
+    """[infra-S5] the save rules of a node-table kind that read a setting (db / winrm: NTLM)."""
+    if kind in ("db", "winrm", "ldap", "psrp"):  # [infra-S6] ldap / psrp
+        from netmon.infra.credentials import check_policy
+
+        await check_policy(session, kind, pending)
+
+
 def _entity(p: Any) -> audit.Entity:
     return audit.entity("connection_profile", p.id, p.name)
 
 
 def _audit_values(p: ConnectionProfile) -> dict[str, Any]:
-    sp = conn_profiles.KINDS[p.kind]
+    sp = conn_profiles.ALL_KINDS[p.kind]
     # SNMP: plaintext (community / v3 keys masked as "***" by the audit); SSH: the stored
     # form (every `*_enc` is masked as "***")
-    creds = sp.audit_view(p.data, p.id) if p.kind == "snmp" else dict(p.data or {})
+    creds = (
+        sp.audit_view(p.data, p.id)
+        if p.kind == "snmp" or sp.node_table  # [infra-F0] http_api: password / token "***"
+        else dict(p.data or {})
+    )
     return {
         "kind": p.kind,
         "name": p.name,
@@ -83,7 +99,7 @@ async def _counts(session: DB) -> tuple[dict[int, dict[str, int]], dict[int, int
     from netmon.services.status import load_inventory
 
     direct = await conn_profiles.direct_counts(session)
-    eff = conn_profiles.effective_device_counts(await load_inventory(session))
+    eff = await conn_profiles.effective_counts(session, await load_inventory(session))
     return direct, eff
 
 
@@ -139,12 +155,13 @@ async def list_profiles(
 async def create_profile(
     body: ConnectionProfileIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
-    sp = _check_kind(body.kind, ["body", "kind"])
+    sp = _check_kind(body.kind, ["body", "kind"], rt)
     await _unique_name(session, body.kind, body.name, None)
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
     )
     pending = sp.prepare(incoming, None, None, rt.secret_key, ("body", "credentials"))
+    await _check_policy(session, body.kind, pending)  # [infra-S5] ntlm_disabled (db)
     p = ConnectionProfile(
         kind=body.kind,
         name=body.name,
@@ -154,8 +171,14 @@ async def create_profile(
     session.add(p)
     await flush_or_conflict(session)
     p.data = sp.store(pending, p.id)
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
     await audit.record(
-        session, ctx, "connection_profile.create", _entity(p), audit.created(_audit_values(p))
+        session,
+        ctx,
+        "connection_profile.create",
+        _entity(p),
+        audit.created(_audit_values(p), sk),
+        secret_keys=sk,
     )
     await commit_or_conflict(session)
     await session.refresh(p)
@@ -176,7 +199,11 @@ async def patch_profile(
     fields = body.model_fields_set
     if "kind" in fields and body.kind != p.kind:
         raise validation_error(["body", "kind"], "the kind of a profile cannot be changed")
-    sp = conn_profiles.KINDS[p.kind]
+    sp = conn_profiles.ALL_KINDS[p.kind]
+    if sp.node_table:  # [infra-S2] an edit needs the kind's area ON (reading / deleting: never)
+        from netmon.infra.credentials import require_kind
+
+        require_kind(rt, p.kind)
     before = _audit_values(p)
     if "name" in fields and body.name is not None and body.name != p.name:
         if body.name.lower() != p.name.lower():
@@ -189,6 +216,7 @@ async def patch_profile(
             p.kind, body.credentials, ("body", "credentials")
         )
         pending = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
+        await _check_policy(session, p.kind, pending)  # [infra-S5] ntlm_disabled (db)
         new = sp.store(pending, p.id)
         if p.kind == "snmp":
             # [1.7.0] a secret that cannot be decrypted stays until the user enters one
@@ -208,11 +236,28 @@ async def patch_profile(
             )
             if pending != old_plain or cleared:  # unchanged values re-sent: no rewrite
                 p.data = new
+        elif sp.node_table:  # [infra-F0] re-sealing gives new ciphertext: compare plaintext
+            if pending != sp.audit_view(p.data, p.id):
+                p.data = new
         elif new != p.data:
             p.data = new
-    changes = audit.diff(before, _audit_values(p))
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
+    changes = audit.diff(before, _audit_values(p), sk)
     if changes:
-        await audit.record(session, ctx, "connection_profile.update", _entity(p), changes)
+        await audit.record(
+            session, ctx, "connection_profile.update", _entity(p), changes, secret_keys=sk
+        )
+        if sp.node_table:  # [infra-F0] a profile edit clears its authentication back-off
+            from netmon.infra import backoff
+
+            await backoff.clear_credential(session, f"profile:{p.id}")
+    if p.kind == "http_api":  # [infra-S7] NL-V 5: never a credential beside a vhost check
+        from netmon.infra.bindings import vhost_guard
+
+        await session.flush()
+        name = await vhost_guard.vhost_credential_conflict(session, profile_id=p.id)
+        if name is not None:
+            raise validation_error(["body", "credentials"], vhost_guard.vhost_save_message(name))
     await commit_or_conflict(session)
     await session.refresh(p)
     rt.config_changed("connection_profile", p.id, "updated")
@@ -227,8 +272,14 @@ async def delete_profile(profile_id: int, _: Admin, rt: RT, session: DB, ctx: Au
     if any(counts.values()):
         raise ApiError(409, "profile_in_use", "The connection profile is in use", [counts])
     p = await _get(session, profile_id)
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
     await audit.record(
-        session, ctx, "connection_profile.delete", _entity(p), audit.deleted(_audit_values(p))
+        session,
+        ctx,
+        "connection_profile.delete",
+        _entity(p),
+        audit.deleted(_audit_values(p), sk),
+        secret_keys=sk,
     )
     await session.execute(text("DELETE FROM connection_profiles WHERE id = :i"), {"i": profile_id})
     try:
@@ -294,8 +345,24 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
+    if (
+        kind not in ("http_api", "vsphere", "storage_api", "winrm", "db", "ldap", "psrp")
+        and body.port is not None
+    ):  # [infra-S6] ldap / psrp: the port went through the NL-1 gate
+        raise validation_error(  # IT-X16; [infra-S3] winrm too
+            ["body", "port"],
+            "port is only valid for http_api, vsphere, storage_api and winrm profiles",
+        )
+    if kind != "db" and body.instance is not None:  # [infra-S5]
+        raise validation_error(["body", "instance"], "instance is only valid for db profiles")
+    if kind != "psrp" and body.server_device_id is not None:  # [infra-S6]
+        raise validation_error(
+            ["body", "server_device_id"], "server_device_id is only valid for psrp profiles"
+        )
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
+    elif kind != "http_api" and body.path is not None:
+        raise validation_error(["body", "path"], "path is only valid for http_api profiles")
     elif body.driver is not None:
         raise validation_error(["body", "driver"], "driver is only valid for SSH profiles")
     await session.close()
@@ -303,6 +370,33 @@ async def _run_test(
     try:
         if kind == "snmp":
             out = await _snmp_test(rt, host, stored, profile_id)
+        elif kind == "http_api":  # [infra-F0] F0-08
+            from netmon.infra import credentials as cr
+            from netmon.infra.http_test import http_api_test
+
+            plain = (
+                cr.open_data(stored, cr.profile_owner(profile_id))[0]
+                if profile_id is not None
+                else dict(stored or {})
+            )
+            out = await http_api_test(host, cr.session_secret(plain), body.path or "/", body.port)
+        elif kind == "vsphere":  # [infra-S1] S1-07 shell; the steps are S1-09's
+            out = await _vsphere_test(rt, host, stored, profile_id, body.port)
+        elif kind == "storage_api":  # [infra-S2] S2-04
+            out = await _storage_test(rt, host, stored, profile_id, body.port)
+        elif kind == "winrm":  # [infra-S3] S3-04 (never the SSH test)
+            out = await _winrm_test(rt, host, stored, profile_id, body.port)
+        elif kind == "db":  # [infra-S5] S5-04 (never the SSH test; NL-1 gate already applied)
+            out = await _db_test(rt, host, stored)
+        elif kind == "ldap":  # [infra-S6] S6-03 (the credential's own DCs; NL-1 gate applied)
+            from netmon.infra.exchange import conntest as exch_conntest
+
+            out = await exch_conntest.ldap_test(stored)
+        elif kind == "psrp":  # [infra-S6] S6-03 (a member server; NL-1 gate applied)
+            from netmon.infra.exchange import conntest as exch_conntest
+
+            out = await exch_conntest.psrp_test(rt, stored["server"], stored["secret"],
+                                                stored["limits"])  # fmt: skip
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -315,6 +409,181 @@ async def _run_test(
             audit.entity("connection_profile", entity_id, profile_name),
             {"target": [None, target], "ok": [None, ok]},
         )
+
+
+async def _vsphere_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S1] `vsphere` connection test (api.md § [infra-S1] Endpoints): the plaintext
+    credential (unsaved values or the profile's) and the port (the request's, else the
+    credential's, else 443) go to `netmon.infra.vsphere.conntest.run`; until that module exists
+    (or pyVmomi is not installed) the test fails at the `connect` step. Never stores anything."""
+    from netmon.infra import credentials as cr
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.vsphere_session_secret(plain)
+    if port is not None:
+        secret["port"] = port
+    from netmon.infra.inventory import sources
+    from netmon.infra.vsphere import client, conntest
+
+    if not client.installed():
+        step = {
+            "step": "connect",
+            "ok": False,
+            "detail": "vSphere collector not installed",
+            "ms": 0,
+        }
+        raise ApiError(
+            502,
+            "vsphere_error",
+            "vSphere test failed at connect: vSphere collector not installed",
+            [{"step": "connect", "steps": [step], "certificate_sha256": None}],
+        )
+    async with rt.sessionmaker() as session:
+        from netmon.services import settings as settings_svc
+
+        protection = bool(await settings_svc.get(session, "infra_vsphere_block_excess_privileges"))
+        batch = int(await settings_svc.get(session, "infra_vsphere_privilege_batch"))
+    ok, body = await conntest.run(host, secret, protection_on=protection, batch=batch)
+    if not ok:
+        raise ApiError(
+            502,
+            "vsphere_error",
+            body["message"],
+            [{k: body[k] for k in ("step", "steps", "certificate_sha256")}],
+        )
+    body["privileges"] = sources.privileges_out(body["privileges"], body["privileges"]["blocking"])
+    return body
+
+
+async def _storage_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S2] S2-04 `storage_api` connection test (api.md § [infra-S2] Endpoints): the
+    plaintext credential (unsaved values or the profile's) goes to
+    `netmon.infra.rest.conntest.run` (GETs only; nothing stored, never pins, never accepts).
+    `502 storage_api_error` names the step; `message` carries no credential material."""
+    from netmon.infra import credentials as cr
+    from netmon.infra.rest import conntest
+    from netmon.infra.storage import sources as st_sources
+    from netmon.services import settings as settings_svc
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.storage_session_secret(plain)
+    async with rt.sessionmaker() as session:
+        protection = bool(await settings_svc.get(session, "infra_storage_block_excess_privileges"))
+    ok, body = await conntest.run(host, secret, protection_on=protection, port=port)
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "storage_api_error", body["message"], [{k: body[k] for k in keys}])
+    rep = body["privileges"]
+    body["privileges"] = st_sources.privileges_out(rep, rep["blocking"], True)
+    return body
+
+
+async def _winrm_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S3] S3-04 `winrm` connection test (api.md § [infra-S3] Endpoints; architecture
+    § IT.8.7): the plaintext credential (unsaved values or the profile's) goes to
+    `netmon.infra.winrm.conntest.run` under the installation's protections, after the process
+    krb5.conf is brought up to date (`kerberos_conf.refresh`: a credential / profile edit takes
+    effect at once). Reads only; nothing stored, never pins, never accepts. `502 winrm_error`
+    names the step and the reason; `message` carries no credential material."""
+    from netmon import kerberos_conf
+    from netmon.infra import credentials as cr
+    from netmon.infra.storage.sources import privileges_out
+    from netmon.infra.winrm import auth as winrm_auth
+    from netmon.infra.winrm import conntest as winrm_conntest
+    from netmon.services import settings as settings_svc
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.winrm_session_secret(plain)
+    async with rt.sessionmaker() as session:
+        protection = bool(await settings_svc.get(session, "infra_winrm_block_excess_privileges"))
+        policy = winrm_auth.Policy(
+            https_only=bool(await settings_svc.get(session, "infra_winrm_https_only")),
+            ntlm_allowed=bool(await settings_svc.get(session, "infra_ntlm_allowed")),
+        )
+    if (plain.get("auth") or "kerberos") == "kerberos":
+        await kerberos_conf.refresh(rt)
+    ok, out = await winrm_conntest.run(
+        host,
+        secret,
+        policy,
+        protection_on=protection,
+        port=port,
+        kdc_required_with_sso=kerberos_conf.kdc_required_with_sso(plain),
+    )
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "winrm_error", out["message"], [{k: out[k] for k in keys}])
+    rep = out["privileges"]
+    out["privileges"] = privileges_out(rep, rep["blocking"], True)
+    return out
+
+
+async def _db_test(rt: RT, host: str, plain: Any) -> dict[str, Any]:
+    """[infra-S5] S5-04 `db` connection test (api.md § [infra-S5] Endpoints; architecture
+    § IT.10.3 / IT.10.4 / IT.10.7). `plain`: the plaintext credential the NL-1 gate built
+    (`db_test_form` / `db_profile_test_form`: a stored secret only for the device whose effective
+    `db` credential it is, with unchanged travel rules), the request's port / instance merged.
+    The installation's limits and protections, krb5.conf brought up to date for Kerberos, then
+    `netmon.infra.sql.conntest.run`. Reads only; nothing stored, never pins, never accepts.
+    `502 db_error` names the step and the reason; no message carries credential material."""
+    from netmon import kerberos_conf
+    from netmon.infra import credentials as cr
+    from netmon.infra.sql import conntest as sql_conntest
+    from netmon.infra.sql.session import SqlLimits
+    from netmon.infra.storage.sources import privileges_out
+    from netmon.services import settings as settings_svc
+
+    plain = dict(plain or {})
+    secret = cr.db_session_secret(plain)
+    async with rt.sessionmaker() as session:
+
+        async def get(key: str) -> Any:
+            return await settings_svc.get(session, key)
+
+        protection = bool(await get("infra_sql_block_excess_privileges"))
+        limits = SqlLimits(
+            statement_timeout_s=float(await get("infra_sql_statement_timeout_s")),
+            lock_timeout_ms=int(await get("infra_sql_lock_timeout_ms")),
+            browser_timeout_ms=int(await get("infra_sql_browser_timeout_ms")),
+            max_rows=int(await get("infra_query_max_rows")),
+            privilege_db_batch=int(await get("infra_sql_privilege_db_batch")),
+            privilege_skip_dbs=str(await get("infra_sql_privilege_skip_dbs") or ""),
+            ntlm_allowed=bool(await get("infra_ntlm_allowed")),
+        )
+    if secret.get("auth") == "kerberos":
+        await kerberos_conf.refresh(rt)
+    ok, out = await sql_conntest.run(
+        host,
+        secret,
+        limits,
+        protection_on=protection,
+        kdc_required_with_sso=secret.get("auth") == "kerberos"
+        and kerberos_conf.kdc_required_with_sso(plain),
+    )
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "db_error", out["message"], [{k: out[k] for k in keys}])
+    rep = out["privileges"]
+    out["privileges"] = privileges_out(rep, rep["blocking"], True)
+    return out
 
 
 async def _snmp_test(rt: RT, host: str, stored: Any, profile_id: int | None) -> dict[str, Any]:
@@ -419,8 +688,43 @@ async def _ssh_test(
 async def test_new_profile(
     body: ProfileTestNewIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
-    """A profile not saved yet (nothing is stored)."""
-    sp = _check_kind(body.kind, ["body", "kind"])
+    """A profile not saved yet (nothing is stored). [infra-S3] kind `winrm` without
+    `credentials` and with `device_id`: the device's effective winrm credential (its stored
+    secret goes only to that device: the 1.8.1 rule)."""
+    sp = _check_kind(body.kind, ["body", "kind"], rt)
+    if body.kind == "db":  # [infra-S5] NL-1: the stored-secret gate, before any connection
+        from netmon.infra.credentials import db_test_form
+
+        form = await db_test_form(
+            session,
+            device_id=body.device_id,
+            host=body.host,
+            credentials=body.credentials,
+            port=body.port,
+            instance=body.instance,
+        )
+        await _check_policy(session, body.kind, form)
+        return await _run_test(rt, session, ctx, body.kind, form, None, None, body)
+    if body.kind in ("ldap", "psrp"):  # [infra-S6] NL-1: the stored-secret gate, no typed host
+        from netmon.infra import credentials as cr
+
+        form = await cr.device_form(
+            session,
+            body.kind,
+            device_id=body.device_id,
+            host=body.host,
+            credentials=body.credentials,
+            port=body.port,
+        )
+        await _check_policy(session, body.kind, form)
+        stored = await _exchange_test_input(session, body.kind, body, form)
+        return await _run_test(rt, session, ctx, body.kind, stored, None, None, body)
+    if body.kind == "winrm" and body.device_id is not None and body.host is None:
+        pending = await _winrm_device_form(session, body)
+        if pending is not None:
+            return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
+    if body.credentials is None:
+        raise validation_error(["body", "credentials"], "Field required")
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
     )
@@ -428,20 +732,204 @@ async def test_new_profile(
     return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
 
 
+# [infra-S3] Network lead's condition on the device test (fae35fa): unsaved values merged over
+# the device's stored winrm credential may differ from it only in fields that do not affect where
+# or how the stored secret is sent. An allow-list, so a new field defaults to "type the secret":
+# empty today — every winrm plain field does (auth, transport / encryption, port, TLS check / CA /
+# pin, realm / KDC / SPN host, the username (a UPN names the realm, hence the KDC), the client
+# certificate). Equal values always pass.
+WINRM_TEST_MAY_DIFFER: frozenset[str] = frozenset()
+
+
+async def _winrm_device_form(session: DB, body: ProfileTestNewIn) -> dict[str, Any] | None:
+    """[infra-S3] S3-04 the winrm test of a device (`device_id`, no `host`): without
+    `credentials`, the device's effective credential (`422 no_credentials` when none); with
+    them, the unsaved values merged over it — a stored secret is used only when every value
+    that affects where or how it travels is unchanged, else `422 secret_required` naming the
+    secrets to type again. None: no stored credential to merge (the plain unsaved-form test)."""
+    from netmon.infra import credentials as cr
+
+    d = await session.get(Device, body.device_id)
+    if d is None:
+        raise not_found("Device")
+    res = await cr.resolve_device(session, d, cr.WINRM)
+    eff = await cr.open_handle(session, res.handle) if res.handle is not None else None
+    if body.credentials is None:
+        if eff is None:
+            raise ApiError(
+                422,
+                "no_credentials",
+                "The device has no WinRM credential: enter one, or assign a profile",
+            )
+        return eff
+    if eff is None:
+        return None
+    loc = ("body", "credentials")
+    incoming = conn_profiles.validate_credentials(cr.WINRM, body.credentials, loc)
+    typed = {f for f in cr.WINRM_FIELDS if body.credentials.get(f) is not None}
+    from_store = [f for f in cr.WINRM_FIELDS if eff.get(f) and f not in typed]
+    if not from_store:
+        return None  # every secret typed: the unsaved form alone, as any other target
+    merged = cr.prepare_winrm(incoming, eff, loc)  # type: ignore[arg-type]
+
+    def same(k: str) -> bool:  # PEM text: one spelling (a stored value may predate normalising)
+        if k in ("ca_pem", "client_cert_pem"):
+            return cr.normalise_pem(merged.get(k)) == cr.normalise_pem(eff.get(k))
+        return merged.get(k) == eff.get(k)
+
+    changed = [k for k in cr.WINRM_PLAIN if not same(k) and k not in WINRM_TEST_MAY_DIFFER]
+    if changed:
+        raise ApiError(
+            422,
+            "secret_required",
+            "Enter the secret again to test with these values (they change how the stored "
+            f"secret would be sent: {', '.join(changed)})",
+            [{"loc": [*loc, f], "msg": "required for these values"} for f in from_store],
+        )
+    return merged
+
+
+def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
+    """The secret fields of a saved node-table profile (`vsphere`, `storage_api`: password;
+    `http_api`: password, token) a test would take from storage: set in the profile and not
+    entered in the request's `credentials` (a value or "" counts as entered, as 1.8.1)."""
+    from netmon.infra import credentials as cr
+
+    fields = {
+        cr.HTTP_API: cr.HTTP_API_FIELDS,
+        cr.WINRM: cr.WINRM_FIELDS,  # [infra-S3]
+        cr.PSRP: cr.PSRP_FIELDS,
+    }.get(  # [infra-S6]
+        p.kind, ("password",)
+    )
+    entered = {k for k, v in (given if isinstance(given, dict) else {}).items() if v is not None}
+    plain = cr.open_data(p.data, cr.profile_owner(p.id))[0] if p.data else {}
+    return [f for f in fields if plain.get(f) and f not in entered]
+
+
+async def _exchange_test_input(
+    session: DB, kind: str, body: ProfileTestIn, form: dict[str, Any]
+) -> dict[str, Any]:
+    """[infra-S6] What the `ldap` / `psrp` test runs with, read before `_run_test` closes the
+    session. `ldap`: the session secret (`login_settings` → the login settings' connection).
+    `psrp` (NL-1): the server is a member (`member_of`, source `ldap`) of the organisation
+    device — `server_device_id`, else the first in the organisation's server order; a
+    non-member → `422 secret_required`, no connection; the PSRP limits."""
+    from netmon.infra import credentials as cr
+    from netmon.services import settings as settings_svc
+
+    if body.device_id is None:
+        raise validation_error(["body", "device_id"], "Field required")
+    if body.server_device_id is not None and body.server_device_id == body.device_id:
+        raise validation_error(
+            ["body", "server_device_id"], "a member server, not the organisation"
+        )
+    if kind == "ldap":
+        return await cr.ldap_test_secret(session, form)
+    members = await cr.psrp_members(session, body.device_id)
+    if body.server_device_id is not None:
+        server = next((m for m in members if int(m.id) == body.server_device_id), None)
+        if server is None:
+            raise ApiError(
+                422,
+                "secret_required",
+                "The cmdlet credential is used only for member servers of this organisation",
+                [{"loc": ["body", "server_device_id"], "msg": "not a member server of the "
+                  "organisation"}],
+            )  # fmt: skip
+    elif members:
+        server = members[0]
+    else:
+        raise validation_error(["body", "device_id"], "the organisation has no member servers yet")
+
+    async def get(key: str) -> Any:
+        return await settings_svc.get(session, key)
+
+    limits = {
+        "operation_timeout_s": int(await get("infra_psrp_operation_timeout_s")),
+        "max_objects": min(
+            int(await get("infra_psrp_max_objects")), int(await get("infra_query_max_rows"))
+        ),
+        "response_max_bytes": int(await get("infra_response_max_bytes")),
+        "https_only": bool(await get("infra_exchange_psrp_https_only")),
+        "block_excess": bool(await get("infra_mgmt_cmdlets_block_excess")),
+    }
+    return {
+        "secret": cr.psrp_session_secret(form),
+        "server": {"device_id": int(server.id), "name": server.name, "host": server.host},
+        "limits": limits,
+    }
+
+
+async def _check_node_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
+    """[infra-S2] The 1.8.1 stored-secret rule (`_check_secret_target`, rel-1.8.1) for the
+    node-table kinds: a saved profile's stored secret goes only to a device whose EFFECTIVE
+    credential of the kind is this profile (assigned to the device, or inherited through its
+    groups with nothing lower taking precedence). A typed host, or a device that does not use
+    the profile, needs every stored secret the test would send entered again in `credentials`:
+    `422 secret_required`, details name the fields. Nothing is sent before this check. Folds
+    into `_check_secret_target` at the main -> infra merge (same shape and texts)."""
+    missing = _node_secrets_used(p, body.credentials)
+    if not missing:
+        return
+    if body.device_id is not None and body.host is None:
+        d = await session.get(Device, body.device_id)
+        if d is None:
+            raise not_found("Device")
+        res = await conn_profiles.resolve_device(session, p.kind, d)
+        if res.mode == "profile" and res.profile_id == p.id:
+            return
+        why = "the device does not use this profile"
+    else:
+        why = "the target is not a device that uses this profile"
+    raise ApiError(
+        422,
+        "secret_required",
+        f"Enter the secret again to test the profile against this target ({why})",
+        [{"loc": ["body", "credentials", f], "msg": "required for this target"} for f in missing],
+    )
+
+
 @router.post("/api/connection-profiles/{profile_id}/test")
 async def test_profile(
     profile_id: int, body: ProfileTestIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
     p = await _get(session, profile_id)
-    sp = conn_profiles.KINDS[p.kind]
+    sp = _check_kind(p.kind, ["body", "kind"], rt)
+    if sp.node_table:  # [infra-S2] the 1.8.1 stored-secret rule for node-table kinds
+        await _check_node_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
+    if p.kind in ("ldap", "psrp"):  # [infra-S6] NL-1: a changed travel rule needs the secret
+        from netmon.infra import credentials as cr
+
+        if body.host is not None:
+            raise validation_error(
+                ["body", "host"], f"a {p.kind} test has no typed host: name the device"
+            )
+        form = cr.profile_test_form(
+            p.kind, cr.open_data(p.data, cr.profile_owner(p.id))[0], body.credentials, body.port
+        )
+        await _check_policy(session, p.kind, form)
+        stored = await _exchange_test_input(session, p.kind, body, form)
+        return await _run_test(rt, session, ctx, p.kind, stored, None, p.name, body, profile_id)
+    if p.kind == "db":  # [infra-S5] NL-1: a changed port / instance / ... needs the secret
+        from netmon.infra import credentials as cr
+
+        stored = cr.db_profile_test_form(
+            cr.open_data(p.data, cr.profile_owner(p.id))[0],
+            body.credentials,
+            body.port,
+            body.instance,
+        )
+        await _check_policy(session, p.kind, stored)
+        return await _run_test(rt, session, ctx, p.kind, stored, None, p.name, body, profile_id)
     if body.credentials is not None:  # unsaved edits merged over the stored profile
         incoming = conn_profiles.validate_credentials(
             p.kind, body.credentials, ("body", "credentials")
         )
         stored = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
-        if p.kind == "snmp":
+        if p.kind == "snmp" or sp.node_table:
             pid = None  # `stored` is now plaintext
     kind, name = p.kind, p.name
     return await _run_test(rt, session, ctx, kind, stored, pid, name, body, profile_id)

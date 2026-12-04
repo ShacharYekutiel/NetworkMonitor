@@ -158,8 +158,9 @@ class KerberosManager:
         run.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             os.chmod(run, 0o700)
-        conf = run / "krb5.conf"
-        conf.write_text(kerberos_pure.krb5_conf(realm), encoding="utf-8")
+        from netmon import kerberos_conf  # [infra-S3] S3-07: SSO's text + WinRM realms only added
+
+        conf = kerberos_conf.write_sso(run, [realm, *self.realms[1:]])
         path = self.keytab_path
         tmp = path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -175,6 +176,9 @@ class KerberosManager:
         os.environ["KRB5RCACHEDIR"] = str(run)
 
     async def stop(self) -> None:
+        from netmon import kerberos_conf  # [infra-S3] S3-07
+
+        kerberos_conf.clear_sso()
         with contextlib.suppress(OSError):
             self.keytab_path.unlink()
         self.state, self.error = "disabled", None

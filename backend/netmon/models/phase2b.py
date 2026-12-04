@@ -46,6 +46,8 @@ class MaintenanceWindow(TimestampMixin, Base):
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # [infra-S1] (0032): 'host' = a host-maintenance-mode follow window; NULL for every other
+    infra_follow: Mapped[str | None] = mapped_column(Text)
 
 
 class TopologyNeighbor(Base):

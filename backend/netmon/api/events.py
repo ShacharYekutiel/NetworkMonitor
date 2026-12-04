@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Query
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, true
+from sqlalchemy.orm import aliased
 
 from netmon.api.common import csv_list
 from netmon.api.deps import DB, RT, Page, Paging, Viewer
@@ -15,6 +17,44 @@ from netmon.services.status import load_inventory
 
 router = APIRouter()
 HOLD_REASONS = ("rule_delay", "dependency", "grouping_window", "maintenance", "flapping")
+# [infra-S3] S3-09 `log` / `source` filters (api.md § [infra-S3] Type changes, GET /api/events):
+# at most 20 values each (one index lookup per value on the side table), each <= 256 characters
+FIELD_FILTER_MAX_VALUES = 20
+FIELD_FILTER_MAX_LEN = 256
+VENDOR_KIND = "infra_vendor_event"
+
+
+def _field_values(values: list[str] | None, loc: str) -> list[str]:
+    out = [v for v in values or [] if v != ""]
+    if len(out) > FIELD_FILTER_MAX_VALUES:
+        raise validation_error(
+            ["query", loc],
+            f"at most {FIELD_FILTER_MAX_VALUES} values (each is one index lookup on the "
+            "vendor-event fields)",
+        )
+    for v in out:
+        if len(v) > FIELD_FILTER_MAX_LEN:
+            raise validation_error(["query", loc], f"at most {FIELD_FILTER_MAX_LEN} characters")
+    return [v.lower() for v in out]
+
+
+def _vendor_out(r: Any) -> dict[str, Any] | None:
+    """[infra-S3] `Event.vendor` of an `infra_vendor_event` row (null for rows written before
+    0034); values cleaned again on the way out (control characters, secret patterns)."""
+    if r.v_level is None:
+        return None
+    from netmon.infra.vendor_events import clean
+
+    def c(v: Any, n: int) -> str | None:
+        return (clean(v, n) or None) if v is not None else None
+
+    return {
+        "channel": c(r.v_channel, 128),
+        "source": c(r.v_source, 256),
+        "name": c(r.v_name, 128),
+        "subject": c(r.v_subject, 256),
+        "level": r.v_level,
+    }
 
 
 def _dt(value: str, loc: str) -> datetime:
@@ -42,7 +82,18 @@ async def list_events_impl(
     noise: str | None = None,
     incident_id: int | None = None,
     hold_reason: str | None = None,
+    infra_on: bool = False,
+    log: list[str] | None = None,
+    source: list[str] | None = None,
 ) -> dict:
+    """[infra-S3] S3-09 `infra_on` (infra_storage or infra_servers ON): `log` / `source` filter
+    vendor events on their side table (one join, device-bounded), and `Event.vendor` comes from
+    one LEFT JOIN on the side table's primary key in the page statement (the count statement
+    stays join-free unless filtered). OFF: both are ignored and the statements are today's."""
+    from netmon.models.infra_windows import InfraVendorEventFields as Fields
+
+    logs = _field_values(log, "log") if infra_on else []
+    srcs = _field_values(source, "source") if infra_on else []
     stmt = select(Event)
     if incident_id is not None:  # [grouping]
         stmt = stmt.where(Event.incident_id == incident_id)
@@ -81,19 +132,68 @@ async def list_events_impl(
         stmt = stmt.where(Event.time >= _dt(since, "since"))
     if until:
         stmt = stmt.where(Event.time <= _dt(until, "until"))
+    if logs or srcs:  # [infra-S3] only vendor events with stored fields can match
+        if device_id is None and sensor_id is None:
+            raise validation_error(
+                ["query", "log" if logs else "source"], "needs device_id or sensor_id"
+            )
+        stmt = stmt.join(Fields, Fields.event_id == Event.id).where(Event.kind == VENDOR_KIND)
+        if device_id is not None:
+            stmt = stmt.where(Fields.device_id == device_id)
+        if logs:
+            stmt = stmt.where(func.lower(Fields.channel).in_(logs))
+        if srcs:
+            stmt = stmt.where(func.lower(Fields.source).in_(srcs))
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     order = [Event.time.desc(), Event.id.desc()]
     if sort == "severity":  # [severity] highest first (null last), then newest first
         order.insert(0, case(severity_svc.RANK, value=Event.severity, else_=0).desc())
-    rows = (
-        await session.execute(stmt.order_by(*order).offset(pg.offset).limit(pg.page_size))
-    ).scalars()
-    return page([event_out(e) for e in rows], total, pg.page, pg.page_size)
+    if not infra_on:  # today's statement exactly
+        rows = (
+            await session.execute(stmt.order_by(*order).offset(pg.offset).limit(pg.page_size))
+        ).scalars()
+        return page([event_out(e) for e in rows], total, pg.page, pg.page_size)
+    # the page first (today's access path, ORDER BY + LIMIT), then the side table for those
+    # rows only: one primary-key lookup per paged row, never a join over every matching event
+    # (which let the planner hash-join a sequential scan of the side table on large tables)
+    # A LATERAL lookup per paged row: the planner cannot turn it into a hash join over the whole
+    # side table (it did on a small table in CI), so only the paged rows' fields are read.
+    page_sq = stmt.order_by(*order).offset(pg.offset).limit(pg.page_size).subquery()
+    ev = aliased(Event, page_sq)
+    v = (
+        select(
+            Fields.channel.label("v_channel"),
+            Fields.source.label("v_source"),
+            Fields.name.label("v_name"),
+            Fields.subject.label("v_subject"),
+            Fields.level.label("v_level"),
+        )
+        .where(Fields.event_id == ev.id)
+        .limit(1)
+        .lateral("v")
+    )
+    page_order = [ev.time.desc(), ev.id.desc()]
+    if sort == "severity":
+        page_order.insert(0, case(severity_svc.RANK, value=ev.severity, else_=0).desc())
+    paged = (
+        select(ev)
+        .outerjoin(v, true())
+        .add_columns(v.c.v_channel, v.c.v_source, v.c.v_name, v.c.v_subject, v.c.v_level)
+        .order_by(*page_order)
+    )
+    items = []
+    for r in (await session.execute(paged)).all():
+        out = event_out(r[0])
+        if r[0].kind == VENDOR_KIND:  # present only on vendor events
+            out["vendor"] = _vendor_out(r)
+        items.append(out)
+    return page(items, total, pg.page, pg.page_size)
 
 
 @router.get("/api/events")
 async def list_events(
     _: Viewer,
+    rt: RT,
     session: DB,
     pg: Page,
     sensor_id: int | None = None,
@@ -109,8 +209,14 @@ async def list_events(
     noise: str | None = Query(default=None, pattern="^(hide|include|only)$"),
     incident_id: int | None = None,  # [grouping]
     hold_reason: str | None = None,
+    log: list[str] | None = Query(default=None),  # [infra-S3] repeatable
+    source: list[str] | None = Query(default=None),  # [infra-S3] repeatable
 ) -> dict:
-    return await list_events_impl(
+    from netmon.infra.servers import servers_on
+    from netmon.infra.storage import storage_on
+
+    infra_on = storage_on(rt) or servers_on(rt)
+    out = await list_events_impl(
         session,
         pg,
         sensor_id=sensor_id,
@@ -126,7 +232,15 @@ async def list_events(
         noise=noise,
         incident_id=incident_id,
         hold_reason=hold_reason,
+        infra_on=infra_on,
+        log=log,
+        source=source,
     )
+    if not infra_on:  # [infra-S3] both areas OFF: the parameters are ignored (today's answer)
+        ignored = [k for k, v in (("log", log), ("source", source)) if v]
+        if ignored:
+            out["filters_ignored"] = ignored
+    return out
 
 
 @router.get("/api/events/noisy-sensors")

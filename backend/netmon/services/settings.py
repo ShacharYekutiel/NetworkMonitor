@@ -20,6 +20,457 @@ from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
 from netmon.services.settings_p3c import DEFAULTS as P3C_DEFAULTS
 from netmon.services.severity import DEFAULT_MAPPING as SEVERITY_DEFAULT_MAPPING
 
+# [dash-D1] dashboard builder limits (data-model § [dash-D1] Limits; owner rule (a): no
+# hard-coded ceilings, every limit is a setting whose reason the UI shows): key -> (default,
+# minimum, maximum). Code defaults, no rows; `ws_subscription_max_ids` is read by api/ws.py.
+DASHBOARD_LIMITS: dict[str, tuple[int, int, int]] = {
+    "dashboards_max_per_user": (100, 1, 10_000),
+    "dashboards_max_per_team": (200, 1, 10_000),
+    "dashboards_max_widgets": (60, 1, 500),
+    "dashboards_max_variables": (3, 0, 10),
+    "dashboards_max_chart_series": (8, 1, 50),
+    "dashboards_max_selector_items": (2000, 10, 100_000),
+    "dashboards_data_budget_ms": (3000, 500, 30_000),
+    "dashboards_data_max_bytes": (2_097_152, 262_144, 16_777_216),
+    "dashboards_definition_max_bytes": (262_144, 16_384, 2_097_152),
+    "dashboards_revisions_kept": (20, 1, 200),
+    "dashboards_cache_s": (5, 0, 60),
+    "dashboards_chart_max_points": (2000, 100, 20_000),
+    "kiosk_rotation_max": (20, 1, 100),
+    "ws_subscription_max_ids": (5000, 100, 100_000),
+}
+# [teams-T] data-model § [teams-T] Settings keys: key -> (default, minimum, maximum)
+TEAMS_SETTINGS: dict[str, tuple[int, int, int]] = {
+    "teams_ldap_max_groups_per_login": (50, 1, 1000),
+}
+# [infra-F0] boolean settings of data-model § [infra-F0] Settings keys: key -> default
+INFRA_FLAGS: dict[str, bool] = {
+    "infra_user_sql_allowed": False,  # F0-04a/b: user-written SQL in templates (protection)
+    "templates_auto_upgrade": False,  # IT-X6
+    "infra_auth_backoff_enabled": True,  # IT-X6 (protection, ON)
+    "infra_unknown_on_collection_failure": True,  # IT-X6 (protection, ON)
+}
+
+
+def _cpus() -> int:
+    import os
+
+    return max(1, os.cpu_count() or 1)
+
+
+_DB_MODE = {"timescale": False}  # set at start-up by the runtime (`set_db_mode`)
+
+
+def set_db_mode(timescale: bool) -> None:
+    """[infra-F0] IT-X6: the database mode the adaptive defaults follow (runtime start-up)."""
+    _DB_MODE["timescale"] = bool(timescale)
+
+
+# [infra-F0] IT-X6: adaptive defaults (data-model § [infra-F0] Settings keys: "automatic (N)"):
+# computed, never stored as a row; `null` in a PUT deletes the row (back to automatic)
+ADAPTIVE: dict[str, Any] = {
+    "infra_collect_concurrency": lambda: min(64, 8 * _cpus()),
+    "infra_write_batch_max": lambda: 500 if _DB_MODE["timescale"] else 250,
+    # [infra-S1] threads that run the synchronous pyVmomi calls
+    "infra_collect_threads_vsphere": lambda: min(8, max(2, _cpus())),
+    "infra_collect_threads_winrm": lambda: min(8, max(2, _cpus())),  # [infra-S3]
+}
+ADAPTIVE_KEYS = frozenset(ADAPTIVE)
+
+# [infra-F0] IT-X6: the integer settings of data-model § [infra-F0] Settings keys: key ->
+# (default, minimum, maximum); the default of an ADAPTIVE key is recomputed by `defaults()`
+INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_auth_backoff_failures": (2, 1, 10),
+    "infra_auth_backoff_initial_s": (3600, 60, 86_400),
+    "infra_auth_backoff_max_s": (86_400, 3600, 604_800),
+    "infra_auth_backoff_targets": (5, 1, 1000),
+    "infra_auth_backoff_window_s": (600, 60, 86_400),
+    "infra_collect_concurrency": (min(64, 8 * _cpus()), 1, 1024),
+    "infra_sessions_per_target": (1, 1, 8),
+    "infra_result_queue_max": (10_000, 100, 1_000_000),
+    "infra_write_batch_max": (250, 10, 5000),
+    "infra_response_max_bytes": (4_194_304, 65_536, 67_108_864),
+    "infra_query_max_rows": (5000, 100, 1_000_000),
+    "infra_set_max_instances": (500, 1, 100_000),
+    "infra_view_max_rows": (5000, 100, 1_000_000),
+    "infra_binding_snapshot_max_bytes": (262_144, 65_536, 4_194_304),
+    "infra_version_probe_interval_s": (86_400, 3600, 604_800),
+    "infra_instance_event_threshold": (5, 1, 1000),
+    "infra_lag_warning_s": (30, 5, 3600),
+    "infra_lag_critical_s": (120, 10, 86_400),  # and > infra_lag_warning_s
+    "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
+    "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
+}
+# [infra-S1] data-model § [infra-S1] Settings keys (append-only; kept apart from the F0 registry,
+# whose contract test lists exactly the F0 keys): protections (booleans) -> default ...
+from netmon.infra.sets.forecast import REASONS as _FORECAST_REASONS  # noqa: E402 - pure
+from netmon.infra.sets.forecast import SETTINGS as _FORECAST_SETTINGS  # noqa: E402
+
+VSPHERE_FLAGS: dict[str, bool] = {
+    "infra_maintenance_follows_host": True,  # protection, ON
+    "infra_vsphere_block_excess_privileges": True,  # protection, ON (owner decision 4)
+}
+# ... and limits -> (default, minimum, maximum); `infra_collect_threads_vsphere` is automatic
+VSPHERE_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_collect_threads_vsphere": (min(8, max(2, _cpus())), 1, 64),
+    "infra_vsphere_update_interval_s": (15, 5, 300),
+    "infra_vsphere_resync_interval_s": (86_400, 3600, 604_800),
+    "infra_vsphere_perf_batch": (250, 10, 5000),
+    "infra_vsphere_inventory_max_objects": (100_000, 1000, 5_000_000),
+    "infra_vsphere_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_vsphere_privilege_batch": (200, 10, 2000),
+    "infra_vsphere_tags_interval_s": (600, 60, 86_400),
+    "infra_vsphere_poweroff_lookback_s": (600, 60, 3600),
+    "infra_vsphere_host_device_cap": (200, 0, 100_000),
+    "infra_vm_autopromote_cap": (200, 0, 100_000),
+    "infra_inventory_removed_retention_days": (30, 1, 3650),
+    "infra_object_change_debounce_s": (60, 0, 3600),
+    "infra_support_end_notice_days": (90, 0, 730),  # S1 decision 6
+    "infra_object_picker_max": (50, 10, 1000),  # reading S1-F1
+    "infra_maintenance_follow_horizon_s": (3600, 600, 86_400),
+    **_FORECAST_SETTINGS,  # S1-15 capacity forecast (shared with S2)
+}
+VSPHERE_REASONS: dict[str, str] = {
+    **_FORECAST_REASONS,
+    "infra_maintenance_follows_host": "host maintenance mode opens a maintenance window for the "
+    "host and its VMs (protection, ON)",
+    "infra_vsphere_block_excess_privileges": "an account with more than read rights collects "
+    "nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_collect_threads_vsphere": "threads that run vSphere calls; every vCenter uses one "
+    "session, so more threads help only with many vCenters; automatic: CPUs, 2 to 8",
+    "infra_vsphere_update_interval_s": "how often each vCenter is asked for inventory changes; "
+    "each call returns only what changed",
+    "infra_vsphere_resync_interval_s": "full re-read of the inventory, a guard against a missed "
+    "change",
+    "infra_vsphere_perf_batch": "entities per performance query call; protects vCenter from very "
+    "large calls",
+    "infra_vsphere_inventory_max_objects": "objects one vCenter may report before the collection "
+    "stops with 'inventory too large' (protects memory)",
+    "infra_vsphere_privilege_check_interval_s": "how often the vCenter account's privileges are "
+    "re-checked",
+    "infra_vsphere_privilege_batch": "entities per privilege-check call",
+    "infra_vsphere_tags_interval_s": "how often vSphere tags are read (promotion rules and the VM "
+    "list)",
+    "infra_vsphere_poweroff_lookback_s": "how far back tasks and events are searched to explain a "
+    "VM power-off",
+    "infra_vsphere_host_device_cap": "a mistaken binding must not create a flood of devices",
+    "infra_vm_autopromote_cap": "a mistaken rule must not create thousands of devices",
+    "infra_inventory_removed_retention_days": "how long an object deleted in vCenter stays "
+    "visible as 'no longer exists'",
+    "infra_object_change_debounce_s": "a change of an inventory object is recorded as an event "
+    "only when it lasts this long",
+    "infra_support_end_notice_days": "time to plan an upgrade before a version leaves vendor "
+    "support; 0 = no notice",
+    "infra_object_picker_max": "rows a host or cluster picker returns per keystroke; typing "
+    "narrows the list, a long list would only slow the screen",
+    "infra_maintenance_follow_horizon_s": "a host-maintenance window ends on its own this long "
+    "after NetworkMonitor last heard from vCenter",
+}
+# [infra-S3] data-model § [infra-S3] Settings keys (append-only): protections -> default ...
+SERVERS_FLAGS: dict[str, bool] = {
+    "infra_winrm_https_only": True,  # protection, ON
+    "infra_ntlm_allowed": False,  # protection: NTLM refused while OFF
+    "infra_winrm_block_excess_privileges": True,  # protection, ON (S1 decision 4 on Windows)
+}
+# ... and limits -> (default, minimum, maximum); `infra_collect_threads_winrm` is automatic
+SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_collect_threads_winrm": (min(8, max(2, _cpus())), 1, 64),
+    "infra_winrm_max_envelope_bytes": (512_000, 153_600, 8_388_608),
+    "infra_winrm_max_elements": (100, 1, 10_000),
+    "infra_winrm_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_eventlog_lookback_s": (900, 60, 86_400),
+    "infra_ad_import_page_size": (500, 50, 5000),
+    "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
+    "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12 (IT.8.5a)
+    "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05 (IT.9.1)
+}
+SERVERS_REASONS: dict[str, str] = {
+    "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
+    "message encryption, never Basic or certificate over HTTP (protection, ON)",
+    "infra_ntlm_allowed": "NTLM is weaker than Kerberos; ON allows auth ntlm (protection, OFF)",
+    "infra_winrm_block_excess_privileges": "a Windows account that can change the server "
+    "collects nothing there until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_collect_threads_winrm": "threads for the synchronous Kerberos / GSSAPI calls; "
+    "automatic: CPUs, 2 to 8",
+    "infra_winrm_max_envelope_bytes": "largest WS-Man answer asked for; must not exceed the "
+    "servers' MaxEnvelopeSizekb (Windows default 500 KB)",
+    "infra_winrm_max_elements": "items per WS-Man page; fewer keeps each answer under the "
+    "envelope size",
+    "infra_winrm_privilege_check_interval_s": "how often the Windows account's rights are "
+    "re-checked per server",
+    "infra_eventlog_lookback_s": "how far back an event-log query reads at its first collection "
+    "or after the log was cleared",
+    "infra_ad_import_page_size": "LDAP page size of the AD computer import; AD's own MaxPageSize "
+    "is 1000 by default",
+    "infra_ad_import_max": "computer objects shown in one import preview; more asks to narrow "
+    "the OU or filter, never cut silently",
+    "infra_param_list_max_items": "each item of a list parameter adds queries and sensors; the "
+    "cap keeps one binding's collection bounded",
+    "infra_cluster_node_retry_s": "a node that failed to serve the cluster's queries is tried "
+    "again after this time; meanwhile the next node in the order collects",
+}
+# [infra-S5] architecture § IT.10.11 (append-only): booleans -> default (a protection, and the
+# owner item 22 switch) ...
+SQL_FLAGS: dict[str, bool] = {
+    "infra_sql_block_excess_privileges": True,  # protection, ON (S1 decision 4 on SQL logins)
+    "infra_sql_ag_device_auto": False,  # owner item 22: an AG device is only offered
+}
+# ... integer limits -> (default, minimum, maximum) (owner items 19 / 20 as settings) ...
+SQL_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_sql_statement_timeout_s": (30, 1, 600),
+    "infra_sql_lock_timeout_ms": (5000, 0, 60_000),
+    "infra_sql_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_sql_privilege_db_batch": (100, 1, 10_000),
+    "infra_sql_browser_timeout_ms": (2000, 100, 30_000),
+    "infra_sql_backup_full_warning_h": (168, 1, 8760),  # item 19
+    "infra_sql_backup_full_down_h": (336, 1, 8760),  # item 19 (>= warning)
+    "infra_sql_backup_log_warning_h": (4, 1, 8760),  # item 19
+    "infra_sql_backup_log_down_h": (24, 1, 8760),  # item 19 (>= warning)
+    "infra_sql_database_sensor_max": (500, 1, 100_000),  # item 20 (clamped at use)
+}
+# ... and the two other values (a name list, a status choice)
+SQL_OTHER: dict[str, Any] = {
+    "infra_sql_backup_skip_databases": ["model", "tempdb"],  # item 19 (<= 100 names)
+    "infra_sql_job_failed_status": "warning",  # item 21: "warning" | "down"
+    "infra_sql_privilege_skip_dbs": "",  # owner item 40: RE2 name rule, "" = none skipped
+}
+SQL_PRIVILEGE_SKIP_MAX = 200  # characters of the item 40 rule
+SQL_SKIP_DATABASES_MAX = 100
+SQL_JOB_FAILED_STATUSES = ("warning", "down")
+# a `_down_h` below its `_warning_h` -> 422 at the down key (data-model § [infra-S5] Settings)
+SQL_BACKUP_PAIRS = (
+    ("infra_sql_backup_full_warning_h", "infra_sql_backup_full_down_h"),
+    ("infra_sql_backup_log_warning_h", "infra_sql_backup_log_down_h"),
+)
+SQL_REASONS: dict[str, str] = {
+    "infra_sql_block_excess_privileges": "a SQL login that can change the server collects "
+    "nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_sql_ag_device_auto": "owner item 22: OFF = an availability-group device is only "
+    "offered for an admin to confirm; ON = created automatically with one event",
+    "infra_sql_statement_timeout_s": "longest a monitoring query may run on the SQL Server",
+    "infra_sql_lock_timeout_ms": "a monitoring read gives up instead of waiting on the server's "
+    "own locks; 0 = never wait",
+    "infra_sql_privilege_check_interval_s": "how often the SQL login's rights are re-checked",
+    "infra_sql_privilege_db_batch": "databases checked per call of the per-database rights check",
+    "infra_sql_browser_timeout_ms": "how long to wait for the SQL Browser's answer about a named "
+    "instance's port",
+    "infra_sql_backup_full_warning_h": "owner item 19: a database whose last full / differential "
+    "backup is older turns yellow",
+    "infra_sql_backup_full_down_h": "owner item 19: a database whose last full / differential "
+    "backup is older turns red",
+    "infra_sql_backup_log_warning_h": "owner item 19: last log backup age (full / bulk-logged "
+    "recovery only) for yellow",
+    "infra_sql_backup_log_down_h": "owner item 19: last log backup age (full / bulk-logged "
+    "recovery only) for red",
+    "infra_sql_backup_skip_databases": "owner item 19: databases whose backups are never checked",
+    "infra_sql_database_sensor_max": "owner item 20: databases per instance with their own "
+    "sensor; the rest are rows covered by the rollups",
+    "infra_sql_job_failed_status": "owner item 21: status of Agent jobs whose last run failed; "
+    "jobs listed as critical on a binding are always down",
+    "infra_sql_privilege_skip_dbs": "owner item 40: databases the SQL rights check does not "
+    "enter, e.g. SharePoint's; excess rights inside them are not found",
+}
+# [infra-S6] architecture § IT.11.13 (append-only): protections -> default ...
+EXCH_FLAGS: dict[str, bool] = {
+    "infra_mgmt_cmdlets_block_excess": True,  # protection, ON (S1 decision 4 on the cmdlets)
+    "infra_exchange_psrp_https_only": True,  # protection, ON (owner item 28 default)
+}
+# ... integer limits -> (default, minimum, maximum) (owner items 24 / 25 as settings) ...
+EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_ldap_page_size": (500, 1, 1000),
+    "infra_ldap_timeout_s": (30, 1, 300),
+    "infra_probe_timeout_s": (10, 1, 120),
+    "infra_psrp_operation_timeout_s": (60, 5, 600),
+    "infra_psrp_max_objects": (5000, 1, 100_000),  # clamped to infra_query_max_rows at use
+    "infra_exchange_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_exchange_psrp_server_retry_s": (300, 60, 86_400),
+    "infra_exchange_queue_warning": (100, 0, 1_000_000),  # item 24
+    "infra_exchange_queue_down": (500, 0, 1_000_000),  # item 24 (>= warning)
+    "infra_exchange_poison_warning": (0, 0, 1_000_000),  # item 24
+    "infra_exchange_cert_warning_days": (60, 1, 3650),  # item 25
+    "infra_exchange_cert_down_days": (14, 0, 3650),  # item 25 (<= warning)
+    # QA8 DEFECT_CONFIRM_BIND: the first runs of a confirm's / promote's new bindings at once
+    "infra_first_run_concurrency": (4, 1, 1024),
+}
+# ... and the two status choices (items 26 / 27)
+EXCH_OTHER: dict[str, Any] = {
+    "infra_exchange_db_not_preferred_status": "warning",  # item 26
+    "infra_exchange_maintenance_status": "warning",  # item 27
+}
+EXCH_STATUSES = ("warning", "down", "off")
+# (warning key, down key, the down key's allowed side of the warning key): a queue's red
+# length must not be below its yellow one; a certificate's red days must not be above its
+# yellow days -> 422 at the down key (architecture § IT.11.13 cross-key rules)
+EXCH_PAIRS = (
+    ("infra_exchange_queue_warning", "infra_exchange_queue_down", "ge"),
+    ("infra_exchange_cert_warning_days", "infra_exchange_cert_down_days", "le"),
+)
+EXCH_REASONS: dict[str, str] = {
+    "infra_mgmt_cmdlets_block_excess": "a cmdlet account that can run more than the 7 approved "
+    "Get-* cmdlets collects nothing until an admin accepts the risk; OFF = warning only",
+    "infra_exchange_psrp_https_only": "owner item 28: the cmdlet connection uses HTTPS; OFF "
+    "allows HTTP only with Kerberos message encryption (protection, ON)",
+    "infra_ldap_page_size": "entries per LDAP page; AD's default page limit is 1000",
+    "infra_ldap_timeout_s": "longest an LDAP search may take",
+    "infra_probe_timeout_s": "longest a TCP / TLS / SMTP / DNS probe waits",
+    "infra_psrp_operation_timeout_s": "longest one management cmdlet may run on the Exchange "
+    "server",
+    "infra_psrp_max_objects": "objects kept from one cmdlet's output (at most the query row limit)",
+    "infra_exchange_privilege_check_interval_s": "how often the cmdlet account's commands are "
+    "re-checked",
+    "infra_exchange_psrp_server_retry_s": "a server that failed to serve the cmdlets is tried "
+    "again after this time; meanwhile the next server serves",
+    "infra_exchange_queue_warning": "owner item 24: a transport queue longer than this turns "
+    "yellow",
+    "infra_exchange_queue_down": "owner item 24: a transport queue longer than this turns red",
+    "infra_exchange_poison_warning": "owner item 24: the poison queue turns yellow above this "
+    "many messages (0 = from the first)",
+    "infra_exchange_cert_warning_days": "owner item 25: a certificate expiring within this many "
+    "days turns yellow",
+    "infra_exchange_cert_down_days": "owner item 25: a certificate expiring within this many "
+    "days turns red",
+    "infra_exchange_db_not_preferred_status": "owner item 26: status when a database runs on a "
+    "server other than its preferred one; off = shown only",
+    "infra_exchange_maintenance_status": "owner item 27: status of an Exchange server in "
+    "maintenance; off = shown only",
+    "infra_first_run_concurrency": "newly bound servers getting their first version check and "
+    "collection at the same time; protects the collector and the servers after a large confirm",
+}
+# [infra-S7] architecture § IT.12.12 (append-only; owner items 30-36 as settings). No protection
+# switch: the read-only and no-credential rules are by construction. The boolean ...
+SP_FLAGS: dict[str, bool] = {
+    "infra_sharepoint_member_auto": False,  # owner item 35: a new farm server is only offered
+}
+# ... integer limits -> (default, minimum, maximum) ...
+SP_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_sharepoint_web_app_warning_ms": (2000, 1, 600_000),  # item 30
+    "infra_sharepoint_web_app_down_ms": (10_000, 1, 600_000),  # item 30 (>= warning)
+    # item 30: yellow from 7, red at 10; a bound turns a value above it (">"), so 6 / 9
+    "infra_sharepoint_health_score_warning": (6, 0, 10),  # item 30
+    "infra_sharepoint_health_score_down": (9, 0, 10),  # item 30 (>= warning)
+    "infra_sharepoint_cert_warning_days": (60, 1, 3650),  # item 32
+    "infra_sharepoint_cert_down_days": (14, 0, 3650),  # item 32 (<= warning)
+    "infra_each_member_requests_max": (400, 1, 10_000),
+    "infra_sharepoint_app_pool_sensor_max": (100, 1, 100_000),  # clamped to the set max at use
+    "infra_sharepoint_content_db_warning_gb": (200, 1, 1_000_000),  # item 34
+    "infra_sharepoint_content_db_down_gb": (0, 0, 1_000_000),  # item 34 (0 = none, else >= warn)
+}
+# ... and the two other values (a name list, a status choice; item 36)
+SP_OTHER: dict[str, Any] = {
+    "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],  # <= 100 names
+    "infra_sharepoint_app_pool_stopped_status": "down",  # "warning" | "down"
+}
+SP_APP_POOLS_IGNORE_MAX = 100
+SP_STOPPED_STATUSES = ("warning", "down")
+# (warning key, down key, side, zero = none): the down key's allowed side of the warning key
+# -> 422 at the down key (architecture § IT.12.12 cross-key rules); `zero_none`: a down value
+# of 0 means "no red" and is not compared
+SP_PAIRS = (
+    ("infra_sharepoint_web_app_warning_ms", "infra_sharepoint_web_app_down_ms", "ge", False),
+    ("infra_sharepoint_health_score_warning", "infra_sharepoint_health_score_down", "ge", False),
+    ("infra_sharepoint_cert_warning_days", "infra_sharepoint_cert_down_days", "le", False),
+    ("infra_sharepoint_content_db_warning_gb", "infra_sharepoint_content_db_down_gb", "ge", True),
+)
+SP_REASONS: dict[str, str] = {
+    "infra_sharepoint_member_auto": "owner item 35: OFF = a newly seen server of the farm is "
+    "offered; ON = linked automatically with one event",
+    "infra_sharepoint_web_app_warning_ms": "owner item 30: a web application slower than this "
+    "turns yellow",
+    "infra_sharepoint_web_app_down_ms": "owner item 30: a web application slower than this turns "
+    "red",
+    "infra_sharepoint_health_score_warning": "owner item 30: SharePoint's own load score (0-10) "
+    "above this turns yellow (above 6 = 7-10 yellow)",
+    "infra_sharepoint_health_score_down": "owner item 30: SharePoint's load score above this "
+    "turns red (above 9 = 10 red: the server is throttling requests)",
+    "infra_sharepoint_cert_warning_days": "owner item 32: a web application's certificate "
+    "expiring within this many days turns yellow",
+    "infra_sharepoint_cert_down_days": "owner item 32: a web application's certificate expiring "
+    "within this many days turns red",
+    "infra_each_member_requests_max": "requests one farm pass may send to member servers (web "
+    "applications x servers); the rest are reported as not checked",
+    "infra_sharepoint_app_pool_sensor_max": "application pools per server with their own "
+    "sensor; the rest are rows covered by the rollup",
+    "infra_sharepoint_app_pools_ignore": "owner item 36: application pools left stopped on "
+    "purpose, never alarmed",
+    "infra_sharepoint_app_pool_stopped_status": "owner item 36: status of application pools "
+    "that are not running",
+    "infra_sharepoint_content_db_warning_gb": "owner item 34: content databases larger than "
+    "this are marked yellow in the farm's table",
+    "infra_sharepoint_content_db_down_gb": "owner item 34: content databases larger than this "
+    "are marked red; 0 = never red",
+}
+# [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
+STORAGE_FLAGS: dict[str, bool] = {
+    "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
+}
+# ... and limits -> (default, minimum, maximum)
+STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_storage_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_rest_page_size": (1000, 50, 10_000),
+    "infra_rest_server_timeout_s": (15, 1, 120),
+    "infra_rest_cursor_lookback_s": (900, 60, 86_400),
+    "infra_vendor_events_max_per_poll": (100, 0, 10_000),
+}
+STORAGE_REASONS: dict[str, str] = {
+    "infra_storage_block_excess_privileges": "a storage account that can change the system "
+    "collects nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_storage_privilege_check_interval_s": "how often the storage account's role is "
+    "re-checked",
+    "infra_rest_page_size": "records asked per page of a vendor REST list; smaller pages keep "
+    "each answer below the response cap and the array responsive",
+    "infra_rest_server_timeout_s": "time the array may spend on one page before it answers with "
+    "what it has; longer asks more of the array",
+    "infra_rest_cursor_lookback_s": "how far back an event query reads at its first collection "
+    "(or when its cursor was lost)",
+    "infra_vendor_events_max_per_poll": "vendor events written per collection; more are counted "
+    "in one summary event, never dropped silently; 0 = count only",
+}
+
+# the one-line reason of every [infra-F0] setting (data-model § Settings keys; product rule (a)).
+# The UI shows its own he / en help texts (IT-X7); these are for logs, docs and the harness.
+INFRA_REASONS: dict[str, str] = {
+    "infra_user_sql_allowed": "user-written SQL in templates; the real control is a read-only "
+    "database login (protection, OFF)",
+    "templates_auto_upgrade": "apply template upgrades automatically when their preview only "
+    "adds things",
+    "infra_auth_backoff_enabled": "stop retrying a failing login for a while so the monitored "
+    "account is not locked out (protection, ON)",
+    "infra_unknown_on_collection_failure": "when a collection fails, its sensors read unknown "
+    "instead of down, so only the collection-status sensor alerts (protection, ON)",
+    "infra_auth_backoff_failures": "consecutive authentication failures before backing off",
+    "infra_auth_backoff_initial_s": "first back-off after repeated authentication failures "
+    "(doubles up to the maximum)",
+    "infra_auth_backoff_max_s": "longest back-off after repeated authentication failures",
+    "infra_auth_backoff_targets": "one credential failing on more devices than this within the "
+    "window is paused everywhere",
+    "infra_auth_backoff_window_s": "the window in which failing devices of one credential are "
+    "counted",
+    "infra_set_max_instances": "ceiling for an instance set's size; each instance can become a "
+    "sensor",
+    "infra_view_max_rows": "rows a view evaluates on the server (shown in pages)",
+    "infra_binding_snapshot_max_bytes": "size of one binding's stored template snapshot",
+    "infra_response_max_bytes": "bytes of one remote response held in memory (protects the server)",
+    "infra_query_max_rows": "rows one query may return (protects memory and the write rate)",
+    "infra_sessions_per_target": "concurrent sessions per device and source (protects the "
+    "monitored target)",
+    "infra_collect_concurrency": "collections running at the same time in total, and the size "
+    "of the SQL Server driver's thread pool; automatic: 8 per CPU, at most 64",
+    "infra_write_batch_max": "results per database transaction; automatic: 500 with TimescaleDB, "
+    "250 on plain PostgreSQL (uncompressed rows: shorter transactions)",
+    "infra_result_queue_max": "results waiting to be written; when full, collections wait "
+    "instead of dropping results",
+    "infra_lag_warning_s": "collection delay (p95) above which monitoring is marked degraded",
+    "infra_lag_critical_s": "collection delay (p95) above which monitoring is marked overloaded",
+    "infra_version_probe_interval_s": "how often each binding re-detects the product version",
+    "infra_instance_event_threshold": "more instance additions than this in one sync give one "
+    "summary event",
+    "infra_first_collection_spread_s": "spreads first collections after a start or a burst of "
+    "binds over this many seconds (at most one interval), sparing database and screens; "
+    "0 = at once",
+    "infra_first_collection_burst": "first collections a user's bind or resume may start at once "
+    "within the spread window before further ones are spread",
+}
+
 DEFAULTS: dict[str, Any] = {
     "smtp": {
         "host": "",
@@ -143,6 +594,25 @@ DEFAULTS: dict[str, Any] = {
     # [notif-log] notification send log (netmon.services.notification_log)
     "notification_log_retention_days": 30,
     "notification_log_unmatched": True,
+    **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
+    **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
+    **INFRA_FLAGS,  # [infra-F0]
+    **{k: v[0] for k, v in INFRA_LIMITS.items()},  # [infra-F0] IT-X6
+    **VSPHERE_FLAGS,  # [infra-S1]
+    **{k: v[0] for k, v in VSPHERE_LIMITS.items()},  # [infra-S1]
+    **STORAGE_FLAGS,  # [infra-S2]
+    **{k: v[0] for k, v in STORAGE_LIMITS.items()},  # [infra-S2]
+    **SERVERS_FLAGS,  # [infra-S3]
+    **{k: v[0] for k, v in SERVERS_LIMITS.items()},  # [infra-S3]
+    **SQL_FLAGS,  # [infra-S5]
+    **{k: v[0] for k, v in SQL_LIMITS.items()},  # [infra-S5]
+    **SQL_OTHER,  # [infra-S5]
+    **EXCH_FLAGS,  # [infra-S6]
+    **{k: v[0] for k, v in EXCH_LIMITS.items()},  # [infra-S6]
+    **EXCH_OTHER,  # [infra-S6]
+    **SP_FLAGS,  # [infra-S7]
+    **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
+    **SP_OTHER,  # [infra-S7]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -188,6 +658,8 @@ def defaults() -> dict[str, Any]:
 
     out = copy.deepcopy(DEFAULTS)
     out["timezone"] = default_timezone()
+    for key, fn in ADAPTIVE.items():  # [infra-F0] IT-X6 automatic defaults
+        out[key] = fn()
     return out
 
 
@@ -199,6 +671,8 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
         value = secretbox.open_setting(row.key, row.value)
         if row.key in MERGED_OBJECTS and isinstance(value, dict):
             out[row.key] = {**out[row.key], **value}
+        elif row.key in ADAPTIVE_KEYS and value is None:
+            continue  # [infra-F0] automatic
         elif row.key in out:
             out[row.key] = value
     return out
@@ -206,7 +680,7 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
 
 async def get(session: AsyncSession, key: str) -> Any:
     row = await session.get(Setting, key)
-    if row is None:
+    if row is None or (key in ADAPTIVE_KEYS and row.value is None):
         return defaults()[key]
     value = secretbox.open_setting(key, row.value)
     if key in MERGED_OBJECTS and isinstance(value, dict):
@@ -221,16 +695,40 @@ async def put(session: AsyncSession, key: str, value: Any) -> None:
     await session.execute(stmt)
 
 
+async def reset(session: AsyncSession, key: str) -> None:
+    """[infra-F0] IT-X6: back to the code default (an adaptive key: automatic again)."""
+    row = await session.get(Setting, key)
+    if row is not None:
+        await session.delete(row)
+        await session.flush()
+
+
 async def ensure_defaults(session: AsyncSession) -> None:
     existing = set((await session.execute(select(Setting.key))).scalars())
     for key, value in defaults().items():
-        if key not in existing:
+        if key not in existing and key not in ADAPTIVE_KEYS:  # [infra-F0] adaptive: no row
             await put(session, key, copy.deepcopy(value))
 
 
-def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[str, Any]:
+async def automatic_keys(session: AsyncSession) -> set[str]:
+    """[infra-F0] IT-X9: the ADAPTIVE keys with no stored value (no row, or a null row)."""
+    rows = await session.execute(select(Setting).where(Setting.key.in_(list(ADAPTIVE))))
+    stored = {r.key for r in rows.scalars() if r.value is not None}
+    return set(ADAPTIVE) - stored
+
+
+def automatic_out(automatic: set[str]) -> dict[str, dict[str, Any]]:
+    """`settings_automatic` (api.md § [infra-F0] Settings): every ADAPTIVE key, its automatic
+    value now and whether it is in force (no admin value stored)."""
+    return {k: {"value": int(fn()), "active": k in automatic} for k, fn in ADAPTIVE.items()}
+
+
+def settings_out(
+    values: dict[str, Any], secret_key: str | None = None, automatic: set[str] | None = None
+) -> dict[str, Any]:
     """API shape. `secret_key` lets the [2b-3] `ldap` object report an unreadable stored bind
-    password (`bind_password_unreadable`)."""
+    password (`bind_password_unreadable`). `automatic` ([infra-F0] IT-X9, from
+    `automatic_keys`): which automatic keys are in force (None: all of them)."""
     from netmon.auth.ldap_config import ldap_out
 
     smtp = dict(values["smtp"])
@@ -279,6 +777,27 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
+        **{k: values[k] for k in DASHBOARD_LIMITS},  # [dash-D1]
+        **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
+        **{k: bool(values[k]) for k in INFRA_FLAGS},  # [infra-F0]
+        **{k: values[k] for k in INFRA_LIMITS},  # [infra-F0] IT-X6
+        **{k: bool(values[k]) for k in VSPHERE_FLAGS},  # [infra-S1]
+        **{k: values[k] for k in VSPHERE_LIMITS},  # [infra-S1]
+        **{k: bool(values[k]) for k in STORAGE_FLAGS},  # [infra-S2]
+        **{k: values[k] for k in STORAGE_LIMITS},  # [infra-S2]
+        **{k: bool(values[k]) for k in SERVERS_FLAGS},  # [infra-S3]
+        **{k: values[k] for k in SERVERS_LIMITS},  # [infra-S3]
+        **{k: bool(values[k]) for k in SQL_FLAGS},  # [infra-S5]
+        **{k: values[k] for k in SQL_LIMITS},  # [infra-S5]
+        **{k: copy.deepcopy(values[k]) for k in SQL_OTHER},  # [infra-S5]
+        **{k: bool(values[k]) for k in EXCH_FLAGS},  # [infra-S6]
+        **{k: values[k] for k in EXCH_LIMITS},  # [infra-S6]
+        **{k: values[k] for k in EXCH_OTHER},  # [infra-S6]
+        **{k: bool(values[k]) for k in SP_FLAGS},  # [infra-S7]
+        **{k: values[k] for k in SP_LIMITS},  # [infra-S7]
+        **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
+        # [infra-F0] IT-X9 read-only automatic signal
+        "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }
 
 

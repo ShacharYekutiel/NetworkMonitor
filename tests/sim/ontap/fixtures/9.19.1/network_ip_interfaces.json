@@ -1,0 +1,260 @@
+{
+ "records": [
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.11",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "home_port": {
+     "name": "e0a"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "port": {
+     "name": "e0a"
+    }
+   },
+   "name": "svm1_data1",
+   "state": "up",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "170a1778-0e72-5188-b99a-59cb4e5b5b0d"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.12",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "home_port": {
+     "name": "e0a"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "port": {
+     "name": "e0a"
+    }
+   },
+   "name": "svm1_data2",
+   "state": "up",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "32864de8-179a-5a53-bd96-5940d6ce091c"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.13",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "home_port": {
+     "name": "e0b"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "port": {
+     "name": "e0b"
+    }
+   },
+   "name": "svm1_iscsi1",
+   "state": "up",
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "9525cada-d0a5-5f56-b47f-0092f2a964e8"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.21",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "home_port": {
+     "name": "e0a"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "port": {
+     "name": "e0a"
+    }
+   },
+   "name": "svm2_data1",
+   "state": "up",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "0ca86996-7393-526a-9c3e-6082fa78ea74"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.22",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "home_port": {
+     "name": "e0b"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "port": {
+     "name": "e0b"
+    }
+   },
+   "name": "svm2_data2",
+   "state": "down",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "2ff68028-4868-5310-9a04-c43f29bb763f"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "198.51.100.23",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "home_port": {
+     "name": "e0c"
+    },
+    "is_home": false,
+    "node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "port": {
+     "name": "e0c"
+    }
+   },
+   "name": "svm2_mgmt",
+   "state": "up",
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "ca130857-9b56-50ba-829c-afa75986b439"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "203.0.113.31",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "home_port": {
+     "name": "e0a"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n1",
+     "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+    },
+    "port": {
+     "name": "e0a"
+    }
+   },
+   "name": "svm_dr_data1",
+   "state": "up",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "uuid": "3f196a31-88a6-520c-92c7-51dab9592e07"
+  },
+  {
+   "enabled": true,
+   "ip": {
+    "address": "203.0.113.32",
+    "family": "ipv4",
+    "netmask": "24"
+   },
+   "location": {
+    "home_node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "home_port": {
+     "name": "e0a"
+    },
+    "is_home": true,
+    "node": {
+     "name": "qa-cluster-01-n2",
+     "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+    },
+    "port": {
+     "name": "e0a"
+    }
+   },
+   "name": "svm_dr_data2",
+   "state": "up",
+   "svm": {
+    "name": "svm_dr",
+    "uuid": "10817f36-c49e-5648-ace2-4c132cf17efb"
+   },
+   "uuid": "e4dbe0a1-19cf-5908-adef-ff7d203783f2"
+  }
+ ]
+}

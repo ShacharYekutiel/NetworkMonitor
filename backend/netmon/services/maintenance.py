@@ -170,6 +170,9 @@ class MaintenanceTracker:
         self._covered: dict[int, tuple[int, str, datetime]] = {}
         self._active: dict[int, Occurrence] = {}
         self._names: dict[int, dict[str, Any]] = {}
+        # [infra-S1] device -> (window id, window name): devices covered by a follow window only
+        # through their `runs_on` relation (the VMs on a host in maintenance mode)
+        self._via: dict[int, tuple[int, str]] = {}
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
@@ -220,6 +223,7 @@ class MaintenanceTracker:
     def reset_state(self) -> None:
         """Forget the previous evaluation (tests, after the tables were truncated)."""
         self._active, self._covered, self._names = {}, {}, {}
+        self._via = {}
         self.windows = []
         self._initialized = False
 
@@ -233,7 +237,8 @@ class MaintenanceTracker:
                 await session.execute(
                     text(
                         "SELECT id, name, enabled, scope, group_id, device_id, kind, starts_at, "
-                        "ends_at, weekdays, start_time, duration_min FROM maintenance_windows"
+                        "ends_at, weekdays, start_time, duration_min, infra_follow "
+                        "FROM maintenance_windows"
                     )
                 )
             ).all()
@@ -260,7 +265,25 @@ class MaintenanceTracker:
                 for r in await session.execute(text("SELECT id, parent_id FROM groups"))
             }
             devices = (await session.execute(text("SELECT id, group_id, name FROM devices"))).all()
+            # [infra-S1] a host-maintenance follow window also covers the devices whose current
+            # `runs_on` relation points at its device (one query, only while one is active)
+            hosts = [
+                w["device_id"]
+                for w in self.windows
+                if w["id"] in active and w.get("infra_follow") and w["device_id"] is not None
+            ]
+            on_host: dict[int, int] = {}
+            if hosts:
+                for r in await session.execute(
+                    text(
+                        "SELECT from_device_id, to_device_id FROM infra_relations "
+                        "WHERE kind = 'runs_on' AND to_device_id = ANY(:h)"
+                    ),
+                    {"h": hosts},
+                ):
+                    on_host[int(r.from_device_id)] = int(r.to_device_id)
         covered: dict[int, tuple[int, str, datetime]] = {}
+        via: dict[int, tuple[int, str]] = {}
         if active:
             by_id = {w["id"]: w for w in self.windows}
             for d in devices:
@@ -268,11 +291,18 @@ class MaintenanceTracker:
                 best: tuple[int, str, datetime] | None = None
                 for wid, (_, end) in active.items():
                     w = by_id[wid]
-                    if window_covers_device(w, d.id, chain) and (best is None or end > best[2]):
+                    hit = window_covers_device(w, d.id, chain) or (
+                        bool(w.get("infra_follow")) and on_host.get(d.id) == w["device_id"]
+                    )
+                    if hit and (best is None or end > best[2]):
                         best = (wid, w["name"], end)
                 if best is not None:
                     covered[d.id] = best
+                    bw = by_id[best[0]]
+                    if bw.get("infra_follow") and not window_covers_device(bw, d.id, chain):
+                        via[d.id] = (best[0], best[1])
         prev_active, prev_covered = self._active, self._covered
+        prev_via, self._via = self._via, via
         started = [wid for wid in active if wid not in prev_active]
         ended = [wid for wid in prev_active if wid not in active]
         entered = sorted(set(covered) - set(prev_covered))
@@ -288,6 +318,8 @@ class MaintenanceTracker:
         self._initialized = True
         if not initial and (started or ended):
             await self._write_events(started, ended, devices, now)
+        if not initial and via != prev_via:
+            await self._write_via_events(prev_via, via, devices, now)
         if not initial and (started or ended or entered or left):
             self.rt.hub.broadcast(
                 "maintenance.changed",
@@ -340,6 +372,48 @@ class MaintenanceTracker:
                 await session.commit()
         except Exception:  # noqa: BLE001
             log.exception("Cannot write maintenance events")
+            return
+        events_svc.published(self.rt, evs)
+
+    async def _write_via_events(
+        self,
+        prev: dict[int, tuple[int, str]],
+        cur: dict[int, tuple[int, str]],
+        devices: Any,
+        now: datetime,
+    ) -> None:
+        """[infra-S1] A device covered by a host-maintenance follow window only through its
+        `runs_on` relation gets its own device-scoped `maintenance` started / ended events (the
+        window's name), so availability reports, which read those events per device, count the
+        time as maintenance for the VMs as well as for the host. Written on a change of that
+        coverage only (enter, leave, vMotion to another host, window end); bounded by the VMs on
+        the hosts in maintenance."""
+        from netmon.services import events as events_svc
+
+        dev_names = {d.id: d.name for d in devices}
+        evs = []
+        try:
+            async with self.rt.sessionmaker() as session:
+                for did in sorted(set(prev) | set(cur)):
+                    old, new = prev.get(did), cur.get(did)
+                    if old == new:
+                        continue
+                    for item, verb in ((old, "ended"), (new, "started")):
+                        if item is None or did not in dev_names:
+                            continue
+                        evs.append(
+                            await events_svc.add_event(
+                                session,
+                                "maintenance",
+                                f'Maintenance "{item[1]}" {verb}',
+                                time=now,
+                                device_id=did,
+                                device_name=dev_names[did],
+                            )
+                        )
+                await session.commit()
+        except Exception:  # noqa: BLE001
+            log.exception("Cannot write maintenance events of follow-window coverage")
             return
         events_svc.published(self.rt, evs)
 

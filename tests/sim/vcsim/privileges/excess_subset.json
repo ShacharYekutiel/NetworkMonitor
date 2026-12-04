@@ -1,0 +1,6 @@
+{
+  "description": "A subset of excess.json (VM power-off only beyond read): an earlier acceptance of excess.json keeps applying (data-model: a smaller set that is a subset keeps the acceptance).",
+  "privilege_list": "universe.txt",
+  "granted": {"*": ["System.Anonymous", "System.Read", "System.View", "VirtualMachine.Interact.PowerOff"]},
+  "methods": {"HasPrivilegeOnEntities": "answer", "FetchUserPrivilegeOnEntities": "answer"}
+}

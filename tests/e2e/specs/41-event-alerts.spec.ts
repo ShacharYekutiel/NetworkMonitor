@@ -156,11 +156,14 @@ test('syslog <187> (err) -> syslog sensor warning; auto-clear after 30 min via t
   await setClock(admin, 31 * 60);
   try {
     await waitSensorStatus(syslogSensor.id, 'up', 45_000);
+    // keep the shifted clock until the recovery is sent: the alert engine schedules the send at the
+    // (shifted) time of the status change, which may be committed after the sensor already reads
+    // "up"; a clock reset before that leaves the send due 31 min in the future (as in spec 43)
+    await expect.poll(async () => (await hooks(HOOK)).map((r) => [r.body.sensor?.id, r.body.new_status]), { timeout: 20_000 })
+      .toEqual([[syslogSensor.id, 'warning'], [syslogSensor.id, 'up']]);
   } finally {
     await resetClock(admin);
   }
-  await expect.poll(async () => (await hooks(HOOK)).map((r) => [r.body.sensor?.id, r.body.new_status]), { timeout: 20_000 })
-    .toEqual([[syslogSensor.id, 'warning'], [syslogSensor.id, 'up']]);
 });
 
 test('acknowledge works on an event sensor and is cleared by the next status change', async () => {

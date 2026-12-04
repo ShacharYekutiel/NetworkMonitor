@@ -114,6 +114,28 @@ npm run lint && npm test -- --run && npm run build      # build → frontend/dis
 - `tests/integration`: pytest against a running instance (`BASE_URL`, `DATABASE_URL`).
 - `tests/sim`: snmpsim recordings (`.snmprec`) and helper targets (HTTP, TCP, DNS).
 
+## CI
+- `.github/workflows/ci.yml` runs the full suites on every push (and on pull requests from forks only).
+  The main ruleset requires `backend (timescaledb)`, `backend (postgres)`, `frontend`, `docker` and
+  `scripts`. On a same-repo pull request every job is skipped, and a job with a required name is renamed
+  `... (same-repo PR, see the push run)`.
+- The backend suite runs in shards ([infra-S3]). `backend shard plan` runs
+  `.github/scripts/backend-shards.py check`, which fails if a test file is in no shard or in two. Then
+  `backend shard N/M (timescaledb)` and `backend shard N/M (postgres)` each run one pytest process on
+  `backend-shards.py list N`. Each shard first checks the plan against `pytest --collect-only -q`.
+  The required `backend (<db>)` jobs only aggregate: with `if: always()`, they fail unless the plan and
+  every shard of their DB mode succeeded.
+- The plan is computed. Test files are dealt out longest first, by the per-file TimescaleDB durations in
+  `.github/scripts/backend-durations.txt`. A new file weighs the median until the next refresh, and
+  `check` lists such files. Refresh the durations with `backend-shards.py durations` from the
+  `backend-junit-timescaledb-*` artifacts of a green push run, when the shards' pytest times drift
+  more than ~2 min apart.
+- `SHARDS = 4` in `backend-shards.py`: one TimescaleDB shard runs ~8 min of pytest on a typical
+  runner, ~13 min on the slowest seen (1.6x), plus 1-3.5 min of setup, so the job stays under 20 min
+  (timeout 30). Raise `SHARDS` when a TimescaleDB shard's pytest step regularly passes ~12 min. The
+  matrix and the job names follow it.
+- Run one shard locally: `cd backend && pytest -q $(python3 ../.github/scripts/backend-shards.py list 2)`.
+
 ## Phase 2a notes
 - Backend: keep `netmon.discovery.targets`, `netmon.discovery.classify` and `netmon.templates.builtin` pure
   (no I/O) so they are unit-tested exhaustively (every classification rule and every target form has a test).

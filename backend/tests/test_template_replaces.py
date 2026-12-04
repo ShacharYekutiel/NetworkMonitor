@@ -182,7 +182,7 @@ def test_library_templates_with_replaces() -> None:
     from netmon.templates.library import load_dir
 
     root = Path(__file__).resolve().parents[1] / "netmon" / "templates" / "library"
-    templates, errors = load_dir(root, "library")
+    templates, errors = load_dir(root, "builtin")  # as the registry loads the library
     assert errors == []
     got = {t["id"]: t["replaces"] for t in templates if t["replaces"]}
     assert got == {

@@ -522,3 +522,260 @@ async def test_loopback_setting_and_sensor_api(
     ]
     assert "blocked by the egress filter" in caplog.text and "local hook" in caplog.text
     await asyncio.sleep(0)
+
+
+async def test_pinned_request_keeps_a_callers_sni_hostname(
+    production_filter: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard sets SNI to the original host, but a caller's own sni_hostname (http_get vhost)
+    is kept; the connection still goes only to the checked address."""
+    seen: list[tuple[str, str | None]] = []
+
+    class Inner(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            seen.append((request.url.host, request.extensions.get("sni_hostname")))
+            return httpx.Response(200)
+
+    looked_up = fake_dns(monkeypatch, {"farm1.example.test": ["93.184.216.34"]})
+    t = egress.GuardedTransport(Inner())
+    await t.handle_async_request(httpx.Request("GET", "https://farm1.example.test/"))
+    await t.handle_async_request(
+        httpx.Request(
+            "GET",
+            "https://farm1.example.test/",
+            extensions={"sni_hostname": "portal.example.test"},
+        )
+    )
+    assert seen == [
+        ("93.184.216.34", "farm1.example.test"),
+        ("93.184.216.34", "portal.example.test"),
+    ]
+    assert looked_up == ["farm1.example.test", "farm1.example.test"]  # the vhost is never resolved
+
+
+# ---------------------------------------------------------------- one TLS pool per server name
+def _test_ca_and_leaf(d: Path, name: str) -> tuple[Path, Path, Path]:
+    """A throwaway CA and a leaf certificate (signed by it) that names only `name`."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.datetime.now(datetime.UTC)
+
+    def cert(subject: str, key: Any, issuer: str, signer: Any, *, ca: bool) -> x509.Certificate:
+        b = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]))
+            .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer)]))
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=2))
+            .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+        )
+        if ca:
+            b = b.add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    key_cert_sign=True,
+                    crl_sign=True,
+                    content_commitment=False,
+                    key_encipherment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            ).add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
+            )
+        else:
+            b = b.add_extension(
+                x509.SubjectAlternativeName([x509.DNSName(subject)]), critical=False
+            ).add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()),
+                critical=False,
+            )
+        return b.sign(signer, hashes.SHA256())
+
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    ca = cert("netmon test CA", ca_key, "netmon test CA", ca_key, ca=True)
+    leaf = cert(name, leaf_key, "netmon test CA", ca_key, ca=False)
+    pem = serialization.Encoding.PEM
+    (d / "ca.pem").write_bytes(ca.public_bytes(pem))
+    (d / "leaf.pem").write_bytes(leaf.public_bytes(pem))
+    (d / "leaf.key").write_bytes(
+        leaf_key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    return d / "ca.pem", d / "leaf.pem", d / "leaf.key"
+
+
+class _KeepAliveTarget(_Target):
+    protocol_version = "HTTP/1.1"  # keep-alive: the client pools the connection
+    peers: list[tuple[str, int]] = []
+
+    def _answer(self) -> None:
+        type(self).peers.append(self.client_address)
+        super()._answer()
+
+    do_GET = do_POST = _answer  # noqa: N815
+
+
+@pytest.fixture
+def one_name_tls(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]]]:
+    """A keep-alive HTTPS server on 127.0.0.1 whose certificate (from a throwaway test CA)
+    names only good.test; yields (port, client context trusting the CA, handler, SNI log)."""
+    ca, leaf, key = _test_ca_and_leaf(tmp_path_factory.mktemp("tls-onename"), "good.test")
+    sni: list[str] = []
+    handler = type("Handler", (_KeepAliveTarget,), {"seen": [], "peers": [], "redirect_to": None})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    sctx.load_cert_chain(leaf, key)
+    sctx.sni_callback = lambda sock, name, c: sni.append(name or "")
+    server.socket = sctx.wrap_socket(server.socket, server_side=True)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_address[1], ssl.create_default_context(cafile=str(ca)), handler, sni
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+ONE_ADDRESS = {"good.test": ["127.0.0.1"], "bad.test": ["127.0.0.1"]}
+
+
+async def test_tls_connection_is_not_reused_for_another_name_on_the_same_address(
+    loopback_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+    one_name_tls: tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]],
+) -> None:
+    """good.test and bad.test resolve to the same address. The pinned URL (the IP) is the
+    httpx pool key, so without a pool per TLS name the request to bad.test rode the open
+    good.test connection: no SNI for bad.test, no certificate name check, HTTP 200."""
+    port, verify, handler, sni = one_name_tls
+    fake_dns(monkeypatch, ONE_ADDRESS)
+    async with egress.guarded_client(verify=verify, trust_env=False, timeout=5) as client:
+        assert (await client.get(f"https://good.test:{port}/")).status_code == 200
+        with pytest.raises(httpx.ConnectError, match="(?i)certificate"):
+            await client.get(f"https://bad.test:{port}/")
+    assert sni == ["good.test", "bad.test"]
+    assert [s["host"] for s in handler.seen] == [f"good.test:{port}"]
+    # the same through a redirect hop (the case of every guarded caller today)
+    handler.redirect_to = f"https://bad.test:{port}/final"
+    async with egress.guarded_client(
+        verify=verify, trust_env=False, timeout=5, follow_redirects=True
+    ) as client:
+        with pytest.raises(httpx.ConnectError, match="(?i)certificate"):
+            await client.get(f"https://good.test:{port}/redirect")
+    # and the HTTP sensor (its own client per run, following redirects)
+    r = await http_check.run(ctx("http", {"url": f"https://good.test:{port}/redirect"}))
+    assert not r.ok and "certificate" in r.message.lower(), r.message
+
+
+async def test_callers_sni_hostname_gets_its_own_tls_connection(
+    loopback_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+    one_name_tls: tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]],
+) -> None:
+    """http_get vhost: the same URL with sni_hostname good.test, then a name the certificate
+    does not cover; the second must do its own handshake and fail the name check."""
+    port, verify, handler, sni = one_name_tls
+    fake_dns(monkeypatch, ONE_ADDRESS)
+    url = f"https://good.test:{port}/"
+    async with egress.guarded_client(verify=verify, trust_env=False, timeout=5) as client:
+        r = await client.get(
+            url, headers={"Host": "good.test"}, extensions={"sni_hostname": "good.test"}
+        )
+        assert r.status_code == 200
+        with pytest.raises(httpx.ConnectError, match="(?i)certificate"):
+            await client.get(
+                url, headers={"Host": "wrong.test"}, extensions={"sni_hostname": "wrong.test"}
+            )
+        # the name it was opened for still uses its pooled connection
+        r = await client.get(
+            url, headers={"Host": "good.test"}, extensions={"sni_hostname": "GOOD.test."}
+        )
+        assert r.status_code == 200
+    assert sni == ["good.test", "wrong.test"]
+    assert len(set(handler.peers)) == 1 and len(handler.peers) == 2
+
+
+async def test_same_name_keeps_reusing_its_tls_connection(
+    loopback_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+    one_name_tls: tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]],
+) -> None:
+    port, verify, handler, sni = one_name_tls
+    fake_dns(monkeypatch, ONE_ADDRESS)
+    async with egress.guarded_client(verify=verify, trust_env=False, timeout=5) as client:
+        for _ in range(3):
+            assert (await client.get(f"https://good.test:{port}/")).status_code == 200
+        transport = client._transport  # noqa: SLF001
+        assert isinstance(transport, egress.GuardedTransport)
+        assert list(transport._by_tls_name.values()) == [transport.inner]  # noqa: SLF001
+    assert sni == ["good.test"]  # one handshake
+    assert len(handler.peers) == 3 and len(set(handler.peers)) == 1  # one connection
+
+
+@pytest.mark.parametrize("proxy", [None, "http://proxy.example.test:3128"])
+def test_tls_pool_per_name_copies_the_transport_settings(proxy: str | None) -> None:
+    """Fails loudly if httpcore moves the pool attributes `_fresh_transport` relies on. The
+    per-name pool has every setting of the client's transport and no shared state."""
+    import httpcore
+
+    verify = ssl.create_default_context()
+    inner = httpx.AsyncHTTPTransport(
+        verify=verify,
+        http2=False,
+        retries=2,
+        limits=httpx.Limits(max_connections=7, max_keepalive_connections=3, keepalive_expiry=9),
+        proxy=proxy,
+    )
+    t = egress.GuardedTransport(inner, mode=egress.PIN if proxy is None else egress.CHECK)
+
+    def req(host: str, sni: str | None = None, scheme: str = "https") -> httpx.Request:
+        ext = {"sni_hostname": sni} if sni else {}
+        return httpx.Request("GET", f"{scheme}://{host}/", extensions=ext)
+
+    a = t._tls_inner(req("10.0.0.1", "a.test"))  # noqa: SLF001
+    b = t._tls_inner(req("10.0.0.1", "b.test"))  # noqa: SLF001
+    assert a is inner and b is not inner and isinstance(b, httpx.AsyncHTTPTransport)
+    assert t._tls_inner(req("10.0.0.1", "A.test.")) is a  # noqa: SLF001
+    assert t._tls_inner(req("b.test")) is b  # noqa: SLF001 - no extension: the URL host
+    assert t._tls_inner(req("c.test", scheme="http")) is inner  # noqa: SLF001 - no TLS
+    old, new = vars(inner._pool), vars(b._pool)  # noqa: SLF001
+    assert type(b._pool) is type(inner._pool)  # noqa: SLF001
+    assert isinstance(b._pool, httpcore.AsyncConnectionPool)  # noqa: SLF001
+    assert old.keys() == new.keys() and set(egress._POOL_STATE) <= old.keys()  # noqa: SLF001
+    for k, v in old.items():
+        if k in egress._POOL_STATE:  # noqa: SLF001
+            assert new[k] is not v
+        else:
+            assert new[k] is v or new[k] == v, k
+    assert new["_ssl_context"] is verify and new["_max_connections"] == 7
+    assert new["_connections"] == [] and new["_requests"] == []
+    assert set(vars(b)) == set(vars(inner)) == {"_pool"}
+
+
+async def test_a_tls_failure_on_one_address_is_not_hidden_by_a_later_refusal(
+    loopback_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+    one_name_tls: tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]],
+) -> None:
+    """bad.test has two addresses: the first answers with a certificate for another name, the
+    second refuses. The next address is tried, and the error reported is the TLS one."""
+    port, verify, _handler, sni = one_name_tls
+    fake_dns(monkeypatch, {"bad.test": ["127.0.0.1", "127.0.0.2"]})
+    async with egress.guarded_client(verify=verify, trust_env=False, timeout=5) as client:
+        with pytest.raises(httpx.ConnectError, match="(?i)certificate"):
+            await client.get(f"https://bad.test:{port}/")
+    assert sni == ["bad.test"]

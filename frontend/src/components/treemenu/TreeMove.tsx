@@ -18,6 +18,7 @@ import { endpoints, qk } from '../../api/endpoints';
 import type { TreeGroup, TreeMoveEffect, TreeMoveSide } from '../../api/types';
 import { isApiError } from '../../api/client';
 import { useAuth } from '../../hooks/auth';
+import { useMoveWarnings } from '../../hooks/moveWarnings';
 import { useTree } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
 import {
@@ -113,6 +114,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
   const tree = useTree();
   const qc = useQueryClient();
   const toast = useToast();
+  const moveWarnings = useMoveWarnings(); // [infra-S7] NL-V 5
   const [selection, setSel] = useState<ReadonlySet<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [drag, setDragState] = useState<TreeDrag | null>(null);
@@ -244,6 +246,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
       setSel(new Set());
       setStep(null);
       toast.push('success', t('treeMove.done', { target: targetName(t, ixRef.current, s.target) }));
+      moveWarnings(r);
     },
   });
 

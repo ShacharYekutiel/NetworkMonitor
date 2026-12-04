@@ -1,0 +1,98 @@
+# [infra QA] F0-Q1 fixture for the instance-set checks of i09 (F0-05, data-model § Sync): a second schema-2 template
+# on the HTTP appliance simulator (tests/sim/httpapp/appliance.py), firmware 2.x.
+#   volumes   - a sensor per online volume, max 2: the simulator's 3 online volumes -> 2 with a sensor, 1 capped,
+#               1 offline row without a sensor (rows 4 = instances 4 = with_sensor 2 + capped 1 + rows_only 1);
+#               missing_policy alert: a volume that disappears is kept, present = false, its sensor down
+#   services  - attributes-only (no `sensor:`): 6 rows, no per-row sensor
+#   rollup    - stopped services over the attributes-only set: 3 (snapshot_scheduler, telemetry, legacy_ftp)
+schema: 2
+id: qa_sets
+version: 1
+vendor: null
+verified: false
+verified_note: "Simulator fixture"
+name: {en: "QA appliance sets", he: "מכשיר בדיקה - קבוצות"}
+description: {en: "Instance sets of the test simulator", he: "קבוצות פריטים של סימולטור הבדיקות"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+applies_to: {infra_kind: [service, server]}
+coverage_date: "2026-12-01"
+supported_versions: [">=2.0,<3.0"]
+version_probe: {query: about, field: version, parse: dotted}
+priority_class: inventory
+params:
+  - {key: port, type: integer, default: 8080, min: 1, max: 65535, label: {en: "API port", he: "פורט API"}}
+queries:
+  - id: about
+    name: {en: "Product information", he: "פרטי המוצר"}
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: {param: port}
+    path: /api/about
+    extract:
+      - {field: version, json_pointer: /version}
+  - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
+    kind: http_get
+    interval_s: 60
+    scheme: http
+    port: {param: port}
+    path: /api/v2/volumes
+    rows: /items
+    extract:
+      - {field: id, json_pointer: /id}
+      - {field: label, json_pointer: /label}
+      - {field: capacity, json_pointer: /capacity_bytes}
+      - {field: free, json_pointer: /free_bytes}
+      - {field: online, json_pointer: /online}
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    kind: http_get
+    interval_s: 60
+    scheme: http
+    port: {param: port}
+    path: /api/v2/services
+    rows: /items
+    extract:
+      - {field: name, json_pointer: /name}
+      - {field: state, json_pointer: /state}
+      - {field: start_mode, json_pointer: /start_mode}
+instance_sets:
+  - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
+    query: volumes
+    key: id
+    label: label
+    attributes: [capacity, free, online]
+    auto_add:
+      - [{field: online, op: equals, value: true}]
+    max: 2
+    missing_policy: alert
+    sync_interval_s: 600
+    sensor:
+      name: {en: "Volume {label}", he: "כרך {label}"}
+      channels:
+        - key: used_pct
+          unit: "%"
+          compute: {op: pct_used, total: capacity, free: free}
+          warning_max: 85
+          down_max: 95
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    query: services
+    key: name
+    label: name
+    attributes: [state, start_mode]
+    max: 100
+    missing_policy: warning
+rollups:
+  - id: stopped_services
+    name: {en: "Stopped services", he: "שירותים שנעצרו"}
+    set: services
+    list_field: label
+    channels:
+      - key: stopped
+        compute: {op: count_where, where: {field: state, op: equals, value: stopped}}
+        warning_max: 0

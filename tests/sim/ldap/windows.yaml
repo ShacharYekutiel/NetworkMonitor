@@ -1,0 +1,59 @@
+# [infra-S3] S3-Q1 / S3-Q2 fake AD for the Windows computer import (architecture § IT.8.8; plan S3-10 tests).
+# Loaded by tests/sim/ldap/fake_ad.py (`computers:` entries). SYNTHETIC: invented names, example.test only.
+# No password here: the test passes one per run (`load_directory` dict / `fake_ad.py --password-stdin`).
+#
+# OU=Servers,OU=Example: 25 server computers (the `infra_ad_import_max` 10 → capped test), of which
+#   qa-srv-03 disabled (uac 4098), qa-srv-04 stale (200 days), qa-srv-05 without dNSHostName;
+# OU=Workstations,OU=Example: two Windows 11 desktops (skipped by "server OS only");
+# OU=Branch,OU=Servers,OU=Example: one server in a child OU (the OU tree); qa-dup / qa-dup: two computers of the
+#   same name in two OUs (ambiguous matching);
+# CN=Computers: the default container, one server.
+domain: example.test
+netbios_domain: EXAMPLE
+base_dn: DC=example,DC=test
+users_ou: OU=Users,OU=Example
+groups_ou: OU=Groups
+
+groups:
+  - name: Domain Users
+
+users:
+  - sam: svc-read
+    cn: svc-read
+    ou: OU=Service Accounts,OU=Example
+    upn: svc-read@example.test
+    display_name: NetworkMonitor read-only (WinRM)
+    groups: [Domain Users]
+
+computers:
+  - {name: qa-srv-01, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-02, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-03, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)", uac: 4098}
+  - {name: qa-srv-04, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)", last_logon_days: 200}
+  - {name: qa-srv-05, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)", dns: null}
+  - {name: qa-srv-06, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-07, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-08, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-09, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-10, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-11, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-12, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-13, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-14, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-15, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-16, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-17, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-18, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-19, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-20, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-21, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-22, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-23, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-srv-24, ou: "OU=Servers,OU=Example", os: "Windows Server 2019 Datacenter", os_version: "10.0 (17763)"}
+  - {name: qa-srv-25, ou: "OU=Servers,OU=Example", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}
+  - {name: qa-ws-01, ou: "OU=Workstations,OU=Example", os: "Windows 11 Enterprise", os_version: "10.0 (26100)"}
+  - {name: qa-ws-02, ou: "OU=Workstations,OU=Example", os: "Windows 11 Enterprise", os_version: "10.0 (22631)"}
+  - {name: qa-branch-01, ou: "OU=Branch,OU=Servers,OU=Example", os: "Windows Server 2025 Standard", os_version: "10.0 (26100)"}
+  - {name: qa-dup, ou: "OU=Branch,OU=Servers,OU=Example", dns: qa-dup.branch.example.test, os: "Windows Server 2016 Standard", os_version: "10.0 (14393)"}
+  - {name: qa-dup, ou: "OU=Workstations,OU=Example", dns: qa-dup.ws.example.test, os: "Windows Server 2016 Standard", os_version: "10.0 (14393)"}
+  - {name: qa-default-01, ou: "CN=Computers", os: "Windows Server 2022 Standard", os_version: "10.0 (20348)"}

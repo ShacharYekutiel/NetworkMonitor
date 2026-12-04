@@ -189,6 +189,8 @@ def device_out(
         "host": d.host,
         "description": d.description,
         "enabled": d.enabled,
+        # [infra-F0] only on infrastructure devices: a network device's object is unchanged
+        **({"infra_kind": d.infra_kind} if getattr(d, "infra_kind", None) else {}),
         "snmp_credentials": snmp_out(_own_creds("snmp", "device", d, inv), "device", d.id),
         **credential_modes_out("device", d, inv),  # [profiles]
         "effective_snmp_source": source,
@@ -324,6 +326,16 @@ def channel_out(c: Any) -> dict[str, Any]:
     }
 
 
+def _with_bounds(out: dict[str, Any], s: Any) -> dict[str, Any]:
+    """[infra-S5] a channel with setting-bound thresholds also carries `effective_thresholds`
+    (bound → `{value, source: sensor | param | setting, setting, param}`, as last evaluated;
+    absent for every other channel)."""
+    eff = ((getattr(s, "state", None) or {}).get("infra_bounds") or {}).get(out["key"])
+    if eff:
+        out["effective_thresholds"] = eff
+    return out
+
+
 def ordered_channels(sensor: Any) -> list[Any]:
     tdef = SENSOR_TYPES.get(sensor.type)
     order = {ch.key: i for i, ch in enumerate(tdef.channels)} if tdef else {}
@@ -353,6 +365,43 @@ def acknowledgement_out(s: Any) -> dict[str, Any] | None:
     }
 
 
+def _binding_ref(s: Any) -> dict[str, Any] | None:
+    """[infra-F0] `Sensor.binding` of a binding-only sensor (F0-07a)."""
+    from netmon.infra.bindings.service import sensor_binding_ref
+
+    return sensor_binding_ref(s.config, getattr(s, "origin", None))
+
+
+def _stretched(s: Any) -> int | None:
+    """[infra-F0] F0-09 `Sensor.stretched_interval_s` (null unless the load stretched it)."""
+    from netmon.infra.load import stretched_interval_s
+
+    return stretched_interval_s(s.id)
+
+
+def _primary_channel(s: Any, tdef: Any) -> str:
+    """The type's primary channel; [infra-F0] a binding-only type has no fixed channels: its
+    primary is the snapshot's, stored as the sensor's first channel row."""
+    if tdef is None:
+        return ""
+    if tdef.binding_only:
+        chans = list(getattr(s, "channels", None) or [])
+        return chans[0].key if chans else ""
+    return tdef.primary_channel
+
+
+def _forecast(s: Any, tdef: Any) -> dict[str, Any]:
+    if tdef is None or not tdef.binding_only:
+        return {}
+    state = getattr(s, "state", None)
+    if not state or "infra_forecast_state" not in state:
+        return {}
+    from netmon.infra.sets.forecast import sensor_out as forecast_out
+
+    out = forecast_out(state)
+    return {} if out is None else {"forecast": out}
+
+
 def sensor_out(
     s: Any,
     device_name: str,
@@ -376,13 +425,25 @@ def sensor_out(
         "type": s.type,
         "config": public_config(s.type, s.config, reveal_secrets),
         "interval_s": s.interval_s,
+        # [infra-F0] binding sensors only (a network sensor's object is unchanged): the binding
+        # it belongs to (filled by F0-07a) and the interval used while degraded (F0-09)
+        **(
+            {"binding": _binding_ref(s), "stretched_interval_s": _stretched(s)}
+            if tdef is not None and tdef.binding_only
+            else {}
+        ),
+        # [infra-S1] S1-15 capacity forecast: the stored last evaluation (no computation, no
+        # query per row); present only when a `forecast_days` channel has been evaluated
+        **_forecast(s, tdef),
         "enabled": s.enabled,
         "status": s.status,
         "status_message": s.status_message,
         "last_check_at": iso(s.last_check_at),
         "last_status_change_at": iso(s.last_status_change_at),
-        "primary_channel": tdef.primary_channel if tdef else "",
-        "channels": [channel_out(c) for c in ordered_channels(s)],
+        "primary_channel": _primary_channel(s, tdef),
+        "channels": [
+            _with_bounds(channel_out(c), s) for c in ordered_channels(s)
+        ],  # [infra-S5] setting-bound thresholds: `effective_thresholds`
         "sort_order": s.sort_order,
         "impact": getattr(s, "impact", None) or "critical",  # [1.3]
         "acknowledgement": acknowledgement_out(s),

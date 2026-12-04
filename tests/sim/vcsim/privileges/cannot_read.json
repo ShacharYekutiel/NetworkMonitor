@@ -1,0 +1,6 @@
+{
+  "description": "Privileges cannot be read: both HasPrivilegeOnEntities and FetchUserPrivilegeOnEntities answer MethodNotFound (the 'method missing' fixture of the contract). Expected product state: unknown, privilege_method none, warning only.",
+  "privilege_list": "universe.txt",
+  "granted": {"*": ["System.Anonymous", "System.Read", "System.View"]},
+  "methods": {"HasPrivilegeOnEntities": "method_not_found", "FetchUserPrivilegeOnEntities": "method_not_found"}
+}

@@ -5,6 +5,7 @@ import { ingestOn } from './features';
 
 export type MenuIconKey =
   | 'home'
+  | 'dashboards'
   | 'assistant'
   | 'events'
   | 'deviceIncidents'
@@ -16,6 +17,7 @@ export type MenuIconKey =
   | 'backups'
   | 'discovery'
   | 'templates'
+  | 'vms'
   | 'maintenance'
   | 'reports'
   | 'notifications'
@@ -36,16 +38,32 @@ export type MenuItem = {
 };
 export type MenuSection = { key: string; items: MenuItem[] };
 
-type Ctx = { isAdmin: boolean; features: Partial<Features> };
+type Ctx = {
+  isAdmin: boolean;
+  features: Partial<Features>;
+  /** [dash-D1] the `dashboards` toggle (an infra-line feature, not in FEATURE_NAMES) */
+  dashboards?: boolean;
+  /** [infra-S1] the `infra_virtualization` toggle: the VM list */
+  vms?: boolean;
+  /** [infra-S3] the `infra_servers` toggle: the Windows servers' rights */
+  servers?: boolean;
+};
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
-export function menuSections({ isAdmin, features: f }: Ctx): MenuSection[] {
+export function menuSections({ isAdmin, features: f, dashboards, vms, servers }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
     {
       key: 'monitor',
       items: [
         { key: 'dashboard', to: '/', label: 'nav.dashboard', icon: 'home' },
+        // [dash-D1]
+        on(dashboards) && {
+          key: 'dashboards',
+          to: '/dashboards',
+          label: 'infra.dash.menu',
+          icon: 'dashboards',
+        },
         isAdmin &&
           on(f.assistant) && {
             key: 'assistant',
@@ -89,6 +107,8 @@ export function menuSections({ isAdmin, features: f }: Ctx): MenuSection[] {
           icon: 'discovery',
         },
         { key: 'templates', to: '/templates', label: 'nav.templates', icon: 'templates' },
+        on(vms) && { key: 'vms', to: '/infra/vms', label: 'infra.s1.menu', icon: 'vms' }, // [infra-S1]
+        on(servers) && { key: 'servers', to: '/infra/servers', label: 'infra.s3.menu', icon: 'vms' }, // [infra-S3]
       ],
     },
     {

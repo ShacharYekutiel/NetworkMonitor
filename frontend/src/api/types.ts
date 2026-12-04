@@ -312,6 +312,8 @@ export type Group = {
   effective_alert_grouping?: EffectiveAlertGrouping | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 export type Device = {
@@ -363,6 +365,8 @@ export type Device = {
   active_device_incident?: DeviceIncidentRef | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 // ---------------------------------------------------------------------------
@@ -573,7 +577,8 @@ export type EventKind =
   | 'new_device'
   | 'sensor_flapping' // [if-noise] one row per flapping episode of a polled sensor
   | 'alert_grouped' // [grouping] absorbed into a device incident (no separate message)
-  | 'notification_held'; // [grouping] a problem notification is held (why, until when)
+  | 'notification_held' // [grouping] a problem notification is held (why, until when)
+  | 'infra_vendor_event'; // [infra-S2] an event read from a storage array (EMS); offered as a filter only while `infra_storage` is ON
 export const EVENT_KINDS: EventKind[] = [
   'status_change',
   'notification',
@@ -764,7 +769,12 @@ export type TreeMoveResult = {
   target_group_id: number | null;
   moved: { device_ids: number[]; group_ids: number[] };
   skipped: { device_ids: number[]; group_ids: number[] };
+  /** [infra-S7] NL-V 5 (always sent by the move; optional for older servers) */
+  warnings?: MoveWarning[];
 };
+
+/** [infra-S7] NL-V 5: a moved device whose vhost check will not send its HTTP credential's login. */
+export type MoveWarning = { code: 'vhost_credential_not_sent'; device_id: number; device: string };
 
 // Sensor type definitions
 export type ConfigFieldType =
@@ -1700,6 +1710,8 @@ export type ImportResponse = {
     ssh_profile_id?: number | null;
   }[];
   errors: { result_id: number; code: ImportErrorCode; message: string; device_id: number | null }[];
+  /** [infra-S7] NL-V 5 (always sent; [] today: new devices have no binding yet) */
+  warnings?: MoveWarning[];
 };
 
 export type StorageType =
@@ -1724,7 +1736,8 @@ export type Acknowledgement = {
   status: 'down' | 'warning';
 };
 
-export type DependencyMode = 'inherit' | 'none' | 'device';
+/** [infra-S1] `infra`: each VM follows its current host (offered while infra_virtualization is ON) */
+export type DependencyMode = 'inherit' | 'none' | 'device' | 'infra';
 export const DEPENDENCY_MODES: DependencyMode[] = ['inherit', 'none', 'device'];
 export type Dependency = {
   mode: DependencyMode;
@@ -1745,7 +1758,8 @@ export type EffectiveDependency = {
   /** the resolved dependency sensor (null = whole device) */
   sensor_id: number | null;
   sensor_name: string | null;
-  source: 'device' | 'group';
+  /** [infra-S1] `infra`: the VM's current host */
+  source: 'device' | 'group' | 'infra';
   /** set when source = group */
   group_id: number | null;
   parent_down: boolean;

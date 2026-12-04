@@ -41,7 +41,7 @@ async def health(rt: RT) -> JSONResponse:
 async def health_details(rt: RT, _user: Viewer) -> dict:
     db_ok = await _db_ok(rt)
     sched = rt.scheduler
-    return {
+    out = {
         "status": "ok" if db_ok else "degraded",
         "version": rt.version,
         "database": "ok" if db_ok else "error",
@@ -75,3 +75,9 @@ async def health_details(rt: RT, _user: Viewer) -> dict:
             else "disabled"
         ),
     }
+    # [infra-F0] IT-X22: the monitoring load state word only, and only while an infra area is
+    # ON (absent otherwise: the answer is exactly as before); `status` is not affected
+    load = getattr(rt, "infra_load", None)
+    if load is not None and load.infra_on():
+        out["infra_load"] = load.state
+    return out

@@ -31,6 +31,13 @@ pytest_plugins = [
     "tests.fixtures_2b3_auth",
     "tests.fixtures_3b_agent",  # [3b] agent / mock
     "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
+    "tests.conftest_vcsim",  # [infra-S1] vcsim + privilege shim fixtures (tests/sim/vcsim)
+    "tests.conftest_ontap",  # [infra-S2] ONTAP REST mock fixtures (tests/sim/ontap)
+    "tests.conftest_winrm",  # [infra-S3] WS-Man (WinRM) simulator fixtures (tests/sim/winrm)
+    "tests.conftest_mssql",  # [infra-S5] `mssql` marker: real SQL Server (nightly), else skip
+    "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
+    "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
+    "tests.conftest_sharepoint",  # [infra-S7] SharePoint HTTP mock + S7 sim data (tests/sim)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
@@ -88,6 +95,20 @@ def _loopback_targets_allowed() -> None:
     from netmon.util import egress
 
     egress.override_loopback(True)
+
+
+@pytest.fixture(autouse=True)
+def _db_mode_restored() -> Any:
+    """[infra-F0] IT-X6 adaptive defaults follow a process-wide DB mode that every
+    `Runtime.start` sets (`services.settings.set_db_mode`). A test that starts a second runtime
+    in the other mode (e.g. a plain-mode fallback runtime in a TimescaleDB suite) must not leave
+    that mode behind for the tests after it: restored after every test."""
+    from netmon.services import settings as settings_svc
+
+    saved = dict(settings_svc._DB_MODE)  # noqa: SLF001
+    yield
+    settings_svc._DB_MODE.clear()  # noqa: SLF001
+    settings_svc._DB_MODE.update(saved)  # noqa: SLF001
 
 
 @pytest.fixture(scope="session")

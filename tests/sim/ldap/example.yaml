@@ -25,6 +25,10 @@ groups:
   - name: Helpdesk
     groups: [IT-Team]                # two levels: Helpdesk -> IT-Team -> NetMon-Admins
   - name: Domain Users
+  # [teams-T] team groups: Team-Storage is nested in Team-Servers
+  - name: Team-Servers
+  - name: Team-Storage
+    groups: [Team-Servers]
 
 users:
   - sam: svc-netmon
@@ -74,3 +78,13 @@ users:
     cn: Star User
     display_name: Star User
     groups: [NetMon-Viewers]
+  # [teams-T] team members (viewers): tserver directly in Team-Servers, tstorage in Team-Storage
+  # (and so, nested, in Team-Servers)
+  - sam: tserver
+    cn: Team Server
+    display_name: Team Server
+    groups: [NetMon-Viewers, Team-Servers]
+  - sam: tstorage
+    cn: Team Storage
+    display_name: Team Storage
+    groups: [NetMon-Viewers, Team-Storage]

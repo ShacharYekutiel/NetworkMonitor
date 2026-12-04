@@ -1,0 +1,27 @@
+# [infra-S1] S1-Q0 — pinned vSphere simulator (vcsim, from govmomi). Shell-sourceable KEY=value lines only.
+# Read by fetch.sh (and by CI through fetch.sh). Licence of govmomi / vcsim: Apache-2.0 (LICENSE.txt of the
+# module archive, checked 2026-12-03). vcsim is a test tool: CI and developer machines only, never in the image.
+
+GOVMOMI_TAG=v0.56.2
+GOVMOMI_COMMIT=10a792caabf08426f90d2e58d4a3a41b0a427c0b
+GOVMOMI_LICENSE=Apache-2.0
+
+# --- CI path: the GitHub release asset, checked against a SHA-256 committed here --------------------------------
+RELEASE_ASSET=vcsim_Linux_x86_64.tar.gz
+RELEASE_URL=https://github.com/vmware/govmomi/releases/download/v0.56.2/vcsim_Linux_x86_64.tar.gz
+# The line for vcsim_Linux_x86_64.tar.gz of the release's checksums.txt, read from the official govmomi release on
+# GitHub (URL in RELEASE_SHA256_SOURCE). The tarball downloaded from RELEASE_URL the same day matched it
+# (sha256sum -c). checksums.txt itself had SHA-256 126a43d12c7ac7034087d5eaded80723cb882223b88956016b9b8575aa296972.
+# fetch.sh --release / --auto verify every download against this value (exit 3 on a mismatch, never a build).
+RELEASE_SHA256=4c79fd49d94ffdb7a9095350ff71f38e77e90036bd0bc26b50362219ac88fd13
+RELEASE_SHA256_SOURCE="https://github.com/vmware/govmomi/releases/download/v0.56.2/checksums.txt (read 2026-12-04T17:35Z)"
+
+# --- Fallback path: build from the Go module proxy (module archives verified by Go's checksum database) ----------
+# vcsim is a nested module of govmomi (replace github.com/vmware/govmomi => ../) without its own tag: its
+# pseudo-version names the same commit as the tag above. Both archives are placed side by side and built there.
+GO_TOOLCHAIN=go1.25.5
+GOVMOMI_MODULE=github.com/vmware/govmomi
+GOVMOMI_MODULE_SUM=h1:cCgoNrsi35Yka91004gmDYHTbsDtxs8RC4IkV+Wg81I=
+VCSIM_MODULE=github.com/vmware/govmomi/vcsim
+VCSIM_MODULE_VERSION=v0.0.0-20261026192846-10a792caabf0
+VCSIM_MODULE_SUM=h1:S3vHFy4lUYeACERl17iU8GbUyl9ePZJWIRJeDlwvIx4=

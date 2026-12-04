@@ -1,0 +1,27 @@
+# [infra QA] F0-Q1 broken fixture: the synthetic kind in a library file without NETMON_LOAD_HARNESS=1
+# expected: queries[0].kind: kind synthetic is only available to the load harness
+schema: 2
+id: qa_synthetic
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_synthetic", he: "בדיקה שבורה qa_synthetic"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+queries:
+  - id: about
+    kind: synthetic
+    interval_s: 3600
+    rows: 10
+    fields: 2
+    latency_ms: 0
+    fail_rate: 0
+    churn: 0
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}

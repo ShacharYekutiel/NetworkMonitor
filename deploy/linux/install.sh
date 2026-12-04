@@ -661,6 +661,19 @@ fi
 # Same version on re-run: force the app itself to be replaced (dependencies stay).
 "${VENV}/bin/python" -m pip install -q --no-deps --force-reinstall "$PKG"
 [ -x "${VENV}/bin/netmon" ] || die "The netmon console script was not installed."
+# [infra-S1] pyvmomi (vSphere SOAP API) is a main dependency; the collector imports it lazily,
+# so check it here rather than when VMware monitoring is first turned on.
+"${VENV}/bin/python" -c 'import pyVmomi' >/dev/null 2>&1 \
+  || die "pyvmomi (VMware vSphere support) was not installed into ${VENV}."
+# [infra-S3] pyspnego (WinRM authentication, pure Python, no system package) likewise.
+"${VENV}/bin/python" -c 'import spnego' >/dev/null 2>&1 \
+  || die "pyspnego (Windows server monitoring) was not installed into ${VENV}."
+# [infra-S5] python-tds (SQL Server client, pure Python) and pyOpenSSL (its TLS layer) likewise.
+"${VENV}/bin/python" -c 'import pytds, OpenSSL.SSL' >/dev/null 2>&1 \
+  || die "python-tds / pyOpenSSL (SQL Server monitoring) were not installed into ${VENV}."
+# [infra-S6] psrpcore (Exchange management cmdlets over PSRP, pure Python) likewise.
+"${VENV}/bin/python" -c 'import psrpcore' >/dev/null 2>&1 \
+  || die "psrpcore (Exchange monitoring) was not installed into ${VENV}."
 
 # Make sure the SPA sits next to the installed package (NETMON_FRONTEND_DIST default),
 # even if the package data configuration did not pick it up.
