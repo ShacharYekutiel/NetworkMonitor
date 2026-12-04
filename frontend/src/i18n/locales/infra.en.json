@@ -2834,6 +2834,24 @@
       "cdbOverDown_other": "{{n}} larger than {{gb}} GB (red), set by",
       "cdbNoRed": "No red size limit: 0 in",
       "cdbShownOnly": "Sizes are marked in the table only; the databases' own alerts come from the SQL Server instance."
+    },
+    "views": {
+      "hidden_one": "{{n}} row hidden: on a device you cannot see.",
+      "hidden_other": "{{n}} rows hidden: on devices you cannot see."
+    },
+    "server": {
+      "title": "SharePoint server",
+      "status": "Status",
+      "notRead": "Not read yet.",
+      "noViews": "This binding has no views to show.",
+      "shown": "Showing {{shown}} of {{total}}.",
+      "openViews": "All rows in the Views tab",
+      "view": {
+        "setup": "Setup",
+        "services": "Services",
+        "app_pools": "Application pools",
+        "iis_sites": "IIS sites"
+      }
     }
   }
 }

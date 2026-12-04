@@ -248,6 +248,11 @@ export type ViewPage = {
   capped: boolean;
   next_cursor: string | null;
   prev_cursor: string | null;
+  /**
+   * [infra-S7] foreign views only: rows of bindings the reader may not see (a count, never names);
+   * absent on any other view and on an older server
+   */
+  hidden_rows?: number;
 };
 
 export type CollectionState = {

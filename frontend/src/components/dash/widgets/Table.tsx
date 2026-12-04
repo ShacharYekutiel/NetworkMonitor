@@ -10,7 +10,7 @@ import type {
   WidgetResult,
 } from '../../../api/dashboards';
 import type { ViewPage } from '../../../api/infra';
-import { ViewPageRows } from '../../infra/server/ViewsTab';
+import { HiddenRowsLine, ViewPageRows } from '../../infra/server/ViewsTab';
 import { useInfraT } from '../../../i18n/infra';
 import { useLocalizeMessage } from '../../../hooks/localize';
 import { Button, cx, td, th } from '../../ui';
@@ -113,6 +113,8 @@ function ViewTableWidget({
   return (
     <div data-testid="table-view">
       {p.rows.length ? <ViewPageRows p={p} phone={phone} kiosk={kiosk} /> : <p className="m-0 text-sm text-ink-muted">{ti('f0.views.empty')}</p>}
+      {/* [infra-S7] a foreign view's rows the viewer may not see: a count only */}
+      <HiddenRowsLine p={p} />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
         <span>
           {ti('f0.views.rows', { count: p.total })}

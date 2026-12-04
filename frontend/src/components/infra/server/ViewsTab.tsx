@@ -1,5 +1,7 @@
 // [infra-F0] F0-F1: the Views tab — every view of every binding of the device as a table (cards on
 // a phone), with search and cursor paging; address columns stay left-to-right.
+// [infra-S7] S7-F3: a foreign view's `hidden_rows` (rows of devices the reader may not see) is said
+// under the rows as a count, never names; its `cell_bounds` colours arrive as `cell_status` (IT-X14 marks).
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -242,6 +244,21 @@ export function ViewPageRows({
   );
 }
 
+/** [infra-S7] A foreign view's rows the reader may not see: a count only (absent / 0 → nothing). */
+export function HiddenRowsLine({ p }: { p: ViewPage }) {
+  const ti = useInfraT();
+  const n = p.hidden_rows;
+  if (typeof n !== 'number' || n <= 0) return null;
+  return (
+    <p className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted" data-testid="view-hidden-rows" data-n={n}>
+      <span className="mt-0.5 shrink-0">
+        <StatusGlyph status="unknown" size={13} />
+      </span>
+      {ti('s7.views.hidden', { count: n, n: formatNumber(n, 0) })}
+    </p>
+  );
+}
+
 /** [infra-S2] The in-page anchor of a view's table (links from a card: `?tab=views#<anchor>`). */
 export const viewAnchor = (bindingId: number, view: string) => `infra-view-${bindingId}-${view}`;
 
@@ -293,6 +310,7 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
         ) : (
           <ViewPageRows p={p} phone={phone} />
         )}
+        {p && <HiddenRowsLine p={p} />}
         {p && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
             <span>

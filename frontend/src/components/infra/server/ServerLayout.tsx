@@ -27,6 +27,7 @@ import { FailoverClusterCards } from '../cluster/ClusterCard';
 import { InstanceCards } from '../sql/InstanceCard';
 import { OrgCards } from '../exchange/OrgCard';
 import { FarmCards } from '../sharepoint/FarmCard';
+import { SharePointServerSections } from '../sharepoint/ServerSections';
 import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
 import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
@@ -106,6 +107,8 @@ export function ServerLayout({
       {kind === 'server' && win.data && <SetupClusterBanner host={win.data} />}
       {/* [infra-S5] one card per SQL Server instance binding (nothing while the feature is OFF) */}
       <InstanceCards deviceId={deviceId} />
+      {/* [infra-S7] the SharePoint server sections (nothing while the feature is OFF or unbound) */}
+      {kind === 'server' && <SharePointServerSections deviceId={deviceId} />}
       {/* [infra-S6] the Exchange organisation card (nothing while the feature is OFF) */}
       {kind === 'service' && <OrgCards deviceId={deviceId} />}
       {/* [infra-S7] the SharePoint farm card (nothing while the feature is OFF) */}
