@@ -491,6 +491,8 @@ async def login_settings(session: Any, rt: Any) -> tuple[Any, str | None]:
 
 async def login_source(session: Any, rt: Any, body: Any, page_size: int) -> Source:
     from netmon.api.errors import ApiError, validation_error
+
+    # TODO: switch to auth.ldap.LdapConn / LdapTarget / LdapUnavailable at the main merge
     from netmon.auth import ldap as auth_ldap
     from netmon.util import egress
 
@@ -616,7 +618,7 @@ def preview_items(
         hits, by = match(c, devices)
         ambiguous = len(hits) > 1
         m = hits[0] if len(hits) == 1 else None
-        if ambiguous or (m is None and not c.dns):
+        if ambiguous:
             proposed = "skip"
         elif m is not None:
             proposed = "existing" if int(m.id) in hosts_with_row else "link"
@@ -706,9 +708,6 @@ async def apply_import(
         if how == "link" and (it["match"] is None or it["ambiguous"]):
             res.skipped += 1
             continue
-        if how == "create" and not it["dns_host_name"]:
-            res.skipped += 1  # no host to monitor
-            continue
         todo.append((it, how))
     seen_links: set[int] = set()
     for start in range(0, len(todo), IMPORT_BATCH):
@@ -727,7 +726,8 @@ async def apply_import(
                     dev = Device(
                         group_id=group_id,
                         name=str(it["name"])[:255],
-                        host=str(it["dns_host_name"])[:255],
+                        # no dNSHostName: the computer name (resolved by the search domain)
+                        host=str(it["dns_host_name"] or it["name"])[:255],
                         infra_kind="server",
                         enabled=True,
                     )

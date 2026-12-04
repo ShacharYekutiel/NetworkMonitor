@@ -182,12 +182,12 @@ async def test_credential_source_secret_rule_and_import(
                                "templates": ["windows_server"]})  # fmt: skip
     assert r.status_code == 201, r.text
     res = r.json()
-    assert (res["created"], res["linked"]) == (24, 0) and res["bindings"]["failed"] == 0
+    assert (res["created"], res["linked"]) == (25, 0) and res["bindings"]["failed"] == 0
     async with rt.sessionmaker() as s:
         rows = (await s.execute(text("SELECT count(*) FROM infra_winrm_hosts"))).scalar_one()
         audit_rows = (await s.execute(text("SELECT CAST(changes AS text) FROM audit_log "
                       "WHERE action = 'infra_servers.ad_import'"))).scalars().all()  # fmt: skip
-    assert rows == 24
+    assert rows == 25
     assert len(audit_rows) == 1 and "svc-read" not in audit_rows[0] and pw not in audit_rows[0]
     # re-running offers only what is not a device yet
     r = await admin.post("/api/discovery/ad-import/preview", json=body)
