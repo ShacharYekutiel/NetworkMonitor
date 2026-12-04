@@ -1029,13 +1029,24 @@ async def test_exchange_endpoints_probes_never_send_mail(
         procs.append(p)
         assert p.stdout is not None
         deadline = time.monotonic() + 20
+        seen: list[str] = []
         while time.monotonic() < deadline:
             line = p.stdout.readline()
             if line.startswith(ready):
                 return
+            if line:
+                seen.append(line.rstrip())
             if not line and p.poll() is not None:
                 break
-        raise RuntimeError(f"{cmd[1]} did not start")
+        out = "\n".join(seen[-5:])
+        if "Permission denied" in out or "PermissionError" in out:
+            raise RuntimeError(
+                f"{cmd[1]} could not bind a port below 1024 (the template's real SMTP ports) as a"
+                " non-root user: run as root, or allow low ports with"
+                " `sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0` (as CI does)."
+                f" Output:\n{out}"
+            )
+        raise RuntimeError(f"{cmd[1]} did not start. Output:\n{out}")
 
     def sink(port: int, path: str) -> Any:
         c = http.client.HTTPConnection(addr, controls[port], timeout=10)  # the sink's --host
