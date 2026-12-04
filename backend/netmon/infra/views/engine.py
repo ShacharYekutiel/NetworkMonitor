@@ -132,6 +132,8 @@ class Page:
     prev_cursor: str | None
     sort: tuple[str, str]
     sensor_ids: list[int] = field(default_factory=list)  # of the page's rows (live updates)
+    # [infra-S7] a foreign view's `hidden_rows` / `feature_off` (absent on every other view)
+    extra: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +143,7 @@ class Page:
             "capped": self.capped,
             "next_cursor": self.next_cursor,
             "prev_cursor": self.prev_cursor,
+            **(self.extra or {}),
         }
 
 
@@ -375,10 +378,21 @@ async def evaluate(
     max_rows: int,
     hide_addresses: bool = False,
     reader: Reader | None = None,
+    row_where: Any = None,
 ) -> Page:
     """One page of `view` over the instances of `binding_ids` (callers check visibility of
     those; `reader` bounds what `backed_by` may reach — a view with `backed_by` columns needs
-    it). Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`."""
+    it). Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`.
+
+    [infra-S7] A foreign view (`views[].foreign`, no `set`): `binding_ids` are the farm
+    bindings; `infra/views/foreign.py` chooses the target bindings with the `reader`'s
+    visibility and evaluates the target set here with its `row_where` (the row filter)."""
+    if view.get("foreign") and not view.get("set"):
+        from netmon.infra.views import foreign
+
+        return await foreign.view_page(
+            session, view, binding_ids, req, max_rows, hide_addresses, reader
+        )
     if view.get("objects"):  # [infra-S1] an object view: the inventory objects' row source
         from netmon.infra.views import objects
 
@@ -412,6 +426,8 @@ async def evaluate(
         if s.channel is not None:
             stmt = stmt.outerjoin(sc, and_(sc.sensor_id == I.sensor_id, sc.key == s.channel))
         stmt = stmt.where(_in(ST.binding_id, bids, Integer), ST.set_key == view["set"])
+        if row_where is not None:  # [infra-S7] a foreign view's row filter
+            stmt = stmt.where(row_where)
         if q:
             stmt = stmt.where(_search(view, q, hidden))
         return stmt
