@@ -202,6 +202,20 @@ def compute_channel(
     return ChannelValue(key, None)
 
 
+# [infra-S3] S3-Q1 channels whose value over no rows is defined (count / count_where / sum: 0): an
+# empty result is data, not a missing row. Every other channel reads a value from a row (min / max
+# of nothing have none: those stay "no rows", the more useful text).
+AGGREGATE_OPS = frozenset({"count", "count_where", "sum"})
+
+
+def aggregates_only(channels: list[Mapping[str, Any]]) -> bool:
+    """Whether every channel aggregates the rows (none reads a value from one row)."""
+    return bool(channels) and all(
+        c.get("from") is None and (c.get("compute") or {}).get("op") in AGGREGATE_OPS
+        for c in channels
+    )
+
+
 def _has_forecast(t: Any) -> bool:
     """[infra-S1] S1-15 whether a target has a `forecast_days` channel."""
     d = ((t.set_def or {}).get("sensor") or {}) if t.kind == "instance" else (t.definition or {})
@@ -604,7 +618,9 @@ def evaluate_target(
         defs = (sd.get("sensor") or {}).get("channels") or []
     else:
         defs = d.get("channels") or []
-        if not rows and t.kind == "sensor":
+        if not rows and t.kind == "sensor" and not aggregates_only(defs):
+            # [infra-S3] S3-Q1: a sensor that reads a value from a row has none; one whose
+            # channels all aggregate the rows (count / sum …) is evaluated: 0 errors is data
             return _no_data("No data: the query returned no rows", at, channel_rows)
         if t.kind == "rollup" and set_view is not None:
             # [F0-05] a rollup is computed over the set's instances (the classified rows:
@@ -748,6 +764,11 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 from netmon.infra.storage import sources as st_sources
 
                 if await st_sources.apply_result(session, rt, dev, res):
+                    marks_changed.append(dev.id)
+            elif res.source == "winrm":  # [infra-S3] S3-08 the server's privilege state
+                from netmon.infra.servers import hosts as server_hosts
+
+                if await server_hosts.apply_result(session, rt, dev, res):
                     marks_changed.append(dev.id)
             if frame is not None:
                 state_frames.append(frame)
