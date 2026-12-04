@@ -6510,24 +6510,36 @@ replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from th
   server's answer: no further address is tried, so the password is never sent twice. No checked address / all blocked
   → `error_step: connect`, `error_class: refused`. The Browser's UDP datagram goes only to a checked address
   (`open_checked_connection`).
-- **TLS** (protection: encryption always on — `encrypt` ∈ `mandatory` (TDS 7.x pre-login negotiation, TLS inside TDS
-  packets) | `strict` (TDS 8: TLS first; **unverified** that pytds 1.17.1 supports it)): verify with the system store
-  plus `ca_pem`, or `verify_tls: false` only with `pinned_sha256`. **The pin (and verification) are checked by our code
-  right after the handshake and before the LOGIN7 packet** — the stub's log proves no login packet reaches an unpinned
-  or unverified server. Server name for SNI / name check = the configured host (the socket goes to the checked IP).
-  Encryption "off" / "not supported" by the server → `error_step: tls`, reason `encryption_required`.
-- **pyOpenSSL:** whether pytds 1.17.1's TLS needs `pyOpenSSL` (Apache-2.0) or works with the standard `ssl` module is
-  **unverified** (DevOps check S5-D1). Our `tls.py` prefers the standard library (`ssl.MemoryBIO` / `SSLObject` over
-  the TDS packet stream) so the pin check is ours either way; pyOpenSSL is added only if S5-D1 shows pytds cannot run
-  without it.
-- Named instances: the credential's `port`; or `use_browser: true` → one UDP request to 1434 (timeout
-  `infra_sql_browser_timeout_ms`) for the instance's TCP port, then the egress-checked TCP connect.
+- **pytds 1.17.1 facts (verified by DevOps' source review, be126b1):** TLS requires **pyOpenSSL** (added as a
+  dependency, be126b1); pytds verifies a chain **only against a CA file** (`cafile`), with **TLS 1.2 fixed**, and has
+  **no pinning**; it has **no TDS 8 / strict** encryption.
+- **TLS** (protection: encryption always on). Only `encrypt: "mandatory"` (TDS 7.x pre-login negotiation, TLS inside
+  TDS packets, TLS 1.2). `strict` is refused: at save `422 strict_not_supported`, and a server that accepts only
+  strict / TDS 8 fails at `error_step: tls` with reason **`strict_not_supported`** ("this server requires TDS 8 strict
+  encryption, which the SQL Server client library used by NetworkMonitor does not support"). Encryption "off" / "not
+  supported" by the server → reason `encryption_required`.
+  - **Verify mode** (`verify_tls: true`): pytds gets `cafile` = a CA bundle file our code writes under `<data>/run`
+    (the system trust store plus the credential's `ca_pem`; public certificates only, 0644, rewritten on change).
+  - **Pin mode** (`verify_tls: false` + `pinned_sha256`): no chain check; the pin is ours.
+  - In both modes **our own pyOpenSSL verify callback** (installed on pytds's TLS context) checks the server name
+    against the configured host and, when set, the SHA-256 pin of the leaf certificate; a failure aborts the
+    handshake, so **the LOGIN7 packet (and the password) is never sent** — the stub's log proves it. SNI / name = the
+    configured host; the socket goes to the checked IP.
+- **Mandatory pytds client settings** (`infra/sql/session.py`; asserted by a test that inspects the call):
+  `sock=<our egress-checked socket>` (pytds never resolves or connects itself); **explicit `port` always**, and pytds's
+  own SQL Browser lookup never used (our `browser.py` resolves a named instance's port first, below);
+  `disable_connect_retry=True`; a **routing ENVCHANGE** (read-only routing / redirection to another server) is
+  **refused** — the connection is closed with reason `routing_refused` (it would send the login to a host the egress
+  check never saw); **never `enc_login_only`** (the whole session stays encrypted).
+- Named instances: the credential's `port`; or `use_browser: true` → **our** one UDP request to 1434 on a checked
+  address (timeout `infra_sql_browser_timeout_ms`) for the instance's TCP port, then the egress-checked TCP connect
+  with that explicit port.
 
 #### IT.10.4 Credentials (`db` node kind) and the stored-secret gate (NL-1, normative)
 
 `{"auth": "sql" | "kerberos" | "ntlm" | "service_identity", "username", "password": secret | null, "realm", "kdc",
-"spn_host", "port": 1–65535 (default 1433), "instance": str | null, "use_browser": false, "encrypt": "mandatory" |
-"strict", "verify_tls": true, "ca_pem", "pinned_sha256"}`. Kerberos: SPN `MSSQLSvc/<spn_host or host>:<port>` (or
+"spn_host", "port": 1–65535 (default 1433), "instance": str | null, "use_browser": false, "encrypt": "mandatory"
+(`"strict"` → `422 strict_not_supported`), "verify_tls": true, "ca_pem", "pinned_sha256"}`. Kerberos: SPN `MSSQLSvc/<spn_host or host>:<port>` (or
 `:<instance>` when the Browser is used — **unverified** which form a named instance registers), ticket via S3's
 `gss.py` (KDC rules of IT.8.3, `kdc_required_with_sso` included). NTLM only while `infra_ntlm_allowed`.
 
@@ -6618,7 +6630,7 @@ on the binding or the sensor overrides it. Dashboard "SQL Server instance".
 #### IT.10.10 Versions (rule b; Microsoft Lifecycle, verified 2026-12-02 in design § 12; re-read at template version)
 
 `supported_versions` with phases `mainstream` / `extended` (counted), `paid_esu` (not counted, S1 decision 7):
-2025 `>=17.0,<18.0` (major number 17 **unverified**) mainstream 2031-01-06, extended 2036-01-06; 2022 `>=16.0,<17.0`
+2025 `>=17.0,<18.0` (major number 17 **verified** from the 2025 container image metadata, DevOps S5-D1) mainstream 2031-01-06, extended 2036-01-06; 2022 `>=16.0,<17.0`
 2028-01-11 / 2033-01-11; 2019 `>=15.0,<16.0` 2025-02-28 / 2030-01-08; 2017 `>=14.0,<15.0` 2022-10-11 (**recollection**)
 / **2027-10-12**; 2016 `>=13.0,<14.0` extended 2026-07-14 + `paid_esu` 2029-07-17 → best effort; `best_effort_below:
 "13.0"`. Linux editions follow the same table. Azure SQL (`EngineEdition` 5 / 8) is out of scope: best effort, said
@@ -6654,12 +6666,12 @@ Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linu
 
 #### IT.10.13 Open technical questions
 
-1. pyOpenSSL needed by pytds 1.17.1 for TLS (S5-D1).
-2. TDS 8 strict encryption in pytds; behaviour of 2022 / 2025 defaults (`Encrypt=Strict`).
+1. *(answered, be126b1)* pytds needs pyOpenSSL for TLS.
+2. *(answered)* pytds has no TDS 8 / strict: `strict_not_supported`. Open: whether the owner's 2022 / 2025 servers are set to require strict.
 3. Kerberos SPN form for named instances (`:port` vs `:instance`).
 4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version; the 2022+ split permission names.
 5. Every query's oldest version (IT.10.8).
-6. The 2025 major version number.
+6. *(answered)* The 2025 major version is 17 (image metadata).
 
 #### IT.10.14 Work breakdown
 

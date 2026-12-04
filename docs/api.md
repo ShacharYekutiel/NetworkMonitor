@@ -6315,7 +6315,7 @@ type SqlSource = {
 
 | Method & path | Role | Request | Response |
 |---|---|---|---|
-| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}`; `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}`; `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `strict_not_supported`, `routing_refused`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
 | `PUT /api/{groups\|devices}/{id}/node-credentials/db` | admin | F0 shape | as F0; `422` per data-model |
 | `POST /api/devices/{id}/bindings` (`mssql_instance`, `dry_run`) | admin | F0 body (`params.instance`, `params.critical_jobs`, the item-19 params) + `"sql"?: {"accept_risk_digest"?}` | dry run `200 BindingPreview` with `sql: SqlPreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_sql_sources` row in the transaction; `409 privileges_changed` for a stale digest) |
 | `GET /api/infra/sql` | viewer | `q`, `cursor`, `limit` (1–200), `state` | `{"items": SqlSource[], "next_cursor"}` |
@@ -6326,7 +6326,7 @@ type SqlSource = {
 ### [infra-S5] Errors, audit, WebSocket, settings
 
 Errors: `409 feature_disabled`, `409 privileges_changed`, `422 secret_required`, `422 ntlm_disabled`,
-`422 not_available_here`, `422 not_sql_binding`, `502 db_error`. Audit: `infra_sql.risk_accept`, `.risk_withdraw`,
+`422 not_available_here`, `422 strict_not_supported`, `422 not_sql_binding`, `502 db_error`. Audit: `infra_sql.risk_accept`, `.risk_withdraw`,
 `.ag_device_create`; actor `system`: `infra_sql.blocked` / `.unblocked`, `infra_sql.ag_device_auto` (item 22 true).
 Audit values carry query ids and the login name only (never a statement or password, NL-3). WebSocket: `config.changed`
 `{"entity": "infra_sql_source", "id": <binding id>, "action"}`. Settings: architecture § IT.10.11, top-level

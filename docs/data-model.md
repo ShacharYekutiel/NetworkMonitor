@@ -8519,9 +8519,10 @@ Architecture: § IT.10 (normative NL-1…NL-4); tasks `docs/dev/infra-s5-plan.md
 privilege check, no AG device; stored rows kept; every [infra-S5] endpoint `409 feature_disabled`. Upgrading changes no
 row. Test: S5-Q2.
 
-**Unverified:** every query of IT.10.8 (oldest version per design § 4.7.5 is recollection); the 2025 major number 17;
-whether pytds needs pyOpenSSL for TLS; TDS 8 strict support; the Kerberos SPN form of named instances; the 2022+
-split permission names.
+**Unverified:** every query of IT.10.8 (oldest version per design § 4.7.5 is recollection); the Kerberos SPN form of
+named instances; the 2022+ split permission names. **Verified (DevOps, be126b1 / S5-D1):** the 2025 major number is
+17; pytds 1.17.1 needs pyOpenSSL for TLS, verifies only against a CA file, fixes TLS 1.2, has no pinning and no TDS 8
+strict (architecture § IT.10.3).
 
 ## [infra-S5] Credential kind `db` (node table)
 
@@ -8529,7 +8530,7 @@ Fields: architecture § IT.10.4. Stored form `{"auth", "username", "password": s
 "spn_host", "port", "instance", "use_browser", "encrypt", "verify_tls", "ca_pem", "pinned_sha256"}`; write-only
 `password_set`; `KIND_FEATURE["db"] = "infra_applications"`. Validation (`422`): `auth` required fields (`sql` /
 `ntlm`: username + password; `kerberos`: username + password (or the S3 keytab rules); `service_identity`: native
-Windows only — `not_available_here`); `encrypt` ∈ `mandatory` / `strict` (no "off": protection); `verify_tls: false`
+Windows only — `not_available_here`); `encrypt` = `mandatory` only (no "off": protection; `strict` → `422 strict_not_supported`: pytds has no TDS 8); `verify_tls: false`
 only with `pinned_sha256`; `ntlm` while `infra_ntlm_allowed` OFF → `422 ntlm_disabled`; `use_browser` with a `port`
 → the port wins (`warnings: ["browser_ignored"]`). **NL-1:** every use goes through `device_may_use` /
 `resolve_device`; a typed host, another device or a changed host / port / instance / Browser use / auth / encryption /
@@ -8549,7 +8550,7 @@ TLS trust → `422 secret_required`, no connection. No credential → `error_ste
 | instance_name | varchar(128) | NULL |
 | machine_name | varchar(256) | NULL — for the FCI `cluster_role` match |
 | topology | text | NULL `CHECK (topology IN ('standalone','fci','ag_replica','fci_ag'))` |
-| encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated |
+| encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated (always `mandatory` with pytds 1.17.1; `strict` kept in the CHECK for a later client) |
 | privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code) |
 | ag_offers | jsonb | NOT NULL DEFAULT '[]' — AGs found on this replica and not yet a device: `[{"ag": name, "listener": dns name \| null}]` (item 22) |
 
