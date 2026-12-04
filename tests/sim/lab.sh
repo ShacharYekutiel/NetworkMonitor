@@ -190,7 +190,7 @@ do_start() {
       sleep 0.2
     done
     if [ "$ok" = 1 ]; then echo "lab: $name ready ($proto $bind)"; else
-      echo "lab: $name FAILED ($proto $bind), log:" >&2; tail -20 "$LOG_DIR/$name.log" >&2; failed=1
+      echo "lab: $name FAILED ($proto $bind), log:" >&2; tail -n 20 "$LOG_DIR/$name.log" >&2; failed=1
     fi
   done < <(components)
   if [ "$failed" = 1 ]; then do_stop; exit 1; fi
@@ -248,7 +248,7 @@ start_one() { # name; DATA_<name> may override the data dir (SNMP components)
     alive "$name" || break
     sleep 0.2
   done
-  echo "lab: $name FAILED" >&2; tail -20 "$LOG_DIR/$name.log" >&2; exit 1
+  echo "lab: $name FAILED" >&2; tail -n 20 "$LOG_DIR/$name.log" >&2; exit 1
 }
 
 do_swap() { # name [data dir]
