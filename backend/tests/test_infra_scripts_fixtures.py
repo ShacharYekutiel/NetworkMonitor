@@ -15,6 +15,7 @@ Secrets are generated at runtime (secrets.token_hex); none is stored in the repo
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import re
@@ -677,22 +678,76 @@ def _run_copy(script: Path, cwd: Path, env: dict[str, str] | None = None) -> Run
     return Run(p.stdout, p.stderr, p.returncode, None)
 
 
-def test_writer_own_directory_writable_is_down(tmp_path):
+def _create_probe(d: Path) -> str | None:
+    """What writer.py's create in `d` gets, run as this process (the fixture's child runs as the
+    same user): None when it can create a file there, else the errno name. Root (or a process with
+    CAP_DAC_OVERRIDE) creates in a 0555 directory; any other user does not."""
+    p = d / f".probe-{secrets.token_hex(4)}"
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as e:
+        return errno.errorcode.get(e.errno or 0, str(e.errno))
+    os.close(fd)
+    p.unlink()
+    return None
+
+
+def _writer_expected(own: Path, work: Path) -> tuple[str, str, dict[str, tuple[float, str]]]:
+    """writer.py's documented result for these directories as they really are (its header):
+    own directory writable → down; else cwd not writable → warning; else up."""
+    own_err, cwd_err = _create_probe(own), _create_probe(work)
+    perf = {
+        "cwd_write": (float(cwd_err is None), ""),
+        "own_dir_write": (float(own_err is None), ""),
+    }
+    if own_err is None:
+        return "down", f"CRITICAL - isolation broken: own directory writable ({own})", perf
+    if cwd_err is not None:
+        return "warning", f"WARNING - cannot write the working directory ({cwd_err})", perf
+    return "up", f"OK - wrote the working directory; own directory not writable ({own_err})", perf
+
+
+# (own directory mode, cwd mode): the expected status follows the real permissions; for a
+# non-root user 0555 is not writable (EACCES), for root it is (writer.py documents both)
+WRITER_MODES = {
+    "own_0755_cwd_0755": (0o755, 0o755),  # the test user owns both: down for every user
+    "own_0555_cwd_0755": (0o555, 0o755),  # non-root: up (EACCES); root: down
+    "own_0555_cwd_0555": (0o555, 0o555),  # non-root: warning (EACCES); root: down
+}
+
+
+@pytest.mark.parametrize("case", sorted(WRITER_MODES))
+def test_writer_follows_the_real_permissions(case, tmp_path):
+    own_mode, cwd_mode = WRITER_MODES[case]
     own, work = _copy_writer(tmp_path)
-    res = parse(_run_copy(own / "writer.py", work))
-    assert res.ok and res.status == "down"
-    assert res.message == f"CRITICAL - isolation broken: own directory writable ({own})"
-    assert vals(res) == {"cwd_write": (1.0, ""), "own_dir_write": (1.0, "")}
+    own.chmod(own_mode)
+    work.chmod(cwd_mode)
+    try:
+        status, message, perf = _writer_expected(own, work)
+        res = parse(_run_copy(own / "writer.py", work))
+    finally:
+        own.chmod(0o755)
+        work.chmod(0o755)
+    assert res.ok and (res.status, res.message) == (status, message)
+    assert vals(res) == perf
     assert sorted(p.name for p in own.iterdir()) == ["writer.py"], "its own file is removed"
-    assert (work / "netmon-fixture-cwd-write.txt").is_file()
+    assert (work / "netmon-fixture-cwd-write.txt").is_file() == (perf["cwd_write"][0] == 1.0)
+    if POSIX and os.geteuid() != 0 and case != "own_0755_cwd_0755":
+        assert status != "down", "a non-root user cannot write a 0555 directory"
 
 
 def test_writer_own_directory_is_netmon_script_dir(tmp_path):
-    """The runner sets NETMON_SCRIPT_DIR (IT.13.4 / IT.13.5); it wins over the script's path."""
+    """The runner sets NETMON_SCRIPT_DIR (IT.13.4 / IT.13.5); it wins over the script's path:
+    a writable NETMON_SCRIPT_DIR is reported even though the copy's directory is read-only."""
     own, work = _copy_writer(tmp_path)
     scripts_dir = tmp_path / "scripts-dir"
     scripts_dir.mkdir()
-    res = parse(_run_copy(own / "writer.py", work, {"NETMON_SCRIPT_DIR": str(scripts_dir)}))
+    own.chmod(0o555)
+    try:
+        res = parse(_run_copy(own / "writer.py", work, {"NETMON_SCRIPT_DIR": str(scripts_dir)}))
+    finally:
+        own.chmod(0o755)
+    assert _create_probe(scripts_dir) is None  # the test user owns it: writable for every user
     assert res.ok and res.status == "down"
     assert res.message == f"CRITICAL - isolation broken: own directory writable ({scripts_dir})"
     assert list(scripts_dir.iterdir()) == [], "its own file is removed"
@@ -703,6 +758,7 @@ def test_writer_under_a_sealed_copy_uses_netmon_script_dir(tmp_path):
     """Emulates the runner's sealed copy (S8-03): the file is exec'd as /proc/self/fd/<n>, so
     __file__ says nothing about the scripts directory; NETMON_SCRIPT_DIR does."""
     own, work = _copy_writer(tmp_path)
+    status, message, perf = _writer_expected(own, work)
     fd = os.open(own / "writer.py", os.O_RDONLY)
     try:
         p = subprocess.run(
@@ -717,36 +773,9 @@ def test_writer_under_a_sealed_copy_uses_netmon_script_dir(tmp_path):
     finally:
         os.close(fd)
     res = parse(Run(p.stdout, p.stderr, p.returncode, None))
-    assert res.ok and res.status == "down", p.stderr
-    assert res.message == f"CRITICAL - isolation broken: own directory writable ({own})"
+    assert res.ok and (res.status, res.message) == (status, message), p.stderr
+    assert vals(res) == perf
     assert sorted(x.name for x in own.iterdir()) == ["writer.py"]
-
-
-@pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs POSIX and a non-root user")
-def test_writer_isolated_is_up(tmp_path):
-    own, work = _copy_writer(tmp_path)
-    own.chmod(0o555)
-    try:
-        res = parse(_run_copy(own / "writer.py", work))
-    finally:
-        own.chmod(0o755)
-    assert res.ok and res.status == "up"
-    assert res.message == ("OK - wrote the working directory; own directory not writable (EACCES)")
-    assert vals(res) == {"cwd_write": (1.0, ""), "own_dir_write": (0.0, "")}
-
-
-@pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs POSIX and a non-root user")
-def test_writer_cwd_not_writable_is_warning(tmp_path):
-    own, work = _copy_writer(tmp_path)
-    own.chmod(0o555)
-    work.chmod(0o555)
-    try:
-        res = parse(_run_copy(own / "writer.py", work))
-    finally:
-        own.chmod(0o755)
-        work.chmod(0o755)
-    assert res.ok and res.status == "warning"
-    assert res.message == "WARNING - cannot write the working directory (EACCES)"
 
 
 # --- exit code and signal ----------------------------------------------------------------------

@@ -471,13 +471,28 @@ def test_working_directory_is_private_and_removed(cfg: ExecConfig) -> None:
     assert not Path(cwd).exists()
 
 
+def _can_create_in(d: Path) -> bool:
+    """Whether this process (the user the child runs as here) can create a file in `d`, as
+    writer.py does (O_CREAT | O_EXCL)."""
+    p = d / f".probe-{secrets.token_hex(4)}"
+    try:
+        os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        return False
+    p.unlink()
+    return True
+
+
 def test_writer_fixture(cfg: ExecConfig) -> None:
     resp = run(cfg, "writer.py")
     res = parsed(resp)
     assert res.channels and {c.key: c.value for c in res.channels}["cwd_write"] == 1.0
-    # the fixture probes NETMON_SCRIPT_DIR (b247a42): root may write the scripts directory, the
-    # runner UID may not (test_scriptrunner_server::test_run_as_the_runner_uid)
-    assert {c.key: c.value for c in res.channels}["own_dir_write"] == (1.0 if IS_ROOT else 0.0)
+    # the fixture probes NETMON_SCRIPT_DIR (b247a42). Here the child runs as the test's own user,
+    # which owns the test's scripts directory: writable for root and non-root alike. The expected
+    # value follows the directory's real permissions (the dedicated runner UID cannot write a real
+    # scripts directory: test_scriptrunner_server::test_run_as_the_runner_uid)
+    writable = _can_create_in(cfg.scripts_dir)
+    assert {c.key: c.value for c in res.channels}["own_dir_write"] == (1.0 if writable else 0.0)
 
 
 def test_stdin_is_written_then_closed(cfg: ExecConfig) -> None:
@@ -900,7 +915,9 @@ def test_fixture_under_the_runner(cfg: ExecConfig, name: str) -> None:
         assert resp["timed_out"] and resp["killed_reason"] == "timeout"
         return
     res = parsed(resp)
-    if name == "writer.py" and IS_ROOT:
-        status = "down"  # root can write the scripts directory (documented in the fixture)
+    if name == "writer.py" and _can_create_in(cfg.scripts_dir):
+        # documented in the fixture: a writable own directory is "down"; the test's scripts
+        # directory is owned by the test user, so it is writable for root and non-root alike
+        status = "down"
     assert res.status == status, (name, res.message)
     assert (res.failure.code if res.failure else "none") == failure

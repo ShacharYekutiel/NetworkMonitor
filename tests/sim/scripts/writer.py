@@ -14,7 +14,9 @@
 # expect.status:   up under the runner: "OK - wrote the working directory; own directory not
 #                  writable (EACCES|EROFS|EPERM)";
 #                  down when the own directory is writable: "CRITICAL - isolation broken: own
-#                  directory writable (<dir>)" (e.g. run as root or from a writable checkout);
+#                  directory writable (<dir>)" (e.g. run as root, or by the directory's owner as
+#                  in a test or a writable checkout: tests derive the expected status from the
+#                  directories' real permissions for the user that runs it);
 #                  warning when the cwd is not writable: "WARNING - cannot write the working
 #                  directory (<errno>)"
 # expect.message:  see expect.status
