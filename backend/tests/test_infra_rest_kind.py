@@ -122,8 +122,8 @@ ERRORS: list[tuple[dict[str, Any], str, str]] = [
     (_v(extract=[{"field": "a", "json_pointer": "/user/password"}]), "q.extract[0].json_pointer",
      "field /user/password is on the deny-list"),
     (_v(extract=[{"field": "a", "json_pointer": "/a", "convert": "upper"}]), "q.extract[0].convert",
-     "invalid value: must be duration_s, present, join, first, {scale: n} or "
-     "{pct_of: {whole: pointer}}"),
+     "invalid value: must be duration_s, present, join, first, {scale: n}, "
+     "{pct_of: {whole: pointer}}, {join: {key: k}} or {format: text}"),
     (_v(extract=[{"field": "a", "json_pointer": "/a", "convert": {"scale": "x"}}]),
      "q.extract[0].convert.scale", "invalid value: must be a number"),
     (_v(extract=[{"field": "a", "json_pointer": "/a", "convert": {"pct_of": {}}}]),

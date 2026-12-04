@@ -162,3 +162,116 @@ async def test_the_result_carries_the_note() -> None:
     await s.close()
     assert r.status == "ok" and [x["lag_s"] for x in r.rows] == [None, 60]
     assert r.message == "1 value could not be converted: lag_s (duration_s) 1"
+
+
+# ---------------------------------------------- S2-08 follow-up: `format` and `{join: {key}}`
+@pytest.mark.parametrize(
+    ("conv", "value", "record", "want"),
+    [
+        ({"format": "{/svm/name}:{}"}, "vol1", {"svm": {"name": "svm1"}}, "svm1:vol1"),
+        ({"format": "{/node/name}:{}"}, "e0a", {"node": {"name": "n1"}}, "n1:e0a"),
+        ({"format": "{/a}-{/b}"}, None, {"a": 1, "b": True}, "1-true"),
+        ({"format": "{/svm/name}:{}"}, "vol1", {}, None),  # a part absent
+        ({"format": "{/svm/name}:{}"}, "vol1", {"svm": {"name": None}}, None),
+        ({"format": "{/svm}:{}"}, "vol1", {"svm": {"name": "x"}}, None),  # not a scalar
+        ({"format": "{/svm/name}:{}"}, None, {"svm": {"name": "svm1"}}, None),
+        ({"join": {"key": "name"}}, [{"name": "a1"}, {"name": "a2"}], {}, "a1,a2"),
+        ({"join": {"key": "name"}}, [{"name": "a1"}], {}, "a1"),
+        (
+            {"join": {"key": "name"}},
+            [{"uuid": "u"}, {"name": {"x": 1}}, "s", {"name": "a"}],
+            {},
+            "a",
+        ),
+        (
+            {"join": {"key": "name"}},
+            [{"name": str(i)} for i in range(20)],
+            {},
+            ",".join(str(i) for i in range(16)),
+        ),
+        ({"join": {"key": "name"}}, "a1", {}, None),
+        ({"join": {"key": "name"}}, None, {}, None),
+    ],
+)
+def test_format_and_join_key(conv: Any, value: Any, record: Any, want: Any) -> None:
+    assert convert.apply(conv, value, record) == want
+
+
+def _extract_of(*items: dict[str, Any]) -> list[dict[str, Any]]:
+    return rest_get.validate_fields(
+        {
+            "path": "/api/storage/volumes",
+            "select": ["name", "svm.name", "aggregates.name"],
+            "rows": "/records",
+            "extract": list(items),
+            "login": "basic",
+        },
+        "q",
+    ).fields["extract"]
+
+
+def test_svm_qualified_labels_and_flexgroup_tiers() -> None:
+    """Two SVMs each with a `vol1` get two labels; a FlexGroup names all its local tiers; a
+    record without its SVM gives a null label, counted (never silent)."""
+    extract = _extract_of(
+        {"field": "name", "json_pointer": "/name"},
+        {"field": "full_name", "json_pointer": "/name", "convert": {"format": "{/svm/name}:{}"}},
+        {
+            "field": "aggregates",
+            "json_pointer": "/aggregates",
+            "convert": {"join": {"key": "name"}},
+        },
+    )
+    recs = [
+        {"name": "vol1", "svm": {"name": "svm1"}, "aggregates": [{"name": "aggr1"}]},
+        {
+            "name": "vol1",
+            "svm": {"name": "svm2"},
+            "aggregates": [{"name": "aggr1"}, {"name": "aggr2"}],
+        },
+        {"name": "vol9"},
+    ]
+    failed: dict[str, int] = {}
+    rows = [rest_get.extract_row(r, extract, 1024, failed) for r in recs]
+    assert [r["full_name"] for r in rows] == ["svm1:vol1", "svm2:vol1", None]
+    assert [r["aggregates"] for r in rows] == ["aggr1", "aggr1,aggr2", None]
+    assert failed == {"full_name": 1}
+    assert rest_get.conversion_message(failed, extract) == (
+        "1 value could not be converted: full_name (format) 1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("conv", "message"),
+    [
+        ({"format": "plain"}, "a format names {} or {/pointer}"),
+        ({"format": ""}, None),
+        ({"format": "{svm}:{}"}, "{ and } only around {} or {/pointer}"),
+        ({"format": "{/a}{/b}{/c}{/d}{/e}"}, "at most 4 pointers"),
+        ({"format": "{/a~2}:{}"}, "~ must be followed by 0 or 1"),
+        ({"format": "{/svm/password}:{}"}, "password"),
+        ({"format": "x" * 201 + "{}"}, None),
+        ({"join": {}}, "missing key: key"),
+        ({"join": {"key": "Name"}}, "field must match"),
+        ({"join": {"key": "token"}}, "token"),
+        ({"join": {"key": "name", "x": 1}}, "unknown key: x"),
+        ({"format": "{}", "scale": 1}, "one conversion"),
+    ],
+)
+def test_format_and_join_key_load_errors(conv: Any, message: str | None) -> None:
+    from netmon.infra.kinds.base import KindFieldError
+
+    with pytest.raises(KindFieldError) as e:
+        _extract_of({"field": "n", "json_pointer": "/name", "convert": conv})
+    assert e.value.path.startswith("q.extract[0].convert"), e.value.path
+    if message is not None:
+        assert message in e.value.message, e.value.message
+
+
+def test_format_and_join_key_normalised() -> None:
+    ex = _extract_of(
+        {"field": "a", "json_pointer": "/name", "convert": {"format": "{/svm/name}:{}"}},
+        {"field": "b", "json_pointer": "/aggregates", "convert": {"join": {"key": "name"}}},
+    )
+    assert ex[0]["convert"] == {"format": "{/svm/name}:{}"}
+    assert ex[1]["convert"] == {"join": {"key": "name"}}

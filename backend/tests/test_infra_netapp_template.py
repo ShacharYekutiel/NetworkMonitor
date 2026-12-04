@@ -41,6 +41,53 @@ def _data() -> dict[str, Any]:
     return yaml.safe_load(FILE.read_text(encoding="utf-8"))
 
 
+def _extract(query_id: str, variant: int | None = None) -> list[dict[str, Any]]:
+    from netmon.infra.kinds import rest_get
+
+    q = next(q for q in _data()["queries"] if q["id"] == query_id)
+    v = q["variants"][variant] if variant is not None else q
+    fields = {k: v[k] for k in ("path", "select", "rows", "extract", "login")}
+    return rest_get.validate_fields(fields, "q").fields["extract"]
+
+
+@pytest.mark.parametrize("variant", [0, 1])
+def test_volume_labels_are_svm_qualified_and_flexgroups_name_every_tier(variant: int) -> None:
+    """Lead follow-up on S2-08: a name is unique per SVM (volumes, LUNs, LIFs) or per node
+    (ports) only, so the set labels are `svm:name` / `node:name` (the set key stays the uuid);
+    a FlexGroup's local tiers are all listed."""
+    from netmon.infra.kinds import rest_get
+
+    ex = _extract("volumes", variant)
+    recs = [
+        {"uuid": "u1", "name": "vol1", "svm": {"name": "svm1"}, "aggregates": [{"name": "aggr1_n1"}]},
+        {"uuid": "u2", "name": "vol1", "svm": {"name": "svm2"},
+         "aggregates": [{"name": "aggr1_n1"}, {"name": "aggr1_n2"}]},
+    ]  # fmt: skip
+    rows = [rest_get.extract_row(r, ex, 1024) for r in recs]
+    assert [r["full_name"] for r in rows] == ["svm1:vol1", "svm2:vol1"]
+    assert [r["name"] for r in rows] == ["vol1", "vol1"]
+    assert [r["aggregates"] for r in rows] == ["aggr1_n1", "aggr1_n1,aggr1_n2"]
+
+
+def test_set_labels_and_keys() -> None:
+    from netmon.infra.kinds import rest_get
+
+    sets = {s["id"]: s for s in _data()["instance_sets"]}
+    for sid in ("volumes", "luns", "lifs", "ports"):
+        assert (sets[sid]["key"], sets[sid]["label"]) == ("uuid", "full_name"), sid
+        assert "name" in sets[sid]["attributes"], sid
+    lun = rest_get.extract_row(
+        {"name": "/vol/v1/lun1", "svm": {"name": "svm2"}}, _extract("luns"), 1024
+    )
+    lif = rest_get.extract_row({"name": "data1", "svm": {"name": "svm1"}}, _extract("lifs"), 1024)
+    port = rest_get.extract_row({"name": "e0a", "node": {"name": "n2"}}, _extract("ports"), 1024)
+    assert (lun["full_name"], lif["full_name"], port["full_name"]) == (
+        "svm2:/vol/v1/lun1",
+        "svm1:data1",
+        "n2:e0a",
+    )
+
+
 # ------------------------------------------------------------------ loading
 @pytest.mark.parametrize("source", ["shipped", "user", "community"])
 def test_loads_in_every_file_source(source: str) -> None:
@@ -261,6 +308,25 @@ async def test_collection_sets_rollup_and_dashboard(
             }
         assert rows["volumes"] == 40 and rows["aggregates"] == 4 and rows["nodes"] == 2, rows
         assert rows["disks"] == 24 and rows["lifs"] == 8 and rows["snapmirror"] == 3, rows
+        async with rt.sessionmaker() as s:
+            labels = {
+                (r.set_key, r.label): r.attributes
+                for r in await s.execute(
+                    text(
+                        "SELECT s.set_key, i.label, i.attributes FROM infra_instances i "
+                        "JOIN infra_instance_sets s ON s.id = i.set_id WHERE s.binding_id = :b"
+                    ),
+                    {"b": binding},
+                )
+            }
+        by_set: dict[str, list[str]] = {}
+        for sk, label in labels:
+            by_set.setdefault(sk, []).append(label)
+        for sk in ("volumes", "luns", "lifs"):
+            assert all(label.split(":", 1)[0].startswith("svm") for label in by_set[sk]), by_set[sk]
+        assert all(":" in label for label in by_set["ports"]), by_set["ports"]
+        assert ("volumes", "svm1:vol_svm1_001") in labels
+        assert labels[("volumes", "svm1:vol_svm1_001")]["aggregates"] == "aggr2_n1"
         vol_sensors = [n for n in sensors if n.startswith("Volume ")]
         assert len(vol_sensors) == 2, vol_sensors  # capped
         full = sensors["Volumes nearly full"]

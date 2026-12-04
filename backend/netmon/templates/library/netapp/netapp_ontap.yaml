@@ -260,6 +260,7 @@ queries:
         extract:
           - {field: uuid, json_pointer: /uuid}
           - {field: name, json_pointer: /name}
+          - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
           - {field: svm, json_pointer: /svm/name}
           - {field: state, json_pointer: /state}
           - {field: type, json_pointer: /type}
@@ -269,7 +270,7 @@ queries:
           - {field: used, json_pointer: /space/used}
           - {field: available, json_pointer: /space/available}
           - {field: used_pct, json_pointer: /space/used, convert: {pct_of: {whole: /space/size}}}
-          - {field: aggregate, json_pointer: /aggregates/0/name}
+          - {field: aggregates, json_pointer: /aggregates, convert: {join: {key: name}}}
           - {field: protected, json_pointer: /snapmirror/is_protected}
           - {field: iops, json_pointer: /metric/iops/total}
           - {field: latency_ms, json_pointer: /metric/latency/total, convert: {scale: 0.001}}
@@ -286,6 +287,7 @@ queries:
         extract:
           - {field: uuid, json_pointer: /uuid}
           - {field: name, json_pointer: /name}
+          - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
           - {field: svm, json_pointer: /svm/name}
           - {field: state, json_pointer: /state}
           - {field: type, json_pointer: /type}
@@ -295,7 +297,7 @@ queries:
           - {field: used, json_pointer: /space/used}
           - {field: available, json_pointer: /space/available}
           - {field: used_pct, json_pointer: /space/used, convert: {pct_of: {whole: /space/size}}}
-          - {field: aggregate, json_pointer: /aggregates/0/name}
+          - {field: aggregates, json_pointer: /aggregates, convert: {join: {key: name}}}
           - {field: protected, json_pointer: /snapmirror/is_protected}
   - id: luns
     name: {en: "LUNs", he: "LUNs"}
@@ -311,6 +313,7 @@ queries:
     extract:
       - {field: uuid, json_pointer: /uuid}
       - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
       - {field: svm, json_pointer: /svm/name}
       - {field: volume, json_pointer: /location/volume/name}
       - {field: size, json_pointer: /space/size}
@@ -371,6 +374,7 @@ queries:
     extract:
       - {field: uuid, json_pointer: /uuid}
       - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/node/name}:{}"}}
       - {field: node, json_pointer: /node/name}
       - {field: state, json_pointer: /state}
       - {field: enabled, json_pointer: /enabled}
@@ -392,6 +396,7 @@ queries:
     extract:
       - {field: uuid, json_pointer: /uuid}
       - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
       - {field: svm, json_pointer: /svm/name}
       - {field: state, json_pointer: /state}
       - {field: enabled, json_pointer: /enabled}
@@ -599,8 +604,8 @@ instance_sets:
     name: {en: "Volumes", he: "Volumes"}
     query: volumes
     key: uuid
-    label: name
-    attributes: [svm, state, type, style, is_svm_root, size, used, available, used_pct, aggregate, protected]
+    label: full_name  # svm:name - a volume name is unique per SVM only
+    attributes: [name, svm, state, type, style, is_svm_root, size, used, available, used_pct, aggregates, protected]
     track: [state]
     # owner list decision 1 (provisional): a sensor for every data volume except SVM roots
     auto_add: [[{field: type, op: equals, value: rw}, {field: is_svm_root, op: equals, value: false}]]
@@ -642,8 +647,8 @@ instance_sets:
     name: {en: "LUNs", he: "LUNs"}
     query: luns
     key: uuid
-    label: name
-    attributes: [svm, volume, size, used, state, mapped, read_only, os_type, serial]
+    label: full_name  # svm:/vol/v/lun - a LUN path is unique per SVM only
+    attributes: [name, svm, volume, size, used, state, mapped, read_only, os_type, serial]
     auto_add: [[{field: mapped, op: equals, value: true}]]
     max: 500
     missing_policy: warning
@@ -675,16 +680,16 @@ instance_sets:
     name: {en: "Ethernet ports", he: "פורטי Ethernet"}
     query: ports
     key: uuid
-    label: name
-    attributes: [node, state, enabled, type, speed, mtu, broadcast_domain, in_domain]
+    label: full_name  # node:name - a port name is unique per node only
+    attributes: [name, node, state, enabled, type, speed, mtu, broadcast_domain, in_domain]
     max: 500
     missing_policy: warning
   - id: lifs
     name: {en: "Network interfaces (LIFs)", he: "ממשקי רשת (LIFs)"}
     query: lifs
     key: uuid
-    label: name
-    attributes: [svm, state, enabled, address, is_home, home_node, node, port]
+    label: full_name  # svm:name - a LIF name is unique per SVM only
+    attributes: [name, svm, state, enabled, address, is_home, home_node, node, port]
     track: [is_home]
     max: 500
     missing_policy: warning
@@ -895,7 +900,7 @@ views:
       - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
       - {field: attr.state, title: {en: "State", he: "מצב volume"}}
       - {field: attr.type, title: {en: "Type", he: "סוג"}}
-      - {field: attr.aggregate, title: {en: "Local tier", he: "שכבה מקומית"}}
+      - {field: attr.aggregates, title: {en: "Local tiers", he: "שכבות מקומיות"}}
     default_sort: [{field: attr.used_pct, dir: desc}]
     card_fields: [status, attr.used_pct]
   - id: luns

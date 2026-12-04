@@ -86,7 +86,8 @@ DEFAULT_PORT = 443
 # query parameters the kind always manages itself (besides this query's own paging / cursor /
 # select / server-timeout parameter names)
 MANAGED_PARAMS = ("fields", "max_records", "return_records", "return_timeout", "order_by")
-CONVERTS = ("duration_s", "present", "join", "first")  # + {scale: n}, {pct_of: {whole: ptr}}
+CONVERTS = ("duration_s", "present", "join", "first")
+# + {scale: n}, {pct_of: {whole: ptr}}, {join: {key: k}}, {format: "...{}...{/ptr}..."}
 
 QUERY_NAME_RE = re.compile(r"^[a-z_][a-z0-9_.]{0,63}$")
 SELECT_RE = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,7}$")
@@ -166,8 +167,8 @@ def _convert(v: Any, path: str) -> Any:
         if v not in CONVERTS:
             raise KindFieldError(
                 path,
-                "invalid value: must be duration_s, present, join, first, {scale: n} or "
-                "{pct_of: {whole: pointer}}",
+                "invalid value: must be duration_s, present, join, first, {scale: n}, "
+                "{pct_of: {whole: pointer}}, {join: {key: k}} or {format: text}",
             )
         return v
     d = mapping(v, path)
@@ -185,7 +186,40 @@ def _convert(v: Any, path: str) -> Any:
         if denylist.rest_field_denied(ptr):
             raise KindFieldError(wp, denylist.rest_field_message(ptr))
         return {"pct_of": {"whole": ptr}}
+    if "join" in d:  # [infra-S2] S2-08 follow-up: a member of a list of objects
+        jp = join(path, "join")
+        j = mapping(d["join"], jp)
+        known_keys(j, jp, ("key",))
+        if "key" not in j:
+            raise KindFieldError(jp, "missing key: key")
+        key = field_name(j["key"], join(jp, "key"))
+        if denylist.rest_field_denied(key):
+            raise KindFieldError(join(jp, "key"), denylist.rest_field_message(key))
+        return {"join": {"key": key}}
+    if "format" in d:  # [infra-S2] S2-08 follow-up: `{svm}:{name}` labels
+        return {"format": _format(d["format"], join(path, "format"))}
     raise KindFieldError(path, f"unknown key: {next(iter(d))}")
+
+
+def _format(v: Any, path: str) -> str:
+    from netmon.infra.rest import convert
+
+    fmt = text(v, path, 1, convert.FORMAT_MAX)
+    parts = list(convert.FORMAT_PART.finditer(fmt))
+    if not parts:
+        raise KindFieldError(path, "invalid value: a format names {} or {/pointer}")
+    if "{" in convert.FORMAT_PART.sub("", fmt) or "}" in convert.FORMAT_PART.sub("", fmt):
+        raise KindFieldError(path, "invalid value: { and } only around {} or {/pointer}")
+    ptrs = convert.format_pointers(fmt)
+    if len(ptrs) > convert.FORMAT_POINTERS:
+        raise KindFieldError(
+            path, f"invalid value: at most {convert.FORMAT_POINTERS} pointers in a format"
+        )
+    for ptr in ptrs:
+        json_pointer(ptr, path)
+        if denylist.rest_field_denied(ptr):
+            raise KindFieldError(path, denylist.rest_field_message(ptr))
+    return fmt
 
 
 def _extract(v: Any, path: str) -> list[dict[str, Any]]:
