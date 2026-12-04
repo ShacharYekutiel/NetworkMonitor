@@ -487,6 +487,16 @@ class InfraCollector:
 
         await sets_exec.flush_episodes(self.rt)
 
+    @staticmethod
+    def _sql_threads(n: int) -> None:
+        """[infra-S5] The SQL driver's thread pool follows `infra_collect_concurrency` (no ceiling
+        of its own); a change applies at once."""
+        try:
+            from netmon.infra.sql import client as sql_client
+        except ImportError:  # the SQL collector is not in this installation
+            return
+        sql_client.set_threads(n)
+
     async def load_settings(self) -> None:
         new = await read_settings(self.rt)
         old, self.settings = self.settings, new
@@ -495,6 +505,7 @@ class InfraCollector:
             self.pool = SessionPool(int(new["infra_sessions_per_target"]))
         if new["infra_collect_concurrency"] != old["infra_collect_concurrency"]:
             self._sem = asyncio.Semaphore(int(new["infra_collect_concurrency"]))
+        self._sql_threads(int(new["infra_collect_concurrency"]))  # [infra-S5]
         self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
         await self._vsphere_threads()
         await self._source_ctx()  # [infra-S2] / [infra-S3]

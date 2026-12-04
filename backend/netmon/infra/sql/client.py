@@ -23,11 +23,13 @@ These functions are blocking: callers run them in the bounded thread pool (`in_t
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib.util
 import logging
 import os
 import socket
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,19 +103,51 @@ def load() -> Any:
 
 
 # ------------------------------------------------------------------ the bounded thread pool
-_THREADS = max(2, min(8, os.cpu_count() or 2))
+def default_threads() -> int:
+    """The automatic value of the setting `infra_collect_concurrency` (8 per CPU, at most 64):
+    the size until the collector passes the installation's value (`set_threads`)."""
+    return min(64, 8 * max(1, os.cpu_count() or 1))
+
+
+_threads = default_threads()
+_pool: ThreadPoolExecutor | None = None
 _sem: asyncio.Semaphore | None = None
 _sem_loop: Any = None
+_sem_size = 0
+
+
+def set_threads(n: int) -> None:
+    """[infra-S5] Size the SQL driver's thread pool from the setting `infra_collect_concurrency`
+    (the collector calls this whenever it loads the settings, so a change applies at once):
+    no hidden ceiling of its own. The pool is this module's own `ThreadPoolExecutor` (never
+    asyncio's default executor, whose size would be another hidden cap); a resize starts a new
+    pool and lets the old one finish its running calls."""
+    global _threads, _pool
+    n = max(1, int(n))
+    if n == _threads:
+        return
+    _threads = n
+    old, _pool = _pool, None
+    if old is not None:
+        old.shutdown(wait=False)
+
+
+def threads() -> int:
+    return _threads
 
 
 async def in_thread(fn: Callable[..., Any], *args: Any) -> Any:
-    """Blocking driver work, never on the event loop; at most `_THREADS` at once."""
-    global _sem, _sem_loop
+    """Blocking driver work, never on the event loop; at most `threads()` at once, on this
+    module's own pool."""
+    global _sem, _sem_loop, _sem_size, _pool
     loop = asyncio.get_running_loop()
-    if _sem is None or _sem_loop is not loop:
-        _sem, _sem_loop = asyncio.Semaphore(_THREADS), loop
+    if _sem is None or _sem_loop is not loop or _sem_size != _threads:
+        _sem, _sem_loop, _sem_size = asyncio.Semaphore(_threads), loop, _threads
     async with _sem:
-        return await asyncio.to_thread(fn, *args)
+        if _pool is None:  # (re)built after a resize; never asyncio's default executor
+            _pool = ThreadPoolExecutor(max_workers=_threads, thread_name_prefix="netmon-sql")
+        pool = _pool
+        return await loop.run_in_executor(pool, functools.partial(fn, *args))
 
 
 # ------------------------------------------------------------------ login parameters
