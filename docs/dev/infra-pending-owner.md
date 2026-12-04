@@ -607,6 +607,10 @@ and possibly other systems' databases. Without reading SharePoint's databases we
 
 **Recommendation:** a, and the bind screen shows which databases the rule picked before saving.
 
+**Note (QA, 2026-12-04):** on a SQL Server shared with other systems, "contains `content`" can also pick an unrelated
+database (e.g. `ContentArchive` of another application). The bind screen's live count shows this; an admin can then
+anchor the rule (e.g. names starting with `WSS_Content` or `SP_Content`).
+
 **Provisional default:** a. Reversible: a per-farm field.
 
 ## 34. Content databases that grow large
@@ -689,3 +693,22 @@ list still shows 2016 / 2019 updates in July and August 2026; the reason is not 
 **Recommendation:** nothing to decide unless you want 2016 / 2019 dropped.
 
 **Provisional default:** best effort, full variants. Reversible: template content.
+
+## 40. SQL Server's rights check also enters SharePoint's databases
+
+**Question:** the SQL Server rights check (S5, your decision on excess rights) asks, in every online database of the
+instance, which rights the monitoring account has there. It reads no table and no data; it asks SQL Server about the
+account's own permissions. On an instance that holds SharePoint, this means a short `USE` of SharePoint's databases
+(configuration, content, service applications). Microsoft does not support reading or changing SharePoint's databases
+directly; asking about one's own permissions inside them is not a read of SharePoint's data, but it does enter them.
+
+**Options:**
+- a. **Keep checking every database** (today's behaviour); excess rights in any database are found.
+- b. **Skip databases by a name rule** (a setting, empty by default): the rights check does not enter the databases the
+  rule names (for example SharePoint's). Excess rights inside those databases are then not found.
+- c. Skip SharePoint's databases automatically when a SharePoint farm uses this instance.
+
+**Recommendation:** a, plus option b's setting so an admin who wants SharePoint's databases left untouched can do so.
+Both keep the system read-only.
+
+**Provisional default:** a (unchanged), and the b setting is added with an empty rule. Reversible: a setting.
