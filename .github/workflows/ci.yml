@@ -845,6 +845,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The shard's spec files, and whether one of them drives the vSphere simulator (imports
+      # lib/vcsim or starts tests/sim/vcsim/vcsimctl.py: i15-i17 today): only that shard fetches
+      # vcsim (~30-40 s: setup-go + fetch.sh in the vsphere-sim job).
+      - name: Specs of this shard
+        id: specs
+        run: |
+          python3 .github/scripts/e2e-infra-shards.py list "${{ matrix.shard }}" >"$RUNNER_TEMP/e2e-infra-specs.txt"
+          cat "$RUNNER_TEMP/e2e-infra-specs.txt"
+          if (cd tests/e2e && grep -lE "lib/vcsim'|vcsimctl\.py" $(cat "$RUNNER_TEMP/e2e-infra-specs.txt")); then
+            echo "vcsim=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "vcsim=false" >>"$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
@@ -902,14 +916,46 @@ jobs:
           sudo systemctl stop ssh.socket ssh.service 2>/dev/null || true
           sudo ss -Hltnu
 
-      # run.sh's output goes to the log unchanged and, stamped per line, to e2e-infra.log for the
-      # duration report (pipefail: run.sh's exit status is the step's)
-      - name: E2E infra shard ${{ matrix.shard }} (run.sh)
+      # [infra-S8] vSphere simulator for the browser specs (i15-i17), fetched exactly as the
+      # vsphere-sim job does (same fetch.sh --auto, VERSION pinning, checksum / module-proxy path
+      # and cache directory); VCSIM_BIN reaches run.sh's Playwright through the environment.
+      - name: vcsim cache directory
+        if: steps.specs.outputs.vcsim == 'true'
+        run: echo "VCSIM_CACHE=$RUNNER_TEMP/netmon-vcsim" >>"$GITHUB_ENV"
+
+      - uses: actions/setup-go@v6
+        if: steps.specs.outputs.vcsim == 'true'
+        with:
+          go-version: "1.25.5"
+          cache: false
+
+      - name: Fetch vcsim (release tarball + committed SHA-256, else the pinned module-proxy build)
+        if: steps.specs.outputs.vcsim == 'true'
         run: |
-          mapfile -t specs < <(python3 .github/scripts/e2e-infra-shards.py list "${{ matrix.shard }}")
-          printf '%s\n' "${specs[@]}"
+          cat tests/sim/vcsim/VERSION
+          out="$(bash tests/sim/vcsim/fetch.sh --auto)"
+          bin="${out##*$'\n'}"
+          test -x "$bin" || { echo "::error::fetch.sh did not report an executable vcsim ($bin)"; exit 1; }
+          origin="$(cat "$(dirname "$bin")/vcsim.origin" 2>/dev/null || echo unknown)"
+          echo "vcsim: $bin ($origin)"
+          echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
+          case "$origin" in
+            release*) ;;
+            *) echo "::warning::vcsim was built from the Go module proxy ($origin): RELEASE_SHA256 in tests/sim/vcsim/VERSION is still to be filled from the release's checksums.txt (owner / lead)" ;;
+          esac
+
+      # run.sh's output goes to the log unchanged and, stamped per line, to e2e-infra.log for the
+      # duration report (pipefail: run.sh's exit status is the step's). Reporters: the config's
+      # list + html (same folder) plus json, whose skip annotations the next-but-one step checks.
+      - name: E2E infra shard ${{ matrix.shard }} (run.sh)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-infra-results.json
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/tests/e2e/test-results/report
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          mapfile -t specs <"$RUNNER_TEMP/e2e-infra-specs.txt"
           set -o pipefail
-          tests/e2e/run.sh "${specs[@]}" --trace off 2>&1 \
+          tests/e2e/run.sh "${specs[@]}" --trace off --reporter=list,html,json 2>&1 \
             | python3 .github/scripts/e2e-infra-shards.py stamp "$RUNNER_TEMP/e2e-infra.log"
 
       - name: Duration report (job summary)
@@ -918,6 +964,54 @@ jobs:
           touch "$RUNNER_TEMP/e2e-infra.log"
           python3 .github/scripts/e2e-infra-shards.py report "${{ matrix.shard }}" \
             "$RUNNER_TEMP/e2e-infra.log" "$RUNNER_TEMP/e2e-infra-durations" >>"$GITHUB_STEP_SUMMARY"
+
+      # Every skip needs a reason that holds in CI (network lead). This job provides vcsim (where a
+      # spec needs it) and the MIT KDC, so a skip for either fails the shard, as the vsphere-sim
+      # job fails on a vcsim-marked backend test skipped for a missing simulator; local runs
+      # without them still skip with the reason. Every other skip is listed with its reason in the
+      # job summary. Tests that "did not run" after a failure carry no skip reason and are not
+      # listed (the failure already fails the shard).
+      - name: Skip reasons hold in CI (vcsim, KDC)
+        if: always()
+        env:
+          RESULTS: ${{ runner.temp }}/e2e-infra-results.json
+        run: |
+          python3 - <<'EOF'
+          import collections, json, os, re, sys
+          path = os.environ["RESULTS"]
+          if not os.path.exists(path):
+              sys.exit("::error::no Playwright JSON results (the run did not get that far)")
+          data = json.load(open(path, encoding="utf-8"))
+          skips = collections.Counter()
+
+          def walk(suite):
+              for spec in suite.get("specs", []):
+                  for t in spec.get("tests", []):
+                      notes = [a for a in t.get("annotations", []) if a.get("type") in ("skip", "fixme")]
+                      if t.get("status") == "skipped" and notes:
+                          skips[(spec["file"], notes[0].get("description") or "(no reason)")] += 1
+              for child in suite.get("suites", []):
+                  walk(child)
+
+          for s in data.get("suites", []):
+              walk(s)
+          unreal = re.compile(r"vcsim|fetch\.sh|VCSIM_BIN|no KDC|krb5kdc", re.I)
+          rows = ["### Skipped tests and their reasons", "", "| spec | tests | reason | holds in CI |", "|---|---:|---|---|"]
+          bad = []
+          for (spec, why), n in sorted(skips.items()):
+              ok = not unreal.search(why)
+              rows.append(f"| `{spec}` | {n} | {why.replace('|', '/')} | {'yes' if ok else '**no**'} |")
+              if not ok:
+                  bad.append(f"{spec} ({n}): {why}")
+          if not skips:
+              rows.append("| (none) | | | |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(rows) + "\n")
+          print("\n".join(rows))
+          if bad:
+              print("::error::tests skipped for a prerequisite this job provides:\n" + "\n".join(bad))
+              sys.exit(1)
+          EOF
 
       - name: Upload the duration report
         if: always()
