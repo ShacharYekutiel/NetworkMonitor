@@ -87,7 +87,13 @@ async def test_profiles(
     log = winrm_sim.log()
     assert {e.get("wmi_method") for e in log if e.get("op") == "invoke"} <= {"CheckAccess"}
     classes = {e.get("class") for e in log if e.get("op") == "enumerate" and e.get("class")}
-    assert classes <= {"Win32_OperatingSystem", "Win32_Group", "Win32_GroupUser"}, classes
+    # [infra-S4] S4-02: MSCluster_Cluster too (not a cluster node here: no note, no entry)
+    assert classes <= {
+        "Win32_OperatingSystem",
+        "Win32_Group",
+        "Win32_GroupUser",
+        "MSCluster_Cluster",
+    }, classes
     assert winrm_sim.password not in json.dumps(rep)
 
 

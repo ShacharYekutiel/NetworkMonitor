@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from netmon.infra.winrm import catalog, wql, wsman
+from netmon.infra.winrm import catalog, cluster_access, wql, wsman
 
 METHOD = "check_access"
 KEY_SET_VALUE = 0x0002
@@ -117,18 +117,22 @@ def report(
     about: Mapping[str, Any] | None = None,
     account_kind: str | None = None,
     detail: str | None = None,
+    cluster: tuple[list[str], list[str]] | None = None,
 ) -> dict[str, Any]:
     """The report from what was read: `write` key → granted (None: CheckAccess unreadable);
     `memberships`: the privileged groups the account is a direct member of (None: unreadable).
-    Pure."""
+    [infra-S4] `cluster`: (excess entries, notes) of the cluster access check (IT.9.5), merged
+    into the node's report. Pure."""
     rep: dict[str, Any]
-    if write is None and memberships is None:
+    c_excess, c_notes = cluster or ([], [])
+    if write is None and memberships is None and not c_excess:
         rep = {"state": "unknown", "method": "none", "excess": [], "digest": None,
                "checked_at": _now(), "notes": [],
                "detail": detail or "the account's rights could not be read"}  # fmt: skip
     else:
         entries = [f"registry write: HKLM\\{k}" for k, ok in (write or {}).items() if ok]
         entries += [f"member of {g}" for g in memberships or []]
+        entries += c_excess
         notes = []
         if (
             write is not None
@@ -147,6 +151,7 @@ def report(
         }
         if detail:
             rep["detail"] = detail
+    rep["notes"] = sorted({*rep["notes"], *c_notes})
     if about is not None:
         rep["about"] = dict(about)
     if account_kind is not None:
@@ -276,4 +281,10 @@ async def check(session: Any, timeout: float = 30.0) -> dict[str, Any]:
         detail = "CheckAccess could not be read; group membership only"
     elif groups is None and write is not None and kind != "service":
         detail = "the local groups could not be read; CheckAccess only"
-    return report(write, groups, about=about, account_kind=kind, detail=detail)
+    # [infra-S4] S4-02 on a cluster node: the cluster's security descriptor (IT.9.5). Not when
+    # nothing of the node could be read (no WMI access at all: the state is unknown anyway, and
+    # whether the server is a cluster node cannot be told)
+    cluster = None
+    if write is not None or groups is not None:
+        cluster = await cluster_access.check(client, limits, domain, name)
+    return report(write, groups, about=about, account_kind=kind, detail=detail, cluster=cluster)
