@@ -184,7 +184,7 @@ async def _binding(
     if lock is not None:  # [infra-S1] QA D1: the source lock before any write (locks.py)
         from netmon.infra.inventory import locks
 
-        if not await locks.lock_root(session, binding_id, updates_self=lock == "self"):
+        if not await locks.lock_binding_root(session, binding_id, updates_self=lock == "self"):
             raise svc.not_found()
     b = await session.get(TemplateBinding, binding_id, populate_existing=lock is not None)
     if b is None:
@@ -707,7 +707,7 @@ async def delete_binding(
     elif b.via_binding_id is not None:  # a host's via-binding: its vCenter's lock first
         from netmon.infra.inventory import locks
 
-        if not await locks.lock_root(session, b.id):
+        if not await locks.lock_binding_root(session, b.id):
             raise svc.not_found()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
     for vid in vs.via:

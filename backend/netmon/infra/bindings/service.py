@@ -823,7 +823,7 @@ async def auto_upgrade(rt: Any) -> int:
         async with rt.sessionmaker() as session:
             from netmon.infra.inventory import locks  # [infra-S1] QA D1: the source lock first
 
-            if not await locks.lock_root(session, bid, updates_self=True):
+            if not await locks.lock_binding_root(session, bid, updates_self=True):
                 continue
             b = await session.get(TemplateBinding, bid, populate_existing=True)
             if b is None or upgrade_available(b) is None:
@@ -877,7 +877,7 @@ async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
             select(TemplateBinding.id).where(TemplateBinding.detected_version.is_not(None))
         )
     ).scalars()
-    await locks.lock_roots(session, list(ids), "no_key_update")
+    await locks.lock_binding_roots(session, list(ids), "no_key_update")
     rows = (
         await session.execute(
             select(TemplateBinding)

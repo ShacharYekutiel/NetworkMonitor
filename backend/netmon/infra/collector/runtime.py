@@ -992,7 +992,7 @@ class InfraCollector:
                     {"i": ids},
                 )
             ).scalars()
-            await locks.lock_roots(session, list(bids))
+            await locks.lock_binding_roots(session, list(bids))
             rows = (
                 await session.execute(
                     select(Sensor, Device)
@@ -1325,7 +1325,7 @@ class InfraCollector:
             # row's update re-checks its vCenter key); a binding deleted meanwhile just stops
             from netmon.infra.inventory import locks
 
-            if not await locks.lock_root(session, binding_id, updates_self=True):
+            if not await locks.lock_binding_root(session, binding_id, updates_self=True):
                 await session.rollback()
                 return False
             b = await session.get(TemplateBinding, binding_id, populate_existing=True)

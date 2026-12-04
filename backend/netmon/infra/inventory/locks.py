@@ -1,4 +1,6 @@
-"""[infra-S1] Lock order of a vSphere source (QA defect D1).
+"""[infra-S1] Lock order of a vSphere source (QA defect D1). `lock_binding_roots` /
+`lock_binding_root` lock template_bindings roots; `services.sensors.lock_roots` /
+`lock_device_roots` (the network line) lock groups and devices: two mechanisms, two names.
 
 The binding row of a vCenter or standalone ESXi binding is locked **first** by every
 transaction that writes its inventory, or that deletes it:
@@ -77,7 +79,9 @@ async def roots_of(session: Any, binding_ids: Iterable[int]) -> list[int]:
     return sorted(int(r[0]) for r in rows)
 
 
-async def lock_roots(session: Any, binding_ids: Iterable[int], mode: str = "key_share") -> set[int]:
+async def lock_binding_roots(
+    session: Any, binding_ids: Iterable[int], mode: str = "key_share"
+) -> set[int]:
     """Lock the vSphere roots of `binding_ids` (id order). Returns the roots still present.
     Bindings outside the vSphere family need no lock (the binding delete of those is not
     concurrent with an inventory) and are ignored."""
@@ -91,7 +95,7 @@ async def lock_roots(session: Any, binding_ids: Iterable[int], mode: str = "key_
     return {int(r[0]) for r in rows}
 
 
-async def lock_root(session: Any, binding_id: int, *, updates_self: bool = False) -> bool:
+async def lock_binding_root(session: Any, binding_id: int, *, updates_self: bool = False) -> bool:
     """Lock the root of one binding before writing for it. `updates_self`: the caller updates
     this binding's own row (a root then takes `FOR NO KEY UPDATE`). False when the binding (or
     its root) is gone — the caller stops."""
@@ -102,7 +106,7 @@ async def lock_root(session: Any, binding_id: int, *, updates_self: bool = False
         )
         return r.first() is not None
     mode = "no_key_update" if updates_self and roots == [binding_id] else "key_share"
-    if not await lock_roots(session, roots, mode):
+    if not await lock_binding_roots(session, roots, mode):
         return False
     r = await session.execute(
         text("SELECT 1 FROM template_bindings WHERE id = :b"), {"b": binding_id}

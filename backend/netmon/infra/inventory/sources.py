@@ -237,7 +237,7 @@ async def vsphere_binding(session: Any, binding_id: int) -> Any:
 
     # [infra-S1] QA D1: every /api/infra/vsphere/{id} route takes the source's lock first (a
     # binding delete waits for it; a deleted one is 404)
-    await locks.lock_roots(session, [binding_id])
+    await locks.lock_binding_roots(session, [binding_id])
     b = await session.get(TemplateBinding, binding_id, populate_existing=True)
     if b is None:
         raise not_found("Binding")
