@@ -208,7 +208,7 @@ instance_sets:
     key: Name  # the counter instance: the pool's name
     label: Name
     attributes: [CurrentApplicationPoolState, CurrentApplicationPoolUptime, TotalWorkerProcessFailures, TotalApplicationPoolRecycles, CurrentWorkerProcesses]
-    exclude: [{field: Name, op: equals, value: _Total}]
+    exclude: [{field: Name, op: equals, value: _Total}]  # also out of app_pools_not_running
     auto_add: [[{field: Name, op: ne, value: _Total}]]
     max: {setting: infra_sharepoint_app_pool_sensor_max}
     missing_policy: warning
@@ -224,7 +224,7 @@ instance_sets:
           value_map_default: warning
           skip_when: {field: Name, in_setting: infra_sharepoint_app_pools_ignore}
           primary: true
-        - key: uptime_s
+        - key: uptime_s  # raw seconds in the simulator; maybe a start timestamp on a real server (unverified, IT.12.15-2)
           name: {en: "Uptime", he: "זמן פעילות"}
           unit: s
           compute: {op: first, field: CurrentApplicationPoolUptime}

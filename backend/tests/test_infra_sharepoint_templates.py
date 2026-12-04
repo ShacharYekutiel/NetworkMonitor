@@ -130,6 +130,10 @@ def test_contract_names_b10_reads() -> None:
     sets = {x["id"]: x for x in s["instance_sets"]}
     assert set(sets) == {"setup", "services", "app_pools", "iis_sites"}
     assert sets["setup"]["query"] == "sp_setup" and sets["setup"]["label"] == "version"
+    # QA7: the APPPOOLWAS `_Total` instance (state 0) is no pool: out of the set, so out of the
+    # app_pools_not_running rollup too (as for iis_sites)
+    for sk in ("app_pools", "iis_sites"):
+        assert {"field": "Name", "op": "equals", "value": "_Total"} in sets[sk]["exclude"], sk
     assert sets["setup"]["attributes"] == ["version", "server_role", "farm_id", "farm_id_note",
                                            "build_month"]  # fmt: skip
     assert {r["id"] for r in s["rollups"]} == {"services_stopped", "app_pools_not_running",

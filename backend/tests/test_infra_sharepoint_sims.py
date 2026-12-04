@@ -584,6 +584,41 @@ def test_httpx_sni_hostname_reaches_the_vhost(sharepoint_http: SharePointHttp) -
     assert all(not e.get("authorization") for e in sp.log())
 
 
+async def test_http_get_vhost_never_pools_across_vhosts(sharepoint_http: SharePointHttp) -> None:
+    """[infra-S7] S7-01 fix of the finding above: `http_get` with a vhost uses a client of its
+    own per request, so on one session the second vhost (portal, a wrong-name certificate)
+    gets its own handshake and fails the name check — reported, no GET sent; the first and a
+    third request (intranet again) are fine."""
+    from netmon.infra.kinds import http_get
+
+    sp = sharepoint_http
+    sp.clear_log()
+    egress.override_loopback(True)
+    s = http_get.HttpSession()
+    await s.open(DeviceRef(1, "sp1", sp.address("QA-SPSE-01")), {"ca_pem": sp.ca_pem})
+    out = []
+    try:
+        for vhost in ("intranet.example.test", "portal.example.test", "intranet.example.test"):
+            score = {"field": "score", "header": "X-SharePointHealthScore"}
+            raw = {"path": "/", "vhost": vhost, "port": sp.port, "expect_status": [200, 401],
+                   "extract": [score]}  # fmt: skip
+            f = http_get.validate_fields(raw, "")
+            q = ResolvedQuery(1, "w", "http_get", dict(f.fields), timeout_s=10)
+            out.append((await http_get.execute(s, q, ExecCtx())).rows[0])
+    finally:
+        await s.close()
+        egress.override_loopback(None)
+    assert [(r["status_code"], r["tls_ok"], r["tls_error"]) for r in out] == [
+        (401, 1, None), (None, 0, "name"), (401, 1, None),
+    ]  # fmt: skip
+    got = [e["sni"] for e in sp.log() if e["listener"] == "QA-SPSE-01"]
+    assert "portal.example.test" in got
+    assert [e.get("host") for e in sp.requests() if e["listener"] == "QA-SPSE-01"] == [
+        "intranet.example.test", "intranet.example.test",
+    ]  # fmt: skip
+    assert all(not e.get("authorization") for e in sp.log())
+
+
 # ------------------------------------------------------------------ TDS
 async def _sql_session(stub: Any) -> Any:
     from netmon.infra.sql import session as S
