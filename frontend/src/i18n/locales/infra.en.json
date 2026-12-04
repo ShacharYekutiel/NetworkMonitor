@@ -894,6 +894,13 @@
       "show": "Show the {{count}} slowest",
       "hide": "Hide",
       "lag": "{{s}} s late"
+    },
+    "secret": {
+      "forTest": "Secret for this test",
+      "missing": "Required for this target.",
+      "notSaved": "Used for this test only; nothing is saved.",
+      "requiredDevice": "This device does not use this profile, so the stored secret is not sent to it. Enter the secret below for this test, or choose a device that uses the profile.",
+      "requiredHost": "The stored secret is not sent to a typed address. Enter the highlighted secret for this test."
     }
   },
   "protect": {

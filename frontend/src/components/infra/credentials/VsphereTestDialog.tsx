@@ -21,6 +21,7 @@ import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
 import { PinOffer, TestSteps } from './HttpApiTestDialog';
 import { parsePort } from './httpApiForm';
+import { secretRequiredFields, TestSecretInputs, useTestSecrets } from './testSecrets';
 import { vsphereFailureOf } from './vsphereForm';
 
 export function VsphereTestDialog({
@@ -57,15 +58,22 @@ export function VsphereTestDialog({
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
   const [pinned, setPinned] = useState<string | null>(null);
+  // [1.8.1] secrets typed for this test after a 422 secret_required (saved profile only)
+  const secrets = useTestSecrets();
+  const { clear } = secrets;
+  // the request is built by the click (target, port, the typed secrets) and passed to `mutate`
   const run = useMutation({
-    mutationFn: (body: VsphereTestInput) =>
+    mutationFn: (req: {
+      body: VsphereTestInput;
+      credentials?: Partial<VsphereCredentialsInput>;
+    }) =>
       profileId !== undefined
         ? vsphereCredApi.testProfile(profileId, {
-            ...body,
-            ...(credentials ? { credentials } : {}),
+            ...req.body,
+            ...(req.credentials ? { credentials: req.credentials as VsphereCredentialsInput } : {}),
           })
         : vsphereCredApi.testCredentials({
-            ...body,
+            ...req.body,
             credentials: credentials ?? {
               username: '',
               verify_tls: true,
@@ -73,22 +81,34 @@ export function VsphereTestDialog({
               pinned_sha256: null,
             },
           }),
+    onError: secrets.onError,
   });
   const { reset } = run;
   useEffect(() => {
+    clear(); // on open and on close: a typed secret is never kept
     if (!open) return;
     reset();
     setDev(deviceId ?? null);
     setTargetKind('device');
     setPinned(null);
-  }, [open, reset, deviceId]);
+  }, [open, reset, deviceId, clear]);
+  // another target: what the server named no longer applies, and a typed secret is not sent to it
+  useEffect(() => {
+    clear();
+    reset();
+  }, [targetKind, dev, clear, reset]);
 
   const target = testTarget(targetKind, dev, host);
   const p = parsePort(port);
   const go = () => {
     if (!target || p === 'invalid') return;
-    run.mutate({ ...target, ...(p !== null ? { port: p } : {}) } as VsphereTestInput);
+    const merged = { ...(credentials ?? {}), ...secrets.entered() };
+    run.mutate({
+      body: { ...target, ...(p !== null ? { port: p } : {}) } as VsphereTestInput,
+      ...(profileId !== undefined && Object.keys(merged).length ? { credentials: merged } : {}),
+    });
   };
+  const gate = secretRequiredFields(run.error) !== null;
   const r: VsphereTestResult | undefined = run.data;
   const fail = vsphereFailureOf(run.error);
   const sha = r?.certificate_sha256 ?? fail?.certificate_sha256 ?? null;
@@ -169,7 +189,13 @@ export function VsphereTestDialog({
             {p === 'invalid' ? ti('f0.test.portInvalid') : ti('s1.test.portHint')}
           </span>
         </label>
-        {run.error && <ErrorBox error={run.error} />}
+        <TestSecretInputs
+          secrets={secrets}
+          error={run.error}
+          targetKind={targetKind}
+          prefix="vsphere-test"
+        />
+        {run.error && !gate && <ErrorBox error={run.error} />}
         {fail?.steps && <TestSteps steps={fail.steps} testId="vsphere-test-steps" />}
         {r && (
           <div className="space-y-3" data-testid="vsphere-test-result">

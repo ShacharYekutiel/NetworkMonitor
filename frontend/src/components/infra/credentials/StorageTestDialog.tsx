@@ -24,6 +24,7 @@ import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
 import { PinOffer, TestSteps } from './HttpApiTestDialog';
 import { parsePort } from './httpApiForm';
+import { secretRequiredFields, TestSecretInputs, useTestSecrets } from './testSecrets';
 import { storageFailureOf } from './storageForm';
 
 /** "Cluster account" / "SVM account (svm1)". */
@@ -119,15 +120,22 @@ export function StorageTestDialog({
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
   const [pinned, setPinned] = useState<string | null>(null);
+  // [1.8.1] secrets typed for this test after a 422 secret_required (saved profile only)
+  const secrets = useTestSecrets();
+  const { clear } = secrets;
+  // the request is built by the click (target, port, the typed secrets) and passed to `mutate`
   const run = useMutation({
-    mutationFn: (body: StorageTestInput) =>
+    mutationFn: (req: {
+      body: StorageTestInput;
+      credentials?: Partial<StorageCredentialsInput>;
+    }) =>
       profileId !== undefined
         ? storageCredApi.testProfile(profileId, {
-            ...body,
-            ...(credentials ? { credentials } : {}),
+            ...req.body,
+            ...(req.credentials ? { credentials: req.credentials as StorageCredentialsInput } : {}),
           })
         : storageCredApi.testCredentials({
-            ...body,
+            ...req.body,
             credentials: credentials ?? {
               auth: 'basic',
               username: '',
@@ -136,22 +144,34 @@ export function StorageTestDialog({
               pinned_sha256: null,
             },
           }),
+    onError: secrets.onError,
   });
   const { reset } = run;
   useEffect(() => {
+    clear(); // on open and on close: a typed secret is never kept
     if (!open) return;
     reset();
     setDev(deviceId ?? null);
     setTargetKind('device');
     setPinned(null);
-  }, [open, reset, deviceId]);
+  }, [open, reset, deviceId, clear]);
+  // another target: what the server named no longer applies, and a typed secret is not sent to it
+  useEffect(() => {
+    clear();
+    reset();
+  }, [targetKind, dev, clear, reset]);
 
   const target = testTarget(targetKind, dev, host);
   const p = parsePort(port);
   const go = () => {
     if (!target || p === 'invalid') return;
-    run.mutate({ ...target, ...(p !== null ? { port: p } : {}) } as StorageTestInput);
+    const merged = { ...(credentials ?? {}), ...secrets.entered() };
+    run.mutate({
+      body: { ...target, ...(p !== null ? { port: p } : {}) } as StorageTestInput,
+      ...(profileId !== undefined && Object.keys(merged).length ? { credentials: merged } : {}),
+    });
   };
+  const gate = secretRequiredFields(run.error) !== null;
   const r: StorageTestResult | undefined = run.data;
   const fail = storageFailureOf(run.error);
   const sha = r?.certificate_sha256 ?? fail?.certificate_sha256 ?? null;
@@ -235,8 +255,14 @@ export function StorageTestDialog({
             {p === 'invalid' ? ti('f0.test.portInvalid') : ti('s2.test.portHint')}
           </span>
         </label>
+        <TestSecretInputs
+          secrets={secrets}
+          error={run.error}
+          targetKind={targetKind}
+          prefix="storage-test"
+        />
         {/* the reason in the viewer's language when the server gives one, else the plain error */}
-        {fail && (fail.reason === 'rest_unavailable' || fail.message_l10n) ? (
+        {gate ? null : fail && (fail.reason === 'rest_unavailable' || fail.message_l10n) ? (
           <Notice tone="warning" className="text-[13px]">
             <StorageFailureText
               reason={fail.reason}

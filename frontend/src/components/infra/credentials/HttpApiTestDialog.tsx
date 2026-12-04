@@ -18,6 +18,7 @@ import { StatusGlyph } from '../../Status';
 import { testTarget } from '../../profiles/ProfileTestDialog';
 import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { failureOf, parsePort, portRefused } from './httpApiForm';
+import { secretRequiredFields, TestSecretInputs, useTestSecrets } from './testSecrets';
 
 export function TestSteps({
   steps,
@@ -128,12 +129,22 @@ export function HttpApiTestDialog({
   const [path, setPath] = useState('/');
   const [port, setPort] = useState('');
   const [pinned, setPinned] = useState<string | null>(null);
+  // [1.8.1] secrets typed for this test after a 422 secret_required (saved profile only)
+  const secrets = useTestSecrets();
+  const { clear } = secrets;
+  // the request is built by the click (target, path, port, the typed secrets) and passed to `mutate`
   const run = useMutation({
-    mutationFn: (body: HttpApiTestInput) =>
+    mutationFn: (req: {
+      body: HttpApiTestInput;
+      credentials?: Partial<HttpApiCredentialsInput>;
+    }) =>
       profileId !== undefined
-        ? f0Api.testProfile(profileId, { ...body, ...(credentials ? { credentials } : {}) })
+        ? f0Api.testProfile(profileId, {
+            ...req.body,
+            ...(req.credentials ? { credentials: req.credentials as HttpApiCredentialsInput } : {}),
+          })
         : f0Api.testCredentials({
-            ...body,
+            ...req.body,
             credentials: credentials ?? {
               auth: 'none',
               verify_tls: true,
@@ -141,28 +152,40 @@ export function HttpApiTestDialog({
               pinned_sha256: null,
             },
           }),
+    onError: secrets.onError,
   });
   const { reset } = run;
   useEffect(() => {
+    clear(); // on open and on close: a typed secret is never kept
     if (!open) return;
     reset();
     setDev(deviceId ?? null);
     setTargetKind('device');
     setPinned(null);
-  }, [open, reset, deviceId]);
+  }, [open, reset, deviceId, clear]);
+  // another target: what the server named no longer applies, and a typed secret is not sent to it
+  useEffect(() => {
+    clear();
+    reset();
+  }, [targetKind, dev, clear, reset]);
 
   const target = testTarget(targetKind, dev, host);
   const p = parsePort(port);
   const pathOk = path.trim().startsWith('/') && !/\s/.test(path.trim());
   const go = (withPort: boolean) => {
     if (!target || p === 'invalid' || !pathOk) return;
-    run.mutate({ ...target, path: path.trim(), ...(withPort && p !== null ? { port: p } : {}) });
+    const merged = { ...(credentials ?? {}), ...secrets.entered() };
+    run.mutate({
+      body: { ...target, path: path.trim(), ...(withPort && p !== null ? { port: p } : {}) },
+      ...(profileId !== undefined && Object.keys(merged).length ? { credentials: merged } : {}),
+    });
   };
+  const gate = secretRequiredFields(run.error) !== null;
   const r: HttpApiTestResult | undefined = run.data;
   const fail = failureOf(run.error);
   const refused = p !== null && p !== 'invalid' && portRefused(run.error);
   const sha = r?.certificate_sha256 ?? fail?.certificate_sha256 ?? null;
-  const requested = run.variables?.port ?? 443;
+  const requested = run.variables?.body.port ?? 443;
   // the port the server reports; a server before IT-X16 does not echo it (it always dials 443)
   const testedPort = r ? (r.port ?? 443) : null;
   return (
@@ -215,6 +238,7 @@ export function HttpApiTestDialog({
               maxLength={255}
               className="font-mono"
               placeholder="10.0.0.5"
+              data-testid="http-test-host"
             />
           </Field>
         )}
@@ -255,6 +279,12 @@ export function HttpApiTestDialog({
             </span>
           </label>
         </div>
+        <TestSecretInputs
+          secrets={secrets}
+          error={run.error}
+          targetKind={targetKind}
+          prefix="http-test"
+        />
         {refused ? (
           <Notice tone="warning" className="grid gap-2 text-[13px]">
             <span data-testid="http-test-port-refused">{ti('f0.test.portUnsupported')}</span>
@@ -265,7 +295,7 @@ export function HttpApiTestDialog({
             </span>
           </Notice>
         ) : (
-          run.error && <ErrorBox error={run.error} />
+          run.error && !gate && <ErrorBox error={run.error} />
         )}
         {fail?.steps && <TestSteps steps={fail.steps} />}
         {r && (
