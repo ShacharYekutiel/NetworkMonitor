@@ -25,7 +25,9 @@ from netmon.infra.rest import convert
         ("PT", None),
         ("P1D T2H", None),
         ("1H", None),
-        ("P1W", None),
+        ("P1W", 604800),
+        ("P2W1D", 1296000),
+        ("P1M", None),
         ("P1Y", None),
         ("-PT1S", None),
         ("", None),
@@ -100,3 +102,63 @@ def test_extract_row_applies_conversions() -> None:
         "agg": '{"name":"aggr1"}',
         "lat_ms": 1.5,
     }
+
+
+def test_unconvertible_values_are_counted_never_silent() -> None:
+    """Lead ruling on S2-02 reading 1: a value present but not convertible (a month / year /
+    negative duration, a non-number to scale) is null **and** counted in the result's note."""
+    assert convert.failed("duration_s", "P1Y", None)
+    assert not convert.failed("duration_s", None, None)  # absent: not a conversion failure
+    assert not convert.failed({"pct_of": {"whole": "/w"}}, 5, None)  # a zero whole: defined null
+    assert convert.failed({"scale": 2}, "x", None)
+    extract = rest_get.validate_fields(
+        {
+            "path": "/api/snapmirror/relationships",
+            "select": ["lag_time"],
+            "rows": "/records",
+            "extract": [
+                {"field": "lag_s", "json_pointer": "/lag_time", "convert": "duration_s"},
+                {"field": "lat_ms", "json_pointer": "/latency", "convert": {"scale": 0.001}},
+            ],
+            "login": "basic",
+        },
+        "q",
+    ).fields["extract"]
+    failed: dict[str, int] = {}
+    recs = [{"lag_time": "P1Y"}, {"lag_time": "-PT5S", "latency": "n/a"}, {"lag_time": "PT5S"}, {}]
+    rows = [rest_get.extract_row(r, extract, 1024, failed) for r in recs]
+    assert [r["lag_s"] for r in rows] == [None, None, 5, None]
+    assert failed == {"lag_s": 2, "lat_ms": 1}
+    assert rest_get.conversion_message(failed, extract) == (
+        "3 values could not be converted: lag_s (duration_s) 2, lat_ms (scale) 1"
+    )
+    assert rest_get.conversion_message({}, extract) is None
+
+
+async def test_the_result_carries_the_note() -> None:
+    import httpx
+
+    from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
+
+    def h(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"records": [{"lag_time": "P1M"}, {"lag_time": "PT1M"}]})
+
+    s = rest_get.RestSession()
+    await s.open(DeviceRef(1, "c", "h.test", None), {"username": "u", "password": "p"})
+    assert s.client is not None
+    await s.client.aclose()
+    s.client = httpx.AsyncClient(transport=httpx.MockTransport(h))
+    f = rest_get.validate_fields(
+        {
+            "path": "/api/snapmirror/relationships",
+            "select": ["lag_time"],
+            "rows": "/records",
+            "extract": [{"field": "lag_s", "json_pointer": "/lag_time", "convert": "duration_s"}],
+            "login": "basic",
+        },
+        "q",
+    ).fields
+    r = await rest_get.execute(s, ResolvedQuery(1, "sm", "rest_get", f), ExecCtx())
+    await s.close()
+    assert r.status == "ok" and [x["lag_s"] for x in r.rows] == [None, 60]
+    assert r.message == "1 value could not be converted: lag_s (duration_s) 1"

@@ -422,8 +422,14 @@ _MISSING = resolve_pointer({}, "/x")  # http_get's "not resolved" marker
 MISSING = _MISSING
 
 
-def extract_row(item: Any, extract: list[Mapping[str, Any]], max_chars: int) -> Row:
-    """One row from one record (conversions: S2-02, `netmon.infra.rest.convert`)."""
+def extract_row(
+    item: Any,
+    extract: list[Mapping[str, Any]],
+    max_chars: int,
+    failed: dict[str, int] | None = None,
+) -> Row:
+    """One row from one record (conversions: S2-02, `netmon.infra.rest.convert`). `failed`
+    counts, per field, the values present but not convertible (never a silent null)."""
     from netmon.infra.rest import convert
 
     row: Row = {}
@@ -431,9 +437,27 @@ def extract_row(item: Any, extract: list[Mapping[str, Any]], max_chars: int) -> 
         v = resolve_pointer(item, str(e["json_pointer"]))
         conv = e.get("convert")
         if conv is not None:
-            v = convert.apply(conv, None if v is _MISSING else v, item)
+            raw = None if v is _MISSING else v
+            v = convert.apply(conv, raw, item)
+            if failed is not None and convert.failed(conv, raw, v):
+                failed[str(e["field"])] = failed.get(str(e["field"]), 0) + 1
         row[str(e["field"])] = _cell(v, max_chars)
     return row
+
+
+def conversion_message(failed: Mapping[str, int], extract: list[Mapping[str, Any]]) -> str | None:
+    """The result's note when values could not be converted: "3 values could not be converted:
+    lag_s (duration_s) 3" — shown with the query's result."""
+    if not failed:
+        return None
+    convs = {str(e["field"]): e.get("convert") for e in extract}
+
+    def name(c: Any) -> str:
+        return c if isinstance(c, str) else next(iter(c))
+
+    parts = [f"{f} ({name(convs.get(f))}) {n}" for f, n in sorted(failed.items())]
+    total = sum(failed.values())
+    return f"{total} value{'s' if total != 1 else ''} could not be converted: " + ", ".join(parts)
 
 
 def _result(q: ResolvedQuery, started: float, status: str, **kw: Any) -> QueryResult:
@@ -534,8 +558,10 @@ async def execute(session: RestSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     except PageError as exc:
         return _result(q, started, exc.status, message=exc.message)
     extract = list(f.get("extract") or [])
-    rows = [extract_row(r, extract, ctx.cell_max_chars) for r in records]
+    failed: dict[str, int] = {}
+    rows = [extract_row(r, extract, ctx.cell_max_chars, failed) for r in records]
     cursor = None
     if start is not None:
         cursor = paging.next_cursor(rows, str(f["cursor"]["field"]), start)
-    return _result(q, started, "ok", rows=rows, truncated=truncated, cursor=cursor)
+    note = conversion_message(failed, extract)
+    return _result(q, started, "ok", rows=rows, truncated=truncated, cursor=cursor, message=note)
