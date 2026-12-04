@@ -714,3 +714,136 @@ directly; asking about one's own permissions inside them is not a read of ShareP
 Both keep the system read-only.
 
 **Provisional default:** a (unchanged), and the b setting is added with an empty rule. Reversible: a setting.
+
+## What I understood (S8) — English draft; the lead translates for the owner
+
+S8 is the custom script sensor in the form you approved (D11): script files that an OS administrator places in a
+directory the application cannot write, run locally under a separate runner identity, OFF by default, admin only,
+audited, with the Nagios-plugin contract; a changed file stops until re-approved; a "custom script" badge everywhere.
+Not in S8: scripts pasted in the web UI, scripts run on targets. A script is code, so this is the one place where
+"the system never changes monitored systems" cannot be guaranteed by the product; it is said so on screen and in the
+guide. Plan: `docs/dev/infra-s8-plan.md`; test round draft: `docs/dev/infra-s8-stop.md`.
+
+## 41. How the script runner ships
+
+**Options:** a. installed but off (Docker compose profile / disabled Linux unit / disabled Windows service); b. always
+running and idle; c. not shipped (a separate download).
+
+**Recommendation:** a, and the runner card in the UI shows the exact start command for the platform.
+
+**Provisional default:** a. Reversible: deployment defaults.
+
+## 42. Turning on scripts requires the audit feature ON
+
+Every approval, edit and run of a script is audited; with `audit` OFF nothing would be recorded.
+
+**Recommendation:** yes, scripts can only be turned on while `audit` is ON.
+
+**Provisional default:** yes. Reversible: a code constant.
+
+## 43. Off switches for the two script protections
+
+Your rule says protections can be turned off; your decision D11 says a changed script file stops until re-approved, and
+the runner must not be able to read the application's data. The two collide here.
+
+**Options:** a. no off switch for these two; b. off switches (default ON) like other protections.
+
+**Recommendation:** a — they are what makes D11 safe.
+
+**Provisional default:** a (no switch). Reversible: a switch can be added later as a setting.
+
+## 44. Where a script's passwords and keys come from
+
+**Options:** a. typed on the sensor (stored encrypted); b. existing connection profiles that an admin grants to
+scripts on the Custom scripts page; c. a new profile kind just for scripts. In every case they reach the script through
+its environment or standard input, never the command line, and are masked in its output.
+
+**Recommendation:** a and b.
+
+**Provisional default:** a and b, with no profile granted until an admin grants one. Reversible.
+
+## 45. PowerShell scripts (.ps1) on a Windows installation
+
+D11 says scripts do not run Windows cmdlets. A `.ps1` file the OS administrator places there is a script like any other.
+
+**Options:** a. not run; b. run under the low-privilege runner account. (`.bat` / `.cmd` are never run, for technical
+reasons — not a choice.)
+
+**Recommendation:** your call; b is technically safe within the runner's rights.
+
+**Provisional default:** a (a setting, OFF). Reversible: the setting.
+
+## 46. What the Docker runner can run
+
+**Options:** a. what the application image has (sh, bash, python3); b. also install the standard Nagios plugins
+package; c. the admin builds their own image from ours (documented).
+
+**Recommendation:** a plus the documented c.
+
+**Provisional default:** a. Reversible: image content.
+
+## 47. The Docker runner's network
+
+**Options:** a. the application's network; b. no network; c. a network the operator names. Raw ICMP is not granted
+in any case.
+
+**Recommendation:** a, with c documented.
+
+**Provisional default:** a. Reversible: compose file.
+
+## 48. A script that times out, crashes, exits with an unknown code or prints nothing usable
+
+**Options:** a. the sensor shows `unknown`; b. it shows `down`.
+
+**Recommendation:** a, with a per-sensor option to treat it as `down`.
+
+**Provisional default:** that. Reversible: a setting.
+
+## 49. Who sees a script's output
+
+**Recommendation:** everyone who can see the sensor sees its one-line message; the full (masked) output of the last run
+is for admins only; error output goes only to the debug log.
+
+**Provisional default:** that. Reversible.
+
+## 50. "[custom script]" in alert texts
+
+The badge in the UI, reports and exports is required by D11. The question is whether alert messages (email, etc.) also
+carry a "[custom script]" marker.
+
+**Recommendation:** yes.
+
+**Provisional default:** yes, as a setting. Reversible.
+
+## 51. Showing a script's content in the approve dialog
+
+**Recommendation:** no — only its hash, size and first line (the interpreter), so a password written inside a script
+is not shown on screen.
+
+**Provisional default:** not shown, with a setting to allow it. Reversible.
+
+## 52. Approval by one admin or two
+
+**Recommendation:** one admin, audited.
+
+**Provisional default:** one; a "two admins" setting, OFF. Reversible.
+
+## 53. Subfolders and links in the scripts directory
+
+**Recommendation:** subfolders up to 4 levels deep; symbolic links refused by default (a protection you can turn off;
+when on, the link's target is what is hashed and approved).
+
+**Provisional default:** that. Reversible: settings.
+
+## 54. Example scripts
+
+**Recommendation:** two vendor-neutral examples in the guide only, never placed in the scripts directory by the
+installer.
+
+**Provisional default:** that. Reversible.
+
+## 55. Your production stack (`deploy/production`)
+
+**Recommendation:** add the runner there only after you have run the S8 test round.
+
+**Provisional default:** not added. Reversible.
