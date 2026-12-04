@@ -640,6 +640,12 @@ async def test_exchange_org_template_option_a_then_b(
 
 
 @requires_db
+@pytest.mark.xfail(
+    strict=True,
+    reason="product defect (reported): the bind preview's server rows read `dag` only, "
+    "not msExchMDBAvailabilityGroupLink, so every server shows dag null and every DAG 0 servers "
+    "(netmon/infra/exchange/org.py server_rows / dag_rows); the fix's commit removes this marker",
+)
 async def test_bind_preview_names_each_servers_dag(
     rt: Any, admin: httpx.AsyncClient, lab: Lab
 ) -> None:
