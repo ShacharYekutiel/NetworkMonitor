@@ -56,3 +56,30 @@ At the very bottom of a page the floating report button could sit on top of a bu
 for example *Save* on a Settings tab. Every page now ends with free space at least as tall as the button's corner
 (also on phones, with the device's safe-area inset, in Hebrew and English), so the last buttons stay visible and
 clickable when the page is scrolled to its end.
+
+## Buttons pressed right after a form filled itself send what the form shows
+
+Some forms fill themselves after they open or load (stored settings, a preselected choice, the result of a previous
+step). A button pressed in the instant right after the values appeared could still send the values the form had just
+before: empty, default, or those of the previously opened item. Each of these now sends exactly what is on the
+screen:
+
+- **Single sign-on**: *Save* on the Kerberos card (realms, automatic login) and on the Microsoft Entra ID card (tenant,
+  client, role values) right after they loaded no longer saves empty values.
+- **Active Directory**: *Test user* uses the AD settings shown, not the ones before a reload.
+- **Assistant connection**: the on/off switch after a successful connection test, and *List models* after the
+  settings changed, use the current connection and test.
+- **Assistant settings**: data sharing, prices, chat models and the knowledge base save what is shown.
+- **Connection profile test**: a secret typed for one test device is never sent with the test of another device.
+- **Apply template**: *Apply* right after the suggested template was preselected applies it (it sent no template).
+- **Template draft from a device**: *Cancel walk* right after the walk started, and *Save* right after the draft
+  appeared, act on that walk and that draft.
+- **Home map settings**: *Save* right after the sheet loaded no longer resets the map to the defaults; *Save* waits
+  until the stored settings are loaded.
+- **Syslog protection**: *Delete* in the cleanup offer right after it appeared works (it failed).
+- **Topology dependency suggestions**: *Apply selected* right after the suggestions appeared applies the preselected
+  rows (it applied none).
+- **Reports**: *Run now* right after opening the run dialog no longer keeps *Send to recipients* from the previous
+  opening (which could email a report), and *Preview* right after opening a report previews that report.
+- **SIEM forwarding**: *Test* right after opening a target sends the test message to that target, not to the one
+  edited before.
