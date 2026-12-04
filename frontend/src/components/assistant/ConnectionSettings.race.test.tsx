@@ -1,10 +1,17 @@
 // Stale-closure races of the assistant connection form: the switch right after a successful test,
 // and List models right after the stored settings changed.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from '../../i18n';
 import type { AssistantSettings } from '../../api/types';
-import { clickWhenReady, RaceProbe, stubFetch, swappable, valueOf } from '../../test/mutationRace';
+import {
+  clickWhenReady,
+  RaceProbe,
+  settle,
+  stubFetch,
+  swappable,
+  valueOf,
+} from '../../test/mutationRace';
 import { authRoutes, Wrap } from '../../test/v13';
 import { ConnectionSettings } from './ConnectionSettings';
 
@@ -79,9 +86,6 @@ function routes(method: string, url: string, body: unknown) {
     return { status: 200, body: { default_language: 'en', features: { audit: true } } };
   return authRoutes(method, url);
 }
-
-/** Lets the provider requests (session, public settings) finish before the change under test. */
-const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
 
 describe('assistant connection: requests carry what the screen shows', () => {
   it('the switch right after a successful test sends that test id', async () => {
