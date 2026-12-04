@@ -70,15 +70,30 @@ async function ruleByName(name: string): Promise<any> {
   if (!s.rules.some((x) => x.id === r.id)) s.rules.push(r);
   return r;
 }
-/** Sensor ids that got a "problem" webhook on the path. */
+/**
+ * This suite's sensors among those that got a "problem" webhook on the path. A rule scoped by type or by
+ * group can also match a device another spec left on the same lab IP (CI run 47380606690: a device of 108
+ * was notified here); the cleanup now fails loudly for such a leftover, and this spec only judges its own
+ * sensors. Every one of A, B and C's sensors still counts, so "and not the others" is still asserted.
+ */
+const foreignNoted = new Set<string>();
 async function notified(path: string): Promise<number[]> {
+  const own = new Set([A, B, C].flatMap((d) => d.ids));
   const ids = (await webhookRecords())
     .filter((r) => r.path === path && r.body?.stage === 'problem' && r.body?.sensor?.id)
     .map((r) => r.body.sensor.id as number);
-  return [...new Set(ids)].sort((a, b) => a - b);
+  for (const id of new Set(ids.filter((x) => !own.has(x)))) {
+    const note = `${path}: sensor ${id}`;
+    if (!foreignNoted.has(note)) {
+      foreignNoted.add(note);
+      test.info().annotations.push({ type: 'foreign-sensor-ignored', description: note });
+    }
+  }
+  return [...new Set(ids.filter((id) => own.has(id)))].sort((a, b) => a - b);
 }
 const sorted = (a: number[]) => [...a].sort((x, y) => x - y);
-/** Waits for exactly `want` on the path, then a quiet period in which nothing else arrives. */
+/** Waits for exactly `want` (of this suite's sensors) on the path, then a quiet period in which no other of
+ * them arrives. */
 async function expectNotified(path: string, want: number[]) {
   await expect.poll(() => notified(path), { timeout: 45_000, intervals: [500, 1000] }).toEqual(sorted(want));
   await sleep(6000);

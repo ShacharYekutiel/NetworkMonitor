@@ -317,20 +317,42 @@ export async function suiteSetup(api: Api, tag: string, groupId: number): Promis
 export async function suiteTeardown(s: Suite | undefined): Promise<void> {
   cleanupNet();
   if (!s) return;
+  const failed: string[] = [];
   await raw(s.api, 'PUT', '/api/test/clock', { offset_s: 0 });
-  for (const r of s.rules) await deleteRule(s.api, r);
-  for (const d of s.devices) await deleteDevice(s.api, d);
+  for (const r of s.rules) await mustDelete(s.api, `/api/alert-rules/${r?.id}`, r?.id, failed);
+  for (const d of s.devices) await mustDelete(s.api, `/api/devices/${d?.device?.id}`, d?.device?.id, failed);
   await raw(s.api, 'PUT', '/api/settings', GROUPING_DEFAULTS);
   await restoreGlobalRules(s.api, s.quarantined);
   for (const id of [s.hookId, s.tg, s.mail]) if (id) await raw(s.api, 'PATCH', `/api/notification-channels/${id}`, { enabled: false });
+  throwIfLeftovers('suiteTeardown', failed);
 }
 /** Removes the per-test devices and rules (end of a test), keeping the channels. */
 export async function testCleanup(s: Suite): Promise<void> {
   cleanupNet();
+  const failed: string[] = [];
   await raw(s.api, 'PUT', '/api/test/clock', { offset_s: 0 });
-  for (const r of s.rules.splice(0)) await deleteRule(s.api, r);
-  for (const d of s.devices.splice(0)) await deleteDevice(s.api, d);
+  for (const r of s.rules.splice(0)) await mustDelete(s.api, `/api/alert-rules/${r?.id}`, r?.id, failed);
+  for (const d of s.devices.splice(0)) await mustDelete(s.api, `/api/devices/${d?.device?.id}`, d?.device?.id, failed);
   await raw(s.api, 'PUT', '/api/settings', GROUPING_DEFAULTS);
+  throwIfLeftovers('testCleanup', failed);
+}
+/**
+ * A cleanup DELETE must answer 204 (deleted) or 404 (already gone). Anything else (a 500, a reset
+ * connection) is recorded and the cleanup goes on with the other objects; the caller then fails
+ * loudly, so a device or rule never silently survives into the next spec (CI run 47380606690: a
+ * device left by 108 was notified in 110).
+ */
+async function mustDelete(api: Api, path: string, id: unknown, failed: string[]): Promise<void> {
+  if (id === undefined || id === null) return;
+  try {
+    const r = await raw(api, 'DELETE', path);
+    if (r.status !== 204 && r.status !== 404) failed.push(`DELETE ${path} -> ${r.status} ${r.text.slice(0, 300)}`);
+  } catch (e) {
+    failed.push(`DELETE ${path} -> ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+  }
+}
+function throwIfLeftovers(where: string, failed: string[]): void {
+  if (failed.length) throw new Error(`${where}: ${failed.length} cleanup delete(s) failed, objects may be left over:\n${failed.join('\n')}`);
 }
 export async function suiteDevice(s: Suite, opts: Omit<Parameters<typeof labDevice>[1], 'group_id'> & { group_id?: number }): Promise<LabDevice> {
   const d = await labDevice(s.api, { group_id: s.gid, ...opts });
