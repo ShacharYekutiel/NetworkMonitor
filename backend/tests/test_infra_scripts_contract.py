@@ -587,9 +587,9 @@ def _hashed(base: str, label: str) -> str:
 @pytest.mark.parametrize("order", [("'a b'=1", "a-b=2"), ("a-b=2", "'a b'=1")])
 def test_colliding_labels_same_keys_in_either_order(order):
     res = run("m | " + " ".join(order))
-    keys = {ch.label: ch.key for ch in res.channels}
+    keys = {ch.key: ch.label for ch in res.channels}
     # sorted label order: "a b" < "a-b", so "a b" gets the base key whatever the output order
-    assert keys == {"a b": "a_b", "a-b": _hashed("a_b", "a-b")}
+    assert keys == {"a_b": "a b", _hashed("a_b", "a-b"): "a-b"}
     assert res.labels == keys
 
 
@@ -602,36 +602,37 @@ def test_long_colliding_labels():
 
 
 def test_later_label_never_takes_an_existing_key():
-    known = {"a b": "a_b"}
-    res = run("m | a-b=2", known_labels=known)  # "a b" not reported this run
+    known = {"a_b": "a b"}
+    res = run("m | a-b=2", known_keys=known)  # "a b" not reported this run
     assert [ch.key for ch in res.channels] == [_hashed("a_b", "a-b")]
-    assert res.labels == {"a b": "a_b", "a-b": _hashed("a_b", "a-b")}
-    again = run("m | 'a b'=1 a-b=2", known_labels=res.labels)
-    assert {ch.label: ch.key for ch in again.channels} == res.labels
+    assert res.labels == {"a_b": "a b", _hashed("a_b", "a-b"): "a-b"}
+    again = run("m | 'a b'=1 a-b=2", known_keys=res.labels)
+    assert {ch.key: ch.label for ch in again.channels} == res.labels
+    assert again.labels == res.labels
 
 
 def test_known_label_keeps_its_key_even_if_not_its_base():
-    res = run("m | rta=1", known_labels={"rta": "legacy_key"})
+    res = run("m | rta=1", known_keys={"legacy_key": "rta"})
     assert [ch.key for ch in res.channels] == ["legacy_key"]
 
 
 def test_new_label_whose_hashed_key_is_taken():
     base = "a_b"
-    known = {"x": base, "y": _hashed(base, "a-b")}
-    res = run("m | a-b=1", known_labels=known)
+    known = {base: "x", _hashed(base, "a-b"): "y"}
+    res = run("m | a-b=1", known_keys=known)
     (ch,) = res.channels
-    assert ch.key not in known.values() and KEY_RE.match(ch.key)
-    assert ch.key == run("m | a-b=1", known_labels=known).channels[0].key
+    assert ch.key not in known and KEY_RE.match(ch.key)
+    assert ch.key == run("m | a-b=1", known_keys=known).channels[0].key
 
 
 def test_assign_keys_direct():
-    labels, dropped = assign_keys(["b", "a", "c"], {"c": "c"}, 2)
-    assert labels == {"c": "c", "a": "a"} and dropped == 2 - 1
+    keys, dropped = assign_keys(["b", "a", "c"], {"k_c": "c"}, 2)
+    assert keys == {"k_c": "c", "a": "a"} and dropped == 1
 
 
 def test_failure_returns_known_labels_unchanged():
     known = {"a": "a"}
-    res = run("garbage", 9, known_labels=known)
+    res = run("garbage", 9, known_keys=known)
     assert res.labels == known and res.labels is not known
 
 
@@ -675,8 +676,8 @@ def test_channel_limit_note_texts():
 
 
 def test_known_labels_always_kept_new_ones_capped_in_sorted_order():
-    known = {"v7": "v7", "v8": "v8", "v9": "v9"}
-    res = run("m | v5=5 v0=0 v1=1 v7=7 v8=8 v9=9", max_channels=5, known_labels=known)
+    known = {"v7": "v7", "v8": "v8", "v9": "v9"}  # {key: label}
+    res = run("m | v5=5 v0=0 v1=1 v7=7 v8=8 v9=9", max_channels=5, known_keys=known)
     # new labels sorted: v0, v1 fit; v5 does not
     assert [ch.key for ch in res.channels] == ["v0", "v1", "v7", "v8", "v9"]
     assert res.channels_dropped == 1 and note_counts(res) == {"channel_limit": 1}
@@ -685,7 +686,7 @@ def test_known_labels_always_kept_new_ones_capped_in_sorted_order():
 
 def test_known_labels_over_a_lowered_cap_still_kept():
     known = {"v0": "v0", "v1": "v1", "v2": "v2"}
-    res = run("m | " + perf(3), max_channels=1, known_labels=known)
+    res = run("m | " + perf(3), max_channels=1, known_keys=known)
     assert [ch.key for ch in res.channels] == ["v0", "v1", "v2"] and res.channels_dropped == 0
 
 

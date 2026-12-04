@@ -20,7 +20,8 @@ standard library only.
   (`@…`) is not applied: its text is kept (`Channel.ranges`) and counted (`inverted_range`);
   the status still comes from the script.
 - **Channel keys** are stable across runs (`assign_keys`): the caller passes the sensor's
-  label → key map and stores the returned `ContractResult.labels`.
+  `state.custom_script.labels` (`{key: label}`, data-model) as `known_keys` and stores the
+  returned `ContractResult.labels` (the same shape) as it is.
 
 A run that cannot be read is a *failure* (IT.13.7, owner item 48): a signal, an exit code
 outside 0–3 (in every format), binary or empty output, an invalid JSON contract. It gets the
@@ -340,8 +341,8 @@ class ContractResult:
     channels: tuple[Channel, ...] = ()
     channels_dropped: int = 0  # over the channel cap (also a `channel_limit` note)
     notes: tuple[Note, ...] = field(default=())
-    # label → key: the sensor's known labels plus the ones assigned in this run (stored by the
-    # runtime as state.custom_script.labels)
+    # {key: label}: the sensor's known keys plus the ones assigned in this run; the runtime
+    # stores it as it is (state.custom_script.labels, data-model)
     labels: dict[str, str] = field(default_factory=dict, compare=True)
 
     @property
@@ -630,38 +631,37 @@ def parse_perfdata(text: str) -> tuple[list[_Item], _Counts]:
 
 
 def assign_keys(
-    labels: list[str], known_labels: Mapping[str, str], max_channels: int
+    labels: list[str], known_keys: Mapping[str, str], max_channels: int
 ) -> tuple[dict[str, str], int]:
     """Stable channel keys (IT.13.7), independent of output order.
 
-    `labels`: this run's distinct labels; `known_labels`: the sensor's label → key map. A known
-    label keeps its key. New labels are assigned in sorted label order after all known ones: the
-    base key (`channel_key`) when it is free (not a known key, not taken in this run), else
-    `<base[:55]>_<first 8 hex of SHA-256(label)>`. A known key is never given to another label.
-    The sensor holds at most `max_channels` keys: a known label is always kept, a new one only
-    while there is room. Returns the updated label → key map and the number of new labels that
-    did not fit (their values are not stored)."""
-    out = dict(known_labels)
-    taken = set(out.values())
+    `labels`: this run's distinct labels; `known_keys`: the sensor's `{key: label}` map
+    (`state.custom_script.labels`). A known label keeps its key. New labels are assigned in
+    sorted label order after all known ones: the base key (`channel_key`) when it is free (not
+    a known key, not taken in this run), else `<base[:55]>_<first 8 hex of SHA-256(label)>`. A
+    known key is never given to another label. The sensor holds at most `max_channels` keys: a
+    known label is always kept, a new one only while there is room. Returns the updated
+    `{key: label}` map and the number of new labels that did not fit (values not stored)."""
+    out = dict(known_keys)
+    known_labels = set(out.values())
     room = max(0, max_channels - len(out))
     dropped = 0
-    for label in sorted({lb for lb in labels if lb not in out}):
+    for label in sorted({lb for lb in labels if lb not in known_labels}):
         if room <= 0:
             dropped += 1
             continue
         base = channel_key(label)
         key, salt = base, 0
-        while key in taken:
+        while key in out:
             key = _collision_key(base, label, salt)
             salt += 1
-        taken.add(key)
-        out[label] = key
+        out[key] = label
         room -= 1
     return out, dropped
 
 
 def _channels(
-    items: list[_Item], counts: _Counts, max_channels: int, known_labels: Mapping[str, str]
+    items: list[_Item], counts: _Counts, max_channels: int, known_keys: Mapping[str, str]
 ) -> tuple[list[Channel], int, dict[str, str]]:
     unique: list[_Item] = []
     seen: set[str] = set()
@@ -671,10 +671,11 @@ def _channels(
             continue
         seen.add(it.label)
         unique.append(it)
-    labels, dropped = assign_keys([it.label for it in unique], known_labels, max_channels)
+    keys, dropped = assign_keys([it.label for it in unique], known_keys, max_channels)
+    key_of = {label: key for key, label in keys.items()}
     kept = [
         Channel(
-            key=labels[it.label],
+            key=key_of[it.label],
             label=it.label,
             value=it.value,
             unit=it.unit,
@@ -686,9 +687,9 @@ def _channels(
             defaults=_defaults(it.warn, it.crit),
         )
         for it in unique
-        if it.label in labels
+        if it.label in key_of
     ]
-    return kept, dropped, labels
+    return kept, dropped, keys
 
 
 def _notes(counts: _Counts, dropped: int, replaced: int, truncated: bool) -> tuple[Note, ...]:
@@ -782,7 +783,7 @@ def _json_items(raw_channels: list[Any], counts: _Counts) -> list[_Item] | str:
 
 
 def _from_json(
-    doc: Any, *, max_channels: int, known_labels: Mapping[str, str], replaced: int, **base: Any
+    doc: Any, *, max_channels: int, known_keys: Mapping[str, str], replaced: int, **base: Any
 ) -> ContractResult | str:
     """A result, or the detail code of why the document is not the JSON contract."""
     if not isinstance(doc, dict):
@@ -802,7 +803,7 @@ def _from_json(
     items = _json_items(raw_channels or [], counts)
     if isinstance(items, str):
         return items
-    channels, dropped, labels = _channels(items, counts, max_channels, known_labels)
+    channels, dropped, labels = _channels(items, counts, max_channels, known_keys)
     text = (raw_msg or "").replace("\r\n", "\n").replace("\r", "\n")
     first, _, rest = text.partition("\n")
     message, truncated = _message(first)
@@ -826,7 +827,7 @@ def _from_nagios(
     status: Status,
     *,
     max_channels: int,
-    known_labels: Mapping[str, str],
+    known_keys: Mapping[str, str],
     replaced: int,
     **base: Any,
 ) -> ContractResult:
@@ -845,7 +846,7 @@ def _from_nagios(
             perf_parts.append(after)
             in_perf = True
     items, counts = parse_perfdata(" ".join(perf_parts))
-    channels, dropped, labels = _channels(items, counts, max_channels, known_labels)
+    channels, dropped, labels = _channels(items, counts, max_channels, known_keys)
     message, truncated = _message(first)
     return ContractResult(
         status=status,
@@ -884,14 +885,14 @@ def parse_output(
     max_channels: int,
     signal: int | None = None,
     fmt: Format = "auto",
-    known_labels: Mapping[str, str] | None = None,
+    known_keys: Mapping[str, str] | None = None,
     on_failure: Status = "unknown",
 ) -> ContractResult:
     """Parse one run (the runner's `run` reply: `stdout`, `exit_code`, `signal`).
 
     - `mask`: masks secrets (NL-3); runs over the whole decoded output before anything else;
-    - `known_labels`: the sensor's label → key map (`state.custom_script.labels`, inverted);
-      the result's `labels` is the updated map (`assign_keys`);
+    - `known_keys`: the sensor's `{key: label}` map (`state.custom_script.labels`); the
+      result's `labels` is the updated map in the same shape (`assign_keys`);
     - `max_channels`: setting `custom_scripts_max_channels`, the most channels a sensor has.
       A known label is always kept; a new one only while the sensor has fewer than
       `max_channels`; every value over the cap is counted (`channels_dropped` and a
@@ -905,7 +906,7 @@ def parse_output(
     if on_failure not in STATUSES:
         raise ValueError(f"unknown status {on_failure!r}")
 
-    known: dict[str, str] = dict(known_labels or {})
+    known: dict[str, str] = dict(known_keys or {})
     text, replaced = decode_output(stdout)
     text = mask(text).replace("\r\n", "\n").replace("\r", "\n")
     base: dict[str, Any] = {"exit_code": exit_code, "signal": signal}
@@ -939,7 +940,7 @@ def parse_output(
 
     common: dict[str, Any] = {
         "max_channels": max_channels,
-        "known_labels": known,
+        "known_keys": known,
         "replaced": replaced,
         **base,
     }
