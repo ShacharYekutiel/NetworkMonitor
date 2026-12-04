@@ -18,7 +18,13 @@ from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, not_found
 from netmon.infra.privileges import state as pstate
 from netmon.infra.servers import hosts, require_servers
-from netmon.schemas.infra_servers import ServerAcceptBulkIn, ServerAcceptIn
+from netmon.schemas.infra_servers import (
+    AdImportIn,
+    AdOuTreeIn,
+    AdPreviewIn,
+    ServerAcceptBulkIn,
+    ServerAcceptIn,
+)
 
 SRC = pstate.WINRM
 
@@ -277,3 +283,148 @@ async def servers_withdraw(
         await session.commit()
         _changed(rt, device_id)
     return await _one(session, rt, device_id)
+
+
+# ---------------------------------------------------------------- [infra-S3] S3-10 AD import
+def _ldap_error(exc: Any) -> ApiError:
+    return ApiError(502, "ldap_error", f"Directory read failed at {exc.step}", [exc.detail()])
+
+
+def _check_connection(body: Any) -> None:
+    """422s of the request itself (before any connection)."""
+    from netmon.api.errors import validation_error
+    from netmon.infra.servers import adimport as ad
+
+    if body.source != "login_settings" and body.tls is None:
+        raise validation_error(["body", "tls"], "ldaps or starttls (plain LDAP is refused)")
+    if body.base_dn and not ad.valid_dn(body.base_dn):
+        raise validation_error(["body", "base_dn"], "not a distinguished name")
+    parent = getattr(body, "parent_dn", None)
+    if parent and not ad.valid_dn(parent):
+        raise validation_error(["body", "parent_dn"], "not a distinguished name")
+    flt = getattr(body, "filter", None)
+    if flt is not None and flt.name_regex:
+        try:
+            ad.compile_name(flt.name_regex)
+        except Exception:  # noqa: BLE001 - re2.error
+            raise validation_error(
+                ["body", "filter", "name_regex"], "not a valid RE2 pattern"
+            ) from None
+
+
+@router.get("/api/discovery/ad-import/sources")
+async def ad_sources(_: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    """What the wizard shows for "use the AD login settings' connection" — never `bind_dn`,
+    the password or a `*_set` flag."""
+    from netmon.infra.servers import adimport as ad
+
+    cfg, why = await ad.login_settings(session, rt)
+    return {
+        "login_settings": {
+            "available": why is None,
+            "reason": why,
+            "domain": cfg.domain or None,
+            "servers": list(cfg.servers),
+            "servers_from_dns": not cfg.servers and bool(cfg.domain),
+            "security": cfg.security,
+            "tls_verify": bool(cfg.tls_verify),
+        }
+    }
+
+
+@router.post("/api/discovery/ad-import/ou-tree")
+async def ad_ou_tree(body: AdOuTreeIn, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    from netmon.infra.servers import adimport as ad
+
+    _check_connection(body)
+    try:
+        src = await ad.source_of(session, rt, body)
+        await session.rollback()  # no transaction open while the directory answers
+        items, base, _server = await ad.with_conn(
+            src, lambda c, b: ad.ou_tree(c, body.parent_dn or b)
+        )
+    except ad.LdapStepError as exc:
+        raise _ldap_error(exc) from None
+    return {"root_dn": base, "items": items}
+
+
+async def _preview(session: Any, rt: Any, body: Any) -> tuple[dict[str, Any], Any, str | None]:
+    from netmon.infra.servers import adimport as ad
+    from netmon.services import settings as settings_svc
+
+    _check_connection(body)
+    max_items = int(await settings_svc.get(session, "infra_ad_import_max"))
+    try:
+        src = await ad.source_of(session, rt, body)
+        devices, with_row = await ad.devices_and_rows(session)
+        await session.rollback()
+        computers, base, server = await ad.with_conn(src, ad.read_computers)
+    except ad.LdapStepError as exc:
+        raise _ldap_error(exc) from None
+    out = ad.preview_items(computers, body.filter, devices, with_row, max_items, rt.clock.now())
+    return {**out, "root_dn": base}, src, server
+
+
+@router.post("/api/discovery/ad-import/preview")
+async def ad_preview(body: AdPreviewIn, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    out, _src, _server = await _preview(session, rt, body)
+    return out
+
+
+@router.post("/api/discovery/ad-import", status_code=201)
+async def ad_import(
+    body: AdImportIn, user: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    from netmon.api.errors import validation_error
+    from netmon.infra.bindings import service as svc
+    from netmon.infra.servers import adimport as ad
+    from netmon.models import Group
+    from netmon.services import audit
+
+    if await session.get(Group, body.group_id) is None:
+        raise validation_error(["body", "group_id"], "no such group")
+    for i, tid in enumerate(body.templates):
+        t = svc.registry_template(tid)
+        if t is None or ((t.get("requires") or {}).get("source")) != "winrm":
+            raise validation_error(["body", "templates", i], "not a winrm template")
+    lang = str(getattr(user, "language", None) or "en")  # read before the session ends
+    out, src, server = await _preview(session, rt, body)
+    known = {it["guid"] for it in out["items"]}
+    over = dict(body.overrides or {})
+    for guid in over:
+        if guid not in known:
+            raise validation_error(["body", "overrides", guid], "not in the preview")
+    res = await ad.apply_import(rt, out["items"], over, body.group_id, body.templates, lang)
+    async with rt.sessionmaker() as s2:
+        await audit.record(
+            s2,
+            ctx,
+            "infra_servers.ad_import",
+            audit.entity("group", body.group_id, None),
+            {
+                "source": [None, src.kind],
+                "dc_host": [None, server],  # the host only: never the bind identity
+                "base_dn": [None, out["root_dn"]],
+                "filter": [None, ad.filter_text(body.filter)],
+                "templates": [None, list(body.templates)],
+                "created": [None, len(res.created)],
+                "linked": [None, len(res.linked)],
+                "skipped": [None, res.skipped],
+            },
+        )
+        await s2.commit()
+    ids = res.created + res.linked
+    if ids:
+        rt.hub.broadcast(
+            "config.changed", {"entity": "device", "id": ids[0], "ids": ids, "action": "created"}
+        )
+        rt.request_rollup()
+        for bid in res.binding_ids:  # the collector reads the new bindings at once
+            svc.collector_changed(rt, bid)
+            svc.run_soon(rt, bid)
+    return {
+        "created": len(res.created),
+        "linked": len(res.linked),
+        "skipped": res.skipped,
+        "bindings": {"ok": res.bindings_ok, "failed": res.bindings_failed},
+    }
