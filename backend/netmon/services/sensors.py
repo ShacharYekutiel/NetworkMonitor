@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import select, text
@@ -149,19 +150,53 @@ async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
             {"ids": list(sensor_ids)},
         )
     ).all()
-    groups = sorted({r.group_id for r in rows if r.group_id is not None})
-    devices = sorted({r.device_id for r in rows})
-    if groups:
+    await _lock_groups_devices(
+        session, {r.group_id for r in rows if r.group_id is not None}, {r.device_id for r in rows}
+    )
+    return {r.id for r in rows}
+
+
+async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) -> set[int]:
+    """[next] `lock_roots` for a transaction that knows its devices, not its sensors: FOR KEY
+    SHARE on the groups, then the devices (ascending ids), BEFORE the caller locks or updates
+    any row that cascades from a device (sensors, alert_state, device_incidents, ...) and then
+    writes a row with a foreign key to the device (an event, a device incident).
+
+    Without it such a transaction holds a child row and waits for the device's FOR KEY SHARE
+    while `DELETE FROM devices` holds the device row and waits for that child (its ON DELETE
+    CASCADE): a deadlock (40P01). Returns the ids of the devices that still exist (a device
+    deleted meanwhile is not locked: the caller writes no row that references it)."""
+    ids = sorted({int(d) for d in device_ids if d is not None})
+    if not ids:
+        return set()
+    groups = (
+        await session.execute(
+            text("SELECT DISTINCT group_id FROM devices WHERE id = ANY(:d)"), {"d": ids}
+        )
+    ).scalars()
+    return await _lock_groups_devices(session, {g for g in groups if g is not None}, set(ids))
+
+
+async def _lock_groups_devices(
+    session: AsyncSession, group_ids: set[int], device_ids: set[int]
+) -> set[int]:
+    """Groups, then devices, each in ascending id order. Returns the devices locked."""
+    if group_ids:
         await session.execute(
             text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"),
-            {"g": groups},
+            {"g": sorted(group_ids)},
         )
-    if devices:
-        await session.execute(
-            text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
-            {"d": devices},
-        )
-    return {r.id for r in rows}
+    if not device_ids:
+        return set()
+    return {
+        int(x)
+        for x in (
+            await session.execute(
+                text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
+                {"d": sorted(device_ids)},
+            )
+        ).scalars()
+    }
 
 
 def effective_paused(sensor: Sensor, device: Device) -> bool:
