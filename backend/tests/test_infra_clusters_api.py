@@ -241,19 +241,30 @@ async def test_winrm_host_cluster_member(rt: Any, servers: httpx.AsyncClient) ->
         if not cursor:
             break
     assert names == ["a-node", "b-fact", "0-plain"]
-    # the page statement count does not grow with the rows
-    counts: list[int] = []
+    # the page statement count does not grow with the rows. Counted on the request's own
+    # connection only (the one that ran the page statement): the runtime's background work uses
+    # other pooled connections and made an engine-wide count flaky (ENV test rule, 7e8f046).
+    seen: list[list[tuple[int, str]]] = []
 
-    def count(*_a: Any) -> None:
-        counts[-1] += 1
+    def count(conn: Any, _cur: Any, stmt: str, *_a: Any) -> None:
+        seen[-1].append((id(conn.connection.dbapi_connection), stmt))
 
     eng = rt.engine.sync_engine
     event.listen(eng, "before_cursor_execute", count)
     try:
         for limit in (1, 1, 3):
-            counts.append(0)
+            seen.append([])
             r = await admin.get("/api/infra/servers", params={"limit": limit})
             assert r.status_code == 200
     finally:
         event.remove(eng, "before_cursor_execute", count)
+    counts: list[int] = []
+    for call in seen:
+        mine = {
+            c
+            for c, st in call
+            if "FROM infra_winrm_hosts h" in st and st.lstrip().startswith("SELECT")
+        }
+        assert mine, "the page statement runs on the request's connection"
+        counts.append(sum(1 for c, _ in call if c in mine))
     assert counts[1] == counts[2], counts
