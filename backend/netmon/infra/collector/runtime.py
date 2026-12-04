@@ -217,6 +217,7 @@ class Unit:
     targets: list[Target]
     version_text: str | None = None
     each_node: bool = False  # [infra-S4] run in every member node's job (IT.9.1)
+    each_member: bool = False  # [infra-S7] run on every member device's host (IT.12.7)
 
 
 @dataclass
@@ -343,6 +344,7 @@ def plan_binding(
                 targets=[t for _, t in items],
                 version_text=b.detected_version,
                 each_node=bool(q.get("each_node")),
+                each_member=bool(q.get("each_member")),  # [infra-S7]
             )
         )
     return units
@@ -1519,6 +1521,8 @@ class InfraCollector:
             sem.release()
 
     async def _collect(self, gk: tuple[int, str], units: list[Unit]) -> CollectResult:
+        if gk[1] == "http" and any(u.each_member for u in units):  # [infra-S7] S7-06
+            return await self._collect_each_member(gk, units)
         cluster = self.plan.clusters.get(gk[0])
         if cluster is not None and gk[1] == "winrm":  # [infra-S4] through the member nodes
             return await self._collect_cluster(gk, units, cluster)
@@ -1593,6 +1597,29 @@ class InfraCollector:
         if cached:
             result = dataclasses.replace(result, results=[*result.results, *cached])
         return result
+
+    # ---------------------------------------------------------------- [infra-S7] each_member
+    async def _collect_each_member(self, gk: tuple[int, str], units: list[Unit]) -> CollectResult:
+        """[infra-S7] S7-06 a farm device's `http` pass with `each_member` queries (architecture
+        § IT.12.7): the other queries as always (the farm device's own host, its credential
+        rules); each `each_member` query once per member device, on the member's host, without
+        a credential (`infra.sharepoint.checks`), merged into one result per query."""
+        from netmon.infra.sharepoint import checks
+
+        started = utc_iso()
+        ordinary = [u for u in units if not u.each_member]
+        base = await self._collect(gk, ordinary) if ordinary else None
+        merged = await checks.run_pass(self, gk, [u for u in units if u.each_member])
+        for r in merged:
+            self._last.setdefault(r.binding_id, {})[r.query_id] = {
+                "status": r.status,
+                "message": r.message,
+            }
+        if base is None:
+            return CollectResult(
+                CollectJob.new_id(), gk[1], gk[0], started, utc_iso(), "ok", results=merged
+            )
+        return dataclasses.replace(base, results=[*base.results, *merged])
 
     # ---------------------------------------------------------------- [infra-S4] clusters
     async def _nodes_state(self, nodes: list[int]) -> tuple[dict[int, str], float]:

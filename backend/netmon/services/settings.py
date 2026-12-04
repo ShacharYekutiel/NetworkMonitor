@@ -328,6 +328,68 @@ EXCH_REASONS: dict[str, str] = {
     "infra_exchange_maintenance_status": "owner item 27: status of an Exchange server in "
     "maintenance; off = shown only",
 }
+# [infra-S7] architecture § IT.12.12 (append-only; owner items 30-36 as settings). No protection
+# switch: the read-only and no-credential rules are by construction. The boolean ...
+SP_FLAGS: dict[str, bool] = {
+    "infra_sharepoint_member_auto": False,  # owner item 35: a new farm server is only offered
+}
+# ... integer limits -> (default, minimum, maximum) ...
+SP_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_sharepoint_web_app_warning_ms": (2000, 1, 600_000),  # item 30
+    "infra_sharepoint_web_app_down_ms": (10_000, 1, 600_000),  # item 30 (>= warning)
+    "infra_sharepoint_health_score_warning": (7, 0, 10),  # item 30
+    "infra_sharepoint_health_score_down": (10, 0, 10),  # item 30 (>= warning)
+    "infra_sharepoint_cert_warning_days": (60, 1, 3650),  # item 32
+    "infra_sharepoint_cert_down_days": (14, 0, 3650),  # item 32 (<= warning)
+    "infra_each_member_requests_max": (400, 1, 10_000),
+    "infra_sharepoint_app_pool_sensor_max": (100, 1, 100_000),  # clamped to the set max at use
+    "infra_sharepoint_content_db_warning_gb": (200, 1, 1_000_000),  # item 34
+    "infra_sharepoint_content_db_down_gb": (0, 0, 1_000_000),  # item 34 (0 = none, else >= warn)
+}
+# ... and the two other values (a name list, a status choice; item 36)
+SP_OTHER: dict[str, Any] = {
+    "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],  # <= 100 names
+    "infra_sharepoint_app_pool_stopped_status": "down",  # "warning" | "down"
+}
+SP_APP_POOLS_IGNORE_MAX = 100
+SP_STOPPED_STATUSES = ("warning", "down")
+# (warning key, down key, side, zero = none): the down key's allowed side of the warning key
+# -> 422 at the down key (architecture § IT.12.12 cross-key rules); `zero_none`: a down value
+# of 0 means "no red" and is not compared
+SP_PAIRS = (
+    ("infra_sharepoint_web_app_warning_ms", "infra_sharepoint_web_app_down_ms", "ge", False),
+    ("infra_sharepoint_health_score_warning", "infra_sharepoint_health_score_down", "ge", False),
+    ("infra_sharepoint_cert_warning_days", "infra_sharepoint_cert_down_days", "le", False),
+    ("infra_sharepoint_content_db_warning_gb", "infra_sharepoint_content_db_down_gb", "ge", True),
+)
+SP_REASONS: dict[str, str] = {
+    "infra_sharepoint_member_auto": "owner item 35: OFF = a newly seen server of the farm is "
+    "offered; ON = linked automatically with one event",
+    "infra_sharepoint_web_app_warning_ms": "owner item 30: a web application slower than this "
+    "turns yellow",
+    "infra_sharepoint_web_app_down_ms": "owner item 30: a web application slower than this turns "
+    "red",
+    "infra_sharepoint_health_score_warning": "owner item 30: SharePoint's own load score (0-10) "
+    "at or above this turns yellow",
+    "infra_sharepoint_health_score_down": "owner item 30: SharePoint's load score at or above "
+    "this turns red (10 = the server is throttling requests)",
+    "infra_sharepoint_cert_warning_days": "owner item 32: a web application's certificate "
+    "expiring within this many days turns yellow",
+    "infra_sharepoint_cert_down_days": "owner item 32: a web application's certificate expiring "
+    "within this many days turns red",
+    "infra_each_member_requests_max": "requests one farm pass may send to member servers (web "
+    "applications x servers); the rest are reported as not checked",
+    "infra_sharepoint_app_pool_sensor_max": "application pools per server with their own "
+    "sensor; the rest are rows covered by the rollup",
+    "infra_sharepoint_app_pools_ignore": "owner item 36: application pools left stopped on "
+    "purpose, never alarmed",
+    "infra_sharepoint_app_pool_stopped_status": "owner item 36: status of application pools "
+    "that are not running",
+    "infra_sharepoint_content_db_warning_gb": "owner item 34: content databases larger than "
+    "this are marked yellow in the farm's table",
+    "infra_sharepoint_content_db_down_gb": "owner item 34: content databases larger than this "
+    "are marked red; 0 = never red",
+}
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {
     "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
@@ -539,6 +601,9 @@ DEFAULTS: dict[str, Any] = {
     **EXCH_FLAGS,  # [infra-S6]
     **{k: v[0] for k, v in EXCH_LIMITS.items()},  # [infra-S6]
     **EXCH_OTHER,  # [infra-S6]
+    **SP_FLAGS,  # [infra-S7]
+    **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
+    **SP_OTHER,  # [infra-S7]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -719,6 +784,9 @@ def settings_out(
         **{k: bool(values[k]) for k in EXCH_FLAGS},  # [infra-S6]
         **{k: values[k] for k in EXCH_LIMITS},  # [infra-S6]
         **{k: values[k] for k in EXCH_OTHER},  # [infra-S6]
+        **{k: bool(values[k]) for k in SP_FLAGS},  # [infra-S7]
+        **{k: values[k] for k in SP_LIMITS},  # [infra-S7]
+        **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

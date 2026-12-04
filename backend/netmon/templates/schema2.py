@@ -457,8 +457,9 @@ def _opt_number(v: Any, path: str) -> float | int | None:
 SETTING_LIMIT_TABLES = (
     "INFRA_LIMITS", "VSPHERE_LIMITS", "STORAGE_LIMITS", "SERVERS_LIMITS", "SQL_LIMITS",
     "EXCH_LIMITS",  # [infra-S6] items 24 / 25
+    "SP_LIMITS",  # [infra-S7] items 30, 32, 34 and the member request cap
 )  # fmt: skip
-SETTING_OTHER_TABLES = ("SQL_OTHER", "EXCH_OTHER")  # [infra-S6] items 26 / 27
+SETTING_OTHER_TABLES = ("SQL_OTHER", "EXCH_OTHER", "SP_OTHER")  # [infra-S6] 26/27, [infra-S7] 36
 
 
 def setting_kind(key: Any) -> str | None:

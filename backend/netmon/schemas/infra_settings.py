@@ -22,6 +22,10 @@ from netmon.services.settings import (
     INFRA_LIMITS,
     SERVERS_FLAGS,
     SERVERS_LIMITS,
+    SP_APP_POOLS_IGNORE_MAX,
+    SP_FLAGS,
+    SP_LIMITS,
+    SP_OTHER,
     SQL_FLAGS,
     SQL_LIMITS,
     SQL_OTHER,
@@ -47,6 +51,7 @@ def _limit(key: str) -> Any:
         **SERVERS_LIMITS,
         **SQL_LIMITS,
         **EXCH_LIMITS,  # [infra-S6]
+        **SP_LIMITS,  # [infra-S7]
     }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
@@ -191,6 +196,46 @@ class InfraSettingsPut(BaseModel):
     infra_exchange_cert_down_days: int | None = _limit("infra_exchange_cert_down_days")
     infra_exchange_db_not_preferred_status: Literal["warning", "down", "off"] | None = None
     infra_exchange_maintenance_status: Literal["warning", "down", "off"] | None = None
+    # [infra-S7] architecture § IT.12.12 (owner items 30-36 as settings)
+    infra_sharepoint_member_auto: bool | None = Field(default=None, strict=True)
+    infra_sharepoint_web_app_warning_ms: int | None = _limit("infra_sharepoint_web_app_warning_ms")
+    infra_sharepoint_web_app_down_ms: int | None = _limit("infra_sharepoint_web_app_down_ms")
+    infra_sharepoint_health_score_warning: int | None = _limit(
+        "infra_sharepoint_health_score_warning"
+    )
+    infra_sharepoint_health_score_down: int | None = _limit("infra_sharepoint_health_score_down")
+    infra_sharepoint_cert_warning_days: int | None = _limit("infra_sharepoint_cert_warning_days")
+    infra_sharepoint_cert_down_days: int | None = _limit("infra_sharepoint_cert_down_days")
+    infra_each_member_requests_max: int | None = _limit("infra_each_member_requests_max")
+    infra_sharepoint_app_pool_sensor_max: int | None = _limit(
+        "infra_sharepoint_app_pool_sensor_max"
+    )
+    infra_sharepoint_content_db_warning_gb: int | None = _limit(
+        "infra_sharepoint_content_db_warning_gb"
+    )
+    infra_sharepoint_content_db_down_gb: int | None = _limit("infra_sharepoint_content_db_down_gb")
+    infra_sharepoint_app_pools_ignore: list[str] | None = Field(
+        default=None, max_length=SP_APP_POOLS_IGNORE_MAX
+    )
+    infra_sharepoint_app_pool_stopped_status: Literal["warning", "down"] | None = None
+
+    @field_validator("infra_sharepoint_app_pools_ignore")
+    @classmethod
+    def _pool_names(cls, v: list[str] | None) -> list[str] | None:
+        """[infra-S7] application pool names (1-256 characters, no control characters);
+        duplicates (case-insensitive, as IIS) kept once, order kept."""
+        if v is None:
+            return None
+        out: list[str] = []
+        seen: set[str] = set()
+        for name in v:
+            n = name.strip()
+            if not 1 <= len(n) <= 256 or any(ord(c) < 32 for c in n):
+                raise ValueError("application pool names are 1 to 256 characters")
+            if n.lower() not in seen:
+                seen.add(n.lower())
+                out.append(n)
+        return out
 
     @field_validator("infra_sql_backup_skip_databases")
     @classmethod
@@ -219,6 +264,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     await _check_sql_backup_pairs(body, fields, session)  # [infra-S5]
     await _check_mgmt_cmdlets_dependency(body, fields, session)  # [infra-S6]
     await _check_exchange_pairs(body, fields, session)  # [infra-S6]
+    await _check_sharepoint_pairs(body, fields, session)  # [infra-S7]
     for key in (
         *DASHBOARD_LIMITS,
         *TEAMS_SETTINGS,
@@ -228,6 +274,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         *SERVERS_LIMITS,  # [infra-S3]
         *SQL_LIMITS,  # [infra-S5]
         *EXCH_LIMITS,  # [infra-S6]
+        *SP_LIMITS,  # [infra-S7]
     ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
@@ -235,6 +282,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
             await settings_svc.reset(session, key)
     for key in (
         *INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS, *SERVERS_FLAGS, *SQL_FLAGS, *EXCH_FLAGS,
+        *SP_FLAGS,  # [infra-S7]
     ):  # fmt: skip
         if key in fields and getattr(body, key, None) is not None:  # F0, S1-S3, S5, [infra-S6]
             await settings_svc.put(session, key, bool(getattr(body, key)))
@@ -242,6 +290,9 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
     for key in EXCH_OTHER:  # [infra-S6] the status choices of items 26 / 27
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, getattr(body, key))
+    for key in SP_OTHER:  # [infra-S7] the pool name list and the status choice (item 36)
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
 
@@ -294,6 +345,39 @@ async def _check_exchange_pairs(body: Any, fields: set[str], session: AsyncSessi
             warn = await settings_svc.get(session, warn_key)
         if down is None:
             down = await settings_svc.get(session, down_key)
+        bad = int(down) < int(warn) if side == "ge" else int(down) > int(warn)
+        if bad:
+            rel = "below" if side == "ge" else "above"
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{down_key} must not be {rel} {warn_key}",
+                [{"loc": ["body", down_key], "msg": f"the red value ({down}) must not be {rel} "
+                  f"the yellow value ({warn})"}],
+            )  # fmt: skip
+
+
+async def _check_sharepoint_pairs(body: Any, fields: set[str], session: AsyncSession) -> None:
+    """[infra-S7] architecture § IT.12.12 cross-key rules: each `_down` below its `_warning`
+    (`infra_sharepoint_cert_down_days` above `_warning_days`) → 422 at the down key (equal is
+    allowed); `infra_sharepoint_content_db_down_gb` only when > 0. Checked against the stored
+    value of the key not in the request. Nothing applied."""
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    for warn_key, down_key, side, zero_none in settings_svc.SP_PAIRS:
+        given = {k: getattr(body, k, None) for k in (warn_key, down_key) if k in fields}
+        given = {k: v for k, v in given.items() if v is not None}
+        if not given:
+            continue
+        warn = given.get(warn_key)
+        down = given.get(down_key)
+        if warn is None:
+            warn = await settings_svc.get(session, warn_key)
+        if down is None:
+            down = await settings_svc.get(session, down_key)
+        if zero_none and int(down) == 0:
+            continue
         bad = int(down) < int(warn) if side == "ge" else int(down) > int(warn)
         if bad:
             rel = "below" if side == "ge" else "above"
@@ -385,6 +469,7 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     keys += (*SERVERS_FLAGS, *SERVERS_LIMITS)  # [infra-S3]
     keys += (*SQL_FLAGS, *SQL_LIMITS, *SQL_OTHER)  # [infra-S5]
     keys += (*EXCH_FLAGS, *EXCH_LIMITS, *EXCH_OTHER)  # [infra-S6]
+    keys += (*SP_FLAGS, *SP_LIMITS, *SP_OTHER)  # [infra-S7]
     changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:

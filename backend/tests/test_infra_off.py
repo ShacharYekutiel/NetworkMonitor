@@ -204,6 +204,20 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_exchange_cert_down_days": 14,
     "infra_exchange_db_not_preferred_status": "warning",
     "infra_exchange_maintenance_status": "warning",
+    # [infra-S7] S7-06 (architecture § IT.12.12; owner items 30-36 as settings)
+    "infra_sharepoint_member_auto": False,
+    "infra_sharepoint_web_app_warning_ms": 2000,
+    "infra_sharepoint_web_app_down_ms": 10_000,
+    "infra_sharepoint_health_score_warning": 7,
+    "infra_sharepoint_health_score_down": 10,
+    "infra_sharepoint_cert_warning_days": 60,
+    "infra_sharepoint_cert_down_days": 14,
+    "infra_each_member_requests_max": 400,
+    "infra_sharepoint_app_pool_sensor_max": 100,
+    "infra_sharepoint_content_db_warning_gb": 200,
+    "infra_sharepoint_content_db_down_gb": 0,
+    "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],
+    "infra_sharepoint_app_pool_stopped_status": "down",
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (
