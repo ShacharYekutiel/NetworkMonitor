@@ -186,7 +186,9 @@ async def patch_group(
         from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        if (name := await vhost_guard.vhost_credential_conflict(session)) is not None:
+        if (
+            name := await vhost_guard.vhost_credential_conflict(session, group_id=g.id)
+        ) is not None:
             raise validation_error(["body", "parent_id"], vhost_guard.vhost_save_message(name))
     if "description" in fields and body.description is not None:
         g.description = body.description

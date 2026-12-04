@@ -144,7 +144,9 @@ async def _after_change(
         from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        name = await vhost_guard.vhost_credential_conflict(session)
+        name = await vhost_guard.vhost_credential_conflict(  # the node, or its subtree
+            session, **{"group_id" if node_type == "group" else "device_id": node.id}
+        )
         if name is not None:
             raise validation_error(["body", "credentials"], vhost_guard.vhost_save_message(name))
     after = await _audit_state(session, node_type, node, kind)

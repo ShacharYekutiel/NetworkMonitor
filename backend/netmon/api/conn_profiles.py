@@ -255,7 +255,7 @@ async def patch_profile(
         from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        name = await vhost_guard.vhost_credential_conflict(session)
+        name = await vhost_guard.vhost_credential_conflict(session, profile_id=p.id)
         if name is not None:
             raise validation_error(["body", "credentials"], vhost_guard.vhost_save_message(name))
     await commit_or_conflict(session)

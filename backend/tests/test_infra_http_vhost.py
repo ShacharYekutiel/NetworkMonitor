@@ -684,6 +684,102 @@ async def test_nlv5_credential_side_refused_at_save(
 
 
 @requires_db
+async def test_nlv5_save_check_scoped_to_the_affected_devices(
+    rt: Any, admin: httpx.AsyncClient, vh_templates: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The save-time check looks only at the devices the change affects: an existing conflict
+    on device A (set up past the checks, as an older state could be) does not block a save that
+    affects only device B — B's own credential, B's group's credential, a profile A does not
+    use, moving B / B's group, a vhost binding on B; a save that reaches A still 422s."""
+    from tests.conftest import make_device
+
+    basic = {"credentials": {"auth": "basic", "username": "mon", "password": "pw-MARKER"}}
+    bearer = {"credentials": {"auth": "bearer", "token": "tok-MARKER"}}
+    vh_body = {"template_id": "t_vh", "params": {"apps": [{"id": "a", "host": VHOST}]}}
+    rt.features.values["infra_applications"] = True
+    try:
+        r = await admin.post("/api/groups", json={"name": "Group A"})
+        assert r.status_code == 201, r.text
+        ga = int(r.json()["id"])
+        r = await admin.post("/api/groups", json={"name": "Group B"})
+        assert r.status_code == 201, r.text
+        gb = int(r.json()["id"])
+        r = await admin.post("/api/groups", json={"name": "Group C"})
+        assert r.status_code == 201, r.text
+        gc = int(r.json()["id"])
+        a = await make_device(admin, name="farm-a", host="127.0.0.1", infra_kind="service",
+                              group_id=ga)  # fmt: skip
+        b = await make_device(admin, name="farm-b", host="127.0.0.2", infra_kind="service",
+                              group_id=gb)  # fmt: skip
+        r = await admin.post(f"/api/devices/{a['id']}/bindings", json=vh_body)
+        assert r.status_code == 201, r.text
+        r = await admin.post("/api/connection-profiles", json={"kind": "http_api", "name": "PA",
+                             "credentials": {"auth": "none"}})  # fmt: skip
+        assert r.status_code == 201, r.text
+        pa = int(r.json()["id"])
+        r = await admin.post("/api/connection-profiles", json={"kind": "http_api", "name": "PB",
+                             "credentials": {"auth": "none"}})  # fmt: skip
+        assert r.status_code == 201, r.text
+        pb = int(r.json()["id"])
+        # the existing conflict on A: its group's profile PA authenticates (past the checks)
+        with monkeypatch.context() as m:
+            m.setattr(vhost_guard, "vhost_credential_conflict", _none)
+            r = await admin.put(f"/api/groups/{ga}/node-credentials/http_api",
+                                json={"profile_id": pa})  # fmt: skip
+            assert r.status_code == 200, r.text
+            r = await admin.patch(f"/api/connection-profiles/{pa}", json=basic)
+            assert r.status_code == 200, r.text
+        assert await vhost_guard_conflict(rt) == "farm-a"
+
+        # saves that affect only B (or nothing with a vhost binding): allowed
+        r = await admin.post(f"/api/devices/{b['id']}/bindings", json=vh_body)
+        assert r.status_code == 201, r.text  # binding create on B
+        r = await admin.put(f"/api/devices/{b['id']}/node-credentials/http_api",
+                            json={"credentials": {"auth": "none"}})  # fmt: skip
+        assert r.status_code == 200, r.text  # B's own credential
+        r = await admin.put(f"/api/groups/{gb}/node-credentials/http_api",
+                            json={"profile_id": pb})  # fmt: skip
+        assert r.status_code == 200, r.text  # B's group credential (B's own one wins)
+        r = await admin.patch(f"/api/connection-profiles/{pb}", json=bearer)
+        assert r.status_code == 200, r.text  # a profile A does not use (B's own wins)
+        r = await admin.patch(f"/api/devices/{b['id']}", json={"group_id": gc})
+        assert r.status_code == 200, r.text  # moving B
+        r = await admin.patch(f"/api/groups/{gc}", json={"parent_id": gb})
+        assert r.status_code == 200, r.text  # moving B's group
+        r = await admin.put(f"/api/groups/{gc}/node-credentials/http_api",
+                            json={"credentials": {"auth": "none"}})  # fmt: skip
+        assert r.status_code == 200, r.text  # B's (new) group
+
+        # a save that reaches B's vhost binding: still refused, naming B
+        r = await admin.put(f"/api/devices/{b['id']}/node-credentials/http_api", json=basic)
+        assert r.status_code == 422, r.text
+        assert "farm-b" in r.json()["error"]["details"][0]["msg"]
+        # saves that reach A: still refused, naming A
+        for call, loc in (
+            (admin.patch(f"/api/connection-profiles/{pa}", json=bearer), "credentials"),
+            (admin.put(f"/api/groups/{ga}/node-credentials/http_api", json=basic), "credentials"),
+            (admin.put(f"/api/devices/{a['id']}/node-credentials/http_api", json=basic),
+             "credentials"),
+            (admin.patch(f"/api/groups/{ga}", json={"parent_id": gb}), "parent_id"),
+            (admin.patch(f"/api/devices/{a['id']}", json={"group_id": ga}), None),
+        ):  # fmt: skip
+            r = await call
+            if loc is None:  # same group: not a move, nothing to check
+                assert r.status_code == 200, r.text
+                continue
+            assert r.status_code == 422, r.text
+            d = r.json()["error"]["details"][0]
+            assert d["loc"] == ["body", loc] and "farm-a" in d["msg"], d
+    finally:
+        rt.features.values.pop("infra_applications", None)
+
+
+async def vhost_guard_conflict(rt: Any, **scope: Any) -> str | None:
+    async with rt.sessionmaker() as session:
+        return await vhost_guard.vhost_credential_conflict(session, **scope)
+
+
+@requires_db
 async def test_nlv5_send_time_no_credential_from_an_inherited_profile(
     rt: Any,
     admin: httpx.AsyncClient,
@@ -751,5 +847,5 @@ async def test_nlv5_send_time_no_credential_from_an_inherited_profile(
         egress.override_loopback(None)
 
 
-async def _none(_session: Any) -> None:
+async def _none(_session: Any, **_scope: Any) -> None:
     return None

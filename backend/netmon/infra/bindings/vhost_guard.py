@@ -20,6 +20,7 @@ from netmon.infra.kinds.http_get import (
     vhost_save_message,
 )
 from netmon.models import Device
+from netmon.services.status import load_inventory
 
 __all__ = ["check_vhost_credential", "vhost_credential_conflict", "vhost_save_message"]
 
@@ -40,12 +41,24 @@ async def check_vhost_credential(session: Any, device: Any, snapshot: Mapping[st
         raise validation_error(["body", "template_id"], VHOST_CREDENTIAL_MESSAGE)
 
 
-async def vhost_credential_conflict(session: Any) -> str | None:
+async def vhost_credential_conflict(
+    session: Any,
+    *,
+    device_id: int | None = None,
+    group_id: int | None = None,
+    profile_id: int | None = None,
+) -> str | None:
     """The credential side: after a change to an `http_api` credential (a device's / group's own
-    data, a profile, a profile choice) is flushed — the name of the first device that has a
-    binding with a vhost check and whose effective `http_api` credential would now authenticate;
-    None when there is none. Reads the vhost bindings (few: farms) and resolves only their
-    devices."""
+    data, a profile, a profile choice) or a move is flushed — the name of the first device the
+    change affects that has a binding with a vhost check and whose effective `http_api`
+    credential would now authenticate; None when there is none. Reads the vhost bindings (few:
+    farms) and resolves only their devices.
+
+    The scope (only the devices the change affects; a conflict elsewhere never blocks an
+    unrelated save): `device_id` — that device (its own credential, a device move);
+    `group_id` — the devices of that group's subtree (its credential, a group move);
+    `profile_id` — the devices whose effective `http_api` credential is that profile, directly
+    or inherited (a profile edit). Several given: any of them. None given: every device."""
     rows = (
         await session.execute(
             sql_text(
@@ -54,6 +67,8 @@ async def vhost_credential_conflict(session: Any) -> str | None:
             )
         )
     ).all()
+    scoped = device_id is not None or group_id is not None or profile_id is not None
+    inv: Any = None
     seen: set[int] = set()
     for r in rows:
         did = int(r.device_id)
@@ -63,9 +78,18 @@ async def vhost_credential_conflict(session: Any) -> str | None:
         device = await session.get(Device, did)
         if device is None:
             continue
+        in_scope = not scoped or did == device_id
+        if not in_scope and group_id is not None and device.group_id is not None:
+            if inv is None:
+                inv = await load_inventory(session)
+            in_scope = group_id in inv.ancestors(int(device.group_id))
+        if not in_scope and profile_id is None:
+            continue
         res = await cr.resolve_device(session, device, cr.HTTP_API)
         if res.handle is None:
             continue
+        if not in_scope and res.handle.ref != f"profile:{profile_id}":
+            continue  # another credential: this profile does not reach the device
         plain = await cr.open_handle(session, res.handle)
         if plain is None or secret_conflicts_with_vhost(plain):
             return str(device.name)
