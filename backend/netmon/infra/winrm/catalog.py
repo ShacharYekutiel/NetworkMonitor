@@ -106,7 +106,15 @@ PENDING_REBOOT_READS = (  # (row field, method, key, value name or None, sub key
         None,
     ),
 )
-COMPOSITE_REFS = (PENDING_REBOOT,)
+# [infra-S6] S6-04 the Exchange Server setup key (architecture § IT.11.8): four DWORD values in one
+# row, plus `version` (`15.2.2562.17`, the version probe's field). The key is fixed and read only
+# by this composite (it is not one of ALLOWED_KEYS, so no other ref can name it); the key or a
+# value missing → the query is `not_present` (not an Exchange server).
+EXCHANGE_SETUP = "registry.exchange_setup"
+EXCHANGE_SETUP_KEY = r"HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup"
+EXCHANGE_SETUP_VALUES = ("MsiProductMajor", "MsiProductMinor", "MsiBuildMajor", "MsiBuildMinor")
+EXCHANGE_SETUP_FIELDS = (*EXCHANGE_SETUP_VALUES, "version")
+COMPOSITE_REFS = (PENDING_REBOOT, EXCHANGE_SETUP)
 CODE_ONLY_REFS = ("registry.check_access",)
 HIVES = {"HKLM": HKLM}
 

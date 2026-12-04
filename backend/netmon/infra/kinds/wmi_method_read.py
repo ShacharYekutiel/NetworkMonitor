@@ -37,6 +37,12 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         return ValidatedFields(
             fields={"ref": d["ref"], "args": {}}, row_fields=catalog.PENDING_REBOOT_FIELDS
         )
+    if d["ref"] == catalog.EXCHANGE_SETUP:  # [infra-S6] composite: fixed key, no args
+        if d.get("args") not in (None, {}):
+            raise KindFieldError(join(path, "args"), f"invalid value: {d['ref']} takes no args")
+        return ValidatedFields(
+            fields={"ref": d["ref"], "args": {}}, row_fields=catalog.EXCHANGE_SETUP_FIELDS
+        )
     r = catalog.REFS.get(d["ref"]) if isinstance(d["ref"], str) else None
     if r is None:
         raise KindFieldError(join(path, "ref"), f"unknown wmi_method_read reference: {d['ref']}")
@@ -65,6 +71,8 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     started = time.perf_counter()
     if q.fields.get("ref") == catalog.PENDING_REBOOT:
         return await _pending_reboot(session, q, ctx, started)
+    if q.fields.get("ref") == catalog.EXCHANGE_SETUP:
+        return await _exchange_setup(session, q, ctx, started)
     r = catalog.REFS[str(q.fields["ref"])]
     a = q.fields.get("args") or {}
     try:
@@ -152,12 +160,57 @@ async def _pending_reboot(
     return run.result(q, started, "ok", rows=[row])
 
 
+async def _exchange_setup(
+    session: Any, q: ResolvedQuery, ctx: ExecCtx, started: float
+) -> QueryResult:
+    """[infra-S6] The four `GetDWORDValue` reads of `registry.exchange_setup` → one row of the
+    values plus `version` (`major.minor.build.revision`). The key or a value missing →
+    `not_present` (not an Exchange server, or an installation without a setup record); access
+    denied on any read → `denied`."""
+    from netmon.infra.winrm import run, wsman
+    from netmon.infra.winrm import session as ws
+
+    try:
+        client = await run.client_of(session, ctx)
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
+    lim = ws.limits(ctx, q.timeout_s)
+    hive, sub = catalog.split_key(catalog.EXCHANGE_SETUP_KEY)
+    row: dict[str, Any] = {}
+    for name in catalog.EXCHANGE_SETUP_VALUES:
+        call = {"hDefKey": hive, "sSubKeyName": sub, "sValueName": name}
+        try:
+            out = await client.invoke("root/default", "StdRegProv", "GetDWORDValue", call, lim)
+        except wsman.WsmanError as exc:
+            return run.result(q, started, run.status_of(exc, session), message=exc.message)
+        rv = run.value(out.get("ReturnValue"))
+        if rv == ACCESS_DENIED:
+            return run.result(
+                q, started, "denied", message=f"access denied reading {catalog.EXCHANGE_SETUP_KEY}"
+            )
+        if rv == NOT_FOUND:
+            return run.result(
+                q, started, "not_present", message="no Exchange Server setup key on this server"
+            )
+        if rv != 0:
+            return run.result(q, started, "error", message=f"GetDWORDValue returned {rv}")
+        v = run.value(out.get("uValue"))
+        try:
+            row[name] = int(str(v))
+        except ValueError:
+            return run.result(q, started, "error", message=f"{name} is not a number")
+    row["version"] = ".".join(str(row[n]) for n in catalog.EXCHANGE_SETUP_VALUES)
+    return run.result(q, started, "ok", rows=[row])
+
+
 def describe(fields: Mapping[str, Any]) -> str:
     """`Registry registry.get_dword HKLM\\…\\Updates UpdateExeVolatile`."""
     if fields.get("ref") == catalog.PENDING_REBOOT:
         return (
             "Registry: pending-reboot signals (component servicing, Windows Update, file renames)"
         )
+    if fields.get("ref") == catalog.EXCHANGE_SETUP:
+        return "Registry: Exchange Server setup version (MsiProductMajor … MsiBuildMinor)"
     a = fields.get("args") or {}
     tail = f" {a['value']}" if a.get("value") else ""
     return f"Registry {fields.get('ref')} {a.get('key')}{tail}"
@@ -167,6 +220,8 @@ def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
     key = (fields.get("args") or {}).get("key")
     if fields.get("ref") == catalog.PENDING_REBOOT:
         key = ", ".join(k for _f, _m, k, _v, _s in catalog.PENDING_REBOOT_READS)
+    if fields.get("ref") == catalog.EXCHANGE_SETUP:
+        key = catalog.EXCHANGE_SETUP_KEY
     return wc.grant("root/default", f"the registry key {key}", f"מפתח הרישום {key}")
 
 
