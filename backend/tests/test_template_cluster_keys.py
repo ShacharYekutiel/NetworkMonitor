@@ -152,7 +152,7 @@ def _fact_t(**facts: Any) -> dict[str, Any]:
         (_fact_t(query="svc"), "facts[0].query", "a fact reads one query of the binding (not for_each / each_node)"),
         (_fact_t(op="first"), "facts[0].op", "invalid value: must be one of rows"),
         (_with(["facts"], []), "facts", "invalid value"),
-        (_with(["facts"], [{"fact": "cluster_member", "query": "nodes", "op": "rows"}] * 2), "facts", "too many facts (max 1)"),
+        (_with(["facts"], [{"fact": "cluster_member", "query": "nodes", "op": "rows"}] * (schema2.MAX_FACTS + 1)), "facts", f"too many facts (max {schema2.MAX_FACTS})"),
         (_with(["facts"], [{"fact": "cluster_member", "query": "nodes"}]), "facts[0]", "missing key: op"),
     ],
     ids=["unknown-fact", "unknown-query", "each-node", "op", "empty", "too-many", "missing-op"],
