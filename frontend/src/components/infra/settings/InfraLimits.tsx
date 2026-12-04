@@ -13,13 +13,14 @@ import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Field, Input } from '../../ui';
 import { SqlSettings } from './SqlSettings';
 import { ExchangeSettings } from './ExchangeSettings';
+import { SharePointSettings } from './SharePointSettings';
 
 type Limit = {
   key: string;
   def: number | null;
   min: number | null;
   max: number | null;
-  unit?: 's' | 'bytes' | 'ms' | 'h' | 'd';
+  unit?: 's' | 'bytes' | 'ms' | 'h' | 'd' | 'gb';
   /** shown only when the server's settings answer has the key (added after the first F0 build) */
   since?: string;
 };
@@ -171,6 +172,26 @@ export const S6_LIMITS: Limit[] = [
   { key: 'infra_exchange_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S6' },
 ];
 
+/**
+ * [infra-S7] architecture § IT.12.12 numeric keys (each shown only when the server has it, while
+ * `infra_applications` is ON): response time and health score (owner item 30), certificates (item
+ * 32), member checks per pass, application pools with a sensor, content-database size (item 34; red 0
+ * = none). The pools list, their status choice (item 36) and the member switch (item 35) are rows of
+ * SharePointSettings.
+ */
+export const S7_LIMITS: Limit[] = [
+  { key: 'infra_sharepoint_web_app_warning_ms', def: 2000, min: 1, max: 600_000, unit: 'ms', since: 'S7' },
+  { key: 'infra_sharepoint_web_app_down_ms', def: 10_000, min: 1, max: 600_000, unit: 'ms', since: 'S7' },
+  { key: 'infra_sharepoint_health_score_warning', def: 7, min: 0, max: 10, since: 'S7' },
+  { key: 'infra_sharepoint_health_score_down', def: 10, min: 0, max: 10, since: 'S7' },
+  { key: 'infra_sharepoint_cert_warning_days', def: 60, min: 1, max: 3650, unit: 'd', since: 'S7' },
+  { key: 'infra_sharepoint_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S7' },
+  { key: 'infra_each_member_requests_max', def: 400, min: 1, max: 10_000, since: 'S7' },
+  { key: 'infra_sharepoint_app_pool_sensor_max', def: 100, min: 1, max: 100_000, since: 'S7' },
+  { key: 'infra_sharepoint_content_db_warning_gb', def: 200, min: 1, max: 1_000_000, unit: 'gb', since: 'S7' },
+  { key: 'infra_sharepoint_content_db_down_gb', def: 0, min: 0, max: 1_000_000, unit: 'gb', since: 'S7' },
+];
+
 const KNOWN: Limit[] = [
   ...LIMITS,
   ...S1_LIMITS,
@@ -179,6 +200,7 @@ const KNOWN: Limit[] = [
   ...S3_LIMITS,
   ...S5_LIMITS,
   ...S6_LIMITS,
+  ...S7_LIMITS,
 ];
 
 /** LIMITS (+ [infra-S1], [infra-S2]) plus any automatic key the server lists that this build does not know. */
@@ -205,7 +227,8 @@ export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
   if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key)) || shared;
   if (l.since === 'S2') return storage || shared;
   if (l.since === 'S3') return servers;
-  if (l.since === 'S5' || l.since === 'S6') return s.feature_infra_applications_enabled === true;
+  if (l.since === 'S5' || l.since === 'S6' || l.since === 'S7')
+    return s.feature_infra_applications_enabled === true;
   return true;
 }
 
@@ -243,6 +266,18 @@ export function limitErrors(
   if (both('infra_exchange_cert_warning_days', 'infra_exchange_cert_down_days') &&
       Number(values.infra_exchange_cert_down_days) > Number(values.infra_exchange_cert_warning_days))
     out.infra_exchange_cert_down_days = 'orderMax';
+  // [infra-S7] IT.12.12 cross-key rules: each down not below its warning (certificates: not above;
+  // the content-database red only when > 0)
+  const atLeast = (w: string, d: string) => {
+    if (both(w, d) && Number(values[d]) < Number(values[w])) out[d] = 'orderMin';
+  };
+  atLeast('infra_sharepoint_web_app_warning_ms', 'infra_sharepoint_web_app_down_ms');
+  atLeast('infra_sharepoint_health_score_warning', 'infra_sharepoint_health_score_down');
+  if (Number(values.infra_sharepoint_content_db_down_gb) > 0)
+    atLeast('infra_sharepoint_content_db_warning_gb', 'infra_sharepoint_content_db_down_gb');
+  if (both('infra_sharepoint_cert_warning_days', 'infra_sharepoint_cert_down_days') &&
+      Number(values.infra_sharepoint_cert_down_days) > Number(values.infra_sharepoint_cert_warning_days))
+    out.infra_sharepoint_cert_down_days = 'orderMax';
   return out;
 }
 
@@ -378,6 +413,8 @@ export function InfraLimits({ settings }: { settings: Settings }) {
         <SqlSettings settings={settings} />
         {/* [infra-S6] the Exchange status choices (owner items 26, 27) */}
         <ExchangeSettings settings={settings} />
+        {/* [infra-S7] the SharePoint pools list, their status choice and the member switch (items 35, 36) */}
+        <SharePointSettings settings={settings} />
       </div>
     </details>
   );

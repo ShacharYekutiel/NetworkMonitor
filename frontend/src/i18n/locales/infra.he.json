@@ -1022,7 +1022,8 @@
       "bytes": "בתים",
       "ms": "אלפיות שנייה",
       "h": "שעות",
-      "d": "ימים"
+      "d": "ימים",
+      "gb": "ג׳יגה-בייט"
     },
     "err": {
       "number": "יש להזין מספר שלם",
@@ -1123,7 +1124,11 @@
       "infra_sharepoint_content_db_warning_gb": "גודל מסד תוכן של SharePoint (צהוב)",
       "infra_sharepoint_content_db_down_gb": "גודל מסד תוכן של SharePoint (אדום)",
       "infra_sharepoint_health_score_warning": "ציון בריאות של SharePoint (צהוב)",
-      "infra_sharepoint_health_score_down": "ציון בריאות של SharePoint (אדום)"
+      "infra_sharepoint_health_score_down": "ציון בריאות של SharePoint (אדום)",
+      "infra_sharepoint_app_pool_sensor_max": "מאגרי יישומים של SharePoint עם חיישן",
+      "infra_sharepoint_app_pools_ignore": "מאגרי יישומים של SharePoint שנעצרו בכוונה",
+      "infra_sharepoint_app_pool_stopped_status": "מצב של מאגרי יישומים של SharePoint שאינם פועלים",
+      "infra_sharepoint_member_auto": "קישור אוטומטי של שרתים חדשים בחוות SharePoint"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1206,7 +1211,20 @@
       "infra_exchange_cert_warning_days": "פריט בעלים 25: אישור שתוקפו מסתיים בתוך מספר הימים הזה הופך לצהוב (זמן לתאם החלפה).",
       "infra_exchange_cert_down_days": "פריט בעלים 25: אישור שתוקפו מסתיים בתוך מספר הימים הזה הופך לאדום. לכל היותר ימי האזהרה.",
       "infra_exchange_db_not_preferred_status": "פריט בעלים 26: המצב כשמסד נתונים רץ בשרת שאינו המועדף שלו; כבוי = מוצג בלבד.",
-      "infra_exchange_maintenance_status": "פריט בעלים 27: המצב של שרת בתחזוקה (עד שיוחלט על חלונות תחזוקה ל-Exchange)."
+      "infra_exchange_maintenance_status": "פריט בעלים 27: המצב של שרת בתחזוקה (עד שיוחלט על חלונות תחזוקה ל-Exchange).",
+      "infra_sharepoint_web_app_warning_ms": "פריט בעלים 30: יישום אינטרנט של SharePoint איטי מזה הופך לצהוב. ערך משלה של כתובת (0 = ההגדרה הזו) גובר.",
+      "infra_sharepoint_web_app_down_ms": "פריט בעלים 30: איטי מזה הופך לאדום. לפחות הערך הצהוב.",
+      "infra_sharepoint_health_score_warning": "פריט בעלים 30: ציון העומס של SharePoint עצמו (0–10) בערך הזה ומעלה הופך לצהוב.",
+      "infra_sharepoint_health_score_down": "פריט בעלים 30: בערך הזה ומעלה הופך לאדום (10 = השרת מגביל בקשות). לפחות הערך הצהוב.",
+      "infra_sharepoint_cert_warning_days": "פריט בעלים 32: אישור של יישום אינטרנט שפג בתוך מספר הימים הזה הופך לצהוב.",
+      "infra_sharepoint_cert_down_days": "פריט בעלים 32: פג בתוך מספר הימים הזה הופך לאדום. לכל היותר הימים הצהובים.",
+      "infra_each_member_requests_max": "הבקשות שסבב אחד של חווה רשאי לשלוח לשרתים החברים (יישומי אינטרנט × שרתים). השאר לא נבדקות, והחווה מציינת זאת.",
+      "infra_sharepoint_app_pool_sensor_max": "מאגרי יישומים בכל שרת עם חיישן משלהם (לעולם לא מעל מגבלת המופעים); השאר מכוסים בספירת המאגרים שאינם פועלים.",
+      "infra_sharepoint_content_db_warning_gb": "פריט בעלים 34: מסדי תוכן גדולים מזה מסומנים בצהוב בטבלת החווה (ההנחיה הכללית של Microsoft, לא מאומתת). סימון בלבד: ללא התראה.",
+      "infra_sharepoint_content_db_down_gb": "פריט בעלים 34: גדול מזה מסומן באדום. 0 = ללא סימון אדום; אחרת לפחות הגודל הצהוב.",
+      "infra_sharepoint_app_pools_ignore": "פריט בעלים 36: מאגרים שנעצרו בכוונה לעולם אינם מתריעים. שם אחד בכל שורה.",
+      "infra_sharepoint_app_pool_stopped_status": "פריט בעלים 36: המצב של \"מאגרי יישומים שאינם פועלים\" בשרת SharePoint.",
+      "infra_sharepoint_member_auto": "פריט בעלים 35: כבוי = שרת שנראה לראשונה בחווה מוצע בכרטיס החווה; פועל = הוא מקושר אוטומטית, עם אירוע אחד."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -2909,6 +2927,19 @@
         "app_pools": "מאגרי יישומים",
         "iis_sites": "אתרי IIS"
       }
+    },
+    "settings": {
+      "title": "הגדרות SharePoint",
+      "poolsCount": "{{n}} מתוך {{max}} שמות לכל היותר",
+      "poolsTooMany": "{{max}} שמות לכל היותר (המגבלה של ההגדרה עצמה)",
+      "poolsBad": "שם ארוך מ-{{max}} תווים.",
+      "statusDown": "למטה (אדום)",
+      "statusWarning": "אזהרה (צהוב)",
+      "autoOn": "פועל: שרתים חדשים מקושרים אוטומטית",
+      "autoOff": "כבוי: שרתים חדשים מוצעים בכרטיס החווה"
+    },
+    "events": {
+      "server": "שרת SharePoint"
     }
   }
 }

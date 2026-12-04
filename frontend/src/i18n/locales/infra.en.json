@@ -991,7 +991,8 @@
       "bytes": "bytes",
       "ms": "milliseconds",
       "h": "hours",
-      "d": "days"
+      "d": "days",
+      "gb": "gigabytes"
     },
     "err": {
       "number": "Enter a whole number",
@@ -1092,7 +1093,11 @@
       "infra_sharepoint_content_db_warning_gb": "SharePoint content database size (yellow)",
       "infra_sharepoint_content_db_down_gb": "SharePoint content database size (red)",
       "infra_sharepoint_health_score_warning": "SharePoint health score (yellow)",
-      "infra_sharepoint_health_score_down": "SharePoint health score (red)"
+      "infra_sharepoint_health_score_down": "SharePoint health score (red)",
+      "infra_sharepoint_app_pool_sensor_max": "SharePoint application pools with a sensor",
+      "infra_sharepoint_app_pools_ignore": "SharePoint application pools left stopped on purpose",
+      "infra_sharepoint_app_pool_stopped_status": "Status of SharePoint application pools not running",
+      "infra_sharepoint_member_auto": "Link new SharePoint farm servers automatically"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1175,7 +1180,20 @@
       "infra_exchange_cert_warning_days": "Owner item 25: a certificate expiring within this many days turns yellow (time to coordinate a replacement).",
       "infra_exchange_cert_down_days": "Owner item 25: a certificate expiring within this many days turns red. At most the warning days.",
       "infra_exchange_db_not_preferred_status": "Owner item 26: the status when a database runs on a server other than its preferred one; Off = shown only.",
-      "infra_exchange_maintenance_status": "Owner item 27: the status of a server in maintenance (until maintenance windows for Exchange are decided)."
+      "infra_exchange_maintenance_status": "Owner item 27: the status of a server in maintenance (until maintenance windows for Exchange are decided).",
+      "infra_sharepoint_web_app_warning_ms": "Owner item 30: a SharePoint web application slower than this turns yellow. An address's own value (0 = this setting) wins.",
+      "infra_sharepoint_web_app_down_ms": "Owner item 30: slower than this turns red. At least the yellow value.",
+      "infra_sharepoint_health_score_warning": "Owner item 30: SharePoint's own load score (0–10) at or above this turns yellow.",
+      "infra_sharepoint_health_score_down": "Owner item 30: at or above this turns red (10 = the server is throttling requests). At least the yellow value.",
+      "infra_sharepoint_cert_warning_days": "Owner item 32: a web application's certificate expiring within this many days turns yellow.",
+      "infra_sharepoint_cert_down_days": "Owner item 32: expiring within this many days turns red. At most the yellow days.",
+      "infra_each_member_requests_max": "Requests one farm pass may send to member servers (web applications × servers). The rest are not checked, and the farm says so.",
+      "infra_sharepoint_app_pool_sensor_max": "Application pools per server with their own sensor (never above the instance limit); the rest are covered by the count of pools not running.",
+      "infra_sharepoint_content_db_warning_gb": "Owner item 34: content databases larger than this are marked yellow in the farm's table (Microsoft's general guidance, not verified). Marked only: no alert.",
+      "infra_sharepoint_content_db_down_gb": "Owner item 34: larger than this is marked red. 0 = no red mark; otherwise at least the yellow size.",
+      "infra_sharepoint_app_pools_ignore": "Owner item 36: pools left stopped on purpose are never alarmed. One name per line.",
+      "infra_sharepoint_app_pool_stopped_status": "Owner item 36: the status of \"application pools not running\" on a SharePoint server.",
+      "infra_sharepoint_member_auto": "Owner item 35: off = a server newly seen in a farm is offered on the farm card; on = it is linked automatically, with one event."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -2855,6 +2873,19 @@
         "app_pools": "Application pools",
         "iis_sites": "IIS sites"
       }
+    },
+    "settings": {
+      "title": "SharePoint",
+      "poolsCount": "{{n}} of at most {{max}} names",
+      "poolsTooMany": "at most {{max}} names (the setting's own limit)",
+      "poolsBad": "A name has more than {{max}} characters.",
+      "statusDown": "Down (red)",
+      "statusWarning": "Warning (yellow)",
+      "autoOn": "On: new servers are linked automatically",
+      "autoOff": "Off: new servers are offered on the farm card"
+    },
+    "events": {
+      "server": "SharePoint server"
     }
   }
 }
