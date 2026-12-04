@@ -499,7 +499,7 @@ LIMITS_CONTRACT = {  # key: (default, minimum, maximum)
     "infra_exchange_poison_warning": (0, 0, 1_000_000),
     "infra_exchange_cert_warning_days": (60, 1, 3650),
     "infra_exchange_cert_down_days": (14, 0, 3650),
-    "infra_first_run_concurrency": (4, 1, 64),  # QA8 DEFECT_CONFIRM_BIND (B13)
+    "infra_first_run_concurrency": (4, 1, 1024),  # QA8 DEFECT_CONFIRM_BIND (B13)
 }
 FLAGS_CONTRACT = {"infra_mgmt_cmdlets_block_excess": True, "infra_exchange_psrp_https_only": True}
 OTHER_CONTRACT = {

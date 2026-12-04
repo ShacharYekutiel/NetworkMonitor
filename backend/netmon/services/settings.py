@@ -290,7 +290,7 @@ EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_exchange_cert_warning_days": (60, 1, 3650),  # item 25
     "infra_exchange_cert_down_days": (14, 0, 3650),  # item 25 (<= warning)
     # QA8 DEFECT_CONFIRM_BIND: the first runs of a confirm's / promote's new bindings at once
-    "infra_first_run_concurrency": (4, 1, 64),
+    "infra_first_run_concurrency": (4, 1, 1024),
 }
 # ... and the two status choices (items 26 / 27)
 EXCH_OTHER: dict[str, Any] = {
