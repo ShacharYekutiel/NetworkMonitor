@@ -23,6 +23,7 @@ from netmon.infra.kinds import (
     process,
     rest_get,
     service_state,
+    sql_query,
     synthetic,
     vsphere,
     wmi_class,
@@ -128,6 +129,22 @@ for _m, _auth in (
         grant_text=_m.grant_text,
         field_info=_m.FIELD_INFO,
     )
+
+# [infra-S5] architecture § IT.10.2: R2, user SQL only behind infra_user_sql_allowed (OFF)
+REGISTRY["sql_query"] = KindSpec(
+    kind="sql_query",
+    source="db",
+    safety_class="R2",
+    user_authorable="switch",
+    field_schema=sql_query.validate_fields,
+    deny_checks=(denylist.SQL,),
+    executor=sql_query.execute,
+    session_factory=sql_query.session_factory,
+    describe=sql_query.describe,
+    grant_text=sql_query.grant_text,
+    installed=sql_query.installed,
+    field_info=sql_query.FIELD_INFO,
+)
 
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
 

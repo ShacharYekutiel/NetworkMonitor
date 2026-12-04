@@ -226,6 +226,7 @@ async def _put(
             else None
         )
         plain = cr.prepare(incoming, base, ("body", "credentials"))
+        await cr.check_policy(session, kind, plain)  # [infra-S5] ntlm_disabled (db)
         if current_pid is not None:
             await cp.unassign(session, kind, node_type, node.id)
         await _write_manual(session, node_type, node, kind, plain)
@@ -404,6 +405,12 @@ async def infra_kinds(user: Viewer, rt: RT) -> dict[str, Any]:
         from netmon.infra.servers import capabilities as caps
 
         capabilities = caps.capabilities_out(admin=user.role == "admin")
+    # [infra-S5] the `db` credential's service identity, while infra_applications is ON
+    features = getattr(rt, "features", None)
+    if features is not None and features.enabled("infra_applications"):
+        from netmon.infra.servers import capabilities as caps
+
+        capabilities.update(caps.db_capabilities_out(admin=user.role == "admin"))
     return {"items": items, "capabilities": capabilities}
 
 

@@ -8,6 +8,9 @@
   LocalService: S-1-5-18 / 19 / 20), `not_domain_account`. Evaluated **once** at start-up (a
   change of the service account needs a restart). `identity` (the account name, not a secret)
   for admins only. The same check refuses the auth with `422 not_available_here`.
+- [infra-S5] `db_service_identity`: the same process condition for the `db` credential's
+  `auth: "service_identity"` (SSPI to SQL Server under the service account); listed while
+  `infra_applications` is ON (`db_capabilities_out`); the same `422 not_available_here`.
 - `winrm_kerberos`: B1's `infra.winrm.gss.available()` (`gssapi_missing` /
   `password_extension_missing`); always available on native Windows (SSPI).
 
@@ -151,6 +154,15 @@ def capabilities_out(admin: bool) -> dict[str, Any]:
     if not admin:
         si["identity"] = None
     return {"winrm_service_identity": si, "winrm_kerberos": kerberos_capability()}
+
+
+def db_capabilities_out(admin: bool) -> dict[str, Any]:
+    """[infra-S5] `capabilities.db_service_identity` (while `infra_applications` is ON): the same
+    shape and condition as `winrm_service_identity`."""
+    si = service_identity_capability()
+    if not admin:
+        si["identity"] = None
+    return {"db_service_identity": si}
 
 
 def require_service_identity() -> None:
