@@ -722,3 +722,25 @@ def test_ldap3_server_accepts_every_checked_address(address: str) -> None:
 
     server = Server(_ldap3_host(address), port=636, use_ssl=True)
     assert server.host == address.split("%", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [{"verify": True, "ca_pem": "own"}, {"verify": False, "pin": "ab" * 32}],
+    ids=["own-ca", "pinned"],
+)
+def test_every_ldap_tls_context_has_the_tls12_floor(
+    policy: dict[str, Any], certs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The LDAP client's own contexts refuse TLS 1.0 / 1.1 and are new objects per call. (The
+    system-store path uses the shared tlsutil.client_ssl_context, which is never changed here.)"""
+    import ssl
+
+    from netmon.infra.ldap import connect
+
+    if policy.get("ca_pem") == "own":
+        policy = {**policy, "ca_pem": Path(certs.ca).read_text()}
+    p = connect.TlsPolicy(**policy)
+    a, b = connect._context(p), connect._context(p)
+    assert a is not b
+    assert a.minimum_version == ssl.TLSVersion.TLSv1_2
