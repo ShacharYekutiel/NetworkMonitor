@@ -6521,14 +6521,20 @@ replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from th
   - **Verify mode** (`verify_tls: true`): pytds gets `cafile` = a CA bundle file our code writes under `<data>/run`
     (the system trust store plus the credential's `ca_pem`; public certificates only, 0644, rewritten on change).
   - **Pin mode** (`verify_tls: false` + `pinned_sha256`): no chain check; the pin is ours.
-  - In both modes **our own pyOpenSSL verify callback** (installed on pytds's TLS context) checks the server name
-    against the configured host and, when set, the SHA-256 pin of the leaf certificate; a failure aborts the
+  - In both modes **our own pyOpenSSL verify callback** checks the server name against the configured host (our own
+    name check: pytds's `validate_host` is **not** used — it crashes on pyOpenSSL 26.4 for SAN-only certificates,
+    verified by QA4's stub tests, `test_infra_tds_sim.py`) and, when set, the SHA-256 pin of the leaf certificate; a failure aborts the
     handshake, so **the LOGIN7 packet (and the password) is never sent** — the stub's log proves it. SNI / name = the
     configured host; the socket goes to the checked IP.
-- **Mandatory pytds client settings** (`infra/sql/session.py`; asserted by a test that inspects the call):
-  `sock=<our egress-checked socket>` (pytds never resolves or connects itself); **explicit `port` always**, and pytds's
-  own SQL Browser lookup never used (our `browser.py` resolves a named instance's port first, below);
-  `disable_connect_retry=True`; a **routing ENVCHANGE** (read-only routing / redirection to another server) is
+- **We do not call `pytds.connect()`** (as built, B5 b01a23a). Verified pytds 1.17.1 behaviour (QA4,
+  `test_infra_tds_sim.py`): `disable_connect_retry=True` does **not** stop pytds's login retry loop (a failed login
+  would be retried, sending the password again), and login errors other than the first come back as a `TimeoutError`
+  with the server's error number only in `__cause__`. So `infra/sql/session.py` drives pytds's login steps itself
+  (pre-login, TLS, LOGIN7, the login answer) **once**, on **our** egress-checked socket, with our own TLS name / pin
+  check, and maps the server's error number directly (18456 → `auth_failed`). The rules that the earlier
+  "mandatory client settings" stated still hold: no name resolution or connect inside pytds; **explicit `port`
+  always**, pytds's own SQL Browser lookup never used (our `browser.py` resolves a named instance's port first,
+  below); exactly one login attempt; a **routing ENVCHANGE** (read-only routing / redirection to another server) is
   **refused** — the connection is closed with reason `routing_refused` (it would send the login to a host the egress
   check never saw); **never `enc_login_only`** (the whole session stays encrypted).
 - Named instances: the credential's `port`; or `use_browser: true` → **our** one UDP request to 1434 on a checked
@@ -6541,7 +6547,9 @@ replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from th
 "spn_host", "port": 1–65535 (default 1433), "instance": str | null, "use_browser": false, "encrypt": "mandatory"
 (`"strict"` → `422 strict_not_supported`), "verify_tls": true, "ca_pem", "pinned_sha256"}`. Kerberos: SPN `MSSQLSvc/<spn_host or host>:<port>` (or
 `:<instance>` when the Browser is used — **unverified** which form a named instance registers), ticket via S3's
-`gss.py` (KDC rules of IT.8.3, `kdc_required_with_sso` included). NTLM only while `infra_ntlm_allowed`.
+`gss.py` (KDC rules of IT.8.3, `kdc_required_with_sso` included). **`netmon/kerberos_conf.py` also collects realms /
+KDCs from `db` credentials while `infra_applications` is ON** (B5); with the infra areas OFF the SSO-only file is
+unchanged (byte-identical, as IT.8.3). NTLM only while `infra_ntlm_allowed`.
 
 - **NL-1 — the stored-secret gate.** Every use of a stored `db` secret goes through `conn_profiles.device_may_use` /
   `resolve_device`, exactly as the other node-table kinds: the secret goes **only** to a device whose *effective* `db`
@@ -6577,12 +6585,17 @@ Read at the connection test, the bind preview, the first connect of a session an
 `infra_sql_privilege_check_interval_s` (all `SELECT`s, R2 by nature but fixed in code):
 - `IS_SRVROLEMEMBER(<role>)` for `sysadmin`, `serveradmin`, `securityadmin`, `setupadmin`, `processadmin`,
   `diskadmin`, `dbcreator`, `bulkadmin`;
-- `fn_my_permissions(NULL, 'SERVER')` — excess = any permission outside the **read set** `CONNECT SQL`,
-  `VIEW SERVER STATE`, `VIEW SERVER PERFORMANCE STATE`, `VIEW SERVER SECURITY STATE`, `VIEW ANY DEFINITION`,
-  `VIEW ANY DATABASE`, `CONNECT ANY DATABASE` (the 2022+ split names **unverified**);
+- `fn_my_permissions(NULL, 'SERVER')` — excess = any permission outside the **read set**: `CONNECT SQL`,
+  `CONNECT ANY DATABASE` and **every permission whose name starts with `VIEW `** (as built; a reversible default —
+  one prefix rule instead of a list, so the 2022 split names `VIEW SERVER PERFORMANCE STATE`, `VIEW SERVER SECURITY
+  STATE`, `VIEW ANY SECURITY DEFINITION`, `VIEW ANY PERFORMANCE DEFINITION` and any later `VIEW …` permission count as
+  read);
 - per online database, in batches of `infra_sql_privilege_db_batch`: `IS_ROLEMEMBER('db_owner' | 'db_ddladmin' |
   'db_datawriter' | 'db_securityadmin' | 'db_accessadmin')` and `fn_my_permissions(NULL, 'DATABASE')` beyond
-  `CONNECT`, `SELECT`, `VIEW DATABASE STATE`, `VIEW DEFINITION`, `SHOWPLAN` → excess entry `<db>: <permission>`.
+  `CONNECT`, `SELECT`, `SHOWPLAN` and **every `VIEW …` permission** — including the public defaults present in every
+  database since 2016 (`VIEW ANY COLUMN ENCRYPTION KEY DEFINITION`, `VIEW ANY COLUMN MASTER KEY DEFINITION`) and the
+  2022 split names (`VIEW DATABASE PERFORMANCE STATE`, `VIEW DATABASE SECURITY STATE`) → excess entry `<db>:
+  <permission>`. (A `VIEW` permission reads metadata or state; none can change anything.)
 Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_sql_sources`, key
 `binding_id`), protection `infra_sql_block_excess_privileges` (ON). Unreadable → `unknown` (warning only).
 
@@ -6669,7 +6682,7 @@ Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linu
 1. *(answered, be126b1)* pytds needs pyOpenSSL for TLS.
 2. *(answered)* pytds has no TDS 8 / strict: `strict_not_supported`. Open: whether the owner's 2022 / 2025 servers are set to require strict.
 3. Kerberos SPN form for named instances (`:port` vs `:instance`).
-4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version; the 2022+ split permission names.
+4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version. *(Classification settled: every `VIEW …` counts as read.)*
 5. Every query's oldest version (IT.10.8).
 6. *(answered)* The 2025 major version is 17 (image metadata).
 
