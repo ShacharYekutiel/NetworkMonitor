@@ -11,13 +11,14 @@ import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Field, Input } from '../../ui';
+import { SqlSettings } from './SqlSettings';
 
 type Limit = {
   key: string;
   def: number | null;
   min: number | null;
   max: number | null;
-  unit?: 's' | 'bytes';
+  unit?: 's' | 'bytes' | 'ms' | 'h';
   /** shown only when the server's settings answer has the key (added after the first F0 build) */
   since?: string;
 };
@@ -126,7 +127,37 @@ const SERVERS_SHARED_KEYS = new Set([
   ...S1_SHARED_LIMITS.map((l) => l.key),
 ]);
 
-const KNOWN: Limit[] = [...LIMITS, ...S1_LIMITS, ...S1_SHARED_LIMITS, ...S2_LIMITS, ...S3_LIMITS];
+/**
+ * [infra-S5] architecture § IT.10.11 numeric keys (each shown only when the server has it, while
+ * `infra_applications` is ON). The backup ages are owner item 19's defaults, the database sensor cap
+ * item 20's; the list, enum and switch of items 19, 21 and 22 are rows of SqlSettings.
+ */
+export const S5_LIMITS: Limit[] = [
+  { key: 'infra_sql_statement_timeout_s', def: 30, min: 1, max: 600, unit: 's', since: 'S5' },
+  { key: 'infra_sql_lock_timeout_ms', def: 5000, min: 0, max: 60_000, unit: 'ms', since: 'S5' },
+  { key: 'infra_sql_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S5' },
+  { key: 'infra_sql_privilege_db_batch', def: 100, min: 1, max: 10_000, since: 'S5' },
+  { key: 'infra_sql_browser_timeout_ms', def: 2000, min: 100, max: 30_000, unit: 'ms', since: 'S5' },
+  { key: 'infra_sql_backup_full_warning_h', def: 168, min: 1, max: 8760, unit: 'h', since: 'S5' },
+  { key: 'infra_sql_backup_full_down_h', def: 336, min: 1, max: 8760, unit: 'h', since: 'S5' },
+  { key: 'infra_sql_backup_log_warning_h', def: 4, min: 1, max: 8760, unit: 'h', since: 'S5' },
+  { key: 'infra_sql_backup_log_down_h', def: 24, min: 1, max: 8760, unit: 'h', since: 'S5' },
+  { key: 'infra_sql_database_sensor_max', def: 500, min: 1, max: 100_000, since: 'S5' },
+];
+/** [infra-S5] a `_down_h` below its `_warning_h` → 422 at the down key (data-model § [infra-S5]). */
+const S5_ORDER: [warning: string, down: string][] = [
+  ['infra_sql_backup_full_warning_h', 'infra_sql_backup_full_down_h'],
+  ['infra_sql_backup_log_warning_h', 'infra_sql_backup_log_down_h'],
+];
+
+const KNOWN: Limit[] = [
+  ...LIMITS,
+  ...S1_LIMITS,
+  ...S1_SHARED_LIMITS,
+  ...S2_LIMITS,
+  ...S3_LIMITS,
+  ...S5_LIMITS,
+];
 
 /** LIMITS (+ [infra-S1], [infra-S2]) plus any automatic key the server lists that this build does not know. */
 export function limitsOf(auto: Automatic | null): Limit[] {
@@ -152,6 +183,7 @@ export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
   if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key)) || shared;
   if (l.since === 'S2') return storage || shared;
   if (l.since === 'S3') return servers;
+  if (l.since === 'S5') return s.feature_infra_applications_enabled === true;
   return true;
 }
 
@@ -160,8 +192,8 @@ const fmt = (n: number, lang: string) => new Intl.NumberFormat(lang).format(n);
 export function limitErrors(
   values: Record<string, string>,
   auto: Automatic | null = null,
-): Record<string, 'number' | 'range' | 'order' | 'required'> {
-  const out: Record<string, 'number' | 'range' | 'order' | 'required'> = {};
+): Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'required'> {
+  const out: Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'required'> = {};
   for (const l of limitsOf(auto)) {
     if (l.since && !(l.key in values)) continue; // not offered by this server
     const raw = (values[l.key] ?? '').trim();
@@ -177,6 +209,10 @@ export function limitErrors(
   const c = Number(values.infra_lag_critical_s);
   if (!out.infra_lag_critical_s && !out.infra_lag_warning_s && values.infra_lag_critical_s && c <= w)
     out.infra_lag_critical_s = 'order';
+  for (const [wk, dk] of S5_ORDER) {
+    if (!(wk in values) || !(dk in values) || out[wk] || out[dk]) continue;
+    if (Number(values[dk]) < Number(values[wk])) out[dk] = 'orderAge';
+  }
   return out;
 }
 
@@ -308,6 +344,8 @@ export function InfraLimits({ settings }: { settings: Settings }) {
             {ti('limits.reset')}
           </Button>
         </div>
+        {/* [infra-S5] the SQL Server list, status choice and switch (owner items 19, 21, 22) */}
+        <SqlSettings settings={settings} />
       </div>
     </details>
   );

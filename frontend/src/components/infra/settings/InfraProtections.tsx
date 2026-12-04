@@ -28,11 +28,14 @@ export const S3_PROTECTIONS = [
   { key: 'infra_ntlm_allowed', def: false },
   { key: 'infra_winrm_block_excess_privileges', def: true },
 ] as const;
+/** [infra-S5] shown only when the server's settings have the key (architecture § IT.10.11) */
+export const S5_PROTECTIONS = [{ key: 'infra_sql_block_excess_privileges', def: true }] as const;
 export type ProtectionKey =
   | (typeof PROTECTIONS)[number]['key']
   | (typeof S1_PROTECTIONS)[number]['key']
   | (typeof S2_PROTECTIONS)[number]['key']
-  | (typeof S3_PROTECTIONS)[number]['key'];
+  | (typeof S3_PROTECTIONS)[number]['key']
+  | (typeof S5_PROTECTIONS)[number]['key'];
 
 /** The stored values; an absent key (an older server) reads as its default. */
 export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]['key'], boolean> {
@@ -53,11 +56,13 @@ function shownProtections(s: object): { key: ProtectionKey; on: boolean }[] {
   const virt = r.feature_infra_virtualization_enabled === true;
   const storage = r.feature_infra_storage_enabled === true;
   const servers = r.feature_infra_servers_enabled === true;
+  const apps = r.feature_infra_applications_enabled === true;
   return [
     ...PROTECTIONS,
     ...S1_PROTECTIONS.filter((p) => virt && p.key in r),
     ...S2_PROTECTIONS.filter((p) => storage && p.key in r),
     ...S3_PROTECTIONS.filter((p) => servers && p.key in r),
+    ...S5_PROTECTIONS.filter((p) => apps && p.key in r),
   ].map((p) => ({
     key: p.key,
     on: typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def,

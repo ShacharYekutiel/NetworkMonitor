@@ -39,6 +39,7 @@ import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { SqlAboutText } from '../credentials/DbTestDialog';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
+import { AgDialog, type AgOffer } from './AgDialog';
 
 /** The device's `mssql_instance` binding ids (from its bindings; none while the feature is OFF). */
 export function useSqlBindingIds(deviceId: number): number[] {
@@ -382,6 +383,9 @@ function Summary({ s }: { s: SqlSource }) {
 
 export function InstanceCard({ source: s }: { source: SqlSource }) {
   const ti = useInfraT();
+  const { isAdmin } = useAuth();
+  // [infra-S5] S5-F4: the AG device offer (item 22), confirm-only
+  const [agOffer, setAgOffer] = useState<AgOffer | null>(null);
   const inst = s.about?.instance_name ?? null;
   const topo = topologyKey(s.topology, inst);
   const fci = s.topology === 'fci' || s.topology === 'fci_ag';
@@ -435,7 +439,27 @@ export function InstanceCard({ source: s }: { source: SqlSource }) {
               )}
             </p>
           )}
-          {withAg && <AgList ags={s.ag} testId="sql-ag" />}
+          {withAg && (
+            <AgList
+              ags={s.ag}
+              testId="sql-ag"
+              action={
+                isAdmin
+                  ? (a) => (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setAgOffer(a)}
+                        data-testid="sql-ag-offer"
+                      >
+                        {ti('s5.ag.offer')}
+                      </Button>
+                    )
+                  : undefined
+              }
+            />
+          )}
+          {agOffer && <AgDialog source={s} offer={agOffer} onClose={() => setAgOffer(null)} />}
         </section>
         <Summary s={s} />
         <SqlPrivileges s={s} />

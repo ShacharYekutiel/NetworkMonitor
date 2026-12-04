@@ -950,7 +950,8 @@
       "infra_storage_block_excess_privileges": "Block storage accounts that can change the system",
       "infra_winrm_https_only": "WinRM over HTTPS only",
       "infra_ntlm_allowed": "Allow NTLM",
-      "infra_winrm_block_excess_privileges": "Block Windows accounts that can change the server"
+      "infra_winrm_block_excess_privileges": "Block Windows accounts that can change the server",
+      "infra_sql_block_excess_privileges": "Block SQL Server logins that can change the server"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
@@ -962,7 +963,8 @@
       "infra_storage_block_excess_privileges": "A storage account that can change the system (for example an ONTAP admin) collects nothing until an administrator accepts the risk. Off: a warning only. The account's role is still checked and marked.",
       "infra_winrm_https_only": "Windows servers are read only over HTTPS (port 5986). Off: HTTP (port 5985) is allowed with Kerberos or NTLM message encryption; Basic and certificate sign-in never go over HTTP.",
       "infra_ntlm_allowed": "NTLM is weaker than Kerberos. On: WinRM credentials may use NTLM.",
-      "infra_winrm_block_excess_privileges": "A Windows account that can change the server (for example a member of Administrators) collects nothing there until an administrator accepts the risk. Off: a warning only. The account's rights are still checked and marked."
+      "infra_winrm_block_excess_privileges": "A Windows account that can change the server (for example a member of Administrators) collects nothing there until an administrator accepts the risk. Off: a warning only. The account's rights are still checked and marked.",
+      "infra_sql_block_excess_privileges": "A SQL Server login that can change the server collects nothing until an administrator accepts the risk. Off = a warning only."
     }
   },
   "limits": {
@@ -975,13 +977,16 @@
     "reset": "Undo changes",
     "unit": {
       "s": "seconds",
-      "bytes": "bytes"
+      "bytes": "bytes",
+      "ms": "milliseconds",
+      "h": "hours"
     },
     "err": {
       "number": "Enter a whole number",
       "range": "Must be from {{min}} to {{max}}",
       "order": "Must be above the degraded delay",
-      "required": "Required"
+      "required": "Required",
+      "orderAge": "Must be at least the warning age"
     },
     "name": {
       "infra_auth_backoff_failures": "Failed logins before pausing",
@@ -1037,7 +1042,20 @@
       "infra_ad_import_page_size": "AD import page size",
       "infra_ad_import_max": "AD import preview limit",
       "infra_param_list_max_items": "Items per list parameter",
-      "infra_cluster_node_retry_s": "Cluster node retry"
+      "infra_cluster_node_retry_s": "Cluster node retry",
+      "infra_sql_statement_timeout_s": "SQL Server: longest query",
+      "infra_sql_lock_timeout_ms": "SQL Server: lock wait",
+      "infra_sql_privilege_check_interval_s": "SQL Server: rights check interval",
+      "infra_sql_privilege_db_batch": "SQL Server: databases per rights check",
+      "infra_sql_browser_timeout_ms": "SQL Server Browser: answer wait",
+      "infra_sql_backup_full_warning_h": "Full backup age for warning",
+      "infra_sql_backup_full_down_h": "Full backup age for down",
+      "infra_sql_backup_log_warning_h": "Log backup age for warning",
+      "infra_sql_backup_log_down_h": "Log backup age for down",
+      "infra_sql_backup_skip_databases": "Databases without backup checks",
+      "infra_sql_database_sensor_max": "Databases with their own sensor",
+      "infra_sql_job_failed_status": "Status of failed SQL Server Agent jobs",
+      "infra_sql_ag_device_auto": "Create availability group devices automatically"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1093,7 +1111,20 @@
       "infra_ad_import_page_size": "Computer objects asked per LDAP page; Active Directory answers at most 1000 per page by default.",
       "infra_ad_import_max": "Computer objects shown in one import preview; a larger result asks to narrow the OU or the filter, never cut silently.",
       "infra_param_list_max_items": "Each item of a list parameter becomes one query and one sensor collected from the monitored server.",
-      "infra_cluster_node_retry_s": "A node that failed to serve the cluster's queries is tried again after this time; meanwhile the next node in the order collects."
+      "infra_cluster_node_retry_s": "A node that failed to serve the cluster's queries is tried again after this time; meanwhile the next node in the order collects.",
+      "infra_sql_statement_timeout_s": "The longest a monitoring query may run on the server.",
+      "infra_sql_lock_timeout_ms": "A monitoring read gives up instead of waiting on the server's own locks; 0 = never wait.",
+      "infra_sql_privilege_check_interval_s": "How often the login's rights are checked again.",
+      "infra_sql_privilege_db_batch": "Databases checked per call of the per-database rights check.",
+      "infra_sql_browser_timeout_ms": "How long to wait for the SQL Server Browser's answer.",
+      "infra_sql_backup_full_warning_h": "Owner item 19 default: a database whose last full or differential backup is older turns yellow. A binding or sensor value overrides it.",
+      "infra_sql_backup_full_down_h": "Owner item 19 default: a database whose last full or differential backup is older turns red. At least the warning age.",
+      "infra_sql_backup_log_warning_h": "Owner item 19 default: last log backup age (full or bulk-logged recovery only) for yellow.",
+      "infra_sql_backup_log_down_h": "Owner item 19 default: last log backup age for red. At least the warning age.",
+      "infra_sql_backup_skip_databases": "Owner item 19: databases whose backups are never checked (for example model and tempdb).",
+      "infra_sql_database_sensor_max": "Owner item 20: databases per instance with their own sensor; the rest are rows covered by the summaries. Also limited by “Items per list (ceiling)”.",
+      "infra_sql_job_failed_status": "Owner item 21: the status of “jobs whose last run failed”. Jobs named in a binding's critical jobs are always down.",
+      "infra_sql_ag_device_auto": "Owner item 22: off = an availability group device is only offered and an administrator confirms it; on = it is created automatically, with one event."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -2312,6 +2343,30 @@
         "blockedN_other": "{{n}} sessions"
       }
     },
-    "ntlmOff": "NTLM is turned off under Settings › Protections (“Allow NTLM”), so the credential was not saved. Turn it on there, or choose another sign-in method."
+    "ntlmOff": "NTLM is turned off under Settings › Protections (“Allow NTLM”), so the credential was not saved. Turn it on there, or choose another sign-in method.",
+    "settings": {
+      "title": "SQL Server (owner items 19, 21, 22)",
+      "skipCount": "{{n}} of at most {{max}} names",
+      "skipTooMany": "at most {{max}} names: the settings keep the list short so every check stays quick",
+      "skipBad": "A database name has at most 128 characters.",
+      "jobWarning": "Warning",
+      "jobDown": "Down",
+      "agAutoOn": "On: created automatically",
+      "agAutoOff": "Off: offered, an administrator confirms"
+    },
+    "ag": {
+      "title": "Availability group device: {{ag}}",
+      "create": "Create the device",
+      "body": "Creates a service device for this availability group, reached by its listener name, and links every bound replica to it. No connection is made to the listener.",
+      "name": "Availability group",
+      "host": "Host (listener)",
+      "group": "Group",
+      "note": "The device goes into the replica's group; it can be moved later like any device.",
+      "noListener": "This availability group has no listener, so the device has no host name. Add a listener, or create the device by hand.",
+      "exists": "A device for this availability group already exists. The card was read again.",
+      "created_one": "Device created; {{n}} replica linked.",
+      "created_other": "Device created; {{n}} replicas linked.",
+      "offer": "Create device…"
+    }
   }
 }

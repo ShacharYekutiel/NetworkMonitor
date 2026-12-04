@@ -9,6 +9,7 @@
 // no SQL Server Agent, so no jobs are read (said here). No statement text is ever shown: sets and
 // queries are named by id. A 409 privileges_changed on apply reads the preview again (the dialog
 // does it; this block says so).
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { BindingSupport, VersionStatus } from '../../../api/infra';
@@ -56,9 +57,12 @@ export function topologyKey(t: SqlTopology | null, instance: string | null | und
 export function AgList({
   ags,
   testId,
+  action,
 }: {
   ags: { ag: string; listener: string | null; device_id: number | null }[];
   testId: string;
+  /** [infra-S5] S5-F4: an action next to an AG without a device (the card's "Create device…") */
+  action?: (a: { ag: string; listener: string | null }) => ReactNode;
 }) {
   const ti = useInfraT();
   if (ags.length === 0) return null;
@@ -90,6 +94,7 @@ export function AgList({
               {ti('s5.topo.noDevice')}
             </span>
           )}
+          {a.device_id === null && action && <> {action(a)}</>}
         </li>
       ))}
     </ul>
