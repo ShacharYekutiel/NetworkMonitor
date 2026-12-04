@@ -198,7 +198,9 @@ def test_models_match_the_migration() -> None:
     from netmon.models import infra_vmware
 
     module = migration_module(SLUG)
-    assert infra_vmware.RELATION_SOURCES == module.RELATION_SOURCES
+    # [infra-S6] 0037 adds `ldap` on top of this revision's list
+    assert module.RELATION_SOURCES == migration_module("infra_exchange").RELATION_SOURCES_0036
+    assert infra_vmware.RELATION_SOURCES[: len(module.RELATION_SOURCES)] == module.RELATION_SOURCES
     assert module.RELATION_SOURCES_0035 == migration_module("infra_cluster").RELATION_SOURCES
     assert m.PRIVILEGE_STATES == module.PRIVILEGE_STATES == infra_vmware.PRIVILEGE_STATES
     assert m.TOPOLOGIES == module.TOPOLOGIES
