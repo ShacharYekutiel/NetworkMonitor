@@ -296,3 +296,43 @@ CONNECTION_STEP_CODES = (
     "auth_rejected",
     "auth_needed",
 )
+
+
+# [infra-S2] S2-04 the `storage_api` connection test's `details[0].reason` (api.md § [infra-S2]
+# Endpoints, reading S2-F1); the bind preview's `StoragePreview.about_error` uses the same codes
+STORAGE_REASONS: dict[str, L10n] = {
+    "rest_unavailable": {
+        "en": "ONTAP REST is available from ONTAP 9.6; "
+        "this system cannot be read by NetworkMonitor",
+        "he": "ממשק REST של ONTAP קיים מגרסה 9.6; לא ניתן לקרוא מערכת זו ב-NetworkMonitor",
+    },
+    "not_ontap": {
+        "en": "The system answered, but not as ONTAP: its cluster document has no ONTAP version",
+        "he": "המערכת ענתה, אך לא כמערכת ONTAP: במסמך האשכול שלה אין גרסת ONTAP",
+    },
+    "auth_failed": {
+        "en": "The user name or password was rejected",
+        "he": "שם המשתמש או הסיסמה נדחו",
+    },
+    "denied": {
+        "en": "The account may not read the cluster (HTTP 403)",
+        "he": "לחשבון אין הרשאה לקרוא את האשכול (HTTP 403)",
+    },
+    "tls": {
+        "en": "The certificate could not be checked: add its CA, or pin this certificate",
+        "he": "לא ניתן לבדוק את האישור: יש להוסיף את רשות האישורים שלו, או להצמיד את האישור",
+    },
+    "unreachable": {
+        "en": "The system could not be reached at this address and port",
+        "he": "לא ניתן להגיע למערכת בכתובת ובפורט האלה",
+    },
+    "timeout": {
+        "en": "The system did not answer in time",
+        "he": "המערכת לא ענתה בזמן",
+    },
+}
+
+
+def storage_reason(reason: str | None) -> L10n | None:
+    """`message_l10n` of a `storage_api` test / preview reason (None: no reason applies)."""
+    return dict(STORAGE_REASONS[reason]) if reason in STORAGE_REASONS else None
