@@ -183,11 +183,11 @@ async def patch_group(
     g.parent_id = new_parent
     g.name = new_name
     if new_parent != before.get("parent_id"):  # [infra-S7] NL-V 5: what devices inherit
-        from netmon.infra.kinds import http_get
+        from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        if (name := await http_get.vhost_credential_conflict(session)) is not None:
-            raise validation_error(["body", "parent_id"], http_get.vhost_save_message(name))
+        if (name := await vhost_guard.vhost_credential_conflict(session)) is not None:
+            raise validation_error(["body", "parent_id"], vhost_guard.vhost_save_message(name))
     if "description" in fields and body.description is not None:
         g.description = body.description
     if "sort_order" in fields and body.sort_order is not None:

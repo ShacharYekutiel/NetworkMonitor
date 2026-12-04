@@ -262,11 +262,11 @@ async def patch_device(
         d.group_id = body.group_id
         check_cycle = True
         moved = True
-        from netmon.infra.kinds import http_get  # [infra-S7] NL-V 5: the inherited credential
+        from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: the inherited credential
 
         await session.flush()
-        if (name := await http_get.vhost_credential_conflict(session)) is not None:
-            raise validation_error(["body", "group_id"], http_get.vhost_save_message(name))
+        if (name := await vhost_guard.vhost_credential_conflict(session)) is not None:
+            raise validation_error(["body", "group_id"], vhost_guard.vhost_save_message(name))
     if "dependency" in fields and body.dependency is not None:
         deps.apply_dependency(
             d, await deps.validated_dependency(session, body.dependency, ["body", "dependency"])

@@ -141,12 +141,12 @@ async def _after_change(
     session: Any, rt: Any, ctx: Any, node_type: str, node: Any, kind: str, before: dict
 ) -> dict[str, Any]:
     if kind == "http_api":  # [infra-S7] NL-V 5: never a credential beside a vhost check
-        from netmon.infra.kinds import http_get
+        from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        name = await http_get.vhost_credential_conflict(session)
+        name = await vhost_guard.vhost_credential_conflict(session)
         if name is not None:
-            raise validation_error(["body", "credentials"], http_get.vhost_save_message(name))
+            raise validation_error(["body", "credentials"], vhost_guard.vhost_save_message(name))
     after = await _audit_state(session, node_type, node, kind)
     sk = cp.secret_keys(kind)  # [infra-S3] the kind's declared secret fields, whatever named
     changes = audit.diff(before, after, sk)

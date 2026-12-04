@@ -23,14 +23,14 @@ from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.bindings import params as binding_params  # [infra-S7] binding_list
 from netmon.infra.bindings import preview as pv
-from netmon.infra.bindings import resolve
+from netmon.infra.bindings import resolve, vhost_guard
 from netmon.infra.bindings import service as svc
 from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.exchange import org as exchange_org  # [infra-S6] S6-06
 from netmon.infra.exchange import store as exchange_store  # [infra-S6] S6-10
 from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
-from netmon.infra.kinds import http_get, synthetic
+from netmon.infra.kinds import synthetic
 from netmon.infra.servers import bind as server_bind  # [infra-S3] S3-09
 from netmon.infra.servers import hosts as server_hosts  # [infra-S3] S3-08
 from netmon.infra.sharepoint import farm as sharepoint_farm  # [infra-S7] S7-07
@@ -237,7 +237,7 @@ async def create_binding(
         raise svc.binding_exists()
     limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
     snapshot = svc.snapshot_or_error(template, params, limit)
-    await http_get.check_vhost_credential(session, device, snapshot)  # [infra-S7] NL-V 5
+    await vhost_guard.check_vhost_credential(session, device, snapshot)  # [infra-S7] NL-V 5
     # [infra-S3] S3-12 companions: validated (422 at ["body","companions",i,...]) before anything
     comps = await _companions(session, rt, device, template, ikey, body.companions or [], list_cap)
     # [infra-S4] S4-07 a cluster is read through its seed node only (never its own host)
@@ -530,7 +530,7 @@ async def patch_binding(
         snap = svc.snapshot_or_error(source_template, new_params, limit)
         # the binding's sensors and sets stay what they are: keep the stored template meta
         snap["template"] = b.resolved["template"]
-        await http_get.check_vhost_credential(session, device, snap)  # [infra-S7] NL-V 5
+        await vhost_guard.check_vhost_credential(session, device, snap)  # [infra-S7] NL-V 5
         new_snapshot = snap
         if body.dry_run:
             return await _preview(session, device, new_snapshot, lang)

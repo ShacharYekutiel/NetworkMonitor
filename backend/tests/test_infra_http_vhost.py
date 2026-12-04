@@ -32,6 +32,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from netmon.infra.bindings import vhost_guard
 from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
 from netmon.infra.kinds import http_get
 from netmon.infra.kinds.base import KindFieldError
@@ -718,7 +719,7 @@ async def test_nlv5_send_time_no_credential_from_an_inherited_profile(
         assert r.status_code == 201, r.text
         bid = int(r.json()["id"])
         # past the save checks: the group's profile authenticates (and trusts the test CA)
-        monkeypatch.setattr(http_get, "vhost_credential_conflict", _none)
+        monkeypatch.setattr(vhost_guard, "vhost_credential_conflict", _none)
         r = await admin.post("/api/connection-profiles", json={
             "kind": "http_api", "name": "Inherited API",
             "credentials": {"auth": "basic", "username": "mon", "password": "pw-MARKER",

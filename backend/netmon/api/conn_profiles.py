@@ -252,12 +252,12 @@ async def patch_profile(
 
             await backoff.clear_credential(session, f"profile:{p.id}")
     if p.kind == "http_api":  # [infra-S7] NL-V 5: never a credential beside a vhost check
-        from netmon.infra.kinds import http_get
+        from netmon.infra.bindings import vhost_guard
 
         await session.flush()
-        name = await http_get.vhost_credential_conflict(session)
+        name = await vhost_guard.vhost_credential_conflict(session)
         if name is not None:
-            raise validation_error(["body", "credentials"], http_get.vhost_save_message(name))
+            raise validation_error(["body", "credentials"], vhost_guard.vhost_save_message(name))
     await commit_or_conflict(session)
     await session.refresh(p)
     rt.config_changed("connection_profile", p.id, "updated")
