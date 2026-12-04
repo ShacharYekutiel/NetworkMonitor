@@ -50,7 +50,8 @@ dependencies = [
     # on Windows it pulls sspilib, MIT). Imported lazily by netmon.infra.winrm.auth only.
     # Kerberos itself goes through the optional `kerberos` extra (gssapi); pyspnego's own
     # `kerberos` extra (krb5) is not used. No system package is needed (IT.8.12).
-    "pyspnego>=0.12.4,<1",
+    # Capped below 0.13 until 0.13.0 (released 2026-12-02) is two weeks old; lift the cap then.
+    "pyspnego>=0.12.4,<0.13",
 ]
 
 [project.optional-dependencies]
