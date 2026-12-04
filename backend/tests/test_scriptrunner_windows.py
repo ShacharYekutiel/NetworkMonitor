@@ -31,6 +31,9 @@ from netmon.scriptrunner.protocol import parse_request
 from netmon.scriptrunner.server import pipe_sddl, windows_peer_refusal
 from tests.conftest_scriptrunner import limits, needs_windows
 
+# every test here runs in the Windows job S8-D6 (`-m windows`); the pure ones also elsewhere
+pytestmark = pytest.mark.windows
+
 x64 = pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason="64-bit layouts only")
 
 

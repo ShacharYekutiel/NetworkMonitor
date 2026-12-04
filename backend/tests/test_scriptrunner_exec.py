@@ -27,9 +27,15 @@ from pathlib import Path
 import pytest
 
 from netmon.infra.scripts.contract import parse_output
-from netmon.scriptrunner import exec_posix
-from netmon.scriptrunner.exec_posix import ExecConfig, run_isolated, sweep
-from tests.conftest_scriptrunner import (
+
+# POSIX only (fcntl, resource): skipped as a whole on Windows, where the S8-D6 job collects every
+# tests/test_scriptrunner_*.py (`pytest --noconftest -m windows`)
+exec_posix = pytest.importorskip(
+    "netmon.scriptrunner.exec_posix", reason="POSIX executor (fcntl, resource): not on Windows"
+)
+ExecConfig, run_isolated, sweep = exec_posix.ExecConfig, exec_posix.run_isolated, exec_posix.sweep
+
+from tests.conftest_scriptrunner import (  # noqa: E402
     BACKEND,
     FIXTURES,
     IS_ROOT,
