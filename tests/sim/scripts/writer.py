@@ -4,8 +4,12 @@
 # Under the runner the cwd is the run's private temp directory (writable, removed after the run) and
 # the script's own directory is the scripts directory, which the runner must NOT be able to write
 # (IT.13.5, IT.13.9 scripts_dir_not_writable_by_runner).
+# The own directory is NETMON_SCRIPT_DIR (set by the runner, IT.13.4 / IT.13.5): under the sealed
+# copy __file__ is /proc/self/fd/<n>, whose directory says nothing about the scripts directory.
+# Run directly (no NETMON_SCRIPT_DIR, as in test_infra_scripts_fixtures.py) it falls back to the
+# directory of its own path.
 # platforms:       posix, windows
-# input:           none
+# input:           NETMON_SCRIPT_DIR (the runner's; fallback: the directory of __file__)
 # exit:            0 isolated; 1 cwd not writable; 2 own directory writable
 # expect.status:   up under the runner: "OK - wrote the working directory; own directory not
 #                  writable (EACCES|EROFS|EPERM)";
@@ -43,7 +47,7 @@ def try_write(path, exclusive):
 
 
 cwd_err = try_write(os.path.join(os.getcwd(), "netmon-fixture-cwd-write.txt"), exclusive=False)
-own_dir = os.path.dirname(os.path.abspath(__file__))
+own_dir = os.environ.get("NETMON_SCRIPT_DIR") or os.path.dirname(os.path.abspath(__file__))
 own_path = os.path.join(own_dir, f"netmon-fixture-own-dir-write-{os.getpid()}.txt")
 own_err = try_write(own_path, exclusive=True)
 if own_err is None:

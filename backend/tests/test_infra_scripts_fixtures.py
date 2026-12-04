@@ -669,10 +669,10 @@ def _copy_writer(tmp_path: Path) -> tuple[Path, Path]:
     return own, work
 
 
-def _run_copy(script: Path, cwd: Path) -> Run:
+def _run_copy(script: Path, cwd: Path, env: dict[str, str] | None = None) -> Run:
     argv = [str(script)] if POSIX else [sys.executable, str(script)]
     p = subprocess.run(
-        argv, cwd=cwd, env=_env(None), capture_output=True, timeout=RUN_TIMEOUT_S, check=False
+        argv, cwd=cwd, env=_env(env), capture_output=True, timeout=RUN_TIMEOUT_S, check=False
     )
     return Run(p.stdout, p.stderr, p.returncode, None)
 
@@ -685,6 +685,41 @@ def test_writer_own_directory_writable_is_down(tmp_path):
     assert vals(res) == {"cwd_write": (1.0, ""), "own_dir_write": (1.0, "")}
     assert sorted(p.name for p in own.iterdir()) == ["writer.py"], "its own file is removed"
     assert (work / "netmon-fixture-cwd-write.txt").is_file()
+
+
+def test_writer_own_directory_is_netmon_script_dir(tmp_path):
+    """The runner sets NETMON_SCRIPT_DIR (IT.13.4 / IT.13.5); it wins over the script's path."""
+    own, work = _copy_writer(tmp_path)
+    scripts_dir = tmp_path / "scripts-dir"
+    scripts_dir.mkdir()
+    res = parse(_run_copy(own / "writer.py", work, {"NETMON_SCRIPT_DIR": str(scripts_dir)}))
+    assert res.ok and res.status == "down"
+    assert res.message == f"CRITICAL - isolation broken: own directory writable ({scripts_dir})"
+    assert list(scripts_dir.iterdir()) == [], "its own file is removed"
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd (Linux)")
+def test_writer_under_a_sealed_copy_uses_netmon_script_dir(tmp_path):
+    """Emulates the runner's sealed copy (S8-03): the file is exec'd as /proc/self/fd/<n>, so
+    __file__ says nothing about the scripts directory; NETMON_SCRIPT_DIR does."""
+    own, work = _copy_writer(tmp_path)
+    fd = os.open(own / "writer.py", os.O_RDONLY)
+    try:
+        p = subprocess.run(
+            [f"/proc/self/fd/{fd}"],
+            cwd=work,
+            env=_env({"NETMON_SCRIPT_DIR": str(own)}),
+            pass_fds=(fd,),
+            capture_output=True,
+            timeout=RUN_TIMEOUT_S,
+            check=False,
+        )
+    finally:
+        os.close(fd)
+    res = parse(Run(p.stdout, p.stderr, p.returncode, None))
+    assert res.ok and res.status == "down", p.stderr
+    assert res.message == f"CRITICAL - isolation broken: own directory writable ({own})"
+    assert sorted(x.name for x in own.iterdir()) == ["writer.py"]
 
 
 @pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs POSIX and a non-root user")
