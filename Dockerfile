@@ -169,7 +169,11 @@ RUN pip install --upgrade pip \
  && python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))" \
  # [infra-S3] pyspnego (WinRM SPNEGO / NTLM / Kerberos, MIT) is a main dependency, pure
  # Python; imported lazily by the WinRM collector, so prove it here (no system package).
- && python -c "import spnego, importlib.metadata as m; print('pyspnego', m.version('pyspnego'))"
+ && python -c "import spnego, importlib.metadata as m; print('pyspnego', m.version('pyspnego'))" \
+ # [infra-S5] python-tds (SQL Server TDS client, MIT, pure Python) is a main dependency; its TLS
+ # layer imports OpenSSL.SSL (pyOpenSSL, Apache-2.0) on top of `cryptography`. Both are imported
+ # lazily by the SQL Server collector, so prove them here (no system package).
+ && python -c "import pytds, OpenSSL.SSL, importlib.metadata as m; print('python-tds', m.version('python-tds'), '/ pyOpenSSL', m.version('pyOpenSSL'))"
 
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
@@ -201,7 +205,7 @@ RUN groupadd --system --gid "${NETMON_GID}" netmon \
 COPY --from=backend /opt/netmon/venv /opt/netmon/venv
 # The compiled gssapi extension must load against the runtime's shared libraries (a
 # missing libgssapi-krb5-2 would otherwise only show up when Kerberos SSO is turned on).
-RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2, pyVmomi, spnego" \
+RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2, pyVmomi, spnego, pytds, OpenSSL.SSL" \
  && /opt/netmon/venv/bin/pip check
 
 ENV PATH=/opt/netmon/venv/bin:$PATH \
