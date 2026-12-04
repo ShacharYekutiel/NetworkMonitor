@@ -461,8 +461,8 @@ def test_models_match_the_migration() -> None:
     module = migration_module(SLUG)
     assert m.OBJECT_TYPES == module.OBJECT_TYPES
     assert m.RELATION_KINDS == module.RELATION_KINDS
-    # [infra-S4] 0035 adds `winrm`
-    assert m.RELATION_SOURCES == migration_module("infra_cluster").RELATION_SOURCES
+    # [infra-S4] 0035 adds `winrm`, [infra-S5] 0036 adds `db`
+    assert m.RELATION_SOURCES == migration_module("infra_sql").RELATION_SOURCES
     assert module.RELATION_SOURCES == migration_module("infra_cluster").RELATION_SOURCES_0032
     assert m.PRIVILEGE_STATES == module.PRIVILEGE_STATES
     assert m.CONDITIONS == module.CONDITIONS

@@ -175,7 +175,9 @@ def test_models_match_the_migration() -> None:
     from netmon.models import infra_netapp, infra_vmware
 
     module = migration_module(SLUG)
-    assert infra_vmware.RELATION_SOURCES == module.RELATION_SOURCES
+    # [infra-S5] 0036 adds `db` on top of this revision's list
+    assert module.RELATION_SOURCES == migration_module("infra_sql").RELATION_SOURCES_0035
+    assert infra_vmware.RELATION_SOURCES[: len(module.RELATION_SOURCES)] == module.RELATION_SOURCES
     cursor_id = infra_netapp.InfraQueryCursor.__table__.c.query_id
     assert cursor_id.type.length == module.CURSOR_ID_LEN  # type: ignore[attr-defined]
     t = m.InfraClusterSource.__table__

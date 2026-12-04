@@ -30,6 +30,7 @@ from netmon.models.infra import (  # [infra-F0]
 )
 from netmon.models.infra_cluster import InfraClusterSource  # noqa: F401 [infra-S4]
 from netmon.models.infra_netapp import InfraQueryCursor, InfraStorageSource  # noqa: F401 [infra-S2]
+from netmon.models.infra_sql import InfraSqlSource  # noqa: F401 [infra-S5]
 from netmon.models.infra_vmware import (  # [infra-S1]
     InfraInventoryCondition,
     InfraObject,
