@@ -279,6 +279,9 @@ async def _sharepoint_setup(
     except wsman.WsmanError as exc:
         return run.result(q, started, run.status_of(exc, session), message=exc.message)
     row["farm_id"] = farm_guid(row.get("farm_id"))
+    from netmon.infra.sharepoint import builds  # [infra-S7] S7-04 (data only)
+
+    row["build_month"] = builds.build_month(row.get("version"))
     if row["farm_id"] is None and row["farm_id_note"] is None:
         row["farm_id_note"] = "not_present"  # a value that is not a GUID: no farm identity
     message = "farm_id_unreadable" if row["farm_id_note"] == "unreadable" else None

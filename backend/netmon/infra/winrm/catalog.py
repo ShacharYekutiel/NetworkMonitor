@@ -127,7 +127,10 @@ SHAREPOINT_SETUP_READS = (  # (row field, key, value name)
     ("server_role", SHAREPOINT_KEY + r"\WSS", "ServerRole"),
     ("farm_id", SHAREPOINT_KEY + r"\Secure\ConfigDb", "Id"),
 )
-SHAREPOINT_SETUP_FIELDS = ("version", "server_role", "farm_id", "farm_id_note", "present")
+# `build_month`: [infra-S7] S7-04 the SE build's release month (`infra.sharepoint.builds`, data)
+SHAREPOINT_SETUP_FIELDS = (
+    "version", "server_role", "farm_id", "farm_id_note", "present", "build_month",
+)  # fmt: skip
 COMPOSITE_REFS = (PENDING_REBOOT, EXCHANGE_SETUP, SHAREPOINT_SETUP)
 CODE_ONLY_REFS = ("registry.check_access",)
 HIVES = {"HKLM": HKLM}

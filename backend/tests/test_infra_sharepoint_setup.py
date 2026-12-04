@@ -22,6 +22,7 @@ import pytest
 from netmon.infra import denylist, kinds
 from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
 from netmon.infra.kinds import wmi_method_read
+from netmon.infra.sharepoint import builds
 from netmon.infra.winrm import catalog, session
 
 REF = {"ref": "registry.sharepoint_setup"}
@@ -44,7 +45,9 @@ def _server(name: str) -> Any:
 def test_fields_and_describe() -> None:
     vf = kinds.validate_query_fields("wmi_method_read", REF, "q")
     assert vf.fields == {"ref": "registry.sharepoint_setup", "args": {}}
-    assert vf.row_fields == ("version", "server_role", "farm_id", "farm_id_note", "present")
+    assert vf.row_fields == (
+        "version", "server_role", "farm_id", "farm_id_note", "present", "build_month",
+    )  # fmt: skip
     with pytest.raises(kinds.KindFieldError, match="takes no args"):
         kinds.validate_query_fields("wmi_method_read", {**REF, "args": {"key": "x"}}, "q")
     assert "registry.sharepoint_setup" in catalog.COMPOSITE_REFS
@@ -145,6 +148,7 @@ async def test_all_readable(winrm_sim_factory: Any, server: str) -> None:
             "server_role": srv.role,
             "farm_id": farm.farm_id,
             "farm_id_note": None,
+            "build_month": builds.build_month(F.VERSIONS[farm.version]["build"]),  # S7-04
         }
     ]
     _no_dsn(sim)
