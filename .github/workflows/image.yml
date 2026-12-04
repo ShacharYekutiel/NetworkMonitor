@@ -75,6 +75,8 @@ jobs:
           docker run --rm --entrypoint python "$IMG" -c "import spnego, importlib.metadata as m; print('ok pyspnego', m.version('pyspnego'))"
           # [infra-S5] SQL Server client (python-tds) and its TLS layer (pyOpenSSL), main dependencies.
           docker run --rm --entrypoint python "$IMG" -c "import pytds, OpenSSL.SSL, importlib.metadata as m; print('ok python-tds', m.version('python-tds'), '/ pyOpenSSL', m.version('pyOpenSSL'))"
+          # [infra-S6] Exchange cmdlets over PSRP (psrpcore, main dependency).
+          docker run --rm --entrypoint python "$IMG" -c "import psrpcore, importlib.metadata as m; print('ok psrpcore', m.version('psrpcore'))"
           docker run --rm --entrypoint pip "$IMG" check
           docker image inspect -f '{{json .Config.ExposedPorts}}' "$IMG" | python3 -c "import json, sys; p = json.load(sys.stdin); missing = {'2055/udp', '4739/udp', '6343/udp'} - set(p); assert not missing, missing; print('exposed', sorted(p))"
           echo "Published: ${{ steps.meta.outputs.tags }}" | tr '\n' ' '
