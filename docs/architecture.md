@@ -6064,7 +6064,7 @@ request — two bindings, each its own preview and audit row).
 - **Dashboards over both:** a template dashboard may declare **`companions: [<template id>]`** (≤ 4); its widgets may
   then reference those templates too (the F0 rule "only this template" becomes "this template and its companions"),
   with the new D1 scope **`{"device_of": "<binding var>"}`** = the device of the binding chosen in that variable. A
-  companion not bound on that device → the widget renders `not_bound` ("Not set up on this server") — never an
+  companion not bound on that device → the widget is `unavailable` with reason `not_bound` ("Not set up on this server"; the existing D1 state, one new reason) — never an
   error, never data of another device.
 
 Tasks: S3-11 (B1: loader, expansion, coalescing, `http_paths`, full `windows_app_generic`), S3-12 (B2: params change

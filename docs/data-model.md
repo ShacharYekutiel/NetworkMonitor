@@ -8290,7 +8290,7 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
   to the file. Setting **`infra_param_list_max_items`** | 64 (1–10 000) | Limits | "each item of a list parameter
   becomes one query and one sensor collected from the monitored server".
 - D1 `Scope` gains **`{"device_of": "<var>"}`** (the device of a `binding` variable's binding; a non-binding variable
-  → `variable_type_mismatch`); a template widget whose template is not bound on that device renders `not_bound`.
+  → `variable_type_mismatch`); a template widget whose (companion) template is not bound on that device renders `state: unavailable`, `reason: not_bound`, `reason_detail: <template id>` (no new widget state).
 - **`supported_versions[].platform: [str]`** (optional, map items only, 1–8 values): the item matches only when the
   binding's detected platform fact is listed (Windows: `ProductType`); without it, as before. Present in the
   normalised form only when declared (digests unchanged).
