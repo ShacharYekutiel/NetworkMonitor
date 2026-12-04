@@ -6,7 +6,7 @@
 # secondary source (S1 decisions 6 / 7), unverified at the vendor (F0-14).
 schema: 2
 id: vmware_vcenter
-version: 2
+version: 3
 vendor: vmware
 verified: false
 verified_note: "Checked against vcsim only; not yet against a real vCenter"
@@ -120,6 +120,11 @@ queries:
           accessible: summary.accessible
           ds_type: summary.type
           overall: overallStatus
+          # [infra-S2] S2-15 backing (architecture § IT.7.12a): NFS server / export and the VMFS
+          # extents' device names (`naa.…`, `,`-joined, ≤ 16); null on the other datastore type
+          nas_host: info.nas.remoteHost
+          nas_path: info.nas.remotePath
+          naa: info.vmfs.extent.diskName
   - id: alarms
     name: {en: "Triggered alarms", he: "התראות שהופעלו"}
     interval_s: 60
@@ -171,7 +176,7 @@ instance_sets:
     query: datastores
     key: moref
     label: name
-    attributes: [capacity, free, accessible, ds_type, overall]
+    attributes: [capacity, free, accessible, ds_type, overall, nas_host, nas_path, naa]
     max: 500
     missing_policy: alert
     sensor:
@@ -269,8 +274,30 @@ views:
       - {field: channel.free, title: {en: "Free", he: "פנוי"}}
       - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
       - {field: attr.ds_type, title: {en: "Type", he: "סוג"}}
+      # [infra-S2] S2-15: the ONTAP volume behind an NFS datastore (null when none is found)
+      - {field: attr.nas_host, title: {en: "NFS server", he: "שרת NFS"}, address: true}
+      - {field: attr.nas_path, title: {en: "NFS path", he: "נתיב NFS"}}
+      - {field: backed_by.label, title: {en: "ONTAP volume", he: "Volume ב-ONTAP"}}
+      - {field: backed_by.device, title: {en: "Storage cluster", he: "אשכול אחסון"}}
+      - {field: backed_by.status, title: {en: "Volume status", he: "מצב ה-Volume"}}
     default_sort: [{field: channel.used_pct, dir: desc}]
     card_fields: [status, channel.used_pct]
+    backed_by: {template: netapp_ontap, match: nfs}
+  # [infra-S2] S2-15: the ONTAP LUN behind a VMFS datastore (one view per matcher)
+  - id: datastores_vmfs
+    title: {en: "Datastores on ONTAP LUNs", he: "אחסונים על LUNs של ONTAP"}
+    set: datastores
+    backed_by: {template: netapp_ontap, match: vmfs_naa}
+    columns:
+      - {field: label, title: {en: "Datastore", he: "אחסון"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: attr.ds_type, title: {en: "Type", he: "סוג"}}
+      - {field: backed_by.label, title: {en: "ONTAP LUN", he: "LUN ב-ONTAP"}}
+      - {field: backed_by.device, title: {en: "Storage cluster", he: "אשכול אחסון"}}
+      - {field: backed_by.status, title: {en: "LUN status", he: "מצב ה-LUN"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, backed_by.label]
   - id: alarms
     title: {en: "Triggered alarms", he: "התראות שהופעלו"}
     set: alarms

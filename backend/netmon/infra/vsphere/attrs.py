@@ -183,8 +183,11 @@ def _get(obj: Any, name: str) -> Any:
 
 def read_path(obj: Any, path: str) -> Any:
     """The raw value at a dotted property path of an object (a pyVmomi object or nested
-    mappings); `seg[]` maps the rest of the path over a list. `None` when it does not resolve,
-    and for a deny-listed path (run-time defence in depth: a denied value is never read)."""
+    mappings); `seg[]` maps the rest of the path over a list. [infra-S2] S2-15: a list of data
+    objects met before the path's end is mapped the same way without `[]`
+    (`info.vmfs.extent.diskName` → the extents' names; scalars in it are skipped). `None` when
+    it does not resolve, and for a deny-listed path (run-time defence in depth: a denied value
+    is never read; the check covers every segment)."""
     if denylist.vsphere_property_denied(path):
         return None
     return _read(obj, path.split("."))
@@ -199,10 +202,14 @@ def _read(obj: Any, segs: list[str]) -> Any:
         cur = _get(cur, seg[:-2] if each else seg)
         if cur is _MISSING:
             return None
+        rest = segs[i + 1 :]
+        if not each and rest and isinstance(cur, list | tuple):
+            # S2-15: through a list of data objects (never through a scalar's attributes)
+            cur = [x for x in cur if not isinstance(x, str | bytes | int | float | datetime)]
+            each = True
         if each:
             if not isinstance(cur, list | tuple):
                 return None
-            rest = segs[i + 1 :]
             out: list[Any] = []
             for item in cur:
                 v = _read(item, rest) if rest else item

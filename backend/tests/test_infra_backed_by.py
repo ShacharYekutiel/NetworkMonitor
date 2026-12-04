@@ -262,3 +262,137 @@ def test_loader_backed_by_refused_on_object_views() -> None:
         "views[0].backed_by",
         "backed_by is not allowed on object views",
     )
+
+
+# ------------------------------------------------------------------ part 4: vSphere read_path
+def test_read_path_through_a_list_of_data_objects() -> None:
+    from types import SimpleNamespace as NS
+
+    from netmon.infra.vsphere import attrs
+
+    ext = [NS(diskName="naa.600a0980aa", partition=1), NS(diskName="naa.6000c29bb", partition=2)]
+    vmfs = {"info": NS(vmfs=NS(extent=ext, name="ds"), nas=None)}
+    assert attrs.read_path(vmfs, "info.vmfs.extent.diskName") == ["naa.600a0980aa", "naa.6000c29bb"]
+    assert attrs.flatten(attrs.read_path(vmfs, "info.vmfs.extent.diskName")) == (
+        "naa.600a0980aa,naa.6000c29bb"
+    )
+    # mappings, `[]` unchanged; scalars inside a list are never read through; ≤ 16 when flattened
+    assert attrs.read_path({"a": [{"b": 1}, {"b": 2}]}, "a.b") == [1, 2]
+    assert attrs.read_path({"a": [{"b": 1}, {"c": 2}]}, "a[].b") == [1]
+    assert attrs.read_path({"a": ["text", 3, {"b": 4}]}, "a.b") == [4]
+    assert attrs.read_path({"a": ["upper"]}, "a.upper") == []
+    many = {"a": [{"b": f"n{i}"} for i in range(40)]}
+    assert attrs.flatten(attrs.read_path(many, "a.b")) == ",".join(f"n{i}" for i in range(16))
+    # a NAS datastore: no vmfs → null; the nas paths read as before
+    nas = {"info": NS(nas=NS(remoteHost="10.0.0.5", remotePath="/vol/data"))}
+    assert attrs.read_path(nas, "info.vmfs.extent.diskName") is None
+    assert attrs.read_path(nas, "info.nas.remoteHost") == "10.0.0.5"
+    # the deny-list still applies to every segment, through a list as well
+    secret = {"a": [{"password": "hunter2"}], "b": [{"c": [{"secretX": "hunter2"}]}]}
+    assert attrs.read_path(secret, "a.password") is None
+    assert attrs.read_path(secret, "b.c.secretX") is None
+    # the end of the path being a list keeps returning the list itself (as before)
+    assert attrs.read_path({"a": {"b": [1, 2]}}, "a.b") == [1, 2]
+
+
+# ------------------------------------------------------------------ part 4: the two templates
+def _shipped(tid: str, rev: str | None = None) -> dict[str, Any]:
+    import subprocess
+    from pathlib import Path
+
+    import yaml
+
+    from netmon.templates import library, schema2
+
+    sub = {"vmware_vcenter": "vmware", "netapp_ontap": "netapp"}[tid]
+    rel = f"backend/netmon/templates/library/{sub}/{tid}.yaml"
+    root = Path(__file__).resolve().parents[2]
+    if rev is None:
+        text = (root / rel).read_text()
+    else:
+        text = subprocess.run(
+            ["git", "show", f"{rev}:{rel}"], capture_output=True, text=True, check=True, cwd=root
+        ).stdout
+    return library.validate_template(
+        yaml.safe_load(text), tid, schema2.LoadContext(source="shipped")
+    )
+
+
+BEFORE = "ea323cf"  # vmware_vcenter v2, netapp_ontap v1 (before S2-15 part 4)
+
+
+def test_vcenter_datastores_backing() -> None:
+    t = _shipped("vmware_vcenter")
+    assert t["version"] == 3
+    q = next(x for x in t["queries"] if x["id"] == "datastores")["variants"][0]["fields"]["fields"]
+    assert (q["nas_host"], q["nas_path"], q["naa"]) == (
+        "info.nas.remoteHost",
+        "info.nas.remotePath",
+        "info.vmfs.extent.diskName",
+    )
+    s = next(x for x in t["instance_sets"] if x["id"] == "datastores")
+    assert s["attributes"][-3:] == ["nas_host", "nas_path", "naa"] and len(s["attributes"]) == 8
+    views = {v["id"]: v for v in t["views"]}
+    assert views["datastores"]["backed_by"] == {"template": "netapp_ontap", "match": "nfs"}
+    assert views["datastores_vmfs"]["backed_by"] == {
+        "template": "netapp_ontap",
+        "match": "vmfs_naa",
+    }
+    cols = {c["field"]: c for c in views["datastores"]["columns"]}
+    assert cols["attr.nas_host"]["address"] is True  # the source host is an address column
+    assert {"backed_by.label", "backed_by.device", "backed_by.status"} <= set(cols)
+    assert "backed_by" not in views["hosts"]
+
+
+def test_ontap_volumes_junction_path() -> None:
+    t = _shipped("netapp_ontap")
+    assert t["version"] == 2
+    q = next(x for x in t["queries"] if x["id"] == "volumes")
+    for v in q["variants"]:
+        assert "nas.path" in v["fields"]["select"]
+        assert {"field": "junction_path", "json_pointer": "/nas/path"} in v["fields"]["extract"]
+    sets = {s["id"]: s for s in t["instance_sets"]}
+    assert sets["volumes"]["attributes"][-1] == "junction_path"
+    # what the matchers read by fixed names exists in the target
+    assert {"address", "svm"} <= set(sets["lifs"]["attributes"])
+    assert {"svm", "junction_path"} <= set(sets["volumes"]["attributes"])
+    assert "serial" in sets["luns"]["attributes"]
+
+
+@pytest.mark.parametrize("tid", ["vmware_vcenter", "netapp_ontap"])
+def test_upgrade_preview_only_adds(tid: str) -> None:
+    """The binding upgrade of both bumps adds and changes nothing else: no query, sensor, set,
+    view or param removed, nothing unfed, no threshold changed; every changed query, set and
+    view of the old snapshot is kept whole in the new one (superset)."""
+    from types import SimpleNamespace
+
+    from netmon.infra.bindings import resolve, upgrade
+
+    old, new = _shipped(tid, BEFORE), _shipped(tid)
+    assert new["version"] == old["version"] + 1
+    params = {p["key"]: p.get("default") for p in old["params"]}
+    b = SimpleNamespace(
+        id=1,
+        resolved=resolve.resolve(old, params),
+        params=params,
+        template_version=old["version"],
+        upgrade=None,
+    )
+    pv, snap = upgrade.preview(b, [], new)
+    assert pv["sensors_unfed"] == [] and pv["thresholds_changed"] == []
+    assert pv["params_added"] == [] and pv["params_removed"] == [] and pv["params_changed"] == []
+    assert all(q["change"] != "removed" for q in pv["queries_changed"])
+    assert pv["sensors_added"] == [] and pv["sets_added"] == [] and pv["dashboards_changed"] == []
+    for section in ("queries", "instance_sets", "views", "dashboards", "rollups", "sensors"):
+        before = {x["id"]: x for x in b.resolved.get(section) or []}
+        after = {x["id"]: x for x in snap.get(section) or []}
+        assert set(before) <= set(after), section
+        for k, v in before.items():
+            assert upgrade.superset(v, after[k]), (section, k)
+    if tid == "vmware_vcenter":
+        assert pv["queries_changed"] == [{"id": "datastores", "change": "changed"}]
+        assert pv["sets_changed"] == ["datastores"]
+        assert pv["views_changed"] == ["datastores_vmfs", "datastores"]
+    else:
+        assert pv["queries_changed"] == [{"id": "volumes", "change": "changed"}]
+        assert pv["sets_changed"] == ["volumes"] and pv["views_changed"] == []

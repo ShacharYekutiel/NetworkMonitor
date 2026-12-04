@@ -31,9 +31,13 @@ from tests.schema2_cases import error_of, load
 
 # computed at 3b12301 (before S3-11) — the new keys change no existing digest
 GOLDEN_DIGESTS = {
-    "netapp_ontap": "c30c32afbc7c988d0ac3a5611445a60c886c987442df146ccef2298caea193c1",
+    # S2-15: version 2, volumes + junction_path (a template change, not the loader's);
+    # before: c30c32afbc7c988d0ac3a5611445a60c886c987442df146ccef2298caea193c1
+    "netapp_ontap": "45006b29cefee9172f0e77d78d261593e8e21516ffbfd46aec073f67231c37f2",
     "vmware_esxi_host": "88f7c2c3d5df6870b8d365c3708a663e91d07e8f269a0be030e2d3d571d33461",
-    "vmware_vcenter": "8b602468f30c8a253b4e44f5935ffaaae79768a9e81565671d001dd7758de33f",
+    # S2-15: version 3, datastores nas_host / nas_path / naa, backed_by views (a template
+    # change); before: 8b602468f30c8a253b4e44f5935ffaaae79768a9e81565671d001dd7758de33f
+    "vmware_vcenter": "c7db3fa3a1c43ce6c660825c39f2f1e55873011b807c52dad87c4265ab5cedf8",
     # S3-04 follow-up: the template itself declares `events.source` now (a template change,
     # not the loader's); before: f4345fd283913634879ed16d4b935123461e607f1e6901c70d216d1ee91150e8
     # S4-04: version 2 with the cluster_probe query and `facts` (a template change);

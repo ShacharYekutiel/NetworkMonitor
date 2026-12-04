@@ -7,7 +7,7 @@
 # query "not supported on this version" (HTTP 400 on `fields` → not_present).
 schema: 2
 id: netapp_ontap
-version: 1
+version: 2
 vendor: netapp
 verified: false
 verified_note: "Checked against the ONTAP REST mock (synthetic fixtures) only; not yet against a real cluster"
@@ -253,7 +253,7 @@ queries:
         kind: rest_get
         login: basic
         path: /api/storage/volumes
-        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected, metric.iops.total, metric.latency.total, metric.throughput.total]
+        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected, metric.iops.total, metric.latency.total, metric.throughput.total, nas.path]
         rows: /records
         paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
         server_timeout_param: return_timeout
@@ -275,12 +275,13 @@ queries:
           - {field: iops, json_pointer: /metric/iops/total}
           - {field: latency_ms, json_pointer: /metric/latency/total, convert: {scale: 0.001}}
           - {field: throughput, json_pointer: /metric/throughput/total}
+          - {field: junction_path, json_pointer: /nas/path}  # S2-15 backed_by nfs (unverified name)
       - when: {version: ">=9.6"}
         verified: false
         kind: rest_get
         login: basic
         path: /api/storage/volumes
-        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected]
+        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected, nas.path]
         rows: /records
         paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
         server_timeout_param: return_timeout
@@ -299,6 +300,7 @@ queries:
           - {field: used_pct, json_pointer: /space/used, convert: {pct_of: {whole: /space/size}}}
           - {field: aggregates, json_pointer: /aggregates, convert: {join: {key: name}}}
           - {field: protected, json_pointer: /snapmirror/is_protected}
+          - {field: junction_path, json_pointer: /nas/path}  # S2-15 backed_by nfs (unverified name)
   - id: luns
     name: {en: "LUNs", he: "LUNs"}
     interval_s: 300
@@ -605,7 +607,7 @@ instance_sets:
     query: volumes
     key: uuid
     label: full_name  # svm:name - a volume name is unique per SVM only
-    attributes: [name, svm, state, type, style, is_svm_root, size, used, available, used_pct, aggregates, protected]
+    attributes: [name, svm, state, type, style, is_svm_root, size, used, available, used_pct, aggregates, protected, junction_path]
     track: [state]
     # owner list decision 1 (provisional): a sensor for every data volume except SVM roots
     auto_add: [[{field: type, op: equals, value: rw}, {field: is_svm_root, op: equals, value: false}]]
