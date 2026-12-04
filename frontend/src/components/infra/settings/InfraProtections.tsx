@@ -30,12 +30,18 @@ export const S3_PROTECTIONS = [
 ] as const;
 /** [infra-S5] shown only when the server's settings have the key (architecture § IT.10.11) */
 export const S5_PROTECTIONS = [{ key: 'infra_sql_block_excess_privileges', def: true }] as const;
+/** [infra-S6] shown only when the server's settings have the key (architecture § IT.11.13) */
+export const S6_PROTECTIONS = [
+  { key: 'infra_mgmt_cmdlets_block_excess', def: true },
+  { key: 'infra_exchange_psrp_https_only', def: true },
+] as const;
 export type ProtectionKey =
   | (typeof PROTECTIONS)[number]['key']
   | (typeof S1_PROTECTIONS)[number]['key']
   | (typeof S2_PROTECTIONS)[number]['key']
   | (typeof S3_PROTECTIONS)[number]['key']
-  | (typeof S5_PROTECTIONS)[number]['key'];
+  | (typeof S5_PROTECTIONS)[number]['key']
+  | (typeof S6_PROTECTIONS)[number]['key'];
 
 /** The stored values; an absent key (an older server) reads as its default. */
 export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]['key'], boolean> {
@@ -63,6 +69,7 @@ function shownProtections(s: object): { key: ProtectionKey; on: boolean }[] {
     ...S2_PROTECTIONS.filter((p) => storage && p.key in r),
     ...S3_PROTECTIONS.filter((p) => servers && p.key in r),
     ...S5_PROTECTIONS.filter((p) => apps && p.key in r),
+    ...S6_PROTECTIONS.filter((p) => apps && p.key in r),
   ].map((p) => ({
     key: p.key,
     on: typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def,

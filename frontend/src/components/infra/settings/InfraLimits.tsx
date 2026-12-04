@@ -12,13 +12,14 @@ import { useInfraT } from '../../../i18n/infra';
 import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Field, Input } from '../../ui';
 import { SqlSettings } from './SqlSettings';
+import { ExchangeSettings } from './ExchangeSettings';
 
 type Limit = {
   key: string;
   def: number | null;
   min: number | null;
   max: number | null;
-  unit?: 's' | 'bytes' | 'ms' | 'h';
+  unit?: 's' | 'bytes' | 'ms' | 'h' | 'd';
   /** shown only when the server's settings answer has the key (added after the first F0 build) */
   since?: string;
 };
@@ -150,6 +151,26 @@ const S5_ORDER: [warning: string, down: string][] = [
   ['infra_sql_backup_log_warning_h', 'infra_sql_backup_log_down_h'],
 ];
 
+/**
+ * [infra-S6] architecture § IT.11.13 numeric keys (each shown only when the server has it, while
+ * `infra_applications` is ON). Queues are owner item 24, certificates item 25; the two status choices
+ * of items 26 / 27 are rows of ExchangeSettings, the HTTPS-only switch (item 28) a protection.
+ */
+export const S6_LIMITS: Limit[] = [
+  { key: 'infra_ldap_page_size', def: 500, min: 1, max: 1000, since: 'S6' },
+  { key: 'infra_ldap_timeout_s', def: 30, min: 1, max: 300, unit: 's', since: 'S6' },
+  { key: 'infra_probe_timeout_s', def: 10, min: 1, max: 120, unit: 's', since: 'S6' },
+  { key: 'infra_psrp_operation_timeout_s', def: 60, min: 5, max: 600, unit: 's', since: 'S6' },
+  { key: 'infra_psrp_max_objects', def: 5000, min: 1, max: 100_000, since: 'S6' },
+  { key: 'infra_exchange_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S6' },
+  { key: 'infra_exchange_psrp_server_retry_s', def: 300, min: 60, max: 86_400, unit: 's', since: 'S6' },
+  { key: 'infra_exchange_queue_warning', def: 100, min: 0, max: 1_000_000, since: 'S6' },
+  { key: 'infra_exchange_queue_down', def: 500, min: 0, max: 1_000_000, since: 'S6' },
+  { key: 'infra_exchange_poison_warning', def: 0, min: 0, max: 1_000_000, since: 'S6' },
+  { key: 'infra_exchange_cert_warning_days', def: 60, min: 1, max: 3650, unit: 'd', since: 'S6' },
+  { key: 'infra_exchange_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S6' },
+];
+
 const KNOWN: Limit[] = [
   ...LIMITS,
   ...S1_LIMITS,
@@ -157,6 +178,7 @@ const KNOWN: Limit[] = [
   ...S2_LIMITS,
   ...S3_LIMITS,
   ...S5_LIMITS,
+  ...S6_LIMITS,
 ];
 
 /** LIMITS (+ [infra-S1], [infra-S2]) plus any automatic key the server lists that this build does not know. */
@@ -183,7 +205,7 @@ export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
   if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key)) || shared;
   if (l.since === 'S2') return storage || shared;
   if (l.since === 'S3') return servers;
-  if (l.since === 'S5') return s.feature_infra_applications_enabled === true;
+  if (l.since === 'S5' || l.since === 'S6') return s.feature_infra_applications_enabled === true;
   return true;
 }
 
@@ -192,8 +214,8 @@ const fmt = (n: number, lang: string) => new Intl.NumberFormat(lang).format(n);
 export function limitErrors(
   values: Record<string, string>,
   auto: Automatic | null = null,
-): Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'required'> {
-  const out: Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'required'> = {};
+): Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'orderMin' | 'orderMax' | 'required'> {
+  const out: Record<string, 'number' | 'range' | 'order' | 'orderAge' | 'orderMin' | 'orderMax' | 'required'> = {};
   for (const l of limitsOf(auto)) {
     if (l.since && !(l.key in values)) continue; // not offered by this server
     const raw = (values[l.key] ?? '').trim();
@@ -213,6 +235,14 @@ export function limitErrors(
     if (!(wk in values) || !(dk in values) || out[wk] || out[dk]) continue;
     if (Number(values[dk]) < Number(values[wk])) out[dk] = 'orderAge';
   }
+  // [infra-S6] queue down below its warning; certificate down days above its warning days
+  const both = (a: string, b: string) => a in values && b in values && !out[a] && !out[b];
+  if (both('infra_exchange_queue_warning', 'infra_exchange_queue_down') &&
+      Number(values.infra_exchange_queue_down) < Number(values.infra_exchange_queue_warning))
+    out.infra_exchange_queue_down = 'orderMin';
+  if (both('infra_exchange_cert_warning_days', 'infra_exchange_cert_down_days') &&
+      Number(values.infra_exchange_cert_down_days) > Number(values.infra_exchange_cert_warning_days))
+    out.infra_exchange_cert_down_days = 'orderMax';
   return out;
 }
 
@@ -346,6 +376,8 @@ export function InfraLimits({ settings }: { settings: Settings }) {
         </div>
         {/* [infra-S5] the SQL Server list, status choice and switch (owner items 19, 21, 22) */}
         <SqlSettings settings={settings} />
+        {/* [infra-S6] the Exchange status choices (owner items 26, 27) */}
+        <ExchangeSettings settings={settings} />
       </div>
     </details>
   );

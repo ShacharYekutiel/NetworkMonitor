@@ -954,7 +954,9 @@
       "infra_winrm_https_only": "WinRM over HTTPS only",
       "infra_ntlm_allowed": "Allow NTLM",
       "infra_winrm_block_excess_privileges": "Block Windows accounts that can change the server",
-      "infra_sql_block_excess_privileges": "Block SQL Server logins that can change the server"
+      "infra_sql_block_excess_privileges": "Block SQL Server logins that can change the server",
+      "infra_mgmt_cmdlets_block_excess": "Block Exchange cmdlet accounts that can run more",
+      "infra_exchange_psrp_https_only": "Exchange cmdlets over HTTPS only"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
@@ -967,7 +969,9 @@
       "infra_winrm_https_only": "Windows servers are read only over HTTPS (port 5986). Off: HTTP (port 5985) is allowed with Kerberos or NTLM message encryption; Basic and certificate sign-in never go over HTTP.",
       "infra_ntlm_allowed": "NTLM is weaker than Kerberos. On: WinRM credentials may use NTLM.",
       "infra_winrm_block_excess_privileges": "A Windows account that can change the server (for example a member of Administrators) collects nothing there until an administrator accepts the risk. Off: a warning only. The account's rights are still checked and marked.",
-      "infra_sql_block_excess_privileges": "A SQL Server login that can change the server collects nothing until an administrator accepts the risk. Off = a warning only."
+      "infra_sql_block_excess_privileges": "A SQL Server login that can change the server collects nothing until an administrator accepts the risk. Off = a warning only.",
+      "infra_mgmt_cmdlets_block_excess": "A cmdlet account that can run more than the 7 approved Get-* cmdlets collects nothing until an administrator accepts the risk. Off = a warning only.",
+      "infra_exchange_psrp_https_only": "Owner item 28: the cmdlet connection uses HTTPS, so the server’s identity is checked by its certificate. Off allows HTTP only with Kerberos message encryption."
     }
   },
   "limits": {
@@ -982,14 +986,17 @@
       "s": "seconds",
       "bytes": "bytes",
       "ms": "milliseconds",
-      "h": "hours"
+      "h": "hours",
+      "d": "days"
     },
     "err": {
       "number": "Enter a whole number",
       "range": "Must be from {{min}} to {{max}}",
       "order": "Must be above the degraded delay",
       "required": "Required",
-      "orderAge": "Must be at least the warning age"
+      "orderAge": "Must be at least the warning age",
+      "orderMin": "Must be at least the warning value",
+      "orderMax": "Must be at most the warning days"
     },
     "name": {
       "infra_auth_backoff_failures": "Failed logins before pausing",
@@ -1058,7 +1065,21 @@
       "infra_sql_backup_skip_databases": "Databases without backup checks",
       "infra_sql_database_sensor_max": "Databases with their own sensor",
       "infra_sql_job_failed_status": "Status of failed SQL Server Agent jobs",
-      "infra_sql_ag_device_auto": "Create availability group devices automatically"
+      "infra_sql_ag_device_auto": "Create availability group devices automatically",
+      "infra_ldap_page_size": "LDAP: entries per page",
+      "infra_ldap_timeout_s": "LDAP: longest search",
+      "infra_probe_timeout_s": "Probe wait",
+      "infra_psrp_operation_timeout_s": "Exchange cmdlet: longest run",
+      "infra_psrp_max_objects": "Exchange cmdlet: objects kept",
+      "infra_exchange_privilege_check_interval_s": "Exchange: commands check interval",
+      "infra_exchange_psrp_server_retry_s": "Exchange: retry a failed server after",
+      "infra_exchange_queue_warning": "Transport queue length for warning",
+      "infra_exchange_queue_down": "Transport queue length for down",
+      "infra_exchange_poison_warning": "Poison queue messages for warning",
+      "infra_exchange_cert_warning_days": "Certificate expiry warning (days)",
+      "infra_exchange_cert_down_days": "Certificate expiry down (days)",
+      "infra_exchange_db_not_preferred_status": "Database not on its preferred server",
+      "infra_exchange_maintenance_status": "Exchange server in maintenance"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1127,7 +1148,21 @@
       "infra_sql_backup_skip_databases": "Owner item 19: databases whose backups are never checked (for example model and tempdb).",
       "infra_sql_database_sensor_max": "Owner item 20: databases per instance with their own sensor; the rest are rows covered by the summaries. Also limited by “Items per list (ceiling)”.",
       "infra_sql_job_failed_status": "Owner item 21: the status of “jobs whose last run failed”. Jobs named in a binding's critical jobs are always down.",
-      "infra_sql_ag_device_auto": "Owner item 22: off = an availability group device is only offered and an administrator confirms it; on = it is created automatically, with one event."
+      "infra_sql_ag_device_auto": "Owner item 22: off = an availability group device is only offered and an administrator confirms it; on = it is created automatically, with one event.",
+      "infra_ldap_page_size": "Entries per LDAP page; Active Directory answers at most 1000 by default.",
+      "infra_ldap_timeout_s": "The longest an LDAP search may take.",
+      "infra_probe_timeout_s": "The longest a TCP / TLS / SMTP / DNS probe waits.",
+      "infra_psrp_operation_timeout_s": "The longest one management cmdlet may run on the Exchange server.",
+      "infra_psrp_max_objects": "Objects kept from one cmdlet’s output (also limited by “Rows per query”).",
+      "infra_exchange_privilege_check_interval_s": "How often the cmdlet account’s commands are checked again.",
+      "infra_exchange_psrp_server_retry_s": "A server that failed to serve the cmdlets is tried again after this time; meanwhile the next server serves.",
+      "infra_exchange_queue_warning": "Owner item 24: a transport queue longer than this turns yellow. A binding or sensor value overrides it.",
+      "infra_exchange_queue_down": "Owner item 24: a transport queue longer than this turns red. At least the warning length.",
+      "infra_exchange_poison_warning": "Owner item 24: the poison queue turns yellow above this many messages (0 = from the first).",
+      "infra_exchange_cert_warning_days": "Owner item 25: a certificate expiring within this many days turns yellow (time to coordinate a replacement).",
+      "infra_exchange_cert_down_days": "Owner item 25: a certificate expiring within this many days turns red. At most the warning days.",
+      "infra_exchange_db_not_preferred_status": "Owner item 26: the status when a database runs on a server other than its preferred one; Off = shown only.",
+      "infra_exchange_maintenance_status": "Owner item 27: the status of a server in maintenance (until maintenance windows for Exchange are decided)."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -2578,6 +2613,14 @@
       "membersDo": "Confirm",
       "membersNone": "No servers were read for this organisation yet.",
       "membersDone": "Servers confirmed: {{linked}} linked, {{created}} created, {{skipped}} skipped."
+    },
+    "settings": {
+      "title": "Exchange (owner items 26, 27)",
+      "status": {
+        "warning": "Warning",
+        "down": "Down",
+        "off": "Off (shown only)"
+      }
     }
   }
 }

@@ -985,7 +985,9 @@
       "infra_winrm_https_only": "WinRM ב-HTTPS בלבד",
       "infra_ntlm_allowed": "אפשר NTLM",
       "infra_winrm_block_excess_privileges": "חסום חשבונות Windows שיכולים לשנות את השרת",
-      "infra_sql_block_excess_privileges": "חסימת כניסות SQL Server שיכולות לשנות את השרת"
+      "infra_sql_block_excess_privileges": "חסימת כניסות SQL Server שיכולות לשנות את השרת",
+      "infra_mgmt_cmdlets_block_excess": "חסימת חשבונות פקודות Exchange שיכולים להריץ יותר",
+      "infra_exchange_psrp_https_only": "פקודות Exchange ב-HTTPS בלבד"
     },
     "desc": {
       "infra_user_sql_allowed": "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד.",
@@ -998,7 +1000,9 @@
       "infra_winrm_https_only": "שרתי Windows נקראים רק ב-HTTPS (פורט 5986). כבוי: HTTP (פורט 5985) מותר עם הצפנת ההודעות של Kerberos או NTLM; כניסת Basic ותעודה לעולם לא עוברות ב-HTTP.",
       "infra_ntlm_allowed": "NTLM חלש יותר מ-Kerberos. מופעל: פרטי גישה של WinRM רשאים להשתמש ב-NTLM.",
       "infra_winrm_block_excess_privileges": "חשבון Windows שיכול לשנות את השרת (למשל חבר בקבוצת Administrators) אינו אוסף דבר בשרת עד שמנהל מקבל את הסיכון. כבוי: אזהרה בלבד. ההרשאות של החשבון עדיין נבדקות ומסומנות.",
-      "infra_sql_block_excess_privileges": "כניסת SQL Server שיכולה לשנות את השרת אינה אוספת דבר עד שמנהל מקבל את הסיכון. כבוי = אזהרה בלבד."
+      "infra_sql_block_excess_privileges": "כניסת SQL Server שיכולה לשנות את השרת אינה אוספת דבר עד שמנהל מקבל את הסיכון. כבוי = אזהרה בלבד.",
+      "infra_mgmt_cmdlets_block_excess": "חשבון פקודות שיכול להריץ יותר מ-7 פקודות ה-Get-* המאושרות אינו אוסף דבר עד שמנהל יקבל את הסיכון. כבוי = אזהרה בלבד.",
+      "infra_exchange_psrp_https_only": "פריט בעלים 28: חיבור הפקודות משתמש ב-HTTPS, כך שזהות השרת נבדקת באישור שלו. כבוי מאפשר HTTP רק עם הצפנת הודעות של Kerberos."
     }
   },
   "limits": {
@@ -1013,14 +1017,17 @@
       "s": "שניות",
       "bytes": "בתים",
       "ms": "אלפיות שנייה",
-      "h": "שעות"
+      "h": "שעות",
+      "d": "ימים"
     },
     "err": {
       "number": "יש להזין מספר שלם",
       "range": "חייב להיות מ-{{min}} עד {{max}}",
       "order": "חייב להיות גבוה מעיכוב הירידה בביצועים",
       "required": "שדה חובה",
-      "orderAge": "חייב להיות לפחות גיל האזהרה"
+      "orderAge": "חייב להיות לפחות גיל האזהרה",
+      "orderMin": "חייב להיות לפחות ערך האזהרה",
+      "orderMax": "חייב להיות לכל היותר ימי האזהרה"
     },
     "name": {
       "infra_auth_backoff_failures": "כישלונות התחברות לפני השהיה",
@@ -1089,7 +1096,21 @@
       "infra_sql_backup_skip_databases": "מסדי נתונים ללא בדיקת גיבוי",
       "infra_sql_database_sensor_max": "מסדי נתונים עם חיישן משלהם",
       "infra_sql_job_failed_status": "מצב משימות SQL Server Agent שנכשלו",
-      "infra_sql_ag_device_auto": "יצירה אוטומטית של התקני קבוצות זמינות"
+      "infra_sql_ag_device_auto": "יצירה אוטומטית של התקני קבוצות זמינות",
+      "infra_ldap_page_size": "LDAP: רשומות לעמוד",
+      "infra_ldap_timeout_s": "LDAP: חיפוש ארוך ביותר",
+      "infra_probe_timeout_s": "המתנת בדיקה",
+      "infra_psrp_operation_timeout_s": "פקודת Exchange: ריצה ארוכה ביותר",
+      "infra_psrp_max_objects": "פקודת Exchange: אובייקטים שנשמרים",
+      "infra_exchange_privilege_check_interval_s": "Exchange: מרווח בדיקת פקודות",
+      "infra_exchange_psrp_server_retry_s": "Exchange: ניסיון חוזר בשרת שנכשל אחרי",
+      "infra_exchange_queue_warning": "אורך תור העברה לאזהרה",
+      "infra_exchange_queue_down": "אורך תור העברה לתקלה",
+      "infra_exchange_poison_warning": "הודעות בתור הרעל לאזהרה",
+      "infra_exchange_cert_warning_days": "אזהרת תפוגת אישור (ימים)",
+      "infra_exchange_cert_down_days": "תקלת תפוגת אישור (ימים)",
+      "infra_exchange_db_not_preferred_status": "מסד נתונים שאינו בשרת המועדף",
+      "infra_exchange_maintenance_status": "שרת Exchange בתחזוקה"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1158,7 +1179,21 @@
       "infra_sql_backup_skip_databases": "פריט בעלים 19: מסדי נתונים שהגיבויים שלהם לעולם אינם נבדקים (למשל model ו-tempdb).",
       "infra_sql_database_sensor_max": "פריט בעלים 20: מסדי נתונים לכל מופע עם חיישן משלהם; השאר הם שורות שמכוסות בסיכומים. מוגבל גם על ידי „פריטים לכל רשימה (תקרה)”.",
       "infra_sql_job_failed_status": "פריט בעלים 21: המצב של „משימות שהריצה האחרונה שלהן נכשלה”. משימות שמופיעות במשימות הקריטיות של קישור הן תמיד בתקלה.",
-      "infra_sql_ag_device_auto": "פריט בעלים 22: כבוי = התקן קבוצת זמינות רק מוצע ומנהל מאשר אותו; פעיל = הוא נוצר אוטומטית, עם אירוע אחד."
+      "infra_sql_ag_device_auto": "פריט בעלים 22: כבוי = התקן קבוצת זמינות רק מוצע ומנהל מאשר אותו; פעיל = הוא נוצר אוטומטית, עם אירוע אחד.",
+      "infra_ldap_page_size": "רשומות לכל עמוד LDAP; ‏Active Directory עונה לכל היותר 1000 כברירת מחדל.",
+      "infra_ldap_timeout_s": "הזמן הארוך ביותר שחיפוש LDAP רשאי לקחת.",
+      "infra_probe_timeout_s": "הזמן הארוך ביותר שבדיקת TCP / ‏TLS / ‏SMTP / ‏DNS ממתינה.",
+      "infra_psrp_operation_timeout_s": "הזמן הארוך ביותר שפקודת ניהול אחת רשאית לרוץ בשרת Exchange.",
+      "infra_psrp_max_objects": "אובייקטים שנשמרים מהפלט של פקודה אחת (מוגבל גם על ידי „שורות לשאילתה”).",
+      "infra_exchange_privilege_check_interval_s": "באיזו תדירות נבדקות מחדש הפקודות של חשבון הפקודות.",
+      "infra_exchange_psrp_server_retry_s": "שרת שנכשל בהגשת הפקודות נוסה שוב אחרי הזמן הזה; בינתיים השרת הבא מגיש.",
+      "infra_exchange_queue_warning": "פריט בעלים 24: תור העברה ארוך מזה הופך לצהוב. ערך בקישור או בחיישן גובר עליו.",
+      "infra_exchange_queue_down": "פריט בעלים 24: תור העברה ארוך מזה הופך לאדום. לפחות אורך האזהרה.",
+      "infra_exchange_poison_warning": "פריט בעלים 24: תור הרעל הופך לצהוב מעל מספר ההודעות הזה (0 = מההודעה הראשונה).",
+      "infra_exchange_cert_warning_days": "פריט בעלים 25: אישור שתוקפו מסתיים בתוך מספר הימים הזה הופך לצהוב (זמן לתאם החלפה).",
+      "infra_exchange_cert_down_days": "פריט בעלים 25: אישור שתוקפו מסתיים בתוך מספר הימים הזה הופך לאדום. לכל היותר ימי האזהרה.",
+      "infra_exchange_db_not_preferred_status": "פריט בעלים 26: המצב כשמסד נתונים רץ בשרת שאינו המועדף שלו; כבוי = מוצג בלבד.",
+      "infra_exchange_maintenance_status": "פריט בעלים 27: המצב של שרת בתחזוקה (עד שיוחלט על חלונות תחזוקה ל-Exchange)."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -2632,6 +2667,14 @@
       "membersDo": "אישור",
       "membersNone": "עדיין לא נקראו שרתים לארגון הזה.",
       "membersDone": "השרתים אושרו: {{linked}} קושרו, {{created}} נוצרו, {{skipped}} דולגו."
+    },
+    "settings": {
+      "title": "Exchange (פריטי בעלים 26, 27)",
+      "status": {
+        "warning": "אזהרה",
+        "down": "תקלה",
+        "off": "כבוי (מוצג בלבד)"
+      }
     }
   }
 }
