@@ -72,7 +72,8 @@ DENIED_TEXT = (
 )
 ENCODING_LIMIT_TEXT = "answer larger than the server allows; lower infra_winrm_max_envelope_bytes"
 
-_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
+# Not allowed in XML 1.0: C0 controls but tab / LF / CR, lone surrogates, U+FFFE / U+FFFF.
+_XML_BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _DECL_RE = re.compile(r"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
 _XMLDECL_RE = re.compile(r"^\s*<\?xml[^>]*\?>")
 
