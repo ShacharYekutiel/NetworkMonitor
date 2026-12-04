@@ -9,7 +9,11 @@
   (`ExchangeCmdlets`: `privileges.excess` only for admins). Never a password, a filter value, a
   command line or CLIXML (NL-3): cmdlet names only.
 - **Option B gate** (`cmdlets_allowed`): the area toggle, the cmdlets toggle, the opt-in and a
-  privilege state that does not block — all four, or no PSRP job (architecture § IT.11.9).
+  privilege state that does not block — all four, or no cmdlet query (architecture § IT.11.9).
+  Without the toggles or the opt-in no PSRP job at all; while `blocked`, only the shared
+  check-only job (one `Get-Command` per check interval) so the organisation can unblock.
+- **Writer hook** (`apply_result`): member notices after an `ldap` collection, the privilege
+  report of a `psrp` job.
 - **Privileges**: the shared rules (`netmon.infra.privileges`, `PrivilegeSource` `EXCHANGE`,
   one row per `exchange_org` binding, `privilege_method = "exchange_rbac"`).
 
@@ -526,3 +530,71 @@ async def apply_report(
     return await store.apply_report(
         session, rt, src(), binding_id, dev, rep, {"privilege_notes": notes}
     )
+
+
+# ------------------------------------------------------------------ the writer's hook
+async def apply_result(session: Any, rt: Any, dev: Any, res: Any) -> tuple[bool, list[Any]]:
+    """The writer's hook for an `ldap` / `psrp` result of an organisation device (in its
+    transaction). `ldap`: the member notices of each `exchange_org` binding's `servers` rows
+    (`org.after_collection`; an `ok`, not truncated result only — a partial read never marks a
+    member removed). `psrp`: the cmdlet account's privilege report when the check ran now (the
+    check-only job of a blocked organisation included, IT.11.9: that is how it unblocks).
+    Returns (whether the device's warning mark changed, the events to publish after commit)."""
+    by_binding: dict[int, dict[str, Any]] = {}
+    for q in res.results or []:
+        by_binding.setdefault(int(q.binding_id), {})[q.query_id] = q
+    bids = await _org_bindings_of(session, int(dev.id))
+    if not bids:
+        return False, []
+    changed = False
+    evs: list[Any] = []
+    if res.source == "ldap":
+        for bid in bids:
+            q = by_binding.get(bid, {}).get(xorg.SERVERS_QUERY)
+            if q is None or q.status != "ok" or q.truncated:
+                continue
+            evs.extend(await xorg.after_collection(session, rt, bid, dev, q.rows or []))
+        if evs:
+            _pending_frames(rt).update(bids)
+    elif res.source == "psrp":
+        rep = dict((res.facts or {}).get("privileges") or {})
+        if rep.pop("checked", False) and rep.get("state"):
+            for bid in bids:  # one organisation binding per device in practice
+                out = await apply_report(session, rt, bid, dev, rep)
+                changed = changed or bool(out["warnings_changed"])
+            _pending_frames(rt).update(bids)
+    return changed, evs
+
+
+async def _org_bindings_of(session: Any, device_id: int) -> list[int]:
+    rows = await session.execute(
+        text(
+            "SELECT b.id FROM template_bindings b JOIN infra_exchange_orgs o "
+            "ON o.binding_id = b.id WHERE b.device_id = :d AND b.template_id = ANY(:t) "
+            "ORDER BY b.id"
+        ),
+        {"d": device_id, "t": list(TEMPLATES)},
+    )
+    return [int(r.id) for r in rows]
+
+
+def _pending_frames(rt: Any) -> set[int]:
+    """Bindings whose `config.changed` frame waits for the writer's commit (`flush_frames`)."""
+    pending = getattr(rt, "_infra_exchange_frames", None)
+    if pending is None:
+        pending = set()
+        try:
+            rt._infra_exchange_frames = pending  # noqa: SLF001
+        except AttributeError:
+            pass
+    return pending  # type: ignore[no-any-return]
+
+
+def flush_frames(rt: Any) -> None:
+    """After the writer's commit: one `config.changed` frame per organisation that changed."""
+    pending = getattr(rt, "_infra_exchange_frames", None)
+    if not pending:
+        return
+    for bid in sorted(pending):
+        frame(rt, xorg.TEMPLATE, bid, "updated")
+    pending.clear()

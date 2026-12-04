@@ -18,8 +18,9 @@
   created devices in `created_members`. Only servers of the current read are accepted
   (`422 unknown_server`).
 - **Later changes** (`after_collection`): a new server → one notice + one `infra_sync` event
-  (never created automatically); a server gone → `member_of` kept with `attributes.removed_at`,
-  one notice + one event; never deleted or paused.
+  (never created automatically); a server gone → `member_of` kept, one `removed` notice + one
+  event (`infra_relations` has no `attributes` column: the "removed" mark is the notice);
+  never deleted or paused.
 
 Version from LDAP `serialNumber` (`Version 15.2 (Build 32562.17)`, the build's leading `3`
 subtracted — **unverified**, architecture § IT.11.8)."""
@@ -588,3 +589,141 @@ async def current_preview(
     preview" the members confirm is checked against)."""
     devices = [d for d in await all_devices(session) if int(d.id) != org_device_id]
     return match(await stored_servers(session, binding_id), devices)
+
+
+# ------------------------------------------------------------------ later changes (notices)
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+NOTICE_NAME_MAX = 128
+
+
+def _shown(name: Any) -> str:
+    """A server name as shown in an event / notice: control characters dropped, clipped."""
+    return _CTRL_RE.sub("", str(name)).strip()[:NOTICE_NAME_MAX]
+
+
+def _keys(*names: Any) -> set[str]:
+    """Lower-case full and short names (before the first dot) of a server / device."""
+    out: set[str] = set()
+    for n in names:
+        s = str(n or "").strip().lower().rstrip(".")
+        if s:
+            out.update((s, s.split(".", 1)[0]))
+    return out
+
+
+def notice_text(server: str, change: str, org: str) -> dict[str, str]:
+    """The `infra_sync` event text of one member change (en + he). Names the server only."""
+    if change == "new":
+        return _l10n(
+            f"New Exchange server in organisation {org}: {server} (add or link it on the "
+            "organisation card)",
+            f"שרת Exchange חדש בארגון {org}: {server} (אפשר להוסיף או לקשר אותו בכרטיס הארגון)",
+        )
+    return _l10n(
+        f"Exchange server {server} is no longer in organisation {org} (the device and its "
+        "membership are kept)",
+        f"שרת Exchange {server} כבר לא בארגון {org} (ההתקן והחברות שלו נשמרים)",
+    )
+
+
+def plan_notices(
+    servers: Sequence[Mapping[str, Any]], members: Sequence[Any], old: Sequence[Any]
+) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+    """(the open notices, the changes to announce now) from the servers of one collection,
+    the organisation's member devices (`name`, `host`) and the stored `member_notices`.
+
+    - a server that matches no member (full or short name / DNS name, case-insensitive) →
+      `new`; a member that matches no server → `removed` (the member device's name);
+    - a notice already open is kept as it is (announced once: no new event, same `at`);
+    - a notice whose condition ended (the server became a member, the member is back) leaves
+      the list (its event stays in the event log).
+    The returned notices have no `at` yet for the new changes (the caller stamps them)."""
+    srv = [(s, _keys(s.get("name"), s.get("dns_name"))) for s in servers]
+    mem = [(m, _keys(m.name, m.host)) for m in members]
+    current: dict[tuple[str, str], str] = {}
+    for s, k in srv:
+        if not any(k & mk for _m, mk in mem):
+            name = _shown(s["name"])
+            current.setdefault((name.lower(), "new"), name)
+    for m, mk in mem:
+        if not any(mk & k for _s, k in srv):
+            name = _shown(m.name)
+            current.setdefault((name.lower(), "removed"), name)
+    kept: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for n in old or []:
+        if not isinstance(n, Mapping) or not n.get("server"):
+            continue
+        key = (str(n["server"]).lower(), str(n.get("change")))
+        if key in current and key not in seen:
+            kept.append(dict(n))
+            seen.add(key)
+    added = [(current[k], k[1]) for k in current if k not in seen]
+    return kept, added
+
+
+async def after_collection(
+    session: Any, rt: Any, binding_id: int, org_dev: Any, rows: Sequence[Mapping[str, Any]]
+) -> list[Any]:
+    """The `servers` rows of one `exchange_org` collection (in the writer's transaction) against
+    the organisation's members (`member_of`, source `ldap`): one `infra_sync` event per new /
+    removed server, announced once each (`member_notices`). Nothing is created, deleted or
+    paused: a removed server's device and `member_of` row are kept (the admin decides through
+    the members confirm). Only once the organisation has members (before the first confirm
+    every server is "new": the members preview shows them). Returns the events (published by
+    the writer after its commit)."""
+    import json
+
+    from netmon.services import events as events_svc
+    from netmon.services.serialize import iso
+
+    servers = server_rows(rows)
+    if not servers:  # nothing read: never "every member removed"
+        return []
+    row = (
+        await session.execute(
+            text("SELECT member_notices FROM infra_exchange_orgs WHERE binding_id = :b FOR UPDATE"),
+            {"b": binding_id},
+        )
+    ).first()
+    if row is None:
+        return []
+    members = (
+        await session.execute(
+            text(
+                "SELECT d.id, d.name, d.host FROM infra_relations r "
+                "JOIN devices d ON d.id = r.from_device_id WHERE r.to_device_id = :o "
+                "AND r.kind = 'member_of' AND r.source = 'ldap' ORDER BY d.name, d.id"
+            ),
+            {"o": int(org_dev.id)},
+        )
+    ).all()
+    if not members:
+        return []
+    old = list(row.member_notices or [])
+    kept, added = plan_notices(servers, members, old)
+    if not added and kept == old:
+        return []
+    at = iso(rt.clock.now())
+    notices = kept + [{"server": name, "change": change, "at": at} for name, change in added]
+    await session.execute(
+        text(
+            "UPDATE infra_exchange_orgs SET member_notices = CAST(:n AS jsonb) "
+            "WHERE binding_id = :b"
+        ),
+        {"b": binding_id, "n": json.dumps(notices)},
+    )
+    org = _shown(org_dev.name)
+    evs = []
+    for name, change in added:
+        evs.append(
+            await events_svc.add_event(
+                session,
+                "infra_sync",
+                notice_text(name, change, org)["en"],
+                device_id=int(org_dev.id),
+                device_name=org_dev.name,
+                group_id=org_dev.group_id,
+            )
+        )
+    return evs

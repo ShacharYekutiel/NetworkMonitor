@@ -850,6 +850,13 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
 
                 if await sql_store.apply_result(session, rt, dev, res):
                     marks_changed.append(dev.id)
+            elif res.source in ("ldap", "psrp"):  # [infra-S6] member notices, cmdlet privileges
+                from netmon.infra.exchange import store as exchange_store
+
+                mark, ex_events = await exchange_store.apply_result(session, rt, dev, res)
+                events.extend(ex_events)
+                if mark:
+                    marks_changed.append(dev.id)
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
@@ -1016,6 +1023,10 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         from netmon.infra.sql import ag as sql_ag
 
         sql_ag.flush_events(rt)
+    if getattr(rt, "_infra_exchange_frames", None):  # [infra-S6] organisation frames
+        from netmon.infra.exchange import store as exchange_store
+
+        exchange_store.flush_frames(rt)
     if inv_outcomes:  # [infra-S1]
         from netmon.infra.inventory import writer as inv_writer
 
