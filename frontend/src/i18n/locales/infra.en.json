@@ -2273,6 +2273,45 @@
       "jobs": "SQL Server Agent jobs",
       "ag_replicas": "Availability group replicas",
       "ag_databases": "Availability group databases"
-    }
+    },
+    "card": {
+      "blocked": "Collection waits: the login can change the server. An administrator can accept the risk below, or give the login only read grants.",
+      "stale": "The values are old: the last collections did not reach the instance.",
+      "acceptTitle": "Accept the risk: {{name}}",
+      "acceptBody": "NetworkMonitor only reads, but this login can change the server. Accepting lets collection run with exactly the rights listed; if the rights change, collection waits again.",
+      "withdrawBody": "Withdraw the acceptance? While the protection is on, collection on this instance waits until the login is read-only or the risk is accepted again.",
+      "checked": "The login's rights were checked.",
+      "privTitle": "Login rights",
+      "acceptedMark": "Risk accepted: the login can change the server",
+      "check": "Check now",
+      "titleNamed": "SQL Server instance {{instance}}",
+      "titleDefault": "SQL Server (default instance)",
+      "notRead": "Not read yet.",
+      "express": "Express edition (no SQL Server Agent): no jobs are read.",
+      "ownerNode": "Owner node:",
+      "ownerUnknown": "Owner node unknown: monitor the Windows cluster (cluster binding) to see it.",
+      "topo": {
+        "standalone": "Standalone, default instance.",
+        "named": "Standalone, named instance {{instance}}.",
+        "fci": "Failover cluster instance.",
+        "ag_replica": "Replica of an Always On availability group:",
+        "fci_ag": "Failover cluster instance, replica of an Always On availability group:",
+        "unknown": "Not read yet."
+      },
+      "sum": {
+        "title": "Summary",
+        "notRead": "not read yet",
+        "backups": "Overdue backups",
+        "backupsNone": "none",
+        "jobs": "Failed jobs",
+        "jobsN_one": "{{n}} job whose last run failed",
+        "jobsN_other": "{{n}} jobs whose last run failed",
+        "noAgent": "not read (Express has no SQL Server Agent)",
+        "blocked": "Blocked sessions",
+        "blockedN_one": "{{n}} session",
+        "blockedN_other": "{{n}} sessions"
+      }
+    },
+    "ntlmOff": "NTLM is turned off under Settings › Protections (“Allow NTLM”), so the credential was not saved. Turn it on there, or choose another sign-in method."
   }
 }

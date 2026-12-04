@@ -5,6 +5,7 @@ import { qkp } from '../api/profiles';
 import { qkStorage } from '../api/infraStorage';
 import { qkServers } from '../api/infraServers';
 import { qkClusters } from '../api/infraClusters';
+import { qkSql } from '../api/infraSql';
 import { qkVsphere } from '../api/infraVsphere';
 import type { Severity } from '../api/severity';
 import type {
@@ -140,6 +141,9 @@ export function applyLiveMessage(
       batch.add([...qkServers.all, 'list']);
       // [infra-S4] a cluster device's state follows its serving node ("via node")
       batch.add(qkClusters.all);
+    } else if (c?.source === 'db') {
+      // [infra-S5] the instance cards (blocked → ok after an accepted risk)
+      batch.add(qkSql.all);
     }
     return;
   }
@@ -389,6 +393,12 @@ export function applyLiveMessage(
       // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
       if ((entity as string) === 'infra_cluster_source') {
         batch.add(qkClusters.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S5] a SQL Server source changed (`id` = binding id; check, accept, withdraw, AG device)
+      if ((entity as string) === 'infra_sql_source') {
+        batch.add(qkSql.all);
         batch.add(qk.tree);
         break;
       }

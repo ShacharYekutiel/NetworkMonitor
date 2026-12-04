@@ -212,3 +212,23 @@ export const sqlApi = {
       body,
     ),
 };
+
+/**
+ * `Sensor.binding` of a binding sensor (api.md § [infra-S3] reading S3-F3: `kind`, `sensor_key`,
+ * `instance_key`, `item_id`), read by the instance card to find its rollups and database sensors.
+ */
+export type SensorBinding = {
+  id: number;
+  template_id: string;
+  kind?: 'sensor' | 'instance' | 'rollup';
+  sensor_key?: string;
+  instance_key?: string | null;
+  item_id?: string | null;
+};
+/** The `mssql_instance` sensor ids the card summarises (data-model § [infra-S5] Sets). */
+export const SQL_SENSOR = {
+  databases: 'databases',
+  jobsFailed: 'jobs_failed',
+  blocked: 'blocked_sessions',
+} as const;
+export const SQL_BACKUP_CHANNELS = ['full_backup_age_h', 'log_backup_age_h'] as const;
