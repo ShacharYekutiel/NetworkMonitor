@@ -1009,7 +1009,8 @@
       "infra_eventlog_lookback_s": "Event log look-back",
       "infra_ad_import_page_size": "AD import page size",
       "infra_ad_import_max": "AD import preview limit",
-      "infra_param_list_max_items": "Items per list parameter"
+      "infra_param_list_max_items": "Items per list parameter",
+      "infra_cluster_node_retry_s": "Cluster node retry"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1064,7 +1065,8 @@
       "infra_eventlog_lookback_s": "How far back an event-log query reads at its first collection, or after the log was cleared.",
       "infra_ad_import_page_size": "Computer objects asked per LDAP page; Active Directory answers at most 1000 per page by default.",
       "infra_ad_import_max": "Computer objects shown in one import preview; a larger result asks to narrow the OU or the filter, never cut silently.",
-      "infra_param_list_max_items": "Each item of a list parameter becomes one query and one sensor collected from the monitored server."
+      "infra_param_list_max_items": "Each item of a list parameter becomes one query and one sensor collected from the monitored server.",
+      "infra_cluster_node_retry_s": "A node that failed to serve the cluster's queries is tried again after this time; meanwhile the next node in the order collects."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"

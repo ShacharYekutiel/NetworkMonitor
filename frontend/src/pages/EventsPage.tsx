@@ -54,6 +54,7 @@ import { useTree } from '../hooks/queries';
 import { groupByDay } from '../lib/timeline';
 import { flattenGroups } from '../lib/tree';
 import { STATUSES } from '../lib/status';
+import { VendorNodeTag } from '../components/infra/cluster/VendorNodeTag';
 
 /** [3b] Events | Incidents (feature ai_correlation). */
 function EventsTabs() {
@@ -169,6 +170,7 @@ function EventEntry({
             </span>
           )}
           <EventIncidentLink ev={ev} />
+          <VendorNodeTag ev={ev} />
           {ev.new_status ? (
             <StatusTransition ev={ev} />
           ) : (

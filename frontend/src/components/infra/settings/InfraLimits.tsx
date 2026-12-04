@@ -112,6 +112,8 @@ export const S3_LIMITS: Limit[] = [
   { key: 'infra_ad_import_max', def: 5000, min: 100, max: 1_000_000, since: 'S3' },
   // IT.8.5a (4c9e51a): items of a list-of-objects template parameter
   { key: 'infra_param_list_max_items', def: 64, min: 1, max: 10_000, since: 'S3' },
+  // [infra-S4] the failover cluster (same area: infra_servers)
+  { key: 'infra_cluster_node_retry_s', def: 300, min: 60, max: 86_400, unit: 's', since: 'S3' },
 ];
 /**
  * Keys of earlier slices the Windows line uses as well (architecture § IT.8.11 "Reused"): the
