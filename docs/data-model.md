@@ -8304,10 +8304,37 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
 - Binding sensors' `config` (F0) may carry **`item: {"param": "<key>", "id": "<item id>"}`** on `for_each` copies
   (S3-11); `config.sensor` keeps the expanded id. `Sensor.binding.sensor_key` / `kind` / `instance_key` / `item_id`
   (api.md) are derived from `config` — no column.
-- `windows_server` sensor `pending_reboot` has fixed channels **`component_servicing`**, **`windows_update`**,
-  **`file_rename_operations`** (0 / 1 each, from the three registry reads) and **`pending`** (max of them; warning at
+- `windows_server` sensor `pending_reboot` reads the code catalog ref **`registry.pending_reboot`** (composite,
+  read-only, no args: the three registry reads in one query, one row; missing key = 0; access denied on any → query
+  `denied`; architecture § IT.8.4) and has fixed channels **`component_servicing`**, **`windows_update`**,
+  **`file_rename_operations`** (0 / 1 each) and **`pending`** (max of them; warning at
   1, the primary channel). `uptime` keeps `age_s` of `LastBootUpTime` (s). `WinrmHost.last_boot` / `uptime_s` /
   `pending_reboot` are computed from these at read time (one statement for a page of hosts), nothing stored.
+
+## [infra-S3] `infra_vendor_event_fields` (structured fields of vendor events; reading S3-F3, c3b826e)
+
+Vendor events (S2, `infra_vendor_event`) kept their log / source only inside `message`, so the server page's Logs tab
+could filter only the newest page on the client. The shared `events` table gets **no** new column (lead ruling on
+S1-08: `events.details` is future); the fields go into an infra-owned side table, one row per vendor event:
+
+| Column | Type | Constraints |
+|---|---|---|
+| event_id | bigint | PK, FK `events.id` ON DELETE CASCADE (event retention removes them together) |
+| device_id | integer | NOT NULL (denormalised from the event; no FK — the event's own FK governs) |
+| time | timestamptz | NOT NULL (= `events.time`) |
+| channel | varchar(128) | NULL — the log the event came from (`event_log` query's `log`: `System`, `Application`, …); NULL for EMS |
+| source | varchar(256) | NULL — the vendor's source (Windows `SourceName`); from the `events` declaration's new optional key `source: <row field>` |
+| name | varchar(128) | NULL — the event id / message name (Windows `EventCode`, EMS `message.name`) |
+| subject | varchar(256) | NULL — the `events.subject` value (EMS node) |
+| level | text | NOT NULL — `info` / `warning` / `critical` (the `level_map` result) |
+
+Indexes: `ix_ivef_device_channel_time (device_id, lower(channel), time DESC, event_id DESC)`,
+`ix_ivef_device_source_time (device_id, lower(source), time DESC, event_id DESC)`. Written by the vendor-events
+writer **in the same statement batch** as the `events` rows (one multi-row `INSERT` per batch; no per-row statement).
+Rows written before `0034` have no field row (they never match a field filter; said in the API). Values are clipped
+to the column sizes; control characters stripped; never a secret (they are names, not free text). The F0 `events`
+declaration gains optional **`source: <row field>`**; `channel` is taken from the query's `log` field when the kind
+has one (else NULL).
 
 ## [infra-S3] Sets of `windows_server`
 
@@ -8341,7 +8368,7 @@ None new: Windows event-log entries are `infra_vendor_event` rows (S2); AD impor
 ## [infra-S3] Migration (`0034_infra_windows`, provisional)
 
 `revision = "0034"`, `down_revision = "0033"` (tests: `revision_of("infra_windows")`). Plain DDL, both DB modes,
-idempotent: table `infra_winrm_hosts`. No sensor type (`win_query` since F0), no event kind, no credential DDL.
-Upgrade changes no row. `downgrade()`: drops the table; `infra_collection_state` rows of source `winrm` with `state =
+idempotent: tables `infra_winrm_hosts`, `infra_vendor_event_fields` (+ its two indexes). No sensor type (`win_query` since F0), no event kind, no credential DDL.
+Upgrade changes no row. `downgrade()`: drops both tables (vendor events keep their message text); `infra_collection_state` rows of source `winrm` with `state =
 'blocked'` become `failed` (as S1's downgrade does); `winrm` credentials kept (as `vsphere` / `storage_api`). ORM:
 `models/infra_windows.py`.
