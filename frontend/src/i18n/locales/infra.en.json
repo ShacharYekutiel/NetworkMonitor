@@ -592,7 +592,8 @@
     "kindNone": "Not an infrastructure device",
     "tab": {
       "views": "Views",
-      "bindings": "Templates"
+      "bindings": "Templates",
+      "logs": "Logs"
     },
     "tabSelect": "Section",
     "version": {
@@ -1842,6 +1843,62 @@
       "volumes": "Volumes",
       "services": "Services",
       "nics": "Network adapters"
+    },
+    "card": {
+      "title": "Windows server",
+      "blocked": "Collection blocked: the Windows account can change this server (for example a member of Administrators). Only the rights check runs until an administrator accepts the risk or a non-admin account is used.",
+      "failed": "Collection failed at the step “{{step}}”:",
+      "stale": "The data may be out of date: collection from this server is not running.",
+      "lastSuccess": "Last collected {{time}}",
+      "account": {
+        "domain": "Domain account",
+        "local": "Local account",
+        "service": "Service identity"
+      },
+      "uptime": "Up {{up}}",
+      "lastBoot": "last boot {{time}}",
+      "upDays": "{{d}} d {{h}} h",
+      "upHours": "{{h}} h {{m}} min",
+      "upMinutes": "{{m}} min",
+      "pendingReboot": "Restart pending",
+      "rebootReason": {
+        "component_servicing": "component servicing",
+        "windows_update": "Windows Update",
+        "file_rename_operations": "file rename operations"
+      },
+      "privTitle": "Account rights",
+      "check": "Check the rights now",
+      "checked": "Rights checked.",
+      "acceptedMark": "Risk accepted: this account can change the server",
+      "acceptTitle": "Accept the risk for {{name}}",
+      "acceptBody": "The Windows account can change this server. NetworkMonitor never does (read-only WS-Management requests only), but if the password leaks the account can be misused. Collection starts at once; the server keeps a permanent warning mark; the acceptance is audited and can be withdrawn.",
+      "withdrawBody": "While the account can change the server and the protection is on, collection stops at once."
+    },
+    "logs": {
+      "title": "Windows event logs",
+      "range": "Time",
+      "ranges": {
+        "1h": "Last hour",
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days"
+      },
+      "level": "Level",
+      "levels": {
+        "all": "All levels",
+        "error": "Errors and critical",
+        "warning": "Warnings"
+      },
+      "log": "Log",
+      "allLogs": "All logs",
+      "source": "Source",
+      "sourceHint": "Source or text",
+      "status": {
+        "error": "Error",
+        "warning": "Warning",
+        "info": "Information"
+      },
+      "more": "Showing the newest {{shown}} of {{total}}; narrow the time or the level to see older ones.",
+      "none": "No event-log entries in this time range."
     }
   }
 }

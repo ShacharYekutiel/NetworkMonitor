@@ -178,6 +178,15 @@ export type WinrmHost = {
     digest: string | null;
     current: boolean;
   };
+  /** [reading S3-F3, 97ec680] from the windows_server binding's `uptime` sensor; null without one */
+  last_boot?: string | null;
+  uptime_s?: number | null;
+  /** from its `pending_reboot` sensor; null without one, or paused / unknown / never collected */
+  pending_reboot?: {
+    pending: boolean;
+    reasons: ('component_servicing' | 'windows_update' | 'file_rename_operations' | string)[];
+    checked_at: string;
+  } | null;
   stale: boolean;
   collection:
     (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;

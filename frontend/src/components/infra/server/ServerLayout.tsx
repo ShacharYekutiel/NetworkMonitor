@@ -22,8 +22,12 @@ import { endpoints, qk } from '../../../api/endpoints';
 import { InfraWarningLine } from '../vsphere/InfraWarningMark';
 import { SourceObjectStrip } from '../vsphere/SourceObjectStrip';
 import { ClusterCards } from '../storage/ClusterCard';
+import { useWinrmHost } from '../servers/PrivilegeCard';
+import { LogsTab } from './LogsTab';
+import { WindowsCard } from './WindowsCard';
 
-export const SERVER_TABS = ['views', 'bindings'] as const;
+// [infra-S3] `logs` only for a device with a `winrm` binding (the Windows event-log rows)
+export const SERVER_TABS = ['views', 'bindings', 'logs'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
 export const isServerTab = (k: string | null): k is ServerTab =>
   (SERVER_TABS as readonly string[]).includes(k ?? '');
@@ -60,11 +64,14 @@ export function ServerLayout({
 }) {
   const { t } = useTranslation();
   const ti = useInfraT();
-  const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...SERVER_TABS, ...tabs.slice(tabs.indexOf('sensors') + 1)];
+  // [infra-S3] the Windows host row (asked only while infra_servers is ON, for a server)
+  const win = useWinrmHost(deviceId, kind === 'server');
+  const mine: string[] = SERVER_TABS.filter((k) => k !== 'logs' || !!win.data);
+  const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...mine, ...tabs.slice(tabs.indexOf('sensors') + 1)];
   // the device page's own query (same key: from the cache)
   const device = useQuery({ queryKey: qk.device(deviceId), queryFn: () => endpoints.device(deviceId) });
   const [saved, setSaved] = useAccountPref<string | null>(TAB_PREF, null, { normalize: normalizeServerTab });
-  const current = isServerTab(tab) ? tab : fallback;
+  const current = isServerTab(tab) && mine.includes(tab) ? tab : fallback;
   // no `?tab=`: the remembered tab (unknown → the first tab) goes into the URL
   const remembered = tab === null && saved ? (all.includes(saved) ? saved : all[0]) : null;
   useEffect(() => {
@@ -85,6 +92,8 @@ export function ServerLayout({
       {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
       {/* [infra-S2] the NetApp ONTAP card of a cluster device (nothing while the feature is OFF) */}
       {kind === 'service' && <ClusterCards deviceId={deviceId} />}
+      {/* [infra-S3] the Windows server card (nothing while the feature is OFF or without a winrm binding) */}
+      {kind === 'server' && win.data && <WindowsCard host={win.data} />}
       <div className="sm:hidden">
         <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (
@@ -103,6 +112,7 @@ export function ServerLayout({
       </div>
       {current === 'views' && <ViewsTab deviceId={deviceId} />}
       {current === 'bindings' && <BindingsTab deviceId={deviceId} />}
+      {current === 'logs' && <LogsTab deviceId={deviceId} />}
     </>
   );
 }
