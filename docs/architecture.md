@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9). Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9), **[infra-S5]** (§ IT.10). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -6450,3 +6450,218 @@ the preview creates only what the admin confirms; the existing set ceilings appl
 
 `docs/dev/infra-s4-plan.md` (S4-M, S4-01 … S4-08, S4-F1 … F4, S4-Q0 … Q4, S4-AR). Migration **`0035_infra_cluster`**
 (provisional, after `0034_infra_windows`).
+
+### IT.10 [infra-S5] SQL Server
+
+Tag **[infra-S5]**. Design: infra-monitoring.md § 2.7 (MS SQL Server), § 4.4 (`sql_query`, R2), § 4.5 ("collected
+once"), § 4.7 (SQL Server row), § 4.7.5, § 8.3, § 10.1 row S5, § 11 (version **unconfirmed**). Plan and tasks:
+`docs/dev/infra-s5-plan.md` (accepted: b946364, be6d86d, cf4846a). Data model: data-model.md § [infra-S5]; API: api.md
+§ [infra-S5]. Owner items 19–23 (`infra-pending-owner.md`): their provisional defaults are **settings** here (IT.10.11),
+so an answer is a settings change.
+
+**Feature toggle:** the existing area **`infra_applications`** (OFF by default; design § 9.1 lists `sql_query` there).
+OFF = exactly today: no SQL connection, no privilege check, no AG device; stored rows kept; every [infra-S5] endpoint
+`409 feature_disabled` (`details: [{"feature": "infra_applications"}]`); the credential kind `db` is written only
+while the area is ON (per-kind gate, `KIND_FEATURE["db"] = "infra_applications"`).
+
+**Reuse:** F0 collector / writer / back-off / status sensor, sensor type `db_query`, source `db` (since F0); F0
+`sqlcheck` (shipped, tested); S2 / S3 credential and stored-secret rules; the shared `infra/privileges` state; S3's
+raw-gssapi module (`infra/winrm/gss.py`) for Kerberos; S1-15 forecast; S2-15 cross-binding view matchers (for the FCI
+owner node); S4 cluster template (never re-read); the capture tool.
+
+#### IT.10.1 Package layout
+
+```
+netmon/infra/kinds/sql_query.py   kind registry entry (R2, user_authorable "switch"), field schema, describe / grant
+netmon/infra/sql/                 collector code (no database; import-rule test)
+  client.py                       the ONLY module importing pytds (lazily) → NotInstalled
+  session.py                      one connection per query; session settings; caps; error sanitising (NL-3)
+  tls.py                          TLS inside TDS: verify / CA / pin checked before LOGIN7 (IT.10.3)
+  connect.py                      egress-checked addresses, try-each-on-connect-failure (NL-2)
+  browser.py                      optional SQL Browser (UDP 1434) lookup of a named instance's port
+  auth.py                         SQL login; Kerberos via infra/winrm/gss.py; NTLM via pyspnego; SSPI (native Windows)
+  privileges.py                   pure classification + call plan (IT.10.7)
+  conntest.py                     the `db` connection test
+netmon/infra/sql/store.py, ag.py  database side (privilege rows, AG devices) — B2
+netmon/api/infra_sql.py, netmon/schemas/infra_sql.py
+netmon/templates/library/microsoft/mssql_instance.yaml
+tests/sim/tds/                    TDS stub server (S5-Q0)
+```
+
+#### IT.10.2 Kind `sql_query` (R2; user-authorable only behind `infra_user_sql_allowed`, OFF)
+
+Fields: `engine: "mssql"` (only value in S5; `postgres` / `mysql` later), `database: <identifier ≤ 128> | {param} |
+null` (null = the login's default database; an identifier is validated, never interpolated: the session switches
+context through the TDS login's database field or our own quoted `USE [x]` sent by code), `statement: <text>`,
+`columns: {<row field>: <result column name>}` (1–32), `max_rows?: 1–infra_query_max_rows`, `cursor?` (not used in
+S5). The statement is plain text **only in shipped files** (or user files while the switch is ON) and must pass
+`sqlcheck.check(statement, dialect="mssql")` — the loader error is the checker's message. No parameter substitution
+into the text except **typed numeric params** written `{param: key}` (validated integer / number, rendered by our
+code); strings never. `describe`: `SQL (mssql) <query id> — <first 60 characters of the statement with literals
+replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from the template's `grant`).
+
+#### IT.10.3 Connection, TLS, egress (NL-2, normative)
+
+- **NL-2 — egress filter on every connection.** The configured host (and the SQL Browser host) is resolved and every
+  address checked by `util.egress` **at request time** (bind preview, connection test, each job) and **again at
+  connect** (the socket is opened by our `connect.py` to a checked address and handed to pytds — no connect by name
+  inside the library). If a connect attempt **fails** (refused, unreachable, timeout before TLS), the next checked
+  address is tried, in resolver order (the 09c9638 rule). A TLS failure, a pre-login answer or a login failure is that
+  server's answer: no further address is tried, so the password is never sent twice. No checked address / all blocked
+  → `error_step: connect`, `error_class: refused`. The Browser's UDP datagram goes only to a checked address
+  (`open_checked_connection`).
+- **TLS** (protection: encryption always on — `encrypt` ∈ `mandatory` (TDS 7.x pre-login negotiation, TLS inside TDS
+  packets) | `strict` (TDS 8: TLS first; **unverified** that pytds 1.17.1 supports it)): verify with the system store
+  plus `ca_pem`, or `verify_tls: false` only with `pinned_sha256`. **The pin (and verification) are checked by our code
+  right after the handshake and before the LOGIN7 packet** — the stub's log proves no login packet reaches an unpinned
+  or unverified server. Server name for SNI / name check = the configured host (the socket goes to the checked IP).
+  Encryption "off" / "not supported" by the server → `error_step: tls`, reason `encryption_required`.
+- **pyOpenSSL:** whether pytds 1.17.1's TLS needs `pyOpenSSL` (Apache-2.0) or works with the standard `ssl` module is
+  **unverified** (DevOps check S5-D1). Our `tls.py` prefers the standard library (`ssl.MemoryBIO` / `SSLObject` over
+  the TDS packet stream) so the pin check is ours either way; pyOpenSSL is added only if S5-D1 shows pytds cannot run
+  without it.
+- Named instances: the credential's `port`; or `use_browser: true` → one UDP request to 1434 (timeout
+  `infra_sql_browser_timeout_ms`) for the instance's TCP port, then the egress-checked TCP connect.
+
+#### IT.10.4 Credentials (`db` node kind) and the stored-secret gate (NL-1, normative)
+
+`{"auth": "sql" | "kerberos" | "ntlm" | "service_identity", "username", "password": secret | null, "realm", "kdc",
+"spn_host", "port": 1–65535 (default 1433), "instance": str | null, "use_browser": false, "encrypt": "mandatory" |
+"strict", "verify_tls": true, "ca_pem", "pinned_sha256"}`. Kerberos: SPN `MSSQLSvc/<spn_host or host>:<port>` (or
+`:<instance>` when the Browser is used — **unverified** which form a named instance registers), ticket via S3's
+`gss.py` (KDC rules of IT.8.3, `kdc_required_with_sso` included). NTLM only while `infra_ntlm_allowed`.
+
+- **NL-1 — the stored-secret gate.** Every use of a stored `db` secret goes through `conn_profiles.device_may_use` /
+  `resolve_device`, exactly as the other node-table kinds: the secret goes **only** to a device whose *effective* `db`
+  credential it is. A typed host, another device, or **a change of how the secret travels** — host, port, instance /
+  Browser use, auth method, encryption mode or TLS trust (`verify_tls` / `ca_pem` / pin) differing from the stored
+  credential — needs the secret entered again: `422 secret_required` (`loc: ["body","credentials","password"]`), and
+  **no connection is made**. Applies to the connection test, the bind preview, the AG preview and any lookup.
+
+#### IT.10.5 Read-only by construction (NL-4, normative; data-model § [infra-F0] Safety, "SQL")
+
+1. **The login is the real control**: the setup guide's read-only grants; the excess-rights check (IT.10.7) blocks
+   any login that can change the server (protection ON).
+2. **`sqlcheck`** (dialect `mssql`) runs at template load and **again immediately before each send**, on the exact
+   bytes sent; a refusal never reaches the socket.
+3. **Only catalog statements**: shipped templates; user SQL only behind `infra_user_sql_allowed` (OFF).
+4. **Session discipline**, sent by our code (never template text): `SET LOCK_TIMEOUT <infra_sql_lock_timeout_ms>`,
+   `SET DEADLOCK_PRIORITY LOW`, `SET NOCOUNT ON`; `ApplicationIntent=ReadOnly` at login; one statement per connection;
+   statement timeout `infra_sql_statement_timeout_s`; rows ≤ `infra_query_max_rows`, cells ≤ 1 KiB.
+
+#### IT.10.6 No SQL text or connection secrets outside the request (NL-3, normative)
+
+Logs, events, audit values, exports, capture files, API answers and WebSocket frames never carry: a statement's text
+with its literals, a connection string, the password, or pytds's connection parameters. Statements are named by their
+template **query id** (plus the binding's template digest); `describe` replaces literals with `?`; server error texts
+are sanitised (string and numeric literals cut, ≤ 300 characters, the login name kept). Shipped queries never read
+`sys.dm_exec_sql_text`, `sys.dm_exec_input_buffer` or `sql_handle` text: blocking rows carry session ids, wait type,
+wait time and database only. A leak test (`tests/test_infra_sql_no_leak.py`) runs the full flow with a password and a
+literal marker and greps every output listed.
+
+#### IT.10.7 Excess rights (S1 decision 4), per instance binding
+
+Read at the connection test, the bind preview, the first connect of a session and every
+`infra_sql_privilege_check_interval_s` (all `SELECT`s, R2 by nature but fixed in code):
+- `IS_SRVROLEMEMBER(<role>)` for `sysadmin`, `serveradmin`, `securityadmin`, `setupadmin`, `processadmin`,
+  `diskadmin`, `dbcreator`, `bulkadmin`;
+- `fn_my_permissions(NULL, 'SERVER')` — excess = any permission outside the **read set** `CONNECT SQL`,
+  `VIEW SERVER STATE`, `VIEW SERVER PERFORMANCE STATE`, `VIEW SERVER SECURITY STATE`, `VIEW ANY DEFINITION`,
+  `VIEW ANY DATABASE`, `CONNECT ANY DATABASE` (the 2022+ split names **unverified**);
+- per online database, in batches of `infra_sql_privilege_db_batch`: `IS_ROLEMEMBER('db_owner' | 'db_ddladmin' |
+  'db_datawriter' | 'db_securityadmin' | 'db_accessadmin')` and `fn_my_permissions(NULL, 'DATABASE')` beyond
+  `CONNECT`, `SELECT`, `VIEW DATABASE STATE`, `VIEW DEFINITION`, `SHOWPLAN` → excess entry `<db>: <permission>`.
+Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_sql_sources`, key
+`binding_id`), protection `infra_sql_block_excess_privileges` (ON). Unreadable → `unknown` (warning only).
+
+#### IT.10.8 Template `mssql_instance` — what is read (every query **unverified** per version: design § 4.7.5 is recollection; the TDS stub fixtures, the nightly containers 2017–2025 and the owner's stop check each)
+
+| Query id | Source | Oldest version (unverified) | Becomes |
+|---|---|---|---|
+| `about` | `SERVERPROPERTY('ProductVersion' / 'ProductLevel' / 'Edition' / 'EngineEdition' / 'IsClustered' / 'IsHadrEnabled' / 'InstanceName' / 'MachineName')` | 2012 | version probe (`parse: dotted`, `edition_field: Edition`, `platform_field: EngineEdition`); facts |
+| `host` | `sys.dm_os_host_info` | 2017 | attribute host OS (variant `>=14.0`; older → "Windows") |
+| `databases` | `sys.databases` (`name`, `state_desc`, `recovery_model_desc`, `log_reuse_wait_desc`, `is_read_only`, `database_id`) | 2005 | set `databases` |
+| `db_files` | `sys.master_files` + `sys.dm_os_volume_stats` | 2008 R2 SP1 | size / volume free per database (`forecast_days`) |
+| `log_space` | `sys.dm_db_log_stats` (variant `>=13.0.5026`) / `sys.dm_os_performance_counters` 'Log File(s) Size / Used' (older) | 2016 SP2 / 2005 | log used % per database |
+| `backups` | `msdb.dbo.backupset` (last `backup_finish_date` per database and `type` D / I / L) | all | backup ages (item 19) |
+| `jobs` | `msdb.dbo.sysjobs` + `sysjobhistory` (last outcome per job, step 0) | all; **skipped on Express** (`EngineEdition` 4) | set `jobs` attributes-only + rollup `jobs_failed` (item 21) |
+| `blocking` | `sys.dm_exec_requests` where `blocking_session_id <> 0` (session id, blocker id, `wait_type`, `wait_time`, `database_id`; **no SQL text**, NL-3) | 2005 | rollup `blocked_sessions` (count, longest wait) |
+| `long_tx` | `sys.dm_tran_active_transactions` + `sys.dm_tran_session_transactions` (begin time, session id) | 2005 | rollup `long_transactions` |
+| `perf` | `sys.dm_os_performance_counters` (Page life expectancy, Batch Requests/sec, Buffer cache hit ratio + base, User Connections) | 2005 | sensor `performance` (per-second counters: `rate` over two samples) |
+| `services` | `sys.dm_server_services` (`servicename`, `status_desc`, `startup_type_desc`) | 2008 R2 SP1 | sensor `services` |
+| `ag_replicas` | `sys.availability_groups` + `sys.dm_hadr_availability_replica_states` (+ `sys.availability_replicas`) | 2012 | set `ag_replicas` (role, `synchronization_health_desc`, connected state) |
+| `ag_databases` | `sys.dm_hadr_database_replica_states` (`synchronization_state_desc`, `log_send_queue_size`, `redo_queue_size`) | 2012 | set `ag_databases` |
+| `ag_listeners` | `sys.availability_group_listeners` (`dns_name`, `port`) | 2012 | the AG device offer (item 22) |
+
+Sets: `databases` (key `name`; sensor per database by auto-add — user databases + `master` / `msdb`, excluding the
+names of `infra_sql_backup_skip_databases` from backup channels; `max` from `infra_sql_database_sensor_max`;
+`missing_policy` `warning` (item 20); channels state, log used %, size, `days_to_full`, `full_backup_age_h`,
+`log_backup_age_h` (log only for FULL / BULK_LOGGED)), `jobs`, `ag_replicas`, `ag_databases`. Thresholds of the backup
+channels default to the item 19 **settings** (IT.10.11) — a binding param left empty follows the setting; a value set
+on the binding or the sensor overrides it. Dashboard "SQL Server instance".
+
+#### IT.10.9 Topologies
+
+- **Default / named instance:** one binding per instance (`params.instance`; unique `(device, template, instance)`,
+  F0).
+- **FCI:** bound to the instance's virtual network name (the device's host). The **owner node is not read from SQL**:
+  view column `cluster.owner_node` through a new named cross-binding matcher **`cluster_role`** (S2-15 engine): the
+  instance's `MachineName` ↔ the S4 cluster binding's `roles` row whose resources include that network name; the
+  principal-visibility rule of IT.7.12a applies. No cluster → null.
+- **Always On AG:** each replica's own binding reads its local `sys.dm_hadr_*`. An **AG service device** (host = the
+  listener DNS name) is offered from a bound replica's `ag_listeners` rows (owner item 22: `infra_sql_ag_device_auto`
+  false = offer, admin confirms; true = created after the first collection that finds it, one `infra_sync` event).
+  Replica devices get `member_of` → the AG device (relation source **`db`**). The AG device has **no binding that
+  connects**: its views are `scope=service` views over the members' sets (each replica's rows once). No TDS connection
+  to the listener is ever made (stub log assertion).
+
+#### IT.10.10 Versions (rule b; Microsoft Lifecycle, verified 2026-12-02 in design § 12; re-read at template version)
+
+`supported_versions` with phases `mainstream` / `extended` (counted), `paid_esu` (not counted, S1 decision 7):
+2025 `>=17.0,<18.0` (major number 17 **unverified**) mainstream 2031-01-06, extended 2036-01-06; 2022 `>=16.0,<17.0`
+2028-01-11 / 2033-01-11; 2019 `>=15.0,<16.0` 2025-02-28 / 2030-01-08; 2017 `>=14.0,<15.0` 2022-10-11 (**recollection**)
+/ **2027-10-12**; 2016 `>=13.0,<14.0` extended 2026-07-14 + `paid_esu` 2029-07-17 → best effort; `best_effort_below:
+"13.0"`. Linux editions follow the same table. Azure SQL (`EngineEdition` 5 / 8) is out of scope: best effort, said
+in the preview.
+
+#### IT.10.11 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_sql_block_excess_privileges` | **true** | Protections | a SQL login that can change the server collects nothing until an admin accepts the risk (S1 decision 4); OFF = warning only |
+| `infra_sql_statement_timeout_s` | 30 (1–600) | Limits | longest a monitoring query may run on the server |
+| `infra_sql_lock_timeout_ms` | 5000 (0–60 000) | Limits | a monitoring read gives up instead of waiting on the server's own locks; 0 = never wait |
+| `infra_sql_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the login's rights are re-checked |
+| `infra_sql_privilege_db_batch` | 100 (1–10 000) | Limits | databases checked per call of the per-database rights check |
+| `infra_sql_browser_timeout_ms` | 2000 (100–30 000) | Limits | how long to wait for the SQL Browser's answer |
+| `infra_sql_backup_full_warning_h` | 168 (1–8760) | Limits | **owner item 19 default**: a database whose last full / differential backup is older turns yellow |
+| `infra_sql_backup_full_down_h` | 336 (1–8760; ≥ warning) | Limits | item 19: … turns red |
+| `infra_sql_backup_log_warning_h` | 4 (1–8760) | Limits | item 19: last log backup age (FULL / BULK_LOGGED only) for yellow |
+| `infra_sql_backup_log_down_h` | 24 (1–8760; ≥ warning) | Limits | item 19: … for red |
+| `infra_sql_backup_skip_databases` | `["model","tempdb"]` (≤ 100 names) | Limits | item 19: databases whose backups are never checked |
+| `infra_sql_database_sensor_max` | 500 (1–100 000; clamped to `infra_set_max_instances`) | Limits | **item 20**: databases per instance with their own sensor; the rest are rows covered by rollups |
+| `infra_sql_job_failed_status` | `warning` (`warning` \| `down`) | Limits | **item 21**: status of "jobs whose last run failed"; jobs in a binding's `critical_jobs` param are always `down` |
+| `infra_sql_ag_device_auto` | **false** | Limits | **item 22**: false = an AG device is only offered; true = created automatically with one event |
+
+#### IT.10.12 Simulators
+
+TDS stub `tests/sim/tds/` (S5-Q0; standard library + the product's TLS code under test): pre-login with encryption
+required, TLS inside TDS, LOGIN7 (SQL) and SSPI token exchange (Kerberos via `tests/sim/kdc`, NTLM), SQL batch →
+recorded result sets for **exactly the shipped statements** (a statement outside the catalog → error + violation log
+line), packet log (which address, pre-login / TLS / LOGIN7 / batch); fixtures 2016 / 2017 / 2019 / 2022 / 2025 and
+Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linux containers 2017 / 2019 / 2022 / 2025
+(free dev / test edition; CI only, pinned by digest). AG / FCI only at the owner's stop.
+
+#### IT.10.13 Open technical questions
+
+1. pyOpenSSL needed by pytds 1.17.1 for TLS (S5-D1).
+2. TDS 8 strict encryption in pytds; behaviour of 2022 / 2025 defaults (`Encrypt=Strict`).
+3. Kerberos SPN form for named instances (`:port` vs `:instance`).
+4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version; the 2022+ split permission names.
+5. Every query's oldest version (IT.10.8).
+6. The 2025 major version number.
+
+#### IT.10.14 Work breakdown
+
+`docs/dev/infra-s5-plan.md` (NL-1…4 table; S5-01…06, S5-M, S5-07…09, S5-D1, S5-F1…F4, S5-Q0…Q4, S5-AR). Migration
+**`0036_infra_sql`** (provisional, after `0035_infra_cluster`).

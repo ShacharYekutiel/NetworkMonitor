@@ -6269,3 +6269,65 @@ Errors: `409 feature_disabled`, `422 not_cluster_binding`, `422 seed_not_cluster
 listed), `infra_cluster.node_evicted`. WebSocket: `config.changed` `{"entity": "infra_cluster_source", "id": <binding
 id>, "action"}` (one frame per binding); created / linked node devices use the existing `device` entity. Settings:
 `infra_cluster_node_retry_s` (top-level `Settings` key; OFF golden gains it).
+
+## [infra-S5] SQL Server
+
+Slice S5: kind `sql_query`, credential kind `db`, template `mssql_instance`, excess-rights check, AG devices. Data
+model: [data-model.md § [infra-S5]](data-model.md#infra-s5-sql-server-infrastructure-line-slice-s5); architecture
+§ IT.10 (NL-1…NL-4 normative). **Feature:** `infra_applications`; OFF → `409 feature_disabled`. **NL-3:** no answer,
+frame, audit value, export or log carries a password, a connection string, or a statement's text with literals
+(statements are named by query id).
+
+### [infra-S5] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"db"`; `password_set`; `credentials.warnings` may hold `kdc_required_with_sso` (Kerberos, as S3) and `browser_ignored` |
+| `QueryKindInfo` | entry `sql_query` (`safety_class: "R2"`, `user_authorable: "switch"`, `installed: false` without pytds) |
+| `PrivilegeReport` | `method` gains `"sql_permissions"` |
+| `BindingPreview` | **`sql: SqlPreview \| null`** — non-null for `mssql_instance`; always present (`null`) for other schema-2 templates |
+| `ViewPage` | a view of `mssql_instance` may carry the column `cluster.owner_node` (cross-binding matcher `cluster_role`; principal visibility as S2-15) |
+
+### [infra-S5] Types
+
+```ts
+type SqlAbout = { product_version: string; product_level: string | null; edition: string; engine_edition: number;
+  host_os: "Windows" | "Linux" | null; instance_name: string | null; clustered: boolean; hadr: boolean;
+  encryption: "mandatory" | "strict" };
+type SqlPreview = {
+  about: SqlAbout | null;
+  about_error: { step: "resolve" | "connect" | "tls" | "login" | "about"; reason: string | null; message_l10n: L10n } | null;
+  topology: "standalone" | "fci" | "ag_replica" | "fci_ag" | null;
+  privileges: PrivilegeReport;
+  ag_offers: { ag: string; listener: string | null; device_id: number | null }[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type SqlSource = {
+  binding_id: number; device_id: number; device_name: string; about: SqlAbout | null;
+  version_status: Binding["version_status"]; support: Binding["support"];
+  topology: SqlPreview["topology"]; fci_owner_node: string | null;     // from the S4 cluster binding (null without)
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  ag: { ag: string; device_id: number | null; listener: string | null }[];
+  stale: boolean; collection: CollectionState | null };
+```
+
+### [infra-S5] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}`; `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/db` | admin | F0 shape | as F0; `422` per data-model |
+| `POST /api/devices/{id}/bindings` (`mssql_instance`, `dry_run`) | admin | F0 body (`params.instance`, `params.critical_jobs`, the item-19 params) + `"sql"?: {"accept_risk_digest"?}` | dry run `200 BindingPreview` with `sql: SqlPreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_sql_sources` row in the transaction; `409 privileges_changed` for a stale digest) |
+| `GET /api/infra/sql` | viewer | `q`, `cursor`, `limit` (1–200), `state` | `{"items": SqlSource[], "next_cursor"}` |
+| `GET /api/infra/sql/{binding_id}` | viewer | — | `SqlSource`; `422 not_sql_binding` |
+| `POST /api/infra/sql/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `SqlSource`; audit `infra_sql.risk_accept` / `.risk_withdraw` |
+| `POST /api/infra/sql/{binding_id}/ag/{ag}/device` | admin | `{"group_id": int, "host"?: string}` (default host = the listener DNS name) | `201 {"device_id", "linked_replicas": n}`; an existing AG device → `409 conflict`; audit `infra_sql.ag_device_create` (item 22) |
+
+### [infra-S5] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 privileges_changed`, `422 secret_required`, `422 ntlm_disabled`,
+`422 not_available_here`, `422 not_sql_binding`, `502 db_error`. Audit: `infra_sql.risk_accept`, `.risk_withdraw`,
+`.ag_device_create`; actor `system`: `infra_sql.blocked` / `.unblocked`, `infra_sql.ag_device_auto` (item 22 true).
+Audit values carry query ids and the login name only (never a statement or password, NL-3). WebSocket: `config.changed`
+`{"entity": "infra_sql_source", "id": <binding id>, "action"}`. Settings: architecture § IT.10.11, top-level
+`Settings` keys; QA's OFF golden gains them.

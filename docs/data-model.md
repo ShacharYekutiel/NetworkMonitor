@@ -8508,3 +8508,89 @@ IT.8.4), so every S3 / S4 template keys, labels, attributes, rules, rollups and 
 table `infra_cluster_sources`; `infra_relations_source_check` + `winrm`; `infra_query_cursors.query_id` →
 `varchar(64)`. `downgrade()`: deletes `infra_relations` rows with `source = 'winrm'`, deletes cursors whose
 `query_id` is longer than 32, restores the CHECK and the column, drops the table. ORM: `models/infra_cluster.py`.
+
+# **[infra-S5]** SQL Server (infrastructure line, slice S5)
+
+Design: infra-monitoring.md § 2.7, § 4.4, § 4.7.5, § 8.3, § 10.1 (S5). API: [api.md § [infra-S5]](api.md#infra-s5-sql-server).
+Architecture: § IT.10 (normative NL-1…NL-4); tasks `docs/dev/infra-s5-plan.md`. Migration `0036_infra_sql`
+(provisional). Owner items 19–23: provisional defaults are the settings below.
+
+**OFF is today.** Gated by **`feature_infra_applications_enabled`** (OFF by default). OFF: no SQL connection, no
+privilege check, no AG device; stored rows kept; every [infra-S5] endpoint `409 feature_disabled`. Upgrading changes no
+row. Test: S5-Q2.
+
+**Unverified:** every query of IT.10.8 (oldest version per design § 4.7.5 is recollection); the 2025 major number 17;
+whether pytds needs pyOpenSSL for TLS; TDS 8 strict support; the Kerberos SPN form of named instances; the 2022+
+split permission names.
+
+## [infra-S5] Credential kind `db` (node table)
+
+Fields: architecture § IT.10.4. Stored form `{"auth", "username", "password": sealed | null, "realm", "kdc",
+"spn_host", "port", "instance", "use_browser", "encrypt", "verify_tls", "ca_pem", "pinned_sha256"}`; write-only
+`password_set`; `KIND_FEATURE["db"] = "infra_applications"`. Validation (`422`): `auth` required fields (`sql` /
+`ntlm`: username + password; `kerberos`: username + password (or the S3 keytab rules); `service_identity`: native
+Windows only — `not_available_here`); `encrypt` ∈ `mandatory` / `strict` (no "off": protection); `verify_tls: false`
+only with `pinned_sha256`; `ntlm` while `infra_ntlm_allowed` OFF → `422 ntlm_disabled`; `use_browser` with a `port`
+→ the port wins (`warnings: ["browser_ignored"]`). **NL-1:** every use goes through `device_may_use` /
+`resolve_device`; a typed host, another device or a changed host / port / instance / Browser use / auth / encryption /
+TLS trust → `422 secret_required`, no connection. No credential → `error_step: auth`, `error_class: no_credentials`
+("No database credentials"). Login failure (`18456`) → `auth_failed` (F0 back-off and the cross-target pause).
+
+## [infra-S5] `infra_sql_sources` (one per `mssql_instance` binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| product_version | varchar(64) | NULL — `ProductVersion` |
+| product_level | varchar(32) | NULL — `ProductLevel` (RTM / CU) |
+| edition | varchar(128) | NULL |
+| engine_edition | smallint | NULL — `EngineEdition` (2 Standard, 3 Enterprise / Developer, 4 Express, 5 / 8 Azure) |
+| host_os | varchar(16) | NULL — `Windows` / `Linux` |
+| instance_name | varchar(128) | NULL |
+| machine_name | varchar(256) | NULL — for the FCI `cluster_role` match |
+| topology | text | NULL `CHECK (topology IN ('standalone','fci','ag_replica','fci_ag'))` |
+| encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated |
+| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code) |
+| ag_offers | jsonb | NOT NULL DEFAULT '[]' — AGs found on this replica and not yet a device: `[{"ag": name, "listener": dns name \| null}]` (item 22) |
+
+Created with the binding (bind transaction), deleted with it. Privileges: the shared `infra/privileges` rules
+(architecture § IT.10.7), protection `infra_sql_block_excess_privileges`, audit prefix `infra_sql`.
+
+## [infra-S5] Relations, AG devices
+
+`infra_relations.source` CHECK gains **`db`**: `member_of` replica device → AG service device (`binding_id` = the
+replica's `mssql_instance` binding). An AG device (`infra_kind = service`, host = the listener DNS name) has no
+connecting binding; it gets a non-collecting binding of the **`mssql_ag`** marker template (`requires.source: db`, no
+queries) so `scope=service` views and dashboards address it. Created on confirm (`infra_sql_ag_device_auto` false) or
+automatically (true). Never deleted automatically; an AG that disappears from every replica → one `infra_sync`
+event, device kept.
+
+## [infra-S5] Sets of `mssql_instance`
+
+Attribute names = the result column names of the shipped statements (the `columns` map), e.g.:
+
+| Set | key | label | attributes | sensor |
+|---|---|---|---|---|
+| `databases` | `name` | `name` | `state_desc`, `recovery_model_desc`, `log_reuse_wait_desc`, `is_read_only`, `size_mb`, `volume_free_mb`, `log_used_pct`, `full_backup_at`, `diff_backup_at`, `log_backup_at` | per database by auto-add (user DBs + `master` / `msdb`), max = `infra_sql_database_sensor_max`; channels `state`, `log_used_pct` 80 / 95, `size`, `days_to_full`, `full_backup_age_h`, `log_backup_age_h` (thresholds from the item 19 settings unless set on the binding / sensor); `missing_policy: warning` |
+| `jobs` | `job_id` | `name` | `enabled`, `last_run_outcome`, `last_run_at` | attributes-only; rollup `jobs_failed` (status `infra_sql_job_failed_status`; `critical_jobs` param → `down`) |
+| `ag_replicas` | `replica_server_name` + `ag_name` | same | `role_desc`, `synchronization_health_desc`, `connected_state_desc` | per replica: health |
+| `ag_databases` | `ag_name` + `database_name` + `replica_server_name` | `database_name` | `synchronization_state_desc`, `log_send_queue_size`, `redo_queue_size` | attributes-only + rollups |
+
+## [infra-S5] Settings keys
+
+The table of architecture § IT.10.11 (normative there): `infra_sql_block_excess_privileges` (Protections),
+`infra_sql_statement_timeout_s`, `infra_sql_lock_timeout_ms`, `infra_sql_privilege_check_interval_s`,
+`infra_sql_privilege_db_batch`, `infra_sql_browser_timeout_ms`, the owner-item settings
+`infra_sql_backup_full_warning_h` / `_down_h`, `infra_sql_backup_log_warning_h` / `_down_h`,
+`infra_sql_backup_skip_databases`, `infra_sql_database_sensor_max`, `infra_sql_job_failed_status`,
+`infra_sql_ag_device_auto` (Limits). Cross-key rule: a `_down_h` below its `_warning_h` → `422` at the down key.
+Binding params of `mssql_instance` with the same meaning (`backup_full_warning_h`, …, `critical_jobs`) default to
+**null = follow the setting**, read at evaluation, so a settings change applies to every binding that did not set its
+own value.
+
+## [infra-S5] Migration (`0036_infra_sql`, provisional)
+
+`revision = "0036"`, `down_revision = "0035"` (`revision_of("infra_sql")`). Plain DDL, both modes, idempotent: table
+`infra_sql_sources`; `infra_relations_source_check` + `db`. No sensor type (`db_query` since F0), no event kind.
+`downgrade()`: deletes `infra_relations` rows with `source = 'db'`, turns `blocked` collection states of source `db`
+into `failed`, restores the CHECK, drops the table; `db` credentials kept (as other kinds). ORM: `models/infra_sql.py`.
