@@ -1,0 +1,90 @@
+# [infra-S3] S3-11 web addresses on a server (architecture § IT.8.5a (c)): one HTTP(S) GET per path
+# the user lists, on the bound device's own host only (the template never names a host). Bound
+# beside `windows_app_generic` as its companion ("also check web addresses on this server"), or on
+# its own. Each path: up when the status is the expected one, the keyword (a literal text, optional)
+# found in the body; the response time is the sensor's.
+schema: 2
+id: http_paths
+version: 1
+vendor: null
+verified: true
+verified_note: "No vendor objects: plain HTTP GET requests to paths the user lists"
+name: {en: "Web addresses", he: "כתובות אינטרנט"}
+description:
+  en: "HTTP or HTTPS checks of the paths you list on this server: expected status, an optional keyword in the page, response time"
+  he: "בדיקות HTTP או HTTPS של הנתיבים שתבחרו בשרת הזה: קוד המצב הצפוי, מילת מפתח אופציונלית בדף וזמן התגובה"
+priority: 0
+match: []
+requires: {source: http, feature: infra_servers}
+applies_to: {infra_kind: [server, service]}
+priority_class: availability
+params:
+  - key: paths
+    type: object_list
+    item_key: id
+    default: []
+    label: {en: "Web addresses", he: "כתובות אינטרנט"}
+    help:
+      en: "Each path is requested on this server's own address; one sensor per path"
+      he: "כל נתיב נבדק בכתובת של השרת הזה בלבד; חיישן אחד לכל נתיב"
+    fields:
+      - key: id
+        type: string
+        label: {en: "Id", he: "מזהה"}
+      - key: path
+        type: string
+        required: true
+        max_len: 512
+        label: {en: "Path", he: "נתיב"}
+        help:
+          en: "Starts with /, e.g. /health or /app/login?probe=1"
+          he: "מתחיל ב-/, למשל /health או /app/login?probe=1"
+      - key: port
+        type: integer
+        min: 1
+        max: 65535
+        label: {en: "Port", he: "פורט"}
+        help:
+          en: "Empty = 443"
+          he: "ריק = 443"
+      - key: expect_status
+        type: integer
+        default: 200
+        min: 100
+        max: 599
+        label: {en: "Expected status", he: "קוד מצב צפוי"}
+      - key: keyword
+        type: string
+        default: ""
+        max_len: 256
+        label: {en: "Keyword", he: "מילת מפתח"}
+        help:
+          en: "Text the page must contain (exact text, not a pattern); empty = not checked"
+          he: "טקסט שהדף חייב להכיל (טקסט מדויק, לא תבנית); ריק = לא נבדק"
+queries:
+  - id: path
+    for_each: paths
+    name: {en: "GET {item.path}", he: "GET {item.path}"}
+    interval_s: 60
+    timeout_s: 20
+    kind: http_get
+    scheme: https
+    port: {item: port}
+    path: {item: path}
+    expect_status: {item: expect_status}
+    extract:
+      - {field: keyword, contains: {item: keyword}}
+sensors:
+  - id: path
+    for_each: paths
+    name: {en: "Web {item.path}", he: "אינטרנט {item.path}"}
+    query: path
+    channels:
+      - key: ok
+        name: {en: "Answered as expected", he: "ענה כצפוי"}
+        compute: {op: count}
+        primary: true
+      - key: keyword
+        name: {en: "Keyword found", he: "מילת המפתח נמצאה"}
+        compute: {op: first, field: keyword}
+        down_min: 1

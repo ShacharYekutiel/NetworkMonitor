@@ -5,13 +5,14 @@
   `Win32_PerfRawData_<provider>_<object>` with `raw: true` (raw rows add `Timestamp_PerfTime`
   and `Frequency_PerfTime` for the F0 `rate` op);
 - `counters` (1–32 property names; the WMI deny-list applies);
-- `instances`: `all` (default), `total` (`Name = "_Total"`) or a list of ≤ 50 instance names
-  (template values, never row data).
+- `instances`: `all` (default), `total` (`Name = "_Total"`), one instance name or a list of ≤ 50
+  instance names (template values, never row data).
 
 Rows: `Name` (the instance; null for an object without instances) plus the counters."""
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -149,8 +150,13 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         inst = {"param": iref}
     elif isinstance(inst, list):
         inst = wc.name_list(inst, ipath, MAX_INSTANCES, "instances")
+    elif isinstance(inst, str) and inst and inst not in ("all", "total"):
+        # [infra-S3] one instance name (an item's / a param's string once substituted)
+        inst = wc.name_list([inst], ipath, MAX_INSTANCES, "instances")
     elif inst not in ("all", "total"):
-        raise KindFieldError(ipath, "invalid value: must be all, total or a list of instance names")
+        raise KindFieldError(
+            ipath, "invalid value: must be all, total, an instance name or a list of them"
+        )
     f = {"provider": provider, "object": obj, "counters": counters, "instances": inst, "raw": raw}
     if isinstance(provider, str) and isinstance(obj, str) and len(class_of(f)) > 128:
         raise KindFieldError(path, f"invalid class name: {class_of(f)}")
@@ -212,7 +218,8 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     )  # fmt: skip
     if res.status == "ok" and any(c != fld for c, fld in pairs_of(f)):
         rename = {c: fld for c, fld in pairs_of(f)}
-        res.rows = [{rename.get(k, k): v for k, v in r.items()} for r in res.rows]
+        rows = [{rename.get(k, k): v for k, v in r.items()} for r in res.rows]
+        res = dataclasses.replace(res, rows=rows)  # QueryResult is frozen
     return res
 
 

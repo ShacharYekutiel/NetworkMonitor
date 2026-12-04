@@ -1850,6 +1850,7 @@ def _dashboards(
     tid: str,
     sensor_channels: Mapping[str, list[str]],
     view_ids: set[str],
+    for_each_sensors: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     from netmon.dashboards import definition
 
@@ -1917,6 +1918,12 @@ def _dashboards(
                 )
             if kind == "template_sensor":
                 sid = body.get("sensor")
+                if sid in for_each_sensors:  # [infra-S3] only its per-item copies exist
+                    raise TemplateError(
+                        join(bpath, "sensor"),
+                        f"dashboard widget {wid} reads the for_each sensor {sid} "
+                        "(it exists only as one copy per item)",
+                    )
                 if sid not in sensor_channels:
                     raise TemplateError(join(bpath, "sensor"), f"unknown sensor: {sid}")
                 ch = body.get("channel")
@@ -2296,7 +2303,13 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     views = _views(data.get("views"), by_set, out["requires"]["source"])
     out["views"] = views
     channels = {s["id"]: [c["key"] for c in s["channels"]] for s in (*sensors, *rollups)}
-    out["dashboards"] = _dashboards(data.get("dashboards"), tid, channels, {v["id"] for v in views})
+    out["dashboards"] = _dashboards(
+        data.get("dashboards"),
+        tid,
+        channels,
+        {v["id"] for v in views},
+        frozenset(s["id"] for s in sensors if s.get("for_each")),
+    )
     return copy.deepcopy(out)
 
 

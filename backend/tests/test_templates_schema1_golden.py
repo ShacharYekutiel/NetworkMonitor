@@ -142,7 +142,8 @@ def snapshot() -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         user_root = Path(tmp) / "templates"
         # schema-1 only: the schema-2 folders stay out
-        schema2_dirs = shutil.ignore_patterns("vmware", "netapp", "microsoft")
+        # [infra-S3] S3-11 generic/http_paths.yaml is schema 2 too
+        schema2_dirs = shutil.ignore_patterns("vmware", "netapp", "microsoft", "http_paths.yaml")
         shutil.copytree(LIB, user_root, ignore=schema2_dirs)
         reg = registry.build(LIB, user_root)
     user = {
@@ -202,6 +203,7 @@ def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
         "netapp/netapp_ontap.yaml",
         "microsoft/windows_server.yaml",  # [infra-S3] S3-05
         "microsoft/windows_app_generic.yaml",
+        "generic/http_paths.yaml",  # [infra-S3] S3-11
     }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])

@@ -8,7 +8,7 @@ and `windows_app_generic` ("Service on Windows"; the reduced form accepted 2026-
 - every query runs through its kind (recorded rows): the rows carry what the sets and sensors
   read; the services auto-add takes automatic, not delayed, not excluded services plus the
   critical ones; the `auto_stopped` rollup counts only those that matter; a `{param}` service /
-  process / event-source selection reaches the WQL;
+  process selection and an `event_logs` / `counters` item (S3-11 full form) reach the WQL;
 - against the WS-Man simulator (S3-Q0; skipped until its fixtures are registered): every query of
   both templates per fixture version (2012 R2, 2016, 2019, 2022, 2025, Windows 11), and the
   version status the probe row gives."""
@@ -52,8 +52,11 @@ def _defaults(t: dict[str, Any], **over: Any) -> dict[str, Any]:
 
 
 def _resolved(t: dict[str, Any], params: dict[str, Any]) -> list[ResolvedQuery]:
+    """[S3-11] `for_each` queries expanded per item first, as the binding snapshot does."""
+    from netmon.infra.bindings import resolve
+
     out = []
-    for q in t["queries"]:
+    for q in resolve.expand(t, params)[0]:
         var = q["variants"][0] if q.get("variants") else q
         out.append(
             ResolvedQuery(
@@ -233,9 +236,20 @@ def test_services_auto_add_exclude_and_rollup() -> None:
 async def test_app_generic_params_reach_the_wql() -> None:
     t = _tpl("windows_app_generic")
     params = _defaults(t, services=["MSSQLSERVER", "SQLSERVERAGENT"], processes=["sqlservr.exe"],
-                       event_sources=["MSSQLSERVER"], event_ids=["17053", "823"])  # fmt: skip
+                       event_logs=[{"id": "sql", "log": "Application", "sources": ["MSSQLSERVER"], "event_ids": ["17053", "823"],
+                                    "types": ["error", "warning"]}],
+                       counters=[{"id": "cpu", "label": "CPU", "provider": "PerfOS", "object": "Processor",
+                                  "counter": "PercentProcessorTime", "instances": "total", "unit": "%"}])  # fmt: skip
     res, seen = await _run_all("windows_app_generic", params)
     assert {k: r.status for k, r in res.items()} == dict.fromkeys(res, "ok")
+    assert set(res) == {"os", "services", "processes", "counter__cpu", "eventlog__sql"}
+    assert res["counter__cpu"].rows == [{"Name": "_Total", "value": 12}]
+    assert any(
+        x.endswith(
+            'PercentProcessorTime FROM Win32_PerfFormattedData_PerfOS_Processor WHERE Name = "_Total"'
+        )
+        for x in seen
+    ), seen
     assert any(
         x.endswith('FROM Win32_Service WHERE (Name = "MSSQLSERVER" OR Name = "SQLSERVERAGENT")')
         for x in seen
@@ -257,10 +271,11 @@ async def test_bad_param_values_fail_the_query_not_the_binding() -> None:
     t = _tpl("windows_app_generic")
     res, _ = await _run_all(
         "windows_app_generic",
-        _defaults(t, services=["a\x01b"], event_ids=["70000"], service_regex="(a)\\1"),
-    )
-    assert res["services"].status == "error" and res["eventlog"].status == "error"
-    assert res["eventlog"].message == "invalid event id: 70000"
+        _defaults(t, services=["a\x01b"], service_regex="(a)\\1",
+                  event_logs=[{"id": "app", "log": "Application", "sources": [], "event_ids": ["70000"], "types": ["error"]}]),
+    )  # fmt: skip
+    assert res["services"].status == "error" and res["eventlog__app"].status == "error"
+    assert res["eventlog__app"].message == "invalid event id: 70000"
     assert res["os"].status == "ok"
 
 

@@ -516,3 +516,118 @@ def test_companion_references_are_checked(tmp_path: Path) -> None:
         "dashboards[0].companions[0]",
         "invalid value: a template is not its own companion",
     )
+
+
+def test_widget_on_a_for_each_sensor_is_refused() -> None:
+    d = _t()
+    d["dashboards"] = [{"id": "dx", "title": "X", "widgets": [
+        {"id": "w1", "type": "value", "x": 0, "y": 0, "w": 3, "h": 3, "title": None, "options": {},
+         "bind": {"template_sensor": {"template": "qa_items", "sensor": "counter", "channel": "value", "scope": {"var": "b"}}}}],
+        "variables": [{"key": "b", "type": "binding", "label": "B", "default": None, "filter": {"template": "qa_items"}}],
+        "mobile": {"order": ["w1"], "heights": {}}}]  # fmt: skip
+    assert _err(d) == (
+        "dashboards[0].widgets[0].bind.template_sensor.sensor",
+        "dashboard widget w1 reads the for_each sensor counter (it exists only as one copy per item)",
+    )
+
+
+# ------------------------------------------------------------------ http_get additions
+def test_http_get_contains_and_expect_status() -> None:
+    from netmon.infra.kinds import http_get
+
+    base = {"path": "/health", "extract": [{"field": "k", "contains": "OK"}]}
+    v = kinds.validate_query_fields("http_get", base, "q")
+    assert v.fields["extract"] == [{"field": "k", "contains": "OK"}] and v.fields[
+        "expect_status"
+    ] == [200]
+    assert http_get._row(None, "all OK here", v.fields["extract"], 100) == {"k": 1}
+    assert http_get._row(None, "nothing", v.fields["extract"], 100) == {"k": 0}
+    assert http_get._row(None, "x", [{"field": "k", "contains": ""}], 100) == {"k": None}
+    v = kinds.validate_query_fields("http_get", {**base, "expect_status": {"param": "st"},
+                                                 "extract": [{"field": "k", "contains": {"param": "kw"}}]}, "q")  # fmt: skip
+    assert v.fields["expect_status"] == {"param": "st"}
+    assert ("expect_status", "st", ("integer",)) in v.param_fields
+    assert ("extract[0].contains", "kw", ("string",)) in v.param_fields
+    # substituted values (an optional item left empty → None)
+    for given, want in ((302, [302]), (None, [200]), ([200, 204], [200, 204])):
+        f = {**base, "expect_status": given, "extract": [{"field": "k", "contains": None}]}
+        v = kinds.validate_query_fields("http_get", f, "q")
+        assert v.fields["expect_status"] == want and v.fields["extract"][0]["contains"] == ""
+    with pytest.raises(
+        kinds.KindFieldError, match="exactly one of json_pointer, regex and contains"
+    ):
+        kinds.validate_query_fields(
+            "http_get", {**base, "extract": [{"field": "k", "contains": "a", "regex": "a"}]}, "q"
+        )
+
+
+def test_perf_counter_one_instance_name() -> None:
+    v = kinds.validate_query_fields("perf_counter", {"provider": "PerfProc", "object": "Process", "counters": ["IDProcess"], "instances": "sqlservr"}, "q")  # fmt: skip
+    assert v.fields["instances"] == ["sqlservr"]
+
+
+# ------------------------------------------------------------------ shipped: http_paths, windows_app_generic
+def _shipped(tid: str) -> dict[str, Any]:
+    reg = registry.build(registry.BUILTIN_DIR, None)
+    assert not [e for e in reg.errors if e["template_id"] == tid]
+    return reg.service_by_id[tid]
+
+
+def test_http_paths() -> None:
+    t = _shipped("http_paths")
+    assert t["requires"] == {"source": "http", "feature": "infra_servers"}
+    params = resolve.validate_params(t, {"paths": [{"id": "health", "path": "/health", "keyword": "OK"},
+                                                   {"id": "login", "path": "/app/login?x=1", "port": 8443, "expect_status": 302}]})  # fmt: skip
+    snap = resolve.resolve(t, params)
+    q = {x["id"]: x["fields"] for x in snap["queries"]}
+    assert q["path__health"]["port"] is None and q["path__health"]["expect_status"] == 200
+    assert q["path__health"]["extract"] == [{"field": "keyword", "contains": "OK"}]
+    assert (
+        q["path__login"]["port"],
+        q["path__login"]["path"],
+        q["path__login"]["expect_status"],
+    ) == (8443, "/app/login?x=1", 302)
+    assert [s["item"] for s in snap["sensors"]] == [
+        {"param": "paths", "id": "health"},
+        {"param": "paths", "id": "login"},
+    ]
+    for bad, msg in (("//evil.example", "invalid value: the path must start with a single /"),
+                     ("/a b", "invalid value: the path contains characters not allowed in a URL")):  # fmt: skip
+        with pytest.raises(resolve.ParamError) as e:
+            resolve.resolve(t, resolve.validate_params(t, {"paths": [{"id": "x", "path": bad}]}))
+        assert (e.value.loc, e.value.message) == (["body", "params", "paths", 0], f"path__x: {msg}")
+
+
+def test_windows_app_generic_full() -> None:
+    t = _shipped("windows_app_generic")
+    assert t["event_logs"] == ["any_classic"] and t["dashboards"][0]["companions"] == ["http_paths"]
+    assert {p["key"]: p["type"] for p in t["params"]}["counters"] == "object_list"
+    # the default reads the Application log, as the S3-05 form did
+    snap = resolve.resolve(t, resolve.validate_params(t, {}))
+    assert [q["id"] for q in snap["queries"]] == [
+        "os",
+        "services",
+        "processes",
+        "eventlog__application",
+    ]
+    params = resolve.validate_params(t, {
+        "counters": [{"id": "cpu", "label": "CPU", "provider": "PerfProc", "object": "Process", "counter": "PercentProcessorTime",
+                      "instances": "sqlservr", "unit": "%", "warning_max": 80}],
+        "event_logs": [{"id": "dns", "log": "DNS Server", "types": ["error"]}]})  # fmt: skip
+    snap = resolve.resolve(t, params)
+    s = {x["id"]: x for x in snap["sensors"]}
+    ch = s["counter__cpu"]["channels"][0]
+    assert (ch["unit"], ch["warning_max"], ch["down_max"], ch["name"]["en"]) == (
+        "%",
+        80,
+        None,
+        "PercentProcessorTime",
+    )
+    assert s["eventlog__dns"]["item"] == {"param": "event_logs", "id": "dns"}
+    q = next(x for x in snap["queries"] if x["id"] == "eventlog__dns")["variants"][0]["fields"]
+    assert (q["log"], q["types"]) == ("DNS Server", ["error"])
+    res = resolve.item_results(
+        t, resolve.validate_params(t, {"event_logs": [{"id": "sec", "log": "Security"}]})
+    )
+    assert res == [{"param": "event_logs", "id": "sec", "index": 0, "query": "eventlog__sec", "ok": False,
+                    "message": "the Security log is never read"}]  # fmt: skip

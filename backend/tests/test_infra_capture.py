@@ -599,7 +599,9 @@ def _win_queries() -> list[tuple[str, Any]]:
         params = _defaults(t)
         if tid == "windows_app_generic":
             params.update(services=["W32Time"], processes=["lsass.exe"])
-        for q in t["queries"]:
+        from netmon.infra.bindings import resolve  # [infra-S3] S3-11: for_each copies per item
+
+        for q in resolve.expand(t, params)[0]:
             var = q["variants"][0] if q.get("variants") else q
             fields = schema2.substitute_refs(var["fields"], params)
             out.append(

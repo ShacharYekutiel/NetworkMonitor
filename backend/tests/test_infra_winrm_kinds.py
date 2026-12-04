@@ -269,9 +269,9 @@ def test_valid_fields_normalised() -> None:
         ),
         (
             "perf_counter",
-            {"provider": "PerfOS", "object": "Processor", "counters": ["X"], "instances": "some"},
+            {"provider": "PerfOS", "object": "Processor", "counters": ["X"], "instances": 5},
             "queries[0].instances",
-            "invalid value: must be all, total or a list of instance names",
+            "invalid value: must be all, total, an instance name or a list of them",
         ),
         (
             "perf_counter",

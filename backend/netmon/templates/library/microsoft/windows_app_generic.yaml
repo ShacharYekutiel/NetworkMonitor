@@ -1,17 +1,18 @@
-# [infra-S3] S3-05 a service on Windows (architecture § IT.8.5, reduced form accepted by the lead
-# 2026-12-04): its Windows services (names or one RE2 pattern), its processes, and its errors in the
-# Application event log. Performance counters, URLs and TCP ports follow with S3-11 / S6 (contract
-# IT.8.5a). Read-only over WinRM like `windows_server`; bind it beside that template.
+# [infra-S3] a service on Windows (architecture § IT.8.5 / IT.8.5a; S3-05 reduced form, full form
+# S3-11): its Windows services (names or one RE2 pattern), its processes, the performance counters
+# and the event logs the user lists (list-of-objects params: one query and one sensor per item).
+# URLs are the companion template `http_paths`; TCP ports wait for S6's `probe` kind. Read-only over
+# WinRM like `windows_server`; bind it beside that template.
 schema: 2
 id: windows_app_generic
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server"
 name: {en: "Service on Windows", he: "שירות על Windows"}
 description:
-  en: "An application on a Windows server: its services, its processes and its Application event-log errors. Performance counters, URLs and TCP ports come in a later version of this template"
-  he: "יישום על שרת Windows: השירותים שלו, התהליכים שלו והשגיאות שלו ביומן האירועים Application. מוני ביצועים, כתובות URL ופורטי TCP יגיעו בגרסה מאוחרת יותר של התבנית"
+  en: "An application on a Windows server: its services, its processes, the performance counters and event logs you choose. Web addresses are checked by the companion template Web addresses"
+  he: "יישום על שרת Windows: השירותים שלו, התהליכים שלו, מוני הביצועים ויומני האירועים שתבחרו. כתובות אינטרנט נבדקות בתבנית הנלווית כתובות אינטרנט"
 priority: 0
 match: []
 requires: {source: winrm, feature: infra_servers}
@@ -45,6 +46,7 @@ supported_versions:
 best_effort_below: "10.0.14393"
 version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
 priority_class: availability
+event_logs: [any_classic]  # the logs the user lists (never Security)
 params:
   - key: app_name
     type: string
@@ -77,24 +79,108 @@ params:
     help:
       en: "Process image names, e.g. sqlservr.exe"
       he: "שמות קובצי תהליכים, למשל sqlservr.exe"
-  - key: event_sources
-    type: string_list
+  - key: counters
+    type: object_list
+    item_key: id
     default: []
-    max_items: 20
-    max_len: 256
-    label: {en: "Application log sources", he: "מקורות ביומן Application"}
+    label: {en: "Performance counters", he: "מוני ביצועים"}
     help:
-      en: "Exact source names of the application's events; empty = every source"
-      he: "שמות מקור מדויקים של האירועים של היישום; ריק = כל המקורות"
-  - key: event_ids
-    type: string_list
-    default: []
-    max_items: 50
-    max_len: 5
-    label: {en: "Event ids", he: "מזהי אירועים"}
+      en: "Each counter becomes one sensor, e.g. provider PerfOS, object Processor, counter PercentProcessorTime"
+      he: "כל מונה הופך לחיישן אחד, למשל ספק PerfOS, אובייקט Processor, מונה PercentProcessorTime"
+    fields:
+      - key: id
+        type: string
+        label: {en: "Id", he: "מזהה"}
+      - key: label
+        type: string
+        required: true
+        max_len: 64
+        label: {en: "Name", he: "שם"}
+      - key: provider
+        type: string
+        required: true
+        max_len: 64
+        label: {en: "Provider", he: "ספק"}
+        help:
+          en: "The WMI performance class is Win32_PerfFormattedData_<provider>_<object>"
+          he: "מחלקת הביצועים של WMI היא Win32_PerfFormattedData_<provider>_<object>"
+      - key: object
+        type: string
+        required: true
+        max_len: 64
+        label: {en: "Object", he: "אובייקט"}
+      - key: counter
+        type: string
+        required: true
+        max_len: 64
+        label: {en: "Counter", he: "מונה"}
+      - key: instances
+        type: string
+        default: total
+        max_len: 256
+        label: {en: "Instance", he: "מופע"}
+        help:
+          en: "total (_Total), all (the highest value of all instances) or one instance name"
+          he: "total ‏(_Total), all (הערך הגבוה מכל המופעים) או שם של מופע אחד"
+      - key: unit
+        type: string
+        default: ""
+        max_len: 16
+        label: {en: "Unit", he: "יחידה"}
+      - key: warning_max
+        type: number
+        label: {en: "Warning above", he: "אזהרה מעל"}
+      - key: down_max
+        type: number
+        label: {en: "Down above", he: "תקלה מעל"}
+  - key: event_logs
+    type: object_list
+    item_key: id
+    default:
+      - {id: application, log: Application, sources: [], event_ids: [], types: [error, warning]}
+    label: {en: "Event logs", he: "יומני אירועים"}
     help:
-      en: "Only these event ids (0-65535); empty = every id"
-      he: "רק מזהי האירועים האלה (0-65535); ריק = כל המזהים"
+      en: "Each log becomes one sensor counting its errors and warnings; the Security log is never read"
+      he: "כל יומן הופך לחיישן אחד שסופר את השגיאות והאזהרות שלו; היומן Security אף פעם לא נקרא"
+    fields:
+      - key: id
+        type: string
+        label: {en: "Id", he: "מזהה"}
+      - key: log
+        type: string
+        required: true
+        max_len: 128
+        label: {en: "Log", he: "יומן"}
+        help:
+          en: "A classic log name, e.g. Application or DNS Server"
+          he: "שם של יומן קלאסי, למשל Application או DNS Server"
+      - key: sources
+        type: string_list
+        default: []
+        max_items: 20
+        max_len: 256
+        label: {en: "Sources", he: "מקורות"}
+        help:
+          en: "Exact source names; empty = every source"
+          he: "שמות מקור מדויקים; ריק = כל המקורות"
+      - key: event_ids
+        type: string_list
+        default: []
+        max_items: 50
+        max_len: 5
+        label: {en: "Event ids", he: "מזהי אירועים"}
+        help:
+          en: "Only these event ids (0-65535); empty = every id"
+          he: "רק מזהי האירועים האלה (0-65535); ריק = כל המזהים"
+      - key: types
+        type: string_list
+        default: [error, warning]
+        max_items: 4
+        max_len: 16
+        label: {en: "Types", he: "סוגים"}
+        help:
+          en: "error, warning, information, audit_failure"
+          he: "error, warning, information, audit_failure"
 queries:
   - id: os
     name: {en: "Operating system", he: "מערכת הפעלה"}
@@ -125,18 +211,32 @@ queries:
         verified: false
         kind: process
         names: {param: processes}
+  - id: counter
+    for_each: counters
+    name: {en: "Counter {item.object} {item.counter}", he: "מונה {item.object} {item.counter}"}
+    interval_s: 60
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: perf_counter
+        provider: {item: provider}
+        object: {item: object}
+        counters: [{counter: {item: counter}, field: value}]
+        instances: {item: instances}
   - id: eventlog
-    name: {en: "Application event log", he: "יומן האירועים Application"}
+    for_each: event_logs
+    name: {en: "Event log {item.log}", he: "יומן האירועים {item.log}"}
     interval_s: 300
     timeout_s: 60
     variants:
       - when: {version: ">=6.3"}
         verified: false
         kind: event_log
-        log: Application
-        types: [error, warning]
-        sources: {param: event_sources}
-        event_ids: {param: event_ids}
+        log: {item: log}
+        types: {item: types}
+        sources: {item: sources}
+        event_ids: {item: event_ids}
     events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: App}
 sensors:
   - id: processes
@@ -154,8 +254,21 @@ sensors:
       - key: handles
         name: {en: "Handles", he: "ידיות"}
         compute: {op: sum, field: HandleCount}
+  - id: counter
+    for_each: counters
+    name: {en: "{app_name} {item.label}", he: "{app_name} {item.label}"}
+    query: counter
+    channels:
+      - key: value
+        name: {en: "{item.counter}", he: "{item.counter}"}
+        unit: {item: unit}
+        compute: {op: max, field: value}
+        warning_max: {item: warning_max}
+        down_max: {item: down_max}
+        primary: true
   - id: eventlog
-    name: {en: "{app_name} event-log errors", he: "שגיאות {app_name} ביומן האירועים"}
+    for_each: event_logs
+    name: {en: "{app_name} {item.log} event log", he: "{app_name} יומן האירועים {item.log}"}
     query: eventlog
     channels:
       - key: errors
@@ -230,6 +343,7 @@ views:
 dashboards:
   - id: app
     title: {en: "Service on Windows", he: "שירות על Windows"}
+    companions: [http_paths]
     variables:
       - {key: app, type: binding, label: {en: "Application", he: "יישום"}, default: null, filter: {template: windows_app_generic}}
     widgets:
@@ -251,20 +365,11 @@ dashboards:
         title: {en: "Processes running", he: "תהליכים פועלים"}
         bind: {template_sensor: {template: windows_app_generic, sensor: processes, channel: running, scope: {var: app}}}
         options: {}
-      - id: errors
-        type: value
-        x: 6
-        y: 0
-        w: 3
-        h: 3
-        title: {en: "Event-log errors (last collection)", he: "שגיאות ביומן האירועים (באיסוף האחרון)"}
-        bind: {template_sensor: {template: windows_app_generic, sensor: eventlog, channel: errors, scope: {var: app}}}
-        options: {}
       - id: memory
         type: chart
-        x: 9
+        x: 6
         y: 0
-        w: 3
+        w: 6
         h: 3
         title: {en: "Working set", he: "זיכרון בשימוש"}
         bind: {template_sensor: {template: windows_app_generic, sensor: processes, channel: memory, scope: {var: app}}}
@@ -287,4 +392,4 @@ dashboards:
         title: null
         bind: {view: {template: windows_app_generic, view: processes, scope: {var: app}}}
         options: {}
-    mobile: {order: [stopped, running, errors, memory, services, processes], heights: {}}
+    mobile: {order: [stopped, running, memory, services, processes], heights: {}}

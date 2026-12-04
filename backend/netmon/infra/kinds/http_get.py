@@ -2,8 +2,13 @@
 
 Fields: `{scheme: "https"|"http" (default https), port: 1–65535 | {param: key} | null, path:
 "/…" (≤ 512 characters; segments may be `{param: key}`), headers: {name: value} (≤ 10,
-allow-listed names), extract: [{field, json_pointer | regex}] (1–32; RE2 ≤ 200), rows:
+allow-listed names), extract: [{field, json_pointer | regex | contains}] (1–32; RE2 ≤ 200), rows:
 json_pointer | null, expect_status: [int] (default [200])}`.
+
+[infra-S3] S3-11 (`http_paths`): the whole `path` may be `{param: key}`; `expect_status` may be
+`{param: key}` (an integer param; null → [200]); an extract `contains: text | {param: key}` (≤ 256
+characters, a literal, never a pattern) gives 1 when the body holds the text, 0 when not, null when
+the text is empty.
 
 Run time: a GET to the **bound device's own host** only (the template never names a host),
 through the egress guard (`netmon.util.egress`: every resolved address checked, connection pinned
@@ -58,6 +63,7 @@ MAX_REGEX = 200
 MAX_PATH = 512
 MAX_HEADER_VALUE = 256
 MAX_EXPECT = 20
+MAX_CONTAINS = 256
 
 # Unambiguous (as the S3-11 {item} patterns): a non-empty key, so the whitespace runs never compete;
 # a key never holds `{` (a scan stops at the next placeholder); an empty key is `_EMPTY_PLACEHOLDER`
@@ -112,25 +118,42 @@ def _headers(v: Any, path: str) -> dict[str, str]:
     return out
 
 
-def _extract(v: Any, path: str) -> list[dict[str, str]]:
+def _extract(v: Any, path: str, param_fields: list[Any] | None = None) -> list[dict[str, Any]]:
     if not isinstance(v, list) or not 1 <= len(v) <= MAX_EXTRACT:
         raise KindFieldError(path, f"invalid value: must be a list of 1-{MAX_EXTRACT} items")
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, e in enumerate(v):
         p = join(path, i)
         d = mapping(e, p)
-        known_keys(d, p, ("field", "json_pointer", "regex"))
+        known_keys(d, p, ("field", "json_pointer", "regex", "contains"))
         if "field" not in d:
             raise KindFieldError(p, "missing key: field")
         name = field_name(d["field"], join(p, "field"))
         if name in seen:
             raise KindFieldError(join(p, "field"), f"duplicate field: {name}")
         seen.add(name)
-        has_ptr, has_rx = "json_pointer" in d, "regex" in d
-        if has_ptr == has_rx:
-            raise KindFieldError(p, "invalid value: exactly one of json_pointer and regex")
-        if has_ptr:
+        has_ptr, has_rx, has_in = "json_pointer" in d, "regex" in d, "contains" in d
+        if has_ptr + has_rx + has_in != 1:
+            raise KindFieldError(
+                p, "invalid value: exactly one of json_pointer, regex and contains"
+            )
+        if has_in:  # [infra-S3] a literal text (a keyword), never a pattern
+            ref = param_ref(d["contains"])
+            if ref is not None:
+                if not PARAM_KEY_RE.match(ref):
+                    raise KindFieldError(
+                        join(p, "contains"), f"invalid value: invalid parameter name: {ref}"
+                    )
+                if param_fields is not None:
+                    param_fields.append((join(join("extract", i), "contains"), ref, ("string",)))
+                out.append({"field": name, "contains": {"param": ref}})
+            else:
+                raw = "" if d["contains"] is None else d["contains"]  # an empty optional item
+                out.append(
+                    {"field": name, "contains": text(raw, join(p, "contains"), 0, MAX_CONTAINS)}
+                )
+        elif has_ptr:
             out.append(
                 {
                     "field": name,
@@ -148,6 +171,10 @@ def _extract(v: Any, path: str) -> list[dict[str, str]]:
 
 
 def _expect(v: Any, path: str) -> list[int]:
+    if v is None:  # [infra-S3] an optional item / param left empty
+        return [200]
+    if isinstance(v, int) and not isinstance(v, bool):
+        v = [v]
     if not isinstance(v, list) or not 1 <= len(v) <= MAX_EXPECT:
         raise KindFieldError(path, f"invalid value: must be a list of 1-{MAX_EXPECT} items")
     return sorted({int_in(s, join(path, i), 100, 599) for i, s in enumerate(v)})
@@ -190,7 +217,20 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     rows = d.get("rows")
     if rows is not None:
         rows = json_pointer(rows, join(path, "rows"))
-    extract = _extract(d["extract"], join(path, "extract"))
+    extract = _extract(d["extract"], join(path, "extract"), param_fields)
+    expect: Any = d.get("expect_status", [200])
+    expect_param = param_ref(expect)
+    if expect_param is not None:  # [infra-S3] one expected status from an integer param
+        if not PARAM_KEY_RE.match(expect_param):
+            raise KindFieldError(
+                join(path, "expect_status"),
+                f"invalid value: invalid parameter name: {expect_param}",
+            )
+        expect = {"param": expect_param}
+        param_fields.append(("expect_status", expect_param, ("integer",)))
+    else:
+        expect = _expect(expect, join(path, "expect_status"))
+    params = tuple(dict.fromkeys((*params, *(k for _, k, _ in param_fields))))
     out = {
         "scheme": scheme,
         "port": port,
@@ -198,7 +238,7 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         "headers": _headers(d.get("headers") or {}, join(path, "headers")),
         "extract": extract,
         "rows": rows,
-        "expect_status": _expect(d.get("expect_status", [200]), join(path, "expect_status")),
+        "expect_status": expect,
     }
     return ValidatedFields(
         fields=out,
@@ -342,7 +382,12 @@ def _regex_value(rx_text: str, subject: str, max_chars: int) -> Any:
 def _row(item: Any, item_text: str, extract: list[dict[str, str]], max_chars: int) -> Row:
     row: Row = {}
     for e in extract:
-        if "json_pointer" in e:
+        if "contains" in e:
+            needle = e["contains"]
+            row[e["field"]] = (
+                (1 if needle in item_text else 0) if isinstance(needle, str) and needle else None
+            )
+        elif "json_pointer" in e:
             row[e["field"]] = _cell(resolve_pointer(item, e["json_pointer"]), max_chars)
         else:
             row[e["field"]] = _regex_value(e["regex"], item_text, max_chars)
@@ -382,7 +427,10 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     headers = {
         k: v for k, v in (f.get("headers") or {}).items() if not denylist.http_header_denied(k)
     }
-    expect = list(f.get("expect_status") or [200])
+    try:
+        expect = _expect(f.get("expect_status"), "expect_status")
+    except KindFieldError:
+        return _result(q, started, "error", message="unresolved or invalid expect_status")
     limit = ctx.response_max_bytes
     try:
         async with session.client.stream("GET", url, headers=headers, timeout=q.timeout_s) as resp:
