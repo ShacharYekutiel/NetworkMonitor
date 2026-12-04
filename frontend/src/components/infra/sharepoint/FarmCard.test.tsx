@@ -139,11 +139,11 @@ function routes({
         body: { items: [{ id: 77, device_id: 9, template_id: 'sharepoint_farm', state: 'active' }] },
       };
     if (url === '/api/infra/sharepoint/77') return { status: 200, body: f };
-    if (url.startsWith(PREVIEW))
-      return {
-        status: 200,
-        body: {
-          items: [
+    if (url.startsWith(PREVIEW)) {
+      const names = new URL(url, 'http://x').searchParams.getAll('add_by_name');
+      // stored rows of the same farm identity (none when it is not readable), then the typed names
+      const stored = f.farm_id
+        ? [
             {
               device_id: 24,
               name: 'SP-WFE3',
@@ -154,9 +154,15 @@ function routes({
               source: 'farm_id',
               candidates: [],
             },
-          ],
-        },
-      };
+          ]
+        : [];
+      const typed = names.map((n) =>
+        n === 'sp-dup.example.test'
+          ? { device_id: null, name: n, farm_id: null, version: null, server_role: null, action: 'skip', source: 'by_name', candidates: [{ device_id: 31, name: 'sp-dup-a' }, { device_id: 32, name: 'sp-dup-b' }] }
+          : { device_id: null, name: n, farm_id: null, version: null, server_role: null, action: 'create', source: 'by_name', candidates: [] },
+      );
+      return { status: 200, body: { items: [...stored, ...typed] } };
+    }
     if (m === 'POST' && url === MEMBERS)
       return { status: 200, body: { linked: 1, created: 0, bound: 2, skipped: 0 } };
     if (m === 'DELETE' && url === `${MEMBERS}/21`) return { status: 204 };
@@ -322,6 +328,100 @@ describe('[infra-S7] S7-F2 farm card', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId('sp-card')).toBeNull();
     expect(calls.filter((c) => c.url.startsWith('/api/devices/9') || c.url.startsWith('/api/infra/'))).toEqual([]);
+  });
+
+  it('farm identity not readable: servers added by name in the confirm (preview and POST carry the names)', async () => {
+    const calls: Call[] = routes({ f: farm({ farm_id: null }) });
+    mount();
+    const card = await screen.findByTestId('sp-card');
+    expect(within(card).getByTestId('sp-manual')).toHaveTextContent('Add them by name in “Confirm servers…”.');
+    fireEvent.click(within(card).getByTestId('sp-members-open'));
+    const dlg = await screen.findByTestId('sp-members-dialog');
+    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent('add them by name below');
+    expect(await within(dlg).findByTestId('sp-members-none')).toBeInTheDocument();
+    expect(within(dlg).getByTestId('sp-members-do')).toBeDisabled();
+    expect(within(dlg).getByTestId('sp-name-limit')).toHaveTextContent('0 of at most 50 per request');
+    // DNS names only: the IP is refused, the name is added
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), {
+      target: { value: 'SP-NEW.example.test 10.0.0.7' },
+    });
+    fireEvent.click(within(dlg).getByTestId('sp-name-add'));
+    expect(within(dlg).getByTestId('sp-name-bad')).toHaveTextContent('10.0.0.7');
+    const row = await within(dlg).findByTestId('sp-server');
+    expect(row).toHaveAttribute('data-server', 'sp-new.example.test');
+    expect(row).toHaveAttribute('data-action', 'create');
+    expect(within(row).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
+    expect(calls.some((c) => c.url === `${PREVIEW}?add_by_name=sp-new.example.test`)).toBe(true);
+    fireEvent.click(within(dlg).getByTestId('sp-members-do'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true));
+    expect(calls.find((c) => c.method === 'POST' && c.url === MEMBERS)!.body).toEqual({
+      items: [
+        {
+          server: 'sp-new.example.test',
+          action: 'create',
+          group_id: 6,
+          bind: ['windows_server', 'sharepoint_server'],
+        },
+      ],
+      add_by_name: ['sp-new.example.test'],
+    });
+  });
+
+  it('a typed name with several matches is offered as skip with candidates; one can be linked', async () => {
+    const calls: Call[] = routes();
+    mount();
+    fireEvent.click(await screen.findByTestId('sp-members-open'));
+    const dlg = await screen.findByTestId('sp-members-dialog');
+    await within(dlg).findByTestId('sp-servers');
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), { target: { value: 'sp-dup.example.test' } });
+    fireEvent.click(within(dlg).getByTestId('sp-name-add'));
+    await waitFor(() => expect(within(dlg).getAllByTestId('sp-server')).toHaveLength(2));
+    const dup = within(dlg).getAllByTestId('sp-server')[1];
+    expect(dup).toHaveAttribute('data-action', 'skip');
+    expect(within(dup).getByTestId('sp-ambiguous')).toBeInTheDocument();
+    fireEvent.change(within(dup).getByTestId('sp-action'), { target: { value: 'link' } });
+    expect(within(dlg).getByTestId('sp-members-do')).toBeDisabled();
+    fireEvent.change(within(dup).getByTestId('sp-candidate'), { target: { value: '32' } });
+    fireEvent.click(within(dlg).getByTestId('sp-members-do'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true));
+    const body = calls.find((c) => c.method === 'POST' && c.url === MEMBERS)!.body as {
+      items: unknown[];
+      add_by_name: string[];
+    };
+    expect(body.items[1]).toEqual({
+      server: 'sp-dup.example.test',
+      action: 'link',
+      device_id: 32,
+      bind: ['windows_server', 'sharepoint_server'],
+    });
+    expect(body.add_by_name).toEqual(['sp-dup.example.test']);
+  });
+
+  it('viewer, farm identity not readable: the note, no "add by name" hint or action', async () => {
+    routes({ role: 'viewer', f: farm({ farm_id: null }) });
+    mount();
+    const card = await screen.findByTestId('sp-card');
+    expect(within(card).getByTestId('sp-manual')).toHaveTextContent('servers are added by hand');
+    expect(within(card).getByTestId('sp-manual')).not.toHaveTextContent('Confirm servers');
+    expect(within(card).queryByTestId('sp-members-open')).toBeNull();
+  });
+
+  it('Hebrew: the unreadable-identity confirm with names', async () => {
+    stubViewport(390);
+    routes({ lang: 'he', f: farm({ farm_id: null }) });
+    mount();
+    await waitFor(() => expect(i18n.language).toBe('he'));
+    const card = await screen.findByTestId('sp-card');
+    expect(within(card).getByTestId('sp-manual')).toHaveTextContent('הוסיפו אותם לפי שם');
+    fireEvent.click(within(card).getByTestId('sp-members-open'));
+    const dlg = await screen.findByTestId('sp-members-dialog');
+    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent('הוסיפו אותם לפי שם למטה');
+    expect(within(dlg).getByTestId('sp-add-by-name')).toHaveTextContent('הוספת שרתים לפי שם');
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), { target: { value: 'sp-new.example.test' } });
+    fireEvent.click(within(dlg).getByTestId('sp-name-add'));
+    const row = await within(dlg).findByTestId('sp-server');
+    expect(within(row).getByTestId('sp-source')).toHaveTextContent('נוסף לפי שם');
+    expect(row.querySelector('bdi')).toHaveAttribute('dir', 'ltr');
   });
 
   it('Hebrew at phone width: texts in Hebrew, names and builds LTR', async () => {

@@ -10,7 +10,7 @@
 // problem counts and the member-check cap. Every limit names its setting. Viewers see no actions.
 // Nothing is requested while `infra_applications` is OFF.
 import { useState } from 'react';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -34,6 +34,7 @@ import { StatusBadge, StatusGlyph } from '../../Status';
 import { useToast } from '../../toast';
 import { Button, Card, cx, ErrorBox, Loading, Modal, Notice } from '../../ui';
 import {
+  AddByNameField,
   initialSharePointMembers,
   productName,
   SettingName,
@@ -86,23 +87,28 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 /**
- * The member confirm from the card: the stored rows (`GET …/members/preview`, no remote call), the
- * shared editor, then `POST …/members` (built at the click). New devices: the farm device's group.
+ * The member confirm from the card: the stored rows (`GET …/members/preview`, no remote call) plus
+ * servers added by name (`add_by_name`, DNS names, ≤ 50 — the only way in when the farm identity is
+ * not readable), the shared editor (a name with several matches: skip with candidates), then
+ * `POST …/members` with the same names (built at the click). New devices: the farm device's group.
  */
 function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () => void }) {
   const ti = useInfraT();
   const toast = useToast();
   const qc = useQueryClient();
+  const [names, setNames] = useState<string[]>([]);
   const pv = useQuery({
-    queryKey: qkSharePoint.membersPreview(farm.binding_id, []),
-    queryFn: () => sharePointApi.membersPreview(farm.binding_id),
+    queryKey: qkSharePoint.membersPreview(farm.binding_id, names),
+    queryFn: () => sharePointApi.membersPreview(farm.binding_id, names),
+    placeholderData: keepPreviousData,
   });
   const dev = useQuery({ queryKey: qk.device(farm.device_id), queryFn: () => endpoints.device(farm.device_id) });
   const [edited, setEdited] = useState<SharePointMembersChoice | null>(null);
   const rows = pv.data?.items ?? [];
   const value = edited ?? initialSharePointMembers(rows);
   const confirm = useMutation({
-    mutationFn: (items: SharePointMemberItem[]) => sharePointApi.members(farm.binding_id, items),
+    mutationFn: ({ items, addByName }: { items: SharePointMemberItem[]; addByName: string[] }) =>
+      sharePointApi.members(farm.binding_id, items, addByName),
     onSuccess: (r) => {
       toast.push(
         'success',
@@ -136,9 +142,14 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
           <Button onClick={onClose}>{ti('dash.set.cancel')}</Button>
           <Button
             variant="primary"
-            disabled={!pv.data || !rows.length || membersInvalid(rows, value)}
+            disabled={!pv.data || pv.isPlaceholderData || !rows.length || membersInvalid(rows, value)}
             busy={confirm.isPending}
-            onClick={() => confirm.mutate(sharePointMembersBody(rows, value, dev.data?.group_id ?? null))}
+            onClick={() =>
+              confirm.mutate({
+                items: sharePointMembersBody(rows, value, dev.data?.group_id ?? null),
+                addByName: names,
+              })
+            }
             data-testid="sp-members-do"
           >
             {ti('s6.card.membersDo')}
@@ -147,6 +158,19 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
       }
     >
       <div className="grid gap-3">
+        {!farm.farm_id && (
+          <Notice tone="info" className="text-[13px]">
+            <span data-testid="sp-members-manual">{ti('s7.card.byNameManual')}</span>
+          </Notice>
+        )}
+        <AddByNameField
+          names={names}
+          onChange={(n) => {
+            setNames(n);
+            // the rows change with the names: the choices start again from the new proposal
+            setEdited(null);
+          }}
+        />
         {pv.isLoading && <Loading />}
         <ErrorBox error={pv.error} />
         {pv.data && rows.length === 0 && (
@@ -421,6 +445,7 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
           {!farm.farm_id && (
             <p className="m-0 text-[13px] text-ink-muted" data-testid="sp-manual">
               {ti('s7.card.manualOnly')}
+              {isAdmin && <> {ti('s7.card.manualHow')}</>}
             </p>
           )}
           {isAdmin && (

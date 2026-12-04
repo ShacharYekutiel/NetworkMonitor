@@ -225,6 +225,99 @@ export function SettingName({ setting, testId }: { setting: string; testId?: str
   );
 }
 
+/**
+ * Servers to add by name (the bind dialog's seed step and the farm card's member confirm): DNS host
+ * names only, unique, at most ADD_BY_NAME_MAX (the API's limit, said); the rest are listed as refused.
+ */
+export function AddByNameField({
+  names,
+  onChange,
+}: {
+  names: string[];
+  onChange: (names: string[]) => void;
+}) {
+  const ti = useInfraT();
+  const [typed, setTyped] = useState('');
+  const [bad, setBad] = useState<string[]>([]);
+  const add = () => {
+    const r = addNames(names, typed);
+    setBad(r.bad);
+    if (r.names.length !== names.length) onChange(r.names);
+    setTyped(r.bad.join(' '));
+  };
+  return (
+    <div className="grid gap-1.5" data-testid="sp-add-by-name">
+      <span className="text-[13.5px] text-ink-muted">{ti('s7.byName.label')}</span>
+      {names.length > 0 && (
+        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          {names.map((n) => (
+            <li
+              key={n}
+              className="inline-flex items-center gap-1 rounded-full bg-chip py-0.5 pe-1 ps-2.5 text-[13px]"
+              data-testid="sp-name"
+            >
+              <bdi dir="ltr">{n}</bdi>
+              <button
+                type="button"
+                aria-label={ti('f0.bind.tagRemove', { value: n })}
+                onClick={() =>
+                  onChange(names.filter((x) => x !== n))
+                }
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <span className="flex flex-wrap items-center gap-2">
+        <Input
+          dir="ltr"
+          aria-label={ti('s7.byName.label')}
+          value={typed}
+          placeholder="sp-app2.example.test"
+          disabled={names.length >= ADD_BY_NAME_MAX}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          className="min-w-0 max-w-xs flex-1"
+          data-testid="sp-name-input"
+        />
+        <Button
+          size="sm"
+          onClick={add}
+          disabled={!typed.trim() || names.length >= ADD_BY_NAME_MAX}
+          data-testid="sp-name-add"
+        >
+          {ti('s7.byName.add')}
+        </Button>
+      </span>
+      <span className="text-xs text-ink-subtle" data-testid="sp-name-limit">
+        {ti('s7.byName.hint', {
+          n: formatNumber(names.length, 0),
+          max: formatNumber(ADD_BY_NAME_MAX, 0),
+        })}
+      </span>
+      {bad.length > 0 && (
+        <span role="alert" className="text-xs text-status-down" data-testid="sp-name-bad">
+          {ti('s7.byName.bad')}{' '}
+          {bad.map((b, i) => (
+            <span key={b}>
+              {i > 0 && ', '}
+              <bdi dir="ltr">{b}</bdi>
+            </span>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------
 // Seed picker (before the dry run)
 // ---------------------------------------------------------------------------------------------
@@ -260,14 +353,6 @@ export function SharePointSeedPicker({
   const sp = new Map<number, string>();
   for (const b of spBindings.data?.items ?? []) if (!sp.has(b.device.id)) sp.set(b.device.id, b.device.name);
   const others = (winrm.data?.items ?? []).filter((h) => !sp.has(h.device_id));
-  const [typed, setTyped] = useState('');
-  const [bad, setBad] = useState<string[]>([]);
-  const add = () => {
-    const r = addNames(value.addByName, typed);
-    setBad(r.bad);
-    if (r.names.length !== value.addByName.length) onChange({ ...value, addByName: r.names });
-    setTyped(r.bad.join(' '));
-  };
   const loaded = spBindings.isSuccess && (!serversOn || winrm.isSuccess);
   if (!on) return null;
   return (
@@ -335,75 +420,10 @@ export function SharePointSeedPicker({
         </Notice>
       )}
 
-      <div className="grid gap-1.5" data-testid="sp-add-by-name">
-        <span className="text-[13.5px] text-ink-muted">{ti('s7.byName.label')}</span>
-        {value.addByName.length > 0 && (
-          <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-            {value.addByName.map((n) => (
-              <li
-                key={n}
-                className="inline-flex items-center gap-1 rounded-full bg-chip py-0.5 pe-1 ps-2.5 text-[13px]"
-                data-testid="sp-name"
-              >
-                <bdi dir="ltr">{n}</bdi>
-                <button
-                  type="button"
-                  aria-label={ti('f0.bind.tagRemove', { value: n })}
-                  onClick={() =>
-                    onChange({ ...value, addByName: value.addByName.filter((x) => x !== n) })
-                  }
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <span className="flex flex-wrap items-center gap-2">
-          <Input
-            dir="ltr"
-            aria-label={ti('s7.byName.label')}
-            value={typed}
-            placeholder="sp-app2.example.test"
-            disabled={value.addByName.length >= ADD_BY_NAME_MAX}
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                add();
-              }
-            }}
-            className="min-w-0 max-w-xs flex-1"
-            data-testid="sp-name-input"
-          />
-          <Button
-            size="sm"
-            onClick={add}
-            disabled={!typed.trim() || value.addByName.length >= ADD_BY_NAME_MAX}
-            data-testid="sp-name-add"
-          >
-            {ti('s7.byName.add')}
-          </Button>
-        </span>
-        <span className="text-xs text-ink-subtle" data-testid="sp-name-limit">
-          {ti('s7.byName.hint', {
-            n: formatNumber(value.addByName.length, 0),
-            max: formatNumber(ADD_BY_NAME_MAX, 0),
-          })}
-        </span>
-        {bad.length > 0 && (
-          <span role="alert" className="text-xs text-status-down" data-testid="sp-name-bad">
-            {ti('s7.byName.bad')}{' '}
-            {bad.map((b, i) => (
-              <span key={b}>
-                {i > 0 && ', '}
-                <bdi dir="ltr">{b}</bdi>
-              </span>
-            ))}
-          </span>
-        )}
-      </div>
+      <AddByNameField
+        names={value.addByName}
+        onChange={(addByName) => onChange({ ...value, addByName })}
+      />
     </section>
   );
 }

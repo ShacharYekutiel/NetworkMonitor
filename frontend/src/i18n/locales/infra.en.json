@@ -2825,7 +2825,7 @@
       "manualOnly": "The farm identity could not be read: servers are added by hand and changes are not noticed.",
       "membersOpen": "Confirm servers…",
       "membersTitle": "Servers of {{name}}",
-      "membersNone": "No server with this farm's identity is stored. Bind SharePoint Server to the servers first.",
+      "membersNone": "No server to confirm yet. Add servers by name above, or bind SharePoint Server to the servers first.",
       "membersDone": "Linked {{linked}}, created {{created}}, skipped {{skipped}}.",
       "webAppsNone": "No web application is checked. Add them in the binding's parameters.",
       "ms": "{{ms}} ms",
@@ -2854,7 +2854,9 @@
       "cdbOverDown_one": "{{n}} larger than {{gb}} GB (red), set by",
       "cdbOverDown_other": "{{n}} larger than {{gb}} GB (red), set by",
       "cdbNoRed": "No red size limit: 0 in",
-      "cdbShownOnly": "Sizes are marked in the table only; the databases' own alerts come from the SQL Server instance."
+      "cdbShownOnly": "Sizes are marked in the table only; the databases' own alerts come from the SQL Server instance.",
+      "byNameManual": "This farm's identity could not be read, so its servers are not found automatically: add them by name below.",
+      "manualHow": "Add them by name in “Confirm servers…”."
     },
     "views": {
       "hidden_one": "{{n}} row hidden: on a device you cannot see.",
