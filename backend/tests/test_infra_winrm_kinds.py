@@ -33,6 +33,7 @@ from netmon.infra.kinds import (
 from netmon.infra.kinds.base import KindFieldError
 from netmon.infra.winrm import catalog, run, wsman
 from netmon.templates import schema2
+from tests.conftest import requires_db
 from tests.test_infra_wsman import FAULTS, _fault, _reply, _wsman_fault
 
 WINRM_KINDS = (
@@ -799,29 +800,117 @@ async def test_event_log_cleared_restarts_from_the_lookback() -> None:
     )
 
 
-async def test_event_log_more_than_max_rows_keeps_the_newest_and_says_so() -> None:
-    page1 = _items(_ev(50), _ev(49), end=False)
-    page2 = _items(_ev(48), _ev(47), end=False, op="Pull")
+def _pages(*pages: list[int]) -> Callable[[str, str, bytes], bytes]:
+    """An Enumerate answer and Pull answers holding these record numbers, in this order."""
+    answers = [
+        _items(
+            *[_ev(r) for r in recs], end=i == len(pages) - 1, op="Enumerate" if i == 0 else "Pull"
+        )
+        for i, recs in enumerate(pages)
+    ]
+    it = iter(answers)
+    return lambda *_a: next(it)
 
-    def handler(action: str, _t: str, _b: bytes) -> bytes:
-        return page1 if action == "Enumerate" else page2
 
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [[50, 49], [48, 47]],  # newest first
+        [[47, 48], [49, 50]],  # oldest first
+        [[48, 50], [47, 49]],  # mixed
+    ],
+    ids=["newest_first", "oldest_first", "mixed"],
+)
+async def test_event_log_keeps_the_newest_whatever_the_order(pages: list[list[int]]) -> None:
     res, ep, _ = await _run(
         "event_log",
         {"log": "System", "max_rows": 3},
-        handler,
+        _pages(*pages),
         cursor={"log": "System", "record": 10},
     )
     assert [r["record"] for r in res.rows] == [50, 49, 48] and res.truncated is False
     assert res.cursor == {"log": "System", "record": 50}
+    assert res.skipped == 1
     assert (
         res.message
-        == "more than 3 System events since the last collection: the newest 3 are kept, older ones are skipped"
+        == "1 older System event since the last collection skipped (max_rows 3); the newest 3 are kept"
+    )
+    assert [a for a, _t in ep.requests] == [
+        "Enumerate",
+        "Pull",
+    ]  # read to the end, nothing released
+
+
+async def test_event_log_wrapped_record_numbers_sort_by_time() -> None:
+    old = {**_ev(4294967290), "TimeWritten": "20261204095000.000000+000"}
+    new = {**_ev(3), "TimeWritten": "20261204095900.000000+000"}
+    res, _ep, _ = await _run(
+        "event_log", {"log": "System", "max_rows": 1}, lambda *_a: _items(new, old)
+    )
+    assert [r["record"] for r in res.rows] == [3] and res.skipped == 1
+    assert res.cursor == {"log": "System", "record": 3}
+
+
+async def test_event_log_hard_row_cap_says_at_least() -> None:
+    """infra_query_max_rows reached: the rest of the answer is not read (released) and the
+    count is a lower bound."""
+    pages = _pages([5, 1], [4, 2], [3])
+    res, ep, _ = await _run(
+        "event_log", {"log": "System", "max_rows": 2}, pages, ctx=ExecCtx(query_max_rows=4)
+    )
+    assert [r["record"] for r in res.rows] == [5, 4] and res.skipped == 3
+    assert (
+        res.message
+        == "at least 3 older System events since the last collection skipped (max_rows 2); the newest 2 are kept"
     )
     assert [a for a, _t in ep.requests] == ["Enumerate", "Pull", "Release"]
-    # infra_query_max_rows caps max_rows too
-    res, _ep, _ = await _run("event_log", {"log": "System"}, handler, ctx=ExecCtx(query_max_rows=2))
-    assert len(res.rows) == 2  # fmt: skip
+
+
+def test_skipped_round_trips_and_defaults() -> None:
+    from netmon.infra.collector.interface import QueryResult, to_dict
+
+    q = QueryResult("q", 1, "ok", skipped=7)
+    assert QueryResult.from_dict(to_dict(q)).skipped == 7
+    d = to_dict(QueryResult("q", 1, "ok"))
+    d.pop("skipped")
+    assert QueryResult.from_dict(d).skipped == 0
+
+
+@pytest.fixture
+async def storage(rt: Any, admin: httpx.AsyncClient) -> Any:
+    rt.features.values["infra_storage"] = True
+    try:
+        yield admin
+    finally:
+        rt.features.values.pop("infra_storage", None)
+
+
+@requires_db
+async def test_skipped_events_are_counted_in_the_summary_event(
+    rt: Any, storage: httpx.AsyncClient
+) -> None:
+    """The vendor-events writer adds the kind's skipped count to its one summary event."""
+    from netmon.infra.collector import writer as fw
+    from netmon.infra.collector.interface import CollectResult, QueryResult
+    from tests.test_infra_vendor_events import SENSOR_DEF, _row, _setup, _vendor
+
+    ids = await _setup(rt, storage, "win-busy")
+    at = datetime.now(UTC).isoformat()
+    q = QueryResult(
+        "ems",
+        ids["binding"],
+        "ok",
+        rows=[_row(i) for i in range(5)],
+        cursor={"value": "c1"},
+        skipped=40,
+    )
+    res = CollectResult("j", "storage_api", ids["device"], at, at, "ok", results=[q])
+    t = fw.Target(ids["sensor"], "sensor", "ems", binding_id=ids["binding"], definition=SENSOR_DEF)
+    await fw.apply_batch(rt, [fw.WriteItem(result=res, targets=[t])])
+    await rt.drain()
+    got = await _vendor(rt, ids["device"])
+    assert len(got) == 6
+    assert got[-1]["message"] == "EMS: 40 more events in this collection, not stored individually"
 
 
 async def test_event_log_lookback_setting() -> None:

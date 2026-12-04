@@ -15,10 +15,12 @@ first run and a lost cursor read `TimeWritten ≥ now − infra_eventlog_lookbac
 newer came back, the cursor's own record is looked up once: gone means the log was cleared (or
 wrapped) → read from the look-back again, with one status note.
 
-Reading (reported): more than `max_rows` events since the last collection keeps the newest
-`max_rows` (WMI answers this class newest first — **unverified**, IT.8.13-2), advances the
-cursor past them and says so in the result's message; a `truncated` result would never advance
-the S2 cursor and a busy log would be stuck."""
+Order and loss (lead ruling on S3-03 reading 1): the answer's order is not relied on. Up to
+`infra_query_max_rows` entries are read, sorted here by RecordNumber (by TimeWritten, then
+RecordNumber, when the record numbers wrapped), and the newest `max_rows` are kept; the cursor
+moves past them. How many older entries were skipped is said in the result's message and
+carried in `QueryResult.skipped`, which the vendor-events writer adds to its summary event: a
+busy log is visibly lossy, never silently."""
 
 from __future__ import annotations
 
@@ -167,10 +169,9 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     notes: list[str] = []
 
     async def read(cursor_record: int | None) -> tuple[list[dict[str, Any]], bool]:
+        # up to infra_query_max_rows: the order of the answer is not relied on (sorted below)
         text = wql.select("Win32_NTLogEvent", PROPERTIES, where_of(f, cursor_record, since))
-        raw, truncated = await run.enumerate_rows(
-            session, q, ctx, run.CIMV2, text, max_rows=max_rows
-        )
+        raw, truncated = await run.enumerate_rows(session, q, ctx, run.CIMV2, text)
         return run.rows_out(raw, ctx, None), truncated
 
     try:
@@ -192,20 +193,37 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return run.result(q, started, run.status_of(exc, session), message=exc.message)
     except wql.WqlError as exc:
         return run.result(q, started, "error", message=str(exc))
-    out = [row_of(r, log, ctx.cell_max_chars) for r in rows]
-    out.sort(key=lambda r: r["record"] if isinstance(r["record"], int) else -1, reverse=True)
-    if truncated:
+    out = newest_first([row_of(r, log, ctx.cell_max_chars) for r in rows])
+    kept = out[:max_rows]
+    skipped = len(out) - len(kept) + (1 if truncated else 0)
+    if skipped:
+        least = "at least " if truncated else ""
         notes.append(
-            f"more than {max_rows} {log} events since the last collection: the newest "
-            f"{max_rows} are kept, older ones are skipped"
+            f"{least}{skipped} older {log} event{'s' if skipped != 1 else ''} since the last "
+            f"collection skipped (max_rows {max_rows}); the newest {len(kept)} are kept"
         )
-    records = [r["record"] for r in out if isinstance(r["record"], int)]
-    new_rec = max(records) if records else rec
+    new_rec = kept[0]["record"] if kept and isinstance(kept[0]["record"], int) else rec
     cursor = {"log": log, "record": new_rec} if new_rec is not None else None
     return run.result(
-        q, started, "ok", rows=out, truncated=False, cursor=cursor,
-        message="; ".join(notes) or None,
+        q, started, "ok", rows=kept, truncated=False, cursor=cursor,
+        message="; ".join(notes) or None, skipped=skipped,
     )  # fmt: skip
+
+
+WRAP_SPAN = 2**31  # record numbers further apart than this have wrapped (32-bit counter)
+
+
+def newest_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """By RecordNumber, newest first; when the record numbers wrapped (their span is above
+    half the 32-bit range), by TimeWritten, then RecordNumber."""
+    recs = [r["record"] for r in rows if isinstance(r.get("record"), int)]
+    wrapped = bool(recs) and max(recs) - min(recs) > WRAP_SPAN
+
+    def key(r: dict[str, Any]) -> tuple[str, int]:
+        rec = r["record"] if isinstance(r.get("record"), int) else -1
+        return (str(r.get("time") or "") if wrapped else "", rec)
+
+    return sorted(rows, key=key, reverse=True)
 
 
 def describe(fields: Mapping[str, Any]) -> str:

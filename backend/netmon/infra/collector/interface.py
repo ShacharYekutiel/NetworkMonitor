@@ -130,6 +130,9 @@ class QueryResult:
     message: str | None = None
     cursor: dict[str, Any] | None = None
     duration_ms: int = 0
+    # [infra-S3] rows the kind read but did not return (e.g. older event-log entries beyond the
+    # query's max_rows): counted into the vendor-events summary, never silent
+    skipped: int = 0
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> QueryResult:
@@ -145,6 +148,7 @@ class QueryResult:
             message=d.get("message"),
             cursor=d.get("cursor"),
             duration_ms=int(d.get("duration_ms", 0)),
+            skipped=int(d.get("skipped", 0) or 0),
         )
 
 

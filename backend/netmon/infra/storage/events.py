@@ -223,6 +223,7 @@ async def write_events(
             None,
         )
         keep, rest = pick(decl, q.rows, max_per_poll)
+        rest += max(0, int(getattr(q, "skipped", 0) or 0))  # [infra-S3] read but not returned
         sev_on = severity_svc.session_enabled(session)
         for row in keep:
             new_status = NEW_STATUS[level_of(decl, row)]
