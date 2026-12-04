@@ -15,7 +15,10 @@
 #   tests/sim/kdc/setup_kdc.sh psrp DIR [USER...] < password   [infra-S6] S6-Q5, additive: the Exchange PSRP set
 #       (after `start`): services HTTP/<fqdn> of the organisation's servers (tests/sim/psrp/org.py; keytab
 #       DIR/psrp.keytab, aes256 + aes128), HTTP/host-1..8.example.invalid (a served capture's placeholders) and the
-#       users (default svc-exch) with the password from stdin, as `winrm`.
+#       users (default svc-exch) with the password from stdin, as `winrm`. psrp.keytab also holds HTTP/localhost
+#       (`-norandkey`: http.keytab stays valid) and each service name in $KDC_PSRP_EXTRA_SPNS (space-separated; created
+#       when missing, never re-keyed): an initiator's krb5 >= 1.18 qualifies a short host name with the DNS search
+#       domain (qualify_shortname), so on a CI runner a device at `localhost` asks for HTTP/localhost.<search domain>.
 # Principals: HTTP/localhost, HTTP/127.0.0.1, HTTP/netmon.test (service; keytab DIR/http.keytab, aes256 + aes128),
 # users jdoe, asmith, nogroup, olduser (the 2b-3 fake-AD fixture names; password "Kerb-pass-1"), and a second
 # keytab DIR/rc4.keytab (rc4-hmac only, for the rc4_only warning). Wrong-realm test: configure
@@ -168,6 +171,13 @@ psrp)
   for s in "${SPNS[@]}"; do exists "$s" || kq "addprinc -randkey $s"; done
   rm -f "$DIR/psrp.keytab"
   kq "ktadd -k $DIR/psrp.keytab -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal ${SPNS[*]}"
+  # the member devices at `localhost` (and their qualified names): their existing keys, never re-keyed
+  read -r -a EXTRA <<<"HTTP/localhost ${KDC_PSRP_EXTRA_SPNS:-}"
+  for s in "${EXTRA[@]}"; do
+    exists "$s" || kq "addprinc -randkey -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal $s"
+    kq "ktadd -norandkey -k $DIR/psrp.keytab $s"
+    exists "$s" || { echo "setup_kdc: principal $s not created" >&2; exit 1; }
+  done
   for u in "${USERS[@]}"; do
     if exists "$u"; then kpw "cpw $u"; else kpw "addprinc $u"; fi
   done
@@ -177,8 +187,12 @@ psrp)
     || { echo "setup_kdc: psrp user ${USERS[0]} cannot get a ticket" >&2; exit 1; }
   kvno -c "FILE:$DIR/ccache_psrp_probe" "${SPNS[0]}" >/dev/null 2>&1 \
     || { echo "setup_kdc: no service ticket for ${SPNS[0]}" >&2; exit 1; }
+  for s in "${EXTRA[@]}"; do
+    kvno -c "FILE:$DIR/ccache_psrp_probe" -k "$DIR/psrp.keytab" "$s" >/dev/null 2>&1 \
+      || { echo "setup_kdc: no service ticket for $s, or psrp.keytab does not decrypt it" >&2; exit 1; }
+  done
   rm -f "$DIR/ccache_psrp_probe"
-  echo "export KDC_PSRP_SPNS=\"${SPNS[*]}\""
+  echo "export KDC_PSRP_SPNS=\"${SPNS[*]} ${EXTRA[*]}\""
   echo "export KDC_PSRP_KEYTAB=$DIR/psrp.keytab"
   echo "export KDC_PSRP_USERS=\"${USERS[*]}\"" ;;
 *) echo "usage: $0 start|stop|kinit|env|winrm|psrp DIR" >&2; exit 2 ;;

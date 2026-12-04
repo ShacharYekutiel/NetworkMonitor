@@ -4,8 +4,10 @@
 //   run.sh test CA, a per-run password on stdin) and its search / write logs;
 // - the PSRP stub (tests/sim/psrp/stub.py) as QA-EXSE-01 on 127.0.0.1, Kerberos from run.sh's KDC sim
 //   (`setup_kdc.sh psrp`, a per-run password). The product takes the SPN from the device's host, so the member
-//   devices are `localhost` and the stub's keytab also holds `HTTP/localhost` (from the KDC's own http.keytab,
-//   merged with ktutil into a private copy: the shared KDC dir is not changed beyond `setup_kdc.sh psrp`);
+//   devices are `localhost`: `setup_kdc.sh psrp` puts `HTTP/localhost` into psrp.keytab and, through
+//   KDC_PSRP_EXTRA_SPNS, the name the product's krb5 really asks for. krb5 >= 1.18 qualifies the short name with the
+//   DNS search domain (a CI runner's `….internal.cloudapp.net`: `HTTP/localhost.<domain>`), so that name is computed
+//   here with the backend's own gssapi and the product's [libdefaults] (backend/netmon/kerberos_conf.py);
 // - the WS-Man sim with an Exchange server overlay (`--exchange`), the SMTP sinks on 127.0.0.1:25 / :587 (STARTTLS,
 //   `--no-mail`) and the HTTPS endpoints target on 127.0.0.1:443 (`--exchange`): the `exchange_server` and
 //   `exchange_endpoints` bindings of a member at `localhost`. Their certificate expires in CERT_DAYS days (item 25);
@@ -149,20 +151,44 @@ export type PsrpStub = Proc & {
   dir: string;
 };
 
-/** The KDC of run.sh (`$KDC_DIR`): adds the PSRP principals (svc-exch with this run's password) and makes the stub's
- *  private keytab (the organisation's SPNs + HTTP/localhost). */
+/** The service name(s) the product's GSS initiator forms for `HTTP@<host>` (a hostbased name, as
+ *  backend/netmon/infra/winrm/gss.py), under the [libdefaults] the product writes (kerberos_conf.py: no
+ *  qualify_shortname, so krb5 >= 1.18 appends the DNS search domain to a short name). Without the realm. */
+export function initiatorSpns(host: string): string[] {
+  const dir = mkdtempSync(join(tmpdir(), 'qa-spn-'));
+  try {
+    writeFileSync(join(dir, 'krb5.conf'), '[libdefaults]\n    dns_canonicalize_hostname = false\n    rdns = false\n    dns_lookup_realm = false\n');
+    const code = [
+      'import sys, gssapi',
+      'n = gssapi.Name("HTTP@" + sys.argv[1], gssapi.NameType.hostbased_service)',
+      'print(str(n.canonicalize(gssapi.MechType.kerberos)).split("@")[0])',
+    ].join('\n');
+    const r = spawnSync(PY, ['-I', '-c', code, host], { encoding: 'utf8', env: { ...process.env, KRB5_CONFIG: join(dir, 'krb5.conf') } });
+    if (r.status !== 0) throw new Error(`initiator SPN of ${host}: ${r.stderr}`);
+    const spn = r.stdout.trim();
+    if (!/^HTTP\/[A-Za-z0-9.-]+$/.test(spn)) throw new Error(`initiator SPN of ${host}: unexpected "${spn}"`);
+    return [...new Set([`HTTP/${host}`, spn])];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The KDC of run.sh (`$KDC_DIR`): adds the PSRP principals (svc-exch with this run's password, the organisation's
+ *  SPNs, the members' `localhost` names as the product forms them) and copies krb5.conf + psrp.keytab into the stub's
+ *  private dir (the next `setup_kdc.sh psrp` re-writes the shared keytab). */
 function psrpKdc(password: string): { dir: string; kdcPort: number } {
   const kdc = process.env.KDC_DIR;
   if (!kdc) throw new Error('KDC_DIR is not set: run.sh found no krb5kdc');
-  const r = spawnSync('bash', [join(SIM, 'kdc', 'setup_kdc.sh'), 'psrp', kdc], { input: `${password}\n`, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`setup_kdc.sh psrp: ${r.stderr}`);
+  const extra = initiatorSpns('localhost').join(' ');
+  const r = spawnSync('bash', [join(SIM, 'kdc', 'setup_kdc.sh'), 'psrp', kdc], {
+    input: `${password}\n`,
+    encoding: 'utf8',
+    env: { ...process.env, KDC_PSRP_EXTRA_SPNS: extra },
+  });
+  if (r.status !== 0) throw new Error(`setup_kdc.sh psrp (extra ${extra}): ${r.stderr}`);
   const dir = mkdtempSync(join(tmpdir(), 'qa-psrp-'));
   copyFileSync(join(kdc, 'krb5.conf'), join(dir, 'krb5.conf'));
-  const kt = spawnSync('ktutil', [], {
-    input: `rkt ${join(kdc, 'psrp.keytab')}\nrkt ${join(kdc, 'http.keytab')}\nwkt ${join(dir, 'psrp.keytab')}\nquit\n`,
-    encoding: 'utf8',
-  });
-  if (kt.status !== 0) throw new Error(`ktutil: ${kt.stderr}`);
+  copyFileSync(join(kdc, 'psrp.keytab'), join(dir, 'psrp.keytab'));
   const m = /kdc\s*=\s*127\.0\.0\.1:(\d+)/.exec(readFileSync(join(kdc, 'krb5.conf'), 'utf8'));
   if (!m) throw new Error('no KDC port in krb5.conf');
   return { dir, kdcPort: Number(m[1]) };
