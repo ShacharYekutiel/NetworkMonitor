@@ -107,10 +107,37 @@ class PinningBackend(httpcore.AsyncNetworkBackend):
         await self.inner.sleep(seconds)
 
 
-def client(secret: Mapping[str, Any] | None, **kwargs: Any) -> httpx.AsyncClient:
-    """An egress-guarded httpx client with the TLS of `secret` (verify / CA / pin)."""
+def load_client_cert(ctx: ssl.SSLContext, cert_pem: str, key_pem: str) -> None:
+    """[infra-S3] A TLS client certificate from PEM text: OpenSSL loads files only, so both are
+    written to a private temporary directory (0600) and removed right after loading; the key
+    stays in the context's memory."""
+    import os
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="netmon-cert-") as d:
+        paths = []
+        for name, text in (("c.pem", cert_pem), ("k.pem", key_pem)):
+            path = os.path.join(d, name)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(text)
+            paths.append(path)
+        ctx.load_cert_chain(paths[0], paths[1])
+
+
+def client(
+    secret: Mapping[str, Any] | None,
+    *,
+    client_cert: tuple[str, str] | None = None,
+    **kwargs: Any,
+) -> httpx.AsyncClient:
+    """An egress-guarded httpx client with the TLS of `secret` (verify / CA / pin) and, for
+    [infra-S3] WinRM certificate authentication, a client certificate (PEM, key)."""
     s = dict(secret or {})
-    c = httpx.AsyncClient(verify=tls_context(s), **kwargs)
+    tls = tls_context(s)
+    if client_cert is not None:
+        load_client_cert(tls, client_cert[0], client_cert[1])
+    c = httpx.AsyncClient(verify=tls, **kwargs)
     pin = s.get("pinned_sha256")
     if pin:
         pool = c._transport._pool  # type: ignore[attr-defined]  # noqa: SLF001

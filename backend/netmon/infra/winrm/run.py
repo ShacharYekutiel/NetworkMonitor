@@ -78,6 +78,17 @@ def rows_out(
     return out
 
 
+async def client_of(session: Any, ctx: ExecCtx) -> Any:
+    """The session's client under the installation's protections (`WinrmSession.ensure`)."""
+    ensure = getattr(session, "ensure", None)
+    if ensure is not None:
+        return await ensure(ctx)
+    client = getattr(session, "client", None)
+    if client is None:
+        raise wsman.WsmanError("error", "the WinRM session is not open")
+    return client
+
+
 async def enumerate_rows(
     session: Any,
     q: ResolvedQuery,
@@ -88,9 +99,7 @@ async def enumerate_rows(
     max_rows: int | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Raw rows of one WQL query (raises `wsman.WsmanError`)."""
-    client = getattr(session, "client", None)
-    if client is None:
-        raise wsman.WsmanError("error", "the WinRM session is not open")
+    client = await client_of(session, ctx)
     lim = ws.limits(ctx, q.timeout_s)
     if max_rows is not None:
         lim = wsman.Limits(

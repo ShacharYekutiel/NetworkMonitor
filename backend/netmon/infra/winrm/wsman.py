@@ -83,12 +83,13 @@ class WsmanError(Exception):
     `denied`, `not_present`, `timeout`, `error`); `message` is sanitised."""
 
     def __init__(self, status: str, message: str, *, code: str | None = None,
-                 wmi_code: int | None = None) -> None:  # fmt: skip
+                 wmi_code: int | None = None, reason: str | None = None) -> None:  # fmt: skip
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code
         self.wmi_code = wmi_code
+        self.reason = reason  # [S3-02] IT.8.7 reason when known (Kerberos)
 
 
 # ------------------------------------------------------------------ escaping
@@ -405,7 +406,12 @@ def parse_invoke(root: ET.Element, method: str) -> dict[str, Any]:
 # ------------------------------------------------------------------ client
 class WsmanClient:
     """One endpoint (`https://host:port/wsman`) over an httpx client made by the session
-    (`tlspin.client`, redirects off). `secrets_` are redacted from every error text."""
+    (`tlspin.client`, redirects off). `secrets_` are redacted from every error text.
+
+    [S3-02] `auth` is an `httpx.Auth` (Basic) or None; `conn` a connection-bound context
+    (`auth.ConnAuth`: Kerberos / NTLM / SSPI) authenticated with an empty POST before the first
+    body and once more after a later 401; `encrypt` (HTTP): every body MS-WSMV encrypted and
+    every reply required encrypted; `headers`: fixed request headers (the certificate profile)."""
 
     def __init__(
         self,
@@ -413,46 +419,133 @@ class WsmanClient:
         url: str,
         auth: httpx.Auth | None,
         secrets_: Iterable[str] = (),
+        *,
+        conn: Any = None,
+        encrypt: bool = False,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         self.client = client
         self.url = url
         self.auth = auth
         self.secrets = tuple(s for s in secrets_ if s)
+        self.conn = conn
+        self.encrypt = bool(encrypt and conn is not None)
+        self.headers = dict(headers or {})
         self.sent: list[str] = []  # the operations sent (tests, capture)
 
-    async def send(self, env: Envelope, limits: Limits) -> ET.Element:
-        if env.op not in OPERATIONS:  # pragma: no cover - only the builders make envelopes
-            raise WsmanError("error", f"operation {env.op} is not allowed")
-        self.sent.append(env.op)
-        headers = {"Content-Type": "application/soap+xml;charset=UTF-8"}
+    async def _post(
+        self,
+        content: bytes,
+        headers: Mapping[str, str],
+        limits: Limits,
+        max_bytes: int | None = None,
+    ) -> tuple[int, str, bytes, list[str]]:
+        """(status, content type, body, WWW-Authenticate values) of one POST."""
         body = bytearray()
+        cap = limits.response_max_bytes if max_bytes is None else max_bytes
         try:
             async with self.client.stream(
                 "POST",
                 self.url,
-                content=env.xml.encode("utf-8"),
-                headers=headers,
+                content=content,
+                headers=dict(headers),
                 auth=self.auth,
                 timeout=limits.timeout_s + 10.0,
             ) as resp:
                 status = resp.status_code
                 ctype = resp.headers.get("content-type", "").lower()
-                if status == 401:
-                    raise WsmanError("auth_failed", "HTTP 401: authentication failed")
+                www = resp.headers.get_list("www-authenticate")
                 if 300 <= status < 400:
                     raise WsmanError("error", f"HTTP {status}: redirects are not followed")
                 async for chunk in resp.aiter_bytes():
                     body += chunk
-                    if len(body) > limits.response_max_bytes:
-                        raise WsmanError(
-                            "error", f"response larger than {limits.response_max_bytes} bytes"
-                        )
+                    if len(body) > cap:
+                        raise WsmanError("error", f"response larger than {cap} bytes")
         except httpx.TimeoutException:
             raise WsmanError("timeout", "timed out") from None
         except httpx.HTTPError as exc:
             raise WsmanError(
                 "error", sanitise(f"{type(exc).__name__}: {exc}", self.secrets)
             ) from None
+        return status, ctype, bytes(body), www
+
+    async def _step(self, token: bytes | None) -> bytes:
+        from netmon.infra.winrm import kerberos
+
+        try:
+            return bytes(await self.conn.step(token))
+        except kerberos.KerberosError as exc:
+            status = "auth_failed" if exc.reason == "auth_failed" else "error"
+            raise WsmanError(status, exc.message, reason=exc.reason) from None
+
+    async def _handshake(self, limits: Limits) -> None:
+        """Authenticate the connection with empty POSTs; the server's final token (mutual
+        authentication) must complete the context before any reply is trusted."""
+        from netmon.infra.winrm import auth as wauth
+
+        conn = self.conn
+        token = await self._step(None)
+        for _ in range(6):
+            hdrs = {**self.headers, "Authorization": conn.header(token)}
+            status, _ct, _b, www = await self._post(b"", hdrs, limits, 65_536)
+            if status == 200:
+                final = wauth.token_of(www, conn.scheme)
+                if final:
+                    await self._step(final)
+                if not conn.complete:
+                    raise WsmanError(
+                        "auth_failed", "the server's authentication could not be verified",
+                        reason="auth_failed",
+                    )  # fmt: skip
+                return
+            if status != 401:
+                raise WsmanError("error", f"HTTP {status} during authentication")
+            if conn.choose_scheme(www):  # only Kerberos offered: the same mechanism under it
+                conn.reset()
+                token = await self._step(None)
+                continue
+            nxt = wauth.token_of(www, conn.scheme)
+            if not nxt:
+                raise WsmanError(
+                    "auth_failed", "HTTP 401: authentication failed", reason="auth_failed"
+                )
+            token = await self._step(nxt)
+        raise WsmanError("auth_failed", "authentication did not finish", reason="auth_failed")
+
+    async def send(self, env: Envelope, limits: Limits) -> ET.Element:
+        from netmon.infra.winrm import auth as wauth
+
+        if env.op not in OPERATIONS:  # pragma: no cover - only the builders make envelopes
+            raise WsmanError("error", f"operation {env.op} is not allowed")
+        self.sent.append(env.op)
+        plain = env.xml.encode("utf-8")
+        for attempt in range(2):
+            if self.conn is not None and not self.conn.complete:
+                await self._handshake(limits)
+            headers = dict(self.headers)
+            if self.encrypt:
+                content = wauth.encrypt_body(self.conn, plain)
+                headers["Content-Type"] = wauth.ENC_CTYPE
+            else:
+                content = plain
+                headers["Content-Type"] = "application/soap+xml;charset=UTF-8"
+            status, ctype, body, _www = await self._post(content, headers, limits)
+            if status == 401 and self.conn is not None and attempt == 0:
+                self.conn.reset()  # the connection was dropped or its context expired: once more
+                continue
+            break
+        if status == 401:
+            raise WsmanError("auth_failed", "HTTP 401: authentication failed")
+        if ctype.startswith("multipart/encrypted"):
+            if self.conn is None:
+                raise WsmanError("error", "an encrypted answer to a request that was not encrypted")
+            try:
+                body = wauth.decrypt_body(self.conn, body)
+            except wauth.FramingError as exc:
+                raise WsmanError("error", str(exc)) from None
+            ctype = "application/soap+xml"
+        elif self.encrypt and body:
+            raise WsmanError("error", "the server answered an encrypted request in plain text")
         # a SOAP answer (or one without a type) is parsed: faults come with 400 / 500; anything
         # else (an HTML error page of a proxy or another service) is reported by its status
         soap = "xml" in ctype or (not ctype and status in (200, 400, 500))
@@ -461,7 +554,7 @@ class WsmanClient:
             raise WsmanError(
                 "error", f"HTTP {status}" if status != 200 else f"unexpected answer ({what})"
             )
-        root = parse_xml(bytes(body)) if body else None
+        root = parse_xml(body) if body else None
         if root is not None:
             fault = fault_of(root, self.secrets)
             if fault is not None:

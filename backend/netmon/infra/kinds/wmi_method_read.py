@@ -67,9 +67,10 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return await _pending_reboot(session, q, ctx, started)
     r = catalog.REFS[str(q.fields["ref"])]
     a = q.fields.get("args") or {}
-    client = getattr(session, "client", None)
-    if client is None:
-        return run.result(q, started, "error", message="the WinRM session is not open")
+    try:
+        client = await run.client_of(session, ctx)
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
     hive, sub = catalog.split_key(str(a["key"]))
     call: dict[str, Any] = {"hDefKey": hive, "sSubKeyName": sub}
     if r.takes_value:
@@ -116,9 +117,10 @@ async def _pending_reboot(
     from netmon.infra.winrm import run, wsman
     from netmon.infra.winrm import session as ws
 
-    client = getattr(session, "client", None)
-    if client is None:
-        return run.result(q, started, "error", message="the WinRM session is not open")
+    try:
+        client = await run.client_of(session, ctx)
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
     lim = ws.limits(ctx, q.timeout_s)
     row: dict[str, Any] = {}
     for field, method, key, value_name, signal in catalog.PENDING_REBOOT_READS:

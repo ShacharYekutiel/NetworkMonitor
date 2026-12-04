@@ -23,6 +23,7 @@ import pytest
 
 from netmon.infra.collector.interface import CollectFailure, DeviceRef, ExecCtx
 from netmon.infra.kinds import tlspin
+from netmon.infra.winrm import auth as auth_mod
 from netmon.infra.winrm import catalog, session, wql, wsman
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -624,21 +625,35 @@ def test_limits_from_settings() -> None:
 DEV = DeviceRef(1, "srv01", "srv01.example.test")
 
 
+STRICT = auth_mod.Policy()  # the protections' defaults: HTTPS only, NTLM off
+OPEN = auth_mod.Policy(https_only=False, ntlm_allowed=True)
+
+
 @pytest.mark.parametrize(
-    ("secret", "step", "cls", "text"),
+    ("secret", "policy", "step", "cls", "text"),
     [
-        ({}, "auth", "no_credentials", "No WinRM credentials"),
-        ({"auth": "basic"}, "auth", "no_credentials", "No WinRM credentials"),
-        ({"auth": "basic", "username": "u", "password": "p", "transport": "http"}, "connect", "protocol", "message encryption"),
-        ({"auth": "kerberos", "username": "u", "password": "p"}, "auth", "not_installed", "kerberos"),
-        ({"auth": "ntlm", "username": "u", "password": "p"}, "auth", "not_installed", "ntlm"),
+        ({}, STRICT, "auth", "no_credentials", "No WinRM credentials"),
+        ({"auth": "basic"}, STRICT, "auth", "no_credentials", "No WinRM credentials"),
+        ({"auth": "basic", "username": "u", "password": "p", "transport": "http"}, STRICT, "connect", "protocol",
+         "WinRM over HTTP is turned off (setting infra_winrm_https_only)"),
+        ({"auth": "basic", "username": "u", "password": "p", "transport": "http"}, OPEN, "connect", "protocol",
+         "basic authentication needs HTTPS"),
+        ({"auth": "certificate", "client_cert_pem": "x", "client_key_pem": "y", "transport": "http"}, OPEN, "connect",
+         "protocol", "certificate authentication needs HTTPS"),
+        ({"auth": "ntlm", "username": "u", "password": "p"}, STRICT, "auth", "protocol", "NTLM is turned off (setting infra_ntlm_allowed)"),
+        ({"auth": "kerberos", "username": "u", "password": "p"}, STRICT, "auth", "protocol", "Kerberos needs the server's DNS name"),
+        ({"auth": "service_identity"}, STRICT, "auth", "not_installed", "only on the native Windows install"),
+        ({"auth": "telnet", "username": "u"}, STRICT, "auth", "error", "unknown WinRM authentication telnet"),
     ],
 )  # fmt: skip
-async def test_session_rules(secret: dict[str, Any], step: str, cls: str, text: str) -> None:
-    s = session.WinrmSession()
+async def test_session_rules(
+    secret: dict[str, Any], policy: Any, step: str, cls: str, text: str
+) -> None:
+    s = session.WinrmSession(policy)
+    host = "192.0.2.10" if secret.get("auth") == "kerberos" else "srv01.example.test"
     with pytest.raises(CollectFailure) as e:
-        await s.open(DEV, secret)
-    assert (e.value.step, e.value.error_class) == (step, cls) and text in str(e.value)
+        await s.open(DeviceRef(1, "srv01", host), secret)
+    assert (e.value.step, e.value.error_class) == (step, cls) and text in str(e.value), str(e.value)
     assert s.client is None
 
 

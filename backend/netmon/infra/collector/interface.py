@@ -351,6 +351,8 @@ class ExecCtx:
     winrm_max_envelope_bytes: int = 512_000  # infra_winrm_max_envelope_bytes
     winrm_max_elements: int = 100  # infra_winrm_max_elements
     eventlog_lookback_s: float = 900.0  # infra_eventlog_lookback_s
+    winrm_https_only: bool = True  # infra_winrm_https_only (protection)
+    winrm_ntlm_allowed: bool = False  # infra_ntlm_allowed (protection)
 
 
 class SourceSession(Protocol):
