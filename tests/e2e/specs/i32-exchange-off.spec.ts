@@ -13,6 +13,7 @@
 //   Applications monitoring" (turning Applications off in the UI first confirms that the cmdlets will resume), and
 //   still nothing of S6 is visible or requested.
 // Restores every toggle / preference it changes and deletes what it creates.
+import { randomBytes } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
 import { INFRA_FEATURES, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
@@ -89,7 +90,7 @@ test.afterAll(async ({ browser }) => {
 });
 
 // ------------------------------------------------------------------------------------------------ API
-const pw = () => `qa-${uid('pw')}-${Math.random().toString(36).slice(2)}`;
+const pw = () => `qa-${uid('pw')}-${randomBytes(9).toString('base64url')}`; // node:crypto (CodeQL insecure randomness)
 for (const othersOn of [false, true]) {
   test(`API: every [infra-S6] endpoint 409 (infra_applications), ldap / psrp refused, templates not bindable — ${othersOn ? 'servers ON' : 'every area OFF'}`, async () => {
     if (othersOn) await setFeatures(admin, { infra_servers: true });
