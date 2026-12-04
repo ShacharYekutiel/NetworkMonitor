@@ -7096,3 +7096,458 @@ above `_warning_days` → `422` at the down key. Owner item 29 (role script vs s
 
 `docs/dev/infra-s6-plan.md` (NL-1…4 table; S6-01…10, S6-M, S6-D1, S6-F1…F4, S6-Q0…Q5, S6-AR). Migration
 **`0037_infra_exchange`** (provisional, after `0036_infra_sql`).
+
+### IT.12 [infra-S7] SharePoint Server
+
+Tag **[infra-S7]**. Design: infra-monitoring.md § 2.7 (services and applications), § 4.5 ("collected once"), § 4.6
+(SharePoint option B is **not** in S7: owner decision of 2026-12-02, "no cmdlets for SharePoint"), § 4.7 (rows
+`sharepoint_server` / `sharepoint_farm`), **§ 4.7.7**, § 8.3, § 8.4, § 9.1, § 10.1 row S7, § 11 (SharePoint SE at
+the owner's site; 2016 / 2019 not on real equipment). Plan and tasks: `docs/dev/infra-s7-plan.md`; owner stop:
+`docs/dev/infra-s7-stop.md`. Data model: data-model.md § [infra-S7]; API: api.md § [infra-S7]. Owner items 30–39
+(`infra-pending-owner.md`): each provisional default is a **setting** or a param default here (IT.12.12), so an
+answer is a settings change.
+
+**Feature toggle:** the existing area **`infra_applications`** (OFF by default). **No new toggle**: S7 adds no
+connection type, credential kind, write path or remote-execution path — it reads with S3's WinRM stack (R1), plain
+unauthenticated HTTP GETs and TLS handshakes (R1), and rows the S5 SQL binding already stored. Option B (SharePoint
+cmdlets) would have needed its own toggle; it is not built. OFF = exactly today: no WinRM query of the SharePoint
+templates, no web-application request, no member notice; stored rows kept; every [infra-S7] endpoint `409
+feature_disabled` (`details: [{"feature": "infra_applications"}]`). `sharepoint_server` also needs its collector's
+area as every WinRM template (`infra_servers` runs the WinRM collector; S6 rule).
+
+**Hard rule — the SharePoint databases are never read with SQL.** Microsoft does not support reading SharePoint
+databases directly (design § 4.7.7; the configuration database in particular). S7 therefore has **no `sql_query` at
+all**: the § 4.7 table row's "`sql_query` (not the configuration database)" is narrowed to "no SQL from S7"; content
+database size, state and backups are the **rows the `mssql_instance` binding already stores** (S5: server-level
+catalog views and `msdb` only, run in `master` / `msdb` context), shown through a foreign view (IT.12.8). Nothing is
+read twice (§ 4.5). A test asserts that no shipped template's `sql_query` has a `database` other than null / `master`
+/ `msdb`, and the TDS stub logs a violation for any statement in another database's context.
+
+**Reuse:**
+
+| Built by | S7 use |
+|---|---|
+| S3 WinRM stack (`wmi_class`, `perf_counter`, `event_log`, `service_state`, `wmi_method_read`, privilege state, simulator, capture) | `sharepoint_server`; one new composite catalog entry `registry.sharepoint_setup` |
+| F0 `http_get` + `tlspin` + egress guard; S6 `probe` (`tls_cert`) | web-application checks; two additive fields (`vhost`, response-header extract) |
+| S3-11 `object_list` params, `for_each` expansion, companions | the farm's list of web applications with per-URL settings |
+| S4 service device read **through its members**, `member_of` (source `winrm`), member preview / confirm / notices, `each_node` | the farm device; `each_member` (the HTTP counterpart of `each_node`) |
+| S5 `mssql_instance` `databases` set; S5 setting-backed bounds (`bounds_from`, `max_from`, `skip_when`, `status_from`) | content databases (foreign view); every owner-item threshold |
+| F0 views engine ("a list of bindings of the view's template", chosen by the caller); S2-15 visibility rule | foreign views: the farm shows its members' and its SQL instances' rows without storing them again |
+| S6 vendor events (prefix), `infra_sync` member notices, capture sanitiser | SharePoint event-log errors; farm notices |
+
+#### IT.12.1 Package layout
+
+```
+netmon/infra/kinds/http_get.py        + `vhost`, `extract[].header`, `expect_status: {item}` (B1, additive)
+netmon/infra/kinds/probe.py           + `tls_cert.vhost` (B1, additive)
+netmon/infra/kinds/wmi_method_read.py + catalog `registry.sharepoint_setup` (B1)
+netmon/infra/sharepoint/              farm.py (seed read, member preview / confirm, notices, farm-id lock),
+                                      builds.py (SE public-update build → release month table, data only),
+                                      store.py (B2), checks.py (each_member planning, cap)
+netmon/infra/views/foreign.py         foreign views: binding selection + row filter + cell bounds (B1)
+netmon/api/infra_sharepoint.py, netmon/schemas/infra_sharepoint.py
+netmon/templates/library/microsoft/sharepoint_server.yaml, sharepoint_farm.yaml
+tests/sim/winrm/sharepoint/, tests/sim/sharepoint_http.py, tests/sim/tds/fixtures/sharepoint_*.json (QA)
+```
+
+No new library. Import rule unchanged (httpx only in `infra/kinds/*` and `infra/rest`, pywinrm-free WS-Man as S3).
+
+#### IT.12.2 Kinds used (no new kind)
+
+| Kind (source) | Used for | S7 change |
+|---|---|---|
+| `wmi_method_read` (`winrm`) | version, MinRole, farm identity from the registry | catalog entry `registry.sharepoint_setup` (IT.12.4) |
+| `service_state` (`winrm`) | SharePoint, IIS and search services | — |
+| `perf_counter` (`winrm`) | IIS application pools (`APP_POOL_WAS`), IIS sites (`Web Service`), ASP.NET, SharePoint counters | — |
+| `event_log` (`winrm`) | Application log, SharePoint sources | — |
+| `http_get` (`http`) | web applications: through the farm's published address and on each member server | `vhost`, response-header extract, `expect_status` from an item list |
+| `probe` `tls_cert` (`http`) | certificate per web application | `vhost` |
+| `wmi_class` (`winrm`) | not used for IIS: `root\WebAdministration` is **not** read (IT.12.6) | — |
+
+**`http_get.vhost`** (additive; R1 unchanged):
+- `vhost: <DNS name> | {param: key} | {item: field}` — RFC 1123 host name, ≤ 253, at least one dot or a single
+  label; IP literals refused (`vhost must be a host name`); lower-cased.
+- **The destination does not change**: the connection still goes only to the bound device's own host (or, with
+  `each_member`, a member device's host, IT.12.7), resolved and egress-checked as always. `vhost` only sets the TLS
+  **SNI**, the certificate **name check**, and the `Host` header (`vhost[:port]`). A request can therefore never
+  reach an address the egress guard did not check, whatever name a binding holds (NL-2).
+- **No credential with a vhost (NL-1, by construction):** `http_auth` is forced false; no `Authorization` header and
+  no client certificate are ever sent, and the device's `http_api` secret is never resolved for such a query. The
+  device's `http_api` credential, when one exists, contributes **trust only** (`ca_pem`, `pinned_sha256`).
+- **TLS is reported, not fatal** (the S6 `probe` rule: no secret is at stake, and the point is to see the farm):
+  the verify step runs as usual (system store + the credential's `ca_pem`, or its pin); a failure gives the row
+  fields `tls_ok: 0` and `tls_error: chain | name | expired | pin` and the GET still runs. With no vhost the F0 rule
+  (failure aborts) is unchanged.
+- `http_get` rows gain `tls_ok` / `tls_error` only when `vhost` is set; `status`, `ms` as before.
+- How the SNI is set on a pinned-address request (httpx / httpcore `sni_hostname` request extension) is checked by
+  DevOps (S7-D1, **unverified** until then); `tlspin`'s name check takes the vhost.
+
+**`http_get.extract[].header`** (additive): `{field, header: <name>}` returns the response header's value (first
+occurrence, ≤ 256 characters, control characters stripped). **Only names on a code allow-list** (`denylist.py`,
+`HTTP_RESPONSE_HEADERS_READABLE`): `Server`, `Content-Type`, `MicrosoftSharePointTeamServices`, `SPRequestDuration`,
+`SPIisLatency`, `X-SharePointHealthScore`; any other → `response header X is not readable`. `Set-Cookie`,
+`WWW-Authenticate`, `Location` and every other header are never read (NL-3). A file can add no name.
+
+**`http_get.expect_status`** may also be `{item: field}` of a `string_list` item field whose values are status codes
+100–599 (`expect_status item X holds a value that is not a status code`).
+
+**`probe` `tls_cert.vhost`**: as above (SNI and name check; destination unchanged).
+
+#### IT.12.3 Topology: devices, bindings, membership
+
+| Device | `infra_kind` | Bindings | Connections |
+|---|---|---|---|
+| each SharePoint server | `server` | `windows_server` (S3), **`sharepoint_server`** | WinRM to the server (S3 credential and gate) |
+| the farm | `service` | **`sharepoint_farm`** | HTTP GET / TLS handshake to the farm device's host (the **published address**: the load balancer's name / VIP, or the one server of a single-server farm) and, with `each_member`, to each member server's host — never a credential |
+| each SQL Server instance of the farm | `server` (as S5) | `mssql_instance` (S5, unchanged) | S5 only; S7 opens none |
+
+**How membership is found without the configuration database (decided):**
+1. **Farm identity from each server's own registry** (WinRM, R1): `registry.sharepoint_setup` reads the value `Id`
+   (a GUID) under `HKLM\SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0\Secure\ConfigDb` — the
+   configuration database's identity as the server knows it, **not** its content and **not** the connection string.
+   Servers whose `sharepoint_server` binding stores the same `farm_id` belong to the same farm. Key, value name and
+   whether the S3 non-admin account may read the `Secure` key are **unverified** (the key's ACL may be restricted to
+   administrators / `WSS_ADMIN_WPG` — IT.12.15 question 1). The `dsn` value beside it (the connection string, which
+   may carry a SQL password) is **never read**: the catalog entry names exactly the value `Id`, and a static test
+   asserts the catalog can address no other value under `…\Secure\…`.
+2. **The admin confirms** (the S4 / S6 pattern): bind preview with a **seed server**, candidates = every device whose
+   stored `sharepoint_server` `setup` row has the seed's `farm_id`, proposed `link`; plus **add by name** (typed DNS
+   names → `create`, with `windows_server` + `sharepoint_server` bound with defaults, the AD-import rule). Nothing is
+   created before the confirm.
+3. **Fallback:** a farm whose servers cannot read `farm_id` (step 1 denied or `not_present`) is still bindable; the
+   preview says "farm identity not readable — add the servers by hand", and membership is manual only (no notices).
+
+Rejected sources, with the reason: the **configuration database** (unsupported by Microsoft); **cmdlets**
+(`Get-SPServer`; owner decision, no cmdlets for SharePoint); **SQL client sessions** (`sys.dm_exec_sessions.host_name`
+of connections to the farm's databases: client-supplied names, reads other sessions' metadata, and S5 never reads
+sessions); **HTTP** (no unauthenticated topology endpoint; Central Administration pages need an authenticated account —
+design § 4.7.7 keeps that for a later revision); the **AD service connection point** (optional and admin-created,
+recollection — **unverified**).
+
+**Relations:** `member_of` server device → farm device, source **`winrm`** (in the CHECK since S4: the membership
+evidence is a WinRM read), `binding_id` = the farm binding. **Later changes** (the S4 item 14 / S6 pattern, owner
+item 35): after a member's `sharepoint_server` collection whose `sp_setup` read is `ok`: a server **not** a member
+that reports this farm's `farm_id` → one `infra_sync` event and "add / link" on the farm card (provisional default:
+**offer**; `infra_sharepoint_member_auto` true links it automatically, one event); a member whose `farm_id` is now
+**different** (an `ok` read with another GUID) → one event, `member_of` kept, marked "no longer in this farm". An
+unreadable / missing value never changes membership. Never deleted or paused automatically.
+
+**Farm identity lock:** `infra_sharepoint_farms.farm_id` is set from the seed at bind; one `sharepoint_farm` binding
+per `farm_id` (a second → `409 sharepoint_farm_bound` naming the device). A null `farm_id` (fallback) is not unique.
+
+#### IT.12.4 Catalog entry `registry.sharepoint_setup` (B1; composite, one row, like `registry.exchange_setup`)
+
+| Row field | Read (`StdRegProv`, `HKLM`) | Status |
+|---|---|---|
+| `version` | `GetStringValue` `SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0`, value `Version` (e.g. `16.0.20326.20278`) | **unverified** (key and value name recollection); fallback variant below |
+| `server_role` | `GetStringValue` `…\16.0\WSS`, value `ServerRole` (MinRole: `WebFrontEnd`, `Application`, `DistributedCache`, `Search`, `Custom`, `SingleServerFarm`, the `…WithDistributedCache` forms) | **unverified** (2016+ MinRole names recollection) |
+| `farm_id` | `GetStringValue` `…\16.0\Secure\ConfigDb`, value `Id` only (GUID; normalised lower case without braces; anything not a GUID → null) | **unverified**; `dsn` never read |
+| `present` | 1 when the `…\16.0` key exists | — |
+
+- Key `…\16.0` missing → `not_present` (not SharePoint 2016 / 2019 / SE: 2013 is `15.0`, best effort below).
+  Access denied on `version` → the query is `denied` (grant text: the S3 guide's registry read). Access denied on
+  `farm_id` alone → the row with `farm_id: null` and the status note `farm_id_unreadable` (not a failure: the fallback
+  of IT.12.3).
+- **`Win32_Product` is never read** (its enumeration triggers an MSI consistency check that can reconfigure
+  products — a side effect; recollection, widely documented): a static test keeps it off every shipped file and the
+  F0 WMI deny-list gains the class (additive).
+- Fallback variant of the version probe (`when: {}` order 2): `wmi_class` `CIM_DataFile` with `Name eq
+  "C:\\Program Files\\Common Files\\microsoft shared\\Web Server Extensions\\16\\ISAPI\\Microsoft.SharePoint.dll"`,
+  property `Version` — an exact-name read of one file's metadata (**unverified** that the file version equals the
+  product build; the stop compares both). Used only when `version` is null.
+
+#### IT.12.5 Versions (rule b; Microsoft Lifecycle verified 2026-12-02 in design § 12; builds read 2026-12-04)
+
+All three are major / minor `16.0`, told apart by build (**verified**, Microsoft Learn *SharePoint updates*,
+`learn.microsoft.com/officeupdates/sharepoint-updates`, page date 2026-11-10, read 2026-12-04: 2016 builds 16.0.4366
+(April 2016) … 16.0.5565 (August 2026); 2019 builds 16.0.10338 (November 2018) … 16.0.10417 (August 2026); SE builds
+16.0.14326.20620 (December 2021) … **16.0.20326.20278 (November 10, 2026)**; SE RTM **16.0.14326.20450** of
+2021-11-02 **verified** on Microsoft Learn *Updated product servicing policy for SharePoint Server Subscription
+Edition*). Ranges put their edges in the gaps between the families:
+
+| Range | Product | Phases | Status 2026-12-04 |
+|---|---|---|---|
+| `>=16.0.14000` | Subscription Edition | `[{phase: mainstream, ends: null}]` (Modern Lifecycle, in support since 2021-11-02) | **supported** |
+| `>=16.0.10000,<16.0.14000` | 2019 | `[{phase: extended, ends: "2026-07-14"}]` | best effort, full variants, `verified: false` |
+| `>=16.0.4000,<16.0.10000` | 2016 | `[{phase: extended, ends: "2026-07-14"}]` | best effort, full variants, `verified: false` |
+
+`best_effort_below: "16.0.4000"` (2013 = 15.0: the `16.0` key is absent → `not_present`, the preview says
+"SharePoint 2013 or older: not supported by these templates"). The update list shows 2016 / 2019 builds released
+after 2026-07-14 (July and August 2026); they are **not counted** as support (S1 decision 7: only mainstream /
+extended count), and the reason is not stated on the page (**unverified** whether they are paid extended updates).
+
+**SE per-build servicing (verified, same servicing-policy page):** since the January 2023 update each SE public
+update build is supported for **one year** from its release (to the second Tuesday of the same month a year later);
+a farm on an older build may be asked to update before Microsoft support helps. The product status stays
+`supported` (the F0 phases are per product); `infra/sharepoint/builds.py` (data only: SE build prefix → release
+month, copied from the update page, refreshed at each template version like the vendor-lifecycle register IT.3.13)
+lets the card and the server views show **"build released <month>; older than 12 months"**. Whether that should turn
+anything yellow is owner item **37** (provisional default: shown only).
+
+**Mixed builds:** every server of a farm is expected on the same build. The farm card shows the builds of its members
+(`builds: [{build, servers}]`) and marks more than one; owner item **38** (provisional: shown only).
+
+#### IT.12.6 Template `microsoft/sharepoint_server` (what is read; every class / counter / value / source **unverified** per version unless marked)
+
+`schema: 2`, `requires: {source: winrm, feature: infra_applications}`, `applies_to: {infra_kind: [server]}`,
+`verified: false`, `coverage_date: 2026-12-04`, `version_probe: {query: sp_setup, field: version, parse: dotted,
+edition_field: server_role}`, ranges of IT.12.5. Bound beside `windows_server` (CPU, memory, disks, Windows events
+stay there — never read twice).
+
+**Every query feeds a sensor, a set or a fact, or it never runs** (the planner schedules only queries something
+reads — QA4's S5 finding; a version-probe use alone does not schedule a query). So in both S7 templates each query's
+"Becomes" column names at least one sensor or set: `sp_setup` feeds the one-row set `setup` (which also carries the
+farm-membership evidence `farm_id` — it must stay a set attribute, not only a probe field); `web_app_cert` feeds its
+sensors; nothing is declared "for the card only". A loader-level test (S7-04) asserts, for both files, that every
+query id is read by a sensor, a set or a `facts` entry.
+
+| Query id | Kind | Reads | Becomes |
+|---|---|---|---|
+| `sp_setup` (3600 s) | `wmi_method_read` `registry.sharepoint_setup` (variant 2: `CIM_DataFile` version) | IT.12.4 | version probe; one-row set `setup` (`version`, `server_role`, `farm_id`, `build_month` from `builds.py`); farm membership evidence |
+| `sp_services` (120 s) | `service_state` `names:` per variant: SE / 2019 / 2016 `SPTimerV4`, `SPAdminV4`, `SPTraceV4`, `SPWriterV4`, `SPSearchHostController`, `OSearch16`, `W3SVC`, `WAS`, `IISADMIN`, `c2wts`; 2016 / 2019 also `AppFabricCachingService`, `SPUserCodeV4`; SE the Distributed Cache service name of SE (**unverified**: AppFabric was replaced in SE by a SharePoint caching service — the name is a stop step) | set `services` (S3 shape; key `Name`) + rollup `services_stopped` (StartMode `Auto` and State ≠ `Running`; services that MinRole leaves Manual / Disabled are therefore not alarms) |
+| `app_pools` (60 s) | `perf_counter` provider `APPPOOLCountersProvider` object `APPPOOLWAS` (`Win32_PerfRawData_…` with `raw: true`), instances `all`: `CurrentApplicationPoolState`, `CurrentApplicationPoolUptime`, `TotalWorkerProcessFailures`, `TotalApplicationPoolRecycles`, `CurrentWorkerProcesses` | set `app_pools` (key = instance = pool name) |
+| `iis_sites` (120 s) | `perf_counter` provider `W3SVC` object `WebService`, instances `all` except `_Total`: `CurrentConnections`, `ServiceUptime` | set `iis_sites` attributes-only + rollup `sites_stopped` (`ServiceUptime` = 0 — **unverified** that a stopped site keeps an instance with uptime 0; else it vanishes and the set's `missing_policy: warning` shows it) |
+| `aspnet` (60 s) | `perf_counter` provider `ASPNET` object `ASPNET`: `RequestsQueued`, `RequestsRejected`, `RequestWaitTime`, `ApplicationRestarts`, `WorkerProcessRestarts` | sensor `aspnet` (queued, rejected — `warning_max: 0` on rejected per interval via `delta`) |
+| `sp_counters` (60 s) | `perf_counter` of the SharePoint Foundation object (provider / object identifiers **unknown**: written in the file from the stop's class list, IT.12.13; until then the query is shipped with the best guess and answers `not_present` when the class is missing, never failing the binding) — `Executing Time/Page Request`, `Executing Sql Queries`, `Active Threads` (names **unverified**) | sensor `sharepoint_requests` (no default thresholds) |
+| `sp_events` (300 s) | `event_log` Application, `sources:` per variant (`SharePoint Foundation`, `SharePoint Server`, `SharePoint Server Search`, `SharePoint Foundation Search`, `Office Server Search` — **unverified** list; ≤ 20), error + warning, cursor | sensor `sp_events` (warning ≥ 1, the S3 item 11 pattern) + vendor events (prefix `SharePoint`, subject = server) |
+
+**Why IIS is read from performance counters, not `root\WebAdministration` (decided, technical):** the WMI provider
+needs the IIS "Management Scripts and Tools" feature on every server (a target-side prerequisite, design § 4.7.7), its
+namespace is commonly administrators-only (**unverified**), and an application pool's state is a **method**
+(`GetState`) on a class whose other methods are `Start` / `Stop` / `Recycle` — not a property read. The WAS counters
+give state, uptime, failures and recycles as plain reads under the S3 performance-counter grant (**unverified** per
+version: IT.12.15 question 2).
+
+**`app_pools` set:** sensor per pool by auto-add (all pools; names in the setting `infra_sharepoint_app_pools_ignore`
+skipped — `skip_when` — owner item 36, default `["SharePoint Web Services Root"]`, the pool SharePoint leaves
+stopped, **unverified**), `max_from: {setting: infra_sharepoint_app_pool_sensor_max}`, `missing_policy: warning`.
+Channels: `state` (`value_map`: 3 Running ok; 1 Uninitialized / 2 Initialized / 4 Disabling warning; 5 Disabled /
+6 Shutdown pending / 7 Delete pending down — codes **unverified**), `uptime_s`, `failures` (`delta` of
+`TotalWorkerProcessFailures`, `warning_max: 0`), `recycles` (`delta`, no threshold). Rollup `app_pools_not_running`
+(`count_where state ≠ 3`, `list_field: label`, `status_from: {setting: infra_sharepoint_app_pool_stopped_status}` —
+item 36, default `down`; skipped names left out).
+
+Views: `setup` (one row: version, role, build month, farm), `services`, `app_pools`, `iis_sites`. No dashboard of its
+own: its views appear on the server page and in the farm dashboard (IT.12.8).
+
+#### IT.12.7 Template `microsoft/sharepoint_farm` — web applications (per-URL settings)
+
+`schema: 2`, `requires: {source: http, feature: infra_applications}`, `applies_to: {infra_kind: [service]}`,
+`verified: false`, **no `version_probe`** (the farm's version and support are computed from its members' `setup`
+rows: the **lowest** member build decides, IT.12.10), dashboard **"SharePoint farm"**.
+
+**Params:**
+- `web_apps` — `object_list` (S3-11), `item_key: id`; effective cap `infra_param_list_max_items` (S3, default 64).
+  Item fields (each a per-URL setting):
+
+  | Field | Type, default | Meaning |
+  |---|---|---|
+  | `id` | string (slug) | stable item id (history follows it) |
+  | `host` | string, required, ≤ 253 | the web application's published host name (`vhost`); the UI fills it from a pasted URL |
+  | `path` | string, default `/` | path checked (`http_get` path grammar) |
+  | `scheme` | enum `https` \| `http`, default `https` | |
+  | `port` | integer, empty = the scheme's | |
+  | `expect_status` | `string_list`, default `["200","302","401"]` | statuses that count as **alive**: an unauthenticated request to a SharePoint site normally answers 401 (Windows authentication) or 302 (to a sign-in page) — recollection, **unverified** per authentication setup |
+  | `keyword` | string ≤ 256, default "" | literal text the body must contain (only meaningful with a 200 page) |
+  | `via_farm` | boolean, default true | check through the farm device's host (the published address) |
+  | `via_members` | boolean, default **true** (owner item 31) | check on **each member server** too (bypasses the load balancer: finds the one server that fails) |
+  | `cert` | boolean, default true | read the certificate (`tls_cert`) when `https` |
+  | `warning_ms` / `down_ms` | integer, 0 = the setting | response-time bounds for this URL (owner item 30) |
+
+- `sql_instances` — **`binding_list`** (new param type, IT.12.11): the `mssql_instance` bindings that hold this
+  farm's databases (picked by the admin in the bind dialog / card; ≤ 16).
+- `content_db_pattern` — string (RE2 ≤ 200), default `(?i)content` (owner item 33): which databases of those instances
+  are the farm's content databases.
+
+**Queries** (all source `http`, no credential ever):
+
+| Query id | Kind, fields | Runs against | Becomes |
+|---|---|---|---|
+| `web_app` (`for_each: web_apps`, `for_each_when: via_farm`, 60 s) | `http_get` `vhost: {item: host}`, `scheme` / `port` / `path` / `expect_status` from the item, `extract`: `keyword` (`contains: {item: keyword}`), `health_score` (`header: X-SharePointHealthScore`), `sp_version` (`header: MicrosoftSharePointTeamServices`), `server_ms` (`header: SPRequestDuration`) | the farm device's host | sensor `web_app__<id>`: `alive` (status in the list: 1 / 0, down at 0), `ms` (bounds `{setting: infra_sharepoint_web_app_warning_ms, item: warning_ms}` / `…_down_ms`), `health_score` (`{setting: infra_sharepoint_health_score_warning}` / `_down`), `server_ms`, `tls_ok` (down at 0), `keyword` |
+| `web_app_members` (`for_each: web_apps`, `for_each_when: via_members`, **`each_member: true`**, 120 s) | as `web_app` | **each member server's host**, same `vhost` | set `web_app_servers` (union of the copies, key `item` + `member`): per row sensor with `alive`, `ms`, `health_score`, `tls_ok`; rollup `web_app_server_failures` (`count_where alive = 0`, `list_field: label` = "intranet on SP-WFE2") |
+| `web_app_cert` (`for_each: web_apps`, `for_each_when: cert`, 3600 s) | `probe` `tls_cert`, `port` from the item (443 default), `vhost: {item: host}` | the farm device's host | sensor `cert__<id>`: `days_left` (bounds `{setting: infra_sharepoint_cert_warning_days}` / `_down_days`, owner item 32), `chain_ok`, `name_ok` |
+
+- **`X-SharePointHealthScore`** is **verified** as a SharePoint protocol header with a value 0–10 (0 = low load,
+  10 = the server is throttling requests; Microsoft Learn open specification MS-WSSHP § 3.1.5.19, read 2026-12-04).
+  Whether SharePoint sends it on a 401 / 302 answer is **unverified** (null when absent; no status from a null).
+  `MicrosoftSharePointTeamServices` (the build) and `SPRequestDuration` (server time, ms) are **unverified**
+  (secondary sources only); null when absent.
+- **Response body:** never stored; only the `keyword` flag is kept. Redirects are never followed (a 302 is an
+  answer). Body cap `infra_response_max_bytes`.
+- **Cost:** per pass, `web_app` = items, `web_app_members` = items × members. The planner caps the member checks of
+  one farm pass at **`infra_each_member_requests_max`** (default 400): the first items in list order are checked; the
+  rest are **not** checked and the query status says so, naming the setting (no silent loss). Requests to one member
+  run sequentially (one connection at a time per server; `infra_http_member_concurrency` is **not** added — the
+  existing per-source thread count bounds the farm pass).
+- A web application that is not reachable through one shared address (several VIPs): `via_farm: false` and
+  `via_members: true` checks it on each server only; or a separate farm-like service device is not offered (one
+  farm, one device). Open question IT.12.15-6.
+
+#### IT.12.8 Farm views and dashboard: members and content databases without reading anything twice
+
+**Foreign views** (new, read-time, nothing stored; `infra/views/foreign.py`): a view of `sharepoint_farm` may name
+**another template's set** and which of its bindings to show — the F0 engine already evaluates "a view over a list
+of bindings of that template, chosen by the caller"; the foreign view only chooses the list:
+
+```yaml
+views:
+  - id: content_dbs
+    title: {en: "Content databases", he: "מסדי תוכן"}
+    foreign: {template: mssql_instance, set: databases, bindings: {param: sql_instances}}
+    row_filter: {field: label, regex: {param: content_db_pattern}}
+    cell_bounds:
+      - {field: attr.size_mb, divide_by: 1024,
+         warning_max: {setting: infra_sharepoint_content_db_warning_gb},
+         down_max: {setting: infra_sharepoint_content_db_down_gb}}
+    columns: [label, device, status, attr.state_desc, attr.size_mb, attr.volume_free_mb, attr.full_backup_at, attr.log_backup_at]
+  - id: servers
+    foreign: {template: sharepoint_server, set: setup, bindings: members}
+    columns: [device, status, attr.version, attr.server_role, attr.build_month]
+  - id: services   # foreign: sharepoint_server / services, bindings: members (only rows not Running with StartMode Auto by default sort)
+  - id: app_pools  # foreign: sharepoint_server / app_pools, bindings: members
+  - id: web_app_servers   # the farm's own set (not foreign)
+```
+
+- `bindings: members` = the `sharepoint_server` bindings of the farm's `member_of` devices; `bindings: {param: X}` =
+  the binding ids in the farm binding's `binding_list` param X (bindings of that template only; a removed binding is
+  skipped and the card says "a linked SQL instance binding no longer exists").
+- **Visibility:** rows of bindings whose device the **reader** can see (the S2-15 ruling (a) predicate, joined in the
+  page query; kiosk = its scope group): a farm viewer who may not see the SQL device sees no content-database rows
+  ("rows hidden: not visible to you" count, never names). The target template's feature must be ON (S5 / S3
+  templates: `infra_applications`), else the view is empty with `feature_off`.
+- **`row_filter`** (`label` or an `attr.*` field; RE2 ≤ 200 from a string param; case as written) and **`cell_bounds`**
+  (a numeric column's read-time cell status: `divide_by` 1–1 048 576, bounds numbers or `{setting}`; `down_*` 0 = no
+  red) — read time only: **no sensor, no alert** (owner item 34: provisional "shown in the table"). The content
+  databases' own **alerts** stay where they are collected: the `mssql_instance` per-database sensors (state, log
+  used, backups, `days_to_full` — S5 items 19–20).
+- Cost: the F0 view statements (count + page + channel values), the binding list and visibility in the page query;
+  no per-row statement (statement counter at 50 / 5 000 rows). `foreign` views are neither `lookup` nor `backed_by`
+  hosts (`foreign views take no lookup or backed_by`).
+- Template dashboard **"SharePoint farm"** (variable `farm`, binding of `sharepoint_farm`): values (web applications
+  down, member failures, certificates expiring, servers with stopped services, application pools not running —
+  counts from the foreign views, read time), tables `web_apps` (the per-item sensors via a selector on the template),
+  `web_app_servers`, `servers`, `app_pools` (not running first), `content_dbs` (largest first), last SharePoint
+  events (selector over `sp_events` vendor events of members). Widgets reference only the farm's own views and
+  sensors (the F0 "only this template" rule holds: foreign views are the farm's views).
+
+#### IT.12.9 Read-only, egress, no secrets (NL-1…NL-4, normative)
+
+- **NL-1 (stored-secret gate):** `sharepoint_server` uses the server's S3 `winrm` credential under S3's gate,
+  unchanged; the seed read of the bind preview uses the **seed device's** effective `winrm` credential through
+  `resolve_device` (a typed host or another device → `422 secret_required`, no connection). The farm's HTTP queries
+  carry **no credential** (`vhost` forces it, IT.12.2); the farm device needs none and the bind dialog offers none.
+  No SQL connection exists in S7.
+- **NL-2 (egress):** every web-application request and certificate handshake resolves its destination (the farm
+  device's host, or each member device's host) and checks every address by `util.egress` **at request time** (preview,
+  each pass) **and at connect** (our socket to a checked address; the vhost changes only SNI / Host); on a failed
+  **connect** the next checked address is tried (09c9638); a TLS or HTTP answer stops. A member device whose host is
+  blocked → that row `refused`, the other members still checked. WinRM: S3 rules.
+- **NL-3 (no secrets / command text):** the registry `dsn` value is never read (catalog); response headers only from
+  the allow-list; bodies never stored; logs / events / audit / capture / API name queries by id and requests by
+  vhost + path (configuration, not secrets — `host` is flagged `address: true` in views so kiosks without
+  `show_addresses` blank it). Server error texts sanitised as S3. Leak test `tests/test_infra_sharepoint_no_leak.py`
+  (a `dsn` value with a marker password in the WS-Man sim; the marker appears nowhere).
+- **NL-4 (read-only):** WinRM R1 reads only (S3 operation set; `StdRegProv` `Get*Value` of the catalog only; no
+  `root\WebAdministration`, no `Win32_Product`); HTTP **GET only**, unauthenticated, no redirects; TLS handshakes;
+  **no SQL**; nothing in SharePoint, IIS or SQL Server can change through S7.
+
+#### IT.12.10 Farm card (API `SharePointFarm`, read time)
+
+Version / support (the lowest member build → the IT.12.5 ranges; SE build month and the 12-month note), builds
+(mixed marked, item 38), members (role, version, removed / new notices), web applications (status, ms, health
+score, members failing), certificates expiring, content databases (count, largest, over the size setting, from the
+foreign view under the reader's visibility), linked SQL instances (with "binding missing"), counts of stopped
+services and pools not running across members. Each count is computed per request with the reader's visibility,
+in a fixed number of statements.
+
+#### IT.12.11 Schema-2 additions (additive; S7-02 loader, normative text data-model § [infra-S7])
+
+1. Kind fields: `http_get.vhost`, `http_get.extract[].header`, `http_get.expect_status: {item}`; `probe.tls_cert.vhost`.
+2. `queries[].each_member: true` — only in `applies_to: [service]` templates with `requires.source: http`
+   (`each_member needs a service template over http`); runs once per device that is `member_of` this binding's device
+   **through this binding** (`infra_relations.binding_id`); rows gain `member` (the device name); never with a
+   credential. (S4's `each_node` stays WinRM-only and unchanged.)
+3. `queries[].for_each_when: <boolean item field>` (and the same on the `for_each` sensor of that query) — copies only
+   the items whose field is true (`for_each_when needs for_each` / `item field X is not a boolean`).
+4. An **instance set may read a `for_each` query**: it reads the union of the expanded copies' rows, each row
+   gaining `item` (the item id); `key` may name `item` (`sets over for_each queries`).
+5. Bounds `{setting: <key>, item: <integer item field>}` inside `for_each` entries (the S5 `{setting, param}` form with
+   an item field instead of a param; item value null / 0 = follow the setting).
+6. Param type **`binding_list`**: `{key, type: binding_list, template: <template id>, max_items?: 1–64 (default 16),
+   label, help?}`; value = a list of binding ids; at bind / params change each must exist, be of that template and be
+   visible to the admin (`binding N is not a <template> binding`); stored as ids; shown with the binding labels.
+7. `views[].foreign: {template, set, bindings: members | {param: <binding_list key>}}` (then `set` of the view is
+   absent; columns are checked at read time against the target, unknown → null), `views[].row_filter`,
+   `views[].cell_bounds` (IT.12.8). Only on `applies_to: [service]` templates.
+8. `wmi_method_read` catalog `registry.sharepoint_setup`; F0 WMI deny-list + `Win32_Product`.
+
+#### IT.12.12 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_sharepoint_web_app_warning_ms` | 2000 (1–600 000) | Limits | **owner item 30**: a web application slower than this turns yellow |
+| `infra_sharepoint_web_app_down_ms` | 10 000 (1–600 000; ≥ warning) | Limits | item 30: … turns red |
+| `infra_sharepoint_health_score_warning` | 7 (0–10) | Limits | item 30: SharePoint's own load score (0–10) at or above this turns yellow |
+| `infra_sharepoint_health_score_down` | 10 (0–10; ≥ warning) | Limits | item 30: … red (10 = the server is throttling requests) |
+| `infra_sharepoint_cert_warning_days` | 60 (1–3650) | Limits | **owner item 32**: a web application's certificate expiring within this many days turns yellow |
+| `infra_sharepoint_cert_down_days` | 14 (0–3650; ≤ warning) | Limits | item 32: … red |
+| `infra_each_member_requests_max` | 400 (1–10 000) | Limits | requests one farm pass may send to member servers (web applications × servers); the rest are reported as not checked |
+| `infra_sharepoint_app_pool_sensor_max` | 100 (1–100 000; clamped to `infra_set_max_instances`) | Limits | application pools per server with their own sensor; the rest are rows covered by the rollup |
+| `infra_sharepoint_app_pools_ignore` | `["SharePoint Web Services Root"]` (≤ 100 names) | Limits | **owner item 36**: pools left stopped on purpose, never alarmed |
+| `infra_sharepoint_app_pool_stopped_status` | `down` (`warning` \| `down`) | Limits | item 36: status of "application pools not running" |
+| `infra_sharepoint_content_db_warning_gb` | 200 (1–1 000 000) | Limits | **owner item 34**: content databases larger than this are marked yellow in the farm's table (Microsoft's general guidance, **unverified**) |
+| `infra_sharepoint_content_db_down_gb` | 0 (0–1 000 000; 0 = none, else ≥ warning) | Limits | item 34: … marked red |
+| `infra_sharepoint_member_auto` | **false** | Limits | **owner item 35**: false = a newly seen server of the farm is offered; true = linked automatically with one event |
+
+Cross-key rules: each `_down` below its `_warning` (or `cert_down_days` above `cert_warning_days`) → `422` at the
+down key; `content_db_down_gb` checked only when > 0. Owner item 31 is the `via_members` item default (a template
+value), items 33 / 37 / 38 / 39 are a param default, display rules or information. **No new protection switch**: the
+read-only and no-credential rules are by construction; the S3 WinRM protections (`infra_winrm_block_excess_privileges`,
+HTTPS only, NTLM off) apply to `sharepoint_server` unchanged.
+
+#### IT.12.13 Simulators, capture
+
+- **WS-Man sim overlays** (`tests/sim/winrm/sharepoint/{se,2019,2016}/`, S7-Q0): `StdRegProv` keys of IT.12.4
+  (including a `dsn` value carrying a marker password, and an ACL profile where `Secure\ConfigDb` is denied), services
+  per version, `Win32_PerfRawData_APPPOOLCountersProvider_APPPOOLWAS` (a stopped and a disabled pool),
+  `…_W3SVC_WebService`, `…_ASPNET_ASPNET`, a SharePoint Foundation counter class (guessed name, marked synthetic),
+  Application-log events per source; `CIM_DataFile` for the fallback; logs every registry value read (the test asserts
+  `dsn` is never asked for). Two- and three-server farms share one `farm_id`; one server of another farm.
+- **HTTP mock** (`tests/sim/sharepoint_http.py`, S7-Q1; standard library + `ssl`): one listener per simulated server
+  and one "load balancer" listener; routes by SNI and `Host`; per vhost a certificate (valid / expiring / wrong name /
+  self-signed); answers 200 / 302 / 401 / 503 with `X-SharePointHealthScore`, `MicrosoftSharePointTeamServices`,
+  `SPRequestDuration` per version, `Set-Cookie` and `WWW-Authenticate` too (never read); faults (slow, refuse, reset);
+  **logs method, SNI, Host and whether an `Authorization` header arrived** (asserted never).
+- **TDS stub fixtures** (`tests/sim/tds/fixtures/sharepoint_*.json`, S7-Q2): the `mssql_instance` answers of an
+  instance holding `SharePoint_Config`, `WSS_Content_*`, `SP_Content_*` and service-application databases; the stub's
+  violation log covers any statement in a non-`master` / `msdb` context.
+- **Capture** (S7-Q5): `netmon infra-capture` on `sharepoint_server` and `sharepoint_farm` bindings (WS-Man answers,
+  HTTP status / allowed headers / TLS fields), server / farm / web-application host names, GUIDs and addresses
+  replaced consistently. The stop's **class list** step (a read-only `Get-CimClass` one-liner run by the owner's admin,
+  stop step 2) gives the exact performance-counter class names, which go into the template at its next version.
+
+#### IT.12.14 Excess rights
+
+No new check: `sharepoint_server` reads through the S3 account, whose excess-rights check (registry write, privileged
+groups) already blocks a server account that can change the server (S3 protection ON). The farm uses no account. SQL:
+S5's own check on the `mssql_instance` binding.
+
+#### IT.12.15 Open technical questions (not product questions)
+
+1. The registry key / values of IT.12.4 per version, and whether the S3 non-admin account may read
+   `…\16.0\Secure\ConfigDb` (if not: membership is manual — the fallback — or the setup guide adds a read ACE on that
+   one key; decided after the stop, guide text only).
+2. Performance-counter class names (`APPPOOLWAS`, `W3SVC_WebService`, `ASPNET`, SharePoint Foundation / Search) and
+   whether a stopped pool / site keeps its instance; the state codes of `CurrentApplicationPoolState`.
+3. Service names per version, in particular SE's Distributed Cache service.
+4. SharePoint event sources in the Application log per version.
+5. Which SharePoint headers come with a 401 / 302 answer; `MicrosoftSharePointTeamServices` value format.
+6. Web applications reachable only on separate addresses (several VIPs): checked per server only, or a second
+   published address per item later (`via` host list) — decided after the owner's stop.
+7. httpx `sni_hostname` with a pinned-address request and `tlspin`'s name check against a vhost (S7-D1).
+8. Whether `CIM_DataFile.Version` of `Microsoft.SharePoint.dll` equals the product build.
+
+#### IT.12.16 Work breakdown
+
+`docs/dev/infra-s7-plan.md` (NL-1…4 table; S7-01…08, S7-M, S7-D1, S7-F1…F4, S7-Q0…Q6, S7-AR). Migration
+**`0038_infra_sharepoint`** (provisional, after `0037_infra_exchange`).
