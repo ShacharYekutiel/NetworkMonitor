@@ -83,13 +83,15 @@ class WsmanError(Exception):
     `denied`, `not_present`, `timeout`, `error`); `message` is sanitised."""
 
     def __init__(self, status: str, message: str, *, code: str | None = None,
-                 wmi_code: int | None = None, reason: str | None = None) -> None:  # fmt: skip
+                 wmi_code: int | None = None, reason: str | None = None,
+                 step: str | None = None) -> None:  # fmt: skip
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code
         self.wmi_code = wmi_code
         self.reason = reason  # [S3-02] IT.8.7 reason when known (Kerberos)
+        self.step = step  # [S3-02] IT.8.7 step of a refusal by the protections (`ensure`)
 
 
 # ------------------------------------------------------------------ escaping

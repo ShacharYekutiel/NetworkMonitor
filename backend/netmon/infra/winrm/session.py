@@ -7,8 +7,12 @@ IT.8.2 / IT.8.3). Collector code: no database.
   `<https|http>://<host>:<port>/wsman` (default 5986 / 5985).
 - Authentication: `auth.plan` (the credential's `auth` decides; no fallback). A connection-bound
   scheme (Kerberos / NTLM / SSPI) keeps exactly one connection; HTTP bodies are encrypted.
-- Protections: `infra_winrm_https_only` and `infra_ntlm_allowed` come with each query
-  (`ensure(ctx)`), or with the session (`policy`, the connection test).
+- Protections: `infra_winrm_https_only` and `infra_ntlm_allowed` come from the installation's
+  settings in `ExecCtx`: before `open` (`apply_ctx(ctx)`, called by the session pool and the bind
+  preview; QA2 S3-02 defect: open used the defaults) and again with each query (`ensure(ctx)`: a
+  changed setting rebuilds the client, a stricter one that refuses the credential closes it), or
+  with the session (`policy`, the connection test). Nothing given = the defaults (default-deny:
+  HTTPS only, no NTLM), never something more permissive.
 - No command or remote-console resource is ever addressed: the session exposes only the
   read-only `WsmanClient` (`wsman.py`)."""
 
@@ -60,6 +64,11 @@ class WinrmSession:
         self._built_for: auth.Policy | None = None
         self.mechanism: str | None = None
         self.perf_prefetched: dict[str, Any] = {}  # [S3-11] this job's coalesced perf reads
+        self._ctx_policy: auth.Policy | None = None  # the installation's, from `apply_ctx`
+
+    def apply_ctx(self, ctx: ExecCtx) -> None:
+        """The installation's protections for the next `open` (session pool / bind preview)."""
+        self._ctx_policy = policy_of(ctx)
 
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
         s = dict(secret or {})
@@ -68,7 +77,7 @@ class WinrmSession:
         self.device = device
         self._secret = s
         self.auth_failed = False
-        await self._build(self.policy or auth.Policy())
+        await self._build(self.policy or self._ctx_policy or auth.Policy())
 
     async def _build(self, policy: auth.Policy) -> None:
         assert self.device is not None
@@ -107,7 +116,14 @@ class WinrmSession:
             try:
                 await self._build(want)
             except CollectFailure as exc:
-                raise wsman.WsmanError("error", str(exc)) from None
+                # a stricter setting that refuses this credential: the session is closed (no
+                # client built under the old protections stays usable); the IT.8.7 reason kept
+                self.client = None
+                self._built_for = None
+                await self._close_http()
+                raise wsman.WsmanError(
+                    "error", str(exc), reason=exc.error_class, step=exc.step
+                ) from None
         assert self.client is not None
         return self.client
 

@@ -68,6 +68,9 @@ class Runner:
             secret = None
             if handle is not None and self.open_credential is not None:
                 secret = await self.open_credential(handle)
+            apply_ctx = getattr(sess, "apply_ctx", None)
+            if apply_ctx is not None:  # [infra-S3] WinRM: the installation's protections
+                apply_ctx(self.ctx)
             await sess.open(self.device, secret)
             self.sessions[source] = sess
         return sess

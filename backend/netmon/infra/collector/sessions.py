@@ -171,7 +171,12 @@ class SessionPool:
         return s.opened if s else 0
 
     async def _take(
-        self, slot: _Slot, job: CollectJob, spec: Any, open_credential: OpenCredential | None
+        self,
+        slot: _Slot,
+        job: CollectJob,
+        spec: Any,
+        open_credential: OpenCredential | None,
+        ctx: ExecCtx | None = None,
     ) -> Any:
         if slot.host != job.device.host or slot.cred != job.credential:
             await self._close_all(slot)  # target or credential changed: new sessions
@@ -182,6 +187,9 @@ class SessionPool:
         if job.credential is not None and open_credential is not None:
             secret = await open_credential(job.credential)
         sess = spec.session_factory()
+        apply_ctx = getattr(sess, "apply_ctx", None)
+        if apply_ctx is not None and ctx is not None:  # [infra-S3] WinRM: the real protections
+            apply_ctx(ctx)
         await sess.open(job.device, secret)
         slot.opened += 1
         return sess
@@ -263,7 +271,7 @@ class SessionPool:
         async with slot.sem:
             try:
                 sess = await asyncio.wait_for(
-                    self._take(slot, job, spec, open_credential),
+                    self._take(slot, job, spec, open_credential, ctx),
                     max(deadline - time.monotonic(), 0.1),
                 )
             except TimeoutError:
