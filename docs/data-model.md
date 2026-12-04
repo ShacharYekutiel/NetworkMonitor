@@ -8315,8 +8315,7 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
   scope, S3-12).
 - **Widgets over `for_each` copies** (reading S3-11 part 2): a template dashboard widget may name a `for_each` sensor's
   **base id** in `template_sensor`; it then means every copy in the scope (api.md § [infra-S3] Type changes: allowed
-  widget types, `options.aggregate` ∈ `sum` / `max` / `min` / `count_not_up` for `value`, `options.order` ∈ `item` /
-  `status`, `empty_reason: "no_items"`, caps by `dashboards_max_selector_items` / chart `top`). The loader refuses it on a
+  widget types, `options.aggregate` ∈ `sum` / `max` / `min` / `count_not_up` for `value`, `options.copy_order` ∈ `item` / `status` (default `item`; only with a `template_sensor` binding — `order` keeps its existing chart meaning `desc` / `asc`), `empty_reason: "no_items"`, caps by `dashboards_max_selector_items` / chart `top`). **Validation (B1, in D1's `dashboards/definition.py`, for user dashboards and template dashboards alike):** `template_sensor` is now accepted on `status_grid`, `status_list` and `table`; `copy_order` only with a `template_sensor` binding (`copy_order needs a template_sensor binding`); the `device_of` scope (a declared variable of type `binding`, else `unknown_variable` / `variable_type_mismatch`). The loader also refuses it on a
   `gauge` or a `value` without `aggregate` (`dashboard widget X: a for_each sensor needs a list widget or value with
   aggregate`) and refuses `aggregate` on a non-`for_each` sensor (`aggregate needs a for_each sensor`). The D1 user
   editor offers the same for template sensors whose `kind` is a `for_each` copy (FE). Nothing stored.
