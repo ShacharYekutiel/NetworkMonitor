@@ -445,7 +445,9 @@ async def binding_out(
     from netmon.infra.bindings import version as ver
 
     sctx = await ver.support_ctx(session, rt.clock.now())
-    status, support = ver.support_view(snap, b.detected_version, b.version_status, sctx)
+    status, support = ver.support_view(
+        snap, b.detected_version, b.version_status, sctx, facts=b.detected_facts
+    )
     return {
         "id": b.id,
         "device_id": b.device_id,
@@ -554,7 +556,9 @@ def rechoose(b: TemplateBinding, snap: Mapping[str, Any], today: Any = None) -> 
     parsed = None
     if b.detected_version:
         parsed, _ = ver.parse_detected(b.detected_version, probe.get("parse", "dotted"))
-    status = ver.version_status(snap["template"], parsed, today, ver.phases_of(snap))
+    status = ver.version_status(
+        snap["template"], parsed, today, ver.phases_of(snap), facts=b.detected_facts
+    )
     b.version_status = status
     b.variant_choice = ver.choose_variants(
         snap.get("queries") or [], parsed, b.detected_facts, status
@@ -693,7 +697,11 @@ async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any)
 
         sctx = await ver.support_ctx(session, rt.clock.now())
         b.version_status = ver.version_status(
-            b.resolved["template"], probe.version, sctx.today, ver.phases_of(b.resolved)
+            b.resolved["template"],
+            probe.version,
+            sctx.today,
+            ver.phases_of(b.resolved),
+            facts=b.detected_facts,  # [infra-S3] the platform rule
         )
     b.variant_choice = dict(probe.variant_choice)
     if old_version is None or old_version == probe.text:
@@ -797,7 +805,9 @@ async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
     events = []
     for b in rows:
         snap = b.resolved or {}
-        status, sup = ver.support_view(snap, b.detected_version, b.version_status, sctx)
+        status, sup = ver.support_view(
+            snap, b.detected_version, b.version_status, sctx, facts=b.detected_facts
+        )
         if status is None or status == b.version_status:
             continue
         old, b.version_status = b.version_status, status

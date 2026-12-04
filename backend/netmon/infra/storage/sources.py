@@ -228,7 +228,9 @@ async def source_out(session: Any, rt: Any, b: Any, *, admin: bool = True) -> di
         collection = texts.state_out(st._mapping, labels, now=rt.clock.now())  # noqa: SLF001
     blocking_now = pstate.blocking(rep, accepted, protection)
     sctx = await ver.support_ctx(session, rt.clock.now())
-    status, support = ver.support_view(b.resolved or {}, b.detected_version, b.version_status, sctx)
+    status, support = ver.support_view(
+        b.resolved or {}, b.detected_version, b.version_status, sctx, facts=b.detected_facts
+    )
     counts, caps = await set_caps(session, b.id)
     return {
         "binding_id": b.id,

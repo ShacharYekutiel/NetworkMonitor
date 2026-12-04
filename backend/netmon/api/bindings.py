@@ -577,7 +577,8 @@ SELECT b.id, b.device_id, d.name AS device_name, d.host AS device_host, b.templa
        b.detected_version, b.resolved -> 'template' -> 'version_probe' AS version_probe,
        b.resolved -> 'template' -> 'supported_versions' AS supported_versions,
        b.resolved -> 'template' -> 'best_effort_below' AS best_effort_below,
-       b.resolved -> 'source_template' -> 'support_phases' AS support_phases
+       b.resolved -> 'source_template' -> 'support_phases' AS support_phases,
+       b.detected_facts
 FROM template_bindings b JOIN devices d ON d.id = b.device_id
 """
 
@@ -769,6 +770,7 @@ async def list_all_bindings(
             r.detected_version,
             r.version_status,
             sctx,
+            facts=r.detected_facts,  # [infra-S3] the platform rule
         )
         for r in rows
     }

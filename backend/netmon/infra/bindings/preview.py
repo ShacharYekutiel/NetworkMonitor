@@ -192,7 +192,7 @@ async def probe_version(
                         row.get(probe["field"]), probe["parse"]
                     )
                     out.facts = version.facts_of(row, probe)
-    out.status = version.version_status(meta, out.version)
+    out.status = version.version_status(meta, out.version, facts=out.facts)  # [infra-S3]
     out.variant_choice = version.choose_variants(
         snapshot.get("queries") or [], out.version, out.facts, out.status
     )
@@ -326,8 +326,12 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     status, support = probe.status, None
     if inp.support is not None and probe.version is not None:  # [infra-S1] S1-17
         phases = version.phases_of(snap)
-        status = version.version_status(meta, probe.version, inp.support.today, phases)
-        support = version.support(phases, probe.version, inp.support.today, inp.support.notice_days)
+        status = version.version_status(
+            meta, probe.version, inp.support.today, phases, facts=probe.facts
+        )
+        support = version.support(
+            phases, probe.version, inp.support.today, inp.support.notice_days, facts=probe.facts
+        )
     return {
         "template_id": meta["id"],
         "template_version": meta["version"],
