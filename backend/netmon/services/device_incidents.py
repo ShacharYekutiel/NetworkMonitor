@@ -255,6 +255,24 @@ async def broadcast(rt: Any, ids: Iterable[int]) -> None:
 
 
 # ------------------------------------------------------------------ acknowledge
+async def _lock_incident_roots(session: Any, incident_id: int) -> None:
+    """[next] Root first: FOR KEY SHARE on the incident's group and device BEFORE the incident
+    and its sensors are locked. (Un)acknowledging then UPDATEs the sensors and INSERTs events
+    referencing the device; with the device taken last, a concurrent `DELETE FROM devices`
+    (device row -> ON DELETE CASCADE -> sensors, device_incidents) holds the device and waits
+    for those rows while this transaction holds them and waits for the device: 40P01. An
+    incident never changes its device, so the unlocked read is enough."""
+    from netmon.services.sensors import lock_device_roots
+
+    did = (
+        await session.execute(
+            text("SELECT device_id FROM device_incidents WHERE id = :i"), {"i": incident_id}
+        )
+    ).scalar()
+    if did is not None:
+        await lock_device_roots(session, [int(did)])
+
+
 async def acknowledge(
     rt: Any,
     session: Any,
@@ -272,6 +290,7 @@ async def acknowledge(
     from netmon.services import events as events_svc
     from netmon.services.serialize import acknowledgement_out
 
+    await _lock_incident_roots(session, incident_id)
     row = (
         await session.execute(
             text(
@@ -369,9 +388,9 @@ async def acknowledge(
     from netmon.models import Sensor
 
     for sid in acked:
-        s = await session.get(Sensor, sid)
+        # re-read: the device may have been deleted right after the commit (no refresh error)
+        s = await session.get(Sensor, sid, populate_existing=True)
         if s is not None:
-            await session.refresh(s)
             rt.hub.broadcast(
                 "sensor.ack",
                 {"id": s.id, "device_id": s.device_id, "acknowledgement": acknowledgement_out(s)},
@@ -403,6 +422,7 @@ async def unacknowledge(
     from netmon.services import audit
     from netmon.services import events as events_svc
 
+    await _lock_incident_roots(session, incident_id)
     row = (
         await session.execute(
             text(

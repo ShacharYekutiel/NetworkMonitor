@@ -1704,10 +1704,21 @@ def build_payload(
 
 # ------------------------------------------------------------------ results
 async def apply_incident_results(
-    session: Any, s: IncSend, now: datetime, channels: dict[int, dict[str, Any]]
+    session: Any,
+    s: IncSend,
+    now: datetime,
+    channels: dict[int, dict[str, Any]],
+    *,
+    alive: set[int] | None = None,
 ) -> list[Any]:
     """After sending (under the lock): rows, members and the incident record the successful
-    channels; the in-flight markers are cleared. Returns the events written."""
+    channels; the in-flight markers are cleared. Returns the events written.
+
+    `alive`: the devices the caller locked first (root first, services.sensors.
+    lock_device_roots); None = not checked. A device deleted meanwhile gets no event (its
+    incident, rows and members went with it)."""
+    if alive is not None and int(s.device_id) not in alive:
+        return []
     from netmon.services import events as events_svc
 
     ok = sorted(set(s.ok))
