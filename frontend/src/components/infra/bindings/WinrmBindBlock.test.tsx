@@ -14,7 +14,13 @@ import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
 import { BindingsTab } from './BindingsTab';
-import { filterServices, initialWinrmChoice, servicesOf, winrmBindBody } from './WinrmBindBlock';
+import {
+  filterServices,
+  initialWinrmChoice,
+  servicesCap,
+  servicesOf,
+  winrmBindBody,
+} from './WinrmBindBlock';
 
 const DIGEST = 'f'.repeat(64);
 const DIGEST2 = '2'.repeat(64);
@@ -234,6 +240,24 @@ describe('[infra-S3] S3-F2 pure', () => {
     const p = winPreview({ privileges: excess() });
     expect(winrmBindBody(p, c)).toEqual({});
     expect(winrmBindBody(p, { acceptRisk: true })).toEqual({ accept_risk_digest: DIGEST });
+  });
+  it('the services list cap is the S2 SetCap with limit query_rows only', () => {
+    // set_max limits sensors only: the list itself is whole
+    expect(servicesCap(winPreview())).toBeNull();
+    const cap = {
+      set: 'services',
+      set_id: null,
+      limit: 'query_rows' as const,
+      matching: null,
+      max_instances: 3,
+      ceiling: 3,
+      setting: 'infra_query_max_rows' as const,
+    };
+    expect(
+      servicesCap(
+        winPreview({ counts: { services: { rows: 3, with_sensor: 0, capped: true, cap } } }),
+      ),
+    ).toEqual(cap);
   });
   it('services: lines → names; filter by name or display name', () => {
     expect(servicesOf(' W3SVC \n\nSpooler')).toEqual(['W3SVC', 'Spooler']);

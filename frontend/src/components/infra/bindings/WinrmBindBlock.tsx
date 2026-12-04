@@ -6,7 +6,8 @@
 // the explicit "I accept the risk" step for an account that can change the server (without it the
 // binding is created blocked); for `windows_app_generic` the services picker over the live list of
 // the dry run (filter, multi-select; the picked names become the template's `services` parameter;
-// a list cut at the row limit says so and names the setting); and per set what was found and when
+// a list cut at the row limit — the S2 `SetCap` of `counts.services` with `limit: query_rows` — says so
+// and names the setting); and per set what was found and when
 // the set's limit was reached. A 409 privileges_changed on apply reads the preview again (the
 // dialog does it; this block says so).
 import { useMemo, useState } from 'react';
@@ -14,6 +15,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { BindingSupport, VersionStatus } from '../../../api/infra';
 import type { WinrmBindBody, WinrmPreview, WinrmService } from '../../../api/infraServers';
+import type { SetCap } from '../../../api/infraStorage';
 import { useAuth } from '../../../hooks/auth';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
@@ -29,8 +31,6 @@ import { VersionBadge } from './VersionBadge';
 
 /** The `windows_app_generic` parameter the picker fills (architecture § IT.8.5: names or one RE2). */
 export const WINRM_SERVICES_PARAM = 'services';
-/** The setting that caps the live services list (api.md: `services` ≤ infra_query_max_rows). */
-export const WINRM_SERVICES_SETTING = 'infra_query_max_rows';
 
 /** What the user chose in the block (kept by the dialog; reset with every new preview). */
 export type WinrmBindChoice = { acceptRisk: boolean };
@@ -64,22 +64,22 @@ export function filterServices(list: WinrmService[], q: string): WinrmService[] 
 }
 
 /**
- * Whether the live list was cut at the row limit. The contract gives the list `≤ infra_query_max_rows`
- * and no flag of its own: the `services` entry of `counts` carries `capped` when the preview has one
- * (contract question to AR, see the S3-F2 commit).
+ * The cap of the live services list, when it was cut at the row limit: the per-set `SetCap` of S2
+ * (`counts.services.cap` with `limit: "query_rows"`; `setting` names what to raise). Null otherwise.
  */
-export function servicesCapped(p: WinrmPreview): boolean {
-  return p.counts.services?.capped === true;
+export function servicesCap(p: WinrmPreview): SetCap | null {
+  const cap = p.counts.services?.cap ?? null;
+  return cap && cap.limit === 'query_rows' ? cap : null;
 }
 
 function ServicesPicker({
   services,
-  capped,
+  cap,
   selected,
   onChange,
 }: {
   services: WinrmService[];
-  capped: boolean;
+  cap: SetCap | null;
   selected: string[];
   onChange: (names: string[]) => void;
 }) {
@@ -92,7 +92,7 @@ function ServicesPicker({
   const other = selected.filter((n) => !known.has(n));
   const toggle = (name: string, on: boolean) =>
     onChange(on ? [...selected, name] : selected.filter((n) => n !== name));
-  const setting = ti(`limits.name.${WINRM_SERVICES_SETTING}`);
+  const setting = cap ? ti(`limits.name.${cap.setting}`) : '';
   return (
     <section className="grid gap-2" data-testid="winrm-bind-services">
       <h3 className="m-0 text-[15px] font-semibold">{ti('s3.bind.servicesTitle')}</h3>
@@ -114,7 +114,7 @@ function ServicesPicker({
           })}
         </span>
       </div>
-      {capped && (
+      {cap && (
         <div
           className="flex items-start gap-1.5 text-[13px] text-status-warning"
           data-testid="winrm-bind-services-capped"
@@ -128,7 +128,7 @@ function ServicesPicker({
               {ti('s2.cap.raiseRows')}{' '}
               {isAdmin ? (
                 <Link
-                  to={`/settings?tab=features#${limitAnchor(WINRM_SERVICES_SETTING)}`}
+                  to={`/settings?tab=features#${limitAnchor(cap.setting)}`}
                   className="text-accent-ink underline underline-offset-2"
                   data-testid="winrm-bind-services-setting"
                 >
@@ -286,7 +286,7 @@ export function WinrmBindBlock({
       {p.services && onServices && (
         <ServicesPicker
           services={p.services}
-          capped={servicesCapped(p)}
+          cap={servicesCap(p)}
           selected={services ?? []}
           onChange={onServices}
         />
