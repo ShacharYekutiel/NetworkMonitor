@@ -14,9 +14,9 @@ address.
   the vhost (a certificate for another name fails, a vhost-only certificate passes); with a pin
   (`verify_tls: false`) the name is not checked but the fingerprint still is, and a wrong pin
   still fails — the vhost never relaxes either.
-- **Finding:** for a device whose host is a **name**, `GuardedTransport` overwrites
-  `sni_hostname` with the device's host name (egress.py, the pinned request); the vhost then
-  never reaches the handshake. Recorded as a strict xfail for S7-01 (B1) to turn green."""
+- **Device by name:** `GuardedTransport` keeps a caller's own `sni_hostname` on the pinned
+  request (net-next 01604a4, cherry-picked): the vhost reaches the handshake; without a vhost the
+  SNI stays the device's name as before."""
 
 from __future__ import annotations
 
@@ -296,32 +296,27 @@ async def test_pin_keeps_its_meaning(pki: Pki, lookups: list[str], tmp_path: Pat
 async def test_device_by_name_pins_the_device_address(
     pki: Pki, lookups: list[str], tmp_path: Path
 ) -> None:
-    """Device by **name**: the guard resolves the device's name (only it), checks the address
-    and connects there; the vhost is never looked up (NL-V 2). Today the guard's pinned request
-    sets `sni_hostname` to the device's name, so the SNI / name check are the device's."""
+    """Device by **name**, no vhost: the guard resolves the device's name (only it), checks the
+    address and connects there; the SNI and the name check are the device's name (unchanged)."""
     srv, rec = await _serve(_server_ctx(pki, DEVICE_NAME, tmp_path))
     try:
-        r = await _get({"ca_pem": pki.ca_pem}, DEVICE_NAME, rec.port, VHOST)
+        r = await _get({"ca_pem": pki.ca_pem}, DEVICE_NAME, rec.port, None)
         assert r.status_code == 200
-        assert lookups == [DEVICE_NAME]  # the vhost was never resolved
-        assert rec.hosts == [f"{VHOST}:{rec.port}"]  # the Host header is the vhost
-        assert rec.sni == [DEVICE_NAME]  # current egress.py: the vhost SNI is overwritten
+        assert lookups == [DEVICE_NAME]
+        assert rec.sni == [DEVICE_NAME]
     finally:
         srv.close()
         await srv.wait_closed()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=httpx.ConnectError,  # the handshake checks the device's name against the vhost cert
-    reason="S7-01: egress.GuardedTransport replaces a request's sni_hostname with the URL host "
-    "on the pinned request; it must keep a given one (the vhost) for a device known by name",
-)
 async def test_device_by_name_vhost_sni(pki: Pki, lookups: list[str], tmp_path: Path) -> None:
+    """Device by **name** with a vhost: the SNI and the name check are the vhost, the Host
+    header is the vhost, only the device's name is resolved (NL-V 2 / 3)."""
     srv, rec = await _serve(_server_ctx(pki, VHOST, tmp_path))
     try:
         r = await _get({"ca_pem": pki.ca_pem}, DEVICE_NAME, rec.port, VHOST)
         assert r.status_code == 200 and rec.sni == [VHOST]
+        assert rec.hosts == [f"{VHOST}:{rec.port}"]
         assert lookups == [DEVICE_NAME]
     finally:
         srv.close()
