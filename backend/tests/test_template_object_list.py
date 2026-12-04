@@ -639,7 +639,9 @@ def test_http_get_contains_and_expect_status() -> None:
     v = kinds.validate_query_fields("http_get", {**base, "expect_status": {"param": "st"},
                                                  "extract": [{"field": "k", "contains": {"param": "kw"}}]}, "q")  # fmt: skip
     assert v.fields["expect_status"] == {"param": "st"}
-    assert ("expect_status", "st", ("integer",)) in v.param_fields
+    # [infra-S7] S7-01: an integer param (one status, as before) or a string_list item field
+    # (`{item: f}`, a list of status codes); a param of any other type is still refused
+    assert ("expect_status", "st", ("integer", "string_list")) in v.param_fields
     assert ("extract[0].contains", "kw", ("string",)) in v.param_fields
     # substituted values (an optional item left empty → None)
     for given, want in ((302, [302]), (None, [200]), ([200, 204], [200, 204])):

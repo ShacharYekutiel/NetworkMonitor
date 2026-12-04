@@ -29,6 +29,9 @@ SHIPPED_SCHEMA2 = (
     "mssql_ag",  # [infra-S5] S5-05 (a non-collecting marker)
     "mssql_instance",  # [infra-S5] S5-05
     "netapp_ontap",
+    # [infra-S7] S7-04 the SharePoint templates (deliberately added to the review list)
+    "sharepoint_farm",
+    "sharepoint_server",
     "vmware_esxi_host",
     "vmware_vcenter",
     "windows_app_generic",  # [infra-S3] S3-05
