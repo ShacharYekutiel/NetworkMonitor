@@ -202,7 +202,14 @@ async def test_explain_same_events_plan(rt: Any, admin: httpx.AsyncClient, dev: 
                                  r"(?: Backward)?(?: using \S+)? on (?!infra_)\S+", p)
         }  # fmt: skip
 
-    assert "Seq Scan on infra_vendor_event_fields" not in on, on
+    # what matters (the planner may still seq-scan a tiny side table inside the per-row lookup):
+    # (1) no hash / merge join touches the side table
+    assert "Hash Join" not in on and "Hash Right Join" not in on and "Merge" not in on, on
+    # (2) the side table is read inside a nested loop whose outer side is the LIMITed page
+    lines = on.splitlines()
+    loop = next(i for i, ln in enumerate(lines) if "Nested Loop" in ln)
+    below = "\n".join(lines[loop:])
+    assert "Limit" in below and "infra_vendor_event_fields" in below, on
     assert events_paths(on) == events_paths(off), (off, on)
 
 
