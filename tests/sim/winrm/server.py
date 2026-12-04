@@ -78,7 +78,7 @@ REG_METHODS = {"EnumKey", "GetDWORDValue", "GetStringValue", "GetMultiStringValu
 
 def _crlf_free(v: str) -> str:
     """No CR / LF / NUL in a header name or value (no request-derived response splitting)."""
-    return re.sub(r"[\r\n\x00]", "", v)
+    return str(v).replace("\r", "").replace("\n", "").replace("\x00", "")
 
 
 # ------------------------------------------------------------------------------------------------ certificates
