@@ -23,6 +23,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "templates_infra"
 # [infra-S1] S1-06 / [infra-S2] S2-08, in registry order
 SHIPPED_SCHEMA2 = (
     "http_paths",  # [infra-S3] S3-11
+    "mssql_ag",  # [infra-S5] S5-05 (a non-collecting marker)
+    "mssql_instance",  # [infra-S5] S5-05
     "netapp_ontap",
     "vmware_esxi_host",
     "vmware_vcenter",
@@ -623,8 +625,10 @@ def test_synthetic_with_load_harness(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # ------------------------------------------------------------------ safety classes per file source
 def _fields_any(fields: Any, path: str) -> ValidatedFields:
+    from netmon.infra.kinds import sql_query  # [infra-S5] shipped mssql_* files load too
+
     for k in fields:
-        if k not in ("statement", "ref", "args"):
+        if k not in ("statement", "ref", "args", *sql_query.KEYS):
             raise KindFieldError(path, f"unknown key: {k}")
     return ValidatedFields(fields=dict(fields), row_fields=None)
 

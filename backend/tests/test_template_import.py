@@ -340,8 +340,10 @@ async def test_list_binding_counts(admin: httpx.AsyncClient, rt: Runtime, lib: P
 
 # ------------------------------------------------------------------ settings, user SQL switch
 def _fields_any(fields: Any, path: str) -> ValidatedFields:
+    from netmon.infra.kinds import sql_query  # [infra-S5] shipped mssql_* files load too
+
     for k in fields:
-        if k not in ("statement", "ref", "args"):
+        if k not in ("statement", "ref", "args", *sql_query.KEYS):
             raise KindFieldError(path, f"unknown key: {k}")
     return ValidatedFields(fields=dict(fields), row_fields=None)
 

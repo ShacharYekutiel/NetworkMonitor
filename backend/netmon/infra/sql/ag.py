@@ -257,7 +257,9 @@ async def _marker_binding(session: Any, dev: Any, ag: str, listener: str | None)
     if template is None:
         raise ApiError(409, "conflict", "The availability-group template is not installed")
     declared = {p.get("key") or p.get("id") for p in template.get("params") or []}
-    raw = {k: v for k, v in {"ag": ag, "listener": listener}.items() if k in declared}
+    raw = {  # a missing listener is no value (the template's default), stored as given below
+        k: v for k, v in {"ag": ag, "listener": listener}.items() if k in declared and v is not None
+    }
     try:
         params = resolve.validate_params(template, raw)
     except resolve.ParamError as exc:

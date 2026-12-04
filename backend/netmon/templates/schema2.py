@@ -451,6 +451,78 @@ def _opt_number(v: Any, path: str) -> float | int | None:
     return None if v is None else _number(v, path)
 
 
+# [infra-S5] a template value that follows an installation setting (owner items 19-21): the
+# settings contract decides which keys exist and what they hold. Imported lazily (the settings
+# module reads the database; the loader only needs its registries).
+SETTING_LIMIT_TABLES = (
+    "INFRA_LIMITS", "VSPHERE_LIMITS", "STORAGE_LIMITS", "SERVERS_LIMITS", "SQL_LIMITS",
+    "EXCH_LIMITS",  # [infra-S6] items 24 / 25
+)  # fmt: skip
+SETTING_OTHER_TABLES = ("SQL_OTHER", "EXCH_OTHER")  # [infra-S6] items 26 / 27
+
+
+def setting_kind(key: Any) -> str | None:
+    """`number` (a registered limit), `list` (a list of names) or `status` (a status value);
+    None: not a setting a template may name."""
+    if not isinstance(key, str):
+        return None
+    from netmon.services import settings as st
+
+    for name in SETTING_LIMIT_TABLES:
+        if key in (getattr(st, name, None) or {}):
+            return "number"
+    for name in SETTING_OTHER_TABLES:
+        table = getattr(st, name, None) or {}
+        if key in table:
+            v = table[key]
+            if isinstance(v, list):
+                return "list"
+            if isinstance(v, str) and v in STATUS_VALUES:
+                return "status"
+    return None
+
+
+def setting_default(key: str) -> Any:
+    from netmon.services import settings as st
+
+    for name in SETTING_LIMIT_TABLES:
+        table = getattr(st, name, None) or {}
+        if key in table:
+            return table[key][0]
+    for name in SETTING_OTHER_TABLES:
+        table = getattr(st, name, None) or {}
+        if key in table:
+            return table[key]
+    raise KeyError(key)
+
+
+def _setting_name(v: Any, path: str, want: str) -> str:
+    kind = setting_kind(v)
+    if kind is None:
+        raise TemplateError(path, f"unknown setting: {v}")
+    if kind != want:
+        raise TemplateError(path, f"invalid value: setting {v} is not a {want} setting")
+    return str(v)
+
+
+def _setting_number(
+    v: Any, path: str, params: Mapping[str, Any] | None
+) -> tuple[float, dict[str, Any]]:
+    """`{setting: <limit key>, param?: <integer / number param>}` → (the setting's default as
+    the plain value, the reference); a param value > 0 overrides the setting at evaluation."""
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("setting", "param"), ("setting",))
+    key = _setting_name(d["setting"], join(path, "setting"), "number")
+    param = d.get("param")
+    if param is not None:
+        spec = (params or {}).get(param) if isinstance(param, str) else None
+        if spec is None:
+            raise TemplateError(join(path, "param"), f"unknown param: {param}")
+        if spec["type"] not in ("integer", "number"):
+            raise TemplateError(join(path, "param"), f"param {param} is not a number")
+    return float(setting_default(key)), {"setting": key, "param": param}
+
+
 def _scalar(v: Any, path: str) -> str | int | float | bool:
     if isinstance(v, bool | int | float):
         return v
@@ -1284,6 +1356,8 @@ CHANNEL_KEYS = (
     "value_map_default",
     *lib.BOUNDS,
     "primary",
+    "skip_when",  # [infra-S5] rows named by a list setting are not evaluated
+    "status_from",  # [infra-S5] a crossed bound takes the status of a setting
 )
 
 
@@ -1347,7 +1421,26 @@ def _channels(
                 else _map_value(vmd if vmd is not None else "warning", join(p, "value_map_default"))
             )
         for b in lib.BOUNDS:
-            ch[b] = _opt_number(d.get(b), join(p, b))
+            if isinstance(d.get(b), Mapping):  # [infra-S5] {setting, param}
+                ch[b], ref = _setting_number(d[b], join(p, b), params)
+                ch.setdefault("bounds_from", {})[b] = ref
+            else:
+                ch[b] = _opt_number(d.get(b), join(p, b))
+        if d.get("skip_when") is not None:  # [infra-S5] present only when used
+            spath = join(p, "skip_when")
+            sw = lib._mapping(d["skip_when"], spath)
+            lib._keys(sw, spath, ("field", "in_setting"), ("field", "in_setting"))
+            ch["skip_when"] = {
+                "field": _field_ref(sw["field"], join(spath, "field"), fields, query),
+                "in_setting": _setting_name(sw["in_setting"], join(spath, "in_setting"), "list"),
+            }
+        if d.get("status_from") is not None:  # [infra-S5] present only when used
+            spath = join(p, "status_from")
+            sf = lib._mapping(d["status_from"], spath)
+            lib._keys(sf, spath, ("setting",), ("setting",))
+            ch["status_from"] = {
+                "setting": _setting_name(sf["setting"], join(spath, "setting"), "status")
+            }
         ch["primary"] = lib._bool(d.get("primary", False), join(p, "primary"))
         out.append(ch)
     primaries = [c for c in out if c["primary"]]
@@ -1578,7 +1671,7 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
                 "track": track,
                 "auto_add": auto_add,
                 "exclude": exclude,
-                "max": lib._int(d["max"], join(path, "max"), 1, MAX_SET_INSTANCES),
+                "max": _set_max(d["max"], join(path, "max")),
                 "missing_policy": policy,
                 "missing_days": lib._int(
                     d.get("missing_days", 7), join(path, "missing_days"), 1, 365
@@ -1589,10 +1682,23 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
                 "sensor": sensor,
             }
         )
+        if isinstance(d["max"], Mapping):  # [infra-S5] present only when used
+            out[-1]["max_from"] = {"setting": d["max"]["setting"]}
         if d.get("purge_missing") is not None:  # [infra-S2] present only when true
             if lib._bool(d["purge_missing"], join(path, "purge_missing")):
                 out[-1]["purge_missing"] = True
     return out
+
+
+def _set_max(v: Any, path: str) -> int:
+    """A number, or [infra-S5] `{setting: <limit key>}`: the setting's default (clamped to the
+    format limit) is the plain value; the setting is resolved at set sync."""
+    if isinstance(v, Mapping):
+        d = lib._mapping(v, path)
+        lib._keys(d, path, ("setting",), ("setting",))
+        key = _setting_name(d["setting"], join(path, "setting"), "number")
+        return max(1, min(int(setting_default(key)), MAX_SET_INSTANCES))
+    return lib._int(v, path, 1, MAX_SET_INSTANCES)
 
 
 def _set_fields(s: Mapping[str, Any]) -> list[str]:
@@ -1649,6 +1755,7 @@ def _rollups(
 # [infra-S2] S2-15 `backed_by.*` column fields (architecture § IT.7.12a): only in a view with
 # `backed_by`; the target template is another file, so `backed_by.attr.<a>` checks the name only
 BACKED_BY_FIXED_FIELDS = ("backed_by.label", "backed_by.device", "backed_by.status")
+BACKED_ATTR_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
 def _view_field(
@@ -1673,7 +1780,8 @@ def _view_field(
         elif v in BACKED_BY_FIXED_FIELDS:
             ok = backed
         elif v.startswith("backed_by.attr."):
-            ok = backed and bool(FIELD_NAME_RE.match(v[15:]))
+            # [infra-S5] a target set's attribute: S4's are WMI property names (`OwnerNode`)
+            ok = backed and bool(BACKED_ATTR_RE.match(v[15:]))
     if not ok:
         raise TemplateError(path, f"unknown field: {v}")
     return str(v)
@@ -2162,6 +2270,7 @@ TOP_KEYS = (
     "event_logs",  # [infra-S3] classic logs beyond System / Application an event_log may read
     "members",  # [infra-S4] the query whose rows are a cluster's member nodes
     "facts",  # [infra-S4] S4-04 binding facts derived from a query's rows (code-known names)
+    "collects",  # [infra-S5] false: a non-collecting marker template (no queries)
     "queries",
     "sensors",
     "instance_sets",
@@ -2466,7 +2575,17 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     cluster = out["requires"]["source"] == "winrm" and (out["applies_to"] or {}).get(
         "infra_kind"
     ) == ["service"]  # [infra-S4] where each_node may stand
-    queries = _queries(data["queries"], ctx, by_param, cluster)
+    # [infra-S5] `collects: false`: a marker that only gives a device a binding (an AG service
+    # device's `mssql_ag`): no query, sensor, set, rollup or view; present only when false
+    collects = lib._bool(data.get("collects", True), "collects")
+    if collects:
+        queries = _queries(data["queries"], ctx, by_param, cluster)
+    else:
+        for k in ("queries", "sensors", "instance_sets", "rollups", "views", "version_probe"):
+            if data.get(k):
+                raise TemplateError(k, f"a template that does not collect has no {k}")
+        queries = []
+        out["collects"] = False
     if data.get("event_logs") is not None:  # [infra-S3] present only when declared
         out["event_logs"] = _event_logs(data["event_logs"])
     _check_event_logs(queries, out.get("event_logs") or [])

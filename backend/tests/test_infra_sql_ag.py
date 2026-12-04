@@ -14,8 +14,8 @@ Relations, AG devices; architecture § IT.10.9), fed the way the collector feeds
 - **no TDS connection** anywhere in the flow (the `sql_query` session factory is a spy), and the
   AG device has no collection-status sensor and no query.
 
-The `mssql_ag` marker template is B1's (S5-05); until it ships, its binding row is written by a
-stand-in with the same params (`ag`, `listener`) and no query."""
+The `mssql_ag` marker binding comes from the shipped non-collecting template (S5-05; params
+`ag`, `listener`, no query)."""
 
 from __future__ import annotations
 
@@ -61,21 +61,7 @@ async def apps(
             else real_get(k)
         ),
     )
-    if sql_ag.MARKER not in _registry_ids():
-
-        async def stand_in(session: Any, dev: Any, ag: str, listener: str | None) -> None:
-            await session.execute(
-                text(
-                    "INSERT INTO template_bindings (device_id, template_id, template_version, "
-                    "template_source, instance_key, params, resolved, resolved_digest) VALUES "
-                    "(:d, :t, 1, 'builtin', :k, CAST(:p AS jsonb), "
-                    "'{\"queries\": []}', repeat('b', 64))"
-                ),
-                {"d": dev.id, "t": sql_ag.MARKER, "k": ag,
-                 "p": __import__("json").dumps({"ag": ag, "listener": listener})},
-            )  # fmt: skip
-
-        monkeypatch.setattr(sql_ag, "_marker_binding", stand_in)
+    assert sql_ag.MARKER in _registry_ids()  # [infra-S5] the shipped marker template (S5-05)
     await admin.put("/api/settings", json={"feature_audit_enabled": True})
     rt.features.values["infra_applications"] = True
     try:

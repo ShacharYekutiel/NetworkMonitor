@@ -1,0 +1,652 @@
+# [infra-S5] S5-05 SQL Server instance over TDS (architecture § IT.10.8; data-model § [infra-S5]).
+# Bound per instance (`instance` / `port` params; one binding per instance of a device). Every
+# statement is a shipped catalog statement: read-only, checked by the SQL checker when the file
+# loads and again right before it is sent (IT.10.5). No statement reads another session's SQL
+# text (NL-3): blocking rows carry session ids, wait type, wait time and database only. Every
+# query is **unverified** per version (design § 4.7.5 is recollection; the TDS stub fixtures, the
+# nightly containers 2017-2025 and the owner's stop check each).
+schema: 2
+id: mssql_instance
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the TDS stub's synthetic fixtures only; not yet a real SQL Server"
+name: {en: "SQL Server instance", he: "מופע SQL Server"}
+description:
+  en: "Microsoft SQL Server: databases (state, recovery model, log use, size and days to full, backup ages), Agent jobs whose last run failed, blocked sessions, long transactions, performance counters, services and Always On availability groups"
+  he: "‏Microsoft SQL Server: מסדי נתונים (מצב, מודל שחזור, ניצול יומן, גודל וימים עד מילוי, גיל גיבויים), משימות Agent שהריצה האחרונה שלהן נכשלה, הפעלות חסומות, טרנזקציות ארוכות, מוני ביצועים, שירותים וקבוצות זמינות Always On"
+priority: 0
+match: []
+requires: {source: db, feature: infra_applications}
+instance_param: instance
+params:
+  - key: instance
+    type: string
+    default: ""
+    max_len: 128
+    label: {en: "Instance name", he: "שם המופע"}
+    help: {en: "Empty for the default instance (or the credential's instance)", he: "ריק עבור מופע ברירת המחדל (או המופע של פרטי הגישה)"}
+  - key: port
+    type: integer
+    default: 0
+    min: 0
+    max: 65535
+    label: {en: "TCP port", he: "פורט TCP"}
+    help: {en: "0 = the credential's port (or the SQL Browser's answer)", he: "0 = הפורט של פרטי הגישה (או התשובה של SQL Browser)"}
+  - key: critical_jobs
+    type: string_list
+    default: []
+    max_items: 100
+    max_len: 128
+    label: {en: "Critical Agent jobs", he: "משימות Agent קריטיות"}
+    help: {en: "A failed last run of these jobs is always red", he: "ריצה אחרונה שנכשלה של משימות אלה תמיד אדומה"}
+  - key: backup_full_warning_h
+    type: integer
+    default: 0
+    min: 0
+    max: 8760
+    unit: h
+    label: {en: "Full backup age warning (h)", he: "אזהרת גיל גיבוי מלא (שעות)"}
+    help: {en: "0 = the setting infra_sql_backup_full_warning_h", he: "0 = ההגדרה infra_sql_backup_full_warning_h"}
+  - key: backup_full_down_h
+    type: integer
+    default: 0
+    min: 0
+    max: 8760
+    unit: h
+    label: {en: "Full backup age down (h)", he: "גיל גיבוי מלא לתקלה (שעות)"}
+    help: {en: "0 = the setting infra_sql_backup_full_down_h", he: "0 = ההגדרה infra_sql_backup_full_down_h"}
+  - key: backup_log_warning_h
+    type: integer
+    default: 0
+    min: 0
+    max: 8760
+    unit: h
+    label: {en: "Log backup age warning (h)", he: "אזהרת גיל גיבוי יומן (שעות)"}
+    help: {en: "0 = the setting infra_sql_backup_log_warning_h", he: "0 = ההגדרה infra_sql_backup_log_warning_h"}
+  - key: backup_log_down_h
+    type: integer
+    default: 0
+    min: 0
+    max: 8760
+    unit: h
+    label: {en: "Log backup age down (h)", he: "גיל גיבוי יומן לתקלה (שעות)"}
+    help: {en: "0 = the setting infra_sql_backup_log_down_h", he: "0 = ההגדרה infra_sql_backup_log_down_h"}
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "Microsoft Lifecycle pages read 2026-12-02 (design § 12); paid Extended Security Updates are not counted. Linux editions follow the same table; Azure SQL is out of scope (read best effort)"
+  he: "דפי מחזור החיים של Microsoft נקראו ב-2026-12-02 (עיצוב § 12); עדכוני אבטחה מורחבים בתשלום אינם נספרים. מהדורות Linux עוקבות אחרי אותה טבלה; Azure SQL מחוץ לתחום (נקרא במיטב המאמץ)"
+supported_versions:
+  - range: ">=17.0,<18.0"
+    phases:
+      - {phase: mainstream, ends: "2031-01-06"}
+      - {phase: extended, ends: "2036-01-06"}
+  - range: ">=16.0,<17.0"
+    phases:
+      - {phase: mainstream, ends: "2028-01-11"}
+      - {phase: extended, ends: "2033-01-11"}
+  - range: ">=15.0,<16.0"
+    phases:
+      - {phase: mainstream, ends: "2025-02-28"}
+      - {phase: extended, ends: "2030-01-08"}
+  - range: ">=14.0,<15.0"
+    phases:
+      - {phase: mainstream, ends: "2022-10-11"}
+      - {phase: extended, ends: "2027-10-12"}
+  - range: ">=13.0,<14.0"
+    phases:
+      - {phase: extended, ends: "2026-07-14"}
+      - {phase: paid_esu, ends: "2029-07-17"}
+best_effort_below: "13.0"
+version_probe: {query: about, field: product_version, parse: dotted, edition_field: edition, platform_field: engine_edition}
+priority_class: availability
+queries:
+  - id: about
+    name: {en: "Instance", he: "מופע"}
+    interval_s: 3600
+    timeout_s: 30
+    kind: sql_query
+    engine: mssql
+    instance: {param: instance}
+    port: {param: port}
+    statement: "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS product_version, CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(128)) AS product_level, CAST(SERVERPROPERTY('Edition') AS nvarchar(128)) AS edition, CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition, CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)) AS instance_name, CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine_name, CAST(SERVERPROPERTY('IsClustered') AS int) AS is_clustered, CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS is_hadr_enabled"
+    columns: {product_version: product_version, product_level: product_level, edition: edition, engine_edition: engine_edition, instance_name: instance_name, machine_name: machine_name, is_clustered: is_clustered, is_hadr_enabled: is_hadr_enabled}
+    max_rows: 1
+  - id: host
+    name: {en: "Host operating system", he: "מערכת ההפעלה של המארח"}
+    interval_s: 3600
+    timeout_s: 30
+    variants:
+      - when: {version: ">=14.0"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT host_platform, host_distribution, host_release FROM sys.dm_os_host_info"
+        columns: {host_platform: host_platform, host_distribution: host_distribution, host_release: host_release}
+        max_rows: 1
+  - id: databases
+    name: {en: "Databases", he: "מסדי נתונים"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=13.0.5026"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT d.name, d.database_id, d.state_desc, d.recovery_model_desc, d.log_reuse_wait_desc, CAST(d.is_read_only AS int) AS is_read_only, f.size_mb, f.volume_free_mb, f.volume_total_mb, CASE WHEN d.state_desc = 'ONLINE' THEN CAST(ls.active_log_size_mb * 100.0 / NULLIF(ls.total_log_size_mb, 0) AS decimal(6, 1)) END AS log_used_pct, b.full_backup_at, b.diff_backup_at, b.log_backup_at, DATEDIFF(hour, b.full_or_diff_at, GETDATE()) AS full_backup_age_h, CASE WHEN d.recovery_model_desc <> 'SIMPLE' THEN DATEDIFF(hour, b.log_backup_at, GETDATE()) END AS log_backup_age_h, CASE WHEN b.full_or_diff_at IS NULL THEN 1 ELSE 0 END AS never_backed_up FROM sys.databases AS d LEFT JOIN (SELECT mf.database_id, SUM(CAST(mf.size AS bigint)) * 8 / 1024 AS size_mb, MIN(vs.available_bytes) / 1048576 AS volume_free_mb, MIN(vs.total_bytes) / 1048576 AS volume_total_mb FROM sys.master_files AS mf CROSS APPLY sys.dm_os_volume_stats(mf.database_id, mf.file_id) AS vs GROUP BY mf.database_id) AS f ON f.database_id = d.database_id OUTER APPLY sys.dm_db_log_stats(CASE WHEN d.state_desc = 'ONLINE' THEN d.database_id END) AS ls LEFT JOIN (SELECT bs.database_name, MAX(CASE WHEN bs.type = 'D' THEN bs.backup_finish_date END) AS full_backup_at, MAX(CASE WHEN bs.type = 'I' THEN bs.backup_finish_date END) AS diff_backup_at, MAX(CASE WHEN bs.type = 'L' THEN bs.backup_finish_date END) AS log_backup_at, MAX(CASE WHEN bs.type IN ('D', 'I') THEN bs.backup_finish_date END) AS full_or_diff_at FROM msdb.dbo.backupset AS bs GROUP BY bs.database_name) AS b ON b.database_name = d.name"
+        columns: {name: name, database_id: database_id, state_desc: state_desc, recovery_model_desc: recovery_model_desc, log_reuse_wait_desc: log_reuse_wait_desc, is_read_only: is_read_only, size_mb: size_mb, volume_free_mb: volume_free_mb, volume_total_mb: volume_total_mb, log_used_pct: log_used_pct, full_backup_at: full_backup_at, diff_backup_at: diff_backup_at, log_backup_at: log_backup_at, full_backup_age_h: full_backup_age_h, log_backup_age_h: log_backup_age_h, never_backed_up: never_backed_up}
+      - when: {version: ">=9.0,<13.0.5026"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT d.name, d.database_id, d.state_desc, d.recovery_model_desc, d.log_reuse_wait_desc, CAST(d.is_read_only AS int) AS is_read_only, f.size_mb, f.volume_free_mb, f.volume_total_mb, CASE WHEN d.state_desc = 'ONLINE' THEN CAST(lp.log_used_pct AS decimal(6, 1)) END AS log_used_pct, b.full_backup_at, b.diff_backup_at, b.log_backup_at, DATEDIFF(hour, b.full_or_diff_at, GETDATE()) AS full_backup_age_h, CASE WHEN d.recovery_model_desc <> 'SIMPLE' THEN DATEDIFF(hour, b.log_backup_at, GETDATE()) END AS log_backup_age_h, CASE WHEN b.full_or_diff_at IS NULL THEN 1 ELSE 0 END AS never_backed_up FROM sys.databases AS d LEFT JOIN (SELECT mf.database_id, SUM(CAST(mf.size AS bigint)) * 8 / 1024 AS size_mb, MIN(vs.available_bytes) / 1048576 AS volume_free_mb, MIN(vs.total_bytes) / 1048576 AS volume_total_mb FROM sys.master_files AS mf CROSS APPLY sys.dm_os_volume_stats(mf.database_id, mf.file_id) AS vs GROUP BY mf.database_id) AS f ON f.database_id = d.database_id LEFT JOIN (SELECT RTRIM(pc.instance_name) AS db_name, MAX(pc.cntr_value) AS log_used_pct FROM sys.dm_os_performance_counters AS pc WHERE pc.counter_name = 'Percent Log Used' GROUP BY pc.instance_name) AS lp ON lp.db_name = d.name LEFT JOIN (SELECT bs.database_name, MAX(CASE WHEN bs.type = 'D' THEN bs.backup_finish_date END) AS full_backup_at, MAX(CASE WHEN bs.type = 'I' THEN bs.backup_finish_date END) AS diff_backup_at, MAX(CASE WHEN bs.type = 'L' THEN bs.backup_finish_date END) AS log_backup_at, MAX(CASE WHEN bs.type IN ('D', 'I') THEN bs.backup_finish_date END) AS full_or_diff_at FROM msdb.dbo.backupset AS bs GROUP BY bs.database_name) AS b ON b.database_name = d.name"
+        columns: {name: name, database_id: database_id, state_desc: state_desc, recovery_model_desc: recovery_model_desc, log_reuse_wait_desc: log_reuse_wait_desc, is_read_only: is_read_only, size_mb: size_mb, volume_free_mb: volume_free_mb, volume_total_mb: volume_total_mb, log_used_pct: log_used_pct, full_backup_at: full_backup_at, diff_backup_at: diff_backup_at, log_backup_at: log_backup_at, full_backup_age_h: full_backup_age_h, log_backup_age_h: log_backup_age_h, never_backed_up: never_backed_up}
+  - id: jobs
+    name: {en: "Agent jobs", he: "משימות Agent"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      # SQL Server Agent: not on Express (EngineEdition 4) nor Azure SQL Database (5)
+      - when: {version: ">=9.0", platform: ["1", "2", "3", "8"]}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT CONVERT(nvarchar(36), j.job_id) AS job_id, j.name, CAST(j.enabled AS int) AS enabled, h.run_status AS last_run_outcome, DATEADD(second, (h.run_time / 10000) * 3600 + (h.run_time / 100 % 100) * 60 + h.run_time % 100, CONVERT(datetime, CONVERT(char(8), h.run_date), 112)) AS last_run_at FROM msdb.dbo.sysjobs AS j OUTER APPLY (SELECT TOP (1) jh.run_status, jh.run_date, jh.run_time FROM msdb.dbo.sysjobhistory AS jh WHERE jh.job_id = j.job_id AND jh.step_id = 0 ORDER BY jh.instance_id DESC) AS h"
+        columns: {job_id: job_id, name: name, enabled: enabled, last_run_outcome: last_run_outcome, last_run_at: last_run_at}
+  - id: blocking
+    name: {en: "Blocked sessions", he: "הפעלות חסומות"}
+    interval_s: 60
+    timeout_s: 30
+    kind: sql_query
+    engine: mssql
+    instance: {param: instance}
+    port: {param: port}
+    # session ids, wait type, wait time and database only: never the SQL text (NL-3)
+    statement: "SELECT r.session_id, r.blocking_session_id, r.wait_type, r.wait_time, r.database_id, DB_NAME(r.database_id) AS database_name FROM sys.dm_exec_requests AS r WHERE r.blocking_session_id <> 0"
+    columns: {session_id: session_id, blocking_session_id: blocking_session_id, wait_type: wait_type, wait_time: wait_time, database_id: database_id, database_name: database_name}
+  - id: long_tx
+    name: {en: "Open transactions", he: "טרנזקציות פתוחות"}
+    interval_s: 120
+    timeout_s: 30
+    kind: sql_query
+    engine: mssql
+    instance: {param: instance}
+    port: {param: port}
+    statement: "SELECT CONVERT(nvarchar(20), t.transaction_id) AS transaction_id, s.session_id, t.transaction_begin_time, DATEDIFF(second, t.transaction_begin_time, GETDATE()) AS age_s FROM sys.dm_tran_active_transactions AS t JOIN sys.dm_tran_session_transactions AS s ON s.transaction_id = t.transaction_id"
+    columns: {transaction_id: transaction_id, session_id: session_id, transaction_begin_time: transaction_begin_time, age_s: age_s}
+  - id: perf
+    name: {en: "Performance counters", he: "מוני ביצועים"}
+    interval_s: 60
+    timeout_s: 30
+    kind: sql_query
+    engine: mssql
+    instance: {param: instance}
+    port: {param: port}
+    statement: "SELECT MAX(CASE WHEN pc.counter_name = 'Page life expectancy' AND pc.object_name LIKE '%Buffer Manager%' THEN pc.cntr_value END) AS page_life_expectancy, MAX(CASE WHEN pc.counter_name = 'Batch Requests/sec' THEN pc.cntr_value END) AS batch_requests_total, CAST(100.0 * MAX(CASE WHEN pc.counter_name = 'Buffer cache hit ratio' THEN pc.cntr_value END) / NULLIF(MAX(CASE WHEN pc.counter_name = 'Buffer cache hit ratio base' THEN pc.cntr_value END), 0) AS decimal(5, 1)) AS buffer_cache_hit_pct, MAX(CASE WHEN pc.counter_name = 'User Connections' THEN pc.cntr_value END) AS user_connections FROM sys.dm_os_performance_counters AS pc WHERE pc.counter_name IN ('Page life expectancy', 'Batch Requests/sec', 'Buffer cache hit ratio', 'Buffer cache hit ratio base', 'User Connections')"
+    columns: {page_life_expectancy: page_life_expectancy, batch_requests_total: batch_requests_total, buffer_cache_hit_pct: buffer_cache_hit_pct, user_connections: user_connections}
+    max_rows: 1
+  - id: services
+    name: {en: "SQL Server services", he: "שירותי SQL Server"}
+    interval_s: 300
+    timeout_s: 30
+    variants:
+      - when: {version: ">=10.50"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT servicename, status_desc, startup_type_desc FROM sys.dm_server_services"
+        columns: {servicename: servicename, status_desc: status_desc, startup_type_desc: startup_type_desc}
+  - id: ag_replicas
+    name: {en: "Availability replicas", he: "עותקי זמינות"}
+    interval_s: 120
+    timeout_s: 30
+    variants:
+      - when: {version: ">=11.0"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT ag.name + N'/' + ar.replica_server_name AS replica_key, ag.name AS ag_name, ar.replica_server_name, rs.role_desc, rs.synchronization_health_desc, rs.connected_state_desc FROM sys.availability_groups AS ag JOIN sys.availability_replicas AS ar ON ar.group_id = ag.group_id LEFT JOIN sys.dm_hadr_availability_replica_states AS rs ON rs.replica_id = ar.replica_id"
+        columns: {replica_key: replica_key, ag_name: ag_name, replica_server_name: replica_server_name, role_desc: role_desc, synchronization_health_desc: synchronization_health_desc, connected_state_desc: connected_state_desc}
+  - id: ag_databases
+    name: {en: "Availability databases", he: "מסדי נתונים בקבוצות זמינות"}
+    interval_s: 120
+    timeout_s: 30
+    variants:
+      - when: {version: ">=11.0"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT ag.name + N'/' + DB_NAME(drs.database_id) + N'/' + ar.replica_server_name AS replica_db_key, ag.name AS ag_name, DB_NAME(drs.database_id) AS database_name, ar.replica_server_name, drs.synchronization_state_desc, drs.log_send_queue_size, drs.redo_queue_size FROM sys.dm_hadr_database_replica_states AS drs JOIN sys.availability_replicas AS ar ON ar.replica_id = drs.replica_id JOIN sys.availability_groups AS ag ON ag.group_id = drs.group_id"
+        columns: {replica_db_key: replica_db_key, ag_name: ag_name, database_name: database_name, replica_server_name: replica_server_name, synchronization_state_desc: synchronization_state_desc, log_send_queue_size: log_send_queue_size, redo_queue_size: redo_queue_size}
+  - id: ag_listeners
+    name: {en: "Availability group listeners", he: "מאזיני קבוצות זמינות"}
+    interval_s: 3600
+    timeout_s: 30
+    variants:
+      - when: {version: ">=11.0"}
+        verified: false
+        kind: sql_query
+        engine: mssql
+        instance: {param: instance}
+        port: {param: port}
+        statement: "SELECT ag.name AS ag_name, l.dns_name, l.port FROM sys.availability_group_listeners AS l JOIN sys.availability_groups AS ag ON ag.group_id = l.group_id"
+        columns: {ag_name: ag_name, dns_name: dns_name, port: port}
+# Template defaults (each per-sensor overridable, F0; owner items 19-21 are settings instead):
+# - page life expectancy below 300 s: warning (the long-standing rule of thumb for buffer pressure)
+# - buffer cache hit ratio below 90 %: warning (most reads should come from memory)
+# - log used 80 % warning / 95 % down (room to grow before a log-full outage)
+# - days to full (data volume) 30 warning / 7 down (the forecast rule of S1-15)
+# - blocked sessions waiting more than 60 s: warning (short blocking is normal)
+# - transactions open more than 1 h: warning (they hold log and locks)
+# - backup ages, the database sensor cap, skipped databases and the failed-job status follow
+#   the settings infra_sql_* (owner items 19-21); a binding param > 0 overrides a backup bound
+sensors:
+  - id: instance
+    name: {en: "SQL Server instance", he: "מופע SQL Server"}
+    query: about
+    availability: true
+    channels:
+      - key: readable
+        name: {en: "Instance answered", he: "המופע ענה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+  - id: performance
+    name: {en: "SQL Server performance", he: "ביצועי SQL Server"}
+    query: perf
+    channels:
+      - key: page_life_expectancy
+        name: {en: "Page life expectancy", he: "תוחלת חיים של דף"}
+        unit: s
+        compute: {op: first, field: page_life_expectancy}
+        warning_min: 300
+        primary: true
+      - key: batch_requests
+        name: {en: "Batch requests", he: "בקשות אצווה"}
+        unit: /s
+        compute: {op: rate, field: batch_requests_total}
+      - key: buffer_cache_hit
+        name: {en: "Buffer cache hit ratio", he: "יחס פגיעה במטמון"}
+        unit: "%"
+        compute: {op: first, field: buffer_cache_hit_pct}
+        warning_min: 90
+      - key: user_connections
+        name: {en: "User connections", he: "חיבורי משתמשים"}
+        compute: {op: first, field: user_connections}
+instance_sets:
+  - id: databases
+    name: {en: "Databases", he: "מסדי נתונים"}
+    query: databases
+    key: name
+    label: name
+    attributes: [state_desc, recovery_model_desc, log_reuse_wait_desc, is_read_only, size_mb, volume_free_mb, log_used_pct, full_backup_at, diff_backup_at, log_backup_at, full_backup_age_h, log_backup_age_h, never_backed_up]
+    # owner item 20: user databases plus master and msdb have their own sensor
+    auto_add: [[{field: name, op: not_in, value: [tempdb, model]}]]
+    max: {setting: infra_sql_database_sensor_max}
+    missing_policy: warning
+    sensor:
+      name: {en: "Database {label}", he: "מסד נתונים {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state_desc, map: {ONLINE: up, RESTORING: warning, RECOVERING: warning, OFFLINE: down, RECOVERY_PENDING: down, SUSPECT: down, EMERGENCY: down}, default: warning}
+          primary: true
+        - key: log_used_pct
+          name: {en: "Log used", he: "ניצול יומן"}
+          unit: "%"
+          compute: {op: first, field: log_used_pct}
+          warning_max: 80
+          down_max: 95
+        - key: size
+          name: {en: "Size (MB)", he: "גודל (MB)"}
+          unit: MB
+          compute: {op: first, field: size_mb}
+        - key: days_to_full
+          name: {en: "Days to full (volume)", he: "ימים עד מילוי (כרך)"}
+          unit: d
+          compute: {op: forecast_days, total: volume_total_mb, free: volume_free_mb}
+          warning_min: 30
+          down_min: 7
+        - key: full_backup_age_h
+          name: {en: "Hours since the last full or differential backup", he: "שעות מאז הגיבוי המלא או ההפרשי האחרון"}
+          unit: h
+          compute: {op: first, field: full_backup_age_h}
+          skip_when: {field: name, in_setting: infra_sql_backup_skip_databases}
+          warning_max: {setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}
+          down_max: {setting: infra_sql_backup_full_down_h, param: backup_full_down_h}
+        - key: never_backed_up
+          name: {en: "Never backed up", he: "לא גובה מעולם"}
+          compute: {op: first, field: never_backed_up}
+          skip_when: {field: name, in_setting: infra_sql_backup_skip_databases}
+          down_max: 0  # 1 = no full or differential backup in msdb's history: red
+        - key: log_backup_age_h
+          name: {en: "Hours since the last log backup", he: "שעות מאז גיבוי היומן האחרון"}
+          unit: h
+          compute: {op: first, field: log_backup_age_h}
+          skip_when: {field: name, in_setting: infra_sql_backup_skip_databases}
+          warning_max: {setting: infra_sql_backup_log_warning_h, param: backup_log_warning_h}
+          down_max: {setting: infra_sql_backup_log_down_h, param: backup_log_down_h}
+  - id: jobs
+    name: {en: "Agent jobs", he: "משימות Agent"}
+    query: jobs
+    key: job_id
+    label: name
+    attributes: [enabled, last_run_outcome, last_run_at]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: blocking
+    name: {en: "Blocked sessions", he: "הפעלות חסומות"}
+    query: blocking
+    key: session_id
+    label: session_id
+    attributes: [blocking_session_id, wait_type, wait_time, database_name]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: transactions
+    name: {en: "Open transactions", he: "טרנזקציות פתוחות"}
+    query: long_tx
+    key: transaction_id
+    label: session_id
+    attributes: [session_id, transaction_begin_time, age_s]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: services
+    name: {en: "SQL Server services", he: "שירותי SQL Server"}
+    query: services
+    key: servicename
+    label: servicename
+    attributes: [status_desc, startup_type_desc]
+    max: 32
+    missing_policy: warning
+  - id: ag_replicas
+    name: {en: "Availability replicas", he: "עותקי זמינות"}
+    query: ag_replicas
+    key: replica_key
+    label: replica_server_name
+    attributes: [ag_name, replica_server_name, role_desc, synchronization_health_desc, connected_state_desc]
+    track: [role_desc]
+    auto_add: [[{field: replica_key, op: ne, value: ""}]]
+    max: 64
+    missing_policy: alert
+    sensor:
+      name: {en: "Replica {label}", he: "עותק {label}"}
+      channels:
+        - key: health
+          name: {en: "Synchronization health", he: "תקינות סנכרון"}
+          compute: {op: value_map, field: synchronization_health_desc, map: {HEALTHY: up, PARTIALLY_HEALTHY: warning, NOT_HEALTHY: down}, default: warning}
+          primary: true
+  - id: ag_databases
+    name: {en: "Availability databases", he: "מסדי נתונים בקבוצות זמינות"}
+    query: ag_databases
+    key: replica_db_key
+    label: database_name
+    attributes: [ag_name, database_name, replica_server_name, synchronization_state_desc, log_send_queue_size, redo_queue_size]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+rollups:
+  - id: databases_not_online
+    name: {en: "Databases not online", he: "מסדי נתונים שאינם מקוונים"}
+    set: databases
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not online", he: "לא מקוונים"}
+        compute: {op: count_where, where: {field: state_desc, op: not_in, value: [ONLINE, RESTORING]}}
+        down_max: 0
+        primary: true
+  - id: backups_overdue
+    name: {en: "Backups overdue", he: "גיבויים באיחור"}
+    set: databases
+    list_field: label
+    channels:
+      - key: oldest_full_h
+        name: {en: "Oldest full / differential backup (h)", he: "הגיבוי המלא / ההפרשי הוותיק (שעות)"}
+        unit: h
+        compute: {op: max, field: full_backup_age_h}
+        skip_when: {field: label, in_setting: infra_sql_backup_skip_databases}
+        warning_max: {setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}
+        down_max: {setting: infra_sql_backup_full_down_h, param: backup_full_down_h}
+        primary: true
+      - key: oldest_log_h
+        name: {en: "Oldest log backup (h)", he: "גיבוי היומן הוותיק (שעות)"}
+        unit: h
+        compute: {op: max, field: log_backup_age_h}
+        skip_when: {field: label, in_setting: infra_sql_backup_skip_databases}
+        warning_max: {setting: infra_sql_backup_log_warning_h, param: backup_log_warning_h}
+        down_max: {setting: infra_sql_backup_log_down_h, param: backup_log_down_h}
+      - key: never_backed_up
+        name: {en: "Never backed up", he: "לא גובו מעולם"}
+        compute: {op: sum, field: never_backed_up}
+        skip_when: {field: label, in_setting: infra_sql_backup_skip_databases}
+        down_max: 0
+  - id: jobs_failed
+    name: {en: "Agent jobs whose last run failed", he: "משימות Agent שהריצה האחרונה שלהן נכשלה"}
+    set: jobs
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count_where, where: [{field: enabled, op: equals, value: 1}, {field: last_run_outcome, op: equals, value: 0}]}
+        warning_max: 0
+        status_from: {setting: infra_sql_job_failed_status}
+        primary: true
+      - key: critical
+        name: {en: "Critical jobs failed", he: "משימות קריטיות שנכשלו"}
+        compute: {op: count_where, where: [{field: last_run_outcome, op: equals, value: 0}, {field: label, op: in, value: {param: critical_jobs}}]}
+        down_max: 0
+  - id: blocked_sessions
+    name: {en: "Blocked sessions", he: "הפעלות חסומות"}
+    set: blocking
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Blocked over 60 s", he: "חסומות מעל 60 שניות"}
+        compute: {op: count_where, where: {field: wait_time, op: gt, value: 60000}}
+        warning_max: 0
+        primary: true
+      - key: longest_wait
+        name: {en: "Longest wait (ms)", he: "ההמתנה הארוכה (ms)"}
+        unit: ms
+        compute: {op: max, field: wait_time}
+  - id: long_transactions
+    name: {en: "Long transactions", he: "טרנזקציות ארוכות"}
+    set: transactions
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Open over 1 h", he: "פתוחות מעל שעה"}
+        compute: {op: count_where, where: {field: age_s, op: gt, value: 3600}}
+        warning_max: 0
+        primary: true
+      - key: oldest_s
+        name: {en: "Oldest (s)", he: "הוותיקה (שניות)"}
+        unit: s
+        compute: {op: max, field: age_s}
+  - id: services_not_running
+    name: {en: "SQL Server services not running", he: "שירותי SQL Server שאינם פועלים"}
+    set: services
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not running", he: "לא פועלים"}
+        compute: {op: count_where, where: [{field: status_desc, op: ne, value: Running}, {field: startup_type_desc, op: equals, value: Automatic}]}
+        warning_max: 0
+        primary: true
+  - id: ag_databases_not_synchronized
+    name: {en: "Availability databases not synchronizing", he: "מסדי נתונים בקבוצות זמינות שאינם מסתנכרנים"}
+    set: ag_databases
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not synchronizing", he: "אינם מסתנכרנים"}
+        compute: {op: count_where, where: {field: synchronization_state_desc, op: not_in, value: [SYNCHRONIZED, SYNCHRONIZING]}}
+        warning_max: 0
+        primary: true
+views:
+  - id: databases
+    title: {en: "Databases", he: "מסדי נתונים"}
+    set: databases
+    columns:
+      - {field: label, title: {en: "Database", he: "מסד נתונים"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.state_desc, title: {en: "State", he: "מצב מסד"}}
+      - {field: attr.recovery_model_desc, title: {en: "Recovery model", he: "מודל שחזור"}}
+      - {field: channel.log_used_pct, title: {en: "Log used", he: "ניצול יומן"}}
+      - {field: attr.log_reuse_wait_desc, title: {en: "Log reuse wait", he: "המתנה לשימוש חוזר ביומן"}}
+      - {field: channel.size, title: {en: "Size (MB)", he: "גודל (MB)"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+      - {field: attr.full_backup_at, title: {en: "Last full backup", he: "גיבוי מלא אחרון"}}
+      - {field: attr.log_backup_at, title: {en: "Last log backup", he: "גיבוי יומן אחרון"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, channel.log_used_pct]
+  - id: jobs
+    title: {en: "Agent jobs", he: "משימות Agent"}
+    set: jobs
+    columns:
+      - {field: label, title: {en: "Job", he: "משימה"}}
+      - {field: attr.enabled, title: {en: "Enabled", he: "מופעלת"}}
+      - {field: attr.last_run_outcome, title: {en: "Last outcome", he: "תוצאה אחרונה"}}
+      - {field: attr.last_run_at, title: {en: "Last run", he: "ריצה אחרונה"}}
+    default_sort: [{field: attr.last_run_outcome, dir: asc}]
+    card_fields: [attr.last_run_outcome]
+  - id: blocking
+    title: {en: "Blocked sessions", he: "הפעלות חסומות"}
+    set: blocking
+    columns:
+      - {field: label, title: {en: "Session", he: "הפעלה"}}
+      - {field: attr.blocking_session_id, title: {en: "Blocked by", he: "חסומה על ידי"}}
+      - {field: attr.wait_type, title: {en: "Wait type", he: "סוג המתנה"}}
+      - {field: attr.wait_time, title: {en: "Wait (ms)", he: "המתנה (ms)"}}
+      - {field: attr.database_name, title: {en: "Database", he: "מסד נתונים"}}
+    default_sort: [{field: attr.wait_time, dir: desc}]
+    card_fields: [attr.wait_time]
+  - id: ag_replicas
+    title: {en: "Availability replicas", he: "עותקי זמינות"}
+    set: ag_replicas
+    columns:
+      - {field: label, title: {en: "Replica", he: "עותק"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.ag_name, title: {en: "Availability group", he: "קבוצת זמינות"}}
+      - {field: attr.role_desc, title: {en: "Role", he: "תפקיד"}}
+      - {field: attr.synchronization_health_desc, title: {en: "Health", he: "תקינות"}}
+      - {field: attr.connected_state_desc, title: {en: "Connected", he: "מחובר"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.role_desc]
+  - id: ag_databases
+    title: {en: "Availability databases", he: "מסדי נתונים בקבוצות זמינות"}
+    set: ag_databases
+    columns:
+      - {field: label, title: {en: "Database", he: "מסד נתונים"}}
+      - {field: attr.ag_name, title: {en: "Availability group", he: "קבוצת זמינות"}}
+      - {field: attr.replica_server_name, title: {en: "Replica", he: "עותק"}}
+      - {field: attr.synchronization_state_desc, title: {en: "Synchronization", he: "סנכרון"}}
+      - {field: attr.log_send_queue_size, title: {en: "Log send queue (KB)", he: "תור שליחת יומן (KB)"}}
+      - {field: attr.redo_queue_size, title: {en: "Redo queue (KB)", he: "תור Redo (KB)"}}
+    default_sort: [{field: attr.synchronization_state_desc, dir: asc}]
+    card_fields: [attr.synchronization_state_desc]
+dashboards:
+  - id: instance
+    title: {en: "SQL Server instance", he: "מופע SQL Server"}
+    variables:
+      - {key: instance, type: binding, label: {en: "Instance", he: "מופע"}, default: null, filter: {template: mssql_instance}}
+    widgets:
+      - id: not_online
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Databases not online", he: "מסדי נתונים לא מקוונים"}
+        bind: {template_sensor: {template: mssql_instance, sensor: databases_not_online, channel: count, scope: {var: instance}}}
+        options: {}
+      - id: backups
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Backups overdue", he: "גיבויים באיחור"}
+        bind: {template_sensor: {template: mssql_instance, sensor: backups_overdue, channel: oldest_full_h, scope: {var: instance}}}
+        options: {}
+      - id: jobs_failed
+        type: value
+        x: 6
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Failed jobs", he: "משימות שנכשלו"}
+        bind: {template_sensor: {template: mssql_instance, sensor: jobs_failed, channel: count, scope: {var: instance}}}
+        options: {}
+      - id: blocked
+        type: value
+        x: 9
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Blocked sessions", he: "הפעלות חסומות"}
+        bind: {template_sensor: {template: mssql_instance, sensor: blocked_sessions, channel: count, scope: {var: instance}}}
+        options: {}
+      - id: databases
+        type: table
+        x: 0
+        y: 3
+        w: 12
+        h: 6
+        title: {en: "Databases", he: "מסדי נתונים"}
+        bind: {view: {template: mssql_instance, view: databases, scope: {var: instance}}}
+        options: {}
+      - id: ple
+        type: chart
+        x: 0
+        y: 9
+        w: 6
+        h: 4
+        title: {en: "Page life expectancy", he: "תוחלת חיים של דף"}
+        bind: {template_sensor: {template: mssql_instance, sensor: performance, channel: page_life_expectancy, scope: {var: instance}}}
+        options: {}
+      - id: batches
+        type: chart
+        x: 6
+        y: 9
+        w: 6
+        h: 4
+        title: {en: "Batch requests / s", he: "בקשות אצווה לשנייה"}
+        bind: {template_sensor: {template: mssql_instance, sensor: performance, channel: batch_requests, scope: {var: instance}}}
+        options: {}
+      - id: jobs
+        type: table
+        x: 0
+        y: 13
+        w: 6
+        h: 6
+        title: {en: "Agent jobs", he: "משימות Agent"}
+        bind: {view: {template: mssql_instance, view: jobs, scope: {var: instance}}}
+        options: {}
+      - id: replicas
+        type: table
+        x: 6
+        y: 13
+        w: 6
+        h: 6
+        title: {en: "Availability replicas", he: "עותקי זמינות"}
+        bind: {view: {template: mssql_instance, view: ag_replicas, scope: {var: instance}}}
+        options: {}
+    mobile: {order: [not_online, backups, jobs_failed, blocked, databases, ple, batches, jobs, replicas], heights: {}}
