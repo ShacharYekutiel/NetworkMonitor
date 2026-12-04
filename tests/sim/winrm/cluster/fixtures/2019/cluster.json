@@ -1,0 +1,683 @@
+{
+ "classes": {
+  "MSCluster_Cluster": {
+   "instances": [
+    {
+     "ClusterFunctionalLevel": 10,
+     "DynamicQuorumEnabled": 1,
+     "Fqdn": "QA-CL-01.example.test",
+     "Name": "QA-CL-01",
+     "QuorumPath": "\\\\qa-fsw.example.test\\qa-witness$",
+     "QuorumType": "Node and File Share Majority",
+     "QuorumTypeValue": 3,
+     "Security_Descriptor": null,
+     "WitnessDynamicWeight": 0
+    }
+   ],
+   "properties": [
+    "Name",
+    "Fqdn",
+    "QuorumType",
+    "QuorumTypeValue",
+    "QuorumPath",
+    "DynamicQuorumEnabled",
+    "WitnessDynamicWeight",
+    "ClusterFunctionalLevel",
+    "Security_Descriptor"
+   ]
+  },
+  "MSCluster_ClusterSharedVolume": {
+   "instances": [
+    {
+     "Caption": "Cluster Disk 3",
+     "Name": "Cluster Disk 3"
+    },
+    {
+     "Caption": "Cluster Disk 4",
+     "Name": "Cluster Disk 4"
+    }
+   ],
+   "properties": [
+    "Name",
+    "Caption"
+   ]
+  },
+  "MSCluster_DiskPartition": {
+   "instances": [
+    {
+     "FileSystem": "CSVFS",
+     "FreeSpace": 1572864,
+     "Path": "C:\\ClusterStorage\\Volume1",
+     "TotalSize": 2097152,
+     "VolumeGuid": "c75d0627-5ed7-5920-b53d-92ca6d22f6f5",
+     "VolumeLabel": "CSV1"
+    },
+    {
+     "FileSystem": "CSVFS",
+     "FreeSpace": 94208,
+     "Path": "C:\\ClusterStorage\\Volume2",
+     "TotalSize": 1048576,
+     "VolumeGuid": "a48d1621-8dbd-5739-98dc-dba9636d2670",
+     "VolumeLabel": "CSV2"
+    },
+    {
+     "FileSystem": "NTFS",
+     "FreeSpace": 307200,
+     "Path": "Q:",
+     "TotalSize": 524288,
+     "VolumeGuid": "606ed7d4-a4cf-56c4-839f-52b698ed9173",
+     "VolumeLabel": "SQLData"
+    }
+   ],
+   "properties": [
+    "Path",
+    "VolumeLabel",
+    "TotalSize",
+    "FreeSpace",
+    "VolumeGuid",
+    "FileSystem"
+   ]
+  },
+  "MSCluster_Network": {
+   "instances": [
+    {
+     "Name": "Cluster Network 1",
+     "Role": 3,
+     "State": 3
+    },
+    {
+     "Name": "Cluster Network 2",
+     "Role": 1,
+     "State": 3
+    },
+    {
+     "Name": "Cluster Network 3",
+     "Role": 0,
+     "State": 1
+    }
+   ],
+   "properties": [
+    "Name",
+    "State",
+    "Role"
+   ]
+  },
+  "MSCluster_NetworkInterface": {
+   "instances": [
+    {
+     "Adapter": "Ethernet",
+     "Name": "QA-CL-N1 - Ethernet",
+     "Network": "Cluster Network 1",
+     "Node": "QA-CL-N1",
+     "State": 3
+    },
+    {
+     "Adapter": "Ethernet 2",
+     "Name": "QA-CL-N1 - Ethernet 2",
+     "Network": "Cluster Network 2",
+     "Node": "QA-CL-N1",
+     "State": 3
+    },
+    {
+     "Adapter": "Ethernet",
+     "Name": "QA-CL-N2 - Ethernet",
+     "Network": "Cluster Network 1",
+     "Node": "QA-CL-N2",
+     "State": 3
+    },
+    {
+     "Adapter": "Ethernet 2",
+     "Name": "QA-CL-N2 - Ethernet 2",
+     "Network": "Cluster Network 2",
+     "Node": "QA-CL-N2",
+     "State": 3
+    },
+    {
+     "Adapter": "Ethernet",
+     "Name": "QA-CL-N3 - Ethernet",
+     "Network": "Cluster Network 1",
+     "Node": "QA-CL-N3",
+     "State": 3
+    },
+    {
+     "Adapter": "Ethernet 2",
+     "Name": "QA-CL-N3 - Ethernet 2",
+     "Network": "Cluster Network 2",
+     "Node": "QA-CL-N3",
+     "State": 3
+    }
+   ],
+   "properties": [
+    "Name",
+    "Node",
+    "Network",
+    "Adapter",
+    "State"
+   ]
+  },
+  "MSCluster_Node": {
+   "instances": [
+    {
+     "BuildNumber": 17763,
+     "DynamicWeight": 1,
+     "Name": "QA-CL-N1",
+     "NodeDrainStatus": 0,
+     "NodeHighestVersion": 655368,
+     "NodeLowestVersion": 655368,
+     "NodeWeight": 1,
+     "State": 0
+    },
+    {
+     "BuildNumber": 17763,
+     "DynamicWeight": 1,
+     "Name": "QA-CL-N2",
+     "NodeDrainStatus": 0,
+     "NodeHighestVersion": 655368,
+     "NodeLowestVersion": 655368,
+     "NodeWeight": 1,
+     "State": 0
+    },
+    {
+     "BuildNumber": 17763,
+     "DynamicWeight": 1,
+     "Name": "QA-CL-N3",
+     "NodeDrainStatus": 0,
+     "NodeHighestVersion": 655368,
+     "NodeLowestVersion": 655368,
+     "NodeWeight": 1,
+     "State": 0
+    }
+   ],
+   "properties": [
+    "Name",
+    "State",
+    "NodeWeight",
+    "DynamicWeight",
+    "NodeDrainStatus",
+    "NodeHighestVersion",
+    "NodeLowestVersion",
+    "BuildNumber"
+   ]
+  },
+  "MSCluster_Resource": {
+   "instances": [
+    {
+     "IsCoreResource": true,
+     "Name": "Cluster Name",
+     "OwnerGroup": "Cluster Group",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "Network Name"
+    },
+    {
+     "IsCoreResource": true,
+     "Name": "Cluster IP Address",
+     "OwnerGroup": "Cluster Group",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "IP Address"
+    },
+    {
+     "IsCoreResource": true,
+     "Name": "File Share Witness",
+     "OwnerGroup": "Cluster Group",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "File Share Witness"
+    },
+    {
+     "IsCoreResource": false,
+     "Name": "Cluster Disk 1",
+     "OwnerGroup": "Available Storage",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 1,
+     "State": 2,
+     "Type": "Physical Disk"
+    },
+    {
+     "IsCoreResource": false,
+     "Name": "QA-SQL01 SQL Server",
+     "OwnerGroup": "QA-SQL01",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "SQL Server"
+    },
+    {
+     "IsCoreResource": false,
+     "Name": "Cluster Disk 2",
+     "OwnerGroup": "QA-SQL01",
+     "OwnerNode": "QA-CL-N1",
+     "ResourceClass": 1,
+     "State": 2,
+     "Type": "Physical Disk"
+    },
+    {
+     "IsCoreResource": false,
+     "Name": "QA-FS01 File Server",
+     "OwnerGroup": "QA-FS01",
+     "OwnerNode": "QA-CL-N2",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "File Server"
+    },
+    {
+     "IsCoreResource": false,
+     "Name": "Virtual Machine QA-VM01",
+     "OwnerGroup": "QA-VM01",
+     "OwnerNode": "QA-CL-N3",
+     "ResourceClass": 0,
+     "State": 2,
+     "Type": "Virtual Machine"
+    }
+   ],
+   "properties": [
+    "Name",
+    "Type",
+    "State",
+    "OwnerGroup",
+    "OwnerNode",
+    "IsCoreResource",
+    "ResourceClass"
+   ]
+  },
+  "MSCluster_ResourceGroup": {
+   "instances": [
+    {
+     "GroupType": 1,
+     "IsCore": true,
+     "Name": "Cluster Group",
+     "OwnerNode": "QA-CL-N1",
+     "PersistentState": 1,
+     "Priority": 2000,
+     "State": 0
+    },
+    {
+     "GroupType": 2,
+     "IsCore": true,
+     "Name": "Available Storage",
+     "OwnerNode": "QA-CL-N1",
+     "PersistentState": 1,
+     "Priority": 2000,
+     "State": 0
+    },
+    {
+     "GroupType": 102,
+     "IsCore": false,
+     "Name": "QA-SQL01",
+     "OwnerNode": "QA-CL-N1",
+     "PersistentState": 1,
+     "Priority": 2000,
+     "State": 0
+    },
+    {
+     "GroupType": 5,
+     "IsCore": false,
+     "Name": "QA-FS01",
+     "OwnerNode": "QA-CL-N2",
+     "PersistentState": 1,
+     "Priority": 2000,
+     "State": 0
+    },
+    {
+     "GroupType": 111,
+     "IsCore": false,
+     "Name": "QA-VM01",
+     "OwnerNode": "QA-CL-N3",
+     "PersistentState": 1,
+     "Priority": 3000,
+     "State": 0
+    }
+   ],
+   "properties": [
+    "Name",
+    "State",
+    "OwnerNode",
+    "GroupType",
+    "IsCore",
+    "Priority",
+    "PersistentState"
+   ]
+  }
+ },
+ "cluster": "QA-CL-01",
+ "dns_suffix": "example.test",
+ "format": "netmon-winrm-cluster/1",
+ "nodes": {
+  "QA-CL-N1": {
+   "clussvc": "Running",
+   "down": false,
+   "events": [
+    {
+     "ComputerName": "QA-CL-N1",
+     "EventCode": 1201,
+     "EventType": 3,
+     "Logfile": "System",
+     "Message": "The Cluster service successfully brought the clustered role 'QA-SQL01' online.",
+     "RecordNumber": 5001,
+     "SourceName": "Microsoft-Windows-FailoverClustering",
+     "TimeGenerated": "2026-12-03T21:00:00Z",
+     "TimeWritten": "2026-12-03T21:00:00Z",
+     "Type": "Information"
+    }
+   ]
+  },
+  "QA-CL-N2": {
+   "clussvc": "Running",
+   "down": false,
+   "events": [
+    {
+     "ComputerName": "QA-CL-N2",
+     "EventCode": 1126,
+     "EventType": 2,
+     "Logfile": "System",
+     "Message": "Cluster network interface 'QA-CL-N2 - Ethernet 2' for cluster node 'QA-CL-N2' on network 'Cluster Network 2' is unreachable by at least one other cluster node attached to the network.",
+     "RecordNumber": 5001,
+     "SourceName": "Microsoft-Windows-FailoverClustering",
+     "TimeGenerated": "2026-12-03T21:30:00Z",
+     "TimeWritten": "2026-12-03T21:30:00Z",
+     "Type": "Warning"
+    },
+    {
+     "ComputerName": "QA-CL-N2",
+     "EventCode": 1069,
+     "EventType": 1,
+     "Logfile": "System",
+     "Message": "Cluster resource 'QA-FS01 File Server' of type 'File Server' in clustered role 'QA-FS01' failed.",
+     "RecordNumber": 5002,
+     "SourceName": "Microsoft-Windows-FailoverClustering",
+     "TimeGenerated": "2026-12-03T21:40:00Z",
+     "TimeWritten": "2026-12-03T21:40:00Z",
+     "Type": "Error"
+    }
+   ]
+  },
+  "QA-CL-N3": {
+   "clussvc": "Running",
+   "down": false,
+   "events": []
+  }
+ },
+ "rendered_security_descriptor": [
+  1,
+  0,
+  4,
+  128,
+  216,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  20,
+  0,
+  0,
+  0,
+  2,
+  0,
+  196,
+  0,
+  6,
+  0,
+  0,
+  0,
+  0,
+  0,
+  24,
+  0,
+  3,
+  0,
+  0,
+  0,
+  1,
+  2,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  32,
+  0,
+  0,
+  0,
+  32,
+  2,
+  0,
+  0,
+  0,
+  0,
+  20,
+  0,
+  3,
+  0,
+  0,
+  0,
+  1,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  18,
+  0,
+  0,
+  0,
+  0,
+  0,
+  36,
+  0,
+  1,
+  0,
+  0,
+  0,
+  1,
+  5,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  21,
+  0,
+  0,
+  0,
+  199,
+  53,
+  58,
+  66,
+  142,
+  107,
+  116,
+  132,
+  85,
+  161,
+  174,
+  198,
+  81,
+  4,
+  0,
+  0,
+  0,
+  0,
+  36,
+  0,
+  1,
+  0,
+  0,
+  0,
+  1,
+  5,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  21,
+  0,
+  0,
+  0,
+  199,
+  53,
+  58,
+  66,
+  142,
+  107,
+  116,
+  132,
+  85,
+  161,
+  174,
+  198,
+  82,
+  4,
+  0,
+  0,
+  0,
+  0,
+  36,
+  0,
+  1,
+  0,
+  0,
+  0,
+  1,
+  5,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  21,
+  0,
+  0,
+  0,
+  199,
+  53,
+  58,
+  66,
+  142,
+  107,
+  116,
+  132,
+  85,
+  161,
+  174,
+  198,
+  86,
+  4,
+  0,
+  0,
+  0,
+  0,
+  36,
+  0,
+  3,
+  0,
+  0,
+  0,
+  1,
+  5,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  21,
+  0,
+  0,
+  0,
+  199,
+  53,
+  58,
+  66,
+  142,
+  107,
+  116,
+  132,
+  85,
+  161,
+  174,
+  198,
+  88,
+  4,
+  0,
+  0,
+  1,
+  2,
+  0,
+  0,
+  0,
+  0,
+  0,
+  5,
+  32,
+  0,
+  0,
+  0,
+  32,
+  2,
+  0,
+  0
+ ],
+ "sd": {
+  "aces": [
+   {
+    "mask": 3,
+    "sid": "S-1-5-32-544",
+    "type": "allow",
+    "who": "BUILTIN\\Administrators"
+   },
+   {
+    "mask": 3,
+    "sid": "S-1-5-18",
+    "type": "allow",
+    "who": "NT AUTHORITY\\SYSTEM"
+   },
+   {
+    "mask": 1,
+    "sid": "S-1-5-21-1111111111-2222222222-3333333333-1105",
+    "type": "allow",
+    "who": "EXAMPLE\\qa-nonadmin"
+   },
+   {
+    "mask": 1,
+    "sid": "S-1-5-21-1111111111-2222222222-3333333333-1106",
+    "type": "allow",
+    "who": "EXAMPLE\\qa-local-admin"
+   },
+   {
+    "mask": 1,
+    "sid": "S-1-5-21-1111111111-2222222222-3333333333-1110",
+    "type": "allow",
+    "who": "EXAMPLE\\qa-cl-read"
+   },
+   {
+    "mask": 3,
+    "sid": "S-1-5-21-1111111111-2222222222-3333333333-1112",
+    "type": "allow",
+    "who": "EXAMPLE\\qa-cl-full"
+   }
+  ],
+  "property": "Security_Descriptor",
+  "readable_by": "all"
+ },
+ "seq": 0,
+ "synthetic": true,
+ "version": "2019"
+}

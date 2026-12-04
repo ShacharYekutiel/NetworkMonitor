@@ -13,6 +13,12 @@ Fixtures:
   ``winrm_sim``          one 2022 instance, no Kerberos
   ``winrm_kdc``          (module) a KDC with the WinRM principal set; skips when krb5kdc / gssapi
                          are missing. ``.password`` is its svc-read password (generated per run).
+  ``winrm_cluster_sim_factory``  [infra-S4] S4-Q0 ``start(n=3, version="2022", node_versions=None,
+                         base_address="127.0.0.140")`` → :class:`WinrmCluster`: N node instances
+                         sharing one failover-cluster model (tests/sim/winrm/cluster), a violation
+                         listener on the cluster's own address, scripted changes; stopped at
+                         teardown.
+  ``winrm_cluster_sim``  one 3-node 2022 cluster.
 
 The accounts' password is generated per run here (``secrets.token_urlsafe``), piped to the
 simulator on stdin and handed to the tests as ``WinrmSim.password``; no password is stored in the
@@ -43,6 +49,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 WINRM_DIR = REPO / "tests" / "sim" / "winrm"
 SERVER = WINRM_DIR / "server.py"
+CLUSTER_SIM = WINRM_DIR / "cluster" / "cluster_sim.py"
 KDC_SH = REPO / "tests" / "sim" / "kdc" / "setup_kdc.sh"
 START_TIMEOUT_S = 20.0
 
@@ -333,3 +340,224 @@ def winrm_kdc(tmp_path_factory: pytest.TempPathFactory) -> Iterator[WinrmKdc]:
     assert r.returncode == 0, r.stderr
     yield WinrmKdc(d, pw, port=port)
     subprocess.run(["bash", str(KDC_SH), "stop", str(d)], capture_output=True)
+
+
+# ------------------------------------------------------------------ [infra-S4] S4-Q0 cluster
+class ClusterNode(WinrmSim):
+    """One node of a :class:`WinrmCluster`: the S3 control API (log, faults, instances, event
+    log, registry) on the node's own control listener; its process belongs to the launcher."""
+
+    @property
+    def name(self) -> str:
+        return str(self.info["name"])
+
+    def stop(self) -> None:  # the launcher stops every node
+        pass
+
+    def logs(self) -> str:
+        p = self.state_dir / "node.err"
+        return p.read_text(errors="replace")[-4000:] if p.exists() else ""
+
+
+@dataclass
+class WinrmCluster:
+    info: dict[str, Any]
+    proc: subprocess.Popen[str]
+    state_dir: Path
+    started_s: float
+    _err: Any = field(repr=False)
+    _password: str = field(repr=False, default="")
+    nodes: list[ClusterNode] = field(default_factory=list)
+
+    @property
+    def password(self) -> str:
+        return self._password
+
+    @property
+    def name(self) -> str:
+        return str(self.info["cluster"])
+
+    @property
+    def address(self) -> str:
+        """The cluster's own address (a cluster device's host): nothing may connect to it."""
+        return str(self.info["address"])
+
+    @property
+    def https_port(self) -> int:
+        return int(self.info["https_port"])
+
+    @property
+    def http_port(self) -> int:
+        return int(self.info["http_port"])
+
+    @property
+    def ca_file(self) -> str:
+        return str(self.info["ca_file"])
+
+    @property
+    def ca_pem(self) -> str:
+        return Path(self.ca_file).read_text(encoding="ascii")
+
+    @property
+    def cert_sha256(self) -> str:
+        return str(self.info["cert_sha256"])
+
+    def username(self, profile: str = "cluster_read", domain: bool = False) -> str:
+        user = str(self.info["profiles"][profile])
+        return f"{self.info['domain']}\\{user}" if domain else user
+
+    def node(self, name: str) -> ClusterNode:
+        return next(n for n in self.nodes if n.name.lower() == name.lower())
+
+    # ---- the launcher's control API (tests/sim/winrm/cluster/README.md)
+    def _control(self, method: str, path: str, body: Any = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(
+            self.info["control_url"] + path,
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"} if data else {},
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310 - 127.0.0.1 control API
+            return json.loads(r.read() or b"null")
+
+    def state(self) -> dict[str, Any]:
+        return dict(self._control("GET", "state"))
+
+    def scenario(self, op: str, **kw: Any) -> Any:
+        """One scripted change of the shared model (`model.SCENARIOS`: failover, node_down,
+        node_up, pause, resume, fail_resource, restore_resource, lose_witness, evict, add_node,
+        clussvc, add_event, set_aces, grant, set_sd, set_instances). Test-side only."""
+        return self._control("POST", "scenario", {"op": op, **kw})["result"]
+
+    def failover(self, group: str, to: str | None = None) -> Any:
+        return self.scenario("failover", group=group, to=to)
+
+    def node_down(self, node: str, move_roles: bool = True) -> Any:
+        res = self.scenario("node_down", node=node, move_roles=move_roles)
+        self._wait_listening(node, False)
+        return res
+
+    def node_up(self, node: str) -> Any:
+        res = self.scenario("node_up", node=node)
+        self._wait_listening(node, True)
+        return res
+
+    def _wait_listening(self, node: str, up: bool, timeout: float = 5.0) -> None:
+        import socket
+
+        host = self.node(node).host
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                with socket.create_connection((host, self.https_port), timeout=0.5):
+                    listening = True
+            except OSError:
+                listening = False
+            if listening == up:
+                return
+            assert time.monotonic() < deadline, f"node {node} did not go {'up' if up else 'down'}"
+            time.sleep(0.05)
+
+    def violations(self) -> list[dict[str, Any]]:
+        return list(self._control("GET", "violations")["items"])
+
+    def clear_violations(self) -> None:
+        self._control("DELETE", "violations")
+
+    def logs_of_all(self) -> dict[str, list[dict[str, Any]]]:
+        return {n.name: n.log() for n in self.nodes}
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(5)
+        self._err.close()
+
+
+def start_winrm_cluster(
+    state_dir: Path,
+    *,
+    n: int = 3,
+    version: str = "2022",
+    node_versions: list[str] | None = None,
+    base_address: str = "127.0.0.140",
+) -> WinrmCluster:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    password = secrets.token_urlsafe(18)  # per run; never written anywhere
+    cmd = [
+        sys.executable, str(CLUSTER_SIM), "--password-stdin", "--nodes", str(n),
+        "--version", version, "--base-address", base_address, "--state-dir", str(state_dir),
+    ]  # fmt: skip
+    if node_versions:
+        cmd += ["--node-versions", ",".join(node_versions)]
+    err = open(state_dir / "cluster.err", "wb")  # noqa: SIM115 - closed by WinrmCluster.stop
+    t0 = time.monotonic()
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.PIPE, text=True
+    )
+    assert proc.stdin is not None
+    proc.stdin.write(password + "\n")
+    proc.stdin.close()
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    deadline = t0 + START_TIMEOUT_S
+    while True:
+        try:
+            line = lines.get(timeout=max(0.05, deadline - time.monotonic()))
+        except queue.Empty:
+            line = None
+        if line and line.startswith("READY "):
+            info = json.loads(line[6:])
+            cl = WinrmCluster(info, proc, state_dir, time.monotonic() - t0, err, password)
+            for nd in info["nodes"]:
+                ninfo = {**nd, "ca_file": info["ca_file"], "cert_sha256": info["cert_sha256"],
+                         "client_certs": info["client_certs"], "profiles": info["profiles"],
+                         "domain": info["domain"], "server_name": info["server_name"]}  # fmt: skip
+                cl.nodes.append(
+                    ClusterNode(ninfo, proc, Path(nd["state_dir"]), cl.started_s, None, password)
+                )
+            return cl
+        if line is None or time.monotonic() > deadline:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            err.close()
+            tail = (state_dir / "cluster.err").read_text(errors="replace")[-3000:]
+            raise RuntimeError(f"WinRM cluster simulator did not become ready: {tail}")
+
+
+@pytest.fixture
+def winrm_cluster_sim_factory(tmp_path: Path) -> Iterator[Callable[..., WinrmCluster]]:
+    if not shutil.which("openssl"):
+        pytest.skip("openssl CLI not found (the WinRM simulator makes a per-run test CA with it)")
+    if importlib.util.find_spec("spnego") is None:
+        pytest.skip("pyspnego not installed (the WinRM simulator's NTLM / Negotiate acceptor)")
+    started: list[WinrmCluster] = []
+
+    def start(**kw: Any) -> WinrmCluster:
+        cl = start_winrm_cluster(tmp_path / f"cluster{len(started)}", **kw)
+        started.append(cl)
+        return cl
+
+    yield start
+    for cl in started:
+        cl.stop()
+
+
+@pytest.fixture
+def winrm_cluster_sim(winrm_cluster_sim_factory: Callable[..., WinrmCluster]) -> WinrmCluster:
+    return winrm_cluster_sim_factory(n=3)
