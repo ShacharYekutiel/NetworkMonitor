@@ -2683,6 +2683,14 @@
     },
     "events": {
       "server": "שרת Exchange"
+    },
+    "bound": {
+      "status": "מצב:",
+      "statusValue": {
+        "warning": "אזהרה",
+        "down": "תקלה",
+        "off": "כבוי — מוצג בלבד, לא קובע את המצב"
+      }
     }
   }
 }

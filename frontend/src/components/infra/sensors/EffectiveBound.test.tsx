@@ -235,6 +235,68 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
   });
 });
 
+describe('[infra-S6] status_from channels (B7 83e1217): effective_thresholds.status', () => {
+  const statusOf = (value: string) => ({
+    value,
+    source: 'setting',
+    setting: 'infra_exchange_db_not_preferred_status',
+    param: null,
+  });
+
+  it.each(['en', 'he'] as const)(
+    'a channel with only the status key: one line "Status: from setting <name> (<value>)", linked (%s)',
+    async (lang) => {
+      await i18n.changeLanguage(lang);
+      setup({ lang });
+      const { container } = showEditor(
+        sensor([
+          ch('databases_not_preferred', {
+            unit: '',
+            effective_thresholds: { status: statusOf('off') },
+          }),
+        ]),
+      );
+      const line = await screen.findByTestId('effective-status');
+      await waitFor(() => expect(line).toHaveAttribute('data-value', 'off'));
+      expect(screen.getAllByTestId('effective-status')).toHaveLength(1);
+      expect(screen.queryByTestId('effective-bound')).toBeNull();
+      const name = i18n.t('infra.limits.name.infra_exchange_db_not_preferred_status', {
+        lng: lang,
+      });
+      expect(line).toHaveTextContent(name);
+      expect(line).toHaveTextContent(i18n.t('infra.s6.bound.statusValue.off', { lng: lang }));
+      expect(within(line).getByRole('link', { name })).toHaveAttribute(
+        'href',
+        '/settings?tab=features#infra-limit-infra_exchange_db_not_preferred_status',
+      );
+      // the four inputs are still there and editable
+      expect(container.querySelectorAll('input')).toHaveLength(4);
+      await i18n.changeLanguage('en');
+    },
+  );
+
+  it('the extra key beside setting-backed bounds: both shown, nothing breaks; an unknown value is ignored', async () => {
+    setup();
+    const v = showEditor(
+      sensor([
+        ch('full_backup_age_h', {
+          effective_thresholds: { warning_max: fromSetting(168), status: statusOf('down') },
+        }),
+      ]),
+    );
+    expect(await screen.findByTestId('effective-bound')).toHaveTextContent('In force: 168 h');
+    expect(screen.getByTestId('effective-status')).toHaveTextContent(
+      'Status: from setting Database not on its preferred server (down)',
+    );
+    v.unmount();
+    showEditor(
+      sensor([ch('full_backup_age_h', { effective_thresholds: { status: { value: 'purple' } } })]),
+    );
+    await waitFor(() => expect(screen.getAllByRole('textbox').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('effective-status')).toBeNull();
+  });
+});
+
 describe('[infra-S5] caps name their setting', () => {
   it('bind preview: the set’s max_setting is named and linked', async () => {
     setup();
