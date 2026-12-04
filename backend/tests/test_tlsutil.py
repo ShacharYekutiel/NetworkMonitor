@@ -355,3 +355,15 @@ async def test_smtp_starttls_private_ca(
     trust_extra_ca(monkeypatch, pki["ca"])
     await send_email(smtp, ["ops@example.com"], "s", "t")
     assert len(messages) == 1
+
+
+def test_client_context_has_explicit_tls12_floor():
+    import ssl
+
+    from netmon import tlsutil
+
+    tlsutil.client_ssl_context.cache_clear()
+    try:
+        assert tlsutil.client_ssl_context().minimum_version == ssl.TLSVersion.TLSv1_2
+    finally:
+        tlsutil.client_ssl_context.cache_clear()
