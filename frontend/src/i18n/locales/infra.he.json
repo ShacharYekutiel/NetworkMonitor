@@ -764,6 +764,10 @@
       "tagsHint": "יש להקליד ערך וללחוץ Enter",
       "tagRemove": "הסרת {{value}}",
       "paramsNone": "לתבנית הזו אין הגדרות.",
+      "firstRun": {
+        "waiting": "ממתין לאיסוף הראשון",
+        "running": "בדיקת הגרסה והאיסוף הראשון מתבצעים"
+      },
       "pausedNote": "מושהה: לא נאסף דבר, והחיישנים שלה מוצגים כ„לא ידוע — שיוך התבנית מושהה” (בלי התראות) עד לחידוש."
     },
     "upg": {
@@ -1129,6 +1133,7 @@
       "infra_exchange_poison_warning": "הודעות בתור הודעות פגומות לאזהרה",
       "infra_exchange_cert_warning_days": "אזהרת תפוגת תעודה (ימים)",
       "infra_exchange_cert_down_days": "תקלת תפוגת תעודה (ימים)",
+      "infra_first_run_concurrency": "הרצות ראשונות במקביל",
       "infra_exchange_db_not_preferred_status": "מסד נתונים שאינו בשרת המועדף",
       "infra_exchange_maintenance_status": "שרת Exchange בתחזוקה",
       "infra_sharepoint_web_app_warning_ms": "יישום אינטרנט של SharePoint איטי (צהוב)",
@@ -1226,6 +1231,7 @@
       "infra_exchange_poison_warning": "פריט בעלים 24: תור ההודעות הפגומות הופך לצהוב מעל מספר ההודעות הזה (0 = מההודעה הראשונה).",
       "infra_exchange_cert_warning_days": "פריט בעלים 25: תעודה שתוקפה מסתיים בתוך מספר הימים הזה הופכת לצהובה (זמן לתאם החלפה).",
       "infra_exchange_cert_down_days": "פריט בעלים 25: תעודה שתוקפה מסתיים בתוך מספר הימים הזה הופכת לאדומה. לכל היותר ימי האזהרה.",
+      "infra_first_run_concurrency": "כמה שרתים שנקשרו זה עתה מקבלים בו־זמנית את בדיקת הגרסה והאיסוף הראשונים; השאר ממתינים. מגן על האיסוף ועל השרתים המנוטרים אחרי אישור גדול.",
       "infra_exchange_db_not_preferred_status": "פריט בעלים 26: המצב כשמסד נתונים רץ בשרת שאינו המועדף שלו; כבוי = מוצג בלבד.",
       "infra_exchange_maintenance_status": "פריט בעלים 27: המצב של שרת בתחזוקה (עד שיוחלט על חלונות תחזוקה ל-Exchange).",
       "infra_sharepoint_web_app_warning_ms": "פריט בעלים 30: יישום אינטרנט של SharePoint איטי מזה הופך לצהוב. ערך משלה של כתובת (0 = ההגדרה הזו) גובר.",

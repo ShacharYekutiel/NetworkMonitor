@@ -44,6 +44,7 @@ const S6_KEYS = {
   infra_exchange_poison_warning: 0,
   infra_exchange_cert_warning_days: 60,
   infra_exchange_cert_down_days: 14,
+  infra_first_run_concurrency: 4,
   infra_exchange_db_not_preferred_status: 'warning',
   infra_exchange_maintenance_status: 'warning',
   infra_collect_concurrency: 16,
@@ -101,6 +102,7 @@ describe('[infra-S6] S6-F4 settings rows', () => {
       ['infra_exchange_poison_warning', '0–1,000,000', 'default 0'],
       ['infra_exchange_cert_warning_days', '1–3,650', 'default 60'],
       ['infra_exchange_cert_down_days', '0–3,650', 'default 14'],
+      ['infra_first_run_concurrency', '1–64', 'default 4'],
     ];
     for (const [k, range, def] of want) {
       const r = limitRow(k)!;
@@ -180,5 +182,56 @@ describe('[infra-S6] S6-F4 settings rows', () => {
     ).toHaveTextContent('פקודות Exchange ב-HTTPS בלבד');
     expect(limitRow('infra_exchange_queue_warning')).toHaveTextContent('פריט בעלים 24');
     expect(limitRow('infra_exchange_maintenance_status')).toHaveTextContent('פריט בעלים 27');
+  });
+});
+
+describe('[infra-S6] f6edc6b infra_first_run_concurrency', () => {
+  const KEY = 'infra_first_run_concurrency';
+  const withoutKey = Object.fromEntries(Object.entries(ON).filter(([k]) => k !== KEY));
+
+  it('en: label, reason with "the others wait", range 1–64 and default 4', () => {
+    setup();
+    show(ON);
+    const r = limitRow(KEY)!;
+    expect(r).toHaveTextContent('First runs at a time');
+    expect(r).toHaveTextContent(
+      'How many newly bound servers get their first version check and collection at the same time; the others wait.',
+    );
+    expect(r).toHaveTextContent('1–64');
+    expect(r).toHaveTextContent('default 4');
+    expect(field(KEY)).toHaveValue(4);
+  });
+
+  it('an older server without the key: no row; another area only (applications OFF): no row', () => {
+    setup();
+    const { unmount } = show(withoutKey);
+    expect(limitRow(KEY)).toBeNull();
+    unmount();
+    show({ feature_infra_servers_enabled: true, ...S6_KEYS });
+    expect(limitRow(KEY)).toBeNull();
+  });
+
+  it('out of range refused in the form; a valid value is sent alone', async () => {
+    const calls = setup();
+    show(ON);
+    fireEvent.change(field(KEY), { target: { value: '65' } });
+    expect(within(limitRow(KEY)!).getByTestId('limit-error')).toBeInTheDocument();
+    expect(screen.getByTestId('limits-save')).toBeDisabled();
+    fireEvent.change(field(KEY), { target: { value: '0' } });
+    expect(screen.getByTestId('limits-save')).toBeDisabled();
+    fireEvent.change(field(KEY), { target: { value: '8' } });
+    fireEvent.click(screen.getByTestId('limits-save'));
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0].body).toEqual({ [KEY]: 8 });
+  });
+
+  it('Hebrew: label and reason', async () => {
+    stubViewport(390);
+    await i18n.changeLanguage('he');
+    setup('he');
+    show(ON);
+    const r = limitRow(KEY)!;
+    expect(r).toHaveTextContent('הרצות ראשונות במקביל');
+    expect(r).toHaveTextContent('השאר ממתינים');
   });
 });

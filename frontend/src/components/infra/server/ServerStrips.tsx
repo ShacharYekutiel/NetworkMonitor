@@ -80,10 +80,15 @@ export function factBool(
   return typeof v === 'boolean' ? v : null;
 }
 
+/** How often the bindings are re-read while one has `first_run` set. */
+export const FIRST_RUN_POLL_MS = 5000;
+
 export function useBindings(deviceId: number) {
   return useQuery({
     queryKey: qkInfra.bindings(deviceId),
     queryFn: () => infraApi.bindings(deviceId),
+    // [infra-S6] f6edc6b: while a binding waits for (or runs) its first run, follow it until done
+    refetchInterval: (q) => (q.state.data?.items.some((b) => b.first_run) ? FIRST_RUN_POLL_MS : false),
   });
 }
 

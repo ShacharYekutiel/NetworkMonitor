@@ -751,6 +751,18 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                 <VersionBadge status={x.version_status} />
                 <SupportText support={x.support} />
                 <Chip>{ti(`f0.bind.state.${x.state}`)}</Chip>
+                {/* [infra-S6] f6edc6b: a new binding queued for, or in, its first version check and collection */}
+                {x.first_run && (
+                  <Chip
+                    tone={x.first_run === 'running' ? 'accent' : 'neutral'}
+                    className={x.first_run === 'waiting' ? '!bg-status-unknown-soft !text-status-unknown' : undefined}
+                  >
+                    <span data-testid="binding-first-run" data-state={x.first_run}>
+                      <span aria-hidden="true">{x.first_run === 'running' ? '◐' : '○'}</span>{' '}
+                      {ti(`f0.bind.firstRun.${x.first_run}`)}
+                    </span>
+                  </Chip>
+                )}
                 <span className="text-[13px] text-ink-muted">{ti(`f0.health.${h.reason}`)}</span>
                 <span className="text-[13px] text-ink-muted">{ti('f0.bind.sensorCount', { count: x.sensor_count })}</span>
                 {x.upgrade_available !== null && (

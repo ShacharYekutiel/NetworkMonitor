@@ -94,6 +94,12 @@ export type Binding = {
   sensor_count: number;
   set_count: number;
   view_ids: string[];
+  /**
+   * [infra-S6] f6edc6b: a binding a confirm / promote created — "waiting" while its first version check
+   * and collection are queued behind `infra_first_run_concurrency`, "running" from its version probe
+   * until its first collection is asked; null otherwise (absent on an older server)
+   */
+  first_run?: 'waiting' | 'running' | null;
   created_at: string;
   updated_at: string;
 };

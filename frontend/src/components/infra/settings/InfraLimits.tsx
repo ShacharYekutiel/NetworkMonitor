@@ -170,6 +170,8 @@ export const S6_LIMITS: Limit[] = [
   { key: 'infra_exchange_poison_warning', def: 0, min: 0, max: 1_000_000, since: 'S6' },
   { key: 'infra_exchange_cert_warning_days', def: 60, min: 1, max: 3650, unit: 'd', since: 'S6' },
   { key: 'infra_exchange_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S6' },
+  // f6edc6b: newly bound servers whose first version check and collection run at the same time
+  { key: 'infra_first_run_concurrency', def: 4, min: 1, max: 64, since: 'S6' },
 ];
 
 /**

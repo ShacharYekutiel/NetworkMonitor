@@ -36,6 +36,7 @@ const S6_LIMITS = [
   'infra_exchange_poison_warning',
   'infra_exchange_cert_warning_days',
   'infra_exchange_cert_down_days',
+  'infra_first_run_concurrency',
   'infra_exchange_db_not_preferred_status',
   'infra_exchange_maintenance_status',
 ];
