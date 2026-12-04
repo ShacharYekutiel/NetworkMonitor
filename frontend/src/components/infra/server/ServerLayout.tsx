@@ -26,6 +26,7 @@ import { useWinrmHost } from '../servers/PrivilegeCard';
 import { FailoverClusterCards } from '../cluster/ClusterCard';
 import { InstanceCards } from '../sql/InstanceCard';
 import { OrgCards } from '../exchange/OrgCard';
+import { FarmCards } from '../sharepoint/FarmCard';
 import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
 import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
@@ -107,6 +108,8 @@ export function ServerLayout({
       <InstanceCards deviceId={deviceId} />
       {/* [infra-S6] the Exchange organisation card (nothing while the feature is OFF) */}
       {kind === 'service' && <OrgCards deviceId={deviceId} />}
+      {/* [infra-S7] the SharePoint farm card (nothing while the feature is OFF) */}
+      {kind === 'service' && <FarmCards deviceId={deviceId} />}
       <div className="sm:hidden">
         <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (

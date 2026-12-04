@@ -32,11 +32,25 @@ export const SP_SETTING = {
   webAppWarningMs: 'infra_sharepoint_web_app_warning_ms',
   webAppDownMs: 'infra_sharepoint_web_app_down_ms',
   memberRequestsMax: 'infra_each_member_requests_max',
+  // [infra-S7] S7-F2: the farm card's limits
+  certWarningDays: 'infra_sharepoint_cert_warning_days',
+  certDownDays: 'infra_sharepoint_cert_down_days',
+  contentDbWarningGb: 'infra_sharepoint_content_db_warning_gb',
+  contentDbDownGb: 'infra_sharepoint_content_db_down_gb',
+  healthWarning: 'infra_sharepoint_health_score_warning',
+  healthDown: 'infra_sharepoint_health_score_down',
 } as const;
 export const SP_SETTING_DEFAULT: Record<string, number> = {
   infra_sharepoint_web_app_warning_ms: 2000,
   infra_sharepoint_web_app_down_ms: 10_000,
   infra_each_member_requests_max: 400,
+  infra_sharepoint_cert_warning_days: 60,
+  infra_sharepoint_cert_down_days: 14,
+  infra_sharepoint_content_db_warning_gb: 200,
+  /** 0 = no red */
+  infra_sharepoint_content_db_down_gb: 0,
+  infra_sharepoint_health_score_warning: 7,
+  infra_sharepoint_health_score_down: 10,
 };
 
 // ---------------------------------------------------------------------------------------------

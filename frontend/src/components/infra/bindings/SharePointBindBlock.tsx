@@ -180,7 +180,7 @@ export function useSharePointSettings(enabled = true): Record<string, number> {
   );
 }
 
-function SettingName({ setting, testId }: { setting: string; testId?: string }) {
+export function SettingName({ setting, testId }: { setting: string; testId?: string }) {
   const ti = useInfraT();
   const { isAdmin } = useAuth();
   const name = ti(`limits.name.${setting}`, { defaultValue: setting });
