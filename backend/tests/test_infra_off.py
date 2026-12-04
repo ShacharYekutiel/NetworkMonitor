@@ -171,6 +171,21 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_ad_import_max": 5000,
     "infra_param_list_max_items": 64,  # [infra-S3] S3-12
     "infra_cluster_node_retry_s": 300,  # [infra-S4] S4-05
+    # [infra-S5] S5-07 (architecture § IT.10.11; owner items 19-22 as settings)
+    "infra_sql_block_excess_privileges": True,
+    "infra_sql_ag_device_auto": False,
+    "infra_sql_statement_timeout_s": 30,
+    "infra_sql_lock_timeout_ms": 5000,
+    "infra_sql_privilege_check_interval_s": 86_400,
+    "infra_sql_privilege_db_batch": 100,
+    "infra_sql_browser_timeout_ms": 2000,
+    "infra_sql_backup_full_warning_h": 168,
+    "infra_sql_backup_full_down_h": 336,
+    "infra_sql_backup_log_warning_h": 4,
+    "infra_sql_backup_log_down_h": 24,
+    "infra_sql_database_sensor_max": 500,
+    "infra_sql_backup_skip_databases": ["model", "tempdb"],
+    "infra_sql_job_failed_status": "warning",
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

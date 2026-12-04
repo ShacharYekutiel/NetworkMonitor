@@ -9,9 +9,9 @@ one call in `api/settings.py`. Ranges: `services.settings.DASHBOARD_LIMITS` (one
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from netmon.services.settings import (
     DASHBOARD_LIMITS,
@@ -19,6 +19,10 @@ from netmon.services.settings import (
     INFRA_LIMITS,
     SERVERS_FLAGS,
     SERVERS_LIMITS,
+    SQL_FLAGS,
+    SQL_LIMITS,
+    SQL_OTHER,
+    SQL_SKIP_DATABASES_MAX,
     STORAGE_FLAGS,
     STORAGE_LIMITS,
     TEAMS_SETTINGS,
@@ -38,6 +42,7 @@ def _limit(key: str) -> Any:
         **VSPHERE_LIMITS,
         **STORAGE_LIMITS,
         **SERVERS_LIMITS,
+        **SQL_LIMITS,
     }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
@@ -143,6 +148,43 @@ class InfraSettingsPut(BaseModel):
     infra_ad_import_max: int | None = _limit("infra_ad_import_max")
     infra_param_list_max_items: int | None = _limit("infra_param_list_max_items")  # [infra-S3]
     infra_cluster_node_retry_s: int | None = _limit("infra_cluster_node_retry_s")  # [infra-S4]
+    # [infra-S5] architecture § IT.10.11 (owner items 19-22 as settings)
+    infra_sql_block_excess_privileges: bool | None = Field(default=None, strict=True)
+    infra_sql_ag_device_auto: bool | None = Field(default=None, strict=True)
+    infra_sql_statement_timeout_s: int | None = _limit("infra_sql_statement_timeout_s")
+    infra_sql_lock_timeout_ms: int | None = _limit("infra_sql_lock_timeout_ms")
+    infra_sql_privilege_check_interval_s: int | None = _limit(
+        "infra_sql_privilege_check_interval_s"
+    )
+    infra_sql_privilege_db_batch: int | None = _limit("infra_sql_privilege_db_batch")
+    infra_sql_browser_timeout_ms: int | None = _limit("infra_sql_browser_timeout_ms")
+    infra_sql_backup_full_warning_h: int | None = _limit("infra_sql_backup_full_warning_h")
+    infra_sql_backup_full_down_h: int | None = _limit("infra_sql_backup_full_down_h")
+    infra_sql_backup_log_warning_h: int | None = _limit("infra_sql_backup_log_warning_h")
+    infra_sql_backup_log_down_h: int | None = _limit("infra_sql_backup_log_down_h")
+    infra_sql_database_sensor_max: int | None = _limit("infra_sql_database_sensor_max")
+    infra_sql_backup_skip_databases: list[str] | None = Field(
+        default=None, max_length=SQL_SKIP_DATABASES_MAX
+    )
+    infra_sql_job_failed_status: Literal["warning", "down"] | None = None
+
+    @field_validator("infra_sql_backup_skip_databases")
+    @classmethod
+    def _db_names(cls, v: list[str] | None) -> list[str] | None:
+        """[infra-S5] database names (1-128 characters, no control characters); duplicates
+        (case-insensitive, as SQL Server's default collation) kept once, order kept."""
+        if v is None:
+            return None
+        out: list[str] = []
+        seen: set[str] = set()
+        for name in v:
+            n = name.strip()
+            if not 1 <= len(n) <= 128 or any(ord(c) < 32 for c in n):
+                raise ValueError("database names are 1 to 128 characters")
+            if n.lower() not in seen:
+                seen.add(n.lower())
+                out.append(n)
+        return out
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:
@@ -150,6 +192,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     from netmon.services import settings as settings_svc
 
     await _check_lag_pair(body, fields, session)
+    await _check_sql_backup_pairs(body, fields, session)  # [infra-S5]
     for key in (
         *DASHBOARD_LIMITS,
         *TEAMS_SETTINGS,
@@ -157,14 +200,51 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         *VSPHERE_LIMITS,
         *STORAGE_LIMITS,  # [infra-S2]
         *SERVERS_LIMITS,  # [infra-S3]
+        *SQL_LIMITS,  # [infra-S5]
     ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
         elif key in fields and key in settings_svc.ADAPTIVE_KEYS:  # null -> automatic
             await settings_svc.reset(session, key)
-    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS, *SERVERS_FLAGS):  # F0, S1-S3
-        if key in fields and getattr(body, key, None) is not None:
+    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS, *SERVERS_FLAGS, *SQL_FLAGS):
+        if key in fields and getattr(body, key, None) is not None:  # F0, S1-S3, [infra-S5]
             await settings_svc.put(session, key, bool(getattr(body, key)))
+    for key in SQL_OTHER:  # [infra-S5] the name list and the status choice
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, getattr(body, key))
+
+
+async def _check_sql_backup_pairs(body: Any, fields: set[str], session: AsyncSession) -> None:
+    """[infra-S5] data-model § [infra-S5] Settings keys: a `_down_h` below its `_warning_h` →
+    422 at the down key (equal is allowed); checked against the stored value of the key not in
+    the request. Nothing applied."""
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    for warn_key, down_key in settings_svc.SQL_BACKUP_PAIRS:
+        given = {k: getattr(body, k, None) for k in (warn_key, down_key) if k in fields}
+        given = {k: v for k, v in given.items() if v is not None}
+        if not given:
+            continue
+        warn = given.get(warn_key)
+        down = given.get(down_key)
+        if warn is None:
+            warn = await settings_svc.get(session, warn_key)
+        if down is None:
+            down = await settings_svc.get(session, down_key)
+        if int(down) < int(warn):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{down_key} must not be below {warn_key}",
+                [
+                    {
+                        "loc": ["body", down_key],
+                        "msg": f"the red age ({down} h) must not be below the yellow age "
+                        f"({warn} h)",
+                    }
+                ],
+            )
 
 
 async def _check_lag_pair(body: Any, fields: set[str], session: AsyncSession) -> None:
@@ -211,6 +291,7 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     keys = (*INFRA_FLAGS, *INFRA_LIMITS, *VSPHERE_FLAGS, *VSPHERE_LIMITS)
     keys += (*STORAGE_FLAGS, *STORAGE_LIMITS)  # [infra-S2]
     keys += (*SERVERS_FLAGS, *SERVERS_LIMITS)  # [infra-S3]
+    keys += (*SQL_FLAGS, *SQL_LIMITS, *SQL_OTHER)  # [infra-S5]
     changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:

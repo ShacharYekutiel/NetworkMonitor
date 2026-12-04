@@ -209,6 +209,63 @@ SERVERS_REASONS: dict[str, str] = {
     "infra_cluster_node_retry_s": "a node that failed to serve the cluster's queries is tried "
     "again after this time; meanwhile the next node in the order collects",
 }
+# [infra-S5] architecture § IT.10.11 (append-only): booleans -> default (a protection, and the
+# owner item 22 switch) ...
+SQL_FLAGS: dict[str, bool] = {
+    "infra_sql_block_excess_privileges": True,  # protection, ON (S1 decision 4 on SQL logins)
+    "infra_sql_ag_device_auto": False,  # owner item 22: an AG device is only offered
+}
+# ... integer limits -> (default, minimum, maximum) (owner items 19 / 20 as settings) ...
+SQL_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_sql_statement_timeout_s": (30, 1, 600),
+    "infra_sql_lock_timeout_ms": (5000, 0, 60_000),
+    "infra_sql_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_sql_privilege_db_batch": (100, 1, 10_000),
+    "infra_sql_browser_timeout_ms": (2000, 100, 30_000),
+    "infra_sql_backup_full_warning_h": (168, 1, 8760),  # item 19
+    "infra_sql_backup_full_down_h": (336, 1, 8760),  # item 19 (>= warning)
+    "infra_sql_backup_log_warning_h": (4, 1, 8760),  # item 19
+    "infra_sql_backup_log_down_h": (24, 1, 8760),  # item 19 (>= warning)
+    "infra_sql_database_sensor_max": (500, 1, 100_000),  # item 20 (clamped at use)
+}
+# ... and the two other values (a name list, a status choice)
+SQL_OTHER: dict[str, Any] = {
+    "infra_sql_backup_skip_databases": ["model", "tempdb"],  # item 19 (<= 100 names)
+    "infra_sql_job_failed_status": "warning",  # item 21: "warning" | "down"
+}
+SQL_SKIP_DATABASES_MAX = 100
+SQL_JOB_FAILED_STATUSES = ("warning", "down")
+# a `_down_h` below its `_warning_h` -> 422 at the down key (data-model § [infra-S5] Settings)
+SQL_BACKUP_PAIRS = (
+    ("infra_sql_backup_full_warning_h", "infra_sql_backup_full_down_h"),
+    ("infra_sql_backup_log_warning_h", "infra_sql_backup_log_down_h"),
+)
+SQL_REASONS: dict[str, str] = {
+    "infra_sql_block_excess_privileges": "a SQL login that can change the server collects "
+    "nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_sql_ag_device_auto": "owner item 22: OFF = an availability-group device is only "
+    "offered for an admin to confirm; ON = created automatically with one event",
+    "infra_sql_statement_timeout_s": "longest a monitoring query may run on the SQL Server",
+    "infra_sql_lock_timeout_ms": "a monitoring read gives up instead of waiting on the server's "
+    "own locks; 0 = never wait",
+    "infra_sql_privilege_check_interval_s": "how often the SQL login's rights are re-checked",
+    "infra_sql_privilege_db_batch": "databases checked per call of the per-database rights check",
+    "infra_sql_browser_timeout_ms": "how long to wait for the SQL Browser's answer about a named "
+    "instance's port",
+    "infra_sql_backup_full_warning_h": "owner item 19: a database whose last full / differential "
+    "backup is older turns yellow",
+    "infra_sql_backup_full_down_h": "owner item 19: a database whose last full / differential "
+    "backup is older turns red",
+    "infra_sql_backup_log_warning_h": "owner item 19: last log backup age (full / bulk-logged "
+    "recovery only) for yellow",
+    "infra_sql_backup_log_down_h": "owner item 19: last log backup age (full / bulk-logged "
+    "recovery only) for red",
+    "infra_sql_backup_skip_databases": "owner item 19: databases whose backups are never checked",
+    "infra_sql_database_sensor_max": "owner item 20: databases per instance with their own "
+    "sensor; the rest are rows covered by the rollups",
+    "infra_sql_job_failed_status": "owner item 21: status of Agent jobs whose last run failed; "
+    "jobs listed as critical on a binding are always down",
+}
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {
     "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
@@ -414,6 +471,9 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in STORAGE_LIMITS.items()},  # [infra-S2]
     **SERVERS_FLAGS,  # [infra-S3]
     **{k: v[0] for k, v in SERVERS_LIMITS.items()},  # [infra-S3]
+    **SQL_FLAGS,  # [infra-S5]
+    **{k: v[0] for k, v in SQL_LIMITS.items()},  # [infra-S5]
+    **SQL_OTHER,  # [infra-S5]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -588,6 +648,9 @@ def settings_out(
         **{k: values[k] for k in STORAGE_LIMITS},  # [infra-S2]
         **{k: bool(values[k]) for k in SERVERS_FLAGS},  # [infra-S3]
         **{k: values[k] for k in SERVERS_LIMITS},  # [infra-S3]
+        **{k: bool(values[k]) for k in SQL_FLAGS},  # [infra-S5]
+        **{k: values[k] for k in SQL_LIMITS},  # [infra-S5]
+        **{k: copy.deepcopy(values[k]) for k in SQL_OTHER},  # [infra-S5]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

@@ -23,7 +23,7 @@ from sqlalchemy import text
 from netmon.services import audit, conn_profiles
 from tests.conftest import make_device, requires_db
 
-FEATURES = ("infra_virtualization", "infra_storage", "infra_servers")
+FEATURES = ("infra_virtualization", "infra_storage", "infra_servers", "infra_applications")
 
 
 def _mark(kind: str, field: str) -> str:
@@ -116,6 +116,7 @@ BODIES: dict[str, Callable[[str], list[dict[str, Any]]]] = {
     "vsphere": _password_only,
     "storage_api": _password_only,
     "winrm": _winrm,
+    "db": _password_only,  # [infra-S5]
 }
 
 
@@ -134,6 +135,7 @@ def test_every_kind_declares_its_secret_fields() -> None:
         "vsphere": cr.VSPHERE_FIELDS,
         "storage_api": cr.STORAGE_API_FIELDS,
         "winrm": cr.WINRM_FIELDS,
+        "db": cr.DB_FIELDS,  # [infra-S5]
     }
     # the sealed form of every node-table kind covers exactly its declared fields
     for kind, fields in secretbox.NODE_TABLE_FIELDS.items():

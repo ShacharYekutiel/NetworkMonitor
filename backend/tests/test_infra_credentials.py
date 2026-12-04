@@ -254,6 +254,7 @@ async def test_node_credentials_modes_and_resolver(rt: Any, infra: httpx.AsyncCl
         ("vsphere", "inherit"),  # [infra-S1]
         ("storage_api", "inherit"),  # [infra-S2]
         ("winrm", "inherit"),  # [infra-S3]
+        ("db", "inherit"),  # [infra-S5]
     ]
     assert (await infra.put(f"{url_g}/snmp", json={"credentials": {}})).status_code == 404
     # manual on the group: the device inherits it

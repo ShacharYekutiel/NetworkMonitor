@@ -27,6 +27,13 @@
   username, password, port, verify_tls, ca_pem, pinned_sha256}`, registered exactly like
   `vsphere` with the same TLS rules; `auth` has the single value `basic` in S2. Its stored data
   has both `auth` and `port` (vsphere: `port` only; http_api: `auth` only).
+- **Kind `db`** ([infra-S5], data-model § Credential kind `db`, architecture § IT.10.4): `{auth,
+  username, password, realm, kdc, spn_host, port, instance, use_browser, encrypt, verify_tls,
+  ca_pem, pinned_sha256}`, registered like `winrm` (node table, sealed write-only `password`).
+  Its stored data always has `encrypt` (no other kind has it). **NL-1:** `db_test_form` /
+  `db_profile_test_form` are the stored-secret gate of the connection test: a stored password is
+  used only with every value that decides where or how it travels unchanged
+  (`DB_TEST_MAY_DIFFER` is empty), else `422 secret_required` before any connection.
 """
 
 from __future__ import annotations
@@ -56,6 +63,9 @@ STORAGE_API_FIELDS = ("password",)
 STORAGE_DEFAULT_PORT = 443
 WINRM = "winrm"  # [infra-S3]
 WINRM_FIELDS = ("password", "keytab", "client_key_pem")
+DB = "db"  # [infra-S5]
+DB_FIELDS = ("password",)
+DB_DEFAULT_PORT = 1433
 # every secret field of the node-table kinds: sealing / opening is kind-free (absent = skipped)
 SECRET_FIELDS = ("password", "token", "keytab", "client_key_pem")
 KEYTAB_B64_MAX = 87_400  # 64 KiB of keytab, base64
@@ -66,6 +76,7 @@ SOURCE_KIND: dict[str, str] = {
     "vsphere": VSPHERE,
     "storage_api": STORAGE_API,  # [infra-S2]
     "winrm": WINRM,  # [infra-S3]
+    "db": DB,  # [infra-S5]
 }
 # [infra-S2] lead ruling (QA S2-05 defect): a node-table kind gated on its own area (profiles and
 # node credentials alike); a kind without an entry (F0's `http_api`) on any infra area
@@ -73,6 +84,7 @@ KIND_FEATURE: dict[str, str] = {
     VSPHERE: "infra_virtualization",
     STORAGE_API: "infra_storage",
     WINRM: "infra_servers",  # [infra-S3]
+    DB: "infra_applications",  # [infra-S5]
 }
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
@@ -180,6 +192,8 @@ def prepare(
         return prepare_storage(incoming, plain_stored, loc)
     if isinstance(incoming, WinrmIn):  # [infra-S3]
         return prepare_winrm(incoming, plain_stored, loc)
+    if isinstance(incoming, DbIn):  # [infra-S5]
+        return prepare_db(incoming, plain_stored, loc)
 
     stored = dict(plain_stored or {})
     given = incoming.model_fields_set
@@ -290,7 +304,10 @@ def prepare_storage(
 
 
 def is_storage_data(plain: Mapping[str, Any]) -> bool:
-    return "port" in plain and "auth" in plain and "transport" not in plain
+    # [infra-S5] `db` data has `auth` and `port` too; only it has `encrypt`
+    return (
+        "port" in plain and "auth" in plain and "transport" not in plain and "encrypt" not in plain
+    )
 
 
 # ====================================================================== [infra-S3] winrm data
@@ -434,6 +451,266 @@ def winrm_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
     return {k: plain.get(k) for k in (*WINRM_PLAIN, *WINRM_FIELDS)}
 
 
+# ====================================================================== [infra-S5] db data
+class DbIn(BaseModel):
+    """API object of kind `db` (architecture § IT.10.4; the password is write-only: omitted /
+    null keep, "" clears). `encrypt: "strict"` parses and is refused by `prepare_db`
+    (`strict_not_supported`), so the answer names the reason, not a schema error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: Literal["sql", "kerberos", "ntlm", "service_identity"] = "sql"
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    realm: str | None = Field(default=None, max_length=255)
+    kdc: list[str] | None = Field(default=None, max_length=4)
+    spn_host: str | None = Field(default=None, max_length=253)
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    instance: str | None = Field(default=None, max_length=128)
+    use_browser: bool = Field(default=False, strict=True)
+    encrypt: Literal["mandatory", "strict"] = "mandatory"
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+# every plain (non-secret) field; each one decides where or how the password travels (NL-1)
+DB_PLAIN = (
+    "auth", "username", "realm", "kdc", "spn_host", "port", "instance", "use_browser", "encrypt",
+    "verify_tls", "ca_pem", "pinned_sha256",
+)  # fmt: skip
+# NL-1: the fields a test may change while still sending the stored password (an allow-list:
+# a new field defaults to "type the secret again"). Empty: every `db` field affects the target
+# (host / port / instance / Browser), the method (auth, the account, realm / KDC / SPN) or the
+# protection of the secret in transit (encryption, TLS check / CA / pin).
+DB_TEST_MAY_DIFFER: frozenset[str] = frozenset()
+# SQL Server instance names: letters, digits, `_`, `$`, `#`, `-` (first a letter or `_`), ≤ 16
+# in SQL Server itself; ≤ 128 accepted here (the column width), never interpolated anywhere.
+_INSTANCE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#-]{0,127}$")
+
+
+def prepare_db(
+    incoming: DbIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `db` (data-model § Credential kind `db`): every `422` with its `loc`
+    (`strict_not_supported`, `not_available_here`, required fields per auth, the TLS rule, KDC
+    hosts through the egress rules, the instance name). `ntlm` while `infra_ntlm_allowed` is OFF
+    is refused by `check_policy` (it reads a setting)."""
+    from netmon.api.common import merge_secret
+    from netmon.api.errors import ApiError
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (getattr(incoming, k) if k in given else stored.get(k, DbIn.model_fields[k].default))
+        for k in DB_PLAIN
+    }
+    out["password"] = merge_secret(
+        incoming.password if "password" in given else None, stored.get("password")
+    )
+    for k in ("username", "realm", "spn_host", "instance", "ca_pem", "pinned_sha256"):
+        if isinstance(out[k], str):
+            out[k] = out[k].strip() or None
+    out["kdc"] = [h.strip() for h in out["kdc"] or [] if str(h).strip()] or None
+    if not isinstance(out["port"], int) or not 1 <= out["port"] <= 65535:
+        out["port"] = None  # null = 1433, or the SQL Browser's answer with `use_browser`
+    out["use_browser"] = bool(out["use_browser"])
+    out["verify_tls"] = bool(out["verify_tls"])
+    if out["encrypt"] == "strict":
+        msg = (
+            "TDS 8 strict encryption is not supported by the SQL Server client library used "
+            "by NetworkMonitor; use mandatory encryption"
+        )
+        raise ApiError(422, "strict_not_supported", msg, [{"loc": [*loc, "encrypt"], "msg": msg}])
+    out["encrypt"] = "mandatory"
+    if out["instance"] is not None and not _INSTANCE_RE.match(out["instance"]):
+        raise _err(loc, "instance", "not a SQL Server instance name")
+    auth = out["auth"]
+    if auth == "service_identity":
+        from netmon.infra.servers.capabilities import require_service_identity
+
+        require_service_identity()
+    else:
+        if not out["username"]:
+            raise _err(loc, "username", f"{auth} authentication needs a username")
+        if not out["password"]:
+            raise _err(loc, "password", f"{auth} authentication needs a password")
+    for i, host in enumerate(out["kdc"] or []):
+        _check_kdc(host, [*loc, "kdc", i])
+    _tls(out, loc)
+    return out
+
+
+async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> None:
+    """[infra-S5] The save-time rules that read a setting (called after `prepare` by the profile
+    and node-credential writes): a `db` credential with `auth: ntlm` while `infra_ntlm_allowed`
+    is OFF → `422 ntlm_disabled`. Other kinds: nothing (winrm refuses NTLM at connect)."""
+    if kind != DB or plain.get("auth") != "ntlm":
+        return
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    if not bool(await settings_svc.get(session, "infra_ntlm_allowed")):
+        msg = "NTLM is turned off (setting infra_ntlm_allowed): use SQL or Kerberos authentication"
+        raise ApiError(
+            422, "ntlm_disabled", msg, [{"loc": ["body", "credentials", "auth"], "msg": msg}]
+        )
+
+
+def is_db_data(plain: Mapping[str, Any]) -> bool:
+    return "encrypt" in plain
+
+
+def db_warnings(plain: Mapping[str, Any]) -> list[str]:
+    """[infra-S5] `warnings` of a db credential: `kdc_required_with_sso` (Kerberos, as S3) and
+    `browser_ignored` (`use_browser` with a port: the port wins)."""
+    from netmon import kerberos_conf
+
+    out = ["kdc_required_with_sso"] if kerberos_conf.kdc_required_with_sso(plain) else []
+    if plain.get("use_browser") and plain.get("port"):
+        out.append("browser_ignored")
+    return out
+
+
+def db_out(plain: Mapping[str, Any], bad: bool) -> dict[str, Any]:
+    """API shape of a `db` credential (the password write-only)."""
+    return {
+        **{k: plain.get(k) for k in DB_PLAIN},
+        "auth": plain.get("auth") or "sql",
+        "kdc": list(plain.get("kdc") or []),
+        "use_browser": bool(plain.get("use_browser", False)),
+        "encrypt": "mandatory",
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "password": None,
+        "password_set": bool(plain.get("password")),
+        "credentials_unreadable": bad,
+        "warnings": db_warnings(plain),
+    }
+
+
+def db_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S5] What the SQL session receives (`infra/sql`): every plain field and the
+    password. `port` None = 1433, or the SQL Browser's answer when `use_browser` (a set port
+    wins over the Browser)."""
+    return {**{k: plain.get(k) for k in DB_PLAIN}, "password": plain.get("password")}
+
+
+def db_port(plain: Mapping[str, Any]) -> int | None:
+    """The TCP port a `db` credential connects to: its port; None = ask the SQL Browser
+    (`use_browser` without a port); else 1433."""
+    if plain.get("port"):
+        return int(plain["port"])
+    return None if plain.get("use_browser") else DB_DEFAULT_PORT
+
+
+def _db_overrides(
+    plain: Mapping[str, Any], port: int | None, instance: str | None
+) -> dict[str, Any]:
+    """The request's `port` / `instance` (connection test body) over the credential."""
+    out = dict(plain)
+    if port is not None:
+        out["port"] = port
+    if instance is not None:
+        out["instance"] = instance.strip() or None
+    return out
+
+
+def _secret_required(changed: list[str], from_store: list[str], why: str) -> Exception:
+    from netmon.api.errors import ApiError
+
+    detail = f" ({why}: {', '.join(changed)})" if changed else f" ({why})"
+    return ApiError(
+        422,
+        "secret_required",
+        "Enter the secret again to test with these values" + detail,
+        [
+            {"loc": ["body", "credentials", f], "msg": "required for these values"}
+            for f in from_store
+        ],
+    )
+
+
+def db_merge_gate(
+    eff: Mapping[str, Any],
+    credentials: Mapping[str, Any] | None,
+    port: int | None,
+    instance: str | None,
+    loc: tuple[str, ...] = ("body", "credentials"),
+) -> dict[str, Any]:
+    """NL-1 (pure): the values to test with when `eff` (a stored `db` credential, plaintext) is
+    the credential the target may use: the request's unsaved `credentials` and its `port` /
+    `instance` over it. If the stored password would be sent (not typed in `credentials`) and
+    any value of `DB_PLAIN` differs from the stored one (outside `DB_TEST_MAY_DIFFER`) →
+    `422 secret_required` naming the secret. A typed password (or none stored) sends nothing
+    stored, so any change is fine."""
+    from netmon.services import conn_profiles as cp
+
+    raw = dict(credentials or {})
+    typed = {f for f in DB_FIELDS if raw.get(f) is not None}
+    from_store = [f for f in DB_FIELDS if eff.get(f) and f not in typed]
+    incoming = cp.validate_credentials(DB, raw, loc)
+    merged = _db_overrides(prepare_db(incoming, eff, loc), port, instance)
+    if from_store:
+        changed = [
+            k for k in DB_PLAIN if merged.get(k) != eff.get(k) and k not in DB_TEST_MAY_DIFFER
+        ]
+        if changed:
+            raise _secret_required(changed, from_store, "they change how the stored secret is sent")
+    return merged
+
+
+async def db_test_form(
+    session: Any,
+    *,
+    device_id: int | None,
+    host: str | None,
+    credentials: Mapping[str, Any] | None,
+    port: int | None,
+    instance: str | None,
+) -> dict[str, Any]:
+    """NL-1: the plaintext `db` credential an unsaved-profile connection test uses
+    (`POST /api/connection-profiles/test`, kind `db`). A device target: the device's effective
+    `db` credential (`resolve_device`) with the request's values over it through
+    `db_merge_gate` (none and no `credentials` → `422 no_credentials`). A typed host never gets
+    a stored secret: the unsaved values only (the password typed). Raises before any
+    connection."""
+    from netmon.api.errors import ApiError, not_found, validation_error
+    from netmon.models import Device
+
+    loc = ("body", "credentials")
+    if device_id is not None and host is None:
+        d = await session.get(Device, device_id)
+        if d is None:
+            raise not_found("Device")
+        res = await resolve_device(session, d, DB)
+        eff = await open_handle(session, res.handle) if res.handle is not None else None
+        if eff is not None:
+            return db_merge_gate(eff, credentials, port, instance, loc)
+        if credentials is None:
+            raise ApiError(
+                422, "no_credentials", "No database credentials: enter them, or assign a profile"
+            )
+    if credentials is None:
+        raise validation_error(list(loc), "Field required")
+    from netmon.services import conn_profiles as cp
+
+    incoming = cp.validate_credentials(DB, dict(credentials), loc)
+    return _db_overrides(prepare_db(incoming, None, loc), port, instance)
+
+
+def db_profile_test_form(
+    stored_plain: Mapping[str, Any],
+    credentials: Mapping[str, Any] | None,
+    port: int | None,
+    instance: str | None,
+) -> dict[str, Any]:
+    """NL-1: the plaintext `db` credential a saved profile's test uses (`POST
+    /api/connection-profiles/{id}/test`), after the target check (`_check_node_secret_target`:
+    the stored secret only to a device whose effective `db` credential the profile is): the
+    request's values over the profile through `db_merge_gate`."""
+    return db_merge_gate(stored_plain, credentials, port, instance)
+
+
 def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
     """Stored form: encrypted copies only (no older release reads these rows)."""
     key = secretbox.state()[0]
@@ -458,6 +735,8 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain, bad = open_data(stored, owner)
+    if is_db_data(stored):  # [infra-S5] `encrypt` stored in clear
+        return db_out(plain, bad)
     if is_winrm_data(stored):  # [infra-S3] `transport` stored in clear
         return {
             **{k: plain.get(k) for k in WINRM_PLAIN},
@@ -517,7 +796,10 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
         return None
     plain = open_data(stored, owner)[0]
     if (
-        is_vsphere_data(plain) or is_storage_data(plain) or is_winrm_data(plain)
+        is_vsphere_data(plain)
+        or is_storage_data(plain)
+        or is_winrm_data(plain)
+        or is_db_data(plain)  # [infra-S5]
     ) and "username" in plain:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
@@ -598,6 +880,8 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
         return storage_session_secret(plain)
     if handle.kind == WINRM:  # [infra-S3]
         return winrm_session_secret(plain)
+    if handle.kind == DB:  # [infra-S5]
+        return db_session_secret(plain)
     return session_secret(plain)
 
 

@@ -199,7 +199,7 @@ async def test_node_credentials_resolver_and_rekey(rt: Any, infra: httpx.AsyncCl
     d = await make_device(infra, name="vc1")
     url_g = f"/api/groups/{gid}/node-credentials"
     kinds = [i["kind"] for i in (await infra.get(url_g)).json()["items"]]
-    assert kinds == ["http_api", "vsphere", "storage_api", "winrm"]  # every node-table kind
+    assert kinds == ["http_api", "vsphere", "storage_api", "winrm", "db"]  # every node-table kind
     r = await infra.put(f"{url_g}/vsphere", json={"credentials": {"password": PW}})
     assert r.status_code == 422  # no username
     r = await infra.put(

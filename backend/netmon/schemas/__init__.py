@@ -1016,6 +1016,7 @@ class ProfileTestIn(BaseModel):
     driver: str | None = Field(default=None, max_length=64)  # SSH only
     path: str | None = Field(default=None, max_length=512)  # [infra-F0] http_api only
     port: int | None = Field(default=None, ge=1, le=65535)  # [infra-F0] IT-X16 http_api only
+    instance: str | None = Field(default=None, max_length=128)  # [infra-S5] db only
 
 
 class ProfileTestNewIn(ProfileTestIn):

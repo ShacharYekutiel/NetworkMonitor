@@ -66,6 +66,14 @@ async def _unique_name(session: DB, kind: str, name: str, exclude: int | None) -
         )
 
 
+async def _check_policy(session: DB, kind: str, pending: Any) -> None:
+    """[infra-S5] the save rules of a node-table kind that read a setting (db: NTLM)."""
+    if kind == "db":
+        from netmon.infra.credentials import check_policy
+
+        await check_policy(session, kind, pending)
+
+
 def _entity(p: Any) -> audit.Entity:
     return audit.entity("connection_profile", p.id, p.name)
 
@@ -153,6 +161,7 @@ async def create_profile(
         body.kind, body.credentials, ("body", "credentials")
     )
     pending = sp.prepare(incoming, None, None, rt.secret_key, ("body", "credentials"))
+    await _check_policy(session, body.kind, pending)  # [infra-S5] ntlm_disabled (db)
     p = ConnectionProfile(
         kind=body.kind,
         name=body.name,
@@ -207,6 +216,7 @@ async def patch_profile(
             p.kind, body.credentials, ("body", "credentials")
         )
         pending = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
+        await _check_policy(session, p.kind, pending)  # [infra-S5] ntlm_disabled (db)
         new = sp.store(pending, p.id)
         if p.kind == "snmp":
             # [1.7.0] a secret that cannot be decrypted stays until the user enters one
@@ -328,11 +338,15 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
-    if kind not in ("http_api", "vsphere", "storage_api", "winrm") and body.port is not None:
+    if kind not in ("http_api", "vsphere", "storage_api", "winrm", "db") and body.port is not None:
         raise validation_error(  # IT-X16; [infra-S3] winrm too
             ["body", "port"],
             "port is only valid for http_api, vsphere, storage_api and winrm profiles",
         )
+    if kind != "db" and body.instance is not None:  # [infra-S5]
+        raise validation_error(["body", "instance"], "instance is only valid for db profiles")
+    if kind == "db":  # [infra-S5] the db connection test is S5-04's; never the SSH test
+        raise ApiError(422, "not_implemented", "The database connection test is not available yet")
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
     elif kind != "http_api" and body.path is not None:
@@ -605,6 +619,19 @@ async def test_new_profile(
     `credentials` and with `device_id`: the device's effective winrm credential (its stored
     secret goes only to that device: the 1.8.1 rule)."""
     sp = _check_kind(body.kind, ["body", "kind"], rt)
+    if body.kind == "db":  # [infra-S5] NL-1: the stored-secret gate, before any connection
+        from netmon.infra.credentials import db_test_form
+
+        form = await db_test_form(
+            session,
+            device_id=body.device_id,
+            host=body.host,
+            credentials=body.credentials,
+            port=body.port,
+            instance=body.instance,
+        )
+        await _check_policy(session, body.kind, form)
+        return await _run_test(rt, session, ctx, body.kind, form, None, None, body)
     if body.kind == "winrm" and body.device_id is not None and body.host is None:
         pending = await _winrm_device_form(session, body)
         if pending is not None:
@@ -728,6 +755,17 @@ async def test_profile(
         await _check_node_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
+    if p.kind == "db":  # [infra-S5] NL-1: a changed port / instance / ... needs the secret
+        from netmon.infra import credentials as cr
+
+        stored = cr.db_profile_test_form(
+            cr.open_data(p.data, cr.profile_owner(p.id))[0],
+            body.credentials,
+            body.port,
+            body.instance,
+        )
+        await _check_policy(session, p.kind, stored)
+        return await _run_test(rt, session, ctx, p.kind, stored, None, p.name, body, profile_id)
     if body.credentials is not None:  # unsaved edits merged over the stored profile
         incoming = conn_profiles.validate_credentials(
             p.kind, body.credentials, ("body", "credentials")
