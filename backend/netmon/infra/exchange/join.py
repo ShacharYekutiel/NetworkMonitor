@@ -20,13 +20,18 @@ loader accepts them on that shipped template's queries only, `schema2.derived_ro
   when known — it wins — else from the **stored** `mounted_databases` rows of the
   `exchange_server` bindings (one statement; the database read on that server's own binding,
   never again). `on_preferred = mounted_on == preferred_server` (short names, case-insensitive;
-  null when either is unknown);
+  null when either is unknown). `mounted_on` is a `track` attribute: a new value is stored only
+  once a second collection confirms it, so `on_preferred` is derived only when this pass's
+  `mounted_on` is the one the stored row already carries (else null until it is confirmed and
+  stored) — the two always agree, never "not on preferred" without its mounting server
+  (`settle_preferred`, one statement reading the stored `databases` rows);
 - `component_state` (option B): `state_key` = `<server>/<Component>` (the set's key);
 - `certificates` (option B): `cert_key` = `<server>/<Thumbprint>` (one certificate is often
   installed on every server).
 
 Statements per batch with an `exchange_org` result: one to find those bindings, then at most
-one per stored set read (copies, servers, database_status, the mounted rows) — never per row."""
+one per stored set read (copies, servers, database_status, the mounted rows, the stored
+databases) — never per row."""
 
 from __future__ import annotations
 
@@ -213,6 +218,26 @@ def derive_databases(
         r["last_full_backup_at"] = (st.get("LastFullBackup") or None) if st else None
 
 
+def settle_preferred(
+    rows: Iterable[dict[str, Any]], stored: Mapping[str, Mapping[str, Any]]
+) -> None:
+    """`on_preferred` only for a `mounted_on` already stored on the row (`stored`: lower-case
+    database name → its stored attributes). A stored row whose `mounted_on` differs from this
+    pass's (the tracked change waits for its confirmation) gets `on_preferred` null, so the two
+    stored attributes never disagree; a new database (not stored yet) is inserted whole."""
+    for r in rows:
+        st = stored.get(str(r.get("name") or "").lower())
+        if st is None:
+            continue
+        if _same(st.get("mounted_on"), r.get("mounted_on")):
+            continue
+        r["on_preferred"] = None
+
+
+def _same(a: Any, b: Any) -> bool:
+    return (None if a is None else str(a)) == (None if b is None else str(b))
+
+
 def derive_component_state(rows: Iterable[dict[str, Any]]) -> None:
     for r in rows:
         r["state_key"] = f"{r.get('server') or ''}/{r.get('Component') or ''}"
@@ -317,4 +342,8 @@ async def enrich(session: Any, batch: Sequence[Any]) -> int:
                 "MountedOnServer"))}  # fmt: skip
             mounted = await _mounted(session, [n for n in names if n.lower() not in known])
             derive_databases(by_q["databases"], copies, status, mounted)
+            stored = await _stored(session, bid, "databases")
+            settle_preferred(
+                by_q["databases"], {str(r.get("_label") or "").lower(): r for r in stored}
+            )
     return len(orgs)

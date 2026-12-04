@@ -223,8 +223,9 @@ async def test_join_through_the_writer(
 ) -> None:
     org = xlab["org"]
     stmts = await _write(rt, org)
-    # the bindings lookup, option B's stored database status, the stored mounted rows: never per row
-    assert len(stmts) == 3, stmts
+    # the bindings lookup, option B's stored database status, the stored mounted rows, the stored
+    # databases (on_preferred only for a stored mounted_on, B11): never per row
+    assert len(stmts) == 4, stmts
     rows = await _x(rt, "SELECT i.label, i.attributes FROM infra_instances i JOIN infra_instance_sets s "
                     "ON s.id = i.set_id WHERE s.binding_id = :b AND s.set_key = 'databases' ORDER BY i.label",
                     b=org["id"])  # fmt: skip
@@ -265,6 +266,63 @@ async def test_join_through_the_writer(
         assert ch[0].last_value == 1.0  # collected and shown
     finally:
         await admin.put("/api/settings", json={"infra_exchange_db_not_preferred_status": "warning"})
+
+
+async def _db_rows(rt: Any, org: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    rows = await _x(rt, "SELECT i.label, i.attributes FROM infra_instances i JOIN infra_instance_sets s "
+                    "ON s.id = i.set_id WHERE s.binding_id = :b AND s.set_key = 'databases'", b=org["id"])  # fmt: skip
+    return {r.label: r.attributes for r in rows}
+
+
+@requires_db
+async def test_on_preferred_never_ahead_of_mounted_on(rt: Any, xlab: dict[str, Any]) -> None:
+    """[infra-S6] B11: `mounted_on` is tracked (a new value is stored once a second collection
+    confirms it) and `on_preferred` is not: after option B's first run, a stored row must never
+    say "not on the preferred server" without the mounting server it was derived from. Each pass
+    through the real writer: `on_preferred` is null or agrees with the stored `mounted_on`."""
+    from netmon.infra.exchange import join
+
+    org = xlab["org"]
+    # option A knows no mounting server yet (nothing mounted on the member servers' bindings)
+    await _x(rt, "UPDATE infra_instances SET attributes = jsonb_set(attributes, '{DatabaseMounted}', '0') "
+             "WHERE set_id IN (SELECT id FROM infra_instance_sets WHERE binding_id = ANY(:b) AND set_key = 'mounted_databases')",
+             b=[xlab["s1"]["id"], xlab["s2"]["id"]])  # fmt: skip
+
+    def agree(rows: dict[str, dict[str, Any]]) -> None:
+        for name, a in rows.items():
+            if a.get("on_preferred") is None:
+                continue
+            assert a.get("mounted_on") is not None, (name, a)
+            want = int(join.short(a["mounted_on"]) == join.short(a["preferred_server"]))
+            assert a["on_preferred"] == want, (name, a)
+
+    await _write(rt, org, "2026-12-04T10:00:00Z")
+    first = await _db_rows(rt, org)
+    assert (
+        first["DB-SE-02"].get("mounted_on") is None
+        and first["DB-SE-02"].get("on_preferred") is None
+    )
+    # option B's first run: DB-SE-02 is mounted on QA-EXSE-01 (its preferred server is QA-EXSE-02)
+    await _rows(rt, org, "database_status", [("DB-SE-02", "DB-SE-02", {"Name": "DB-SE-02", "MountedOnServer": "QA-EXSE-01.example.test", "Mounted": "True"})])  # fmt: skip
+    seen = []
+    for i in range(1, 5):
+        await _write(rt, org, f"2026-12-04T10:{i:02d}:00Z")
+        rows = await _db_rows(rt, org)
+        agree(rows)
+        seen.append((rows["DB-SE-02"].get("mounted_on"), rows["DB-SE-02"].get("on_preferred")))
+    # pending, confirmed and stored (on_preferred still held: derived from a stored mounted_on), derived
+    assert seen == [(None, None), ("QA-EXSE-01", None), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0)], seen
+
+
+def test_settle_preferred_pure() -> None:
+    from netmon.infra.exchange import join
+
+    rows = [{"name": "DB1", "mounted_on": "EX1", "on_preferred": 0},
+            {"name": "DB2", "mounted_on": "EX2", "on_preferred": 1},
+            {"name": "DB3", "mounted_on": "EX1", "on_preferred": 0}]  # fmt: skip
+    join.settle_preferred(rows, {"db1": {"mounted_on": None}, "db2": {"mounted_on": "EX2"}})
+    # changed / same / new (inserted whole)
+    assert [r["on_preferred"] for r in rows] == [None, 1, 0]
 
 
 # ---------------------------------------------------------------- the matchers on the real views
