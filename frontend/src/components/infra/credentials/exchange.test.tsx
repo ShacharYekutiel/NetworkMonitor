@@ -302,6 +302,34 @@ describe('[infra-S6] S6-F1 fields', () => {
     expect(screen.queryByTestId('psrp-keytab')).not.toBeNull();
   });
 
+  it('psrp: the KDC-with-SSO warning (as winrm) from the saved warning or a test, until a KDC is entered', () => {
+    function W({ warn, kdcRequired }: { warn?: boolean; kdcRequired?: boolean }) {
+      const existing = { ...psrpStored, ...(warn ? { warnings: ['kdc_required_with_sso'] } : {}) };
+      const [v, setV] = useState(psrpFormFrom(existing));
+      return (
+        <PsrpFields
+          value={v}
+          onChange={setV}
+          existing={existing}
+          httpsOnly
+          kdcRequired={kdcRequired}
+        />
+      );
+    }
+    const { unmount } = show(<W />);
+    expect(screen.queryByTestId('psrp-kdc-required')).toBeNull();
+    unmount();
+    const v = show(<W warn />);
+    expect(screen.getByTestId('psrp-kdc-required')).toHaveTextContent(
+      i18n.t('infra.s3.reason.kdc_required_with_sso'),
+    );
+    fireEvent.change(screen.getByTestId('psrp-kdc'), { target: { value: 'dc01.example.test' } });
+    expect(screen.queryByTestId('psrp-kdc-required')).toBeNull();
+    v.unmount();
+    show(<W kdcRequired />);
+    expect(screen.getByTestId('psrp-kdc-required')).toBeInTheDocument();
+  });
+
   it('Hebrew at phone width: fields in Hebrew, hosts and UPN LTR', async () => {
     stubViewport(390);
     await i18n.changeLanguage('he');

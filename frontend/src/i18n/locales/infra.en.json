@@ -539,7 +539,8 @@
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues."
-    }
+    },
+    "needs": "Needs {{name}} monitoring to be on."
   },
   "teams": {
     "tab": {

@@ -551,7 +551,8 @@
       "infra_hardware": "תקינות חומרת שרתים דרך Redfish ו-IPMI. כבוי: האיסוף נעצר; תבניות ה-SNMP הקיימות ל-iLO / iDRAC אינן מושפעות.",
       "infra_applications": "תבניות שירות ליישומים (SQL Server,‏ Exchange,‏ SharePoint ועוד), שאילתות מסד נתונים ומדריך, ובדיקות זמינות. כבוי: האיסוף נעצר; חיישני HTTP,‏ DNS ותעודות קיימים אינם מושפעים.",
       "infra_mgmt_cmdlets": "אפשרות B ל-Exchange: ‏NetworkMonitor מריץ 7 פקודות Get-* מאושרות לקריאה בלבד דרך PowerShell remoting, עם חשבון ייעודי בתפקיד Exchange מותאם. כל ארגון Exchange חייב גם להצטרף בכרטיס שלו. סיכון: ‏Exchange מאפשר לחשבון הזה להריץ פקודות; NetworkMonitor בודק שהוא יכול להריץ רק את המאושרות וחוסם את האיסוף אחרת. כבוי: אין חיבור PowerShell; האיסוף מהספרייה ומהבדיקות ממשיך."
-    }
+    },
+    "needs": "דורש שניטור {{name}} יהיה פעיל."
   },
   "teams": {
     "tab": {

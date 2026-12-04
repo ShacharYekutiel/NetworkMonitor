@@ -120,4 +120,39 @@ describe('[dash-D1] infra feature switches', () => {
       'פקודות ניהול של Exchange',
     ]);
   });
+
+  it('[infra-S6] cmdlets sit under Applications: disabled and OFF while it is OFF, with the reason; enabled with it', async () => {
+    const calls = setup((b) => ({ status: 200, body: { ...(b as object) } }));
+    const sw = (name: string) => screen.getByRole('switch', { name }) as HTMLButtonElement;
+    const v = render(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={{ feature_infra_mgmt_cmdlets_enabled: true } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    const row = document.querySelector('[data-feature="infra_mgmt_cmdlets"]') as HTMLElement;
+    expect(row).toHaveAttribute('data-parent', 'infra_applications');
+    // stored ON, but Applications is OFF: shown OFF and disabled, with the reason
+    expect(sw('Exchange management cmdlets')).toHaveAttribute('aria-checked', 'false');
+    expect(sw('Exchange management cmdlets').disabled).toBe(true);
+    expect(within(row).getByTestId('feature-needs')).toHaveTextContent(
+      'Needs Applications monitoring to be on.',
+    );
+    v.unmount();
+    render(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={{ feature_infra_applications_enabled: true } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    expect(sw('Exchange management cmdlets').disabled).toBe(false);
+    expect(screen.queryByTestId('feature-needs')).toBeNull();
+    fireEvent.click(sw('Exchange management cmdlets'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      feature_infra_mgmt_cmdlets_enabled: true,
+    });
+  });
 });

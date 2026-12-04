@@ -8,6 +8,7 @@ import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import {
   INFRA_FEATURE_NAMES,
+  INFRA_FEATURE_PARENT,
   INFRA_FEATURES_ANCHOR,
   infraFeaturesFromSettings,
   infraSettingKey,
@@ -51,28 +52,44 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
           {ti('features.intro')}
         </p>
         <ul className="divide-y divide-line" data-testid="infra-features">
-          {INFRA_FEATURE_NAMES.map((n) => (
-            <li key={n} className="flex items-start gap-3 px-4 py-3" data-feature={n}>
-              <div className="pt-0.5">
-                <Toggle
-                  checked={f[n]}
-                  onChange={(v) => toggle(n, v)}
-                  label={ti(`features.name.${n}`)}
-                  busy={pending === n}
-                />
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{ti(`features.name.${n}`)}</span>
-                  <span className={cx('text-xs', f[n] ? 'text-status-up' : 'text-ink-muted')}>
-                    {f[n] ? t('features.on') : t('features.off')}
-                  </span>
+          {INFRA_FEATURE_NAMES.map((n) => {
+            // [infra-S6] a dependent toggle sits under the one it needs, disabled while that is OFF
+            const parent = INFRA_FEATURE_PARENT[n];
+            const blocked = !!parent && !f[parent];
+            return (
+              <li
+                key={n}
+                className={cx('flex items-start gap-3 px-4 py-3', parent && 'ps-12')}
+                data-feature={n}
+                data-parent={parent}
+              >
+                <div className="pt-0.5">
+                  <Toggle
+                    checked={f[n]}
+                    onChange={(v) => toggle(n, v)}
+                    label={ti(`features.name.${n}`)}
+                    busy={pending === n}
+                    disabled={blocked}
+                  />
                 </div>
-                <p className="text-sm text-ink-muted">{ti(`features.desc.${n}`)}</p>
-                {!!errors[n] && <ErrorBox error={errors[n]} className="mt-1" />}
-              </div>
-            </li>
-          ))}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-medium">{ti(`features.name.${n}`)}</span>
+                    <span className={cx('text-xs', f[n] ? 'text-status-up' : 'text-ink-muted')}>
+                      {f[n] ? t('features.on') : t('features.off')}
+                    </span>
+                  </div>
+                  <p className="text-sm text-ink-muted">{ti(`features.desc.${n}`)}</p>
+                  {blocked && (
+                    <p className="text-xs text-ink-subtle" data-testid="feature-needs">
+                      {ti('features.needs', { name: ti(`features.name.${parent}`) })}
+                    </p>
+                  )}
+                  {!!errors[n] && <ErrorBox error={errors[n]} className="mt-1" />}
+                </div>
+              </li>
+            );
+          })}
         </ul>
         {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
         {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && (
