@@ -8775,7 +8775,11 @@ The table of architecture § IT.11.13 (normative there): `infra_mgmt_cmdlets_blo
 `infra_exchange_privilege_check_interval_s`, `infra_exchange_psrp_server_retry_s`, the owner-item settings
 `infra_exchange_queue_warning` / `_down`, `infra_exchange_poison_warning`, `infra_exchange_cert_warning_days` /
 `_down_days`, `infra_exchange_db_not_preferred_status`, `infra_exchange_maintenance_status` (Limits). Cross-key rules
-there. Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
+there.
+
+| Key | Default (range) | Group | Reason |
+|---|---|---|---|
+| `infra_first_run_concurrency` | 4 (1–64) | Limits | how many newly bound servers get their first version check and collection at the same time (the bindings a members / nodes confirm, the AD import or a VM promote creates); protects the collector and the monitored servers after a large confirm. The others wait, `Binding.first_run = "waiting"` (api.md) | Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
 `cert_down_days`; integer, **default 0 = follow the setting** — not null: the loader refuses a null `integer`
 default) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
 null / 0 = follow the setting, read at evaluation; the per-sensor override wins.

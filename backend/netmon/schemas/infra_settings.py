@@ -198,6 +198,7 @@ class InfraSettingsPut(BaseModel):
     infra_exchange_poison_warning: int | None = _limit("infra_exchange_poison_warning")
     infra_exchange_cert_warning_days: int | None = _limit("infra_exchange_cert_warning_days")
     infra_exchange_cert_down_days: int | None = _limit("infra_exchange_cert_down_days")
+    infra_first_run_concurrency: int | None = _limit("infra_first_run_concurrency")
     infra_exchange_db_not_preferred_status: Literal["warning", "down", "off"] | None = None
     infra_exchange_maintenance_status: Literal["warning", "down", "off"] | None = None
     # [infra-S7] architecture § IT.12.12 (owner items 30-36 as settings)

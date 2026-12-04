@@ -289,6 +289,8 @@ EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_exchange_poison_warning": (0, 0, 1_000_000),  # item 24
     "infra_exchange_cert_warning_days": (60, 1, 3650),  # item 25
     "infra_exchange_cert_down_days": (14, 0, 3650),  # item 25 (<= warning)
+    # QA8 DEFECT_CONFIRM_BIND: the first runs of a confirm's / promote's new bindings at once
+    "infra_first_run_concurrency": (4, 1, 64),
 }
 # ... and the two status choices (items 26 / 27)
 EXCH_OTHER: dict[str, Any] = {
@@ -331,6 +333,8 @@ EXCH_REASONS: dict[str, str] = {
     "server other than its preferred one; off = shown only",
     "infra_exchange_maintenance_status": "owner item 27: status of an Exchange server in "
     "maintenance; off = shown only",
+    "infra_first_run_concurrency": "newly bound servers getting their first version check and "
+    "collection at the same time; protects the collector and the servers after a large confirm",
 }
 # [infra-S7] architecture § IT.12.12 (append-only; owner items 30-36 as settings). No protection
 # switch: the read-only and no-credential rules are by construction. The boolean ...

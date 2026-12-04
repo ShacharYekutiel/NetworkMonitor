@@ -759,6 +759,65 @@ async def test_probe_and_run_soon_probes_first(rt: Any, monkeypatch: pytest.Monk
 
 
 @requires_db
+async def test_first_run_queue_is_capped_and_visible(
+    rt: Any, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`infra_first_run_concurrency` (the owner rule: a setting, not a number in the code): 10
+    new bindings with a cap of 2 → 2 probe at once, the other 8 read `first_run: "waiting"`
+    (`Binding.first_run`, through `svc.binding_out`'s source), and all 10 complete (probe, then
+    the first collection), leaving no state behind."""
+    from netmon.infra.bindings import service as svc
+    from netmon.infra.collector.runtime import InfraCollector
+
+    r = await admin.put("/api/settings", json={"infra_first_run_concurrency": 2})
+    assert r.status_code == 200 and r.json()["infra_first_run_concurrency"] == 2, r.text
+    c = InfraCollector(rt)
+    c.running = True
+    monkeypatch.setattr(rt, "infra_collector", c, raising=False)
+    ids = list(range(101, 111))
+    gate = asyncio.Event()
+    running: list[int] = []
+    peak = 0
+    soon: list[int] = []
+
+    async def reload() -> None:
+        c.plan.probes = set(ids)
+
+    async def probe(bid: int) -> bool:
+        nonlocal peak
+        running.append(bid)
+        peak = max(peak, len(running))
+        await gate.wait()
+        running.remove(bid)
+        return True
+
+    async def run_soon(bid: int, first: bool = True) -> None:
+        soon.append(bid)
+
+    monkeypatch.setattr(c, "reload", reload)
+    monkeypatch.setattr(c, "probe_binding", probe)
+    monkeypatch.setattr(c, "_soon", run_soon)
+    try:
+        svc.first_run(rt, ids)
+        assert {svc.first_run_state(rt, b) for b in ids} == {"waiting"}  # at once
+        for _ in range(200):
+            if len(running) == 2:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        states = [svc.first_run_state(rt, b) for b in ids]
+        assert len(running) == 2 and states.count("running") == 2, states
+        assert states.count("waiting") == 8
+        gate.set()
+        await asyncio.wait_for(asyncio.gather(*list(c._tasks)), 10)  # noqa: SLF001
+        assert peak == 2 and sorted(soon) == ids
+        assert all(svc.first_run_state(rt, b) is None for b in ids)
+    finally:
+        gate.set()
+        await admin.put("/api/settings", json={"infra_first_run_concurrency": 4})
+
+
+@requires_db
 async def test_bind_preview_names_each_servers_dag(  # the defect fixed by d6d136a
     rt: Any, admin: httpx.AsyncClient, lab: Lab
 ) -> None:

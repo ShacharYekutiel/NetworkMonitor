@@ -484,6 +484,7 @@ async def binding_out(
         "upgrade_available": upgrade_available(b),
         "sensor_count": await sensor_count(session, b.id),
         "set_count": set_count,
+        "first_run": first_run_state(rt, b.id),  # [infra-S6] QA8 DEFECT_CONFIRM_BIND
         "view_ids": [v["id"] for v in snap.get("views") or []],
         "created_at": _iso(b.created_at),
         "updated_at": _iso(b.updated_at),
@@ -500,6 +501,20 @@ def query_status(rt: Any, binding_id: int) -> dict[str, Any]:
         return dict(fn(binding_id) or {})
     except Exception:  # noqa: BLE001 - output never fails for this
         return {}
+
+
+def first_run_state(rt: Any, binding_id: int) -> str | None:
+    """api.md `Binding.first_run`: "waiting" / "running" while a confirm's new binding waits for
+    / runs its first version probe and collection (`first_run`), None otherwise."""
+    runtime = getattr(rt, "infra_collector", None)
+    fn = getattr(runtime, "first_run_state", None)
+    if fn is None:
+        return None
+    try:
+        v = fn(binding_id)
+    except Exception:  # noqa: BLE001 - output never fails for this
+        return None
+    return v if v in ("waiting", "running") else None
 
 
 def collector_changed(rt: Any, binding_id: int) -> None:
@@ -526,8 +541,9 @@ def take_new_bindings(session: Any) -> list[int]:
 def first_run(rt: Any, binding_ids: list[int]) -> None:
     """[infra-S6] QA8 DEFECT_CONFIRM_BIND: what POST …/bindings gives a new binding, for the
     bindings a confirm created with defaults (after its commit): the version probe at once
-    (its variants are chosen by it), then the first collection and sync (`run_soon`); without
-    a collector runtime nothing happens (as `run_soon`)."""
+    (its variants are chosen by it), then the first collection and sync (`run_soon`), at most
+    `infra_first_run_concurrency` at a time (the rest show `Binding.first_run = "waiting"`);
+    without a collector runtime nothing happens (as `run_soon`)."""
     runtime = getattr(rt, "infra_collector", None)
     fn = getattr(runtime, "probe_and_run_soon", None)
     if fn is not None and binding_ids:

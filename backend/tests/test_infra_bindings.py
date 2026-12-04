@@ -433,6 +433,7 @@ async def test_bind_creates_previewed_sensors(
         "upgrade_available",
         "sensor_count",
         "set_count",
+        "first_run",  # [infra-S6] QA8 DEFECT_CONFIRM_BIND
         "view_ids",
         "created_at",
         "updated_at",
