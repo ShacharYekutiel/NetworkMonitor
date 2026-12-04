@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../../i18n';
-import type { SqlSource } from '../../../api/infraSql';
+import { databasesSkippedOf, type SqlSource } from '../../../api/infraSql';
 import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
@@ -418,5 +418,44 @@ describe('[infra-S5] S5-F3 instance card', () => {
     ).toBeInTheDocument();
     expect(within(card).getByTestId('sql-fci-owner')).toHaveTextContent('הצומת הבעלים: NODE2');
     expect(await within(card).findByTestId('sql-sum-jobs')).toHaveTextContent('משימות שנכשלו');
+  });
+});
+
+describe('[infra-S5] owner item 40: databases skipped by the rights check', () => {
+  const skipped = (n: number) => priv({ notes: [`databases_skipped: ${n}`] as never });
+
+  it('pure: the count from the note, null without it', () => {
+    expect(databasesSkippedOf({ notes: ['broad_read', 'databases_skipped: 12'] })).toBe(12);
+    expect(databasesSkippedOf({ notes: ['database_unreadable: x'] })).toBeNull();
+    expect(databasesSkippedOf({})).toBeNull();
+  });
+
+  it('the count with the setting linked (admin); none without the note', async () => {
+    setup({ source: src({ privileges: skipped(12) }) });
+    show();
+    const card = await screen.findByTestId('sql-card');
+    const line = within(card).getByTestId('sql-dbs-skipped');
+    expect(line).toHaveAttribute('data-n', '12');
+    expect(line).toHaveTextContent('12 databases not checked by the skip rule: Databases the SQL rights check skips');
+    expect(within(line).getByTestId('sql-dbs-skipped-setting')).toHaveAttribute(
+      'href',
+      '/settings?tab=features#infra-limit-infra_sql_privilege_skip_dbs',
+    );
+  });
+
+  it('no note: no line', async () => {
+    setup();
+    show();
+    const card = await screen.findByTestId('sql-card');
+    expect(within(card).queryByTestId('sql-dbs-skipped')).toBeNull();
+  });
+
+  it('viewer: the count, the setting named without a link; Hebrew', async () => {
+    setup({ viewer: true, lang: 'he', source: src({ privileges: skipped(1) }) });
+    show();
+    await waitFor(() => expect(i18n.language).toBe('he'));
+    const line = await screen.findByTestId('sql-dbs-skipped');
+    expect(line).toHaveTextContent('מסד נתונים 1 לא נבדק בגלל כלל הדילוג:');
+    expect(within(line).queryByRole('link')).toBeNull();
   });
 });

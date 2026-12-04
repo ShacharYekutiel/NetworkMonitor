@@ -15,11 +15,13 @@ import { isApiError } from '../../../api/client';
 import { infraApi, qkInfra } from '../../../api/infra';
 import { endpoints, qk } from '../../../api/endpoints';
 import {
+  databasesSkippedOf,
   isAzure,
   isExpress,
   qkSql,
   SQL_BACKUP_CHANNELS,
   SQL_SENSOR,
+  SQL_PRIVILEGE_SKIP_KEY,
   sqlApi,
   type SensorBinding,
   type SqlSource,
@@ -39,6 +41,7 @@ import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { SqlAboutText } from '../credentials/DbTestDialog';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
+import { limitAnchor } from '../settings/InfraLimits';
 import { AgDialog, type AgOffer } from './AgDialog';
 
 /** The device's `mssql_instance` binding ids (from its bindings; none while the feature is OFF). */
@@ -229,6 +232,26 @@ function SqlPrivileges({ s }: { s: SqlSource }) {
         </Banner>
       )}
       <PrivilegeReportView report={p} title={false} source="db" />
+      {/* [infra-S5] owner item 40: databases the skip rule kept the check out of (a count only) */}
+      {databasesSkippedOf(p) !== null && (
+        <p className="m-0 text-[13px] text-ink-muted" data-testid="sql-dbs-skipped" data-n={databasesSkippedOf(p)}>
+          {ti('s5.card.dbsSkipped', {
+            count: databasesSkippedOf(p)!,
+            n: formatNumber(databasesSkippedOf(p)!, 0),
+          })}{' '}
+          {isAdmin ? (
+            <Link
+              to={`/settings?tab=features#${limitAnchor(SQL_PRIVILEGE_SKIP_KEY)}`}
+              className="text-accent-ink underline underline-offset-2"
+              data-testid="sql-dbs-skipped-setting"
+            >
+              {ti(`limits.name.${SQL_PRIVILEGE_SKIP_KEY}`)}
+            </Link>
+          ) : (
+            <span className="font-medium">{ti(`limits.name.${SQL_PRIVILEGE_SKIP_KEY}`)}</span>
+          )}
+        </p>
+      )}
       {p.state === 'excess' && r.accepted && !r.current && (
         <p className="m-0 text-[13px] text-status-down" data-testid="sql-accept-old">
           {ti('s2.card.acceptedOld')}

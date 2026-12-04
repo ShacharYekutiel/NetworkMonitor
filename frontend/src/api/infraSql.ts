@@ -190,6 +190,24 @@ export const isExpress = (a: SqlAbout | null | undefined) => a?.engine_edition =
 export const isAzure = (a: SqlAbout | null | undefined) =>
   a?.engine_edition === 5 || a?.engine_edition === 8;
 
+/** [infra-S5] owner item 40: the setting of the rights check's skip rule (RE2, "" = none). */
+export const SQL_PRIVILEGE_SKIP_KEY = 'infra_sql_privilege_skip_dbs';
+/** ≤ 200 characters (data-model § [infra-S5] Settings keys) */
+export const SQL_PRIVILEGE_SKIP_MAX = 200;
+
+/**
+ * [infra-S5] owner item 40: the report's note `databases_skipped: <count>` (the databases the rule
+ * kept the rights check out of; a count, never names), else null (no note, or an older server).
+ */
+export function databasesSkippedOf(p: { notes?: unknown }): number | null {
+  const n = Array.isArray(p.notes) ? p.notes : [];
+  for (const x of n) {
+    const m = typeof x === 'string' ? /^databases_skipped: (\d+)$/.exec(x) : null;
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 export const qkSql = {
   all: ['infra', 'sql'] as const,
   list: (q: object) => ['infra', 'sql', 'list', q] as const,

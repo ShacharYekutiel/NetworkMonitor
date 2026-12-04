@@ -1128,7 +1128,8 @@
       "infra_sharepoint_app_pool_sensor_max": "מאגרי יישומים של SharePoint עם חיישן",
       "infra_sharepoint_app_pools_ignore": "מאגרי יישומים של SharePoint שנעצרו בכוונה",
       "infra_sharepoint_app_pool_stopped_status": "מצב של מאגרי יישומים של SharePoint שאינם פועלים",
-      "infra_sharepoint_member_auto": "קישור אוטומטי של שרתים חדשים בחוות SharePoint"
+      "infra_sharepoint_member_auto": "קישור אוטומטי של שרתים חדשים בחוות SharePoint",
+      "infra_sql_privilege_skip_dbs": "מסדי נתונים שבדיקת ההרשאות של SQL מדלגת עליהם"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1224,7 +1225,8 @@
       "infra_sharepoint_content_db_down_gb": "פריט בעלים 34: גדול מזה מסומן באדום. 0 = ללא סימון אדום; אחרת לפחות הגודל הצהוב.",
       "infra_sharepoint_app_pools_ignore": "פריט בעלים 36: מאגרים שנעצרו בכוונה לעולם אינם מתריעים. שם אחד בכל שורה.",
       "infra_sharepoint_app_pool_stopped_status": "פריט בעלים 36: המצב של \"מאגרי יישומים שאינם פועלים\" בשרת SharePoint.",
-      "infra_sharepoint_member_auto": "פריט בעלים 35: כבוי = שרת שנראה לראשונה בחווה מוצע בכרטיס החווה; פועל = הוא מקושר אוטומטית, עם אירוע אחד."
+      "infra_sharepoint_member_auto": "פריט בעלים 35: כבוי = שרת שנראה לראשונה בחווה מוצע בכרטיס החווה; פועל = הוא מקושר אוטומטית, עם אירוע אחד.",
+      "infra_sql_privilege_skip_dbs": "פריט בעלים 40: מסדי נתונים שבדיקת ההרשאות של SQL Server אינה נכנסת אליהם, למשל של SharePoint. הרשאות עודפות בתוכם לא יימצאו. ריק = בדיקת כל מסדי הנתונים."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -2459,7 +2461,9 @@
         "blockedN_one": "סשן {{n}}",
         "blockedN_two": "{{n}} סשנים",
         "blockedN_other": "{{n}} סשנים"
-      }
+      },
+      "dbsSkipped_one": "מסד נתונים {{n}} לא נבדק בגלל כלל הדילוג:",
+      "dbsSkipped_other": "{{n}} מסדי נתונים לא נבדקו בגלל כלל הדילוג:"
     },
     "ntlmOff": "NTLM כבוי בהגדרות › הגנות („התרת NTLM”), ולכן פרטי ההתחברות לא נשמרו. הפעילו אותו שם, או בחרו שיטת כניסה אחרת.",
     "settings": {
@@ -2470,7 +2474,10 @@
       "jobWarning": "אזהרה",
       "jobDown": "תקלה",
       "agAutoOn": "פעיל: נוצר אוטומטית",
-      "agAutoOff": "כבוי: מוצע, מנהל מאשר"
+      "agAutoOff": "כבוי: מוצע, מנהל מאשר",
+      "ruleLen": "{{n}} מתוך {{max}} תווים לכל היותר",
+      "ruleEmpty": "ריק: כל מסדי הנתונים נבדקים",
+      "ruleHow": "תבנית, ללא הבחנה בין אותיות גדולות לקטנות, שנמצאת בכל מקום בשם מסד הנתונים"
     },
     "ag": {
       "title": "התקן קבוצת זמינות: {{ag}}",

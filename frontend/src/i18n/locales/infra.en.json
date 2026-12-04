@@ -1097,7 +1097,8 @@
       "infra_sharepoint_app_pool_sensor_max": "SharePoint application pools with a sensor",
       "infra_sharepoint_app_pools_ignore": "SharePoint application pools left stopped on purpose",
       "infra_sharepoint_app_pool_stopped_status": "Status of SharePoint application pools not running",
-      "infra_sharepoint_member_auto": "Link new SharePoint farm servers automatically"
+      "infra_sharepoint_member_auto": "Link new SharePoint farm servers automatically",
+      "infra_sql_privilege_skip_dbs": "Databases the SQL rights check skips"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1193,7 +1194,8 @@
       "infra_sharepoint_content_db_down_gb": "Owner item 34: larger than this is marked red. 0 = no red mark; otherwise at least the yellow size.",
       "infra_sharepoint_app_pools_ignore": "Owner item 36: pools left stopped on purpose are never alarmed. One name per line.",
       "infra_sharepoint_app_pool_stopped_status": "Owner item 36: the status of \"application pools not running\" on a SharePoint server.",
-      "infra_sharepoint_member_auto": "Owner item 35: off = a server newly seen in a farm is offered on the farm card; on = it is linked automatically, with one event."
+      "infra_sharepoint_member_auto": "Owner item 35: off = a server newly seen in a farm is offered on the farm card; on = it is linked automatically, with one event.",
+      "infra_sql_privilege_skip_dbs": "Owner item 40: databases the SQL Server rights check does not enter, e.g. SharePoint's. Excess rights inside them are then not found. Empty = check every database."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -2410,7 +2412,9 @@
         "blocked": "Blocked sessions",
         "blockedN_one": "{{n}} session",
         "blockedN_other": "{{n}} sessions"
-      }
+      },
+      "dbsSkipped_one": "{{n}} database not checked by the skip rule:",
+      "dbsSkipped_other": "{{n}} databases not checked by the skip rule:"
     },
     "ntlmOff": "NTLM is turned off under Settings › Protections (“Allow NTLM”), so the credential was not saved. Turn it on there, or choose another sign-in method.",
     "settings": {
@@ -2421,7 +2425,10 @@
       "jobWarning": "Warning",
       "jobDown": "Down",
       "agAutoOn": "On: created automatically",
-      "agAutoOff": "Off: offered, an administrator confirms"
+      "agAutoOff": "Off: offered, an administrator confirms",
+      "ruleLen": "{{n}} of at most {{max}} characters",
+      "ruleEmpty": "empty: every database is checked",
+      "ruleHow": "a pattern, any case, matched anywhere in the database name"
     },
     "ag": {
       "title": "Availability group device: {{ag}}",
