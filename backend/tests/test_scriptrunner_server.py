@@ -316,7 +316,7 @@ def test_timeout_kills_the_setsid_grandchild(runner: Runner) -> None:
         assert resp["timed_out"] and resp["survivors"] == 0 and len(pids) == 2
         assert not any(alive(p) for p in pids)
     finally:
-        force_kill(*pids)
+        force_kill(*pids, scripts=runner.scripts)
 
 
 def test_busy_beyond_concurrency(runner: Runner) -> None:

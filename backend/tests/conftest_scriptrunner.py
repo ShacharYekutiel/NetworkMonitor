@@ -131,8 +131,68 @@ def alive(pid: int) -> bool:
         return False
 
 
-def force_kill(*pids: int) -> None:
+def runs_from(pid: int, scripts: Path) -> bool:
+    """True when `pid` is a process of a run from `scripts` (a per-test temp folder): every run
+    process inherits NETMON_SCRIPT_PATH, so its environment names that folder."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = f.read()
+    except OSError:
+        return False
+    return any(
+        f"NETMON_SCRIPT_PATH={d}/".encode() in env
+        for d in {str(scripts), os.path.realpath(scripts)}
+    )
+
+
+def _proc_children(pid: int) -> list[int]:
+    out: list[int] = []
+    try:
+        for t in os.listdir(f"/proc/{pid}/task"):
+            with open(f"/proc/{pid}/task/{t}/children") as f:
+                out += [int(x) for x in f.read().split()]
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def _state_and_session(pid: int) -> tuple[str, int] | None:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            rest = f.read().rsplit(b")", 1)[1].split()
+        return rest[0].decode(), int(rest[3])  # fields 3 (state) and 6 (session)
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def term_ignoring_settled(supervisor: int) -> list[int] | None:
+    """[script, grandchild] of a term_ignoring.py run under `supervisor`, once the grandchild is
+    past its handshake: in its own session and asleep. Before that, a test that kills the
+    supervisor or the server races the fixture: PDEATHSIG ends the script, the grandchild's
+    write to the ready pipe then fails (EPIPE) and it exits on its own, so nothing is left for
+    the sweep under test (seen as orphans_killed 0 / no uid_sweep)."""
+    kids = _proc_children(supervisor)
+    if len(kids) != 1:
+        return None
+    script = kids[0]
+    grand = _proc_children(script)
+    if len(grand) != 1:
+        return None
+    st = _state_and_session(grand[0])
+    if st is None or st != ("S", grand[0]):
+        return None
+    return [script, grand[0]]
+
+
+def force_kill(*pids: int, scripts: Path | None = None) -> None:
+    """SIGKILL what a test left behind. Pids read from a run's output or found earlier may have
+    ended and been reused by another test's process (pid_max is 32768 here, and other test runs
+    share the box): with `scripts`, only a process of a run from that folder is killed. Without
+    it, only for pids that cannot be reused yet (an unreaped Popen child) or found just now."""
+    folder = None if scripts is None else Path(scripts)  # TypeError for anything but a path
     for pid in pids:
+        if folder is not None and not runs_from(pid, folder):
+            continue
         try:
             os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):

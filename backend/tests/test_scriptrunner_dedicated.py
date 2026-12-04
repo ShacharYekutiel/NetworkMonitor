@@ -9,7 +9,6 @@ the runner as a throwaway UID whose account comes from a test passwd file bind-m
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
@@ -35,6 +34,7 @@ from tests.conftest_scriptrunner import (
     run_obj,
     scripts_tree,
     start_runner,
+    term_ignoring_settled,
     unused_uid,
     world_dir,
 )
@@ -324,9 +324,11 @@ def test_restart_sweeps_a_setsid_grandchild_by_uid_and_spares_other_uids(scripts
         )
         t.start()
         server = r.server_pid()
-        sup = wait(lambda: next((p for p in children(server) if len(tree(p)) >= 2), None))
+        # the grandchild past its handshake (own session, asleep): see term_ignoring_settled
+        sup = wait(lambda: next((p for p in children(server) if term_ignoring_settled(p)), None))
         assert sup
-        run_pids = tree(sup)
+        run_pids = term_ignoring_settled(sup)
+        assert run_pids
         try:
             os.kill(server, signal.SIGKILL)
             r.proc.wait(30)
@@ -349,11 +351,15 @@ def test_restart_sweeps_a_setsid_grandchild_by_uid_and_spares_other_uids(scripts
             assert all(
                 isinstance(p["comm"], str) and len(p["comm"]) <= 15 for p in sweep["processes"]
             )
-            assert "60" not in json.dumps(sweep["processes"])  # never an argument
+            # each entry is exactly an int pid and the comm, never the command line or arguments
+            # (a JSON-wide search for the argument "60" also matched pids such as 16095)
+            assert all(
+                set(p) == {"pid", "comm"} and isinstance(p["pid"], int) for p in sweep["processes"]
+            )
             assert hello(r)["lost_runs"] == []  # delivered once
             assert alive(other.pid) and alive(root_decoy.pid)
         finally:
-            force_kill(*run_pids)
+            force_kill(*run_pids, scripts=scripts)
     force_kill(other.pid, root_decoy.pid)
 
 

@@ -42,6 +42,7 @@ from tests.conftest_scriptrunner import (  # noqa: E402
     force_kill,
     needs_linux,
     run_req,
+    runs_from,
     scripts_tree,
     sha256_of,
     wait_for,
@@ -842,7 +843,7 @@ def test_timeout_kills_a_setsid_grandchild_ignoring_term_subreaper_mode(cfg: Exe
         # bounded by timeout + grace + kill deadline (+ slack for a loaded box), never open-ended
         assert resp["duration_ms"] < (1.5 + 0.3 + 5 + 10) * 1000
     finally:
-        force_kill(*pids)
+        force_kill(*pids, scripts=cfg.scripts_dir)
 
 
 def test_survivors_are_counted_and_bounded(
@@ -866,7 +867,32 @@ def test_survivors_are_counted_and_bounded(
         assert wait_for(lambda: not alive(child), 5)
         assert resp["duration_ms"] < (1.5 + 0.3 + 0.5 + 10) * 1000  # bounded by the deadline
     finally:
-        force_kill(*pids)
+        force_kill(*pids, scripts=cfg.scripts_dir)
+
+
+def test_force_kill_spares_a_reused_pid(tmp_path: Path) -> None:
+    """Test teardown: a pid read from a finished run may belong to another test's process by
+    now (pid_max 32768, parallel runs on one box). force_kill(..., scripts=) only kills a
+    process whose environment names that run's scripts folder."""
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    folders = (("mine", mine), ("other", other))
+    procs = {
+        name: subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            env={"NETMON_SCRIPT_PATH": f"{folder}/x.sh"},
+        )
+        for name, folder in folders
+    }
+    try:
+        # the environment is the new one only once the child has called execve
+        assert wait_for(lambda: all(runs_from(procs[n].pid, f) for n, f in folders), 10)
+        force_kill(procs["mine"].pid, procs["other"].pid, scripts=mine)
+        assert procs["mine"].wait(10) == -signal.SIGKILL
+        assert procs["other"].poll() is None
+    finally:
+        for p in procs.values():
+            p.kill()
+            p.wait()
 
 
 def test_sweep_unit_unkillable_process() -> None:
@@ -939,7 +965,7 @@ def test_fork_racing_the_sweep_leaves_no_child(cfg: ExecConfig) -> None:
         assert resp["timed_out"] and resp["survivors"] == 0
         assert wait_for(lambda: _with_marker(marker) == [], 5)
     finally:
-        force_kill(*_with_marker(marker))
+        force_kill(*_with_marker(marker), scripts=cfg.scripts_dir)
 
 
 def test_leftovers_after_a_normal_end_are_killed(cfg: ExecConfig) -> None:
@@ -957,7 +983,7 @@ def test_leftovers_after_a_normal_end_are_killed(cfg: ExecConfig) -> None:
         assert resp["leftover_killed"] == 1 and resp["orphans_killed"] == 0
         assert resp["notes"] == [{"code": "leftover_killed", "n": 1, "run_id": resp["run_id"]}]
     finally:
-        force_kill(pid)
+        force_kill(pid, scripts=cfg.scripts_dir)
 
 
 CGROUP_DRIVER = textwrap.dedent(
@@ -1026,7 +1052,7 @@ def test_timeout_kills_a_setsid_grandchild_cgroup_mode(
         assert resp["timed_out"] and resp["survivors"] == 0
         assert not any(alive(p) for p in pids)
     finally:
-        force_kill(*pids)
+        force_kill(*pids, scripts=cfg.scripts_dir)
 
 
 # --- every documented S8-Q0 fixture through the executor and the contract -----------------------

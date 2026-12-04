@@ -43,6 +43,7 @@ from tests.conftest_scriptrunner import (  # noqa: E402
     run_obj,
     scripts_tree,
     start_runner,
+    term_ignoring_settled,
     world_dir,
     write_exec,
 )
@@ -123,12 +124,16 @@ def in_background(r, obj: dict) -> tuple[threading.Thread, dict]:  # noqa: ANN00
     return t, out
 
 
-def run_supervisor(r, server: int, want: int = 2) -> int:  # noqa: ANN001
-    """The supervisor of the (only) run: the server's child with `want` processes below it."""
+def run_supervisor(r, server: int, want: int = 2, settled: bool = False) -> int:  # noqa: ANN001
+    """The supervisor of the (only) run: the server's child with `want` processes below it;
+    with `settled`, a term_ignoring.py run whose grandchild is past its handshake."""
 
     def find() -> int | None:
         for p in exec_posix._children_of(server):
-            if len([d for d in exec_posix.descendants(p) if alive(d)]) >= want:
+            if settled:
+                if term_ignoring_settled(p):
+                    return p
+            elif len([d for d in exec_posix.descendants(p) if alive(d)]) >= want:
                 return p
         return None
 
@@ -151,17 +156,19 @@ def test_supervisor_killed_mid_run(scripts: Path, cgroup_mode: bool) -> None:
         )
         t, out = in_background(r, obj)
         server = r.server_pid()
-        sup = run_supervisor(r, server)
+        sup = run_supervisor(r, server, settled=True)
         run_pids = exec_posix.descendants(sup)
+        before = [runstate.proc_stat(p) for p in run_pids]
         os.kill(sup, signal.SIGKILL)
         t.join(60)
         try:
-            assert out["result"] == "ran" and out["run_id"] == obj["run_id"]
+            why = f"run before the kill: {before}; reply: {out}; runner log:\n{r.log()}"
+            assert out["result"] == "ran" and out["run_id"] == obj["run_id"], why
             assert (
                 out["killed_reason"] == "supervisor_lost"
                 and out["supervisor_signal"] == signal.SIGKILL
             )
-            assert out["orphans_killed"] >= 1 and out["survivors"] == 0
+            assert out["orphans_killed"] >= 1 and out["survivors"] == 0, why
             assert out["notes"][0] == {
                 "code": "orphans_swept",
                 "n": out["orphans_killed"],
@@ -171,12 +178,12 @@ def test_supervisor_killed_mid_run(scripts: Path, cgroup_mode: bool) -> None:
             assert wait_for(lambda: uid_processes(r.uid) == [server], 5)
             assert not any(alive(p) for p in run_pids)
             assert f"event=supervisor_lost op=run run_id={obj['run_id']} signal=9" in r.log()
-            # the server answered, removed the record and keeps serving
-            assert not list(r.state_dir.glob("run-*.json"))
+            # the server answered, removed the record (right after the reply) and keeps serving
+            assert wait_for(lambda: not list(r.state_dir.glob("run-*.json")), 5)
             ok = r.call(run_obj(scripts, "daemon.sh"))
             assert ok["exit_code"] == 0
         finally:
-            force_kill(*run_pids)
+            force_kill(*run_pids, scripts=scripts)
 
 
 # --- 2. a process left after a normal end -------------------------------------------------------
@@ -193,8 +200,10 @@ def test_leftover_after_a_normal_end(scripts: Path, cgroup_mode: bool) -> None:
             resp["leftover_killed"] == 1 and resp["survivors"] == 0 and resp["orphans_killed"] == 0
         )
         assert resp["notes"] == [{"code": "leftover_killed", "n": 1, "run_id": obj["run_id"]}]
-        assert uid_processes(r.uid) == [r.server_pid()]
-        assert not list(r.state_dir.glob("run-*.json"))  # removed once the reply is out
+        # the supervisor removes the record and exits only once its reply is out: wait for both
+        server = r.server_pid()
+        assert wait_for(lambda: uid_processes(r.uid) == [server], 5), uid_processes(r.uid)
+        assert wait_for(lambda: not list(r.state_dir.glob("run-*.json")), 5)
 
 
 # --- 3. PDEATHSIG with no sweep at all ----------------------------------------------------------
@@ -275,7 +284,7 @@ def test_pdeathsig_kills_the_direct_child_with_no_sweep(tmp_path: Path, cgroup_m
         assert result["resp"] == {"error": "internal", "detail": "no answer"}
     finally:
         if script_pid:
-            force_kill(script_pid)
+            force_kill(script_pid, scripts=root)
         driver.kill()
         os.unlink(pidfile) if pidfile.exists() else None
         os.rmdir(pidfile.parent)
@@ -296,7 +305,7 @@ def test_server_killed_mid_run_is_swept_at_restart(scripts: Path, cgroup_mode: b
         obj = run_obj(scripts, name, env={"NETMON_ARG_SECONDS": "60"}, limits=limits(timeout_s=60))
         t, out = in_background(r, obj)
         server = r.server_pid()
-        sup = run_supervisor(r, server)
+        sup = run_supervisor(r, server, settled=cgroup_mode)  # term_ignoring.py in cgroup mode
         assert (r.state_dir / f"run-{obj['run_id']}.json").exists()  # recorded before it ran
         run_pids = exec_posix.descendants(sup)
         try:
@@ -329,7 +338,7 @@ def test_server_killed_mid_run_is_swept_at_restart(scripts: Path, cgroup_mode: b
             assert not list(r.state_dir.glob("run-*.json"))
             assert "event=lost_run_swept" in r.log()
         finally:
-            force_kill(*run_pids)
+            force_kill(*run_pids, scripts=scripts)
 
 
 # --- 5. a recycled pid is never killed ----------------------------------------------------------
