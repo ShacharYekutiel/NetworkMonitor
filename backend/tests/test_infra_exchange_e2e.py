@@ -155,6 +155,7 @@ async def lab(
             "feature_audit_enabled": True,
             "feature_infra_applications_enabled": True,
             "feature_infra_mgmt_cmdlets_enabled": True,
+            "feature_infra_servers_enabled": True,  # the winrm credential kind (exchange_server)
         },
     )
     assert r.status_code == 200, r.text
@@ -169,6 +170,7 @@ async def lab(
                 json={
                     "feature_infra_mgmt_cmdlets_enabled": False,
                     "feature_infra_applications_enabled": False,
+                    "feature_infra_servers_enabled": False,
                 },
             )
 
@@ -638,12 +640,6 @@ async def test_exchange_org_template_option_a_then_b(
 
 
 @requires_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="product defect (reported): the bind preview's server rows read `dag` only, "
-    "not msExchMDBAvailabilityGroupLink, so every server shows dag null and every DAG 0 servers "
-    "(netmon/infra/exchange/org.py server_rows / dag_rows)",
-)
 async def test_bind_preview_names_each_servers_dag(
     rt: Any, admin: httpx.AsyncClient, lab: Lab
 ) -> None:
@@ -711,3 +707,194 @@ async def test_option_b_off_three_ways_sends_nothing_and_resumes(
     assert len(lab.ad.searches) > before
     assert "Get-MailboxDatabase" in _cmdlet_runs(lab), lab.stub.log()[-5:]
     lab.assert_clean()
+
+
+# ----------------------------------------------------------- part 2b: the exchange_server template
+VERSION_CASES = [
+    # server, OS fixture, build, version status, exch_services variant, mounted variant
+    ("QA-EXSE-01", "2025", "15.2.2562.17", "supported", 0, 0),
+    ("QA-EX19-01", "2022", "15.2.1748.10", "best_effort", 1, 0),
+    ("QA-EX16-01", "2016", "15.1.2507.6", "best_effort", 2, 1),  # 2016: the Store fallback
+]
+
+
+@requires_db
+@pytest.mark.parametrize(
+    ("server", "os_fixture", "build", "status", "svc_variant", "mounted_variant"), VERSION_CASES
+)
+async def test_exchange_server_template_per_version(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    lab: Lab,
+    col: Any,
+    winrm_sim_factory: Any,
+    server: str,
+    os_fixture: str,
+    build: str,
+    status: str,
+    svc_variant: int,
+    mounted_variant: int,
+) -> None:
+    from tests.test_infra_windows_e2e import assert_read_only, bind, sensors, server_device
+
+    sim = winrm_sim_factory(version=os_fixture, exchange=server)
+    dev = await server_device(admin, sim, server)
+    p = await bind(admin, dev, "exchange_server", dry_run=True)
+    assert (p["detected_version"], p["version_status"]) == (build, status)
+    variants = {q["id"]: (q["status"], q.get("variant")) for q in p["queries"]}
+    assert variants["exch_services"] == ("ok", svc_variant) and variants["mounted"] == (
+        "ok",
+        mounted_variant,
+    )
+    assert {st for st, _v in variants.values()} == {"ok"}
+    await bind(admin, dev, "exchange_server")
+    await col.cycle(2)
+    sens = await sensors(rt, dev)
+    assert sens["WinRM collection"].status == "up"
+    b, _, rev = build.rpartition(".")
+    assert (sens["Exchange version"].ch["build"], sens["Exchange version"].ch["revision"]) == (
+        int(b.rsplit(".", 1)[1]),
+        int(rev),
+    )
+    q = sens["Transport queues"].ch
+    assert q["poison"] == (2 if server == "QA-EX19-01" else 0)
+    assert sens["Exchange services stopped"].status == "up"
+    async with rt.sessionmaker() as s:
+        bid = (
+            await s.execute(
+                text("SELECT id FROM template_bindings WHERE device_id = :d"), {"d": dev}
+            )
+        ).scalar_one()
+    mounted = await _set_rows(rt, int(bid), "mounted_databases")
+    on_this = {
+        n
+        for n, a in mounted.items()
+        if n != "_total"  # the Store fallback's _total: xfail below
+        and (a.get("DatabaseMounted") in (1, 1.0) or "DatabaseMounted" not in a)
+    }
+    assert on_this == {d.name.lower() for d in O.ORGANISATION.databases if d.mounted_on == server}
+    if server == "QA-EX19-01":  # the lagging passive copy of DB19-02
+        assert sens["Copy db19-02"].ch == {"copy_queue": 12, "replay_queue": 140}
+    # a service stops; an Exchange error and a non-Exchange error arrive
+    assert sim.set_instances("Win32_Service", {"Name": "MSExchangeTransport"}, State="Stopped") == 1
+    sim.eventlog_add(
+        "Application",
+        {
+            "type": 1,
+            "code": 15004,
+            "source": "MSExchangeTransport",
+            "message": "QA: resource pressure",
+        },
+        {"type": 1, "code": 1000, "source": "Application Error", "message": "QA: other"},
+    )
+    await col.cycle(1)  # the error channel counts the pass's new records
+    sens = await sensors(rt, dev)
+    assert sens["Exchange services stopped"].status == "warning"
+    assert "Microsoft Exchange Transport" in sens["Exchange services stopped"].status_message
+    assert sens["Exchange errors and warnings"].ch["errors"] == 1
+    async with rt.sessionmaker() as s:
+        names = (
+            (await s.execute(text("SELECT message FROM events WHERE device_id = :d"), {"d": dev}))
+            .scalars()
+            .all()
+        )
+    assert any(m.startswith("Exchange") and "15004" in m for m in names), names
+    assert not any("Application Error" in m for m in names)
+    assert_read_only(sim)
+    assert lab.stub.log() == []
+
+
+@requires_db
+async def test_option_a_mounted_on_join_from_the_server_bindings(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, winrm_sim_factory: Any
+) -> None:
+    """Option A only: the organisation's databases take `mounted_on` from the member servers'
+    stored `mounted_databases` (nothing read twice), and DB-SE-02 is not on its preferred server."""
+    from tests.test_infra_windows_e2e import bind, sensors, server_device
+
+    devs = {}
+    for name in ADDRS:
+        sim = winrm_sim_factory(version="2025", exchange=name)
+        devs[name] = await server_device(admin, sim, name)
+        await bind(admin, devs[name], "exchange_server")
+    oid = await _org_device(admin, lab)
+    bid = int((await bind(admin, oid, "exchange_org"))["id"])
+    await col.cycle(2)
+    url = f"/api/infra/exchange/{bid}/members"
+    prev = {i["name"]: i for i in (await admin.get(f"{url}/preview")).json()["items"]}
+    assert {n: (prev[n]["action"], prev[n]["device_id"]) for n in ADDRS} == {
+        n: ("link", devs[n]) for n in ADDRS
+    }
+    r = await admin.post(url, json={"items": [{"server": n, "action": "link"} for n in ADDRS]})
+    assert r.status_code == 200 and r.json()["linked"] == 2, r.text
+    await col.cycle(3)
+    dbs = await _set_rows(rt, bid, "databases")
+    # case-insensitive: option A writes the device's name, option B the DNS name (reported)
+    assert {
+        n: (str(a.get("mounted_on")).lower(), a.get("on_preferred"))
+        for n, a in dbs.items()
+        if n.startswith("DB-SE")
+    } == {"DB-SE-01": ("qa-exse-01", 1), "DB-SE-02": ("qa-exse-01", 0)}
+    assert dbs["DB19-01"].get("on_preferred") is None  # no member server reports it
+    sens = await sensors(rt, oid)
+    assert sens["Databases not on their preferred server"].status == "warning"
+    assert "DB-SE-02" in sens["Databases not on their preferred server"].status_message
+    assert lab.stub.log() == []  # option A: no PSRP
+
+
+@requires_db
+@pytest.mark.xfail(
+    strict=True,
+    reason="template defect (reported): mounted_databases keeps the Store fallback's "
+    "_total instance as a database (copy_queues excludes it with auto_add)",
+)
+async def test_store_fallback_has_no_total_database(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, winrm_sim_factory: Any
+) -> None:
+    from tests.test_infra_windows_e2e import bind, server_device
+
+    sim = winrm_sim_factory(version="2016", exchange="QA-EX16-01")
+    dev = await server_device(admin, sim, "QA-EX16-01")
+    bid = int((await bind(admin, dev, "exchange_server"))["id"])
+    await col.cycle(2)
+    assert "_total" not in await _set_rows(rt, bid, "mounted_databases")
+
+
+@requires_db
+@pytest.mark.xfail(
+    strict=True,
+    reason="product defect (reported): the option-A mounted-on join names the member "
+    "server's DEVICE (join.py _mounted: d.name), not the Exchange server, so a member linked "
+    "by DNS name under another device name reads mounted_on = that name and on_preferred = 0",
+)
+async def test_mounted_on_join_names_the_exchange_server_not_the_device(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, winrm_sim_factory: Any
+) -> None:
+    from tests.test_infra_windows_e2e import basic_cred, bind, server_device
+
+    devs = {}
+    for name, addr in ADDRS.items():
+        sim = winrm_sim_factory(version="2025", exchange=name, host=addr)
+        cred = {**basic_cred(sim), "verify_tls": False, "pinned_sha256": sim.cert_sha256}
+        devs[name] = await server_device(
+            admin, sim, f"mailbox-{name[-2:]}", cred
+        )  # another device name
+        r = await admin.patch(
+            f"/api/devices/{devs[name]}", json={"host": O.ORGANISATION.server(name).fqdn}
+        )
+        assert r.status_code == 200, r.text
+        await bind(admin, devs[name], "exchange_server")
+    oid = await _org_device(admin, lab)
+    bid = int((await bind(admin, oid, "exchange_org"))["id"])
+    await col.cycle(2)
+    url = f"/api/infra/exchange/{bid}/members"
+    prev = {i["name"]: i for i in (await admin.get(f"{url}/preview")).json()["items"]}
+    assert {n: (prev[n]["action"], prev[n]["device_id"]) for n in ADDRS} == {
+        n: ("link", devs[n]) for n in ADDRS
+    }
+    r = await admin.post(url, json={"items": [{"server": n, "action": "link"} for n in ADDRS]})
+    assert r.status_code == 200, r.text
+    await col.cycle(3)
+    dbs = await _set_rows(rt, bid, "databases")
+    assert dbs["DB-SE-01"].get("on_preferred") == 1  # mounted on its preferred server QA-EXSE-01
+    assert str(dbs["DB-SE-01"].get("mounted_on")).lower() == "qa-exse-01"

@@ -189,6 +189,7 @@ def start_winrm_sim(
     exchange: str | None = None,
     sharepoint: str | None = None,
     sharepoint_acl: str | None = None,
+    host: str | None = None,
 ) -> WinrmSim:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
@@ -207,6 +208,8 @@ def start_winrm_sim(
         cmd += ["--capture", str(capture)]
     if exchange is not None:  # [infra-S6] an Exchange-server overlay (tests/sim/winrm/exchange)
         cmd += ["--exchange", exchange]
+    if host is not None:  # [infra-S6] listen on this address (a member server's 127.0.0.x)
+        cmd += ["--host", host]
     if sharepoint is not None:  # [infra-S7] a SharePoint overlay (tests/sim/winrm/sharepoint)
         cmd += ["--sharepoint", sharepoint]
     if sharepoint_acl is not None:
