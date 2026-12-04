@@ -356,9 +356,36 @@ async def compute(
     }
 
 
+def _has_key(obj: Any, key: str) -> bool:
+    if isinstance(obj, dict):
+        return key in obj or any(_has_key(v, key) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_has_key(v, key) for v in obj)
+    return False
+
+
+def not_supported_yet(w: dict[str, Any]) -> str | None:
+    """[infra-S3] Interim guard until S3-14 evaluates them: a `template_sensor` list widget
+    (every copy of a `for_each` sensor), the `aggregate` / `copy_order` options and a
+    `device_of` scope answer `unavailable` / `not_supported_yet` (never an error widget).
+    Returns what is not supported, or None."""
+    bind = w.get("bind") or {}
+    opts = w.get("options") or {}
+    if "template_sensor" in bind and w.get("type") in ("status_grid", "status_list", "table"):
+        return "template_sensor_list"
+    if isinstance(opts, dict) and ("aggregate" in opts or "copy_order" in opts):
+        return "aggregate" if "aggregate" in opts else "copy_order"
+    if _has_key(bind, "device_of"):
+        return "device_of"
+    return None
+
+
 async def _run(ctx: WidgetCtx, w: dict[str, Any], sem: asyncio.Semaphore) -> dict[str, Any]:
     async with sem:
         try:
+            what = not_supported_yet(w)
+            if what is not None:
+                return result("unavailable", reason="not_supported_yet", detail=what)
             return await widget_fn(w["type"])(ctx, w)
         except WidgetProblem as p:
             return p.result
