@@ -748,24 +748,79 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # [infra-F0] Infrastructure-line Playwright specs (tests/e2e/specs/i*) through the
+  # [infra-F0] Infrastructure-line Playwright specs (tests/e2e/specs/iNN-*) through the
   # one-command runner tests/e2e/run.sh (fresh DB, built SPA, netmon serve, simulators on
   # fixed 127.0.0.x addresses). Not a required check. The specs run standalone: the admin
   # is created through the API (lib/helpers.ts ensureSetup) when no earlier spec ran the
   # wizard. i01/i02 build the SPA of `git merge-base HEAD origin/main` (lib/dash.ts
-  # baseSpaDist), hence the full-history checkout.
+  # baseSpaDist), hence the full-history checkout in every shard.
+  #
+  # [infra-S8] Sharded: the serial job outgrew 45 min with i36-i39 (d3076cf was killed at spec
+  # 326; 2f47c69's 90-min stopgap is replaced by this). e2e-infra-plan checks the shard plan
+  # (.github/scripts/e2e-infra-shards.py: contiguous slices of the serial order; shard count =
+  # ceil(estimated Playwright minutes / 15) from the measured per-spec wall times in
+  # e2e-infra-durations.txt, so it grows with the suite instead of a job growing past its timeout)
+  # and builds the SPA once. e2e-infra-shards runs one run.sh per shard on its own runner (own
+  # database, data dir, simulators and discovery lab: nothing is shared between shards) and
+  # reports each spec's wall time (job summary + artifact e2e-infra-durations-<n>). The
+  # aggregator e2e-infra keeps the check name "e2e infra (timescaledb)", passes only if the plan
+  # and every shard succeeded (a skipped, cancelled or failed shard fails it), and merges the
+  # duration reports (summary + artifact e2e-infra-durations: a refreshed durations file to
+  # commit when the summary says the split needs rebalancing).
   # ---------------------------------------------------------------------------
-  e2e-infra:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'e2e infra (timescaledb) (same-repo PR, see the push run)' || 'e2e infra (timescaledb)' }}
-    if: >-
+  e2e-infra-plan:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'e2e infra plan (same-repo PR, see the push run)' || 'e2e infra plan (SPA build + shard plan)' }}
+    if: &e2e-infra-if >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
-    # STOPGAP (2026-12-04): the serial i-suite outgrew 45 min after i36-i39 (S7-Q4); on d3076cf the job
-    # was killed at spec 326. 90 min restores the signal until the e2e infra shards (S8 plan, DevOps task
-    # "e2e infra shards": a shard plan + aggregator + per-shard duration report) replace this job. Not to
-    # be merged into main as the permanent solution.
-    timeout-minutes: 90
+    timeout-minutes: 15
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shard plan covers every i-spec exactly once
+        id: plan
+        run: |
+          python3 .github/scripts/e2e-infra-shards.py check
+          python3 .github/scripts/e2e-infra-shards.py show
+          m="$(python3 .github/scripts/e2e-infra-shards.py matrix)"
+          echo "shards=$m" >>"$GITHUB_OUTPUT"
+          echo "count=$(python3 -c "import json,sys; print(len(json.loads(sys.argv[1])))" "$m")" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # the same build as run.sh's "npm run build:copy"; the shards put dist into backend/netmon/static
+      - name: Build the SPA
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-infra-spa
+          path: frontend/dist
+          retention-days: 1
+
+  e2e-infra-shards:
+    name: e2e infra shard ${{ matrix.shard }}/${{ needs.e2e-infra-plan.outputs.count }} (timescaledb)
+    needs: e2e-infra-plan
+    if: *e2e-infra-if
+    runs-on: ubuntu-latest
+    # A shard is planned at ~15 min of Playwright plus ~4 min of setup; 40 = headroom for slow
+    # runners (~1.6x seen in the backend shards), not a limit on the suite (it adds shards).
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.e2e-infra-plan.outputs.shards) }}
     services:
       postgres:
         image: timescale/timescaledb:latest-pg16
@@ -783,6 +838,8 @@ jobs:
     env:
       # superuser of the service: run.sh creates (and drops) its own database
       PG_ADMIN_URL: postgresql://netmon:netmon@localhost:5432/postgres
+      # the SPA of the e2e-infra-plan job is in backend/netmon/static
+      SKIP_BUILD: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -820,6 +877,13 @@ jobs:
             echo "NETMON=$(command -v netmon)"
           } >>"$GITHUB_ENV"
 
+      - name: SPA from the e2e-infra-plan job
+        uses: actions/download-artifact@v7
+        with:
+          name: e2e-infra-spa
+          path: backend/netmon/static
+
+      # frontend deps: i01/i02 build the base SPA (lib/dash.ts baseSpaDist) in whichever shard runs them
       - name: Install frontend and Playwright (chromium)
         run: |
           (cd frontend && npm ci)
@@ -838,20 +902,90 @@ jobs:
           sudo systemctl stop ssh.socket ssh.service 2>/dev/null || true
           sudo ss -Hltnu
 
-      - name: E2E infra specs (run.sh)
-        run: tests/e2e/run.sh 'specs/i[0-9][0-9]-' --trace off
+      # run.sh's output goes to the log unchanged and, stamped per line, to e2e-infra.log for the
+      # duration report (pipefail: run.sh's exit status is the step's)
+      - name: E2E infra shard ${{ matrix.shard }} (run.sh)
+        run: |
+          mapfile -t specs < <(python3 .github/scripts/e2e-infra-shards.py list "${{ matrix.shard }}")
+          printf '%s\n' "${specs[@]}"
+          set -o pipefail
+          tests/e2e/run.sh "${specs[@]}" --trace off 2>&1 \
+            | python3 .github/scripts/e2e-infra-shards.py stamp "$RUNNER_TEMP/e2e-infra.log"
+
+      - name: Duration report (job summary)
+        if: always()
+        run: |
+          touch "$RUNNER_TEMP/e2e-infra.log"
+          python3 .github/scripts/e2e-infra-shards.py report "${{ matrix.shard }}" \
+            "$RUNNER_TEMP/e2e-infra.log" "$RUNNER_TEMP/e2e-infra-durations" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the duration report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-infra-durations-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-infra-durations
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Upload E2E logs and report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-infra-results
+          name: e2e-infra-results-${{ matrix.shard }}
           path: |
             tests/e2e/test-results
             !tests/e2e/test-results/base-spa-*
             !tests/e2e/test-results/screenshots
           retention-days: 5
           if-no-files-found: ignore
+
+  # The check "e2e infra (timescaledb)" (same name as the unsharded job had).
+  e2e-infra:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'e2e infra (timescaledb) (same-repo PR, see the push run)' || 'e2e infra (timescaledb)' }}
+    needs: [e2e-infra-plan, e2e-infra-shards]
+    if: >-
+      always() && !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Duration reports of the shards
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: e2e-infra-durations-*
+          path: ${{ runner.temp }}/e2e-infra-durations
+
+      - name: Duration per shard (job summary; refreshed durations file)
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-infra-durations"
+          python3 .github/scripts/e2e-infra-shards.py merge "$RUNNER_TEMP/e2e-infra-durations" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the refreshed durations file
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-infra-durations
+          path: ${{ runner.temp }}/e2e-infra-durations/e2e-infra-durations.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Plan and every shard succeeded
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          for job, v in needs.items():
+              print(f"{job}: {v['result']}")
+          bad = [job for job, v in needs.items() if v["result"] != "success"]
+          if len(needs) != 2 or bad:
+              sys.exit(f"::error::not every e2e infra job succeeded: {bad or needs}")
+          EOF
 
   # ---------------------------------------------------------------------------
   # [infra-S1] vSphere simulator: the backend tests marked `vcsim` (architecture § IT.6.9),

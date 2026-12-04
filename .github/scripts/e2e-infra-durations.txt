@@ -1,0 +1,45 @@
+# Wall seconds per infrastructure E2E spec in CI (Playwright list-reporter timestamps of
+# the e2e-infra shards): the weights of .github/scripts/e2e-infra-shards.py (balance only;
+# a missing or stale line never breaks the plan). Regenerate: e2e-infra-shards.py merge
+# <the e2e-infra-durations-* artifacts of a green run>
+# First version (2026-12-04): the serial e2e-infra job of d3076cf (run 47359444441, job
+# 145132928128; i15-i17 skip without vcsim in that job). i38 was cut off by the 45-min
+# timeout and i39 never ran: both unmeasured (median).
+115.2 specs/i01-dash-off.spec.ts
+64.5 specs/i02-dash-overview-parity.spec.ts
+23.5 specs/i03-dash-edit.spec.ts
+5.5 specs/i04-dash-phone.spec.ts
+5.7 specs/i05-dash-sharing.spec.ts
+41.3 specs/i06-dash-kiosk.spec.ts
+8.8 specs/i07-teams.spec.ts
+22.3 specs/i08-infra-off.spec.ts
+71.2 specs/i09-infra-bind-ui.spec.ts
+59.7 specs/i09-infra-bind.spec.ts
+417.0 specs/i10-infra-collection-failure.spec.ts
+32.1 specs/i11-infra-views-dash.spec.ts
+45.6 specs/i12-dash-status-list-problems.spec.ts
+294.0 specs/i13-dash-kiosk-tall.spec.ts
+31.4 specs/i14-vmware-off.spec.ts
+0.1 specs/i15-vmware-bind.spec.ts
+0.1 specs/i16-vm-list.spec.ts
+0.1 specs/i17-vmware-dependency.spec.ts
+16.8 specs/i18-netapp-off.spec.ts
+59.1 specs/i19-netapp-bind.spec.ts
+20.6 specs/i20-netapp-views-dash.spec.ts
+139.3 specs/i21-netapp-events.spec.ts
+21.4 specs/i22-windows-off.spec.ts
+70.4 specs/i23-windows-bind.spec.ts
+20.4 specs/i24-windows-server-page.spec.ts
+13.3 specs/i25-ad-import.spec.ts
+26.7 specs/i26-cluster-off.spec.ts
+31.2 specs/i27-cluster-bind.spec.ts
+313.4 specs/i28-cluster-card.spec.ts
+22.7 specs/i29-sql-off.spec.ts
+31.0 specs/i30-sql-bind.spec.ts
+121.9 specs/i31-sql-instance-card.spec.ts
+48.0 specs/i32-exchange-off.spec.ts
+30.3 specs/i33-exchange-bind.spec.ts
+164.0 specs/i34-exchange-org-card.spec.ts
+30.5 specs/i35-exchange-settings.spec.ts
+29.9 specs/i36-sharepoint-off.spec.ts
+37.4 specs/i37-sharepoint-server-bind.spec.ts
