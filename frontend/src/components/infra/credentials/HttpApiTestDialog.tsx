@@ -25,6 +25,16 @@ import {
   useTestSecrets,
 } from './testSecrets';
 
+/**
+ * [infra-S6] QA8: step details the server writes in English (the PSRP `commands` step), said in the
+ * reader's language; any other detail is shown as it comes.
+ */
+export const KNOWN_STEP_DETAILS: Record<string, string> = {
+  'only the approved commands': 'commandsApproved',
+  'more than the approved commands': 'commandsMore',
+  'commands could not be listed': 'commandsUnlisted',
+};
+
 export function TestSteps({
   steps,
   testId = 'http-test-steps',
@@ -50,11 +60,16 @@ export function TestSteps({
               {': '}
               {s.ok ? ti('f0.test.passed') : ti('f0.test.failed')}
             </span>
-            {s.detail && (
-              <bdi dir="ltr" className="block break-words text-xs text-ink-muted">
-                {s.detail}
-              </bdi>
-            )}
+            {s.detail &&
+              (KNOWN_STEP_DETAILS[s.detail] ? (
+                <span className="block text-xs text-ink-muted" data-testid="test-step-detail" data-detail={KNOWN_STEP_DETAILS[s.detail]}>
+                  {ti(`f0.test.detail.${KNOWN_STEP_DETAILS[s.detail]}`)}
+                </span>
+              ) : (
+                <bdi dir="ltr" className="block break-words text-xs text-ink-muted">
+                  {s.detail}
+                </bdi>
+              ))}
           </span>
           <span className="num ms-auto shrink-0 text-xs text-ink-subtle" dir="ltr">
             {s.ms} ms

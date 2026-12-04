@@ -910,12 +910,21 @@
         "about": "Version",
         "privileges": "Privileges",
         "identify": "WS-Management identify",
-        "login": "Sign-in"
+        "login": "Sign-in",
+        "bind": "Directory sign-in (bind)",
+        "read": "Reading",
+        "runspace": "PowerShell session (runspace)",
+        "commands": "Commands"
       },
       "fingerprint": "Server certificate fingerprint (SHA-256)",
       "pin": "Pin this certificate",
       "pinHint": "Fills in the pinned certificate; save the form to keep it.",
-      "pinned": "Copied into the form. Save to keep it."
+      "pinned": "Copied into the form. Save to keep it.",
+      "detail": {
+        "commandsApproved": "only the approved commands",
+        "commandsMore": "more than the approved commands",
+        "commandsUnlisted": "the commands could not be listed"
+      }
     },
     "load": {
       "stretchedTo": "stretched to {{s}} s while the system is loaded",
