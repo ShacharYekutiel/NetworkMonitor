@@ -118,7 +118,12 @@ class WinrmSim:
             method=method,
             headers={"Content-Type": "application/json"} if data else {},
         )
-        with urllib.request.urlopen(req, context=self.ssl_context(), timeout=10) as r:  # noqa: S310 - https, test CA
+        # never through a proxy: the sim is local, and urllib reads no CIDR entry of `no_proxy`
+        # (127.0.0.0/8), so a sim on another loopback address (`host=`) would go to the proxy
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=self.ssl_context())
+        )
+        with opener.open(req, timeout=10) as r:  # https, test CA
             return json.loads(r.read() or b"null")
 
     def log(self) -> list[dict[str, Any]]:
