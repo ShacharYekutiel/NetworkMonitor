@@ -904,3 +904,253 @@ async def test_mounted_on_join_names_the_exchange_server_not_the_device(
     dbs = await _set_rows(rt, bid, "databases")
     assert dbs["DB-SE-01"].get("on_preferred") == 1  # mounted on its preferred server QA-EXSE-01
     assert str(dbs["DB-SE-01"].get("mounted_on")).lower() == "qa-exse-01"
+
+
+# --------------------------------------------------- part 2c: the exchange_endpoints companion
+def _endpoint_certs(d: Path, host: str, days: int) -> dict[str, Path]:
+    """A test CA and a leaf for `host` valid `days` days, with the extensions a strict RFC 5280
+    verifier wants (cryptography; nothing secret kept beyond the test's tmp dir)."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    d.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "QA Exchange endpoints CA")])
+    ca_ski = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=False,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(ca_ski, critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    key = ec.generate_private_key(ec.SECP256R1())
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)]))
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    out = {"ca": d / "ca.pem", "cert": d / "leaf.pem", "key": d / "leaf.key"}
+    out["ca"].write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    out["cert"].write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    out["key"].write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    out["key"].chmod(0o600)
+    return out
+
+
+@requires_db
+async def test_exchange_endpoints_probes_never_send_mail(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    lab: Lab,
+    col: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The companion on QA-EXSE-01's own host: SMTP on 25 / 587 with STARTTLS against QA's
+    --no-mail sinks (EHLO / STARTTLS / QUIT only, never a mail command), the certificate on 443
+    with its days left (item 25: setting-bound bounds), OWA / EWS / autodiscover alive without
+    authentication (302 / 401) and no redirect followed."""
+    import http.client
+    import socket
+    import ssl
+    import subprocess
+    import time
+
+    from netmon import tlsutil
+    from netmon.infra.probe import tls_cert
+    from tests.test_infra_windows_e2e import bind, sensors
+
+    srv = O.ORGANISATION.server("QA-EXSE-01")
+    addr = ADDRS[srv.name]
+    certs = _endpoint_certs(tmp_path / "endpoint-certs", srv.fqdn, days=20)
+    monkeypatch.setenv("NETMON_EXTRA_CA_FILE", str(certs["ca"]))
+    tlsutil.trust_bundle_pem.cache_clear()
+    tls_cert._store.cache_clear()
+
+    def free() -> int:
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        p = int(s.getsockname()[1])
+        s.close()
+        return p
+
+    procs: list[subprocess.Popen[str]] = []
+    controls: dict[int, int] = {}
+
+    def start(cmd: list[str], ready: str) -> None:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        procs.append(p)
+        assert p.stdout is not None
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            line = p.stdout.readline()
+            if line.startswith(ready):
+                return
+            if not line and p.poll() is not None:
+                break
+        raise RuntimeError(f"{cmd[1]} did not start")
+
+    def sink(port: int, path: str) -> Any:
+        c = http.client.HTTPConnection(addr, controls[port], timeout=10)  # the sink's --host
+        c.request("GET", path)
+        return json.loads(c.getresponse().read())
+
+    def web(method: str, path: str) -> Any:
+        ctx = ssl.create_default_context(cafile=str(certs["ca"]))
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.check_hostname = False
+        c = http.client.HTTPSConnection(addr, 443, context=ctx, timeout=10)
+        c.request(method, path)
+        return json.loads(c.getresponse().read())
+
+    try:
+        for port in (25, 587):
+            controls[port] = free()
+            start(
+                [
+                    sys.executable,
+                    str(SIM / "smtp_sink.py"),
+                    "--host",
+                    addr,
+                    "--smtp-port",
+                    str(port),
+                    "--http-port",
+                    str(controls[port]),
+                    "--no-mail",
+                    "--tls-cert",
+                    str(certs["cert"]),
+                    "--tls-key",
+                    str(certs["key"]),
+                    "--banner",
+                    "QA Exchange ESMTP",
+                ],
+                "READY",
+            )
+        start(
+            [
+                sys.executable,
+                str(SIM / "http_target.py"),
+                "--host",
+                addr,
+                "--port",
+                "443",
+                "--exchange",
+                "--tls-cert",
+                str(certs["cert"]),
+                "--tls-key",
+                str(certs["key"]),
+            ],
+            "http_target listening",
+        )
+        dev = int(
+            (
+                await make_device(
+                    admin, name="QA-EXSE-01 endpoints", host=srv.fqdn, infra_kind="server"
+                )
+            )["id"]
+        )
+        p = await bind(admin, dev, "exchange_endpoints", dry_run=True)
+        assert [(q["id"], q["status"]) for q in p["queries"] if q["status"] != "ok"] == []
+        await bind(admin, dev, "exchange_endpoints")
+        await col.cycle(2)
+        sens = await sensors(rt, dev)
+        for name in ("OWA", "EWS", "Autodiscover", "HTTP collection"):
+            assert sens[name].status == "up", (name, sens[name])
+        for name in ("SMTP 25", "SMTP submission 587"):
+            assert sens[name].ch["banner_ok"] == 1 and sens[name].ch["days_left"] == 19, sens[name]
+            assert (
+                sens[name].status == "warning" and "days_left 19 < 60" in sens[name].status_message
+            )
+        assert sens["SMTP 25"].ch["starttls_offered"] == 1
+        cert = sens["HTTPS certificate"]
+        assert (cert.status, cert.ch["chain_ok"], cert.ch["name_ok"], cert.ch["days_left"]) == (
+            "warning",
+            1,
+            1,
+            19,
+        )
+        # item 25: the down bound follows its setting
+        r = await admin.put("/api/settings", json={"infra_exchange_cert_down_days": 30})
+        assert r.status_code == 200, r.text
+        # OWA answers 503: down
+        web("POST", "/exchange/status?path=/owa/&status=503")
+        await col.cycle(1)
+        sens = await sensors(rt, dev)
+        assert sens["HTTPS certificate"].status == "down" and sens["SMTP 25"].status == "down"
+        assert sens["OWA"].status == "down" and sens["EWS"].status == "up"
+        # NL-4: never a mail command; no authenticated request, no redirect followed, GET only
+        for port in (25, 587):
+            verbs = {c["verb"] for c in sink(port, "/commands")}
+            assert verbs and verbs <= {"EHLO", "HELO", "STARTTLS", "QUIT"}, verbs
+            assert sink(port, "/violations") == [] and sink(port, "/messages") == []
+        hits = web("GET", "/exchange/log")
+        assert {h["path"].lower() for h in hits} == {
+            "/owa/",
+            "/ews/exchange.asmx",
+            "/autodiscover/autodiscover.xml",
+        }
+        assert {h["method"] for h in hits} == {"GET"} and not any(h["authorization"] for h in hits)
+        assert web("GET", "/exchange/violations") == []
+        assert lab.stub.log() == []
+    finally:
+        await admin.put("/api/settings", json={"infra_exchange_cert_down_days": 14})
+        for p in procs:
+            p.terminate()
+            p.wait(10)
