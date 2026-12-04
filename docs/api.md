@@ -6625,7 +6625,7 @@ scripts". Lines marked **[needs NL approval]** change a shared type or endpoint.
 ```ts
 type ScriptFileState = "unapproved" | "pending_second" | "approved" | "changed" | "missing" | "not_runnable" | "revoked";
 type ScriptRunnerState = {
-  state: "feature_off" | "not_installed" | "not_reachable" | "protocol_mismatch" | "not_isolated" | "ok";
+  state: "feature_off" | "inactive" | "not_installed" | "not_reachable" | "protocol_mismatch" | "not_isolated" | "ok";
   platform: "linux" | "windows" | "docker" | null;
   start_hint: L10n;                         // the start command for the detected platform (owner item 41)
   version: string | null; protocol: number | null;
@@ -6668,7 +6668,7 @@ type ScriptProfileGrant = { profile_id: number; name: string; kind: string; gran
 
 | Method & path | Request | Response |
 |---|---|---|
-| `GET /api/custom-scripts/runner` | `?check=true` forces a new `hello` (ON only) | `200 ScriptRunnerState`; answers while OFF with `state: "feature_off"` without contacting the runner |
+| `GET /api/custom-scripts/runner` | `?check=true` forces a new `hello` (ON only) | `200 ScriptRunnerState`; answers while OFF with `state: "feature_off"` (and while inactive with `state: "inactive"`) without contacting the runner |
 | `GET /api/custom-scripts/files` | `state?`, `q?`, `cursor`, `limit` (1–500) | `200 {"items": ScriptFile[], "next_cursor", "more_not_listed": n}` (`more_not_listed` from the runner's cap, `custom_scripts_max_files`) |
 | `POST /api/custom-scripts/files/rescan` | — | `202`; one `list` now (else every `custom_scripts_scan_interval_s`) |
 | `GET /api/custom-scripts/files/{id}/content` | — | `200 {"text", "truncated", "binary"}` only while `custom_scripts_show_content` is ON (owner item 51) → else `403 script_content_hidden`; never stored; audit `custom_scripts.file_view` (path, sha256) |
@@ -6702,9 +6702,11 @@ OFF are `not_runnable` (`unsupported_type`), so `script_not_approved` / `script_
 Errors: the table above plus `422 custom_script_sensor_type` (shared sensor endpoints), `409 script_hash_mismatch`,
 `409 script_not_runnable`, `409 second_admin_required`, `409 script_in_use`, `403 script_content_hidden`,
 `422 settings_conflict` (`custom_scripts_timeout_s` > `custom_scripts_timeout_max_s`), `422 feature_dependency`
-(turning `custom_scripts` ON while `audit` is, or turns, OFF; nothing applied — the `infra_mgmt_cmdlets` rule).
-Turning `audit` OFF while `custom_scripts` is ON is allowed: scripts are then inactive (no run; sensors `unknown`
-"custom scripts need the audit log"). Audit: architecture § IT.13.10 (`custom_scripts.*`); values hold paths, hashes, sizes, modes,
+(`details: [{"feature": "custom_scripts", "requires": "audit"}]`). The dependency follows the `infra_mgmt_cmdlets`
+pattern (architecture § IT.13, NL-11): `audit` OFF while `custom_scripts` stays ON → **inactive** (confirm on the
+Features page; label "Inactive — requires the audit log"; sensors `unknown` "Custom scripts inactive: the audit log
+is off (custom scripts require it)"); audit rows of the `audit` toggle carry `"inactive"` / `"reactivated"`:
+`[null, ["custom_scripts"]]`; `GET /api/custom-scripts/runner` answers `state: "inactive"` then. Audit: architecture § IT.13.10 (`custom_scripts.*`); values hold paths, hashes, sizes, modes,
 argument lists with `***` for secrets, profile names — never a secret, never script content. Events:
 `custom_script_runner` (no device) on runner verdict changes; script sensors' status changes as any sensor (message
 names the cause and the setting). WebSocket: `sensor.update` as any sensor; `config.changed` `{"entity":

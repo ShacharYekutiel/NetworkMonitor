@@ -7630,14 +7630,31 @@ constant or a deployment default here (IT.13.11), so an answer never needs a mig
 Marker: lines that change a network-line (shared) file or rule carry **[needs NL approval]**; IT.13.12 lists them all.
 
 **Feature toggle:** **`custom_scripts`** (new, OFF by default, also after an upgrade; not an area:
-`NON_AREA_FEATURES`). It **requires `audit`** (`FEATURE_REQUIRES`, owner item 42): turning it ON while `audit` is OFF →
-`422 feature_dependency`; `audit` turned OFF later → scripts inactive (no run, sensors `unknown` "custom scripts need
-the audit log"), the `infra_mgmt_cmdlets` rule **[needs NL approval: a dependency on a network
-feature]**. OFF = exactly today: no connection to the runner, no scan, `custom_script` absent from
+`NON_AREA_FEATURES`). It **requires `audit`** (`FEATURE_REQUIRES`, owner item 42; the
+dependency **approved** by the network lead on 2026-12-04 with the `infra_mgmt_cmdlets` pattern, below). OFF = exactly today: no connection to the runner, no scan, `custom_script` absent from
 `GET /api/sensor-types`, existing script sensors `unknown` "feature off", files / approvals / sensors / sealed secrets
 / grants kept; every [infra-S8] endpoint `409 feature_disabled` (`details: [{"feature": "custom_scripts"}]`) except
 `GET /api/custom-scripts/runner`, which answers while OFF with `state: "feature_off"` and the platform's start
 command, **without** contacting the runner.
+
+**Feature dependency `custom_scripts` → `audit`** (owner item 42; network lead, 2026-12-04: approved with the
+`infra_mgmt_cmdlets` pattern):
+- `PUT /api/settings` turning `feature_custom_scripts_enabled` ON while `audit` is (or turns) OFF → `422
+  feature_dependency` (`details: [{"feature": "custom_scripts", "requires": "audit"}]`), nothing applied.
+- Turning `audit` OFF while `custom_scripts` stays stored ON is allowed after a **confirm** on the Features page:
+  title "Turn off the audit log?", text "Custom scripts is on and needs the audit log: script sensors stop now and
+  resume automatically when the audit log is turned back on." (en + he, the existing `offTitle` / `offResume`
+  pattern). Custom scripts is then **inactive**: no connection to the runner, no scan, no run; every script sensor
+  `unknown` with the reason naming the cause: "Custom scripts inactive: the audit log is off (custom scripts require
+  it)".
+- The Features page shows the `custom_scripts` row as **"Inactive — requires the audit log"** (en + he), derived from
+  the stored toggles (`feature_custom_scripts_enabled` ON and `feature_audit_enabled` OFF).
+- Audit: the `feature.disable` row of `audit` carries `"inactive": [null, ["custom_scripts"]]`, and the
+  `feature.enable` row `"reactivated": [null, ["custom_scripts"]]` when custom scripts is stored ON (the audit toggle
+  itself is always recorded, `AuditCtx.enabled_or_toggling`).
+- Test `tests/test_infra_scripts_feature_dependency.py::test_custom_scripts_inactive_round_trip` (as
+  `test_cmdlets_inactive_round_trip`): ON with audit OFF → 422; audit OFF while scripts ON → inactive, no run planned,
+  sensors `unknown` with the reason, audit `inactive`; audit ON again → audit `reactivated`, runs planned again.
 
 **D11, the approved form — binding; nothing in this section widens it:**
 
@@ -7930,7 +7947,8 @@ item 43).
 | NL-6 | `util.egress` cannot cover a script: the docs say "a script can reach any host the runner's network allows"; the UI never claims egress protection for scripts; Docker runner on its own documented network the admin can tighten (owner item 56) | lead's condition 2 |
 | NL-7 | Secrets by env / stdin only (`422 secret_in_argv`); every secret value of a run redacted from stdout, stderr and perf data before anything is stored, logged, evented or shown (test); the script's environment an allow-list; the runner's own environment free of app secrets (IT.13.5, IT.13.6) | lead's condition 3 |
 | NL-8 | Limits are settings with reasons, no hard-coded ceilings (timeout, output bytes cut visibly, concurrency, …); timeout kills the whole process group / Job Object, with a grandchild test (IT.13.5, IT.13.11) | lead's condition 4 |
-| NL-9 | Migration `0039`: `sensors_type_check` (and `events_kind_check`) re-added `NOT VALID` then `VALIDATE CONSTRAINT`; downgrade **refused** with a clear count while `custom_script` sensors exist, never deleting them (data-model § [infra-S8] Migration) | lead's condition 5 |
+| NL-9 | Migration `0039`: `sensors_type_check` and `events_kind_check` re-added `NOT VALID` then `VALIDATE CONSTRAINT`; downgrade split as `0033`: refused with a clear count while `custom_script` **sensors** exist (never deleted); `custom_script_runner` **events** (history) deleted with the exact count printed and logged (data-model § [infra-S8] Migration) | lead's condition 5; split approved 2026-12-04 |
+| NL-11 | Audit dependency with the `infra_mgmt_cmdlets` pattern: "Inactive — requires the audit log" label, the audit-OFF confirm text, audit `inactive` / `reactivated`, sensors `unknown` naming the cause, round-trip test | approved 2026-12-04 |
 | NL-10 | Shared files: the FE badge is one small shared component and each shared FE file changes only by its usage line — that diff goes to the network lead **before committing**; each shared backend hunk (`sensor_types`, `scheduler`, `api/sensors`, `serialize`, `features`, `cli`, `settings`) goes to the lead for review **before pushing**; the CI job has no secrets, `permissions: contents: read`, and runs the runner as a distinct non-root UID (IT.13.12) | lead's conditions 6, 7 |
 
 **Audit** (all through `services/audit.py`; `custom_scripts` requires `audit` ON): `custom_scripts.file_approve`
@@ -7980,13 +7998,14 @@ the changed-file stop and the isolation verdict. Owner item 49 (who sees output)
 
 | File / rule | Contract point |
 |---|---|
-| `services/features.py` | `custom_scripts` appended to `FEATURES`, `INFRA_FEATURES`, `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` [needs NL approval] |
+| `services/features.py` | `custom_scripts` appended to `FEATURES`, `INFRA_FEATURES`, `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` (dependency approved 2026-12-04, NL-11; the hunk itself still goes to the lead before pushing) |
+| Features page (shared row of `audit`) | the audit-OFF confirm and the "Inactive — requires the audit log" label of `custom_scripts`, through the existing `FEATURE_REQUIRES` texts (NL-11) [needs NL approval: usage only] |
 | `poller/sensor_types.py` | `SENSOR_TYPES_ORDER` += `custom_script`; `SCRIPT_TYPES = ("custom_script",)`; `SensorTypeDef("custom_script", False, "", [], [], source="script")` with `binding_only=False` [needs NL approval] |
 | `poller/scheduler.py` | `UNSCHEDULED_TYPES` += `SCRIPT_TYPES` [needs NL approval] |
 | `api/sensors.py` | `POST /api/sensors`, `POST /api/sensors/test` with `custom_script`, and `PATCH` of its `type` / `config` → `422 custom_script_sensor_type`; `GET /api/sensor-types` lists it only while `custom_scripts` is ON; `PATCH` of name, interval (floor applies), paused, enabled, thresholds, impact, noise as any sensor [needs NL approval] |
 | `services/serialize.py` | `custom_script` key on script sensors only (other sensors' objects byte-identical) [needs NL approval] |
-| migration `0039` | rewrites `sensors_type_check` with the full list (§ 10.3 merge rule) and appends `custom_script_runner` to `events_kind_check`, both `ADD CONSTRAINT … NOT VALID` + `VALIDATE CONSTRAINT`; refused downgrade (NL-9) [needs NL approval] |
-| event kind `custom_script_runner` | runner isolation / reachability changes, no device (NL-5); listed in the event log like other system events [needs NL approval] |
+| migration `0039` | rewrites `sensors_type_check` with the full list (§ 10.3 merge rule) and appends `custom_script_runner` to `events_kind_check`, both `ADD CONSTRAINT … NOT VALID` + `VALIDATE CONSTRAINT`; downgrade refuses on sensors, deletes runner events with the count logged (NL-9) [approved 2026-12-04] |
+| event kind `custom_script_runner` | runner isolation / reachability changes, no device (NL-5); listed in the event log like other system events [approved 2026-12-04] |
 | notification texts (alert engine message builder) | "[custom script] " prefix on script sensors' alert texts while `custom_scripts_badge_in_notifications` is ON [needs NL approval] |
 | reports / CSV exports | a `custom_script` column (`yes` / empty) in sensor tables; PDF: the badge text next to the sensor name [needs NL approval] |
 | kiosk view, shared frontend sensor / device / alert / search / report components | one `CustomScriptBadge` use each [needs NL approval] |

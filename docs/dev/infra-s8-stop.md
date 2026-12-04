@@ -106,7 +106,10 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 
 ### 10. כיבוי ותקלה במריץ
 1. לכבות את התכונה: החיישנים „לא ידוע: התכונה כבויה”; הקבצים והאישורים נשמרים. להפעיל שוב — הכול חוזר.
-2. אצל מנהל השרת: לעצור את המריץ. צפוי: החיישנים „לא ידוע: מריץ הסקריפטים לא זמין”, והכרטיס בדף מראה איך להפעיל
+2. לכבות את „יומן ביקורת”: מופיעה שאלת אישור שהסקריפטים ייעצרו. אחרי האישור: בדף התכונות „סקריפטים מותאמים” מסומן
+   „לא פעיל — דורש יומן ביקורת”, והחיישנים „לא ידוע” עם הסיבה (יומן הביקורת כבוי). להפעיל את יומן הביקורת שוב — הכול
+   חוזר, וביומן הביקורת רשומות „לא פעיל” ו„הופעל מחדש”.
+3. אצל מנהל השרת: לעצור את המריץ. צפוי: החיישנים „לא ידוע: מריץ הסקריפטים לא זמין”, והכרטיס בדף מראה איך להפעיל
    אותו. להפעיל שוב.
 
 ### 11. הסקריפטים של המהנדס
@@ -129,7 +132,7 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 | 7 | הזמן הסתיים; 30 / 60 שניות מתאימים? | הודעה עם שם ההגדרה | | |
 | 8 | קובץ שהשתנה | לא רץ עד אישור חוזר | | |
 | 9 | סימון „סקריפט מותאם” | בכל המקומות | | |
-| 10 | כיבוי; מריץ עצור | „לא ידוע” עם הסיבה | | |
+| 10 | כיבוי; יומן ביקורת כבוי; מריץ עצור | „לא ידוע” עם הסיבה; „לא פעיל — דורש יומן ביקורת” | | |
 | 11 | הסקריפטים של המהנדס | עובדים / מה חסר | | |
 | 12 | החזרת המצב | הוחזר | | |
 
@@ -148,7 +151,7 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 | 7 | default timeout and interval floor fit real scripts; timeout status (item 48); limits messages name their settings | items 48; settings table |
 | 8 | changed file stops before the next run and within `scan_interval_s`; re-approval resumes; audit shows both hashes (item 43) | IT.13 |
 | 9 | badge in every listed place; notification marker (item 50) | S8-F3 |
-| 10 | feature OFF = `unknown` "feature off", data kept; runner down = `unknown` "script runner not reachable" with the start hint | § 9.1 row |
+| 10 | feature OFF = `unknown` "feature off", data kept; `audit` OFF while scripts ON = confirm, "Inactive — requires the audit log", sensors `unknown` naming the cause, audit `inactive` / `reactivated` (NL-11, item 42); runner down = `unknown` "script runner not reachable" with the start hint | § 9.1 row |
 | 11 | the engineer's long-tail scripts on the owner's platform; tools missing in the Docker runner (item 46); network reach of the runner's own network `netmon-scripts` and how to tighten it (items 47, 56; NL-6) | items 46, 47, 56 |
 
 **Checked by the team during this round without asking the owner:** the runner's own log shows file names, hash

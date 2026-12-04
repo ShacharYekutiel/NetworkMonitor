@@ -8995,9 +8995,10 @@ Empty by default. An infra table, so the shared `connection_profiles` table gets
 by sensors is allowed (the choice is the admin's): those sensors go `unknown` "profile no longer granted" at the next
 run and the response lists them (`affected_sensors`).
 
-## [infra-S8] Event kind `custom_script_runner` [needs NL approval]
+## [infra-S8] Event kind `custom_script_runner` (approved by the network lead)
 
-`events_kind_check` + `custom_script_runner` (network lead's condition 1, architecture § IT.13.9): written when the
+`events_kind_check` + `custom_script_runner` (network lead's condition 1, architecture § IT.13.9; the kind
+**approved** 2026-12-04, both CHECKs `NOT VALID` + `VALIDATE`): written when the
 runner verdict changes (`ok` ↔ `not_reachable` / `not_isolated: <check>` / protocol mismatch), `device_id`,
 `sensor_id`, `group_id` null, `new_status` `down` (not ok) or `up` (ok again), message e.g. `Script runner not
 isolated: data directory readable`. One event per change, never per retry. Visible to admins and viewers like other
@@ -9006,7 +9007,9 @@ system events; not an alert source by itself (the script sensors' own `unknown` 
 ## [infra-S8] Feature and settings keys
 
 - `feature_custom_scripts_enabled` (bool, **false**): `custom_scripts` in `FEATURES`, `INFRA_FEATURES`,
-  `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` **[needs NL approval]**.
+  `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` (**approved** by the network lead
+  2026-12-04: the `infra_mgmt_cmdlets` pattern — 422 on enabling, "inactive" with a confirm, audit `inactive` /
+  `reactivated`, round-trip test; architecture § IT.13).
 - Settings: the table of architecture § IT.13.11 (normative there): Limits `custom_scripts_timeout_s`,
   `_timeout_max_s`, `_concurrency`, `_min_interval_s`, `_stdout_max_bytes`, `_stderr_max_bytes`, `_cpu_seconds`,
   `_memory_mb`, `_max_processes`, `_max_args`, `_max_channels`, `_scan_interval_s`, `_max_files`, `_max_depth`,
@@ -9030,18 +9033,21 @@ never hold a secret value: secret `args` items appear as `{"name", "type": "secr
 
 **Upgrade:**
 1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
-2. `sensors_type_check` **[needs NL approval]**: `ALTER TABLE sensors DROP CONSTRAINT IF EXISTS sensors_type_check;
+2. `sensors_type_check` (approved 2026-12-04; the hunk still goes to the lead before pushing): `ALTER TABLE sensors DROP CONSTRAINT IF EXISTS sensors_type_check;
    ALTER TABLE sensors ADD CONSTRAINT sensors_type_check CHECK (type IN (<full list incl. custom_script>)) NOT VALID;
    ALTER TABLE sensors VALIDATE CONSTRAINT sensors_type_check;` (full list = `SENSOR_TYPES_ORDER`, § 10.3 merge rule;
    `NOT VALID` keeps the lock short, `VALIDATE` proves existing rows).
-3. `events_kind_check` + `custom_script_runner` the same way (`NOT VALID`, then `VALIDATE`) **[needs NL approval]**.
+3. `events_kind_check` + `custom_script_runner` the same way (`NOT VALID`, then `VALIDATE`) (approved 2026-12-04).
 4. No data change; feature stays OFF (no settings row written).
 
-**Downgrade — refused while script data exists (network lead's condition 5):** count `sensors` of type
-`custom_script` and `events` of kind `custom_script_runner`; either > 0 → raise `RuntimeError("0039 downgrade refused:
-N custom_script sensors and M custom_script_runner events exist; delete the sensors in Settings › Custom scripts and
-let the event log's retention remove the events (or delete them explicitly) first")`, nothing changed. The downgrade
-never deletes a sensor or an event. With both counts 0: drop the three tables and re-add both CHECKs without the new
-values (`NOT VALID`, then `VALIDATE`).
+**Downgrade — split, following the `0033` precedent** (network lead, 2026-12-04):
+1. **`custom_script` sensors (user configuration) → refuse.** `SELECT count(*) FROM sensors WHERE type =
+   'custom_script'`; > 0 → raise `RuntimeError("0039 downgrade refused: N custom_script sensor(s) exist; delete them
+   in Settings › Custom scripts first")` **before anything is changed**. Never deleted by the migration.
+2. **`custom_script_runner` events (history) → deleted**, explicitly, as `0033` does for `infra_vendor_event`:
+   `DELETE FROM events WHERE kind = 'custom_script_runner'`; the exact row count is **printed and logged**
+   (`log.warning("0039_infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
+3. Drop the three tables; re-add both CHECKs without the new values (`NOT VALID`, then `VALIDATE`).
 Test `tests/test_infra_migration_scripts.py`: up / down / up in both modes; downgrade with one sensor → refused, the
-message carries the count, the sensor still there; `test_sensor_types_check.py` green. ORM: `models/infra_scripts.py`.
+message carries the count, sensor and events untouched; downgrade with no sensor and 3 runner events → succeeds, the
+log line says 3, no such event left; `test_sensor_types_check.py` green. ORM: `models/infra_scripts.py`.
