@@ -404,6 +404,13 @@ class SessionPool:
             return done("ok", results)
         if ok or any(r.status == "unsupported_version" for r in results):
             return done("partial", results)
+        # every query failed because the server could not be reached at all (a pooled session
+        # whose server went away): the job fails at that step (`connect` / refused |
+        # unreachable), which a cluster pass moves on from (IT.9.1); the next job reconnects
+        tf = getattr(sess, "transport_failure", None) if results else None
+        if tf and all(r.status == "error" for r in results):
+            step, tcls, tmsg = tf
+            return done("failed", results, error=CollectError(step, tcls, clip_message(tmsg) or ""))
         first = next((r for r in results), None)
         cls = STATUS_ERROR_CLASS.get(first.status, "internal") if first else "internal"
         msg = (first.message if first else None) or "collection failed"

@@ -434,6 +434,11 @@ class WsmanClient:
         self.encrypt = bool(encrypt and conn is not None)
         self.headers = dict(headers or {})
         self.sent: list[str] = []  # the operations sent (tests, capture)
+        # (step, class, message) of the last request that could not reach the server at all
+        # (refused / dropped / unreachable); None after any request that got an answer. The
+        # session reports it so a job whose every query failed this way fails at `connect`
+        # (a cluster pass then moves on to the next node, IT.9.1), not as `query` / `protocol`.
+        self.transport_failure: tuple[str, str, str] | None = None
 
     async def _post(
         self,
@@ -465,10 +470,16 @@ class WsmanClient:
                         raise WsmanError("error", f"response larger than {cap} bytes")
         except httpx.TimeoutException:
             raise WsmanError("timeout", "timed out") from None
+        except httpx.NetworkError as exc:  # refused, reset, dropped: the server is not reached
+            msg = sanitise(f"{type(exc).__name__}: {exc}", self.secrets)
+            cls = "refused" if isinstance(exc, httpx.ConnectError) else "unreachable"
+            self.transport_failure = ("connect", cls, msg)
+            raise WsmanError("error", msg, reason=cls, step="connect") from None
         except httpx.HTTPError as exc:
             raise WsmanError(
                 "error", sanitise(f"{type(exc).__name__}: {exc}", self.secrets)
             ) from None
+        self.transport_failure = None
         return status, ctype, bytes(body), www
 
     async def _step(self, token: bytes | None) -> bytes:

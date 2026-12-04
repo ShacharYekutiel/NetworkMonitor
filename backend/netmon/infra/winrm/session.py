@@ -66,6 +66,12 @@ class WinrmSession:
         self.perf_prefetched: dict[str, Any] = {}  # [S3-11] this job's coalesced perf reads
         self._ctx_policy: auth.Policy | None = None  # the installation's, from `apply_ctx`
 
+    @property
+    def transport_failure(self) -> tuple[str, str, str] | None:
+        """(step, class, message) when the last request did not reach the server (see
+        `WsmanClient.transport_failure`); the collector fails such a job at that step."""
+        return self.client.transport_failure if self.client is not None else None
+
     def account_secret(self) -> dict[str, Any]:
         """[S3-04] The credential's account fields (no secret): for the privilege check."""
         return {k: self._secret.get(k) for k in ("auth", "username", "realm")}
