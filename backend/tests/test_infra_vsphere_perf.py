@@ -235,7 +235,9 @@ async def test_vcsim_one_queryperf_for_20_hosts_and_batch_split(vcsim_factory: A
     assert sess.perf_calls == 1  # both queries, 20 hosts: one QueryPerf
     cpu = res.results[0].rows
     assert len(cpu) == 20 and {"moref", "name", "cpu_usage_average"} == set(cpu[0])
-    assert all(r["cpu_usage_average"] is None or 0 <= r["cpu_usage_average"] <= 100 for r in cpu)
+    usage = [r["cpu_usage_average"] for r in cpu]
+    bad = [u for u in usage if u is not None and not 0 <= u <= 100]
+    assert bad == [], bad  # rare on CI (vcsim's random samples): the values are the evidence
     assert any(r["cpu_usage_average"] for r in cpu)  # hundredths divided by 100
     mem = res.results[1].rows
     assert all(r["no_such_average"] is None for r in mem)
