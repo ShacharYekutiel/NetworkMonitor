@@ -60,7 +60,7 @@ def loopback_addresses() -> Callable[[int], list[str]]:
     def take(n: int) -> list[str]:
         out: list[str] = []
         for last in range(2, 250):
-            addr = f"127.0.0.{last}"
+            addr = "127.0.0." + str(last)  # loopback only (never "" / all interfaces)
             s = socket.socket()
             try:
                 s.bind((addr, 0))

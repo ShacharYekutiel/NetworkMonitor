@@ -332,6 +332,7 @@ def test_strict_only_refuses_cleartext_prelogin(tds_sim: TdsStub) -> None:
 
 def _tls_first(stub: TdsStub) -> tuple[ssl.SSLSocket, bytes]:
     ctx = ssl.create_default_context(cafile=stub.ca_file)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.set_alpn_protocols(["tds/8.0"])
     raw = socket.create_connection((stub.host, stub.port), timeout=5)
     tls = ctx.wrap_socket(raw, server_hostname=stub.server_name)

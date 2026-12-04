@@ -589,7 +589,10 @@ class TdsStub:
         return True
 
     def _accept_loop(self, lsock: socket.socket) -> None:
-        addr = lsock.getsockname()[0]
+        try:
+            addr = lsock.getsockname()[0]
+        except OSError:  # stop() closed the listener before this thread ran (EBADF)
+            return
         while not self._stopping.is_set():
             try:
                 c, peer = lsock.accept()
