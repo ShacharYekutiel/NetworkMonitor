@@ -106,7 +106,10 @@ def uid_processes(uid: int) -> list[int]:
 def test_hello_isolated(runner: Runner, data_dir: Path) -> None:
     resp = runner.call(hello_obj(runner, data_dir))
     assert resp["protocol"] == 1 and resp["platform"] == "linux"
-    assert resp["identity"]["uid"] == runner.uid and resp["identity"]["name"] == str(runner.uid)
+    assert (
+        resp["identity"]["uid"] == runner.uid
+        and resp["identity"]["name"] == f"nm-runner-{runner.uid}"
+    )
     assert resp["checks"] == {
         "separate_identity": True,
         "data_dir_unreadable": True,
@@ -115,6 +118,7 @@ def test_hello_isolated(runner: Runner, data_dir: Path) -> None:
         "scripts_dir_present": True,
         "runner_env_clean": True,
         "sealed_copy_available": True,
+        "uid_dedicated": True,
     }
     assert (resp["exec_mode"], resp["kill_mode"]) == ("sealed_copy", "subreaper")
     assert (resp["process_limit_mode"], resp["memory_limit_mode"]) == ("rlimit", "rlimit_data")

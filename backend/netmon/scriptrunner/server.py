@@ -101,6 +101,10 @@ class ServerConfig:
     cgroup_dir: str | None
     request_timeout_s: float = 30.0
     state_dir: Path | None = None  # IT.13.5: run records and lost_runs (runner identity only)
+    identity_file: str = ""  # the installer marker (uid_dedicated)
+    db_uid: int | None = None  # NETMON_RUNNER_DB_UID
+    kill_grace_s: float = 2.0  # the UID sweep at start (defaults of the IT.13.11 settings)
+    kill_deadline_s: float = 10.0
 
 
 def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
@@ -125,7 +129,13 @@ def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
         )
         or "/tmp/runner-state",
     )
+    from netmon.scriptrunner.dedication import DEFAULT_MARKER
+
+    p.add_argument("--identity-file", default=DEFAULT_MARKER)
+    p.add_argument("--kill-grace", type=float, default=2.0)
+    p.add_argument("--kill-deadline", type=float, default=10.0)
     a = p.parse_args(argv)
+    db_uid = environ.get("NETMON_RUNNER_DB_UID")
     return ServerConfig(
         scripts_dir=Path(os.path.abspath(a.scripts_dir)),
         socket_path=a.socket,
@@ -135,6 +145,10 @@ def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
         cgroup_dir=a.cgroup,
         request_timeout_s=a.request_timeout,
         state_dir=Path(a.state_dir),
+        identity_file=a.identity_file,
+        db_uid=int(db_uid) if db_uid and db_uid.isdigit() else None,
+        kill_grace_s=a.kill_grace,
+        kill_deadline_s=a.kill_deadline,
     )
 
 
@@ -149,7 +163,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def handle(
-    req: Any, cfg: ServerConfig, modes: Modes, exec_cfg: Any, lost_runs: list[Any] | None = None
+    req: Any,
+    cfg: ServerConfig,
+    modes: Modes,
+    exec_cfg: Any,
+    lost_runs: list[Any] | None = None,
+    dedication: tuple[bool, str] = (False, "not checked"),
 ) -> dict[str, Any]:
     """The response to a checked request (runs in the per-request process / thread)."""
     if isinstance(req, HelloRequest):
@@ -165,7 +184,7 @@ def handle(
             process_limit_mode=modes.process_limit_mode,
             memory_limit_mode=modes.memory_limit_mode,
         )
-        return hello(req, cfg.scripts_dir, now, sealed, lost_runs=lost_runs)
+        return hello(req, cfg.scripts_dir, now, sealed, lost_runs=lost_runs, dedication=dedication)
     if isinstance(req, ListRequest):
         return listing.list_scripts(cfg.scripts_dir, req)
     if isinstance(req, ReadRequest):
@@ -280,10 +299,34 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
     except OSError as e:
         log(event="config_refused", reason=f"state directory: {type(e).__name__}")
         return 2
+    from netmon.scriptrunner.dedication import uid_dedicated
+
     deleg = cgroup.detect(cfg.cgroup_dir)
-    # before any connection: sweep what a previous server left (run records, stray cgroups)
-    for lost in runstate.startup_sweep(state, deleg, own):
-        log(event="lost_run_swept", **lost)
+    # before any connection (IT.13.5): 1. is the UID dedicated? Not dedicated: no sweep at all
+    # (never kill a foreign process), every run refused, `hello` reports uid_not_dedicated.
+    dedication = uid_dedicated(
+        own, app_uid=cfg.client_uid, db_uid=cfg.db_uid, marker=cfg.identity_file
+    )
+    log(event="uid_dedicated", ok=dedication[0], reason=dedication[1] or None)
+    if dedication[0]:
+        # 2. the record sweep (attributes processes to their run_id), 3. the UID sweep
+        records = state.records()
+        deadline = max(
+            [float(r.get("kill_deadline_s") or 0) for r in records] + [cfg.kill_deadline_s]
+        )
+        for lost in runstate.startup_sweep(state, deleg, own, cfg.kill_deadline_s):
+            log(
+                event="lost_run_swept",
+                run_id=lost["run_id"],
+                swept=lost["swept"],
+                survivors=lost["survivors"],
+            )
+        swept = runstate.uid_sweep(own, cfg.kill_grace_s, deadline)
+        if swept is not None:
+            state.add_lost([swept])
+            log(event="uid_sweep", swept=swept["swept"], survivors=swept["survivors"])
+    else:
+        log(event="sweep_skipped", reason="uid_not_dedicated")
     modes = posix_modes(deleg)
     exec_cfg = ExecConfig(
         scripts_dir=cfg.scripts_dir, tmp_dir=cfg.tmp_dir, cgroup=deleg, log=log, state=state
@@ -314,7 +357,9 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
                 conn, _ = srv.accept()
             except OSError:
                 continue
-            keep = _serve_one(conn, cfg, own, modes, exec_cfg, active, srv, stop_on_sigterm, state)
+            keep = _serve_one(
+                conn, cfg, own, modes, exec_cfg, active, srv, stop_on_sigterm, state, dedication
+            )
             if not keep:
                 conn.close()
     finally:
@@ -476,6 +521,7 @@ def _serve_one(
     srv: socket.socket,
     stop_on_sigterm: Any,
     state: Any,
+    dedication: tuple[bool, str] = (False, "not checked"),
 ) -> bool:
     """Check and dispatch one connection. True when the server keeps the connection (a run:
     answered by the supervisor, or by the server if the supervisor dies)."""
@@ -504,6 +550,15 @@ def _serve_one(
         return False
     op = obj["op"]
     is_run = isinstance(req, RunRequest)
+    if is_run and not dedication[0]:
+        _send(
+            conn,
+            refused(
+                "not_runnable", f"script runner not isolated: uid_not_dedicated ({dedication[1]})"
+            ),
+        )
+        log(op=op, path=req.path, sha=req.sha256[:12], refused="uid_not_dedicated")
+        return False
     if is_run and sum(1 for h in active.values() if h.op == "run") >= req.limits.concurrency:
         _send(conn, refused("busy", "runs open at once: custom_scripts_concurrency"))
         log(op=op, path=req.path, sha=req.sha256[:12], refused="busy")
@@ -519,7 +574,7 @@ def _serve_one(
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             stop_on_sigterm()
             try:
-                resp = handle(req, cfg, modes, exec_cfg, lost_runs=lost_runs)
+                resp = handle(req, cfg, modes, exec_cfg, lost_runs=lost_runs, dedication=dedication)
             except Exception as e:  # noqa: BLE001
                 resp = error("internal", type(e).__name__)
             if _send(conn, resp):
@@ -591,6 +646,10 @@ def serve_windows(cfg: ServerConfig) -> int:  # pragma: no cover - Windows (S8-D
     lock = threading.Lock()
     runs = [0]
     first = True
+    dedication = windows_dedication(cfg)
+    log(event="uid_dedicated", ok=dedication[0], reason=dedication[1] or None)
+    # no UID sweep on Windows: each run's Job Object (KILL_ON_JOB_CLOSE, handle held by the
+    # server) ends with the server (IT.13.5)
     log(event="started", sid=own_sid, scripts_dir=cfg.scripts_dir)
     while True:
         flags = winapi.PIPE_ACCESS_DUPLEX | (winapi.FILE_FLAG_FIRST_PIPE_INSTANCE if first else 0)
@@ -608,7 +667,9 @@ def serve_windows(cfg: ServerConfig) -> int:  # pragma: no cover - Windows (S8-D
             k32.CloseHandle(h)
             continue
         threading.Thread(
-            target=_serve_pipe, args=(h, cfg, own_sid, modes, exec_cfg, lock, runs), daemon=True
+            target=_serve_pipe,
+            args=(h, cfg, own_sid, modes, exec_cfg, lock, runs, dedication),
+            daemon=True,
         ).start()
 
 
@@ -640,9 +701,37 @@ class _PipeIO:  # pragma: no cover - Windows
         self.k32.FlushFileBuffers(self.h)
 
 
+def windows_dedication(cfg: ServerConfig) -> tuple[bool, str]:  # pragma: no cover - Windows
+    """IT.13.9 (Windows `uid_dedicated`): the token, the marker's text and its ACL."""
+    from netmon.scriptrunner import winapi
+    from netmon.scriptrunner.dedication import sid_dedicated
+
+    try:
+        with open(cfg.identity_file, encoding="utf-8") as f:
+            text: str | None = f.read(4096)
+        owner, writers = winapi.writers(cfg.identity_file)
+        marker_ok = owner in winapi.ADMIN_SIDS and not (writers - winapi.ADMIN_SIDS)
+    except OSError:
+        text, marker_ok = None, False
+    return sid_dedicated(
+        winapi.current_sid(),
+        app_sid=cfg.client_sid,
+        is_admin=winapi.is_admin(),
+        marker_text=text,
+        marker_ok=marker_ok,
+    )
+
+
 def _serve_pipe(
-    h: Any, cfg: ServerConfig, own_sid: str, modes: Modes, exec_cfg: Any, lock: Any, runs: list[int]
-) -> None:  # pragma: no cover - Windows  # noqa: E501
+    h: Any,
+    cfg: ServerConfig,
+    own_sid: str,
+    modes: Modes,
+    exec_cfg: Any,
+    lock: Any,
+    runs: list[int],
+    dedication: tuple[bool, str] = (False, "not checked"),
+) -> None:  # pragma: no cover - Windows
     import ctypes
 
     from netmon.scriptrunner import winapi
@@ -673,6 +762,10 @@ def _serve_pipe(
         except BadRequest as b:
             io.sendall(encode_frame(error(b.code, b.detail)))
             return
+        if isinstance(req, RunRequest) and not dedication[0]:
+            reason = f"script runner not isolated: uid_not_dedicated ({dedication[1]})"
+            io.sendall(encode_frame(refused("not_runnable", reason)))
+            return
         if isinstance(req, RunRequest):
             with lock:
                 if runs[0] >= req.limits.concurrency:
@@ -685,7 +778,7 @@ def _serve_pipe(
                 runs[0] += 1
                 counted = True
         try:
-            resp = handle(req, cfg, modes, exec_cfg)
+            resp = handle(req, cfg, modes, exec_cfg, dedication=dedication)
         except Exception as e:  # noqa: BLE001
             resp = error("internal", type(e).__name__)
         io.sendall(encode_frame(resp))

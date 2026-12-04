@@ -666,6 +666,7 @@ def _response(
         "survivors": survivors,
         "leftover_killed": leftover,
         "orphans_killed": 0,
+        "supervisor_signal": None,  # the supervisor itself delivered this reply
         "notes": notes,
         "duration_ms": duration_ms,
         "stdout": stdout,

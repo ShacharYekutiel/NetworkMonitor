@@ -36,6 +36,7 @@ RUNNER_ENV_ALLOWED = frozenset(
         "NETMON_RUNNER_CGROUP",
         "NETMON_RUNNER_TMP",
         "NETMON_RUNNER_STATE",
+        "NETMON_RUNNER_DB_UID",
         "RUNTIME_DIRECTORY",
         "LANG",
         "TZ",
@@ -140,6 +141,7 @@ def hello(
     sealed: tuple[bool, str],
     environ: dict[str, str] | None = None,
     lost_runs: list[dict[str, Any]] | None = None,
+    dedication: tuple[bool, str] = (False, "not checked"),
 ) -> dict[str, Any]:
     environ = dict(os.environ) if environ is None else environ
     present = scripts_dir.is_dir()
@@ -153,10 +155,26 @@ def hello(
         "scripts_dir_present": present,
         "runner_env_clean": not offenders,
         "sealed_copy_available": sealed[0],
+        "uid_dedicated": dedication[0],
     }
+    reason = dedication[1]
+    if (
+        checks["uid_dedicated"]
+        and not WINDOWS
+        and req.app_uid is not None
+        and req.app_uid == os.getuid()
+    ):
+        checks["uid_dedicated"], reason = False, f"the runner's UID {req.app_uid} is the app's"
+    if checks["uid_dedicated"] and WINDOWS and req.app_sid is not None:  # pragma: no cover
+        from netmon.scriptrunner import winapi
+
+        if winapi.current_sid() == req.app_sid:
+            checks["uid_dedicated"], reason = False, "the runner's SID is the app's"
     details = {}
     if offenders:
         details["runner_env_clean"] = "app secret variables: " + ", ".join(offenders)
+    if not checks["uid_dedicated"]:
+        details["uid_dedicated"] = reason
     if not sealed[0] and sealed[1]:
         details["sealed_copy_available"] = sealed[1]
     return {

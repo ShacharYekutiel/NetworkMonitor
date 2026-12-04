@@ -422,6 +422,7 @@ def _execute(
         "run_id": req.run_id,
         "leftover_killed": leftover,
         "orphans_killed": 0,
+        "supervisor_signal": None,  # no supervisor process on Windows (the Job Object)
         "notes": notes,
         "exit_code": None if timed_out else int(code.value),
         "signal": None,

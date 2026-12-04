@@ -318,9 +318,13 @@ def test_server_killed_mid_run_is_swept_at_restart(scripts: Path, cgroup_mode: b
                     "cause": "runner_restarted",
                     "swept": first[0]["swept"],
                     "survivors": 0,
+                    "processes": first[0]["processes"],
                 }
             ]
             assert first[0]["swept"] >= len(left)
+            # each process by pid and name only (never its arguments)
+            assert set(left) <= {p["pid"] for p in first[0]["processes"]}
+            assert all(set(p) == {"pid", "comm"} for p in first[0]["processes"])
             assert hello(r)["lost_runs"] == []  # delivered once
             assert not list(r.state_dir.glob("run-*.json"))
             assert "event=lost_run_swept" in r.log()
@@ -346,16 +350,26 @@ def test_reused_pid_with_another_start_time_is_not_killed(tmp_path: Path) -> Non
         lost = runstate.startup_sweep(state, None, os.getuid())
         assert alive(decoy.pid)
         assert lost == [
-            {"run_id": "a" * 32, "cause": "runner_restarted", "swept": 0, "survivors": 0}
+            {
+                "run_id": "a" * 32,
+                "cause": "runner_restarted",
+                "swept": 0,
+                "survivors": 0,
+                "processes": [],
+            }
         ]
         # the same pid with the recorded start time is the run's: killed
         state.write_record(
             {**rec, "run_id": "b" * 32, "supervisor_start": st.start, "script_start": st.start}
         )  # type: ignore[attr-defined]
+        comm = runstate.comm_of(decoy.pid)
         lost = runstate.startup_sweep(state, None, os.getuid())
         assert lost == [
-            {"run_id": "b" * 32, "cause": "runner_restarted", "swept": 1, "survivors": 0}
-        ]
+            {
+                "run_id": "b" * 32, "cause": "runner_restarted", "swept": 1, "survivors": 0,
+                "processes": [{"pid": decoy.pid, "comm": comm}],
+            }
+        ]  # fmt: skip
         assert wait_for(lambda: not alive(decoy.pid), 3)
         assert state.records() == []
         assert [e["run_id"] for e in state.lost()] == ["a" * 32, "b" * 32]
@@ -439,8 +453,20 @@ def test_startup_sweep_kills_and_removes_run_cgroups(tmp_path: Path) -> None:
     lines = r.stdout.strip().splitlines()
     lost = json.loads(lines[0])
     assert lost == [
-        {"run_id": id1, "cause": "runner_restarted", "swept": 1, "survivors": 0},  # recorded
-        {"run_id": id2, "cause": "runner_restarted", "swept": 1, "survivors": 0},  # stray
+        {
+            "run_id": id1,
+            "cause": "runner_restarted",
+            "swept": 1,
+            "survivors": 0,
+            "processes": [{"pid": lost[0]["processes"][0]["pid"], "comm": "sleep"}],
+        },  # recorded
+        {
+            "run_id": id2,
+            "cause": "runner_restarted",
+            "swept": 1,
+            "survivors": 0,
+            "processes": [{"pid": lost[1]["processes"][0]["pid"], "comm": "sleep"}],
+        },  # stray
     ]
     assert not [ln for ln in lines if ln.startswith("ALIVE")]
     assert lines[1:] == []  # both run cgroups removed (ls prints nothing)

@@ -184,20 +184,39 @@ def recorded_supervisor(rec: dict[str, Any], uid: int) -> list[int]:
     return []
 
 
+def comm_of(pid: int) -> str:
+    """The process name only (/proc/<pid>/comm, at most 15 characters): never its arguments or
+    environment."""
+    try:
+        with open(f"/proc/{pid}/comm", "rb") as f:
+            return f.read(64).decode("utf-8", errors="replace").strip()[:15]
+    except OSError:
+        return ""
+
+
+def processes(seen: dict[int, str]) -> list[dict[str, Any]]:
+    return [{"pid": pid, "comm": comm} for pid, comm in sorted(seen.items())]
+
+
 def kill_until_gone(
     targets: Callable[[], list[int]],
     deadline_s: float,
     *,
     kill: Callable[[int, int], None] = os.kill,
+    seen: dict[int, str] | None = None,
 ) -> tuple[int, int]:
-    """SIGKILL every target, repeat until none is alive, bounded. Returns (killed, survivors)."""
-    seen: set[int] = set()
+    """SIGKILL every target, repeat until none is alive, bounded. Returns (killed, survivors);
+    `seen` collects pid -> comm of every target met."""
+    seen = {} if seen is None else seen
+    before = len(seen)
     end = time.monotonic() + deadline_s
     while True:
         now = targets()
         if not now:
-            return len(seen), 0
-        seen.update(now)
+            return len(seen) - before, 0
+        for p in now:
+            if p not in seen:
+                seen[p] = comm_of(p)
         for p in now:
             try:
                 kill(p, signal.SIGKILL)
@@ -205,7 +224,7 @@ def kill_until_gone(
                 pass
         _reap_any()
         if time.monotonic() >= end:
-            return len(seen), len(targets())
+            return len(seen) - before, len(targets())
         time.sleep(0.01)
 
 
@@ -232,25 +251,35 @@ def startup_sweep(
         seen_ids.add(run_id)
         deadline = float(rec.get("kill_deadline_s") or default_deadline_s)
         swept = 0
+        seen: dict[int, str] = {}
         ok_id = bool(RUN_ID_RE.match(run_id))
         cg = RunCgroup.attach(deleg, f"run-{run_id}") if deleg is not None and ok_id else None
         if cg is not None:
             before = [p for p in cg.procs() if live(proc_stat(p))]
+            seen.update((p, comm_of(p)) for p in before)
             try:
                 cg.kill()
             except OSError:
                 pass
-            kill_until_gone(lambda c=cg: [p for p in c.procs() if live(proc_stat(p))], deadline)
+            kill_until_gone(
+                lambda c=cg: [p for p in c.procs() if live(proc_stat(p))], deadline, seen=seen
+            )
             swept += len(before)
             cg.remove()
 
         def targets(r: dict[str, Any] = rec) -> list[int]:
             return session_members(r, uid) + recorded_supervisor(r, uid)
 
-        k, survivors = kill_until_gone(targets, deadline)
+        k, survivors = kill_until_gone(targets, deadline, seen=seen)
         swept += k
         lost.append(
-            {"run_id": run_id, "cause": "runner_restarted", "swept": swept, "survivors": survivors}
+            {
+                "run_id": run_id,
+                "cause": "runner_restarted",
+                "swept": swept,
+                "survivors": survivors,
+                "processes": processes(seen),
+            }
         )
         try:
             os.unlink(rec["_file"])
@@ -264,13 +293,16 @@ def startup_sweep(
             cg = RunCgroup.attach(deleg, cgdir.name)
             if cg is None:
                 continue
-            before = cg.procs()
+            before = [p for p in cg.procs() if live(proc_stat(p))]
+            stray: dict[int, str] = {p: comm_of(p) for p in before}
             try:
                 cg.kill()
             except OSError:
                 pass
             _, survivors = kill_until_gone(
-                lambda c=cg: [p for p in c.procs() if live(proc_stat(p))], default_deadline_s
+                lambda c=cg: [p for p in c.procs() if live(proc_stat(p))],
+                default_deadline_s,
+                seen=stray,
             )
             cg.remove()
             lost.append(
@@ -279,7 +311,64 @@ def startup_sweep(
                     "cause": "runner_restarted",
                     "swept": len(before),
                     "survivors": survivors,
+                    "processes": processes(stray),
                 }
             )
     state.add_lost(lost)
     return lost
+
+
+# --- the UID sweep -----------------------------------------------------------------------------
+
+
+def _ancestors(pid: int) -> set[int]:
+    out: set[int] = set()
+    while pid > 1:
+        st = proc_stat(pid)
+        if st is None:
+            break
+        pid = st.ppid
+        out.add(pid)
+    return out
+
+
+def uid_sweep(uid: int, grace_s: float, deadline_s: float) -> dict[str, Any] | None:
+    """IT.13.5: at start, after the record sweep, every remaining process of the (dedicated)
+    runner UID is an orphan of a script: TERM, the grace time, then the SIGKILL loop until none
+    is left, bounded by `deadline_s`. Never the server itself, its threads or its ancestors (an
+    init such as Docker's tini may run as the runner UID). Only call it once `uid_dedicated`
+    holds. Returns the `lost_runs` entry, or None when nothing was found."""
+    me = os.getpid()
+    try:
+        own_tasks = {int(t) for t in os.listdir("/proc/self/task")}
+    except OSError:
+        own_tasks = set()
+    exclude = {me} | own_tasks | _ancestors(me)
+
+    def targets() -> list[int]:
+        return [
+            p for p in all_pids() if p not in exclude and proc_uid(p) == uid and live(proc_stat(p))
+        ]
+
+    seen: dict[int, str] = {}
+    first = targets()
+    if not first:
+        return None
+    for p in first:
+        seen[p] = comm_of(p)
+        try:
+            os.kill(p, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+    end = time.monotonic() + grace_s
+    while time.monotonic() < end and targets():
+        _reap_any()
+        time.sleep(0.01)
+    _, survivors = kill_until_gone(targets, deadline_s, seen=seen)
+    return {
+        "run_id": None,
+        "cause": "uid_sweep",
+        "swept": len(seen) - survivors,
+        "survivors": survivors,
+        "processes": processes(seen),
+    }

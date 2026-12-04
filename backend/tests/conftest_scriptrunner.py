@@ -240,7 +240,19 @@ sys.stdout.write(body.decode())
 # cgroup mode (kill_mode "cgroup"): the runner in its own mount namespace with cgroup2 mounted
 # privately and a delegated subtree chowned to the runner UID, as systemd's Delegate=yes gives
 # it. The cgroup hierarchy itself is global: the wrapper removes its subtree when the runner ends.
+# uid_dedicated (IT.13.5): the runner's account comes from a test passwd file bind-mounted over
+# /etc/passwd inside the runner's own mount namespace (the shared box's /etc/passwd is never
+# touched); the installer marker is a root-owned file passed with --identity-file.
+IDENTITY_WRAPPER = r"""
+mount --bind "$NM_PASSWD" /etc/passwd || exit 78
+if [ -n "$NM_UID" ]; then
+  exec setpriv --reuid="$NM_UID" --regid="$NM_UID" --clear-groups -- "$@"
+fi
+exec "$@"
+"""
+
 CGROUP_WRAPPER = r"""
+mount --bind "$NM_PASSWD" /etc/passwd || exit 78
 mount -t cgroup2 none "$NM_MNT" || exit 77
 D="$NM_MNT/$NM_DELEG"
 mkdir -p "$D"
@@ -364,15 +376,21 @@ def start_runner(
     wrap: list[str] | None = None,
     cgroup: str | None = None,
     cgroup_mode: bool = False,
+    identity: str = "dedicated",
+    as_root: bool = False,
+    uid: int | None = None,
 ) -> Iterator[Runner]:
     """The runner as a throwaway UID on a socket in a fresh 0755 folder (root only). With
     `cgroup_mode` it runs in a private cgroup2 mount with a delegated subtree (kill_mode
-    "cgroup")."""
+    "cgroup"). `identity`: "dedicated" (its own nologin account and the marker naming it),
+    "no_marker", "login_shell", "wrong_marker", "db_uid" (NETMON_RUNNER_DB_UID = its UID), or
+    "none" (no passwd entry). `as_root`: the runner as UID 0. A caller's `wrap` gets no
+    identity set-up."""
     if cgroup_mode and not cgroup_mode_available():
         pytest.skip("cgroup mode needs root, unshare(1), setpriv(1) and a cgroup2 mount")
     if not IS_ROOT:
         pytest.skip("needs root to start the runner as a separate UID")
-    runner_uid = unused_uid(41000)
+    runner_uid = uid if uid is not None else unused_uid(41000)
     app_uid = unused_uid(42000, {runner_uid})
     py = python_for(runner_uid)
     pkg = package_copy()
@@ -384,12 +402,33 @@ def start_runner(
     os.chown(run_tmp, owner, owner)
     state_dir = Path(tempfile.mkdtemp(prefix="nm-state-", dir="/tmp"))
     os.chown(state_dir, owner, owner)
+    if as_root:
+        for d in (sock_dir, run_tmp, state_dir):
+            os.chown(d, 0, 0)
+    account = f"nm-runner-{runner_uid}"
+    id_dir = world_dir("nm-id-")
+    marker = id_dir / "script-runner.identity"
+    if identity != "no_marker":
+        marker.write_text(("someone-else" if identity == "wrong_marker" else account) + "\n")
+        marker.chmod(0o644)
+    shell = "/bin/bash" if identity == "login_shell" else "/usr/sbin/nologin"
+    passwd = id_dir / "passwd"
+    real = Path("/etc/passwd").read_text()
+    entry = (
+        f"{account}:x:{runner_uid}:{runner_uid}:NetworkMonitor test runner:/nonexistent:{shell}\n"
+    )
+    passwd.write_text(real + ("" if identity == "none" else entry))
+    passwd.chmod(0o644)
+    id_env = {"NM_PASSWD": str(passwd), "NM_UID": "" if as_root else str(runner_uid)}
+    if identity == "db_uid":
+        extra_env = {**(extra_env or {}), "NETMON_RUNNER_DB_UID": str(runner_uid)}
     sock = sock_dir / "runner.sock"
     log_path = sock_dir.parent / f"{sock_dir.name}.log"
     args = [
         "--scripts-dir", str(scripts), "--socket", str(sock),
         "--client-uid", str(app_uid if client_uid is None else client_uid),
         "--tmp-dir", str(run_tmp), "--state-dir", str(state_dir),
+        "--identity-file", str(marker), "--kill-grace", "0.3", "--kill-deadline", "5",
     ]  # fmt: skip
     cg_env: dict[str, str] = {}
     mnt = None
@@ -402,6 +441,10 @@ def start_runner(
         }
         cgroup = f"{mnt}/{cg_env['NM_DELEG']}"
         wrap = ["unshare", "-m", "sh", "-c", CGROUP_WRAPPER, "sh"]
+        cg_env.update(id_env)
+    elif wrap is None:
+        wrap = ["unshare", "-m", "sh", "-c", IDENTITY_WRAPPER, "sh"]
+        cg_env.update(id_env)
     if cgroup:
         args += ["--cgroup", cgroup]
     code = (
@@ -419,7 +462,7 @@ def start_runner(
                 env={**env, **cg_env},
                 stdout=logf,
                 stderr=logf,
-                preexec_fn=None if wrap else as_uid(runner_uid),
+                preexec_fn=None,
                 cwd="/",
             )
 
@@ -427,12 +470,12 @@ def start_runner(
         launch(),
         sock,
         scripts,
-        runner_uid,
+        0 if as_root else runner_uid,
         app_uid,
         py,
         log_path,
         launch,
-        wrapped=bool(wrap),
+        wrapped=cgroup_mode,
         state_dir=state_dir,
     )
     try:
@@ -449,6 +492,7 @@ def start_runner(
         except subprocess.TimeoutExpired:
             runner.proc.kill()
             runner.proc.wait()
+        shutil.rmtree(id_dir, ignore_errors=True)
         if mnt is not None:
             subprocess.run(
                 ["unshare", "-m", "sh", "-c", CGROUP_CLEANUP],
