@@ -16,7 +16,18 @@ from collections.abc import Mapping
 from typing import Any
 
 from netmon.infra import denylist
-from netmon.infra.kinds import http_get, rest_get, synthetic, vsphere
+from netmon.infra.kinds import (
+    event_log,
+    http_get,
+    perf_counter,
+    process,
+    rest_get,
+    service_state,
+    synthetic,
+    vsphere,
+    wmi_class,
+    wmi_method_read,
+)
 from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
 
 FILE_SOURCES = ("shipped", "user", "community")
@@ -92,6 +103,29 @@ REGISTRY: dict[str, KindSpec] = {
         field_info=rest_get.FIELD_INFO,
     ),
 }
+# [infra-S3] architecture § IT.8.4: six kinds over the read-only WS-Man client (source winrm)
+for _m, _auth in (
+    (wmi_class, "yes"),
+    (perf_counter, "yes"),
+    (event_log, "yes"),
+    (wmi_method_read, "reference_only"),
+    (service_state, "yes"),
+    (process, "yes"),
+):
+    _k = _m.__name__.rsplit(".", 1)[-1]
+    REGISTRY[_k] = KindSpec(
+        kind=_k,
+        source="winrm",
+        safety_class="R1",
+        user_authorable=_auth,  # type: ignore[arg-type]
+        field_schema=_m.validate_fields,
+        deny_checks=(denylist.WMI,),
+        executor=_m.execute,
+        session_factory=_m.session_factory,
+        describe=_m.describe,
+        grant_text=_m.grant_text,
+        field_info=_m.FIELD_INFO,
+    )
 
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
 

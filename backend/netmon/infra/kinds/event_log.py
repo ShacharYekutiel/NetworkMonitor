@@ -1,0 +1,253 @@
+"""[infra-S3] S3-03 kind `event_log` (R1, user-authorable; source `winrm`; architecture § IT.8.4):
+classic event-log entries through `Win32_NTLogEvent`.
+
+Fields: `log` (`System`, `Application`, or a classic log the template declares in `event_logs:`
+— that cross-check is the loader's; here the name syntax `^[A-Za-z0-9 ._-]{1,128}$`), `types`
+(`error` 1, `warning` 2, `information` 3, `audit_failure` 5; default error + warning),
+`event_ids` (≤ 50), `sources` (≤ 20 exact names), `max_rows` (default 200, also capped by
+`infra_query_max_rows`).
+
+Rows: `record`, `time` (TimeWritten, ISO 8601 UTC), `event_id`, `type` (the names above,
+`audit_success` for 4), `source`, `message` (≤ 1 KiB), `log`.
+
+**Cursor** `{"log", "record"}` (`infra_query_cursors`, S2 rules): `RecordNumber > record`; the
+first run and a lost cursor read `TimeWritten ≥ now − infra_eventlog_lookback_s`. When nothing
+newer came back, the cursor's own record is looked up once: gone means the log was cleared (or
+wrapped) → read from the look-back again, with one status note.
+
+Reading (reported): more than `max_rows` events since the last collection keeps the newest
+`max_rows` (WMI answers this class newest first — **unverified**, IT.8.13-2), advances the
+cursor past them and says so in the result's message; a `truncated` result would never advance
+the S2 cursor and a busy log would be stuck."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from netmon.infra.collector.interface import ExecCtx, QueryResult, ResolvedQuery, clip_cell
+from netmon.infra.kinds import wmi_class as wc
+from netmon.infra.kinds.base import (
+    KindFieldError,
+    ValidatedFields,
+    int_in,
+    join,
+    known_keys,
+    mapping,
+)
+
+KEYS = ("log", "types", "event_ids", "sources", "max_rows")
+LOG_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,128}$")
+BUILTIN_LOGS = ("System", "Application")
+TYPES = {"error": 1, "warning": 2, "information": 3, "audit_failure": 5}
+TYPE_NAMES = {1: "error", 2: "warning", 3: "information", 4: "audit_success", 5: "audit_failure"}
+DEFAULT_TYPES = ["error", "warning"]
+MAX_IDS = 50
+MAX_SOURCES = 20
+MAX_ROWS = 100_000
+DEFAULT_MAX_ROWS = 200
+MESSAGE_MAX = 1024
+PROPERTIES = ["RecordNumber", "TimeWritten", "EventCode", "EventType", "SourceName", "Message"]
+ROW_FIELDS = ("record", "time", "event_id", "type", "source", "message", "log")
+_CIM = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d{1,6}))?([+-])(\d{3})$")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def cim_datetime(dt: datetime) -> str:
+    """A UTC datetime as a CIM DATETIME (`yyyymmddHHMMSS.mmmmmm+000`)."""
+    u = dt.astimezone(UTC)
+    return u.strftime("%Y%m%d%H%M%S") + f".{u.microsecond:06d}+000"
+
+
+def iso_of_cim(v: Any) -> str | None:
+    """A CIM DATETIME (offset in minutes) → ISO 8601 UTC; None when it is not one."""
+    m = _CIM.match(str(v or ""))
+    if m is None:
+        return None
+    y, mo, d, h, mi, s, frac, sign, off = m.groups()
+    dt = datetime(int(y), int(mo), int(d), int(h), int(mi), int(s), tzinfo=UTC)
+    offset = timedelta(minutes=int(off)) * (1 if sign == "+" else -1)
+    dt = (dt - offset).replace(microsecond=int((frac or "0").ljust(6, "0")))
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
+    d = mapping(fields, path)
+    known_keys(d, path, KEYS)
+    if "log" not in d:
+        raise KindFieldError(path, "missing key: log")
+    log = d["log"]
+    if not isinstance(log, str) or not LOG_RE.match(log):
+        raise KindFieldError(join(path, "log"), f"invalid event log name: {log}")
+    tpath = join(path, "types")
+    types = d.get("types", DEFAULT_TYPES)
+    if not isinstance(types, list) or not 1 <= len(types) <= len(TYPES):
+        raise KindFieldError(tpath, f"invalid value: must be a list of {', '.join(TYPES)}")
+    for i, t in enumerate(types):
+        if t not in TYPES:
+            raise KindFieldError(
+                join(tpath, i), f"invalid value: must be one of {', '.join(TYPES)}"
+            )
+    ids: list[int] = []
+    if d.get("event_ids") is not None:
+        ipath = join(path, "event_ids")
+        if not isinstance(d["event_ids"], list) or not 1 <= len(d["event_ids"]) <= MAX_IDS:
+            raise KindFieldError(ipath, f"invalid value: must be a list of 1-{MAX_IDS} event ids")
+        ids = sorted({int_in(x, join(ipath, i), 0, 65535) for i, x in enumerate(d["event_ids"])})
+    sources: list[str] = []
+    if d.get("sources") is not None:
+        sources = wc.name_list(d["sources"], join(path, "sources"), MAX_SOURCES, "sources")
+    max_rows = int_in(d.get("max_rows", DEFAULT_MAX_ROWS), join(path, "max_rows"), 1, MAX_ROWS)
+    f = {
+        "log": log,
+        "types": sorted(set(types), key=lambda t: TYPES[t]),
+        "event_ids": ids,
+        "sources": sources,
+        "max_rows": max_rows,
+        # the S2 events declaration needs a cursor on the query: this kind always keeps one
+        "cursor": {"log": log, "field": "record"},
+    }
+    return ValidatedFields(fields=f, row_fields=ROW_FIELDS)
+
+
+def where_of(
+    f: Mapping[str, Any], cursor_record: int | None, since: datetime | None
+) -> list[dict[str, Any]]:
+    w: list[dict[str, Any]] = [
+        {"property": "Logfile", "op": "eq", "value": f["log"]},
+        {"property": "EventType", "op": "in", "value": [TYPES[t] for t in f["types"]]},
+    ]
+    if f.get("event_ids"):
+        w.append({"property": "EventCode", "op": "in", "value": list(f["event_ids"])})
+    if f.get("sources"):
+        w.append({"property": "SourceName", "op": "in", "value": list(f["sources"])})
+    if cursor_record is not None:
+        w.append({"property": "RecordNumber", "op": "gt", "value": int(cursor_record)})
+    elif since is not None:
+        w.append({"property": "TimeWritten", "op": "ge", "value": cim_datetime(since)})
+    return w
+
+
+def row_of(r: Mapping[str, Any], log: str, cell_max: int) -> dict[str, Any]:
+    msg = r.get("Message")
+    return {
+        "record": r.get("RecordNumber"),
+        "time": iso_of_cim(r.get("TimeWritten")),
+        "event_id": r.get("EventCode"),
+        "type": TYPE_NAMES.get(r.get("EventType"), str(r.get("EventType"))),  # type: ignore[arg-type]
+        "source": clip_cell(r.get("SourceName"), cell_max),
+        "message": None if msg is None else str(msg)[:MESSAGE_MAX],
+        "log": log,
+    }
+
+
+def _cursor_record(q: ResolvedQuery, log: str) -> int | None:
+    c = q.cursor if isinstance(q.cursor, Mapping) else None
+    if c is None or c.get("log") != log:
+        return None
+    rec = c.get("record")
+    return rec if isinstance(rec, int) and not isinstance(rec, bool) and rec >= 0 else None
+
+
+async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    from netmon.infra.winrm import run, wql, wsman
+
+    started = time.perf_counter()
+    f = q.fields
+    log = str(f["log"])
+    max_rows = max(1, min(int(f.get("max_rows") or DEFAULT_MAX_ROWS), ctx.query_max_rows))
+    since = _now() - timedelta(seconds=float(ctx.eventlog_lookback_s))
+    rec = _cursor_record(q, log)
+    notes: list[str] = []
+
+    async def read(cursor_record: int | None) -> tuple[list[dict[str, Any]], bool]:
+        text = wql.select("Win32_NTLogEvent", PROPERTIES, where_of(f, cursor_record, since))
+        raw, truncated = await run.enumerate_rows(
+            session, q, ctx, run.CIMV2, text, max_rows=max_rows
+        )
+        return run.rows_out(raw, ctx, None), truncated
+
+    try:
+        rows, truncated = await read(rec)
+        if rec is not None and not rows:
+            probe = wql.select("Win32_NTLogEvent", ["RecordNumber"], [
+                {"property": "Logfile", "op": "eq", "value": log},
+                {"property": "RecordNumber", "op": "eq", "value": rec},
+            ])  # fmt: skip
+            still, _t = await run.enumerate_rows(session, q, ctx, run.CIMV2, probe, max_rows=1)
+            if not still:
+                notes.append(
+                    f"the {log} log was cleared or wrapped since the last collection; "
+                    "read again from the look-back"
+                )
+                rec = None
+                rows, truncated = await read(None)
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
+    except wql.WqlError as exc:
+        return run.result(q, started, "error", message=str(exc))
+    out = [row_of(r, log, ctx.cell_max_chars) for r in rows]
+    out.sort(key=lambda r: r["record"] if isinstance(r["record"], int) else -1, reverse=True)
+    if truncated:
+        notes.append(
+            f"more than {max_rows} {log} events since the last collection: the newest "
+            f"{max_rows} are kept, older ones are skipped"
+        )
+    records = [r["record"] for r in out if isinstance(r["record"], int)]
+    new_rec = max(records) if records else rec
+    cursor = {"log": log, "record": new_rec} if new_rec is not None else None
+    return run.result(
+        q, started, "ok", rows=out, truncated=False, cursor=cursor,
+        message="; ".join(notes) or None,
+    )  # fmt: skip
+
+
+def describe(fields: Mapping[str, Any]) -> str:
+    """`Event log System (error, warning; since the last record)`."""
+    types = ", ".join(fields.get("types") or DEFAULT_TYPES)
+    extra = ""
+    if fields.get("event_ids"):
+        extra += f"; {len(fields['event_ids'])} event ids"
+    if fields.get("sources"):
+        extra += f"; {len(fields['sources'])} sources"
+    return f"Event log {fields.get('log')} ({types}{extra}; since the last record)"
+
+
+def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
+    g = wc.grant(
+        "root/cimv2", f"the {fields.get('log')} event log", f"יומן האירועים {fields.get('log')}"
+    )
+    return {
+        "en": g["en"] + " Membership in Event Log Readers covers reading the log itself.",
+        "he": g["he"] + " חברות בקבוצה Event Log Readers מכסה את קריאת היומן עצמו.",
+    }
+
+
+session_factory = wc.session_factory
+
+FIELD_INFO: tuple[dict[str, Any], ...] = tuple(
+    {"name": n, "type": t, "required": r, "help": {"en": h, "he": h}}
+    for n, t, r, h in (
+        (
+            "log",
+            "string",
+            True,
+            "System, Application, or a log the template declares in event_logs",
+        ),
+        (
+            "types",
+            "string_list",
+            False,
+            "error, warning, information, audit_failure (default error, warning)",
+        ),
+        ("event_ids", "integer_list", False, "up to 50 event ids"),
+        ("sources", "string_list", False, "up to 20 exact source names"),
+        ("max_rows", "integer", False, "default 200 (also capped by infra_query_max_rows)"),
+    )
+)

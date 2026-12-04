@@ -110,3 +110,71 @@ def select(cls: str, properties: Sequence[str], where: Iterable[Mapping[str, Any
     if terms:
         text += " WHERE " + " AND ".join(term(t) for t in terms)
     return text
+
+
+# ------------------------------------------------------------------ [S3-03] load-time checks
+SCALAR_PARAM_TYPES = ("string", "integer", "number", "boolean", "enum")
+LIST_PARAM_TYPES = ("string_list",)
+
+
+def check_where(
+    v: Any, path: str
+) -> tuple[list[dict[str, Any]], list[tuple[str, str, tuple[str, ...]]]]:
+    """A template's `where` (≤ 8 terms `{property, op, value}`; value a scalar, a list ≤ 50
+    for `in`, or `{param: key}`) → (normalised terms, param fields `(path, key, types)`).
+    The literal values are checked by building their WQL now (the same code as at run time)."""
+    from netmon.infra import denylist
+    from netmon.infra.kinds.base import (
+        PARAM_KEY_RE,
+        KindFieldError,
+        join,
+        known_keys,
+        mapping,
+        param_ref,
+    )
+
+    if v is None:
+        return [], []
+    if not isinstance(v, list) or len(v) > MAX_TERMS:
+        raise KindFieldError(path, f"invalid value: must be a list of at most {MAX_TERMS} terms")
+    terms: list[dict[str, Any]] = []
+    params: list[tuple[str, str, tuple[str, ...]]] = []
+    for i, t in enumerate(v):
+        p = join(path, i)
+        d = mapping(t, p)
+        known_keys(d, p, ("property", "op", "value"))
+        for k in ("property", "op"):
+            if k not in d:
+                raise KindFieldError(p, f"missing key: {k}")
+        prop = d["property"]
+        if not isinstance(prop, str) or not IDENT_RE.match(prop):
+            raise KindFieldError(join(p, "property"), f"invalid property name: {prop}")
+        if denylist.wmi_property_denied(prop):
+            raise KindFieldError(join(p, "property"), denylist.wmi_message(prop))
+        op = d["op"]
+        if op not in ALL_OPS:
+            raise KindFieldError(
+                join(p, "op"), f"invalid value: must be one of {', '.join(ALL_OPS)}"
+            )
+        val = d.get("value")
+        ref = param_ref(val)
+        if ref is not None:
+            if not PARAM_KEY_RE.match(ref):
+                raise KindFieldError(
+                    join(p, "value"), f"invalid value: invalid parameter name: {ref}"
+                )
+            types = LIST_PARAM_TYPES if op == "in" else SCALAR_PARAM_TYPES
+            params.append((f"where[{i}].value", ref, types))
+            terms.append({"property": prop, "op": op, "value": {"param": ref}})
+            continue
+        norm = {
+            "property": prop,
+            "op": op,
+            "value": list(val) if isinstance(val, list | tuple) else val,
+        }
+        try:
+            term(norm)
+        except WqlError as exc:
+            raise KindFieldError(join(p, "value"), f"invalid value: {exc}") from None
+        terms.append(norm)
+    return terms, params

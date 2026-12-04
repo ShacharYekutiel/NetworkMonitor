@@ -71,11 +71,26 @@ def _upper_bound(terms: list[tuple[str, Version]]) -> Version | None:
     return min(highs) if highs else None
 
 
+_UNSET: Any = object()  # [infra-S3] a caller that passes no facts: platform rules not applied
+
+
+def _platform_ok(entry: Mapping[str, Any], facts: Any) -> bool:
+    """[infra-S3] A phases item with `platform` matches only a binding whose detected platform
+    fact is listed (Windows: ProductType; Server 2025 and Windows 11 24H2 share build 26100).
+    `facts` not passed (`_UNSET`): not applied (callers that predate S3)."""
+    allowed = entry.get("platform")
+    if not allowed or facts is _UNSET:
+        return True
+    have = (facts or {}).get("platform") if isinstance(facts, Mapping) or facts is None else None
+    return have is not None and str(have) in {str(a) for a in allowed}
+
+
 def version_status(
     meta: Mapping[str, Any],
     version: Version | None,
     today: date | None = None,
     phases: list[Mapping[str, Any]] | None = None,
+    facts: Any = _UNSET,
 ) -> str:
     """`supported` within a `supported_versions` range; `best_effort` below every range (or
     below `best_effort_below`); `newer` above every range; `unknown` without a detected
@@ -84,17 +99,25 @@ def version_status(
     `unknown` (it claims no support either way)."""
     if version is None:
         return "unknown"
+    ph = phases_of(meta) if phases is None else phases
+    excluded = {  # [infra-S3] ranges whose platform list does not hold the binding's platform
+        str(e.get("range")) for e in ph if not _platform_ok(e, facts)
+    }
     ranges = []
+    usable = []
     for r in meta.get("supported_versions") or []:
         try:
-            ranges.append(schema2.parse_range(r))
+            t = schema2.parse_range(r)
         except ValueError:
             continue
-    if any(schema2.range_matches(t, version) for t in ranges):
+        ranges.append(t)
+        if str(r) not in excluded:
+            usable.append(t)
+    if any(schema2.range_matches(t, version) for t in usable):
         # [infra-S1] S1 decision 6: a range whose counted support has ended is best effort
         # (by date alone; `today` None = the F0 rule); no counted phase = never "open"
         if today is not None:
-            entry = _phase_entry(phases_of(meta) if phases is None else phases, version)
+            entry = _phase_entry(ph, version, facts)
             if entry is not None and _ended(entry["phases"], today):
                 return "best_effort"
         return "supported"
@@ -122,8 +145,12 @@ def phases_of(snapshot_or_meta: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return list(snapshot_or_meta.get("support_phases") or [])
 
 
-def _phase_entry(phases: list[Mapping[str, Any]], version: Version) -> Mapping[str, Any] | None:
+def _phase_entry(
+    phases: list[Mapping[str, Any]], version: Version, facts: Any = _UNSET
+) -> Mapping[str, Any] | None:
     for entry in phases:
+        if not _platform_ok(entry, facts):
+            continue
         try:
             if schema2.range_matches(schema2.parse_range(entry["range"]), version):
                 return entry
@@ -140,13 +167,17 @@ def _ended(phases: list[Mapping[str, Any]], today: date) -> bool:
 
 
 def support(
-    phases: list[Mapping[str, Any]], version: Version | None, today: date, notice_days: int
+    phases: list[Mapping[str, Any]],
+    version: Version | None,
+    today: date,
+    notice_days: int,
+    facts: Any = _UNSET,
 ) -> dict[str, Any] | None:
     """api.md `Binding.support`: the support facts of the detected version today; None without
     a version or without phases for its range."""
     if version is None:
         return None
-    entry = _phase_entry(phases, version)
+    entry = _phase_entry(phases, version, facts)
     if entry is None:
         return None
     ps = list(entry["phases"])
@@ -218,6 +249,7 @@ def support_view(
     detected_text: str | None,
     stored_status: str | None,
     ctx: SupportCtx,
+    facts: Any = _UNSET,
 ) -> tuple[str | None, dict[str, Any] | None]:
     """(`version_status`, `support`) of a binding / preview computed at read time from the
     snapshot's phases, the detected version text and today (S1-17)."""
@@ -232,8 +264,8 @@ def support_view(
     phases = phases_of(snapshot)
     if parsed is None:
         return stored_status, None
-    status = version_status(meta, parsed, ctx.today, phases)
-    return status, support(phases, parsed, ctx.today, ctx.notice_days)
+    status = version_status(meta, parsed, ctx.today, phases, facts)
+    return status, support(phases, parsed, ctx.today, ctx.notice_days, facts)
 
 
 def _facts_match(when: Mapping[str, Any], facts: Mapping[str, Any] | None) -> bool:

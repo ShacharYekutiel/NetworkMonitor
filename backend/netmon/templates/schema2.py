@@ -89,6 +89,9 @@ MAX_CARD_FIELDS = 2
 MAX_VALUE_MAP = 100
 MAX_VERSION_RANGES = 50
 MAX_FACT_VALUES = 32
+MAX_PLATFORM_VALUES = 8  # [infra-S3] supported_versions[].platform
+MAX_EVENT_LOGS = 10  # [infra-S3] top-level event_logs
+BUILTIN_EVENT_LOGS = ("System", "Application")
 MAX_SUPPORT_PHASES = 6  # [infra-S1] S1 decision 6
 COVERAGE_NOTE_MAX = 300
 # [infra-S1] data-model § Support phases: the vendor support phases a range may list, and
@@ -1580,6 +1583,7 @@ TOP_KEYS = (
     "instance_param",
     "priority_class",
     "params",
+    "event_logs",  # [infra-S3] classic logs beyond System / Application an event_log may read
     "queries",
     "sensors",
     "instance_sets",
@@ -1657,7 +1661,7 @@ def _supported_item(v: Any, path: str) -> tuple[str, dict[str, Any] | None]:
     decision 6). Returns (range, normalised `{range, phases: [{phase, ends}]}` or None)."""
     if not isinstance(v, Mapping):
         return _range(v, path), None
-    lib._keys(v, path, ("range", "phases"), ("range", "phases"))
+    lib._keys(v, path, ("range", "phases", "platform"), ("range", "phases"))
     rng = _range(v["range"], join(path, "range"))
     ppath = join(path, "phases")
     items = _items(v["phases"], ppath, "support phases", MAX_SUPPORT_PHASES, 1)
@@ -1680,7 +1684,16 @@ def _supported_item(v: Any, path: str) -> tuple[str, dict[str, Any] | None]:
             raise TemplateError(
                 join(join(ppath, i), "ends"), "support phases must end in time order"
             )
-    return rng, {"range": rng, "phases": phases}
+    item: dict[str, Any] = {"range": rng, "phases": phases}
+    if v.get("platform") is not None:  # [infra-S3] only when declared (digests unchanged)
+        ppath = join(path, "platform")
+        plat = v["platform"]
+        if not isinstance(plat, list) or not 1 <= len(plat) <= MAX_PLATFORM_VALUES:
+            raise TemplateError(
+                ppath, f"invalid value: must be a list of 1-{MAX_PLATFORM_VALUES} items"
+            )
+        item["platform"] = [str(x) for x in lib._str_list(plat, ppath, 64)]
+    return rng, item
 
 
 def support_ends(phases: list[Mapping[str, Any]]) -> str | None:
@@ -1812,6 +1825,9 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     by_param = {p["key"]: p for p in params}
     out["params"] = params
     queries = _queries(data["queries"], ctx, by_param)
+    if data.get("event_logs") is not None:  # [infra-S3] present only when declared
+        out["event_logs"] = _event_logs(data["event_logs"])
+    _check_event_logs(queries, out.get("event_logs") or [])
     by_query = {q["id"]: q for q in queries}
     out["queries"] = queries
     out["version_probe"] = _version_probe(data.get("version_probe"), by_query)
@@ -1837,6 +1853,41 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     channels = {s["id"]: [c["key"] for c in s["channels"]] for s in (*sensors, *rollups)}
     out["dashboards"] = _dashboards(data.get("dashboards"), tid, channels, {v["id"] for v in views})
     return copy.deepcopy(out)
+
+
+def _event_logs(v: Any) -> list[str]:
+    """[infra-S3] `event_logs: [name]` (≤ 10 classic log names)."""
+    from netmon.infra.kinds.event_log import LOG_RE
+
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_EVENT_LOGS:
+        raise TemplateError(
+            "event_logs", f"invalid value: must be a list of 1-{MAX_EVENT_LOGS} log names"
+        )
+    out: list[str] = []
+    for i, name in enumerate(v):
+        if not isinstance(name, str) or not LOG_RE.match(name):
+            raise TemplateError(join("event_logs", i), f"invalid event log name: {name}")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _check_event_logs(queries: list[dict[str, Any]], declared: list[str]) -> None:
+    """[infra-S3] An `event_log` query reads `System`, `Application` or a declared log."""
+    allowed = {*BUILTIN_EVENT_LOGS, *declared}
+    for i, q in enumerate(queries):
+        parts = [(join("queries", i), q)] + [
+            (join(join(join("queries", i), "variants"), j), var)
+            for j, var in enumerate(q.get("variants") or [])
+        ]
+        for path, part in parts:
+            if part.get("kind") != "event_log":
+                continue
+            log = (part.get("fields") or {}).get("log")
+            if log not in allowed:
+                raise TemplateError(
+                    join(path, "log"), f"event log {log} is not declared in event_logs"
+                )
 
 
 # ------------------------------------------------------------------ helpers for bindings

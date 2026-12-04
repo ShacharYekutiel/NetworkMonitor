@@ -54,3 +54,43 @@ def method(namespace: str, cls: str, name: str, args: dict[str, Any]) -> Method:
         if isinstance(v, bool) or not isinstance(v, typ):
             raise NotCatalogued(f"{cls}.{name}: {a} must be {typ.__name__}")
     return m
+
+
+# ------------------------------------------------------------------ [S3-03] wmi_method_read refs
+# A template names a ref and its `args.key` (one of the allowed keys, exactly) and, for a value
+# read, `args.value` (one of the allowed value names). `registry.check_access` is code-only
+# (the privilege check), never a template ref.
+ALLOWED_KEYS = (
+    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing",
+    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update",
+    r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager",
+    r"HKLM\SOFTWARE\Microsoft\Updates",
+)
+ALLOWED_VALUES = ("PendingFileRenameOperations", "UpdateExeVolatile")
+
+
+@dataclass(frozen=True)
+class Ref:
+    ref: str
+    method: str
+    takes_value: bool
+    row_fields: tuple[str, ...]
+
+
+REFS: dict[str, Ref] = {
+    r.ref: r
+    for r in (
+        Ref("registry.enum_key", "EnumKey", False, ("name",)),
+        Ref("registry.get_dword", "GetDWORDValue", True, ("present", "value")),
+        Ref("registry.get_string", "GetStringValue", True, ("present", "value")),
+        Ref("registry.get_multi_string", "GetMultiStringValue", True, ("present", "value")),
+    )
+}
+CODE_ONLY_REFS = ("registry.check_access",)
+HIVES = {"HKLM": HKLM}
+
+
+def split_key(key: str) -> tuple[int, str]:
+    """`HKLM\\SOFTWARE\\…` → (hDefKey, sub key)."""
+    hive, _, sub = key.partition("\\")
+    return HIVES[hive], sub

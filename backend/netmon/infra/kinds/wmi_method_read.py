@@ -1,0 +1,121 @@
+"""[infra-S3] S3-03 kind `wmi_method_read` (R1, **reference only**; source `winrm`; architecture
+§ IT.8.4): a registry read through `StdRegProv`, only as a catalog reference.
+
+Fields (in every file, shipped included): `ref` ∈ `registry.enum_key`, `registry.get_dword`,
+`registry.get_string`, `registry.get_multi_string`; `args.key` exactly one of the catalog's
+allowed keys (`netmon.infra.winrm.catalog.ALLOWED_KEYS`); `args.value` (value reads only) one of
+`catalog.ALLOWED_VALUES`. `registry.check_access` is code-only (the privilege check).
+
+Rows: `enum_key` → one row `{name}` per sub key; a value read → one row `{present, value}`
+(`present: false` when the key or value does not exist — ReturnValue 2 — which is an answer,
+not an error). ReturnValue 5 → `denied`; any other non-zero ReturnValue → `error`."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping
+from typing import Any
+
+from netmon.infra.collector.interface import ExecCtx, QueryResult, ResolvedQuery, clip_cell
+from netmon.infra.kinds import wmi_class as wc
+from netmon.infra.kinds.base import KindFieldError, ValidatedFields, join, known_keys, mapping
+from netmon.infra.winrm import catalog
+
+KEYS = ("ref", "args")
+NOT_FOUND = 2
+ACCESS_DENIED = 5
+
+
+def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
+    d = mapping(fields, path)
+    known_keys(d, path, KEYS)
+    if "ref" not in d:
+        raise KindFieldError(path, "missing key: ref")
+    r = catalog.REFS.get(d["ref"]) if isinstance(d["ref"], str) else None
+    if r is None:
+        raise KindFieldError(join(path, "ref"), f"unknown wmi_method_read reference: {d['ref']}")
+    apath = join(path, "args")
+    args = mapping(d.get("args"), apath)
+    known_keys(args, apath, ("key", "value") if r.takes_value else ("key",))
+    if args.get("key") not in catalog.ALLOWED_KEYS:
+        raise KindFieldError(
+            join(apath, "key"), f"invalid value: key not in the catalog: {args.get('key')}"
+        )
+    out: dict[str, Any] = {"ref": r.ref, "args": {"key": args["key"]}}
+    if r.takes_value:
+        if args.get("value") not in catalog.ALLOWED_VALUES:
+            raise KindFieldError(
+                join(apath, "value"),
+                f"invalid value: value not in the catalog: {args.get('value')}",
+            )
+        out["args"]["value"] = args["value"]
+    return ValidatedFields(fields=out, row_fields=r.row_fields)
+
+
+async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    from netmon.infra.winrm import run, wsman
+    from netmon.infra.winrm import session as ws
+
+    started = time.perf_counter()
+    r = catalog.REFS[str(q.fields["ref"])]
+    a = q.fields.get("args") or {}
+    client = getattr(session, "client", None)
+    if client is None:
+        return run.result(q, started, "error", message="the WinRM session is not open")
+    hive, sub = catalog.split_key(str(a["key"]))
+    call: dict[str, Any] = {"hDefKey": hive, "sSubKeyName": sub}
+    if r.takes_value:
+        call["sValueName"] = str(a["value"])
+    try:
+        out = await client.invoke(
+            "root/default", "StdRegProv", r.method, call, ws.limits(ctx, q.timeout_s)
+        )
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
+    rv = run.value(out.get("ReturnValue"))
+    if rv == ACCESS_DENIED:
+        return run.result(q, started, "denied", message=f"access denied reading {a['key']}")
+    if r.takes_value:
+        if rv == NOT_FOUND:
+            return run.result(q, started, "ok", rows=[{"present": False, "value": None}])
+        if rv != 0:
+            return run.result(q, started, "error", message=f"{r.method} returned {rv}")
+        v = next((out[k] for k in ("uValue", "sValue") if k in out), None)
+        if v is None:
+            v = next((x for k, x in out.items() if k != "ReturnValue"), None)
+        v = run.value(v)
+        if isinstance(v, list):
+            v = "\n".join(str(x) for x in v)
+        return run.result(
+            q, started, "ok", rows=[{"present": True, "value": clip_cell(v, ctx.cell_max_chars)}]
+        )
+    if rv == NOT_FOUND:
+        return run.result(q, started, "ok", rows=[])
+    if rv != 0:
+        return run.result(q, started, "error", message=f"{r.method} returned {rv}")
+    names = out.get("sNames")
+    names = names if isinstance(names, list) else ([] if names is None else [names])
+    rows = [{"name": clip_cell(str(n), ctx.cell_max_chars)} for n in names][: ctx.query_max_rows]
+    return run.result(q, started, "ok", rows=rows, truncated=len(names) > ctx.query_max_rows)
+
+
+def describe(fields: Mapping[str, Any]) -> str:
+    """`Registry registry.get_dword HKLM\\…\\Updates UpdateExeVolatile`."""
+    a = fields.get("args") or {}
+    tail = f" {a['value']}" if a.get("value") else ""
+    return f"Registry {fields.get('ref')} {a.get('key')}{tail}"
+
+
+def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
+    key = (fields.get("args") or {}).get("key")
+    return wc.grant("root/default", f"the registry key {key}", f"מפתח הרישום {key}")
+
+
+session_factory = wc.session_factory
+
+FIELD_INFO: tuple[dict[str, Any], ...] = (
+    {"name": "ref", "type": "enum", "required": True,
+     "help": {"en": ", ".join(catalog.REFS), "he": ", ".join(catalog.REFS)}},
+    {"name": "args", "type": "object", "required": False,
+     "help": {"en": "{key, value?} from the catalog", "he": "{key, value?} מתוך הקטלוג"}},
+)  # fmt: skip

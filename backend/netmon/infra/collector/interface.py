@@ -346,6 +346,7 @@ class ExecCtx:
     # [infra-S3] WS-Man limits (data-model § [infra-S3] Settings keys)
     winrm_max_envelope_bytes: int = 512_000  # infra_winrm_max_envelope_bytes
     winrm_max_elements: int = 100  # infra_winrm_max_elements
+    eventlog_lookback_s: float = 900.0  # infra_eventlog_lookback_s
 
 
 class SourceSession(Protocol):
