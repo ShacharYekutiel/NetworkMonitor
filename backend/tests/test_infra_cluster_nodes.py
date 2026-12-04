@@ -63,8 +63,10 @@ async def _set_nodes(rt: Any, bid: int, cluster: int, nodes: dict[str, bool]) ->
 
 async def _cluster(rt: Any, admin: httpx.AsyncClient, host: str = "clu.example.test") -> tuple:
     clu = await make_device(admin, name="clu", host=host, infra_kind="service")
+    seed = await make_device(admin, name="seed-srv", host="192.0.2.140", infra_kind="server")
     r = await admin.post(f"/api/devices/{clu['id']}/bindings",
-                         json={"template_id": "windows_failover_cluster"})  # fmt: skip
+                         json={"template_id": "windows_failover_cluster",
+                               "cluster": {"seed_device_id": seed["id"]}})  # fmt: skip
     assert r.status_code == 201, r.text
     bid = int(r.json()["id"])
     async with rt.sessionmaker() as s:
@@ -74,6 +76,7 @@ async def _cluster(rt: Any, admin: httpx.AsyncClient, host: str = "clu.example.t
             {"b": bid, "f": host},
         )  # fmt: skip
         await s.commit()
+    clu["seed"] = seed["id"]
     return clu, bid
 
 
@@ -128,14 +131,15 @@ async def test_preview_confirm_notices_unlink(rt: Any, servers: httpx.AsyncClien
     assert tuple(dev) == ("node3", "node3.example.test", "server")
     assert await _members(rt, bid) == {n1["id"]: "NODE1", created: "node3"}
     src = await _source(rt, bid)
-    assert src.node_order == [n1["id"], created] and src.created_nodes == [created]
+    seed = clu["seed"]  # the bind's seed starts the order
+    assert src.node_order == [seed, n1["id"], created] and src.created_nodes == [created]
     assert src.nodes_confirmed_at is not None
     rows = await _q(rt, "SELECT action FROM audit_log WHERE action LIKE 'infra_cluster.%'")
     assert [r.action for r in rows] == ["infra_cluster.nodes_confirm"]
     # repeatable: nothing new
     res = await nodes_svc.confirm(rt.sessionmaker, rt, bid, group_id=gid)
     assert (res.created, res.linked) == ([], [])
-    assert (await _source(rt, bid)).node_order == [n1["id"], created]
+    assert (await _source(rt, bid)).node_order == [seed, n1["id"], created]
     # a new node: one infra_sync event, nothing created; announced once
     await _set_nodes(rt, bid, clu["id"], {"node5": True})
     n_dev = await _devices(rt)
@@ -169,7 +173,7 @@ async def test_preview_confirm_notices_unlink(rt: Any, servers: httpx.AsyncClien
         assert not await nodes_svc.unlink(s, rt, bid, n1["id"], audit.AuditCtx.system(rt))
         await s.commit()
     assert n1["id"] not in await _members(rt, bid)
-    assert (await _source(rt, bid)).node_order == [created]
+    assert (await _source(rt, bid)).node_order == [seed, created]
     assert len(await _q(rt, "SELECT 1 FROM devices WHERE id = :d", d=n1["id"])) == 1
 
 

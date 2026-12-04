@@ -98,7 +98,11 @@ async def _preview(
     lang: str,
     template: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    via: Device | None = None,
 ) -> dict[str, Any]:
+    """`via`: [infra-S4] the device the queries run on (a cluster's seed node), else `device`."""
+    from netmon.infra.servers import cluster_bind
+
     ctx = await _exec_ctx(session)
     cap = await svc.setting(session, "infra_set_max_instances")
     new_sources = await _new_status_sources(session, device.id, snapshot)
@@ -113,8 +117,13 @@ async def _preview(
         vsphere=await vsphere_bind.preview_hook(session, device, snapshot),  # [infra-S1] S1-14
         storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
         winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
+        cluster=(  # [infra-S4] S4-07
+            await cluster_bind.preview_hook(session, device.id, via.id, snapshot)
+            if via is not None
+            else None
+        ),
     )
-    runner = await _runner(session, device, ctx, snapshot)
+    runner = await _runner(session, via or device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
     out = await pv.run_preview(inp, runner)
     out.setdefault("companions", [])  # [infra-S3] S3-12: always present
@@ -124,6 +133,7 @@ async def _preview(
 
 
 async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.ProbeOutcome:
+    """`device`: where the queries run ([infra-S4] a cluster's seed node, never the cluster)."""
     ctx = await _exec_ctx(session)
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()
@@ -206,8 +216,18 @@ async def create_binding(
     snapshot = svc.snapshot_or_error(template, params, limit)
     # [infra-S3] S3-12 companions: validated (422 at ["body","companions",i,...]) before anything
     comps = await _companions(session, rt, device, template, ikey, body.companions or [], list_cap)
+    # [infra-S4] S4-07 a cluster is read through its seed node only (never its own host)
+    from netmon.infra.servers import cluster_bind
+
+    cluster_bind.check_body(template, body.cluster)
+    seed = (
+        await cluster_bind.seed_device(session, body.cluster, device.id)
+        if body.cluster is not None
+        else None
+    )
+    seed_id = seed.id if seed is not None else None  # (the device rows expire at a rollback)
     if body.dry_run:
-        out = await _preview(session, device, snapshot, lang, template, params)
+        out = await _preview(session, device, snapshot, lang, template, params, via=seed)
         out["companions"] = []
         for ct, cparams, _ck, csnap in comps:
             device = await svc.device_or_404(session, device_id)
@@ -229,7 +249,12 @@ async def create_binding(
     winrm_report = await server_bind.before_bind(session, device, body.winrm)  # [infra-S3]
     if winrm_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
-    probe = await _probe(session, device, snapshot)
+    probe = await _probe(session, seed or device, snapshot)
+    about = None
+    if seed is not None:  # [infra-S4] 422 seed_not_cluster_node before anything is created
+        seed = await svc.device_or_404(session, seed_id)
+        about = await cluster_bind.read_about(session, seed, snapshot, probe)
+        seed = await svc.device_or_404(session, seed_id)
     comp_probes = []  # [infra-S3] S3-12 each companion's own probe, before anything is created
     for _ct, _cp, _ck, csnap in comps:
         device = await svc.device_or_404(session, device_id)
@@ -279,6 +304,8 @@ async def create_binding(
     await storage_bind.after_bind(session, rt, b, device, storage_report, actx)  # [infra-S2]
     await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
     await server_bind.after_bind(session, rt, b, device, winrm_report, actx)  # [infra-S3] S3-09
+    if seed is not None:  # [infra-S4] S4-07 the cluster source row, the bind-time node choice
+        await cluster_bind.after_bind(session, b, seed, about, body.cluster, actx)
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     # [infra-S3] S3-12 companions in the same transaction (all or nothing)
     comp_ids = [
@@ -597,6 +624,18 @@ async def delete_binding(
                 ["query", "devices"],
                 "required for a vCenter with host or promoted VM devices: keep (the devices stay "
                 "as ordinary devices; they are no longer linked to vCenter), pause or delete",
+            )
+    elif (b.resolved or {}).get("members"):  # [infra-S4] a cluster: the node devices it created
+        from netmon.infra.servers import cluster as cluster_nodes
+
+        cp = await cluster_nodes.unbind_plan(session, b.id)
+        vs = inv_hosts.UnbindPlan(created=cp.created, linked=cp.linked)
+        if (vs.created or vs.linked) and devices is None:
+            raise validation_error(
+                ["query", "devices"],
+                "required for a cluster with node devices: keep (the devices stay as ordinary "
+                "devices; they are no longer members), pause or delete (only the devices this "
+                "cluster created)",
             )
     elif b.via_binding_id is not None:  # a host's via-binding: its vCenter's lock first
         from netmon.infra.inventory import locks

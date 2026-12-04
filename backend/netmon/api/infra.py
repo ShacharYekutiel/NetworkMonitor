@@ -325,11 +325,22 @@ async def collection(device_id: int, _: Viewer, rt: RT, session: DB) -> dict[str
     }
     glob = await backoff.global_pauses(session, paused_refs, now)
     items = []
+    # [infra-S4] a cluster device: the node that served (present only on cluster devices)
+    from netmon.infra.servers import cluster as cluster_nodes
+
+    via = await cluster_nodes.via_of(session, [device_id]) if rows else {}
     for r in rows:
         g = glob.get(r.credential_ref) if r.credential_ref in paused_refs else None
-        items.append(
-            texts.state_out(r._mapping, labels, now=now, pause_until=g, everywhere=g is not None)  # noqa: SLF001
+        item = texts.state_out(
+            r._mapping,  # noqa: SLF001
+            labels,
+            now=now,
+            pause_until=g,
+            everywhere=g is not None,
         )
+        if r.source == "winrm" and device_id in via:
+            item["via_device_id"], item["via_device_name"] = via[device_id]
+        items.append(item)
     return {"items": items}
 
 

@@ -87,10 +87,19 @@ async def servers_list(
     cursor: Annotated[str | None, Query(max_length=1024)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     state: Annotated[Literal["blocked", "excess", "unknown"] | None, Query()] = None,
+    cluster_member: Annotated[bool | None, Query()] = None,  # [infra-S4] reading S4-F1
+    sort: Annotated[Literal["name", "cluster_member"] | None, Query()] = None,
 ) -> dict[str, Any]:
     """Every server with a `winrm` binding (every device is visible to every user today),
-    ordered by device name; `privileges.excess` only for admins."""
-    after = hosts.decode_cursor(cursor) if cursor else None
+    ordered by device name (`sort=cluster_member`: cluster members first, then by name);
+    `privileges.excess` only for admins."""
+    by_member = sort == "cluster_member"
+    after = member = None
+    if cursor:
+        name, did, member = hosts.decode_cursor_member(cursor)
+        after = (name, did)
+        if by_member and member is None:
+            member = False
     items = await hosts.page(
         session,
         rt,
@@ -99,11 +108,19 @@ async def servers_list(
         state=state,
         after=after,
         limit=limit + 1,
+        cluster_member=cluster_member,
+        sort=sort,
+        after_member=member,
     )
     nxt = None
     if len(items) > limit:
         items = items[:limit]
-        nxt = hosts.encode_cursor(items[-1]["device_name"], items[-1]["device_id"])
+        last = items[-1]
+        nxt = hosts.encode_cursor(
+            last["device_name"],
+            last["device_id"],
+            (last["cluster_member"] is not None) if by_member else None,
+        )
     return {"items": items, "next_cursor": nxt}
 
 

@@ -572,3 +572,138 @@ async def notices(rt: Any, bid: int) -> tuple[list[str], list[str]]:
     events_svc.published(rt, evs)
     _changed(rt, bid, [])
     return added_now, evicted_now
+
+
+# ---------------------------------------------------------------- [S4-07] ClusterSource
+async def cluster_binding_ids(session: Any) -> list[int]:
+    rows = await session.execute(
+        text(
+            "SELECT b.id FROM template_bindings b JOIN devices d ON d.id = b.device_id "
+            "WHERE b.resolved ? 'members' ORDER BY lower(d.name), b.id"
+        )
+    )
+    return [int(r.id) for r in rows]
+
+
+async def via_of(session: Any, device_ids: Iterable[int]) -> dict[int, tuple[int, str]]:
+    """cluster device id -> (the node that served its last collection, its name)."""
+    ids = sorted(set(device_ids))
+    if not ids:
+        return {}
+    rows = await session.execute(
+        text(
+            "SELECT b.device_id, cs.collection_device_id AS via, n.name FROM template_bindings b "
+            "JOIN infra_cluster_sources cs ON cs.binding_id = b.id "
+            "JOIN devices n ON n.id = cs.collection_device_id "
+            "WHERE b.device_id = ANY(:ids) AND b.resolved ? 'members'"
+        ),
+        {"ids": ids},
+    )
+    return {int(r.device_id): (int(r.via), r.name) for r in rows}
+
+
+async def source_out(session: Any, rt: Any, bid: int) -> dict[str, Any] | None:
+    """api.md `ClusterSource` (None: no such binding; raise nothing)."""
+    from netmon.infra import credentials as cr
+    from netmon.infra import texts
+    from netmon.infra.bindings import version as ver
+    from netmon.infra.servers import servers_on
+
+    row = await cluster_row(session, bid)
+    if row is None or not row.is_cluster:
+        return None
+    b = (
+        await session.execute(
+            text(
+                "SELECT b.resolved, b.detected_version, b.version_status, b.detected_facts, "
+                "cs.cluster_name, cs.functional_level, cs.quorum_type, cs.node_failures, "
+                "cs.collection_device_id, cd.name AS collection_name "
+                "FROM template_bindings b "
+                "LEFT JOIN infra_cluster_sources cs ON cs.binding_id = b.id "
+                "LEFT JOIN devices cd ON cd.id = cs.collection_device_id WHERE b.id = :b"
+            ),
+            {"b": bid},
+        )
+    ).one()
+    now = rt.clock.now()
+    sctx = await ver.support_ctx(session, now)
+    status, support = ver.support_view(
+        _json(b.resolved) or {}, b.detected_version, b.version_status, sctx,
+        facts=_json(b.detected_facts),
+    )  # fmt: skip
+    items = await preview(session, bid)
+    order = [int(x) for x in (_json(row.node_order) or []) if isinstance(x, int)]
+    failures = [
+        {"device_id": int(k), "at": v.get("at"), "step": v.get("step"), "class": v.get("class")}
+        for k, v in sorted((_json(b.node_failures) or {}).items())
+        if str(k).isdigit() and isinstance(v, Mapping)
+    ]
+    st = (
+        await session.execute(
+            text("SELECT * FROM infra_collection_state WHERE device_id = :d AND source = 'winrm'"),
+            {"d": row.device_id},
+        )
+    ).first()
+    collection = None
+    if st is not None:
+        labels = await cr.credential_labels(session, {st.credential_ref} - {None})
+        collection = texts.state_out(st._mapping, labels, now=now)  # noqa: SLF001
+        collection["via_device_id"] = b.collection_device_id
+        collection["via_device_name"] = b.collection_name
+    confirmed = row.nodes_confirmed_at is not None
+    return {
+        "binding_id": bid,
+        "device_id": int(row.device_id),
+        "device_name": row.name,
+        "cluster": {
+            "name": b.cluster_name,
+            "fqdn": row.cluster_fqdn,
+            "functional_level": b.functional_level,
+            "quorum_type": b.quorum_type,
+        },
+        "version_status": status,
+        "support": support,
+        "nodes": [i.out() for i in items],
+        "node_order": order,
+        "collection_device": (
+            {"id": int(b.collection_device_id), "name": b.collection_name}
+            if b.collection_device_id is not None
+            else None
+        ),
+        "node_failures": failures,
+        "new_nodes": (
+            sum(1 for i in items if i.device_id is None and i.present) if confirmed else 0
+        ),
+        "evicted_with_device": sum(1 for i in items if i.device_id is not None and not i.present),
+        "stale": not servers_on(rt) or st is None or st.state != "ok",
+        "collection": collection,
+    }
+
+
+async def set_order(session: Any, rt: Any, bid: int, device_ids: list[int], ctx: Any) -> None:
+    """`PUT …/node-order`: a permutation of the member devices (else 422)."""
+    from netmon.api.errors import validation_error
+    from netmon.services import audit
+
+    row = await cluster_row(session, bid)
+    mem = await members(session, bid)
+    if len(device_ids) != len(set(device_ids)) or set(device_ids) != set(mem):
+        raise validation_error(
+            ["body", "device_ids"], "must list each member device of the cluster exactly once"
+        )
+    old = [int(x) for x in (_json(row.node_order) or []) if isinstance(x, int)]
+    await session.execute(
+        text(
+            "INSERT INTO infra_cluster_sources AS s (binding_id, node_order) "
+            "VALUES (:b, CAST(:o AS jsonb)) ON CONFLICT (binding_id) DO UPDATE "
+            "SET node_order = EXCLUDED.node_order"
+        ),
+        {"b": bid, "o": json.dumps(device_ids)},
+    )
+    await audit.record(
+        session,
+        ctx,
+        "infra_cluster.node_order",
+        audit.entity("device", row.device_id, row.name, device_id=row.device_id),
+        {"binding_id": [None, bid], "node_order": [old, device_ids]},
+    )

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from netmon.schemas.dashboards import OwnerIn
+from netmon.schemas.infra_clusters import ClusterBindIn
 
 InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]
 
@@ -65,6 +66,7 @@ class BindingCreate(_In):
     storage: StorageBindIn | None = None  # [infra-S2] S2-09
     winrm: WinrmBindIn | None = None  # [infra-S3] S3-09
     companions: list[CompanionIn] | None = Field(default=None, max_length=4)  # [infra-S3] S3-12
+    cluster: ClusterBindIn | None = None  # [infra-S4] S4-07 (windows_failover_cluster)
 
 
 class BindingPatch(_In):

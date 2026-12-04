@@ -45,8 +45,10 @@ def is_winrm(resolved: Mapping[str, Any] | None) -> bool:
 
 # ---------------------------------------------------------------- lifecycle
 async def binding_created(session: Any, b: Any) -> None:
-    """The first `winrm` binding of a device creates its row (later ones keep it)."""
-    if is_winrm(b.resolved):
+    """The first `winrm` binding of a device creates its row (later ones keep it); [infra-S4]
+    never for a cluster binding (the cluster device is not a server: it is read through its
+    nodes)."""
+    if is_winrm(b.resolved) and not (b.resolved or {}).get("members"):
         await session.execute(
             text(
                 "INSERT INTO infra_winrm_hosts (device_id) VALUES (:d) "
@@ -114,21 +116,37 @@ async def apply_result(session: Any, rt: Any, dev: Any, res: Any) -> bool:
 
 
 # ---------------------------------------------------------------- WinrmHost out
-def encode_cursor(name: str, device_id: int) -> str:
-    raw = json.dumps([name, device_id]).encode()
+def encode_cursor(name: str, device_id: int, member: bool | None = None) -> str:
+    """[infra-S4] `member`: the row's cluster membership when sorted by `cluster_member`."""
+    doc: list[Any] = [name, device_id] if member is None else [name, device_id, bool(member)]
+    raw = json.dumps(doc).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def decode_cursor(cursor: str) -> tuple[str, int]:
+    return decode_cursor_member(cursor)[:2]  # type: ignore[return-value]
+
+
+def decode_cursor_member(cursor: str) -> tuple[str, int, bool | None]:
     from netmon.api.errors import ApiError
 
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        name, did = json.loads(raw)
-        return str(name), int(did)
+        doc = json.loads(raw)
+        if len(doc) == 2:
+            return str(doc[0]), int(doc[1]), None
+        name, did, member = doc
+        return str(name), int(did), bool(member)
     except Exception:  # noqa: BLE001
         raise ApiError(400, "invalid_cursor", "Malformed cursor") from None
 
+
+# [infra-S4] reading S4-F1: a cluster member by the `member_of` relation (S4-06) or, before
+# that, by the server binding's S4-04 fact; derived in the page statement (no statement per row)
+CLUSTER_TEMPLATE = "windows_failover_cluster"
+CLUSTER_MEMBER = (
+    "(cm.cid IS NOT NULL OR COALESCE(wb.detected_facts->'cluster_member' = 'true'::jsonb, false))"
+)
 
 PAGE_SQL = f"""
 SELECT h.*, d.name AS device_name, u.username AS accepted_by_name,
@@ -137,7 +155,8 @@ SELECT h.*, d.name AS device_name, u.username AS accepted_by_name,
        up.status AS up_status, up.enabled AS up_enabled, up.last_check_at AS up_at,
        up.value AS up_value,
        pr.status AS pr_status, pr.enabled AS pr_enabled, pr.last_check_at AS pr_at,
-       pr.ch AS pr_channels
+       pr.ch AS pr_channels, cm.cid AS cm_device_id, cm.cname AS cm_name,
+       {CLUSTER_MEMBER} AS cm_member
 FROM infra_winrm_hosts h
 JOIN devices d ON d.id = h.device_id
 LEFT JOIN users u ON u.id = h.risk_accepted_by
@@ -159,6 +178,14 @@ LEFT JOIN LATERAL (
     WHERE wb.id IS NOT NULL AND s.device_id = h.device_id
       AND s.config->>'binding_id' = wb.id::text AND s.config->>'sensor' = 'pending_reboot'
     GROUP BY s.id ORDER BY s.id LIMIT 1) pr ON true
+LEFT JOIN LATERAL (
+    SELECT r.to_device_id AS cid, COALESCE(cs.cluster_name, cd.name) AS cname
+    FROM infra_relations r
+    JOIN template_bindings cb ON cb.id = r.binding_id AND cb.template_id = '{CLUSTER_TEMPLATE}'
+    JOIN devices cd ON cd.id = r.to_device_id
+    LEFT JOIN infra_cluster_sources cs ON cs.binding_id = cb.id
+    WHERE r.from_device_id = h.device_id AND r.kind = 'member_of' AND r.source = 'winrm'
+    ORDER BY r.id LIMIT 1) cm ON true
 """  # noqa: S608 - code constants only
 
 
@@ -202,6 +229,9 @@ async def page(
     state: str | None = None,
     after: tuple[str, int] | None = None,
     limit: int = 200,
+    cluster_member: bool | None = None,
+    sort: str | None = None,
+    after_member: bool | None = None,
 ) -> list[dict[str, Any]]:
     """`WinrmHost[]` ordered by device name, id: one statement for the rows and their header
     fields, one for the page's collection states (with the protection setting and the support
@@ -228,11 +258,19 @@ async def page(
             "h.privilege_state = 'excess' AND h.risk_accepted_digest IS DISTINCT FROM "
             "h.privileges_digest"
         )
+    if cluster_member is not None:  # [infra-S4]
+        where.append(CLUSTER_MEMBER if cluster_member else f"NOT {CLUSTER_MEMBER}")
+    by_member = sort == "cluster_member"  # [infra-S4] members first, then name
     if after is not None:
-        where.append("(d.name, d.id) > (:an, :ai)")
+        if by_member:
+            where.append(f"(NOT {CLUSTER_MEMBER}, d.name, d.id) > (:am, :an, :ai)")
+            params["am"] = not after_member
+        else:
+            where.append("(d.name, d.id) > (:an, :ai)")
         params["an"], params["ai"] = after
     sql = PAGE_SQL + (" WHERE " + " AND ".join(where) if where else "")
-    sql += " ORDER BY d.name, d.id LIMIT :n"
+    order = f"NOT {CLUSTER_MEMBER}, d.name, d.id" if by_member else "d.name, d.id"
+    sql += f" ORDER BY {order} LIMIT :n"
     rows = (await session.execute(text(sql), params)).all()
     return await _out(session, rt, rows, admin=admin, protection=protection)
 
@@ -305,6 +343,12 @@ async def _out(
                     "digest": accepted,
                     "current": accepted is not None and accepted == rep["digest"],
                 },
+                # [infra-S4] reading S4-F1 (both null: the S4-04 fact, not set up yet)
+                "cluster_member": (
+                    {"cluster_device_id": r.cm_device_id, "cluster_name": r.cm_name}
+                    if r.cm_member
+                    else None
+                ),
                 "stale": not servers_on(rt) or st is None or st.state != "ok" or blocking_now,
                 "collection": (
                     texts.state_out(st._mapping, labels, now=now)  # noqa: SLF001

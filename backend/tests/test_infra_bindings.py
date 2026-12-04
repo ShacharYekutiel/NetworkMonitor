@@ -256,9 +256,11 @@ async def test_preview_supported_version(
         "vsphere",  # [infra-S1] S1-14: null for every template but the vSphere ones
         "storage",  # [infra-S2] S2-09: null for every template but netapp_ontap
         "winrm",  # [infra-S3] S3-09: null for templates of another source
+        "cluster",  # [infra-S4] S4-07: null for every template but the cluster one
         "companions",  # [infra-S3] S3-12: [] without companions
     }
     assert p["vsphere"] is None and p["storage"] is None and p["winrm"] is None
+    assert p["cluster"] is None
     assert (p["template_id"], p["template_version"]) == (TID, 1)
     assert p["params"] == {"port": appliance.port, "service_prefix_excluded": "test_"}
     assert (p["detected_version"], p["version_status"]) == ("2.4.1", "supported")

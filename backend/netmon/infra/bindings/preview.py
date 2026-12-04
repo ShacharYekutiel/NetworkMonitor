@@ -224,6 +224,10 @@ class PreviewInput:
     winrm: Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None = (
         None
     )
+    # [infra-S4] S4-07 the `cluster` block (same contract as `storage`); None: `cluster: null`
+    cluster: Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None = (
+        None
+    )
 
 
 async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
@@ -236,6 +240,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     vsphere_block = None
     storage_block = None
     winrm_block = None
+    cluster_block = None
     try:
         probe = await probe_version(snap, runner, deadline)
         results: dict[str, QueryResult] = {}
@@ -293,6 +298,8 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
             storage_block = await inp.storage(runner, deadline, results)
         if inp.winrm is not None:  # [infra-S3] S3-09
             winrm_block = await inp.winrm(runner, deadline, results)
+        if inp.cluster is not None:  # [infra-S4] S4-07
+            cluster_block = await inp.cluster(runner, deadline, results)
     finally:
         await runner.close()
 
@@ -362,8 +369,10 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         "warnings": warnings
         + list((vsphere_block or {}).pop("warnings", []))
         + list((storage_block or {}).pop("warnings", []))
-        + list((winrm_block or {}).pop("warnings", [])),
+        + list((winrm_block or {}).pop("warnings", []))
+        + list((cluster_block or {}).pop("warnings", [])),
         "vsphere": vsphere_block,  # [infra-S1] S1-14: null for every other template
         "storage": storage_block,  # [infra-S2] S2-09: null for every other template
         "winrm": winrm_block,  # [infra-S3] S3-09: null for templates of another source
+        "cluster": cluster_block,  # [infra-S4] S4-07: null for every other template
     }

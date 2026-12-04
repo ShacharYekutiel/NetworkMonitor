@@ -227,7 +227,8 @@ async def test_plan_nodes_and_store_the_pass(rt: Any, servers: httpx.AsyncClient
         for i in (1, 2, 3)
     ]
     r = await admin.post(f"/api/devices/{clu['id']}/bindings",
-                         json={"template_id": "windows_failover_cluster"})  # fmt: skip
+                         json={"template_id": "windows_failover_cluster",
+                               "cluster": {"seed_device_id": nodes[0]["id"]}})  # fmt: skip
     assert r.status_code == 201, r.text
     bid = int(r.json()["id"])
     n1, n2, n3 = (n["id"] for n in nodes)
