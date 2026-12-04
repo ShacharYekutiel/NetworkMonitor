@@ -14,7 +14,9 @@ import { l10n } from '../../dash/widgetUtil';
 import { RADIO } from '../../kit';
 import { useToast } from '../../toast';
 import { Button, ErrorBox, Loading, Modal } from '../../ui';
+import { SHAREPOINT_FARM_TEMPLATE } from '../../../api/infraSharePoint';
 import { removedItems } from './objectList';
+import { useSharePointParamExtras } from './SharePointBindBlock';
 import {
   paramErrors,
   ParamsForm,
@@ -65,7 +67,9 @@ export function ParamsEditDialog({ b, onClose }: { b: Binding; onClose: () => vo
   });
   const next = () => paramsBody(params, values);
   const removed = removedItems(params, b.params, next());
-  const invalid = Object.keys(paramErrors(params, values)).length > 0;
+  // [infra-S7] the SharePoint farm's web applications editor and content-database count
+  const extras = useSharePointParamExtras(b.template_id === SHAREPOINT_FARM_TEMPLATE);
+  const invalid = Object.keys(paramErrors(params, values, undefined, extras)).length > 0;
   const onSave = () => {
     const body: Body = { params: next() };
     if (removed.length) {
@@ -103,6 +107,7 @@ export function ParamsEditDialog({ b, onClose }: { b: Binding; onClose: () => vo
       <ErrorBox error={tpl.error} />
       {tpl.data && (
         <ParamsForm
+          extras={extras}
           params={params}
           values={values}
           onChange={setEdited}

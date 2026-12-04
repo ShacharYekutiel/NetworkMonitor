@@ -4,7 +4,10 @@
 // (client checks and the server's `["body","params",key,index,field]`), and the cap — min(the
 // file's `max_items`, the setting `infra_param_list_max_items`) — said with the setting to raise
 // (linked for admins). Changing an id is said to be "remove + add" (history follows the id).
-import { useId } from 'react';
+// [infra-S7] `extras`: a template's own additions to one list (a header, a part on top of each row,
+// a hint under a field, item checks the generic list does not know) — e.g. the SharePoint farm's
+// web applications (paste a URL, the vhost explained, "0 = the setting").
+import { useId, type ComponentType } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +32,32 @@ import {
   serverListErrors,
   type ObjectRow,
 } from './objectList';
+
+/** [infra-S7] A template's additions to one `object_list` editor (all optional). */
+export type ListExtras = {
+  /** above the rows */
+  Header?: ComponentType<{ rows: ObjectRow[] }>;
+  /** on top of each row (it may change any row) */
+  RowTop?: ComponentType<{ rows: ObjectRow[]; index: number; onRows: (r: ObjectRow[]) => void }>;
+  /** under one field of a row (replaces nothing: shown with the field's error) */
+  FieldHint?: ComponentType<{ field: string; row: ObjectRow }>;
+  /** more item checks: field → infra i18n key of the message (they block saving) */
+  rowErrors?: (row: ObjectRow) => Record<string, string>;
+};
+
+/** [infra-S7] The extra checks of every row, by index (only rows with an error). */
+export function extraErrors(
+  rows: ObjectRow[],
+  extras: ListExtras | undefined,
+): Record<number, Record<string, string>> {
+  const out: Record<number, Record<string, string>> = {};
+  if (!extras?.rowErrors) return out;
+  rows.forEach((r, i) => {
+    const e = extras.rowErrors!(r);
+    if (Object.keys(e).length) out[i] = e;
+  });
+  return out;
+}
 
 /** The setting's value (admins read the settings; others get the default). */
 function useListSetting(): number | null {
@@ -126,6 +155,7 @@ export function ObjectListParam({
   value,
   onChange,
   error,
+  extras,
 }: {
   param: TemplateParam;
   label: string;
@@ -135,6 +165,8 @@ export function ObjectListParam({
   onChange: (v: string) => void;
   /** the last request's error (item errors, the cap) */
   error?: unknown;
+  /** [infra-S7] the template's additions to this list */
+  extras?: ListExtras;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -144,6 +176,8 @@ export function ObjectListParam({
   const cap = listCap(p, setting);
   const rows = rowsOf(value);
   const local = listErrors(p, rows, cap);
+  const more = extraErrors(rows, extras);
+  const { Header, RowTop, FieldHint } = extras ?? {};
   const server = serverListErrors(error, p.key);
   const fields = p.fields ?? [];
   const put = (r: ObjectRow[]) => onChange(rowsText(r));
@@ -206,10 +240,12 @@ export function ObjectListParam({
           <bdi dir="auto">{server.list}</bdi>
         </p>
       )}
+      {Header && <Header rows={rows} />}
       {rows.length === 0 && <p className="m-0 text-sm text-ink-muted">{ti('s3.olist.empty')}</p>}
       <ol className="m-0 grid list-none gap-2 p-0">
         {rows.map((r, i) => {
           const errs = local.items[i] ?? {};
+          const extra = more[i] ?? {};
           return (
             <li
               key={i}
@@ -261,6 +297,7 @@ export function ObjectListParam({
                   </Button>
                 </span>
               </div>
+              {RowTop && <RowTop rows={rows} index={i} onRows={put} />}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {[...fields]
                   .sort((a, b) => (a.key === p.item_key ? -1 : b.key === p.item_key ? 1 : 0))
@@ -274,7 +311,9 @@ export function ObjectListParam({
                             max: f.max ?? '…',
                             len: f.max_len ?? '',
                           })
-                        : '');
+                        : extra[f.key]
+                          ? ti(extra[f.key])
+                          : '');
                     return (
                       <div key={f.key} className="grid min-w-0 gap-1" data-field={f.key}>
                         {f.type !== 'boolean' && (
@@ -296,6 +335,7 @@ export function ObjectListParam({
                         {f.key === p.item_key && !e && (
                           <span className="text-xs text-ink-subtle">{ti('s3.olist.idChange')}</span>
                         )}
+                        {FieldHint && <FieldHint field={f.key} row={r} />}
                         {e && (
                           <span
                             role="alert"

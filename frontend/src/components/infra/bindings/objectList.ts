@@ -174,9 +174,20 @@ export function listErrors(
   return { items, cap: rows.length > cap };
 }
 
-export function hasListErrors(p: TemplateParam, t: string | undefined, cap: number): boolean {
-  const e = listErrors(p, rowsOf(t), cap);
-  return e.cap || Object.keys(e.items).length > 0;
+export function hasListErrors(
+  p: TemplateParam,
+  t: string | undefined,
+  cap: number,
+  /** [infra-S7] a template's extra item checks (ObjectListParam `extras.rowErrors`) */
+  rowErrors?: (r: ObjectRow) => Record<string, string>,
+): boolean {
+  const rows = rowsOf(t);
+  const e = listErrors(p, rows, cap);
+  return (
+    e.cap ||
+    Object.keys(e.items).length > 0 ||
+    (!!rowErrors && rows.some((r) => Object.keys(rowErrors(r)).length > 0))
+  );
 }
 
 /**

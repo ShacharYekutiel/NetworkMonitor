@@ -45,6 +45,26 @@ import {
   type ExchangeBindChoice,
 } from './ExchangeBindBlock';
 import { initialSqlChoice, SqlBindBlock, sqlBindBody, type SqlBindChoice } from './SqlBindBlock';
+import {
+  SHAREPOINT_FARM_TEMPLATE,
+  sharePointApi,
+  type SharePointMemberItem,
+} from '../../../api/infraSharePoint';
+import {
+  farmBoundDevice,
+  FarmBoundNotice,
+  initialSharePointMembers,
+  initialSharePointSeed,
+  SharePointBindBlock,
+  sharePointBindBody,
+  sharePointMembersBody,
+  sharePointMembersInvalid,
+  sharePointOwnError,
+  SharePointSeedPicker,
+  useSharePointParamExtras,
+  type SharePointMembersChoice,
+  type SharePointSeedChoice,
+} from './SharePointBindBlock';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
 /** [infra-S3] IT.8.5a: the companion template a template's bind dialog offers beside it. */
@@ -117,6 +137,11 @@ export function BindDialog({
   // [infra-S4] the cluster block: the seed node before the dry run, the node choice after it
   const isCluster = template === CLUSTER_TEMPLATE;
   const [cl, setCl] = useState<ClusterBindChoice>(initialClusterChoice(initialSeed));
+  // [infra-S7] the SharePoint farm: the seed and names before the dry run, the members after it
+  const isSharePoint = template === SHAREPOINT_FARM_TEMPLATE;
+  const [spSeed, setSpSeed] = useState<SharePointSeedChoice>(initialSharePointSeed());
+  const [spm, setSpm] = useState<SharePointMembersChoice>({});
+  const spExtras = useSharePointParamExtras(isSharePoint);
   // [infra-S3] IT.8.5a: the companion offer ("also check web addresses on this server")
   const companionId = COMPANION_OFFERS[template];
   const companionListed = !!companionId && (templates.data?.items ?? []).some((t) => t.id === companionId);
@@ -141,6 +166,8 @@ export function BindDialog({
     ...(companionOn ? { companions: [{ template_id: companionId!, params: paramsBody(cParams, cValues) }] } : {}),
     // [infra-S4] the dry run reads the cluster through the seed only
     ...(isCluster ? { cluster: clusterBindBody(cl, null) } : {}),
+    // [infra-S7] the farm is read through the seed (its stored identity or one live read)
+    ...(isSharePoint && spSeed.seedDeviceId !== null ? { sharepoint: sharePointBindBody(spSeed) } : {}),
   });
   const dry = useMutation({
     mutationFn: (b: Parameters<typeof infraApi.previewBinding>[1]) => infraApi.previewBinding(deviceId, b),
@@ -152,9 +179,14 @@ export function BindDialog({
       setSql(initialSqlChoice());
       setEx(initialExchangeChoice(p.exchange));
       setCl((c) => ({ ...c, overrides: {} }));
+      setSpm(initialSharePointMembers(p.sharepoint?.servers));
     },
   });
-  const applyBody = (p: BindingPreview): BindBody & { members?: ExchangeMemberItem[] } => ({
+  type ApplyBody = BindBody & {
+    members?: ExchangeMemberItem[];
+    spMembers?: SharePointMemberItem[];
+  };
+  const applyBody = (p: BindingPreview): ApplyBody => ({
     ...body(),
     // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
     ...(p.infra_kind_change && kind === 'change' ? { infra_kind: p.infra_kind_change.to } : {}),
@@ -168,18 +200,29 @@ export function BindDialog({
     ...(p.exchange?.servers.length
       ? { members: exchangeMembersBody(p.exchange, ex, orgDevice.data?.group_id ?? null) }
       : {}),
+    // [infra-S7] the farm's member confirm, after the binding (new devices: the farm device's group)
+    ...(p.sharepoint?.servers.length
+      ? { spMembers: sharePointMembersBody(p.sharepoint.servers, spm, orgDevice.data?.group_id ?? null) }
+      : {}),
   });
   const apply = useMutation({
     // [infra-S6] the members confirm goes right after the organisation's binding is created; a
     // refusal there keeps the binding (said in a toast: the organisation card can confirm again)
     // (the items are built by the click with the body: `members`, never sent with the binding)
-    mutationFn: async ({ members, ...b }: BindBody & { members?: ExchangeMemberItem[] }) => {
+    mutationFn: async ({ members, spMembers, ...b }: ApplyBody) => {
       const created = await infraApi.createBinding(deviceId, b);
       if (members?.length) {
         try {
           await exchangeApi.members(created.id, members);
         } catch (e) {
           toast.push('error', ti('s6.bind.membersFailed', { reason: errorMessage(t, e) }));
+        }
+      }
+      if (spMembers?.length) {
+        try {
+          await sharePointApi.members(created.id, spMembers);
+        } catch (e) {
+          toast.push('error', ti('s7.bind.membersFailed', { reason: errorMessage(t, e) }));
         }
       }
       return created;
@@ -206,12 +249,14 @@ export function BindDialog({
   });
   const serverErrors = { ...serverParamErrors(dry.error), ...serverParamErrors(apply.error) };
   const invalid =
-    Object.keys(paramErrors(params, values)).length > 0 ||
+    Object.keys(paramErrors(params, values, undefined, spExtras)).length > 0 ||
     (companionOn && Object.keys(paramErrors(cParams, cValues)).length > 0);
   const kc = preview?.infra_kind_change;
   const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
   const errorOf = (e: unknown) =>
-    (isApiError(e) && e.code === 'privileges_changed') || isSeedNotClusterNode(e) ? null : orgBoundDevice(e) !== null ? (
+    farmBoundDevice(e) !== null ? (
+      <FarmBoundNotice deviceId={farmBoundDevice(e)!} />
+    ) : (isApiError(e) && e.code === 'privileges_changed') || isSeedNotClusterNode(e) || sharePointOwnError(e) ? null : orgBoundDevice(e) !== null ? (
       <OrgBoundNotice deviceId={orgBoundDevice(e)!} />
     ) : isApiError(e) && e.code === 'binding_exists' ? (
       <ErrorBox error={new Error(ti('f0.bind.exists'))} />
@@ -231,7 +276,7 @@ export function BindDialog({
           {!preview ? (
             <Button
               variant="primary"
-              disabled={!template || !detail.data || invalid || (isCluster && cl.seedDeviceId === null)}
+              disabled={!template || !detail.data || invalid || (isCluster && cl.seedDeviceId === null) || (isSharePoint && spSeed.seedDeviceId === null)}
               busy={dry.isPending}
               onClick={() => dry.mutate(body())}
               data-testid="bind-preview-run"
@@ -242,7 +287,7 @@ export function BindDialog({
             <Button
               variant="primary"
               busy={apply.isPending || dry.isPending}
-              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid || (isCluster && clusterBindInvalid(cl, preview.cluster)) || exchangeBindInvalid(preview.exchange, ex)}
+              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid || (isCluster && clusterBindInvalid(cl, preview.cluster)) || exchangeBindInvalid(preview.exchange, ex) || sharePointMembersInvalid(preview.sharepoint, spm)}
               onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"
             >
@@ -264,6 +309,7 @@ export function BindDialog({
               setCEdited(null);
               setPreview(null);
               setPrivChanged(false);
+              setSpSeed(initialSharePointSeed());
               dry.reset();
             }}
           >
@@ -282,12 +328,24 @@ export function BindDialog({
           values={values}
           serverErrors={serverErrors}
           error={apply.error ?? dry.error}
+          extras={spExtras}
           onChange={(v) => {
             setValues(v);
             setPreview(null);
             setPrivChanged(false);
           }}
         />
+        {isSharePoint && (
+          <SharePointSeedPicker
+            value={spSeed}
+            onChange={(c) => {
+              setSpSeed(c);
+              setPreview(null);
+              dry.reset();
+            }}
+            error={dry.error}
+          />
+        )}
         {isCluster && (
           <ClusterSeedPicker
             value={cl.seedDeviceId}
@@ -364,6 +422,7 @@ export function BindDialog({
           />
         )}
         {preview?.exchange && <ExchangeBindBlock preview={preview.exchange} value={ex} onChange={setEx} />}
+        {preview?.sharepoint && <SharePointBindBlock preview={preview.sharepoint} value={spm} onChange={setSpm} />}
         {companionListed && (
           <section className="grid gap-2 rounded-xl border border-line p-4" data-testid="bind-companion">
             <Checkbox

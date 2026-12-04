@@ -7,7 +7,8 @@
 // `exchange_server` and its `exchange_endpoints` companion. The member confirm is sent right after the
 // binding is created (the organisation's own device group for new devices); nothing is stored by the
 // preview. A second binding of the same organisation (`409 exchange_org_bound`) names the device that
-// has it. No LDAP filter or command text is ever shown.
+// has it. No LDAP filter or command text is ever shown. [infra-S7] The server rows are the shared
+// MembersEditor (also the SharePoint farm's).
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -19,9 +20,10 @@ import type {
 import { useAuth } from '../../../hooks/auth';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
-import { Checkbox, Notice, Select } from '../../ui';
+import { Checkbox, Notice } from '../../ui';
 import { exReasonText } from '../credentials/ExchangeTestDialog';
 import { SetCapLine } from '../storage/SetCapLine';
+import { MembersEditor, membersInvalid } from './MembersEditor';
 import { SupportText } from './SupportText';
 import { VersionBadge } from './VersionBadge';
 
@@ -74,7 +76,7 @@ export function exchangeMembersBody(
 
 /** A link needs a device: an ambiguous row chosen as "link" needs a candidate picked. */
 export function exchangeBindInvalid(p: Rows | null | undefined, c: ExchangeBindChoice) {
-  return !!p && p.servers.some((s) => c[s.name]?.action === 'link' && c[s.name]?.device_id == null);
+  return membersInvalid(p?.servers, c);
 }
 
 /** `409 exchange_org_bound`: the device that already monitors this organisation. */
@@ -98,105 +100,6 @@ export function OrgBoundNotice({ deviceId }: { deviceId: number }) {
   );
 }
 
-function ServerRow({
-  s,
-  m,
-  onChange,
-}: {
-  s: ExchangeServerRow;
-  m: ExMember;
-  onChange: (m: ExMember) => void;
-}) {
-  const ti = useInfraT();
-  const ambiguous = s.candidates.length > 0;
-  const linkable = s.device_id !== null || ambiguous;
-  return (
-    <li
-      className="grid gap-1.5 rounded-lg border border-line p-3 text-[13.5px]"
-      data-testid="exchange-server"
-      data-server={s.name}
-      data-action={m.action}
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <bdi dir="ltr" className="font-medium">
-          {s.dns_name ?? s.name}
-        </bdi>
-        {s.version && (
-          <bdi dir="ltr" className="text-ink-muted">
-            {s.version}
-          </bdi>
-        )}
-        {s.dag && (
-          <span className="text-ink-muted">
-            · {ti('s6.bind.inDag')} <bdi dir="ltr">{s.dag}</bdi>
-          </span>
-        )}
-        {s.roles.length > 0 && <span className="text-ink-muted">· {s.roles.join(', ')}</span>}
-      </div>
-      {ambiguous && (
-        <p className="m-0 text-xs text-status-warning" data-testid="exchange-ambiguous">
-          {ti('s6.bind.ambiguous')}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          value={m.action}
-          onChange={(e) => {
-            const action = e.target.value as ExMember['action'];
-            onChange({
-              ...m,
-              action,
-              device_id: action === 'link' ? (ambiguous ? null : s.device_id) : null,
-              bindServer: action !== 'skip',
-              bindEndpoints: action !== 'skip',
-            });
-          }}
-          aria-label={ti('s6.bind.actionFor', { name: s.name })}
-          className="max-w-[16rem]"
-          data-testid="exchange-action"
-        >
-          {linkable && <option value="link">{ti('s6.bind.action.link')}</option>}
-          <option value="create">{ti('s6.bind.action.create')}</option>
-          <option value="skip">{ti('s6.bind.action.skip')}</option>
-        </Select>
-        {m.action === 'link' && ambiguous && (
-          <Select
-            value={m.device_id ?? ''}
-            onChange={(e) =>
-              onChange({ ...m, device_id: e.target.value ? Number(e.target.value) : null })
-            }
-            aria-label={ti('s6.bind.candidate')}
-            className="max-w-[16rem]"
-            data-testid="exchange-candidate"
-          >
-            <option value="">{ti('s6.bind.candidatePick')}</option>
-            {s.candidates.map((c) => (
-              <option key={c.device_id} value={c.device_id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        )}
-      </div>
-      {m.action !== 'skip' && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          <Checkbox
-            label={ti('s6.bind.bindServer')}
-            checked={m.bindServer}
-            onChange={(v) => onChange({ ...m, bindServer: v, bindEndpoints: v && m.bindEndpoints })}
-          />
-          <Checkbox
-            label={ti('s6.bind.bindEndpoints')}
-            checked={m.bindServer && m.bindEndpoints}
-            disabled={!m.bindServer}
-            onChange={(v) => onChange({ ...m, bindEndpoints: v })}
-          />
-        </div>
-      )}
-    </li>
-  );
-}
-
 /** The servers with link / create / skip and their binds (the bind dialog and the organisation card). */
 export function ExchangeMembersEditor({
   servers,
@@ -208,31 +111,56 @@ export function ExchangeMembersEditor({
   onChange: (c: ExchangeBindChoice) => void;
 }) {
   const ti = useInfraT();
-  const init = initialExchangeChoice({ servers });
-  const counts = { link: 0, create: 0, skip: 0 };
-  for (const s of servers) counts[(value[s.name] ?? init[s.name]).action]++;
   return (
-    <section className="grid gap-2" data-testid="exchange-servers">
-      <h3 className="m-0 text-[15px] font-semibold">{ti('s6.bind.serversTitle')}</h3>
-      <p className="m-0 text-[13px] text-ink-muted">{ti('s6.bind.serversHint')}</p>
-      <p className="m-0 text-[13px]" data-testid="exchange-counts">
-        {ti('s6.bind.counts', {
-          link: formatNumber(counts.link, 0),
-          create: formatNumber(counts.create, 0),
-          skip: formatNumber(counts.skip, 0),
-        })}
-      </p>
-      <ul className="m-0 grid list-none gap-2 p-0">
-        {servers.map((s) => (
-          <ServerRow
-            key={s.name}
-            s={s}
-            m={value[s.name] ?? init[s.name]}
-            onChange={(m) => onChange({ ...init, ...value, [s.name]: m })}
+    <MembersEditor<ExchangeServerRow, ExMember>
+      rows={servers}
+      value={value}
+      initial={initialExchangeChoice({ servers })}
+      onChange={onChange}
+      testPrefix="exchange"
+      title={ti('s6.bind.serversTitle')}
+      hint={ti('s6.bind.serversHint')}
+      onAction={(_s, m, action, device_id) => ({
+        ...m,
+        action,
+        device_id,
+        bindServer: action !== 'skip',
+        bindEndpoints: action !== 'skip',
+      })}
+      details={(s) => (
+        <>
+          <bdi dir="ltr" className="font-medium">
+            {s.dns_name ?? s.name}
+          </bdi>
+          {s.version && (
+            <bdi dir="ltr" className="text-ink-muted">
+              {s.version}
+            </bdi>
+          )}
+          {s.dag && (
+            <span className="text-ink-muted">
+              · {ti('s6.bind.inDag')} <bdi dir="ltr">{s.dag}</bdi>
+            </span>
+          )}
+          {s.roles.length > 0 && <span className="text-ink-muted">· {s.roles.join(', ')}</span>}
+        </>
+      )}
+      binds={(_s, m, set) => (
+        <>
+          <Checkbox
+            label={ti('s6.bind.bindServer')}
+            checked={m.bindServer}
+            onChange={(v) => set({ ...m, bindServer: v, bindEndpoints: v && m.bindEndpoints })}
           />
-        ))}
-      </ul>
-    </section>
+          <Checkbox
+            label={ti('s6.bind.bindEndpoints')}
+            checked={m.bindServer && m.bindEndpoints}
+            disabled={!m.bindServer}
+            onChange={(v) => set({ ...m, bindEndpoints: v })}
+          />
+        </>
+      )}
+    />
   );
 }
 

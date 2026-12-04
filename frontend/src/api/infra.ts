@@ -9,6 +9,7 @@ import type { WinrmBindBody, WinrmPreview } from './infraServers';
 import type { ClusterBindBody, ClusterPreview } from './infraClusters';
 import type { SqlBindBody, SqlPreview } from './infraSql';
 import type { ExchangePreview } from './infraExchange';
+import type { SharePointBindBody, SharePointPreview } from './infraSharePoint';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -149,6 +150,10 @@ export type BindingPreview = {
     /** l10n since IT-X8 (the query's `grant`, else the kind's built-in text); a string before */
     right_to_grant: L10n | string | null;
     rows: number;
+    /** [infra-S7] an `each_member` query: one result per member */
+    member?: string;
+    /** [infra-S7] the member checks of one pass were capped by the setting */
+    capped?: { setting: string; checked: number; skipped: number };
   }[];
   sensors: { key: string; name: string; channels: string[] }[];
   sets: PreviewSet[];
@@ -172,6 +177,8 @@ export type BindingPreview = {
   sql?: SqlPreview | null;
   /** [infra-S6] non-null for `exchange_org`; null for other schema-2 templates */
   exchange?: ExchangePreview | null;
+  /** [infra-S7] non-null for `sharepoint_farm`; null for other schema-2 templates */
+  sharepoint?: SharePointPreview | null;
 };
 
 export type UpgradePreview = {
@@ -396,7 +403,16 @@ export type ObjectListField = {
 };
 export type TemplateParam = {
   key: string;
-  type: 'string' | 'string_list' | 'integer' | 'number' | 'boolean' | 'enum' | 'object_list';
+  type:
+    | 'string'
+    | 'string_list'
+    | 'integer'
+    | 'number'
+    | 'boolean'
+    | 'enum'
+    | 'object_list'
+    /** [infra-S7] binding ids of one template (`template`), at most `max_items` (default 16) */
+    | 'binding_list';
   label: L10n | string;
   help?: L10n | string | null;
   required?: boolean;
@@ -404,6 +420,8 @@ export type TemplateParam = {
   min?: number | null;
   max?: number | null;
   unit?: string | null;
+  /** [infra-S7] `binding_list`: the template whose bindings it holds */
+  template?: string;
   max_len?: number | null;
   max_items?: number | null;
   /** enum: a plain string is its own label */
@@ -597,6 +615,8 @@ export const infraApi = {
       companions?: { template_id: string; params: Record<string, unknown> }[];
       /** [infra-S4] required for `windows_failover_cluster` */
       cluster?: ClusterBindBody;
+      /** [infra-S7] required for `sharepoint_farm` */
+      sharepoint?: SharePointBindBody;
     },
   ) => api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
   createBinding: (
@@ -617,6 +637,8 @@ export const infraApi = {
       cluster?: ClusterBindBody;
       /** [infra-S5] `mssql_instance` (omitted / {} = no acceptance) */
       sql?: SqlBindBody;
+      /** [infra-S7] required for `sharepoint_farm` */
+      sharepoint?: SharePointBindBody;
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (

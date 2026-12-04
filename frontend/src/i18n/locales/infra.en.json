@@ -1083,7 +1083,10 @@
       "infra_exchange_cert_warning_days": "Certificate expiry warning (days)",
       "infra_exchange_cert_down_days": "Certificate expiry down (days)",
       "infra_exchange_db_not_preferred_status": "Database not on its preferred server",
-      "infra_exchange_maintenance_status": "Exchange server in maintenance"
+      "infra_exchange_maintenance_status": "Exchange server in maintenance",
+      "infra_sharepoint_web_app_warning_ms": "SharePoint web application slow (yellow)",
+      "infra_sharepoint_web_app_down_ms": "SharePoint web application slow (red)",
+      "infra_each_member_requests_max": "Member checks per farm pass"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -2637,6 +2640,128 @@
         "down": "down",
         "off": "off — shown only, never drives the status"
       }
+    }
+  },
+  "s7": {
+    "seed": {
+      "title": "Seed server",
+      "label": "Read the farm through this server",
+      "hint": "A SharePoint server of the farm. Its stored farm identity is used; if it has none yet, it is read once through this server's own stored WinRM credential.",
+      "choose": "Choose a server…",
+      "groupBound": "SharePoint servers (identity stored)",
+      "groupOther": "Other Windows servers (read once)",
+      "none": "No Windows server with a WinRM credential yet. Bind SharePoint Server to a server first, or add the servers by name below.",
+      "noCredential": "Nothing is typed here: no user name or password. The seed server's own stored credential is used.",
+      "notSharePoint": "This server has no SharePoint Server binding and no SharePoint installation was found on it. Choose another server.",
+      "secretRequired": "The seed server has no stored WinRM credential, so the farm cannot be read through it. Add the credential on that server first."
+    },
+    "byName": {
+      "label": "Add servers by name",
+      "add": "Add",
+      "hint": "DNS names, one or more (separated by spaces or commas). {{n}} of at most {{max}} per request (the API's limit).",
+      "bad": "Not a DNS host name, not added:"
+    },
+    "bind": {
+      "title": "SharePoint farm",
+      "readVia": "Read through",
+      "farmId": "Farm identity:",
+      "farmIdNote": {
+        "unreadable": "The farm identity could not be read on the seed server (the server account may not read that registry key). The binding can still be created; add the servers by hand. No membership changes will be noticed automatically.",
+        "not_present": "No SharePoint farm identity was found on the seed server. The binding can still be created; add the servers by hand. No membership changes will be noticed automatically."
+      },
+      "step": {
+        "resolve": "Name resolution failed",
+        "connect": "Connection failed",
+        "tls": "TLS failed",
+        "auth": "Sign-in failed",
+        "read": "Reading failed"
+      },
+      "serversTitle": "SharePoint servers",
+      "serversHint": "Each server of the farm becomes a member: linked to its device, a new device (in this device's group), or skipped. Its own checks are bound to it.",
+      "source": {
+        "farm_id": "same farm identity",
+        "by_name": "added by name"
+      },
+      "bindWindows": "Monitor Windows (Windows server template)",
+      "bindSharePoint": "Monitor SharePoint (SharePoint server template)",
+      "noServers": "No server found yet. Add servers by name before the preview, or later on the farm card.",
+      "webAppsTitle": "Web applications",
+      "webAppsNone": "No web application yet. Add them in the parameters above.",
+      "checks_one": "{{n}} request per pass",
+      "checks_other": "{{n}} requests per pass",
+      "memberCap": "{{n}} requests per pass in all; at most {{cap}} go to member servers per pass, set by",
+      "memberCapOver": "{{n}} requests per pass in all: more than the {{cap}} member checks one pass may send. The rest are not checked, and the farm says so. Raise",
+      "sqlTitle": "SQL Server instances",
+      "sqlHint": "The farm's databases are never read with SQL: the content databases are the stored rows of these SQL Server instance bindings.",
+      "sqlNone": "No SQL Server instance picked.",
+      "contentDbs_one": "{{n}} content database (pattern applied)",
+      "contentDbs_other": "{{n}} content databases (pattern applied)",
+      "farmBound": "This SharePoint farm is already monitored by another device.",
+      "membersFailed": "The farm is bound, but its servers were not linked: {{reason}} You can confirm them on the farm card."
+    },
+    "product": {
+      "se": "SharePoint Server Subscription Edition",
+      "2019": "SharePoint Server 2019",
+      "2016": "SharePoint Server 2016",
+      "unknown": "SharePoint version not known yet"
+    },
+    "set": {
+      "setup": "Setup",
+      "services": "Services",
+      "app_pools": "Application pools",
+      "iis_sites": "IIS sites",
+      "web_app_servers": "Web applications on each server"
+    },
+    "web": {
+      "noCredential": "No credentials: these checks send no user name, password or client certificate to the web applications. An unauthenticated SharePoint site normally answers 401 or redirects to its sign-in page; both count as alive by default.",
+      "vhostHint": "The Host / SNI name; the connection still goes to the device's address.",
+      "paste": "Paste a web address",
+      "pasteFill": "Fill in",
+      "pasteErr": {
+        "userinfo": "This address holds a user name or password. No credentials are sent to web applications; paste the address without them.",
+        "scheme": "Only http and https addresses can be checked.",
+        "ip": "Use the web application's host name, not an IP address: the connection goes to this device's address anyway.",
+        "invalid": "This is not a web address."
+      },
+      "err": {
+        "scheme": "Only the host name: remove the scheme (https://).",
+        "userinfo": "Only the host name: no user name or password.",
+        "port": "Only the host name: put the port in the Port field.",
+        "path": "Only the host name: put the path in the Path field.",
+        "space": "A host name has no spaces or line breaks.",
+        "ip": "A host name, not an IP address.",
+        "too_long": "A host name has at most 253 characters.",
+        "invalid": "Not a valid DNS host name (letters, digits, hyphens and dots).",
+        "downBelowWarning": "The red bound in effect is below the yellow one."
+      },
+      "certHttp": "Certificates are read only for https.",
+      "viaFarmHint": "Checked through this device's address (the load balancer).",
+      "viaMembersHint": "Also checked on each member server, bypassing the load balancer: finds the one server that fails.",
+      "zeroIsSetting": "0 or empty = the setting",
+      "boundWarning": "({{ms}} ms): slower turns yellow.",
+      "boundDown": "({{ms}} ms): slower turns red.",
+      "inEffectSetting": "now {{ms}} ms from the setting",
+      "inEffectOwn": "now {{ms}} ms for this address"
+    },
+    "blist": {
+      "add": "Add an instance…",
+      "addLabel": "Add to {{label}}",
+      "empty": "None picked.",
+      "featureOff": "Cannot be picked while {{feature}} is off.",
+      "idOnly": "Binding #{{id}}",
+      "missing": "This binding no longer exists or is not visible to you. Remove it.",
+      "paused": "paused",
+      "remove": "Remove {{label}}",
+      "cap": "At most {{max}}: the limit set by the template."
+    },
+    "cdb": {
+      "pickInstances": "Pick the SQL Server instances to see how many databases match.",
+      "loading": "Counting matching databases…",
+      "cannotCheck": "This browser cannot check this pattern; the preview shows the server's count.",
+      "count": "{{n}} of {{of}} stored databases match now.",
+      "countPartial": "{{n}} of the first {{of}} stored databases match now (up to {{page}} per instance read here).",
+      "failed": "{{n}} instance(s) could not be read.",
+      "serverCounts": "The preview counts with the server's own pattern rules."
     }
   }
 }

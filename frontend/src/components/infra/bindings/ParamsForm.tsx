@@ -2,7 +2,10 @@
 // per parameter with the control of its type (number with its range, text, one-per-line list, a
 // select for an enum, a switch for a boolean), the default pre-filled, required marked, the help
 // text under it, and the backend's 422 messages (`loc: ["body","params","<key>"]`) on the field.
-import { useState } from 'react';
+// [infra-S7] `binding_list`: binding ids of one template, picked from `GET /api/bindings?template=`
+// (BindingListField); `extras`: a template's additions to a param (a list's editor parts, a part
+// shown after the field — e.g. the SharePoint farm's live content-database count).
+import { useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
 import type { TemplateParam } from '../../../api/infra';
@@ -19,10 +22,26 @@ import {
   rowsOf,
   rowsText,
 } from './objectList';
-import { ObjectListParam } from './ObjectListParam';
+import { ObjectListParam, type ListExtras } from './ObjectListParam';
+import {
+  BINDING_LIST_MAX_DEFAULT,
+  BindingListField,
+  bindingIdsOf,
+} from '../params/BindingListField';
 
 /** The form's text state per key (booleans as "true" / "false"). */
 export type ParamValues = Record<string, string>;
+
+/** [infra-S7] A template's additions, per param key. */
+export type ParamExtras = Record<
+  string,
+  {
+    /** `object_list`: the list editor's additions */
+    list?: ListExtras;
+    /** shown right after the field, with every value of the form */
+    After?: ComponentType<{ values: ParamValues }>;
+  }
+>;
 
 const text = (v: unknown): string =>
   v === null || v === undefined ? '' : Array.isArray(v) ? v.join('\n') : String(v);
@@ -53,6 +72,8 @@ export function paramsBody(params: TemplateParam[], v: ParamValues): Record<stri
   for (const p of params) {
     const raw = (v[p.key] ?? '').trim();
     if (isObjectList(p)) out[p.key] = itemsBody(p, v[p.key]);
+    // [infra-S7] binding ids, always sent (an empty list clears it)
+    else if (p.type === 'binding_list') out[p.key] = bindingIdsOf(v[p.key]);
     else if (p.type === 'boolean') out[p.key] = raw === 'true';
     else if (raw === '') continue;
     else if (p.type === 'integer' || p.type === 'number') out[p.key] = Number(raw);
@@ -129,14 +150,24 @@ export function paramErrors(
   params: TemplateParam[],
   v: ParamValues,
   listSetting?: number | null,
+  /** [infra-S7] a template's extra item checks */
+  extras?: ParamExtras,
 ): Record<string, 'required' | 'number' | 'range' | 'items'> {
   const out: Record<string, 'required' | 'number' | 'range' | 'items'> = {};
   for (const p of params) {
     const raw = (v[p.key] ?? '').trim();
     if (p.type === 'boolean') continue;
+    // [infra-S7] at most `max_items` bindings (BindingListField says it)
+    if (p.type === 'binding_list') {
+      const n = bindingIdsOf(v[p.key]).length;
+      if (n > (p.max_items ?? BINDING_LIST_MAX_DEFAULT)) out[p.key] = 'items';
+      else if (needsValue(p) && n === 0) out[p.key] = 'required';
+      continue;
+    }
     // [infra-S3] a list of objects: its own per-item checks (shown by ObjectListParam)
     if (isObjectList(p)) {
-      if (hasListErrors(p, v[p.key], listCap(p, listSetting))) out[p.key] = 'items';
+      if (hasListErrors(p, v[p.key], listCap(p, listSetting), extras?.[p.key]?.list?.rowErrors))
+        out[p.key] = 'items';
       else if (needsValue(p) && rowsOf(v[p.key]).length === 0) out[p.key] = 'required';
       continue;
     }
@@ -171,6 +202,7 @@ export function ParamsForm({
   onChange,
   serverErrors,
   error,
+  extras,
 }: {
   params: TemplateParam[];
   values: ParamValues;
@@ -178,6 +210,8 @@ export function ParamsForm({
   serverErrors: Record<string, string>;
   /** [infra-S3] the last request's error: item errors and the cap of a list */
   error?: unknown;
+  /** [infra-S7] a template's additions, per param key */
+  extras?: ParamExtras;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -200,6 +234,8 @@ export function ParamsForm({
           (local[p.key] ? ti(`f0.bind.paramErr.${local[p.key]}`, { min: p.min ?? '…', max: p.max ?? '…' }) : undefined);
         const hint = [help, range].filter(Boolean).join(' · ') || undefined;
         const id = `param-${p.key}`;
+        const After = extras?.[p.key]?.After;
+        const after = After ? <After values={values} /> : null;
         if (isObjectList(p))
           return (
             <div key={p.key} data-param={p.key}>
@@ -210,7 +246,23 @@ export function ParamsForm({
                 value={values[p.key] ?? '[]'}
                 onChange={(x) => set(p.key, x)}
                 error={error}
+                extras={extras?.[p.key]?.list}
               />
+              {after}
+            </div>
+          );
+        if (p.type === 'binding_list')
+          return (
+            <div key={p.key} data-param={p.key}>
+              <BindingListField
+                param={p}
+                label={label}
+                help={help}
+                value={values[p.key] ?? ''}
+                onChange={(x) => set(p.key, x)}
+                error={error}
+              />
+              {after}
             </div>
           );
         if (p.type === 'boolean')
@@ -267,6 +319,7 @@ export function ParamsForm({
                 <bdi dir="auto">{err}</bdi>
               </p>
             )}
+            {after}
           </div>
         );
       })}
