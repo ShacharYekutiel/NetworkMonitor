@@ -411,11 +411,17 @@ class TdsStub:
         server_name: str = tds_pki.SERVER_NAME,
         keytab: str | Path | None = None,
         kerberos_users: list[str] | None = None,
+        capture: dict[str, Any] | None = None,
     ) -> None:
         self.version = version
         self.profile = profile
         self.topology = topology
         self.tables = tds_catalog.tables(version, profile, topology)
+        self._product: str | None = None
+        if capture is not None:  # a `netmon infra-capture` file of a db binding (S5-Q4)
+            self.tables, self._product, self.version = tds_catalog.tables_from_capture(
+                capture, profile
+            )
         self._table_of: dict[str, str] = {}  # query id → table (default: the same name)
         self.addresses = list(addresses)
         self._want_port = port
@@ -558,7 +564,8 @@ class TdsStub:
             "username": self.username,
             "login": "per_run",
             "synthetic": tds_catalog.SYNTHETIC,
-            "product_version": tds_catalog.VERSIONS[self.version]["ProductVersion"],
+            "product_version": self._product_version(),
+            "capture": self._product is not None,
             "state_dir": str(self.state_dir),
         }
 
@@ -754,7 +761,7 @@ class TdsStub:
         return self._after_prelogin(t, cid, addr, login_only=login_only, plain=plain)
 
     def _product_version(self) -> str:
-        return tds_catalog.VERSIONS[self.version]["ProductVersion"]
+        return self._product or tds_catalog.VERSIONS[self.version]["ProductVersion"]
 
     def _tls_done(self, cid: int, addr: str, obj: ssl.SSLObject, mode: str, sni: list[str]) -> None:
         f = self._fault(addr, "tls_cert")
@@ -1105,6 +1112,74 @@ class TdsStub:
 
 
 # ------------------------------------------------------------------ CLI
+def serve_control(stub: TdsStub) -> tuple[Any, str]:
+    """The CLI's control API on 127.0.0.1 (plain HTTP, never the TDS port; nothing secret in it):
+    ``GET /log`` → ``{"entries", "violations", "catalog_query_ids"}``; ``POST /tables``
+    ``{"name", "rows"}`` replaces a table; ``POST /fault`` ``{"name", "address"?, "kw"?}``;
+    ``DELETE /fault`` clears the faults."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_: Any) -> None:  # quiet
+            return
+
+        def _send(self, code: int, body: Any) -> None:
+            data = json.dumps(body, default=str).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _body(self) -> Any:
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}")
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path.rstrip("/") == "/log":
+                self._send(
+                    200,
+                    {
+                        "entries": stub.entries(),
+                        "violations": stub.violations,
+                        "catalog_query_ids": stub.catalog_query_ids(),
+                    },
+                )
+            else:
+                self._send(404, {"error": "unknown path"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            try:
+                b = self._body()
+                if self.path.rstrip("/") == "/tables":
+                    if b.get("name") not in stub.tables:
+                        raise ValueError(f"unknown table {b.get('name')!r}")
+                    stub.tables[b["name"]] = b["rows"]
+                elif self.path.rstrip("/") == "/fault":
+                    kw = dict(b.get("kw") or {})
+                    if "to" in kw:
+                        kw["to"] = tuple(kw["to"])
+                    stub.set_fault(b["name"], address=b.get("address"), **kw)
+                else:
+                    self._send(404, {"error": "unknown path"})
+                    return
+            except (ValueError, KeyError, TypeError) as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            self._send(200, {"ok": True})
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            if self.path.rstrip("/") == "/fault":
+                stub.clear_faults()
+                self._send(200, {"ok": True})
+            else:
+                self._send(404, {"error": "unknown path"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
 def _parse_fault(spec: str) -> tuple[str, dict[str, Any]]:
     name, _, arg = spec.partition("=")
     kw = json.loads(arg) if arg else {}
@@ -1118,6 +1193,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--password-stdin", action="store_true", required=True)
     ap.add_argument("--version", default="2022", choices=sorted(tds_catalog.VERSIONS))
     ap.add_argument("--profile", default="readonly", choices=tds_catalog.PROFILES)
+    ap.add_argument("--topology", default="standalone", choices=tds_catalog.TOPOLOGIES)
+    ap.add_argument(
+        "--mssql-catalog",
+        action="store_true",
+        help="answer the product's shipped statements (tds_mssql.py; backend interpreter)",
+    )
+    ap.add_argument("--instance-name", help="the about row's instance_name (a named instance)")
+    ap.add_argument("--capture", help="serve a `netmon infra-capture` file of a db binding")
+    ap.add_argument(
+        "--control", action="store_true", help="serve the control API (READY control_url)"
+    )
     ap.add_argument("--user", default="netmon-test")
     ap.add_argument("--host", action="append", help="listen address (repeatable)")
     ap.add_argument("--port", type=int, default=0)
@@ -1140,13 +1226,21 @@ def main(argv: list[str] | None = None) -> int:
         addresses=a.host or ["127.0.0.1"],
         port=a.port,
         profile=a.profile,
+        topology=a.topology,
         statements=statements,
         username=a.user,
         password=password,
         state_dir=a.state_dir,
         server_name=a.server_name,
+        capture=json.loads(Path(a.capture).read_text(encoding="utf-8")) if a.capture else None,
     )
     del password
+    if a.mssql_catalog:
+        import tds_mssql
+
+        tds_mssql.register(stub)
+    if a.instance_name:
+        stub.tables["about"][0]["instance_name"] = a.instance_name
     for spec in a.fault:
         name, kw = _parse_fault(spec)
         if name == "routing" and "to" in kw:
@@ -1156,8 +1250,14 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     stub.start()
-    print("READY " + json.dumps(stub.info()), flush=True)
+    info = stub.info()
+    srv = None
+    if a.control:
+        srv, info["control_url"] = serve_control(stub)
+    print("READY " + json.dumps(info), flush=True)
     stop.wait()
+    if srv is not None:
+        srv.shutdown()
     log = stub.entries()
     stub.stop()
     if a.log:

@@ -94,18 +94,21 @@ def refusal(snapshot: Mapping[str, Any], features: Mapping[str, bool]) -> str | 
     if not features.get(feature):
         return f"the feature {feature} is turned off"
     if source_of(snapshot) is None:
-        return f"template {meta.get('id')} has no rest_get or winrm query"
+        return f"template {meta.get('id')} has no rest_get or winrm query or sql_query statement"
     return None
 
 
 def source_of(snapshot: Mapping[str, Any]) -> str | None:
-    """ "winrm" when the binding has a query of a WinRM kind, "rest" for `rest_get`, else None."""
+    """ "winrm" when the binding has a query of a WinRM kind, "db" for `sql_query` ([infra-S5]),
+    "rest" for `rest_get`, else None."""
     kinds = set()
     for q in snapshot.get("queries") or []:
         for v in q.get("variants") or [q]:
             kinds.add(v.get("kind"))
     if kinds & set(WINRM_KINDS):
         return "winrm"
+    if "sql_query" in kinds:
+        return DB_SOURCE
     if "rest_get" in kinds:
         return "rest"
     return None
@@ -1593,6 +1596,227 @@ async def cluster_members(session: Any, binding_id: int, cluster_device_id: int)
     return [(devs[d], why.get(d)) for d in ids]
 
 
+# ------------------------------------------------------------------ [infra-S5] S5-Q4 SQL Server
+# A `db` binding (`mssql_instance`): each shipped `sql_query` statement runs once through the normal
+# session (one connection per query, our session batch, the checker before the send) and its rows
+# are kept per query id with the result column names — the TDS stub's table format
+# (`tests/sim/tds/tds_stub.py --capture FILE`). NL-3: the file names statements by query id only
+# (never a statement text), and holds no credential, connection string or host. Names are replaced:
+# databases (system databases kept) → `db-n`, servers / replicas / listeners / the machine →
+# `HOST-n`, named instances → `INST-n`, Agent jobs → `job-n`, availability groups → `ag-n`, logins
+# → `login-n`, GUIDs → placeholders; a string column with no known meaning → its length class.
+DB_SOURCE = "db"
+SQL_SYSTEM_DBS = {"master", "tempdb", "model", "msdb"}
+SQL_DEFAULT_INSTANCE = "MSSQLSERVER"
+# result column → name class (per query where the same column means something else)
+SQL_NAME_COLS: dict[str, str] = {
+    "database_name": "db",
+    "machine_name": "host",
+    "replica_server_name": "host",
+    "dns_name": "host",
+    "host_name": "host",
+    "instance_name": "instance",
+    "ag_name": "ag",
+    "login_name": "login",
+    "job_id": "guid",
+}
+SQL_QUERY_NAME_COLS = {("databases", "name"): "db", ("jobs", "name"): "job"}
+# kept as they are: enumerations, versions, numbers in text, times
+SQL_SAFE_COLS = {
+    "product_version", "product_level", "edition", "state_desc", "recovery_model_desc",
+    "log_reuse_wait_desc", "wait_type", "role_desc", "synchronization_health_desc",
+    "connected_state_desc", "synchronization_state_desc", "status_desc", "startup_type_desc",
+    "host_platform", "host_distribution", "host_release", "transaction_id",
+}  # fmt: skip
+ISO_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?$")
+SQL_PLACEHOLDER_RE = re.compile(r"^(?:db|job|ag|login|INST|HOST)-\d+$")
+_SQL_PLACEHOLDER_IN = re.compile(r"(?:db|job|ag|login|INST|HOST)-\d+")
+# what may remain of a value once its names are placeholders: separators, or the service form
+# `SQL Server (INSTANCE)` / `SQL Server Agent (INSTANCE)`; anything else is free text
+_SQL_COMPOSITE_REST = re.compile(r"^(?:SQL Server(?: Agent| Launchpad| Browser)?|[\s/\\._:()-])*$")
+
+
+@dataclass
+class SqlSanitizer:
+    """Name maps shared by every query of one capture (a name gets one placeholder everywhere)."""
+
+    keep_text: bool = False
+    maps: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {
+            k: {} for k in ("db", "host", "instance", "ag", "login", "job", "guid")
+        }
+    )
+
+    def _add(self, cls: str, v: Any) -> None:
+        if not isinstance(v, str) or not v.strip():
+            return
+        v = v.strip()
+        if SQL_PLACEHOLDER_RE.match(v) or PLAIN_VALUE_RE.match(v):
+            return
+        if cls == "db" and v.lower() in SQL_SYSTEM_DBS:
+            return
+        if cls == "instance" and v.upper() == SQL_DEFAULT_INSTANCE:
+            return
+        table = self.maps[cls]
+        fqdn = None
+        if cls == "host" and not _is_addr(v) and "." in v:
+            fqdn, v = v.lower().rstrip("."), v.split(".", 1)[0]
+        if v.lower() not in table:
+            n = len({p for p in table.values()}) + 1
+            table[v.lower()] = {
+                "db": f"db-{n}", "host": f"HOST-{n}", "instance": f"INST-{n}", "ag": f"ag-{n}",
+                "login": f"login-{n}", "job": f"job-{n}", "guid": _uuid(n),
+            }[cls]  # fmt: skip
+        if fqdn is not None:  # the whole DNS name → the same placeholder (no suffix left behind)
+            table.setdefault(fqdn, table[v.lower()])
+
+    def collect(
+        self, tables: Mapping[str, Any], hosts: Iterable[str], logins: Iterable[str]
+    ) -> None:
+        for h in hosts:
+            if h and not _is_addr(h):
+                self._add("host", h)
+        for u in logins:
+            self._add("login", u.split("\\")[-1] if u else u)
+        for qid, t in tables.items():
+            for row in t["rows"]:
+                for col, v in row.items():
+                    cls = SQL_QUERY_NAME_COLS.get((qid, col)) or SQL_NAME_COLS.get(col)
+                    if cls:
+                        self._add(cls, v)
+
+    def _known(self) -> list[tuple[str, str]]:
+        pairs = [(k, v) for cls, t in self.maps.items() if cls != "guid" for k, v in t.items()]
+        return sorted(pairs, key=lambda kv: -len(kv[0]))
+
+    def text(self, v: str) -> str:
+        """Every known name inside a text replaced (case-insensitive, longest first)."""
+        for k, rep in self._known():
+            if len(k) >= MIN_NAME:
+                v = re.sub(re.escape(k), rep, v, flags=re.I)
+        return v
+
+    def value(self, qid: str, col: str, v: Any) -> Any:
+        if not isinstance(v, str):
+            return v
+        cls = SQL_QUERY_NAME_COLS.get((qid, col)) or SQL_NAME_COLS.get(col)
+        if cls:
+            key = v.strip()
+            if cls == "host" and not _is_addr(key):
+                key = key.split(".", 1)[0]
+            return self.maps[cls].get(key.lower(), v)
+        if col in SQL_SAFE_COLS or ISO_TIME_RE.match(v) or PLAIN_VALUE_RE.match(v):
+            return v
+        out = self.text(v)
+        rest = _SQL_PLACEHOLDER_IN.sub("", out).replace(SQL_DEFAULT_INSTANCE, "")
+        if _SQL_COMPOSITE_REST.match(rest):
+            return out  # a composite of names (e.g. `ag/replica`, `SQL Server (INSTANCE)`)
+        if self.keep_text:
+            return out  # known names replaced, the rest kept (reviewed before it leaves the site)
+        return v if PLAIN_VALUE_RE.match(v) else _redacted(v)
+
+    def apply(self, tables: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            qid: {
+                **t,
+                "rows": [{c: self.value(qid, c, v) for c, v in r.items()} for r in t["rows"]],
+            }
+            for qid, t in tables.items()
+        }
+
+
+def sql_types(rows: list[Mapping[str, Any]], columns: list[str]) -> dict[str, str]:
+    """Columns whose every value is an ISO time (the stub serves them as DATETIME)."""
+    out = {}
+    for c in columns:
+        vals = [r.get(c) for r in rows if r.get(c) is not None]
+        if vals and all(isinstance(v, str) and ISO_TIME_RE.match(v) for v in vals):
+            out[c] = "datetime"
+    return out
+
+
+def db_document(
+    tables: Mapping[str, Any],
+    queries: list[dict[str, Any]],
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    logins: Iterable[str] = (),
+) -> dict[str, Any]:
+    """The capture file of a `db` binding (served by tests/sim/tds/tds_stub.py --capture)."""
+    s = SqlSanitizer(keep_text=keep_text)
+    s.collect(tables, hosts, logins)
+    clean = s.apply(tables)
+    about_rows = (clean.get("about") or {}).get("rows") or [{}]
+    about = {
+        k: about_rows[0].get(k)
+        for k in ("product_version", "product_level", "edition", "engine_edition")
+    }
+    text_note = (
+        "FREE TEXT KEPT (--keep-free-text): review it before the file leaves the site"
+        if keep_text
+        else "text columns with no known meaning are replaced by their length class"
+    )
+    return {
+        "_comment": (
+            f"NetworkMonitor infra-capture of a {template.get('id')} binding (SQL Server), "
+            f"{about.get('product_version') or 'unknown'} {about.get('edition') or ''}, captured "
+            f"{today}. Database, server, instance, job, availability-group and login names and "
+            f"GUIDs are replaced by placeholders (system databases kept); {text_note}; statements "
+            "are named by query id only; no credential, connection string or host. Serve it with "
+            "tests/sim/tds/tds_stub.py --capture FILE."
+        ),
+        "format": FORMAT,
+        "source": DB_SOURCE,
+        "free_text": "kept" if keep_text else "redacted",
+        "release": about.get("product_version"),
+        "about": about,
+        "captured_at": today,
+        "template": {"id": template.get("id"), "version": template.get("version")},
+        "queries": [{k: q.get(k) for k in ("id", "kind", "status", "rows")} for q in queries],
+        "tables": clean,
+    }
+
+
+async def capture_db(
+    session: Any,
+    queries: list[Any],
+    ctx: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    logins: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Runs each `sql_query` `ResolvedQuery` once on an open `SqlSession` (the kind's executor, as
+    a collection) and returns the capture document. The session is not closed here."""
+    from netmon.infra import kinds
+
+    prep = getattr(session, "prepare_job", None)
+    if prep is not None:
+        await prep(queries, ctx)
+    tables: dict[str, Any] = {}
+    out = []
+    for q in queries:
+        spec = kinds.get(q.kind)
+        res = await spec.execute(session, q, ctx)  # type: ignore[union-attr]
+        out.append({"id": q.query_id, "kind": q.kind, "status": res.status,
+                    "rows": len(res.rows) if res.status == "ok" else 0})  # fmt: skip
+        if res.status != "ok":
+            continue
+        cmap = dict(q.fields.get("columns") or {})  # row field → result column
+        cols = list(cmap.values())
+        rows = [{cmap.get(f, f): v for f, v in r.items()} for r in res.rows]
+        tables[q.query_id] = {"columns": cols, "types": sql_types(rows, cols), "rows": rows}
+    return db_document(
+        tables, out, template=template, today=today, keep_text=keep_text, hosts=hosts,
+        logins=logins,
+    )  # fmt: skip
+
+
 # ------------------------------------------------------------------ the binding (database)
 async def capture_binding(
     sessionmaker: Any,
@@ -1633,6 +1857,13 @@ async def capture_binding(
             "response_max_bytes": "infra_response_max_bytes",
             "query_max_rows": "infra_query_max_rows",
         }
+        if source == DB_SOURCE:  # [infra-S5] the session's limits (ExecCtx sql_* fields)
+            lim.update(
+                sql_statement_timeout_s="infra_sql_statement_timeout_s",
+                sql_lock_timeout_ms="infra_sql_lock_timeout_ms",
+                sql_privilege_db_batch="infra_sql_privilege_db_batch",
+                winrm_ntlm_allowed="infra_ntlm_allowed",
+            )
         if source == "winrm":
             lim.update(
                 winrm_max_envelope_bytes="infra_winrm_max_envelope_bytes",
@@ -1655,7 +1886,13 @@ async def capture_binding(
             handles, blocked = {}, {}
         else:
             handles, blocked = await cr.runner_credentials(session, dev, resolve.sources(snap))
-    wanted = set(WINRM_KINDS) if source == "winrm" else {"rest_get"}
+    wanted = (
+        set(WINRM_KINDS)
+        if source == "winrm"
+        else {"sql_query"}
+        if source == DB_SOURCE
+        else {"rest_get"}
+    )
     queries = []
     for q in snap.get("queries") or []:
         eff = resolve.effective(q, choice.get(q["id"]) if q.get("variants") else None)
@@ -1672,10 +1909,8 @@ async def capture_binding(
             )
         )
     if not queries:
-        raise CaptureError(
-            f"no {'winrm' if source == 'winrm' else 'rest_get'} query applies to the binding's "
-            "detected version"
-        )
+        kind = {"winrm": "winrm", DB_SOURCE: "sql_query"}.get(source or "", "rest_get")
+        raise CaptureError(f"no {kind} query applies to the binding's detected version")
 
     class _Rt:  # `credentials.opener` needs only a sessionmaker
         pass
@@ -1691,6 +1926,30 @@ async def capture_binding(
             today=today or datetime.now(UTC).strftime("%Y-%m-%d"), keep_text=keep_text,
         )  # fmt: skip
     runner = make(device, ctx, credentials=handles, open_credential=cr.opener(rt), blocked=blocked)
+    if source == DB_SOURCE:
+        from netmon.infra import kinds
+
+        if DB_SOURCE in runner.blocked:
+            await runner.close()
+            raise CaptureError(f"the database credential is paused: {runner.blocked[DB_SOURCE]}")
+        try:
+            sess = await runner._session(DB_SOURCE, kinds.get("sql_query"))  # noqa: SLF001
+            login = str(getattr(sess, "login", None) or "")  # the login name, never the password
+            doc = await capture_db(
+                sess, queries, ctx, template=snap.get("template") or {},
+                today=today or datetime.now(UTC).strftime("%Y-%m-%d"), keep_text=keep_text,
+                hosts=[device.name, device.host], logins=[login] if login else [],
+            )  # fmt: skip
+        except CaptureError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the CLI reports it (no secret in it, NL-3)
+            raise CaptureError(f"the SQL Server capture failed: {type(exc).__name__}") from None
+        finally:
+            await runner.close()
+        if not doc["tables"]:
+            detail = "; ".join(f"{r['id']}: {r['status']}" for r in doc["queries"])
+            raise CaptureError(f"no answer could be captured ({detail})")
+        return doc
     if source == "winrm":
         from netmon.infra import kinds
 
@@ -1791,14 +2050,16 @@ async def _capture_cluster_binding(
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "infra-capture",
-        help="[infra-S2/S3] sanitised capture of a binding's REST or WinRM answers as simulator "
-        "fixtures",
-        description="Runs the binding's rest_get queries (NetApp) or WinRM queries (Windows) once "
-        "through the normal collector path and writes the answers as one JSON file for "
-        "tests/sim/ontap/server.py --capture or tests/sim/winrm/server.py --capture (a "
-        "failover cluster: through its member nodes, for tests/sim/winrm/cluster/cluster_sim.py "
-        "--capture), with names "
-        "(computers, domains, accounts), SIDs, addresses, serial numbers and UUIDs / GUIDs "
+        help="[infra-S2/S3/S5] sanitised capture of a binding's REST, WinRM or SQL Server "
+        "answers as simulator fixtures",
+        description="Runs the binding's rest_get queries (NetApp), WinRM queries (Windows) or "
+        "sql_query statements (SQL Server) once through the normal collector path and writes the "
+        "answers as one JSON file for tests/sim/ontap/server.py --capture, "
+        "tests/sim/winrm/server.py --capture (a failover cluster: through its member nodes, for "
+        "tests/sim/winrm/cluster/cluster_sim.py --capture) or tests/sim/tds/tds_stub.py "
+        "--capture (statements named by query id only, never their text), with names "
+        "(computers, domains, accounts, databases, jobs, availability groups, logins), SIDs, "
+        "addresses, serial numbers and UUIDs / GUIDs "
         "replaced by placeholders and free text (event messages, descriptions) replaced by its "
         "length. Refused when the template's feature is off.",
     )
@@ -1856,6 +2117,10 @@ async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
         n = sum(len(c["instances"]) for nd in doc["nodes"] for ns in nd["classes"].values()
                 for c in ns.values())  # fmt: skip
         print(f"captured {len(doc['nodes'])} cluster nodes, {n} instances -> {out}")
+        return 0
+    if doc.get("source") == DB_SOURCE:
+        n = sum(len(t["rows"]) for t in doc["tables"].values())
+        print(f"captured {len(doc['tables'])} queries, {n} rows -> {out}")
         return 0
     if doc.get("source") == "winrm":
         n = sum(len(c["instances"]) for ns in doc["classes"].values() for c in ns.values())

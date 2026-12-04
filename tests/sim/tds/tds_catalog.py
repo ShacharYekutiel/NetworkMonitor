@@ -366,3 +366,39 @@ def tables(version: str, profile: str = "readonly", topology: str = "standalone"
         out.update(_ag(MACHINE))
     out.update(_privileges(profile))
     return out
+
+
+# ------------------------------------------------------------------ capture files (S5-Q4)
+MAJOR_FIXTURE = {13: "2016", 14: "2017", 15: "2019", 16: "2022", 17: "2025"}
+
+
+def tables_from_capture(
+    doc: dict[str, Any], profile: str = "readonly"
+) -> tuple[dict[str, Any], str, str]:
+    """(tables, product version, base fixture version) of a ``netmon infra-capture`` file of a
+    ``db`` binding: the captured tables over the base fixture's (privilege reads by ``profile``);
+    DATETIME columns (``types``) back to datetimes."""
+    if doc.get("source") != "db":
+        raise ValueError("not a capture of a db binding")
+    product = str((doc.get("about") or {}).get("product_version") or "")
+    try:
+        major = int(product.split(".")[0])
+    except ValueError:
+        major = 16
+    base = MAJOR_FIXTURE.get(major, "2022")
+    out = tables(base, profile)
+    for qid, t in (doc.get("tables") or {}).items():
+        types = t.get("types") or {}
+        rows = []
+        for r in t.get("rows") or []:
+            row = dict(r)
+            for col, kind in types.items():
+                if kind == "datetime" and isinstance(row.get(col), str):
+                    row[col] = dt.datetime.fromisoformat(row[col].replace("Z", "+00:00")).replace(
+                        tzinfo=None
+                    )
+            rows.append(row)
+        out[qid] = rows
+    if out.get("about"):
+        out["about"][0].setdefault("encrypt_option", None)
+    return out, product or VERSIONS[base]["ProductVersion"], base

@@ -154,6 +154,18 @@ characters). The pytest fixtures generate it with `secrets.token_urlsafe` and ha
 "login": "per_run", "synthetic": true, "product_version", "state_dir"}`. `--log` writes the request log as JSON
 lines on exit.
 
+Further options (browser E2E: `tests/e2e/lib/tdsSim.ts`):
+- `--mssql-catalog` answers the product's shipped statements (`tds_mssql.py`; run with the backend's interpreter).
+- `--topology standalone|ag_replica|fci` and `--instance-name NAME` shape the instance.
+- `--capture FILE` serves a `netmon infra-capture` file of a `db` binding (S5-Q4). Its tables replace the fixture's,
+  and its product version is announced in PRELOGIN / LOGINACK.
+- `--control` serves a control API on 127.0.0.1 (plain HTTP, never the TDS port, nothing secret; READY
+  `control_url`):
+  - `GET /log`: entries, violations and catalog query ids;
+  - `POST /tables {"name", "rows"}`;
+  - `POST /fault {"name", "address"?, "kw"?}`;
+  - `DELETE /fault`.
+
 `--statements` takes `{query_id: {"text": ..., "columns": [...]}}`. With `--server-name localhost` and `--user sa`
 the stub stands in for the nightly server of the `NETMON_TEST_MSSQL_*` contract, which is how
 `test_infra_sql_mssql_server.py` was checked before its first nightly run.
