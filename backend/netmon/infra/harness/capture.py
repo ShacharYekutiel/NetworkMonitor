@@ -62,6 +62,23 @@ users → `user-n`, certificate subjects → `CN=cert-n`, thumbprints, GUIDs, ad
 and the domain DN → placeholders. Served by `tests/sim/ldap/fake_ad.py --capture FILE` (the
 `directory`) and `tests/sim/psrp/stub.py --capture FILE` (the `cmdlets`). An `exchange_server`
 binding is a `winrm` capture; its Exchange counter instances (database names) → `db-n`.
+
+[infra-S7] S7-Q5 — **SharePoint** (NL-3). A `sharepoint_server` binding is a `winrm` capture whose
+sanitiser also knows the farm's web applications (the IIS site instances `SharePoint - <host><port>`
+→ `webapp-n.example.invalid`, their first label in pool names → `webapp-n`) and keeps the three
+`registry.sharepoint_setup` values (`Version`, `ServerRole`, `ConfigDb` `Id`: its GUID replaced);
+the `dsn` value is never read, so never captured. A `sharepoint_farm` binding (source `http`) runs
+each `web_app` / `web_app_cert` query once on the farm device (its `http_api` credential's trust
+only) and each `each_member` query once on every member device (no credential, as the runtime);
+kept per request: query id, via (`farm` / the member), vhost, scheme, path, the HTTP status, the
+**allow-listed** response headers (`denylist.http_response_header`; never `Set-Cookie`,
+`WWW-Authenticate`, `Location`, …), the TLS fields (`tls_ok`, `tls_error`) and the certificate
+fields of `tls_cert`; never a body, request header, credential or port. Server names → `HOST-n`
+(`host-n.example.invalid`), the farm device → `farm-n`, web applications (host, item id, first
+label, keyword) → `webapp-n`, the farm id and other GUIDs, addresses, other DNS names
+(`name-n.example.invalid`), issuers (`issuer-n`) and fingerprints → placeholders, consistently in
+one capture. The file is also a sites file of the HTTP mock (`farms`): `tests/sim/sharepoint_http.py
+--sites FILE --farm farm-1`; its `params` replay the binding.
 """
 
 from __future__ import annotations
@@ -73,7 +90,7 @@ import ipaddress
 import json
 import re
 import sys
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,14 +125,17 @@ def refusal(snapshot: Mapping[str, Any], features: Mapping[str, bool]) -> str | 
     if source_of(snapshot) is None:
         return (
             f"template {meta.get('id')} has no rest_get or winrm query or sql_query statement "
-            "or ldap_read / mgmt_cmdlet query"
+            "or ldap_read / mgmt_cmdlet query and is not a sharepoint_farm"
         )
     return None
 
 
 def source_of(snapshot: Mapping[str, Any]) -> str | None:
     """ "winrm" when the binding has a query of a WinRM kind, "db" for `sql_query` ([infra-S5]),
-    "ldap" for `ldap_read` / `mgmt_cmdlet` ([infra-S6]), "rest" for `rest_get`, else None."""
+    "ldap" for `ldap_read` / `mgmt_cmdlet` ([infra-S6]), "sharepoint_http" for a `sharepoint_farm`
+    ([infra-S7]), "rest" for `rest_get`, else None."""
+    if (snapshot.get("template") or {}).get("id") == SP_FARM_TEMPLATE:
+        return SP_HTTP_SOURCE
     kinds = set()
     for q in snapshot.get("queries") or []:
         for v in q.get("variants") or [q]:
@@ -1116,13 +1136,22 @@ class WinrmSanitizer:
             for name, val in e.get("values", {}).items():
                 v = val["value"]
                 if val["type"] in ("string", "multi_string"):
-                    v = [self._reg_text(x) for x in v] if isinstance(v, list) else self._reg_text(v)
+                    v = (
+                        [self._reg_value(key, name, x) for x in v]
+                        if isinstance(v, list)
+                        else self._reg_value(key, name, v)
+                    )
                 vals[self.text(name)] = {"type": val["type"], "value": v}
             out[self.text(key)] = {
                 "subkeys": [self.text(x) for x in e.get("subkeys", [])],
                 "values": vals,
             }
         return out
+
+    def _reg_value(self, key: str, name: str, x: Any) -> Any:
+        """A registry string value (`key` / `name` for a subclass that knows safe values)."""
+        del key, name
+        return self._reg_text(x)
 
     def _reg_text(self, x: Any) -> Any:
         if not isinstance(x, str) or not x:
@@ -1141,10 +1170,16 @@ def sanitize_winrm(
     keep_text: bool = False,
     hosts: Iterable[str] = (),
     accounts: Iterable[str] = (),
+    sharepoint: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], WinrmSanitizer]:
     """`hosts` / `accounts`: names known besides the answers (the device's name and host, the
-    credential's user name) — masked wherever they appear, also in kept free text."""
-    s = WinrmSanitizer(keep_text=keep_text)
+    credential's user name) — masked wherever they appear, also in kept free text.
+    `sharepoint` ([infra-S7]): a `sharepoint_server` binding (`SharePointWinrmSanitizer`)."""
+    s = (
+        SharePointWinrmSanitizer(keep_text=keep_text)
+        if sharepoint
+        else WinrmSanitizer(keep_text=keep_text)
+    )
     for h in hosts:
         if h and not _is_addr(h):
             s._add(s.hosts, h, lambda n: f"HOST-{n}", "computer")
@@ -1168,8 +1203,9 @@ def winrm_document(
     """The capture file of a `winrm` binding (served by tests/sim/winrm/server.py --capture)."""
     classes, registry = winrm_fixtures(calls)
     clean, reg, _ = sanitize_winrm(
-        classes, registry, keep_text=keep_text, hosts=hosts, accounts=accounts
-    )
+        classes, registry, keep_text=keep_text, hosts=hosts, accounts=accounts,
+        sharepoint=template.get("id") == SP_SERVER_TEMPLATE,
+    )  # fmt: skip
     os_rows = clean.get("root/cimv2", {}).get("Win32_OperatingSystem", {}).get("instances") or [{}]
     about = {k: os_rows[0].get(k) for k in ("Caption", "Version", "ProductType")}
     text_note = (
@@ -2308,6 +2344,688 @@ async def capture_exchange(
     )  # fmt: skip
 
 
+# ------------------------------------------------------------------ [infra-S7] S7-Q5 SharePoint
+# `sharepoint_server` (winrm): the S3 capture with `SharePointWinrmSanitizer`. `sharepoint_farm`
+# (http): every `web_app` / `web_app_cert` query once on the farm device, every `each_member` query
+# once on each member device (no credential, the runtime's rule NL-1); the request's status, its
+# allow-listed response headers and TLS fields, the certificate fields; sanitised by ONE
+# `SharePointHttpSanitizer`. The document is also a sites file of tests/sim/sharepoint_http.py.
+SP_SERVER_TEMPLATE = "sharepoint_server"
+SP_FARM_TEMPLATE = "sharepoint_farm"
+SP_HTTP_SOURCE = "sharepoint_http"
+SP_HTTP_KINDS = ("http_get", "probe")
+SP_FARM_NAME = "farm-1"  # the mock's farm name of a capture (one farm per file)
+# an IIS site of a SharePoint web application: `SharePoint - intranet.example.com443`
+SP_SITE_RE = re.compile(
+    r"^SharePoint - (?P<host>(?:[A-Za-z0-9-]+\.)+[A-Za-z][A-Za-z0-9-]*?)(?P<port>\d{1,5})?$"
+)
+SP_W3SVC_RE = re.compile(r"^Win32_Perf(?:Formatted|Raw)Data_W3SVC_WebService$")
+# the registry.sharepoint_setup values kept (version text, MinRole name, the farm GUID replaced)
+SP_REG_VALUES = {"version", "serverrole", "id"}
+SP_REG_KEY_RE = re.compile(r"\\Web Server Extensions\\\d+\.0(?:\\WSS|\\Secure\\ConfigDb)?$", re.I)
+SP_APP_PLACEHOLDER_RE = re.compile(r"^webapp[-_](\d+)(?:\.example\.invalid)?$", re.I)
+# first labels that name nothing (not replaced as a web application's short name)
+SP_GENERIC_LABELS = {"www", "sharepoint", "sites", "web", "portal-0"}
+SP_MIN_LABEL = 3
+SP_CERT_FIELDS = ("subject_cn", "issuer_cn", "not_after", "days_left", "san", "sha256",
+                  "chain_ok", "name_ok")  # fmt: skip
+SP_ROW_FIELDS = ("alive", "status_code", "tls_ok", "tls_error", "keyword")
+SP_EXPIRING_DAYS = 30  # a certificate this close to its end replays as the mock's `expiring`
+
+
+@dataclass
+class SpApps:
+    """The farm's web applications: host → n (`webapp-n.example.invalid`), item id → n
+    (`webapp_n`), first label → n (`webapp-n`); replaced inside any text (a host followed by a
+    port's digits too)."""
+
+    hosts: dict[str, int] = field(default_factory=dict)
+    ids: dict[str, int] = field(default_factory=dict)
+    labels: dict[str, int] = field(default_factory=dict)
+    keywords: dict[str, int] = field(default_factory=dict)
+    n: int = 0
+    _re: re.Pattern[str] | None = None
+    _table: dict[str, str] = field(default_factory=dict)
+
+    def _num(self, v: str) -> int | None:
+        m = SP_APP_PLACEHOLDER_RE.match(v)
+        if m:
+            self.n = max(self.n, int(m.group(1)))
+            return int(m.group(1))
+        return None
+
+    def add(self, host: Any, item_id: Any = None) -> int | None:
+        """The web application's number (a placeholder keeps its own)."""
+        h = str(host or "").strip().lower().rstrip(".")
+        if not h:
+            return None
+        n = self._num(h)
+        if n is None:
+            if h not in self.hosts:
+                self.n += 1
+                self.hosts[h] = self.n
+            n = self.hosts[h]
+            label = h.split(".", 1)[0]
+            if (
+                "." in h
+                and len(label) >= SP_MIN_LABEL
+                and label not in SP_GENERIC_LABELS
+                and label not in self.labels
+            ):
+                self.labels[label] = n
+        if isinstance(item_id, str) and item_id and self._num(item_id) is None:
+            self.ids.setdefault(item_id, n)
+        self._re = None
+        return n
+
+    def keyword(self, text_: Any, n: int | None) -> str:
+        """An item's keyword → `keyword-<n>` (config text that may name the site)."""
+        if not isinstance(text_, str) or not text_:
+            return ""
+        if re.match(r"^keyword-\d+$", text_):
+            return text_
+        if text_ not in self.keywords:
+            self.keywords[text_] = n or (len(self.keywords) + 1)
+        return f"keyword-{self.keywords[text_]}"
+
+    def host(self, h: Any) -> str:
+        v = str(h or "").strip().lower().rstrip(".")
+        n = self._num(v)
+        if n is None:
+            n = self.add(v)
+        return f"webapp-{n}.example.invalid"
+
+    def item(self, item_id: str) -> str:
+        """An item id → `webapp_<n>` (the param's id grammar has no `-`)."""
+        n = self._num(item_id)
+        if n is None:
+            n = self.ids.get(item_id)
+        if n is None:
+            self.n += 1
+            n = self.ids[item_id] = self.n
+        return f"webapp_{n}"
+
+    def compile(self) -> None:
+        table = {h: f"webapp-{n}.example.invalid" for h, n in self.hosts.items()}
+        short = {x: f"webapp-{n}" for x, n in self.labels.items()}
+        short.update({x.lower(): f"webapp-{n}" for x, n in self.ids.items() if len(x) >= MIN_NAME})
+        parts = [rf"(?<![A-Za-z0-9_.-]){re.escape(h)}(?![A-Za-z_.-])"
+                 for h in sorted(table, key=len, reverse=True)]  # fmt: skip
+        parts += [rf"(?<![A-Za-z0-9_]){re.escape(x)}(?![A-Za-z0-9_])"
+                  for x in sorted(short, key=len, reverse=True)]  # fmt: skip
+        # a placeholder stays itself (a capture captured again), also with a port's digits after it
+        parts.append(r"(?<![A-Za-z0-9_.-])webapp-\d+\.example\.invalid(?![A-Za-z_.-])")
+        self._table = {**short, **table}
+        self._re = re.compile("|".join(parts), re.I)
+
+    def protect(self, s: str) -> tuple[str, list[str]]:
+        """`s` with every web-application name as a token (`\\x01n\\x01`), and the tokens."""
+        if self._re is None:
+            self.compile()
+        assert self._re is not None
+        toks: list[str] = []
+
+        def tok(m: re.Match[str]) -> str:
+            toks.append(self._table.get(m.group(0).lower(), m.group(0)))
+            return f"\x01{len(toks) - 1}\x01"
+
+        return self._re.sub(tok, s), toks
+
+    @staticmethod
+    def restore(s: str, toks: list[str]) -> str:
+        return re.sub("\x01(\\d+)\x01", lambda m: toks[int(m.group(1))], s) if toks else s
+
+    def originals(self) -> list[str]:
+        return [*self.hosts, *self.ids, *self.labels, *self.keywords]
+
+
+@dataclass
+class SharePointWinrmSanitizer(WinrmSanitizer):
+    """[infra-S7] a `sharepoint_server` capture: the S3 sanitiser, plus the farm's web
+    applications (from the IIS site instances) and the `registry.sharepoint_setup` values."""
+
+    apps: SpApps = field(default_factory=SpApps)
+
+    def collect(self, classes: Mapping[str, Any]) -> None:
+        super().collect(classes)
+        for ns in sorted(classes):
+            for cls in sorted(classes[ns]):
+                if not SP_W3SVC_RE.match(cls):
+                    continue
+                for r in classes[ns][cls]["instances"]:
+                    m = SP_SITE_RE.match(str(r.get("Name") or ""))
+                    if m:
+                        self.apps.add(m["host"])
+
+    def text(self, s: str) -> str:
+        s, toks = self.apps.protect(s)
+        return self.apps.restore(super().text(s), toks)
+
+    def _reg_value(self, key: str, name: str, x: Any) -> Any:
+        if (
+            isinstance(x, str)
+            and x
+            and name.lower() in SP_REG_VALUES
+            and SP_REG_KEY_RE.search(key)
+            and not PLAIN_VALUE_RE.match(x)
+        ):
+            return self.text(x)  # version text, MinRole name, the farm GUID → its placeholder
+        return super()._reg_value(key, name, x)
+
+    def originals(self) -> list[str]:
+        return [*super().originals(), *self.apps.originals()]
+
+
+@dataclass
+class SpRequest:
+    """One web-application request (`http_get`) or certificate read (`probe` `tls_cert`) as
+    the kind saw it: the HTTP status and allow-listed headers (from the recorded answer), the
+    row's TLS fields; `cert` the certificate fields."""
+
+    query: str
+    kind: str
+    via: str
+    vhost: str | None
+    scheme: str | None
+    path: str | None
+    status: str
+    status_code: int | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    row: dict[str, Any] = field(default_factory=dict)
+    cert: dict[str, Any] | None = None
+
+
+class _HttpTap:
+    """Records the allow-listed answer headers of the vhost GETs (`http_get._send`) while a
+    capture runs; nothing else of the answer (no body, no other header)."""
+
+    def __init__(self) -> None:
+        self.answers: list[tuple[int, dict[str, str]]] = []
+
+    @contextlib.contextmanager
+    def installed(self) -> Iterator[None]:
+        from netmon.infra import denylist
+        from netmon.infra.kinds import http_get
+
+        orig = http_get._send  # noqa: SLF001
+
+        async def send(*a: Any, **kw: Any) -> Any:
+            ans = await orig(*a, **kw)
+            hdrs: dict[str, str] = {}
+            for k in ans.headers.keys():  # noqa: SIM118 - httpx.Headers
+                canon = denylist.http_response_header(k)
+                if canon is not None and canon not in hdrs:
+                    v = http_get.header_value(ans.headers, canon)
+                    if v is not None:
+                        hdrs[canon] = v
+            self.answers.append((int(ans.status), hdrs))
+            return ans
+
+        http_get._send = send  # noqa: SLF001
+        try:
+            yield
+        finally:
+            http_get._send = orig  # noqa: SLF001
+
+
+def _sp_item(query_id: str) -> tuple[str, str | None]:
+    base, sep, item = query_id.partition("__")
+    return base, (item if sep else None)
+
+
+@dataclass
+class SharePointHttpSanitizer:
+    """One map per name class for a `sharepoint_farm` capture: member servers → `HOST-n` (DNS
+    `host-n.example.invalid`), the farm device → `farm-n`, web applications → `webapp-n`, other
+    DNS names → `name-n.example.invalid`, issuers → `issuer-n`, fingerprints → hex placeholders;
+    GUIDs and addresses as the S2 sanitiser."""
+
+    keep_text: bool = False
+    base: Sanitizer = field(default_factory=Sanitizer)
+    apps: SpApps = field(default_factory=SpApps)
+    servers: dict[str, str] = field(default_factory=dict)
+    farms: dict[str, str] = field(default_factory=dict)
+    others: dict[str, str] = field(default_factory=dict)
+    issuers: dict[str, str] = field(default_factory=dict)
+    thumbs: dict[str, str] = field(default_factory=dict)
+    _re: re.Pattern[str] | None = None
+    _table: dict[str, str] = field(default_factory=dict)
+
+    def _next(self, prefix: str) -> int:
+        return self.base._next(prefix)  # noqa: SLF001
+
+    def server(self, name: Any) -> None:
+        """A member server's name (a DNS name: its short name and the whole name)."""
+        v = str(name or "").strip().rstrip(".")
+        if not v or _is_addr(v) or re.match(r"^HOST-\d+$", v):
+            return
+        short = v.split(".", 1)[0].lower() if FQDN_RE.fullmatch(v) else v.lower()
+        if short not in self.servers:
+            self.servers[short] = f"HOST-{self._next('server')}"
+        if "." in v and FQDN_RE.fullmatch(v):
+            self.servers[v.lower()] = f"{self.servers[short].lower()}.example.invalid"
+
+    def farm(self, name: Any) -> None:
+        v = str(name or "").strip().rstrip(".")
+        if not v or _is_addr(v) or re.match(r"^farm-\d+$", v) or v.lower() in self.farms:
+            return
+        n = self._next("farm")
+        self.farms[v.lower()] = f"farm-{n}"
+        if FQDN_RE.fullmatch(v) and not v.lower().endswith(".invalid"):
+            self.farms[v.lower()] = f"farm-{n}.example.invalid"
+            self.farms.setdefault(v.split(".", 1)[0].lower(), f"farm-{n}")
+
+    def compile(self) -> None:
+        self.apps.compile()
+        self._table = {**self.farms, **self.servers}
+        names = sorted((n for n in self._table if len(n) >= MIN_NAME), key=len, reverse=True)
+        self._re = (
+            re.compile(
+                "|".join(rf"(?<![A-Za-z0-9_.-]){re.escape(n)}(?![A-Za-z0-9_-])" for n in names),
+                re.I,
+            )
+            if names
+            else None
+        )
+
+    def _other(self, v: str) -> str:
+        if v.lower().endswith(".invalid"):
+            return v
+        key = v.lower()
+        if key not in self.others:
+            self.others[key] = f"name-{self._next('other')}.example.invalid"
+        return self.others[key]
+
+    def text(self, s: str) -> str:
+        s, toks = self.apps.protect(s)
+        if self._re is not None:
+            s = self._re.sub(lambda m: self._table[m.group(0).lower()], s)
+        s = UUID_RE.sub(self.base._uuid, s)  # noqa: SLF001
+        s = IPV4_RE.sub(self.base._v4, s)  # noqa: SLF001
+        s = IPV6_RE.sub(self.base._v6, s)  # noqa: SLF001
+        s = EMAIL_RE.sub("user@example.invalid", s)
+        s = FQDN_RE.sub(lambda m: self._other(m.group(0)), s)
+        return self.apps.restore(s, toks)
+
+    def member(self, v: str) -> str:
+        """A member device's placeholder: always the short `HOST-n`."""
+        if re.match(r"^HOST-\d+$", v):
+            return v
+        short = (
+            v.strip().rstrip(".").split(".", 1)[0].lower() if FQDN_RE.fullmatch(v) else v.lower()
+        )
+        return self.servers.get(short) or str(self.text(v))
+
+    def name(self, v: Any) -> Any:
+        """A device name or host (a member's or the farm's) as one value."""
+        if not isinstance(v, str) or not v:
+            return v
+        key = v.strip().rstrip(".").lower()
+        if key in self._table:
+            return self._table[key]
+        return self.text(v)
+
+    def query_id(self, qid: str) -> str:
+        base, item = _sp_item(qid)
+        return f"{base}__{self.apps.item(item)}" if item else qid
+
+    def issuer(self, v: Any) -> Any:
+        if not isinstance(v, str) or not v:
+            return v
+        if re.match(r"^issuer-\d+$", v) or v.lower() in self.servers or v.lower() in self.farms:
+            return self.name(v)
+        if v not in self.issuers:
+            self.issuers[v] = f"issuer-{self._next('issuer')}"
+        return self.issuers[v]
+
+    def thumb(self, v: Any) -> Any:
+        if not isinstance(v, str) or not v:
+            return v
+        key = v.lower().replace(":", "")
+        if re.match(r"^0{40}[0-9a-f]{24}$", key):
+            return key
+        if key not in self.thumbs:
+            self.thumbs[key] = f"{self._next('thumb'):064x}"
+        return self.thumbs[key]
+
+    def cert(self, c: Mapping[str, Any]) -> dict[str, Any]:
+        out = {k: c.get(k) for k in SP_CERT_FIELDS}
+        for k in ("subject_cn", "san"):
+            out[k] = self.text(out[k]) if isinstance(out[k], str) else out[k]
+        out["issuer_cn"] = self.issuer(out["issuer_cn"])
+        out["sha256"] = self.thumb(out["sha256"])
+        return out
+
+    def originals(self) -> list[str]:
+        return [*self.servers, *self.farms, *self.others, *self.issuers, *self.thumbs,
+                *self.apps.originals(), *self.base.originals()]  # fmt: skip
+
+
+def _cert_variant(cert: Mapping[str, Any] | None, tls_error: Any) -> str:
+    """The mock's certificate variant that replays what was seen."""
+    if cert:
+        days = cert.get("days_left")
+        if cert.get("chain_ok") in (0, False):
+            return "expired" if isinstance(days, int | float) and days < 0 else "self_signed"
+        if cert.get("name_ok") in (0, False):
+            return "wrong_name"
+        if isinstance(days, int | float):
+            return "expired" if days < 0 else "expiring" if days <= SP_EXPIRING_DAYS else "valid"
+        return "valid"
+    return {"chain": "self_signed", "name": "wrong_name", "expired": "expired"}.get(
+        str(tls_error), "valid"
+    )
+
+
+def _int_header(h: Mapping[str, str], name: str) -> int | None:
+    v = h.get(name)
+    try:
+        return int(str(v)) if v is not None else None
+    except ValueError:
+        return None
+
+
+def sharepoint_sites(
+    requests: list[dict[str, Any]],
+    params: Mapping[str, Any],
+    members: list[str],
+    farm_host: str,
+    farm_id: str | None,
+) -> dict[str, Any]:
+    """The sanitised requests as the HTTP mock's farm (`http_sites.json` format): per vhost the
+    farm address's answer (status, health score, server time, certificate variant, keyword) and
+    each member's where it differs."""
+    by_item = {w["id"]: w for w in params.get("web_apps") or []}
+    vhosts: dict[str, Any] = {}
+    headers: dict[str, str] = {}
+    health_on: set[int] = set()
+    for r in requests:
+        if r["kind"] != "http_get" or r.get("status_code") is None:
+            continue
+        h = r["headers"]
+        if "MicrosoftSharePointTeamServices" in h:
+            headers.setdefault(
+                "MicrosoftSharePointTeamServices", h["MicrosoftSharePointTeamServices"]
+            )
+        if "X-SharePointHealthScore" in h:
+            health_on.add(int(r["status_code"]))
+    for item_id, w in by_item.items():
+        mine = [r for r in requests if _sp_item(r["query"])[1] == item_id]
+        cert = next((r.get("cert") for r in mine if r["kind"] == "probe" and r.get("cert")), None)
+        gets = [r for r in mine if r["kind"] == "http_get"]
+        farm = next((r for r in gets if r["via"] == "farm" and r.get("status_code")), None)
+        first = farm or next((r for r in gets if r.get("status_code")), None)
+        tls_error = next((r["row"].get("tls_error") for r in gets if r["row"].get("tls_error")),
+                         None)  # fmt: skip
+
+        def answer(r: Mapping[str, Any]) -> dict[str, Any]:
+            return {"status": r["status_code"],
+                    "health": _int_header(r["headers"], "X-SharePointHealthScore"),
+                    "duration_ms": _int_header(r["headers"], "SPRequestDuration") or 0}  # fmt: skip
+
+        main = answer(first) if first else {"status": 200, "health": None, "duration_ms": 0}
+        per_server = {}
+        for r in gets:
+            if r["via"] != "farm" and r.get("status_code") is not None:
+                a = answer(r)
+                if a != main:
+                    per_server[r["via"]] = a
+        kw = w.get("keyword") or None
+        found = any(r["row"].get("keyword") == 1 for r in gets)
+        vhosts[w["host"]] = {
+            "id": item_id,
+            "scheme": w.get("scheme") or "https",
+            "cert": _cert_variant(cert, tls_error)
+            if (w.get("scheme") or "https") == "https"
+            else None,
+            **main,
+            "keyword": kw if found else None,
+            "per_server": per_server,
+        }
+    return {
+        "version": "captured",
+        "farm_id": farm_id,
+        "lb": farm_host,
+        "servers": {m: f"{m.lower()}.example.invalid" for m in members},
+        "headers": {"Server": "Microsoft-IIS/10.0", **headers},
+        "health_on": sorted(health_on),
+        "vhosts": vhosts,
+    }
+
+
+def sharepoint_farm_document(
+    requests: list[SpRequest],
+    queries: list[dict[str, Any]],
+    fields: Mapping[str, Mapping[str, Any]],
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    farm: tuple[str, str] = ("", ""),
+    members: Sequence[tuple[str, str]] = (),
+    farm_id: str | None = None,
+) -> dict[str, Any]:
+    """The capture file of a `sharepoint_farm` binding. `fields`: query id → its resolved fields
+    (vhost, scheme, path, expect_status, the keyword of `extract`); `farm` / `members`: (name,
+    host) of the farm device and of each member device."""
+    s = SharePointHttpSanitizer(keep_text=keep_text)
+    items: dict[str, dict[str, Any]] = {}
+    for qid, f in fields.items():
+        base, item = _sp_item(qid)
+        if item is None:
+            continue
+        n = s.apps.add(f.get("vhost"), item)
+        w = items.setdefault(item, {"host": f.get("vhost"), "n": n, "via_farm": False,
+                                    "via_members": False, "cert": False})  # fmt: skip
+        if base == "web_app":
+            w["via_farm"] = True
+        elif base == "web_app_members":
+            w["via_members"] = True
+        elif base == "web_app_cert":
+            w["cert"] = True
+        if base in ("web_app", "web_app_members"):
+            w.setdefault("scheme", f.get("scheme") or "https")
+            w.setdefault("path", f.get("path") or "/")
+            w.setdefault("expect_status", [str(x) for x in f.get("expect_status") or []])
+            kw = next((e.get("contains") for e in f.get("extract") or [] if "contains" in e), "")
+            w.setdefault("keyword", kw if isinstance(kw, str) else "")
+    s.farm(farm[0])
+    s.farm(farm[1])
+    for name, host in members:
+        s.server(name)
+        s.server(host)
+    s.compile()
+    if farm_id:
+        s.base.text(farm_id)  # the farm GUID first: `…-000000000001`
+    params = {"web_apps": [
+        {"id": s.apps.item(i), "host": s.apps.host(w["host"]), "scheme": w.get("scheme", "https"),
+         "path": s.text(str(w.get("path", "/"))), "expect_status": w.get("expect_status") or [],
+         "keyword": s.apps.keyword(w.get("keyword"), w["n"]), "via_farm": w["via_farm"],
+         "via_members": w["via_members"], "cert": w["cert"]}
+        for i, w in items.items()
+    ]}  # fmt: skip
+    clean: list[dict[str, Any]] = []
+    for r in requests:
+        row = {k: r.row.get(k) for k in SP_ROW_FIELDS if k in r.row}
+        clean.append({
+            "query": s.query_id(r.query),
+            "kind": r.kind,
+            "via": "farm" if r.via == "farm" else s.member(r.via),
+            "vhost": s.apps.host(r.vhost) if r.vhost else None,
+            "scheme": r.scheme,
+            "path": s.text(r.path) if r.path else r.path,
+            "status": r.status,
+            "status_code": r.status_code,
+            "headers": {k: s.text(v) for k, v in sorted(r.headers.items())},
+            "row": row,
+            "cert": s.cert(r.cert) if r.cert else None,
+        })  # fmt: skip
+    farm_ph = str(s.name(farm[0]) or SP_FARM_NAME)
+    member_ph = [s.member(n) for n, _h in members]
+    fid = s.base.text(farm_id) if farm_id else None
+    sites = sharepoint_sites(clean, params, member_ph, f"{farm_ph.split('.')[0]}.example.invalid",
+                             fid)  # fmt: skip
+    return {
+        "_comment": (
+            f"NetworkMonitor infra-capture of a {template.get('id')} binding (SharePoint web "
+            f"applications over HTTP), captured {today}. Server, farm and web-application host "
+            "names, item ids, keywords, the farm id and other GUIDs, addresses, other DNS names, "
+            "certificate issuers and fingerprints are replaced by placeholders; only the HTTP "
+            "status, allow-listed response headers, TLS and certificate fields are kept; no body, "
+            "request header, credential, port or address. Serve it with "
+            f"tests/sim/sharepoint_http.py --sites FILE --farm {SP_FARM_NAME}."
+        ),
+        "format": FORMAT,
+        "source": SP_HTTP_SOURCE,
+        "free_text": "kept" if keep_text else "redacted",
+        "captured_at": today,
+        "template": {"id": template.get("id"), "version": template.get("version")},
+        "queries": [
+            {
+                **{k: q.get(k) for k in ("id", "kind", "status", "rows")},
+                "id": s.query_id(str(q.get("id"))),
+            }
+            for q in queries
+        ],  # fmt: skip
+        "farm": {"name": farm_ph, "farm_id": fid, "members": member_ph},
+        "params": params,
+        "requests": clean,
+        "farms": {SP_FARM_NAME: sites},
+    }
+
+
+async def capture_sharepoint_farm(
+    farm_session: Any,
+    members: list[tuple[str, Any]],
+    queries: list[Any],
+    each_member: set[str],
+    ctx: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    farm: tuple[str, str] = ("", ""),
+    member_hosts: Mapping[str, str] | None = None,
+    farm_id: str | None = None,
+) -> dict[str, Any]:
+    """Runs each `http_get` / `probe` `ResolvedQuery` of a farm binding once: an `each_member`
+    query on every open member session (`members`: (device name, session), no credential), the
+    others on `farm_session`; returns the capture document. The sessions are not closed here."""
+    from netmon.infra import kinds
+
+    tap = _HttpTap()
+    reqs: list[SpRequest] = []
+    out: list[dict[str, Any]] = []
+    with tap.installed():
+        for q in queries:
+            targets = members if q.query_id in each_member else [("farm", farm_session)]
+            if not targets:
+                out.append({"id": q.query_id, "kind": q.kind, "status": "skipped", "rows": 0})
+                continue
+            n_rows, statuses = 0, []
+            for via, sess in targets:
+                before = len(tap.answers)
+                res = await kinds.get(q.kind).execute(sess, q, ctx)  # type: ignore[union-attr]
+                statuses.append(res.status)
+                n_rows += len(res.rows) if res.status == "ok" else 0
+                row = dict(res.rows[0]) if res.status == "ok" and res.rows else {}
+                ans = tap.answers[before:]
+                f = q.fields
+                r = SpRequest(query=q.query_id, kind=q.kind, via=via, vhost=f.get("vhost"),
+                              scheme=(f.get("scheme") or "https") if q.kind == "http_get" else None,
+                              path=f.get("path") if q.kind == "http_get" else None,
+                              status=res.status)  # fmt: skip
+                if q.kind == "http_get":
+                    r.status_code = ans[-1][0] if ans else None
+                    r.headers = dict(ans[-1][1]) if ans else {}
+                    r.row = row
+                elif row:
+                    r.cert = {k: row.get(k) for k in SP_CERT_FIELDS}
+                reqs.append(r)
+            status = "ok" if "ok" in statuses else (statuses[0] if statuses else "skipped")
+            out.append({"id": q.query_id, "kind": q.kind, "status": status, "rows": n_rows})
+    hosts = dict(member_hosts or {})
+    return sharepoint_farm_document(
+        reqs, out, {q.query_id: dict(q.fields) for q in queries}, template=template, today=today,
+        keep_text=keep_text, farm=farm,
+        members=[(name, hosts.get(name, "")) for name, _s in members], farm_id=farm_id,
+    )  # fmt: skip
+
+
+async def _capture_sharepoint_farm_binding(
+    session: Any,
+    binding_id: int,
+    device: Any,
+    snap: Mapping[str, Any],
+    queries: list[Any],
+    ctx: Any,
+    make: Callable[..., Any],
+    opener: Any,
+    handles: Any,
+    blocked: Any,
+    *,
+    today: str,
+    keep_text: bool,
+) -> dict[str, Any]:
+    """[infra-S7] the farm device's runner (its `http_api` credential: trust only, a vhost never
+    sends a credential) and one runner per member device with **no** credential (NL-1), the
+    members as the runtime takes them (`member_of` through this binding, enabled, by name; the
+    cap `infra_each_member_requests_max` on the member requests)."""
+    from sqlalchemy import text as sa_text
+
+    from netmon.infra import kinds
+    from netmon.infra.collector.interface import DeviceRef
+    from netmon.infra.sharepoint import checks
+    from netmon.services import settings as settings_svc
+
+    ms = (await checks.members_of(session, {binding_id: device.id})).get(binding_id, [])
+    cap = int(await settings_svc.get(session, checks.CAP_SETTING))
+    fid = (
+        await session.execute(
+            sa_text(
+                "SELECT CAST(farm_id AS text) FROM infra_sharepoint_farms WHERE binding_id = :b"
+            ),
+            {"b": binding_id},
+        )
+    ).scalar_one_or_none()
+    each = {q["id"] for q in snap.get("queries") or [] if q.get("each_member")}
+    member_keys = [(binding_id, q.query_id) for q in queries if q.query_id in each]
+    per_member, _skipped = checks.plan_requests(member_keys, {binding_id: ms}, cap)
+    runners: list[Any] = []
+    try:
+        farm_runner = make(
+            device, ctx, credentials=handles, open_credential=opener, blocked=blocked
+        )
+        runners.append(farm_runner)
+        if "http" in farm_runner.blocked:
+            raise CaptureError(f"the HTTP credential is paused: {farm_runner.blocked['http']}")
+        spec = kinds.get("http_get")
+        farm_sess = await farm_runner._session("http", spec)  # noqa: SLF001
+        members: list[tuple[str, Any]] = []
+        for m in ms:
+            if not per_member.get(m.id):
+                continue
+            r = make(DeviceRef(m.id, m.name, m.host, "server"), ctx, credentials={},
+                     open_credential=None, blocked={})  # fmt: skip
+            runners.append(r)
+            members.append((m.name, await r._session("http", spec)))  # noqa: SLF001
+        try:
+            return await capture_sharepoint_farm(
+                farm_sess, members, queries, each, ctx, template=snap.get("template") or {},
+                today=today, keep_text=keep_text, farm=(device.name, device.host),
+                member_hosts={m.name: m.host for m in ms}, farm_id=fid,
+            )  # fmt: skip
+        except CaptureError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the CLI reports it (no secret in it, NL-3)
+            raise CaptureError(
+                f"the SharePoint farm capture failed: {type(exc).__name__}"
+            ) from None
+    finally:
+        for r in runners:
+            await r.close()
+
+
 # ------------------------------------------------------------------ the binding (database)
 async def capture_binding(
     sessionmaker: Any,
@@ -2317,8 +3035,9 @@ async def capture_binding(
     runner_factory: Callable[..., Any] | None = None,
     keep_text: bool = False,
 ) -> dict[str, Any]:
-    """Runs the binding's `rest_get` queries (or, for a `winrm` binding, its WinRM queries) once
-    and returns the capture document."""
+    """Runs the binding's `rest_get` queries (or, for a `winrm` binding, its WinRM queries; for a
+    `sharepoint_farm` binding, its web-application queries on the farm and its members) once and
+    returns the capture document."""
 
     from netmon.infra import credentials as cr
     from netmon.infra.bindings import preview as pv
@@ -2421,6 +3140,8 @@ async def capture_binding(
         if source == DB_SOURCE
         else ({"ldap_read", "mgmt_cmdlet"} if cmdlets_on else {"ldap_read"})
         if source == LDAP_SOURCE
+        else set(SP_HTTP_KINDS)
+        if source == SP_HTTP_SOURCE
         else {"rest_get"}
     )
     queries = []
@@ -2439,9 +3160,8 @@ async def capture_binding(
             )
         )
     if not queries:
-        kind = {"winrm": "winrm", DB_SOURCE: "sql_query", LDAP_SOURCE: "ldap_read"}.get(
-            source or "", "rest_get"
-        )
+        kind = {"winrm": "winrm", DB_SOURCE: "sql_query", LDAP_SOURCE: "ldap_read",
+                SP_HTTP_SOURCE: "web application"}.get(source or "", "rest_get")  # fmt: skip
         raise CaptureError(f"no {kind} query applies to the binding's detected version")
 
     class _Rt:  # `credentials.opener` needs only a sessionmaker
@@ -2450,6 +3170,13 @@ async def capture_binding(
     rt = _Rt()
     rt.sessionmaker = sessionmaker  # type: ignore[attr-defined]
     make = runner_factory or recording_runner(pv.Runner)
+    if source == SP_HTTP_SOURCE:  # [infra-S7] the farm device and its member servers
+        async with sessionmaker() as session:
+            return await _capture_sharepoint_farm_binding(
+                session, binding_id, device, snap, queries, ctx, make, cr.opener(rt), handles,
+                blocked, today=today or datetime.now(UTC).strftime("%Y-%m-%d"),
+                keep_text=keep_text,
+            )  # fmt: skip
     if members is not None:
         each = {q["id"] for q in snap.get("queries") or [] if q.get("each_node")}
         return await _capture_cluster_binding(
@@ -2639,8 +3366,9 @@ async def _capture_cluster_binding(
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "infra-capture",
-        help="[infra-S2/S3/S5/S6] sanitised capture of a binding's REST, WinRM, SQL Server or "
-        "Exchange organisation (LDAP, management cmdlets) answers as simulator fixtures",
+        help="[infra-S2/S3/S5/S6/S7] sanitised capture of a binding's REST, WinRM, SQL Server, "
+        "Exchange organisation (LDAP, management cmdlets) or SharePoint farm (HTTP) answers as "
+        "simulator fixtures",
         description="Runs the binding's rest_get queries (NetApp), WinRM queries (Windows) or "
         "sql_query statements (SQL Server) once through the normal collector path and writes the "
         "answers as one JSON file for tests/sim/ontap/server.py --capture, "
@@ -2648,7 +3376,9 @@ def add_parser(sub: Any) -> None:
         "tests/sim/winrm/cluster/cluster_sim.py --capture) or tests/sim/tds/tds_stub.py "
         "--capture (statements named by query id only, never their text) or, for an Exchange "
         "organisation, tests/sim/ldap/fake_ad.py --capture and tests/sim/psrp/stub.py --capture "
-        "(cmdlets named by allow-list ref only), with names "
+        "(cmdlets named by allow-list ref only) or, for a SharePoint farm, "
+        "tests/sim/sharepoint_http.py --sites FILE --farm farm-1 (HTTP status, allow-listed "
+        "headers and TLS fields only), with names "
         "(computers, domains, accounts, databases, jobs, availability groups, logins), SIDs, "
         "addresses, serial numbers and UUIDs / GUIDs "
         "replaced by placeholders and free text (event messages, descriptions) replaced by its "
@@ -2714,6 +3444,10 @@ async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
         m = sum(len(t["rows"]) for t in doc["cmdlets"].values())
         print(f"captured {len(doc['ldap'])} LDAP queries ({n} entries), {len(doc['cmdlets'])} "
               f"cmdlet queries ({m} objects) -> {out}")  # fmt: skip
+        return 0
+    if doc.get("source") == SP_HTTP_SOURCE:
+        print(f"captured {len(doc['requests'])} web-application requests of "
+              f"{len(doc['farm']['members'])} member servers -> {out}")  # fmt: skip
         return 0
     if doc.get("source") == DB_SOURCE:
         n = sum(len(t["rows"]) for t in doc["tables"].values())

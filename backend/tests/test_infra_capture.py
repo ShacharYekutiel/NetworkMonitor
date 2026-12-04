@@ -1186,3 +1186,318 @@ async def test_capture_binding_of_a_cluster_binding_goes_through_the_nodes(
     finally:
         await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
         rt.features.values.pop("infra_servers", None)
+
+
+# ------------------------------------------------------------------ [infra-S7] S7-Q5 SharePoint
+# `sharepoint_server` (winrm) against the WS-Man sim's SharePoint overlay and `sharepoint_farm`
+# (http) against the HTTP mock: no original server / farm / web-application name, GUID or
+# address in the file, only allow-listed headers, the `dsn` never read; served again (the WS-Man
+# sim `--capture`, the HTTP mock `--sites`) and captured again → the same file.
+SP_ALLOWED_HEADERS = {"Server", "Content-Type", "MicrosoftSharePointTeamServices",
+                      "SPRequestDuration", "SPIisLatency", "X-SharePointHealthScore"}  # fmt: skip
+SP_NEVER = ("QA-LEAK-MARKER", "Set-Cookie", "SPSessionQA", "WWW-Authenticate", "Negotiate",
+            "Location", "Authenticate.aspx", "SPRequestGuid", "request-id", "X-MS-InvokeApp",
+            "Retry-After", "Authorization", "dsn", "Data Source", "Initial Catalog",
+            "SharePoint_Config", "QA-SQLSP-01", "QA SharePoint Test CA")  # fmt: skip
+
+
+def _sp_model() -> Any:
+    from tests.conftest_sharepoint import sharepoint_farm_model
+
+    return sharepoint_farm_model()
+
+
+def _sp_originals(farm: Any) -> list[str]:
+    """The identifying values of a synthetic farm: names, DNS names, GUID, web applications (host,
+    id, first label, keyword), the domain and the farm account (≥ 3 characters, as the sanitiser
+    replaces names)."""
+    out = [farm.name, farm.farm_id, *(farm.lb and [farm.lb] or []), "example.test", "EXAMPLE",
+           "qa-sp-farm"]  # fmt: skip
+    for s in farm.servers:
+        out += [s.name, s.fqdn, s.name.lower()]
+    for w in farm.web_apps:
+        out += [w.host, *(x for x in (w.id, w.host.split(".")[0]) if len(x) >= 3)]
+        out += [w.keyword] if w.keyword else []
+    return out
+
+
+def _sp_server_queries(build: str) -> list[Any]:
+    """Every `sharepoint_server` query with the variant the product picks for `build`."""
+    from datetime import date
+
+    from netmon.infra.bindings import resolve
+    from netmon.infra.bindings import version as ver
+    from netmon.infra.collector.interface import ResolvedQuery
+    from netmon.templates import schema2
+    from tests.test_infra_sharepoint_templates import _tpl
+
+    t = _tpl("sharepoint_server")
+    v = schema2.parse_version(build)
+    st = ver.version_status(t, v, date(2026, 12, 4), t["support_phases"])
+    out = []
+    for q in t["queries"]:
+        idx = ver.choose_variant(q["variants"], v, {}, st) if q.get("variants") else None
+        eff = resolve.effective(q, idx)
+        assert eff is not None, q["id"]
+        out.append(ResolvedQuery(1, q["id"], eff["kind"], dict(eff["fields"]), timeout_s=30))
+    return out
+
+
+async def _sp_server_capture(
+    sim: WinrmSim, name: str, build: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(capture document, {query id: (status, rows)}) of one pass of every query."""
+    from urllib.parse import urlsplit
+
+    from netmon.infra import kinds
+    from netmon.infra.collector.interface import DeviceRef, ExecCtx
+    from netmon.infra.winrm.session import WinrmSession
+
+    s = WinrmSession()
+    secret = {"auth": "basic", "username": sim.username(), "password": sim.password,
+              "port": urlsplit(sim.https_url).port, "ca_pem": sim.ca_pem}  # fmt: skip
+    await s.open(DeviceRef(1, name, sim.host), secret)
+    qs = _sp_server_queries(build)
+    try:
+        doc = await cap.capture_winrm(s, qs, ExecCtx(), template={"id": "sharepoint_server", "version": 1},
+                                      today="2026-12-04", hosts=[name, sim.host],
+                                      accounts=[sim.username()])  # fmt: skip
+        results = {}
+        for q in qs:
+            res = await kinds.get(q.kind).execute(s, q, ExecCtx())  # type: ignore[union-attr]
+            results[q.query_id] = (res.status, res.rows)
+    finally:
+        await s.close()
+    return doc, results
+
+
+async def test_sharepoint_server_capture_is_sanitised_and_round_trips(
+    winrm_sim_factory: Callable[..., WinrmSim], tmp_path: Path
+) -> None:
+    F = _sp_model()  # noqa: N806
+    srv = F.server("QA-SPSE-02")
+    farm = F.farm_of(srv)
+    info = F.VERSIONS[farm.version]
+    sim1 = winrm_sim_factory(version=info["os_fixture"], sharepoint=srv.name)
+    doc, res1 = await _sp_server_capture(sim1, srv.fqdn, info["build"])
+    assert all(q["status"] == "ok" for q in doc["queries"]), doc["queries"]
+    text = json.dumps(doc)
+    for o in _sp_originals(farm):
+        assert o not in text, o
+    assert sim1.password not in text and sim1.host not in text and sim1.username() not in text
+    for n in SP_NEVER:
+        assert n not in text, n
+    # the dsn was never asked for, so it cannot be in the file (NL-3)
+    reads = sim1.registry_reads()
+    assert reads and all((v or "").lower() != "dsn" for _k, v in reads) and sim1.violations() == []
+    reg = doc["registry"]
+    cfg = reg[F.CONFIGDB_KEY]["values"]
+    assert set(cfg) == {"Id"} and cfg["Id"]["value"] == "00000000-0000-4000-8000-000000000001"
+    assert reg[F.SP_KEY]["values"]["Version"]["value"] == info["build"]
+    assert reg[F.WSS_KEY]["values"]["ServerRole"]["value"] == srv.role
+    # the web applications: the same placeholder in IIS site and pool names
+    c = doc["classes"]["root/cimv2"]
+    sites = {i["Name"] for i in c["Win32_PerfFormattedData_W3SVC_WebService"]["instances"]}
+    assert {"_Total", "SharePoint Web Services", "Default Web Site"} <= sites
+    apps = sorted(x for x in sites if x.startswith("SharePoint - webapp-"))
+    assert len(apps) == len(farm.web_apps), sites
+    assert all(re.fullmatch(r"SharePoint - webapp-\d\.example\.invalid(443|80)", x) for x in apps)
+    pools = {i["Name"] for k, v in c.items() if "APPPOOLWAS" in k for i in v["instances"]}
+    assert {"SP-webapp-1", "SP-my", "SharePoint Web Services Root"} <= pools, pools
+
+    # served by the WS-Man sim, read and captured again: the same file, the same results
+    f = tmp_path / "sp-server.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    sim2 = winrm_sim_factory(capture=f)
+    doc2, res2 = await _sp_server_capture(sim2, "HOST-1", info["build"])
+    assert doc2["queries"] == doc["queries"]
+    assert doc2["classes"] == doc["classes"] and doc2["registry"] == doc["registry"]
+    setup1, setup2 = res1["sp_setup"][1][0], res2["sp_setup"][1][0]
+    assert setup1["farm_id"] == farm.farm_id
+    assert setup2 == {**setup1, "farm_id": "00000000-0000-4000-8000-000000000001"}
+    for qid, (status, rows) in res1.items():
+        assert res2[qid][0] == status, qid
+        if qid != "sp_events":
+            assert _numbers(res2[qid][1]) == _numbers(rows), qid
+
+
+def _sp_items(farm: Any, mock: Any) -> list[dict[str, Any]]:
+    return [{"id": w.id, "host": w.host, "scheme": w.scheme, "keyword": w.keyword or "",
+             "port": mock.port if w.scheme == "https" else mock.http_port,
+             "cert": w.scheme == "https"} for w in farm.web_apps]  # fmt: skip
+
+
+async def _sp_farm_capture(
+    mock: Any, items: list[dict[str, Any]], farm_name: str, members: list[str], farm_id: str
+) -> dict[str, Any]:
+    """The farm binding's queries resolved from `items` and captured: the farm session at the
+    load balancer with the mock's CA (trust only), each member's at its address (none)."""
+    from netmon.infra.bindings import resolve
+    from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
+    from netmon.infra.kinds import http_get
+    from tests.test_infra_sharepoint_templates import _tpl
+
+    t = _tpl("sharepoint_farm")
+    snap = resolve.resolve(t, resolve.validate_params(t, {"web_apps": items}))
+    qs = [
+        ResolvedQuery(9, q["id"], q["kind"], dict(q["fields"]), timeout_s=20)
+        for q in snap["queries"]
+    ]
+    each = {q["id"] for q in snap["queries"] if q.get("each_member")}
+    sessions = []
+    farm = http_get.HttpSession()
+    await farm.open(DeviceRef(1, farm_name, mock.address("lb")), {"ca_pem": mock.ca_pem})
+    sessions.append(farm)
+    mem = []
+    for i, m in enumerate(members):
+        s = http_get.HttpSession()
+        await s.open(DeviceRef(10 + i, m, mock.address(m)), None)
+        sessions.append(s)
+        mem.append((m, s))
+    try:
+        return await cap.capture_sharepoint_farm(
+            farm, mem, qs, each, ExecCtx(), template={"id": "sharepoint_farm", "version": 1},
+            today="2026-12-04", farm=(farm_name, mock.address("lb")),
+            member_hosts={m: mock.address(m) for m in members}, farm_id=farm_id,
+        )  # fmt: skip
+    finally:
+        for s in sessions:
+            await s.close()
+
+
+def _sp_comparable(doc: dict[str, Any]) -> dict[str, Any]:
+    """The parts two captures of the same farm share (not the dates of a per-run test PKI)."""
+    reqs = []
+    for r in doc["requests"]:
+        r = dict(r)
+        if r["cert"]:
+            r["cert"] = {k: v for k, v in r["cert"].items() if k not in ("not_after", "days_left")}
+        reqs.append(r)
+    return {"queries": doc["queries"], "params": doc["params"], "farms": doc["farms"],
+            "farm": doc["farm"], "requests": reqs}  # fmt: skip
+
+
+@pytest.fixture
+def sp_trust(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], None]:
+    """The site trusts the mock's CA (NETMON_EXTRA_CA_FILE): the member checks carry no
+    credential, so their trust is the installation's, as at a customer's."""
+    from netmon import tlsutil
+
+    def trust(mock: Any) -> None:
+        monkeypatch.setenv(tlsutil.EXTRA_CA_ENV, mock.ca_file)
+        tlsutil.client_ssl_context.cache_clear()
+        tlsutil.trust_bundle_pem.cache_clear()
+
+    yield trust
+    monkeypatch.delenv(tlsutil.EXTRA_CA_ENV, raising=False)
+    tlsutil.client_ssl_context.cache_clear()
+    tlsutil.trust_bundle_pem.cache_clear()
+
+
+async def test_sharepoint_farm_capture_is_sanitised_and_round_trips(
+    sharepoint_http_factory: Callable[..., Any], sp_trust: Callable[[Any], None], tmp_path: Path
+) -> None:
+    F = _sp_model()  # noqa: N806
+    farm = F.farm("QA-SPFARM-SE")
+    m1 = sharepoint_http_factory()
+    sp_trust(m1)
+    names = [s.name for s in farm.servers]
+    doc = await _sp_farm_capture(m1, _sp_items(farm, m1), farm.name, names, farm.farm_id)
+    assert doc["source"] == cap.SP_HTTP_SOURCE and doc["format"] == cap.FORMAT
+    assert all(q["status"] == "ok" for q in doc["queries"]), doc["queries"]
+    text = json.dumps(doc)
+    for o in _sp_originals(farm):
+        assert o not in text, o
+    for n in SP_NEVER:
+        assert n not in text, n
+    for addr in (
+        m1.address("lb"),
+        *(m1.address(n) for n in names),
+        str(m1.port),
+        str(m1.http_port),
+    ):
+        assert addr not in text, addr
+    assert doc["farm"] == {"name": "farm-1", "farm_id": "00000000-0000-4000-8000-000000000001",
+                           "members": ["HOST-1", "HOST-2", "HOST-3"]}  # fmt: skip
+    # one request per query and target: the farm address, then each member
+    n_apps = len(farm.web_apps)
+    https = sum(1 for w in farm.web_apps if w.scheme == "https")
+    assert len(doc["requests"]) == n_apps + n_apps * len(names) + https
+    for r in doc["requests"]:
+        assert set(r["headers"]) <= SP_ALLOWED_HEADERS, r["headers"]
+        assert r["vhost"] and re.fullmatch(r"webapp-\d\.example\.invalid", r["vhost"])
+        assert r["via"] in ("farm", "HOST-1", "HOST-2", "HOST-3")
+    by_id = {w.id: i + 1 for i, w in enumerate(farm.web_apps)}
+    sites = doc["farms"][cap.SP_FARM_NAME]
+    assert sites["farm_id"] == doc["farm"]["farm_id"] and set(sites["servers"]) == {
+        "HOST-1",
+        "HOST-2",
+        "HOST-3",
+    }
+    for w in farm.web_apps:
+        v = sites["vhosts"][f"webapp-{by_id[w.id]}.example.invalid"]
+        assert v["id"] == f"webapp_{by_id[w.id]}" and v["scheme"] == w.scheme
+        assert v["cert"] == w.cert, (w.id, v)
+        if w.cert in (None, "valid", "expiring"):  # an answer (a name / chain failure sends no GET)
+            assert v["status"] == w.status, (w.id, v)
+            assert (v["keyword"] is not None) == bool(w.keyword)
+            per = {F.server(k).name: a for k, a in w.per_server.items()}
+            assert v["per_server"] == {f"HOST-{names.index(k) + 1}": {"status": a.status, "health": a.health,
+                                       "duration_ms": a.duration_ms} for k, a in per.items()}  # fmt: skip
+    # the TLS fields: the wrong-name and self-signed certificates are reported, never relaxed
+    farm_get = {
+        r["query"]: r for r in doc["requests"] if r["via"] == "farm" and r["kind"] == "http_get"
+    }
+    assert farm_get[f"web_app__webapp_{by_id['portal']}"]["row"] == {
+        "alive": 0, "status_code": None, "tls_ok": 0, "tls_error": "name", "keyword": None}  # fmt: skip
+    assert farm_get[f"web_app__webapp_{by_id['legacy']}"]["row"]["tls_error"] == "chain"
+    certs = {r["query"]: r["cert"] for r in doc["requests"] if r["kind"] == "probe"}
+    c = certs[f"web_app_cert__webapp_{by_id['portal']}"]
+    assert (
+        c["name_ok"] == 0
+        and c["subject_cn"] == "name-1.example.invalid"
+        and c["issuer_cn"] == "issuer-1"
+    )
+    assert re.fullmatch(r"0{40}[0-9a-f]{24}", c["sha256"])
+    # NL-1 / NL-4 at the mock: GETs only, never a credential, no violation
+    reqs = m1.requests()
+    assert (
+        reqs
+        and {e["method"] for e in reqs} == {"GET"}
+        and not any(e["authorization"] for e in reqs)
+    )
+    assert m1.violations() == []
+
+    # served by the HTTP mock (the file is its sites file) and captured again: the same file
+    f = tmp_path / "sp-farm.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    m2 = sharepoint_http_factory(farm=cap.SP_FARM_NAME, sites=f)
+    sp_trust(m2)
+    items2 = [{**w, "port": m2.port if w["scheme"] == "https" else m2.http_port}
+              for w in doc["params"]["web_apps"]]  # fmt: skip
+    doc2 = await _sp_farm_capture(m2, items2, "farm-1", ["HOST-1", "HOST-2", "HOST-3"],
+                                  doc["farm"]["farm_id"])  # fmt: skip
+    assert _sp_comparable(doc2) == _sp_comparable(doc)
+    assert m2.violations() == []
+
+
+@requires_db
+async def test_capture_binding_of_sharepoint_bindings(rt: Any, admin: Any) -> None:
+    """The database path: a `sharepoint_farm` binding is a `sharepoint_http` capture (refused
+    while infra_applications is OFF), and the refusal names the farm template."""
+    from tests.test_infra_sharepoint_farm import _binding
+
+    snap = {"template": {"id": "sharepoint_farm", "version": 1,
+                         "requires": {"source": "http", "feature": "infra_applications"}},
+            "queries": [{"id": "web_app__a", "kind": "http_get", "fields": {}}]}  # fmt: skip
+    assert cap.source_of(snap) == cap.SP_HTTP_SOURCE
+    assert cap.refusal(snap, {"infra_applications": True}) is None
+    assert cap.refusal(snap, {}) == "the feature infra_applications is turned off"
+    plain = {"template": {**snap["template"], "id": "x"}, "queries": snap["queries"]}
+    assert "is not a sharepoint_farm" in str(cap.refusal(plain, {"infra_applications": True}))
+    from tests.conftest import make_device
+
+    d = await make_device(admin, name="farm-cap", host="127.0.0.1")
+    bid = await _binding(rt, d["id"], "sharepoint_farm")
+    with pytest.raises(cap.CaptureError, match="declares no feature"):
+        await cap.capture_binding(rt.sessionmaker, bid)

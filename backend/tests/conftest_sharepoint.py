@@ -7,9 +7,11 @@ SharePoint overlays come through ``winrm_sim_factory(sharepoint=..., sharepoint_
 (conftest_winrm) and the TDS fixtures through ``tds_sim_factory(capture=sharepoint_tds("se"))``.
 
 Fixtures / helpers:
-  ``sharepoint_http_factory``  ``start(farm="QA-SPFARM-SE", base_address=None)`` →
+  ``sharepoint_http_factory``  ``start(farm="QA-SPFARM-SE", base_address=None, sites=None)`` →
                                :class:`SharePointHttp`; each start gets its own block of loopback
-                               addresses (127.0.0.170 + 10·n); stopped at teardown.
+                               addresses (127.0.0.170 + 10·n); stopped at teardown. ``sites``: a
+                               sites file in place of http_sites.json (an S7-Q5 capture of a
+                               ``sharepoint_farm`` binding, ``farm="farm-1"``).
   ``sharepoint_http``          one ``QA-SPFARM-SE`` mock.
   ``sharepoint_tds(version)``  the ``tests/sim/tds/fixtures/sharepoint_<version>.json`` document.
   ``sharepoint_farm_model()``  the ``tests/sim/winrm/sharepoint/farm.py`` module.
@@ -177,11 +179,17 @@ class SharePointHttp:
 
 
 def start_sharepoint_http(
-    state_dir: Path, *, farm: str = "QA-SPFARM-SE", base_address: str = "127.0.0.170"
+    state_dir: Path,
+    *,
+    farm: str = "QA-SPFARM-SE",
+    base_address: str = "127.0.0.170",
+    sites: Path | None = None,
 ) -> SharePointHttp:
     state_dir.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(MOCK), "--farm", farm, "--base-address", base_address,
            "--state-dir", str(state_dir)]  # fmt: skip
+    if sites is not None:
+        cmd += ["--sites", str(sites)]
     err = open(state_dir / "mock.err", "wb")  # noqa: SIM115 - closed by SharePointHttp.stop
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
     lines: queue.Queue[str | None] = queue.Queue()
@@ -215,10 +223,12 @@ def sharepoint_http_factory(tmp_path: Path) -> Iterator[Callable[..., SharePoint
         pytest.skip("cryptography not installed (the SharePoint HTTP mock's test PKI)")
     started: list[SharePointHttp] = []
 
-    def start(farm: str = "QA-SPFARM-SE", base_address: str | None = None) -> SharePointHttp:
+    def start(
+        farm: str = "QA-SPFARM-SE", base_address: str | None = None, sites: Path | None = None
+    ) -> SharePointHttp:
         base = base_address or str(ipaddress.ip_address("127.0.0.170") + 10 * len(started))
         inst = start_sharepoint_http(
-            tmp_path / f"sp-http{len(started)}", farm=farm, base_address=base
+            tmp_path / f"sp-http{len(started)}", farm=farm, base_address=base, sites=sites
         )
         started.append(inst)
         return inst
