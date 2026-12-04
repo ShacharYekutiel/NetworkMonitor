@@ -57,6 +57,12 @@ NAGIOS_STATUS: dict[int, Status] = {0: "up", 1: "warning", 2: "down", 3: "unknow
 MAX_CHANNELS_SETTING = "custom_scripts_max_channels"
 EXCERPT_CHARS = 200  # § 4.11 (3): "first 200 characters shown"
 MESSAGE_MAX_CHARS = 500  # IT.13.7
+# Default of the setting custom_scripts_json_max_depth (name, default and range: architect /
+# network lead, IT.13.7). Deeper JSON is rejected **before** parsing, by a non-recursive scan, so
+# the result never depends on the interpreter's recursion limit (a 100 000-deep list parsed on
+# one Python build and raised RecursionError on another). The runtime passes the setting.
+JSON_MAX_DEPTH_DEFAULT = 64
+JSON_MAX_DEPTH_SETTING = "custom_scripts_json_max_depth"
 KEY_MAX = 64  # sensor_channels.key varchar(64)
 UNIT_MAX = 16  # sensor_channels.unit varchar(16)
 RANGE_TEXT_MAX = 64  # state.custom_script.ranges, data-model
@@ -163,6 +169,16 @@ _NOTE_TEXTS: dict[str, tuple[L10n, L10n]] = {
             "he": "{n} טווחים שמתריעים בתוך תחום לא הוחלו",
         },
     ),
+    "json_too_deep": (
+        {
+            "en": "JSON nested deeper than 1 level: not parsed (" + JSON_MAX_DEPTH_SETTING + ")",
+            "he": "JSON מקונן עמוק מרמה אחת: לא פוענח (" + JSON_MAX_DEPTH_SETTING + ")",
+        },
+        {
+            "en": "JSON nested deeper than {n} levels: not parsed (" + JSON_MAX_DEPTH_SETTING + ")",
+            "he": "JSON מקונן עמוק מ-{n} רמות: לא פוענח (" + JSON_MAX_DEPTH_SETTING + ")",
+        },
+    ),
     "message_truncated": (
         {"en": "The message was shortened to 1 character", "he": "ההודעה קוצרה לתו אחד"},
         {
@@ -193,6 +209,10 @@ _DETAIL_TEXTS: dict[str, L10n] = {
     "message_invalid": {
         "en": '"message" must be a string',
         "he": 'הערך של "message" חייב להיות מחרוזת',
+    },
+    "too_deep": {
+        "en": "nested deeper than " + JSON_MAX_DEPTH_SETTING,
+        "he": "מקונן עמוק מעבר ל-" + JSON_MAX_DEPTH_SETTING,
     },
     "channels_invalid": {
         "en": '"channels" must be a list',
@@ -720,12 +740,37 @@ def _message(first: str) -> tuple[str, bool]:
 # --- the two formats ---------------------------------------------------------------------------
 
 
-def _load_json(text: str) -> tuple[Any, bool]:
-    """(document, parsed). NaN / Infinity literals are read as NaN (then counted non-finite)."""
+_JSON_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]', re.S)
+
+
+def json_depth_over(text: str, limit: int) -> bool:
+    """True when `text` nests `[` / `{` deeper than `limit`. Non-recursive: strings (with their
+    escapes) are skipped whole, so a bracket inside a string never counts."""
+    depth = 0
+    for m in _JSON_TOKEN_RE.finditer(text):
+        tok = m.group(0)
+        if tok in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif tok in "]}":
+            depth -= 1
+    return False
+
+
+def _load_json(text: str, max_depth: int) -> tuple[Any, str]:
+    """(document, "ok") or (None, "not_json" | "too_deep"). NaN / Infinity literals are read as
+    NaN (then counted non-finite). Depth is checked first; a RecursionError of a document within
+    the limit (an interpreter whose own limit is lower than the setting) is `too_deep` as well,
+    so a deep document never ends as a build-dependent `not_json`."""
+    if json_depth_over(text, max_depth):
+        return None, "too_deep"
     try:
-        return json.loads(text, parse_constant=lambda _c: math.nan), True
-    except (ValueError, RecursionError):
-        return None, False
+        return json.loads(text, parse_constant=lambda _c: math.nan), "ok"
+    except RecursionError:
+        return None, "too_deep"
+    except ValueError:
+        return None, "not_json"
 
 
 def _json_number(v: Any) -> float | None:
@@ -863,13 +908,16 @@ def _from_nagios(
     )
 
 
-def detect_format(text: str) -> Literal["nagios", "json"]:
+def detect_format(
+    text: str, json_max_depth: int = JSON_MAX_DEPTH_DEFAULT
+) -> Literal["nagios", "json"]:
     """`auto`: JSON when the trimmed output starts with `{` and parses as an object with a
-    `status` member (a wrong `status` value then makes it unparseable), else Nagios."""
+    `status` member (a wrong `status` value then makes it unparseable), else Nagios. An object
+    nested deeper than `json_max_depth` is JSON too, so it fails visibly as `too_deep`."""
     s = text.strip()
     if s.startswith("{"):
-        doc, parsed = _load_json(s)
-        if parsed and isinstance(doc, dict) and "status" in doc:
+        doc, how = _load_json(s, json_max_depth)
+        if how == "too_deep" or (how == "ok" and isinstance(doc, dict) and "status" in doc):
             return "json"
     return "nagios"
 
@@ -887,6 +935,7 @@ def parse_output(
     fmt: Format = "auto",
     known_keys: Mapping[str, str] | None = None,
     on_failure: Status = "unknown",
+    json_max_depth: int = JSON_MAX_DEPTH_DEFAULT,
 ) -> ContractResult:
     """Parse one run (the runner's `run` reply: `stdout`, `exit_code`, `signal`).
 
@@ -897,10 +946,14 @@ def parse_output(
       A known label is always kept; a new one only while the sensor has fewer than
       `max_channels`; every value over the cap is counted (`channels_dropped` and a
       `channel_limit` note);
-    - `fmt`: the sensor's `format`; `on_failure`: the resolved failure status (owner item 48).
+    - `fmt`: the sensor's `format`; `on_failure`: the resolved failure status (owner item 48);
+    - `json_max_depth`: setting `custom_scripts_json_max_depth`; deeper JSON is
+      `Failure("unparseable", "too_deep")` with the `json_too_deep` note, never parsed.
     """
     if max_channels < 0:
         raise ValueError("max_channels must be >= 0")
+    if json_max_depth < 1:
+        raise ValueError("json_max_depth must be >= 1")
     if fmt not in ("auto", "nagios", "json"):
         raise ValueError(f"unknown format {fmt!r}")
     if on_failure not in STATUSES:
@@ -913,6 +966,9 @@ def parse_output(
 
     def failure(code: FailureCode, detail: str | None = None) -> ContractResult:
         excerpt = excerpt_of(text)
+        notes = _notes(_Counts(), 0, replaced, False)
+        if detail == "too_deep":
+            notes += (Note("json_too_deep", 1, note_text("json_too_deep", json_max_depth)),)
         l10n = failure_text(
             code, exit_code=exit_code, signal=signal, detail=detail, excerpt=excerpt
         )
@@ -924,7 +980,7 @@ def parse_output(
             message_l10n=l10n,
             failure=Failure(code, detail),
             excerpt=excerpt,
-            notes=_notes(_Counts(), 0, replaced, False),
+            notes=notes,
             labels=dict(known),
             **base,
         )
@@ -944,9 +1000,9 @@ def parse_output(
         "replaced": replaced,
         **base,
     }
-    if (fmt if fmt != "auto" else detect_format(text)) == "json":
-        doc, parsed = _load_json(text.strip())
-        res = _from_json(doc, **common) if parsed else "not_json"
+    if (fmt if fmt != "auto" else detect_format(text, json_max_depth)) == "json":
+        doc, how = _load_json(text.strip(), json_max_depth)
+        res = _from_json(doc, **common) if how == "ok" else how
         return failure("unparseable", res) if isinstance(res, str) else res
     lines = text.split("\n")
     while not lines[0].strip():  # the first non-blank line is the message line (S8-01 Q7)

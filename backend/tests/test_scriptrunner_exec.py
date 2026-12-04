@@ -106,11 +106,86 @@ def test_shebang_script_runs_from_the_sealed_memfd(cfg: ExecConfig) -> None:
     assert f"dir: {cfg.scripts_dir / 'sub'}\n" in out
 
 
-def test_elf_binary_runs_from_the_sealed_memfd(cfg: ExecConfig) -> None:
-    shutil.copy2("/bin/echo", cfg.scripts_dir / "echo")
-    (cfg.scripts_dir / "echo").chmod(0o755)
-    resp = run(cfg, "echo", argv=["OK - elf | a=1"])
-    assert (resp["exit_code"], resp["stdout"]) == (0, "OK - elf | a=1\n")
+# A plain ELF and a multi-call ELF (busybox / uutils style: it dispatches on argv[0]). Built here
+# rather than taken from the system: on ubuntu-26.04 /bin/echo is the Rust coreutils, whose
+# behaviour under an fd exec is not ours to test.
+ELF_PROBE_C = r"""
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    const char *name = strrchr(argv[0], '/');
+    name = name ? name + 1 : argv[0];
+    if (strcmp(name, "hello") == 0) { printf("OK - hello applet | argc=%d\n", argc); return 0; }
+    if (strcmp(name, "bye") == 0) { printf("WARNING - bye applet | argc=%d\n", argc); return 1; }
+    printf("argv0=%s\n", argv[0]);
+    for (int i = 1; i < argc; i++) printf("arg=%s\n", argv[i]);
+    return 0;
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def elf_probe(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        pytest.skip("no C compiler here (the ELF fixtures are built from source)")
+    d = tmp_path_factory.mktemp("elf")
+    (d / "probe.c").write_text(ELF_PROBE_C)
+    r = subprocess.run([cc, "-O2", "-o", str(d / "probe"), str(d / "probe.c")], capture_output=True)
+    if r.returncode != 0:
+        pytest.skip(f"cannot build the ELF fixture: {r.stderr.decode()[:200]}")
+    return d / "probe"
+
+
+def _install(cfg: ExecConfig, src: Path, rel: str) -> None:
+    shutil.copy2(src, cfg.scripts_dir / rel)
+    (cfg.scripts_dir / rel).chmod(0o755)
+
+
+def test_elf_binary_runs_from_the_sealed_memfd_with_its_name_as_argv0(
+    cfg: ExecConfig, elf_probe: Path
+) -> None:
+    """argv[0] is the script's file name (as an admin would run it), not /proc/self/fd/<n>;
+    NETMON_SCRIPT_PATH carries the real path."""
+    _install(cfg, elf_probe, "probe")
+    resp = run(cfg, "probe", argv=["OK - elf | a=1", "two words"])
+    assert resp["exit_code"] == 0, resp
+    assert resp["stdout"] == "argv0=probe\narg=OK - elf | a=1\narg=two words\n"
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+def test_multi_call_binary_dispatches_on_argv0(
+    cfg: ExecConfig, elf_probe: Path, monkeypatch: pytest.MonkeyPatch, sealed: bool
+) -> None:
+    """A busybox-style binary installed under two names runs the right applet, from the sealed
+    copy and from the open-fd fallback alike."""
+    if not sealed:
+
+        def no_memfd(_fd: int, _max: int) -> int:
+            raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
+
+        monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
+    sub = cfg.scripts_dir / "applets"
+    sub.mkdir()
+    sub.chmod(0o755)
+    _install(cfg, elf_probe, "applets/hello")
+    _install(cfg, elf_probe, "applets/bye")
+    hello = run(cfg, "applets/hello", require_sealed_copy=sealed)
+    bye = run(cfg, "applets/bye", argv=["x"], require_sealed_copy=sealed)
+    assert (hello["exit_code"], hello["stdout"]) == (0, "OK - hello applet | argc=1\n"), hello
+    assert (bye["exit_code"], bye["stdout"]) == (1, "WARNING - bye applet | argc=2\n"), bye
+
+
+def test_shebang_script_gets_its_arguments_after_the_change(cfg: ExecConfig) -> None:
+    """For a #! script the kernel hands the interpreter the script as /proc/self/fd/<n> and the
+    request's arguments after it, unchanged."""
+    write_exec(
+        cfg.scripts_dir / "args.sh",
+        '#!/bin/sh\necho "OK - $# args | n=$#"\nfor a in "$@"; do echo "arg=$a"; done\n'
+        'case "$0" in /proc/self/fd/*) echo fd ;; *) echo "not fd: $0" ;; esac\n',
+    )
+    resp = run(cfg, "args.sh", argv=["a b", "-x", ""])
+    assert resp["stdout"] == "OK - 3 args | n=3\narg=a b\narg=-x\narg=\nfd\n", resp
 
 
 def _write_after_hash(monkeypatch: pytest.MonkeyPatch, target: Path, text: str) -> None:
@@ -307,10 +382,9 @@ def test_writer_fixture(cfg: ExecConfig) -> None:
     resp = run(cfg, "writer.py")
     res = parsed(resp)
     assert res.channels and {c.key: c.value for c in res.channels}["cwd_write"] == 1.0
-    # under the sealed copy `__file__` is /proc/self/fd/<n> (IT.13.4: scripts use
-    # NETMON_SCRIPT_DIR), so the fixture's "own directory" probe lands in /proc/self/fd
-    assert {c.key: c.value for c in res.channels}["own_dir_write"] == 0.0
-    assert "(ENOENT)" in res.message
+    # the fixture probes NETMON_SCRIPT_DIR (b247a42): root may write the scripts directory, the
+    # runner UID may not (test_scriptrunner_server::test_run_as_the_runner_uid)
+    assert {c.key: c.value for c in res.channels}["own_dir_write"] == (1.0 if IS_ROOT else 0.0)
 
 
 def test_stdin_is_written_then_closed(cfg: ExecConfig) -> None:
@@ -723,5 +797,7 @@ def test_fixture_under_the_runner(cfg: ExecConfig, name: str) -> None:
         assert resp["timed_out"] and resp["killed_reason"] == "timeout"
         return
     res = parsed(resp)
+    if name == "writer.py" and IS_ROOT:
+        status = "down"  # root can write the scripts directory (documented in the fixture)
     assert res.status == status, (name, res.message)
     assert (res.failure.code if res.failure else "none") == failure

@@ -810,7 +810,8 @@ def _ch(body: str) -> str:
         (_ch('{"key": "a", "value": 1, "unit": 5}'), "channel_unit_invalid"),
         (_ch('{"key": "a", "value": 1, "warn": [1]}'), "channel_limit_invalid"),
         (_ch('{"key": "a", "value": 1, "crit": true}'), "channel_limit_invalid"),
-        ("[" * 100000 + "]" * 100000, "not_json"),
+        ("[" * 100000 + "]" * 100000, "too_deep"),  # every Python build: never parsed
+        ('{"a": ' * 5000 + "1" + "}" * 5000, "too_deep"),
     ],
 )
 @pytest.mark.parametrize("on_failure", ["unknown", "down"])
@@ -843,6 +844,71 @@ def test_json_format_unparseable(out, detail, on_failure):
 )
 def test_detect_format(out, fmt):
     assert detect_format(out) == fmt
+
+
+# --- JSON nesting depth (custom_scripts_json_max_depth) -----------------------------------------
+
+
+def _nested(depth: int) -> str:
+    """A JSON contract object whose deepest point is `depth` levels (the object itself is 1)."""
+    if depth == 1:
+        return '{"status": "up"}'
+    return '{"status": "up", "x": ' + "[" * (depth - 1) + "]" * (depth - 1) + "}"
+
+
+@pytest.mark.parametrize("fmt", ["auto", "json"])
+@pytest.mark.parametrize("limit", [1, 2, 64, 500])
+def test_json_at_the_depth_limit_parses_and_one_more_is_too_deep(fmt, limit):
+    at = run(_nested(limit), 0, fmt=fmt, json_max_depth=limit)
+    assert at.ok and at.format == "json" and at.status == "up"
+    over = run(_nested(limit + 1), 0, fmt=fmt, json_max_depth=limit, on_failure="down")
+    assert over.failure == c.Failure("unparseable", "too_deep") and over.status == "down"
+    assert over.message_l10n["en"].startswith(
+        "Unparseable output (nested deeper than custom_scripts_json_max_depth)"
+    )
+    assert HEBREW.search(over.message_l10n["he"])
+    (note,) = over.notes
+    assert note.code == "json_too_deep"
+    assert note.message_l10n["en"] == (
+        f"JSON nested deeper than {limit} level{'s' if limit != 1 else ''}: not parsed "
+        "(custom_scripts_json_max_depth)"
+    )
+
+
+def test_json_depth_default_is_the_setting_default():
+    assert c.JSON_MAX_DEPTH_DEFAULT == 64
+    assert run(_nested(64), 0).ok
+    assert run(_nested(65), 0).failure == c.Failure("unparseable", "too_deep")
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "over"),
+    [
+        ("[[1]]", 2, False),
+        ("[[1]]", 1, True),
+        ('["[[[[[["]', 1, False),  # brackets inside a string do not count
+        ('["\\"[[[[", 1]', 1, False),  # an escaped quote does not end the string
+        ('{"a": {"b": [1, {"c": 2}]}}', 4, False),
+        ('{"a": {"b": [1, {"c": 2}]}}', 3, True),
+        ("[[[", 2, True),  # unclosed: counted as it opens
+        ("]]]][[", 1, False),  # closers first: the depth goes negative, never over the limit
+        ("plain text", 1, False),
+    ],
+)
+def test_depth_scan(text, limit, over):
+    assert c.json_depth_over(text, limit) is over
+
+
+def test_deep_list_in_auto_mode_is_nagios_text():
+    """Auto detection only takes an object as JSON: a deep list stays Nagios text, on every
+    build (no parse is attempted for it)."""
+    res = run("[" * 100000 + "]" * 100000, 0)
+    assert res.ok and res.format == "nagios"
+
+
+def test_json_max_depth_must_be_positive():
+    with pytest.raises(ValueError):
+        run("OK", 0, json_max_depth=0)
 
 
 def test_auto_wrong_status_value_is_unparseable():
