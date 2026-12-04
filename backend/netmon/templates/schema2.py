@@ -878,6 +878,8 @@ QUERY_VARIANT_KEYS = (
     "events",  # [infra-S2] a query-level key (never in a variant)
     "for_each",  # [infra-S3] a query-level key (never in a variant)
     "each_node",  # [infra-S4] a query-level key (never in a variant)
+    "requires_opt_in",  # [infra-S6] a query-level key (never in a variant)
+    "for_each_member",  # [infra-S6] a query-level key (never in a variant)
 )
 EVENT_LEVELS = ("info", "warning", "critical")
 EVENT_KEYS = ("time", "level", "level_map", "name", "text", "subject", "prefix", "source")
@@ -1066,13 +1068,56 @@ def node_cursor_id(query_id: str, node_device_id: int) -> str:
     return out
 
 
+MGMT_CMDLET_KIND = "mgmt_cmdlet"  # [infra-S6] IT.11.11
+OPT_IN_VALUES = ("mgmt_cmdlets",)
+OPT_IN_NEEDED = "mgmt_cmdlet queries need requires_opt_in: mgmt_cmdlets"
+OPT_IN_ONLY = "requires_opt_in is only for mgmt_cmdlet queries"
+EACH_MEMBER_ONLY = (
+    "for_each_member is only for mgmt_cmdlet queries of a template with requires.source: ldap"
+)
+
+
+def _cmdlet_keys(d: Mapping[str, Any], item: dict[str, Any], path: str, org: bool) -> None:
+    """[infra-S6] IT.11.11 `requires_opt_in` (required on, and only on, `mgmt_cmdlet` queries)
+    and `for_each_member` (only on `mgmt_cmdlet` queries of an organisation template — one with
+    `requires.source: ldap` — whose catalog entry has a member parameter). Each is kept on the
+    query only when used, so the digest of a template without them is unchanged."""
+    from netmon.infra.kinds import mgmt_cmdlet
+
+    parts = item["variants"] or [item]
+    cmdlet = [p.get("kind") == MGMT_CMDLET_KIND for p in parts]
+    opath = join(path, "requires_opt_in")
+    if d.get("requires_opt_in") is not None:
+        if not all(cmdlet):
+            raise TemplateError(opath, OPT_IN_ONLY)
+        if d["requires_opt_in"] not in OPT_IN_VALUES:
+            raise TemplateError(opath, f"invalid value: must be one of {', '.join(OPT_IN_VALUES)}")
+        item["requires_opt_in"] = d["requires_opt_in"]
+    elif any(cmdlet):
+        raise TemplateError(path, OPT_IN_NEEDED)
+    if d.get("for_each_member") is None:
+        return
+    mpath = join(path, "for_each_member")
+    if not lib._bool(d["for_each_member"], mpath):
+        return
+    if not org or not all(cmdlet):
+        raise TemplateError(mpath, EACH_MEMBER_ONLY)
+    for p in parts:
+        ref = (p.get("fields") or {}).get("ref")
+        if mgmt_cmdlet.member_param(str(ref)) is None:
+            raise TemplateError(mpath, f"ref {ref} takes no member parameter")
+    item["for_each_member"] = True
+
+
 def _queries(
     v: Any,
     ctx: LoadContext,
     params: Mapping[str, dict[str, Any]],
     cluster: bool = False,
+    org: bool = False,
 ) -> list[dict[str, Any]]:
-    """`cluster`: an `applies_to: [service]` + `winrm` template, where `each_node` may stand."""
+    """`cluster`: an `applies_to: [service]` + `winrm` template, where `each_node` may stand;
+    `org`: a `requires.source: ldap` template, where `for_each_member` may stand."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, q in enumerate(_items(v, "queries", "queries", MAX_QUERIES, lo=1)):
@@ -1141,6 +1186,7 @@ def _queries(
                 item["each_node"] = True
                 if item["row_fields"] is not None:  # rows gain `node`
                     item["row_fields"] = list(dict.fromkeys((*item["row_fields"], EACH_NODE_FIELD)))
+        _cmdlet_keys(d, item, path, org)  # [infra-S6] IT.11.11
         if d.get("events") is not None:  # [infra-S2] present only when declared
             item["events"] = _events(
                 d["events"],
@@ -2579,7 +2625,8 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     # device's `mssql_ag`): no query, sensor, set, rollup or view; present only when false
     collects = lib._bool(data.get("collects", True), "collects")
     if collects:
-        queries = _queries(data["queries"], ctx, by_param, cluster)
+        org = out["requires"]["source"] == "ldap"  # [infra-S6] where for_each_member may stand
+        queries = _queries(data["queries"], ctx, by_param, cluster, org)
     else:
         for k in ("queries", "sensors", "instance_sets", "rollups", "views", "version_probe"):
             if data.get(k):

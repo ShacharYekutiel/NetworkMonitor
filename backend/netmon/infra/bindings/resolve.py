@@ -386,25 +386,32 @@ def sources(snapshot: Mapping[str, Any]) -> list[str]:
 
 def effective(q: Mapping[str, Any], variant: int | None) -> dict[str, Any] | None:
     """The query as it runs: `{kind, source, fields, row_fields, verified}` of the chosen
-    variant (None: no variant applies), or of the query itself when it has no variants."""
+    variant (None: no variant applies), or of the query itself when it has no variants.
+
+    [infra-S6] A `for_each_member` query's fields carry `for_each_member: true` (the `psrp`
+    session binds the entry's member parameter per member server from it, IT.11.11)."""
     if q.get("variants"):
         if variant is None or not 0 <= variant < len(q["variants"]):
             return None
         v = q["variants"][variant]
-        return {
+        out = {
             "kind": v["kind"],
             "source": v["source"],
             "fields": v["fields"],
             "row_fields": v.get("row_fields"),
             "verified": bool(v.get("verified")),
         }
-    return {
-        "kind": q["kind"],
-        "source": q["source"],
-        "fields": q["fields"],
-        "row_fields": q.get("row_fields"),
-        "verified": None,
-    }
+    else:
+        out = {
+            "kind": q["kind"],
+            "source": q["source"],
+            "fields": q["fields"],
+            "row_fields": q.get("row_fields"),
+            "verified": None,
+        }
+    if q.get("for_each_member"):
+        out["fields"] = {**(out["fields"] or {}), "for_each_member": True}
+    return out
 
 
 def scalar_sensors(snapshot: Mapping[str, Any], lang: str) -> list[dict[str, Any]]:

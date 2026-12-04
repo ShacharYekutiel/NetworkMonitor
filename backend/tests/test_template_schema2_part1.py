@@ -666,7 +666,12 @@ def _with_query(q: dict[str, Any]) -> dict[str, Any]:
 SQL = {"kind": "sql_query", "statement": "SELECT 1"}
 SSH_TEXT = {"kind": "ssh_command", "statement": "df -h"}
 SSH_REF = {"kind": "ssh_command", "ref": "linux.df"}
-CMDLET_REF = {"kind": "mgmt_cmdlet", "ref": "exchange.copy_status"}
+# [infra-S6] IT.11.11: a mgmt_cmdlet query always carries requires_opt_in
+CMDLET_REF = {
+    "kind": "mgmt_cmdlet",
+    "ref": "exchange.copy_status",
+    "requires_opt_in": "mgmt_cmdlets",
+}
 
 SAFETY = [
     # (query, source, user_sql_allowed, expected message or None)

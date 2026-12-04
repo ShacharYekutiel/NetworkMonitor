@@ -52,6 +52,8 @@ COMMON_QUERY_KEYS = (
     "events",  # [infra-S2] the vendor-events declaration (the loader validates it)
     "for_each",  # [infra-S3] one copy per item of an object_list param (the loader expands it)
     "each_node",  # [infra-S4] run in every member node's job (cluster templates)
+    "requires_opt_in",  # [infra-S6] IT.11.11 option B: runs only while opted in
+    "for_each_member",  # [infra-S6] IT.11.11 once per member server (organisation templates)
 )
 
 REGISTRY: dict[str, KindSpec] = {
