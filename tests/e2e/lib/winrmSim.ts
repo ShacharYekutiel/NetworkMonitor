@@ -25,9 +25,11 @@ export type WinrmSim = {
 };
 
 /** Starts `server.py` (Windows version fixture) with a fresh random password on stdin. */
-export async function startWinrmSim(opts: { version?: string } = {}): Promise<WinrmSim> {
+export async function startWinrmSim(opts: { version?: string; exchange?: string } = {}): Promise<WinrmSim> {
   const password = `qa-${randomBytes(12).toString('hex')}`;
   const argv = [join(WINRM_DIR, 'server.py'), '--password-stdin', '--version', opts.version ?? '2022'];
+  // [infra-S6] an Exchange server overlay of the synthetic organisation (tests/sim/winrm/README.md)
+  if (opts.exchange) argv.push('--exchange', opts.exchange);
   const proc = spawn(PY, argv, { stdio: ['pipe', 'pipe', 'pipe'] });
   proc.stdin!.end(`${password}\n`);
   let err = '';

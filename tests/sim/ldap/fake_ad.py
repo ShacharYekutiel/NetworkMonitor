@@ -17,6 +17,7 @@ CLI (E2E, tests/e2e/run.sh):
   --certs DIR    output of make_certs.py (created when missing); --wrong-cert serves wrong.pem (CN wrong.test)
   --control-port HTTP control API on 127.0.0.1:
                  GET /health, GET /binds (JSON list), DELETE /binds, GET /state,
+                 GET /searches, GET /writes ([infra-S6] every refused write-type request: op, listener),
                  POST /hang/on, POST /hang/off, POST /stop (close the LDAP listeners), POST /start
   Prints "READY ldaps=<port> ldap=<port>" once listening.
 
@@ -620,6 +621,8 @@ class FakeAD:
         self.record_path = Path(record_path) if record_path else None
         self.binds: list[dict] = []
         self.searches: list[dict] = []
+        # [infra-S6] S6-Q2: every write-type request (refused), for the E2E read-only proof
+        self.writes: list[dict] = []
         self.connections = 0
         self.ldaps_port = 0
         self.ldap_port = 0
@@ -759,6 +762,7 @@ class FakeAD:
                         "compareRequest": ("compareResponse", r.CompareResponse),
                     }.get(name)
                     if resp_name:
+                        self.writes.append({"time": time.time(), "op": name, "listener": listener})
                         writer.write(_encode(mid, resp_name[0], _result(resp_name[1], UNWILLING, "read-only fake AD")))
                 await writer.drain()
         except (ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, OSError):
@@ -940,6 +944,8 @@ async def _control(ad: FakeAD, reader: asyncio.StreamReader, writer: asyncio.Str
                 ad.record_path.write_text("")
         elif method == "GET" and path.startswith("/searches"):
             body = ad.searches
+        elif method == "GET" and path.startswith("/writes"):  # [infra-S6] S6-Q2
+            body = ad.writes
         elif method == "GET" and path.startswith("/state"):
             body = {"hang": ad.hang, "running": ad.running, "ldaps_port": ad.ldaps_port,
                     "ldap_port": ad.ldap_port, "connections": ad.connections}

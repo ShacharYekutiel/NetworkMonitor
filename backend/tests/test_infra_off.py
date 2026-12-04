@@ -281,6 +281,20 @@ OFF_ENDPOINTS = (
     ("POST", "/api/infra/clusters/1/nodes/confirm", "infra_servers"),
     ("POST", "/api/infra/clusters/1/nodes/2/unlink", "infra_servers"),
     ("PUT", "/api/infra/clusters/1/node-order", "infra_servers"),
+    # [infra-S6] api.md § [infra-S6] Endpoints: every one 409 while infra_applications is OFF
+    ("GET", "/api/infra/exchange", "infra_applications"),
+    ("GET", "/api/infra/exchange/1", "infra_applications"),
+    ("GET", "/api/infra/exchange/1/members/preview", "infra_applications"),
+    ("POST", "/api/infra/exchange/1/members", "infra_applications"),
+    ("PUT", "/api/infra/exchange/1/server-order", "infra_applications"),
+    ("PUT", "/api/infra/exchange/1/cmdlets", "infra_applications"),
+    ("POST", "/api/infra/exchange/1/privileges/check", "infra_applications"),
+    ("POST", "/api/infra/exchange/1/privileges/accept", "infra_applications"),
+    ("DELETE", "/api/infra/exchange/1/privileges/accept", "infra_applications"),
+    ("PUT", "/api/devices/1/node-credentials/ldap", "infra_applications"),
+    ("PUT", "/api/groups/1/node-credentials/ldap", "infra_applications"),
+    ("PUT", "/api/devices/1/node-credentials/psrp", "infra_applications"),
+    ("PUT", "/api/groups/1/node-credentials/psrp", "infra_applications"),
 )
 
 
@@ -893,6 +907,123 @@ async def test_infra_s4_clusters_off(rt: Runtime, app: Any, admin: httpx.AsyncCl
     q = "SELECT count(*) FROM template_bindings WHERE device_id = $1"
     assert (await sql(rt, q, clu["id"]))[0][0] == 0
     for d in (clu, seed):
+        await admin.delete(f"/api/devices/{d['id']}")
+
+
+# [infra-S6] data-model § [infra-S6] / api.md § [infra-S6]: OFF is today (S6-Q2)
+EXCHANGE_TEMPLATES = ("exchange_server", "exchange_endpoints", "exchange_org")
+EXCHANGE_ROUTES = (
+    ("GET", "/api/infra/exchange"),
+    ("GET", "/api/infra/exchange/1"),
+    ("GET", "/api/infra/exchange/1/members/preview"),
+    ("POST", "/api/infra/exchange/1/members"),
+    ("PUT", "/api/infra/exchange/1/server-order"),
+    ("PUT", "/api/infra/exchange/1/cmdlets"),
+    ("POST", "/api/infra/exchange/1/privileges/check"),
+    ("POST", "/api/infra/exchange/1/privileges/accept"),
+    ("DELETE", "/api/infra/exchange/1/privileges/accept"),
+)
+
+
+def _exchange_credentials() -> dict[str, dict[str, Any]]:
+    import secrets
+
+    pw = secrets.token_urlsafe(18)  # per run
+    return {
+        "ldap": {"source": "credential", "hosts": ["dc1.example.test"], "security": "ldaps",
+                 "username": "svc-off@example.test", "password": pw, "verify_tls": True},
+        "psrp": {"username": "svc-off@EXAMPLE.TEST", "password": pw, "realm": "EXAMPLE.TEST",
+                 "transport": "https", "verify_tls": True},
+    }  # fmt: skip
+
+
+async def test_infra_s6_exchange_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
+    """[infra-S6] infra_applications OFF — alone, while another infra area is ON, and while
+    `infra_mgmt_cmdlets` is stored ON (option B inactive): every [infra-S6] route answers 409
+    naming infra_applications; the `ldap` and `psrp` credential kinds are refused (profiles, node
+    credentials, connection tests); the Exchange templates are neither listed nor bindable (dry
+    run or not); the kinds list has no `mgmt_cmdlet` while the cmdlets toggle is OFF; turning the
+    cmdlets ON while the area is OFF is refused (`422 feature_dependency`, nothing applied);
+    nothing is stored: no `infra_exchange_orgs` row, no ldap / psrp credential, no `member_of`
+    relation with source `ldap`, no `infra_exchange.*` audit row."""
+    creds = _exchange_credentials()
+    org = await make_device(admin, name="off-exorg", host="192.0.2.80", infra_kind="service")
+    srv = await make_device(admin, name="off-exsrv", host="192.0.2.81", infra_kind="server")
+
+    def body_of(r: httpx.Response) -> dict[str, Any]:
+        return r.json()["error"]
+
+    for state in ("all_off", "servers_on", "cmdlets_stored_on"):
+        if state == "servers_on":
+            rt.features.values["infra_servers"] = True
+        if state == "cmdlets_stored_on":
+            rt.features.values["infra_mgmt_cmdlets"] = True
+        try:
+            for method, path in EXCHANGE_ROUTES:
+                if not _route_exists(app, method, path):
+                    continue
+                r = await admin.request(
+                    method, path, json={} if method in ("POST", "PUT") else None
+                )
+                assert r.status_code == 409, (state, path, r.status_code, r.text)
+                assert body_of(r)["details"] == [{"feature": "infra_applications"}], (state, r.text)
+            for kind in ("ldap", "psrp"):
+                r = await admin.post(
+                    "/api/connection-profiles",
+                    json={"kind": kind, "name": f"off-{kind}", "credentials": creds[kind]},
+                )
+                assert r.status_code == 409, (state, kind, r.status_code, r.text)
+                assert {"feature": "infra_applications"} in body_of(r)["details"], r.text
+                for node in (f"/api/devices/{org['id']}", "/api/groups/1"):
+                    r = await admin.put(
+                        f"{node}/node-credentials/{kind}", json={"credentials": creds[kind]}
+                    )
+                    assert r.status_code == 409, (state, node, kind, r.status_code, r.text)
+                    assert {"feature": "infra_applications"} in body_of(r)["details"], r.text
+                r = await admin.post(
+                    "/api/connection-profiles/test",
+                    json={"kind": kind, "device_id": org["id"], "credentials": creds[kind]},
+                )
+                assert r.status_code == 409, (state, kind, r.status_code, r.text)
+            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+            assert not set(EXCHANGE_TEMPLATES) & set(ids), ids
+            for tpl, dev in (("exchange_org", org), ("exchange_server", srv),
+                             ("exchange_endpoints", srv)):  # fmt: skip
+                for dry in (True, False):
+                    r = await admin.post(
+                        f"/api/devices/{dev['id']}/bindings",
+                        json={"template_id": tpl, "dry_run": dry},
+                    )
+                    assert r.status_code in (404, 409, 422), (state, tpl, dry, r.text)
+            if state == "servers_on":
+                kinds = {k["kind"] for k in (await admin.get("/api/infra/kinds")).json()["items"]}
+                assert "mgmt_cmdlet" not in kinds, kinds
+        finally:
+            rt.features.values.pop("infra_servers", None)
+            rt.features.values.pop("infra_mgmt_cmdlets", None)
+    # the dependency: infra_mgmt_cmdlets cannot be turned ON while infra_applications is OFF
+    before = (await admin.get("/api/settings")).json()
+    r = await admin.put("/api/settings", json={"feature_infra_mgmt_cmdlets_enabled": True})
+    assert r.status_code == 422, r.text
+    assert body_of(r)["code"] == "feature_dependency", r.text
+    assert body_of(r)["details"] == [
+        {"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}
+    ], r.text
+    assert (await admin.get("/api/settings")).json() == before
+    # nothing stored
+    assert (await sql(rt, "SELECT count(*) FROM infra_exchange_orgs"))[0][0] == 0
+    for kind in ("ldap", "psrp"):
+        n = "SELECT count(*) FROM node_credentials WHERE kind = $1"
+        assert (await sql(rt, n, kind))[0][0] == 0, kind
+        n = "SELECT count(*) FROM connection_profiles WHERE kind = $1"
+        assert (await sql(rt, n, kind))[0][0] == 0, kind
+    q = "SELECT count(*) FROM infra_relations WHERE source = 'ldap'"
+    assert (await sql(rt, q))[0][0] == 0
+    q = "SELECT count(*) FROM template_bindings WHERE device_id = ANY($1::int[])"
+    assert (await sql(rt, q, [org["id"], srv["id"]]))[0][0] == 0
+    q = "SELECT count(*) FROM audit_log WHERE action LIKE 'infra_exchange.%'"
+    assert (await sql(rt, q))[0][0] == 0
+    for d in (org, srv):
         await admin.delete(f"/api/devices/{d['id']}")
 
 
