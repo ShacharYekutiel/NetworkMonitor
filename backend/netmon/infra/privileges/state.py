@@ -36,6 +36,9 @@ class PrivilegeSource:
     # [infra-S3] the row key: one row per binding (`binding_id`), or per device (`device_id`:
     # `infra_winrm_hosts`, one account and session per server whatever its bindings)
     key_column: str = "binding_id"
+    # the collector kind whose session opens this source: a check-only job (no queries) of a
+    # blocked source takes it (QA2 defect on S3-08: the registry drives it, never a tuple)
+    session_kind: str = ""
 
 
 VSPHERE = PrivilegeSource(
@@ -47,6 +50,7 @@ VSPHERE = PrivilegeSource(
     audit_prefix="infra_vsphere",
     system_name="vCenter",
     via=True,
+    session_kind="vsphere",
 )
 STORAGE = PrivilegeSource(
     source="storage_api",
@@ -56,6 +60,7 @@ STORAGE = PrivilegeSource(
     interval_key="infra_storage_privilege_check_interval_s",
     audit_prefix="infra_storage",
     system_name="ONTAP",
+    session_kind="rest_get",
 )
 WINRM = PrivilegeSource(  # [infra-S3] S3-08
     source="winrm",
@@ -66,6 +71,7 @@ WINRM = PrivilegeSource(  # [infra-S3] S3-08
     audit_prefix="infra_servers",
     system_name="Windows",
     key_column="device_id",
+    session_kind="wmi_class",
 )
 SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE, WINRM)}
 

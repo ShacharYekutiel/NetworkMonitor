@@ -1330,7 +1330,9 @@ class InfraCollector:
             return blocked
         facts = None
         # [infra-S1] S1-09 / [infra-S2] S2-07 / [infra-S3] S3-08 (per device) gate
-        if gk[1] in ("vsphere", "storage_api", "winrm"):
+        from netmon.infra.privileges import state as pstate
+
+        if gk[1] in pstate.SOURCES:  # every source with a privilege state (the registry)
             facts, short = await self._privilege_gate(gk)
             if short is not None:
                 return short

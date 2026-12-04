@@ -35,6 +35,7 @@ from netmon.infra.collector.interface import (
     QueryResult,
     clip_message,
 )
+from netmon.infra.privileges import state as pstate
 
 OpenCredential = Callable[[CredentialHandle], Awaitable[Mapping[str, Any] | None]]
 # sources whose kinds may run without a credential (data-model `http_get`: "None when none
@@ -259,9 +260,11 @@ class SessionPool:
                 error=CollectError("auth", "no_credentials", f"No {source} credentials"),
             )
         spec = next((s for s in specs.values() if s is not None), None)
-        if spec is None and not job.queries and source in ("vsphere", "storage_api"):
-            # [infra-S1] S1-09 / [infra-S2] S2-07: a check-only job (no queries)
-            spec = kinds.get("vsphere") if source == "vsphere" else kinds.get("rest_get")
+        psrc = pstate.SOURCES.get(source)
+        if spec is None and not job.queries and psrc is not None:
+            # [infra-S1] S1-09 / [infra-S2] S2-07 / [infra-S3]: a check-only job (no queries) of
+            # any source with a privilege state opens that source's session kind
+            spec = kinds.get(psrc.session_kind)
         if spec is None:
             return done("failed", [], error=CollectError("query", "internal", "unknown kind"))
         slot = self.slot(job.device.id, source)
@@ -296,9 +299,7 @@ class SessionPool:
                 )
             keep = True
             try:
-                if source in ("vsphere", "storage_api", "winrm") and "privileges" in (
-                    job.previous_facts or {}
-                ):
+                if psrc is not None and "privileges" in (job.previous_facts or {}):
                     # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the
                     # runtime always asks for it; a job built elsewhere, e.g. a test, runs
                     # without it)
