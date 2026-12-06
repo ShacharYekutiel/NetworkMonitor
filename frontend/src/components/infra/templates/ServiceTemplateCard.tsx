@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { infraApi, type ServiceTemplateInfo } from '../../../api/infra';
-import type { DeviceTemplate } from '../../../api/types';
+import type { ServiceTemplateListItem } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { VerifiedBadge } from '../../Templates';
@@ -79,7 +79,8 @@ export function ServiceTemplateCard({
   vendor,
   isAdmin,
 }: {
-  tpl: DeviceTemplate;
+  /** a schema-2 list item: a summary without entries / match (api.md [infra-F0]) */
+  tpl: ServiceTemplateListItem;
   info: ServiceTemplateInfo;
   vendor: string;
   isAdmin: boolean;

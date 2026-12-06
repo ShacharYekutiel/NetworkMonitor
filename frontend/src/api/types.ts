@@ -1581,6 +1581,8 @@ export type DeviceTemplate = {
   file?: string;
   /** [template-switch] generic sensor types this template replaces (snmp_cpu, snmp_memory, …) */
   replaces?: SensorType[];
+  /** [infra-F0] absent on a schema-1 template (a schema-2 list item is `ServiceTemplateListItem`) */
+  schema?: 1;
 };
 
 /** [2b-2] */
@@ -1603,7 +1605,34 @@ export type TemplateLibraryStatus = {
   /** admins only, else [] */
   errors: TemplateLoadError[];
 };
-export type DeviceTemplatesResponse = { items: DeviceTemplate[]; library?: TemplateLibraryStatus };
+/**
+ * [infra-F0] A schema-2 (service) item of GET /api/device-templates: exactly `ServiceTemplateListItem`
+ * (api.md) — a summary with NO `entries`, `match`, `priority` or `requires_snmp`. Listed only while its
+ * `requires.feature` is ON. The infra keys are typed in api/infra.ts `ServiceTemplateInfo`.
+ */
+export type ServiceTemplateListItem = Pick<
+  DeviceTemplate,
+  | 'id'
+  | 'name'
+  | 'description'
+  | 'version'
+  | 'verified'
+  | 'verified_note'
+  | 'vendor'
+  | 'source'
+  | 'overrides_builtin'
+  | 'file'
+> & { schema: 2 };
+/** One item of GET /api/device-templates: a schema-1 template, or (infra areas ON) a service summary. */
+export type DeviceTemplateListItem = DeviceTemplate | ServiceTemplateListItem;
+/** A schema-1 template (the only kind "Apply template" can use; a service template is bound). */
+export function isSchema1Template(t: DeviceTemplateListItem): t is DeviceTemplate {
+  return (t as { schema?: unknown }).schema !== 2;
+}
+export type DeviceTemplatesResponse = {
+  items: DeviceTemplateListItem[];
+  library?: TemplateLibraryStatus;
+};
 
 export type SkipReason =
   'exists' | 'probe_failed' | 'snmp_error' | 'max_reached' | 'no_rows' | 'not_applicable'; // [2b-2]

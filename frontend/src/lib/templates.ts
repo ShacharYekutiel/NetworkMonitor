@@ -249,10 +249,10 @@ export function describeWhen(filters: TemplateFilter[] | undefined, t: TFunction
 }
 
 /** [2b-2] Templates grouped by vendor slug (sorted by label; generic / no vendor last). */
-export function groupByVendor(
-  templates: DeviceTemplate[],
-): { vendor: string | null; items: DeviceTemplate[] }[] {
-  const map = new Map<string | null, DeviceTemplate[]>();
+export function groupByVendor<T extends { vendor?: string | null }>(
+  templates: T[],
+): { vendor: string | null; items: T[] }[] {
+  const map = new Map<string | null, T[]>();
   for (const tpl of templates) {
     // Built-in generic templates (vendor folder `generic`) join the ones without a vendor.
     const v = tpl.vendor && tpl.vendor !== 'generic' ? tpl.vendor : null;
@@ -274,7 +274,8 @@ export type PortsChoice = ApplyInterfacesMode | 'choose';
 
 /** True when the template creates interface sensors (the "Ports" section is shown). */
 export function hasInterfacesEntry(tpl: Pick<DeviceTemplate, 'entries'> | undefined): boolean {
-  return !!tpl?.entries.some((e) => e.kind === 'snmp_interfaces');
+  // a schema-2 service template summary has no `entries` (api.md [infra-F0])
+  return !!tpl?.entries?.some((e) => e.kind === 'snmp_interfaces');
 }
 
 /** Initial "Choose ports" selection: the important ports plus those already monitored. */

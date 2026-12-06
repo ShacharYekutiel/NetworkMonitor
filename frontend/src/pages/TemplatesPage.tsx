@@ -5,10 +5,12 @@ import { endpoints, qk } from '../api/endpoints';
 import type { TFunction } from 'i18next';
 import type {
   DeviceTemplate,
+  DeviceTemplateListItem,
   TemplateEntry,
   TemplateLibraryStatus,
   TemplateLoadError,
 } from '../api/types';
+import { isSchema1Template } from '../api/types';
 import { AlertIcon, ChevronIcon, RefreshIcon } from '../components/icons';
 import { TemplateDraftButton } from '../components/assistant/TemplateDraftWizard';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
@@ -151,6 +153,9 @@ function entryShort(e: TemplateEntry, lang: string, t: TFunction): string {
 
 /** Template card (prototype templates: name + tag, the sensors in one grey line, version); the
  * match rules and every entry open under "Details". */
+/** Sort key: a schema-2 summary has no `priority` (it sorted as NaN before; now 0, then by id). */
+const prio = (x: DeviceTemplateListItem) => (isSchema1Template(x) ? x.priority : 0);
+
 function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
@@ -269,7 +274,7 @@ export function TemplatesPage() {
   });
   const [filter, setFilter] = useState<TemplateFilterValue>('all');
   const all = q.data
-    ? [...q.data.items].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+    ? [...q.data.items].sort((a, b) => prio(b) - prio(a) || a.id.localeCompare(b.id))
     : [];
   const withService = hasServiceTemplates(all);
   const items = withService ? filterTemplates(all, filter) : all;
@@ -318,11 +323,12 @@ export function TemplatesPage() {
           g.items.map((tpl) => {
             const vendor = g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric');
             const info = serviceInfo(tpl);
-            return info ? (
-              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
-            ) : (
+            // a schema-2 summary has no entries / match (api.md [infra-F0]): only its own card
+            return isSchema1Template(tpl) ? (
               <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
-            );
+            ) : info ? (
+              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
+            ) : null;
           }),
         )}
       </div>
