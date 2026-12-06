@@ -103,7 +103,7 @@ async def test_config_zip_direct_limit_header(
     assert r.status_code == 200, r.text
     direct = await admin.get("/api/config-backups/export.zip")
     assert direct.headers.get("x-netmon-truncated") == "true"
-    # [1.9.0 merge] plus [next]'s NETMON-EXPORT-INCOMPLETE.txt in a cut archive
+    # plus [next]'s NETMON-EXPORT-INCOMPLETE.txt in a cut archive
     assert sorted(zipfile.ZipFile(io.BytesIO(direct.content)).namelist())[0] == (
         "NETMON-EXPORT-INCOMPLETE.txt"
     )

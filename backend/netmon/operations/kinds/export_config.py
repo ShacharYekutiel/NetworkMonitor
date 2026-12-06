@@ -82,8 +82,8 @@ class ConfigZipHandler:
         from netmon.api.configbackup import config_zip_direct_limit
 
         await _checked_group(ctx.session, data.group_id)
-        # [1.9.0 merge] the same cap as the direct ZIP (the lower of the two settings)
-        limit, _keys = await config_zip_direct_limit(ctx.rt, ctx.session)
+        # the same cap as the direct ZIP (config_export_direct_max_devices)
+        limit = await config_zip_direct_limit(ctx.session)
         rows = await _count(ctx.session, data.group_id, limit + 1)
         return {"rows": rows, "direct_max": limit, "direct": rows <= limit}
 

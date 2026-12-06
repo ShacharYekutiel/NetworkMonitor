@@ -27,9 +27,9 @@ DEFAULTS: dict[str, int] = {
     # rows read per interface / VLAN / PoE / LAG column by the port inventory (was
     # ports.collect.TABLE_CAP)
     "snmp_port_table_max_rows": 5000,
-    # devices in one configuration export (GET /api/config-backups/export.zip; was
-    # api.configbackup.EXPORT_MAX_DEVICES). The archive is built in memory.
-    "config_export_max_devices": 2000,
+    # [1.9.0] the config ZIP's device cap is the [ops] setting config_export_direct_max_devices
+    # (api.configbackup.DIRECT_LIMIT_KEY); the former `config_export_max_devices` was folded
+    # into it. A row of the old key left in the settings table is ignored (services.settings).
 }
 KEYS = tuple(DEFAULTS)
 # validation bounds of the settings: >= 1 (0 would read nothing); the upper bound only keeps

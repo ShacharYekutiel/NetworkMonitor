@@ -313,12 +313,11 @@ async def search(
 async def export_zip(
     _: Admin, rt: RT, session: DB, ctx: Audit, group_id: int | None = None
 ) -> StreamingResponse:
-    # [ops] the former fixed EXPORT_MAX_DEVICES is a setting; a cut now says so in a header.
-    # [next] configurable ceiling (docs/api.md "[next] Configurable ceilings"): one row past
-    # the limit tells that the export is incomplete; that is never silent.
-    # [1.9.0 merge] both lines made the same cap a setting (ops: config_export_direct_max_devices,
-    # next: config_export_max_devices); the direct ZIP takes the lower of the two.
-    limit, limit_keys = await config_zip_direct_limit(rt, session)
+    # [ops] the former fixed EXPORT_MAX_DEVICES is the setting config_export_direct_max_devices;
+    # a cut says so in a header. [next] one row past the limit tells that the export is
+    # incomplete (note in the archive, audit total, `system` event); that is never silent.
+    # [1.9.0] the network line's config_export_max_devices is folded into this one key.
+    limit = await config_zip_direct_limit(session)
     where, params = await config_zip_where(session, group_id)
     params["lim"] = limit + 1
     rows = (
@@ -353,7 +352,7 @@ async def export_zip(
         scope = "all groups" if group_id is None else f"group {group_id}"
         await ceilings.exceeded(
             rt,
-            " and ".join(limit_keys),
+            DIRECT_LIMIT_KEY,
             limit,
             f"Configuration export ({scope})",
             unit="devices",
@@ -371,7 +370,7 @@ async def export_zip(
                     EXPORT_NOTE,
                     f"This export is incomplete: it contains {len(rows)} of {total} devices "
                     f"(by name, the first {limit}).\r\nRaise the setting "
-                    f"{' and '.join(limit_keys)} (Settings) and export again to include all of "
+                    f"{DIRECT_LIMIT_KEY} (Settings) and export again to include all of "
                     "them.\r\n",
                 )
         return buf.getvalue()
@@ -388,23 +387,18 @@ async def export_zip(
     return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
-# the settings that cap the direct ZIP (GET /api/config-backups/export.zip)
-DIRECT_LIMIT_KEYS = ("config_export_max_devices", "config_export_direct_max_devices")
+# [ops] the setting that caps the direct ZIP (GET /api/config-backups/export.zip). [1.9.0] It
+# alone governs it: the network line's `config_export_max_devices` was folded into it.
+DIRECT_LIMIT_KEY = "config_export_direct_max_devices"
 
 
-async def config_zip_direct_limit(rt: Any, session: Any) -> tuple[int, tuple[str, ...]]:
-    """[1.9.0 merge] The device cap of the direct config ZIP and the setting(s) that set it.
-
-    [next] `config_export_max_devices` (a configurable ceiling, services/ceilings.py) and [ops]
-    `config_export_direct_max_devices` (data-model.md "[ops] settings": the measured in-memory
-    safe size; above it `export.config_zip`) both cap it; the lower one applies, and the
-    keys returned are the one(s) to raise (both when equal). The ops estimate uses the same
-    value, so "direct" never promises an export the direct ZIP would cut."""
-    ceiling = await ceilings.value(rt, "config_export_max_devices")
-    direct = int(await settings_svc.get(session, "config_export_direct_max_devices"))
-    limit = min(ceiling, direct)
-    keys = tuple(k for k, v in zip(DIRECT_LIMIT_KEYS, (ceiling, direct), strict=True) if v == limit)
-    return limit, keys
+async def config_zip_direct_limit(session: Any) -> int:
+    """[ops] The device cap of the direct config ZIP: `config_export_direct_max_devices`
+    (data-model.md "[ops] settings": the measured in-memory safe size, 1-10 000; above it
+    `export.config_zip`, which streams to disk). The `export.config_zip` estimate and
+    `GET /api/operations/limits` use the same value, so "direct" never promises an export the
+    direct ZIP would cut."""
+    return int(await settings_svc.get(session, DIRECT_LIMIT_KEY))
 
 
 class ZipNames:

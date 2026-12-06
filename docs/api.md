@@ -2037,7 +2037,7 @@ type BackupRunnerStatus = { running: number; queued: number; concurrency: number
 | `GET /api/config-backups/status` | viewer | — | `BackupRunnerStatus` |
 | `POST /api/config-backups/run` | admin | `{"device_ids": [3, 4]}` or `{}` (all eligible) | `202 {"queued": 24}`; audited `config.backup_all` |
 | `GET /api/config-backups/search` | admin | Query `q` (2–200 chars), `regex` (bool), `group_id`, `all_versions` (bool), `since`, `until` | `{"items": [{"device_id": 3, "device_name": "sw1", "version_id": 88, "collected_at": "…", "matches": [{"line": 120, "text": " vlan 20"}], "more": false}], "truncated": false}` (≤ 200 devices, ≤ 20 lines each); `422` invalid regex |
-| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export`. **[next]** At most `config_export_max_devices` devices (setting, default 2000, by name); when there are more, the export says so: header `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices"), `devices_total` in the audit entry and a `system` event (see "[next] Configurable ceilings") |
+| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export`. **[ops]/[next]** At most `config_export_direct_max_devices` devices (setting, default 2000, 1–10 000, by name; § [ops] settings: the ZIP is built in memory, so the max is the measured safe size; more devices: the background `export.config_zip`); when there are more, the export says so: header `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices"), `devices_total` in the audit entry and a `system` event (see "[next] Configurable ceilings") |
 | `GET /api/devices/{id}/config` | viewer | — | `BackupStatus` |
 | `POST /api/devices/{id}/config/backup` | admin | — | `202 {"queued": 1}`; `409 backup_running` (merged); `400` with `details: [{"reason": "no_credentials"}]` when not eligible |
 | `GET /api/devices/{id}/config/versions` | viewer | `page`, `page_size` | page of `ConfigVersion`, newest first |
@@ -7568,20 +7568,26 @@ them."* (`device_id` / `device_name` set). The full inventory and the limits not
 
 All of them: int 1–10 000 000 (`422` outside; the upper bound only stops a typo from asking a device for an unbounded
 walk inside one run's time budget). Read at the start of each run: a change applies to the next apply / refresh /
-inventory run / export, no restart.
+inventory run, no restart.
 
 | Key | Default | Meaning and why it exists |
 |---|---|---|
 | `snmp_template_table_max_rows` | 1000 | Rows read per SNMP table column when a device template is applied (`snmp_table` entries with their label / scale columns, ENTITY-MIB stack units). Bounds the walk within the apply time budget. A column with more rows is listed in `ApplyTemplateResult.truncated_tables`; sensors for its rows past the limit are not considered. |
 | `snmp_topology_max_rows` | 5000 | Rows read per table by a topology refresh (LLDP local ports / remote table / management addresses, CDP cache, ifName, ifDescr). Bounds one device's walks inside the per-device budget. Past the limit, links and port names of the remaining rows are missing for that refresh. |
 | `snmp_port_table_max_rows` | 5000 | Rows read per interface / VLAN / PoE / LAG / ifStack column by the port inventory. Past the limit the remaining ports are missing from that run. (The FDB / ARP walks keep their 20 000 cap; reaching it already marks the source `error` and keeps the previous data.) |
-| `config_export_max_devices` | 2000 | Devices in one configuration export (`GET /api/config-backups/export.zip`, the latest version of each, by name). The archive is built in memory, so this bounds the server's memory for one export (about the sum of the configurations' sizes). Past the limit the remaining devices are not in the archive, and the export says so: `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive, `devices_total` in the `config.export` audit entry and a `system` event *"Configuration export (all groups) has more than 2000 devices; only the first 2000 were included. Raise the setting config_export_max_devices to include all of them."* (`group <id>` for a group export). |
 
-**[1.9.0 integration]** The ops line made the same cap a setting too: `config_export_direct_max_devices` (int 1–10 000,
-default 2000, § [ops] settings). Both apply to `GET /api/config-backups/export.zip`: the direct ZIP holds at most the
-**lower** of the two, and the note / `system` event name the setting(s) that cut it (both when equal). The
-`export.config_zip` estimate (`direct_max`) and `GET /api/operations/limits` (`exports.direct_max_devices`) report
-that same effective value. (Two keys for one cap: an owner decision may fold them into one.)
+**Configuration export (`GET /api/config-backups/export.zip`).** Its device cap is the [ops] setting
+`config_export_direct_max_devices` (int 1–10 000, default 2000, § [ops] settings: the ZIP is built in memory; the max is
+the measured safe size, above it the background `export.config_zip` streams to disk). It is reported the same way as
+the ceilings above: past the limit the remaining devices are not in the archive, and the export says so:
+`X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices", and the
+setting to raise), `devices_total` in the `config.export` audit entry and a `system` event *"Configuration export
+(all groups) has more than 2000 devices; only the first 2000 were included. Raise the setting
+config_export_direct_max_devices to include all of them."* (`group <id>` for a group export). The `export.config_zip`
+estimate (`direct_max`) and `GET /api/operations/limits` (`exports.direct_max_devices`) report the same value.
+**[1.9.0]** The network line's own key for this cap, `config_export_max_devices`, was folded into
+`config_export_direct_max_devices` (owner decision) and is no longer a setting: `GET /api/settings` does not return
+it, a `PUT` of it is ignored like any unknown key, and a row of it stored by an earlier build is ignored.
 
 ### Apply template — **changed** (additive)
 

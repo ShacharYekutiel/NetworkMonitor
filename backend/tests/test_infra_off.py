@@ -279,7 +279,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "snmp_template_table_max_rows": 1000,
     "snmp_topology_max_rows": 5000,
     "snmp_port_table_max_rows": 5000,
-    "config_export_max_devices": 2000,
+    # [1.9.0] no `config_export_max_devices`: folded into config_export_direct_max_devices
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],

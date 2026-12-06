@@ -37,8 +37,10 @@ Applying a template also reports such tables in its result. Nothing changes for 
 ## Configuration export: no device left out without notice
 
 *Export all* on the configuration backups page put at most 2000 devices (the first 2000 by name) into the archive
-and silently left out the rest. The limit is now a setting with the same value (`config_export_max_devices`,
-settings API), and an export that reaches it says so: the archive contains a file `NETMON-EXPORT-INCOMPLETE.txt`
+and silently left out the rest. The limit is now a setting with the same value
+(`config_export_direct_max_devices`, 1–10 000, Settings → Operations; it is shared with the release's background
+export and is the only key for this limit: the archive is built in memory, and 10 000 devices is the measured safe
+size; for more devices use the background export), and an export that reaches it says so: the archive contains a file `NETMON-EXPORT-INCOMPLETE.txt`
 ("contains 2000 of N devices", and which setting to raise), the event log has an entry, and the audit entry of the
 export records the total. Exports of up to 2000 devices are unchanged.
 

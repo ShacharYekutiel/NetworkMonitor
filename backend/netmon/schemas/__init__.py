@@ -775,7 +775,6 @@ class SettingsPut(
     snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
-    config_export_max_devices: int | None = Field(default=None, ge=1, le=10_000_000)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

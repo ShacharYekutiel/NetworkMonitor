@@ -54,18 +54,24 @@ unchanged unless a ceiling is reached.
 | `snmp_template_table_max_rows` (1000) | `MAX_TABLE_ROWS` | `templates/apply.py:45`, `_walk_column` | rows of an `snmp_table` entry (and its label / scale columns, entity tables) past row 1000 were silently not considered: their sensors were never created and did not appear in `skipped` | `ApplyTemplateResult.truncated_tables[]` + WARNING + `system` event |
 | `snmp_topology_max_rows` (5000) | `MAX_ROWS` | `topology/collect.py:27` | LLDP local/remote/management-address, CDP cache, ifName, ifDescr walks silently cut at 5000 rows: links of a big chassis / many-neighbour device were missing | WARNING + `system` event per device and table |
 | `snmp_port_table_max_rows` (5000) | `TABLE_CAP` | `ports/collect.py:60` (ifTable/ifXTable/dot1d/dot1q/PoE/LAG/ifStack columns) | ports past row 5000 of a column were silently missing from the port inventory (big chassis / many VLAN interfaces) | WARNING + `system` event per device and column |
-| `config_export_max_devices` (2000) *(2nd pass)* | `EXPORT_MAX_DEVICES` | `api/configbackup.py`, `export_zip` | `GET /api/config-backups/export.zip` silently left out every device after the 2000th by name: an "export all" backup was incomplete with no sign (not even in api.md) | header `X-Netmon-Truncated: true`, `NETMON-EXPORT-INCOMPLETE.txt` in the archive ("contains N of M devices"), `devices_total` in the `config.export` audit entry, WARNING + `system` event |
+| `config_export_direct_max_devices` (2000; [1.9.0] folded: was `config_export_max_devices` on this line, see below) *(2nd pass)* | `EXPORT_MAX_DEVICES` | `api/configbackup.py`, `export_zip` | `GET /api/config-backups/export.zip` silently left out every device after the 2000th by name: an "export all" backup was incomplete with no sign (not even in api.md) | header `X-Netmon-Truncated: true`, `NETMON-EXPORT-INCOMPLETE.txt` in the archive ("contains N of M devices"), `devices_total` in the `config.export` audit entry, WARNING + `system` event |
 
 Tests: `backend/tests/test_next_ceilings.py`.
 
 `ceilings.exceeded()` takes `unit` / `done` for limits that are not SNMP rows (the export: "has more than 2000
-devices; only the first 2000 were included. Raise the setting config_export_max_devices to include all of them.").
+devices; only the first 2000 were included. Raise the setting config_export_direct_max_devices to include all of them.").
+
+**[1.9.0] Fold.** The ops line made the same cap the setting `config_export_direct_max_devices` (1–10 000, the
+measured in-memory safe size: data-model.md § [ops] settings). The release keeps that one key for the direct ZIP and
+drops this line's `config_export_max_devices` (it had no other use): no settings entry, schema field or range; a row
+of it stored by an earlier build is ignored.
 
 ### UI note for the frontend developer
 
-- **Settings page:** four new integer keys in `GET/PUT /api/settings` (admin), range 1–10 000 000:
-  `snmp_template_table_max_rows`, `snmp_topology_max_rows`, `snmp_port_table_max_rows`, `config_export_max_devices` (docs/api.md, "[next]
-  Configurable ceilings"). Suggested place: an "Advanced — limits" block on the system settings page, each with the
+- **Settings page:** three new integer keys in `GET/PUT /api/settings` (admin), range 1–10 000 000:
+  `snmp_template_table_max_rows`, `snmp_topology_max_rows`, `snmp_port_table_max_rows` (docs/api.md, "[next]
+  Configurable ceilings"). The config ZIP's cap is the ops key `config_export_direct_max_devices` (Settings →
+  Operations already shows it). Suggested place: an "Advanced — limits" block on the system settings page, each with the
   one-line reason from api.md. No UI is required for the behaviour (the defaults keep 1.8.1 behaviour).
 - **Apply template result:** `ApplyTemplateResult.truncated_tables: {oid, max_rows}[]` (always present, usually
   `[]`). When non-empty, show a warning in the apply dialog's result, e.g. "Some SNMP tables have more than
