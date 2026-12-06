@@ -6,7 +6,8 @@ egress guard, the name-bound TLS and the own pin check after the handshake — t
 never sent to an unpinned server), then logout. Nothing is stored: a test never pins and never
 accepts. `ok` is true also with `state: "excess"` (the connection works; the report says what
 would block). Returns `(ok, body)`: the 200 body, or the 502 details `{step, steps,
-certificate_sha256, message}`.
+certificate_sha256, message, message_l10n}` (`message_l10n`: a known cause with its fix, e.g. an
+account without permission on the vCenter; else None).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from netmon.infra import texts
 from netmon.infra.collector.interface import CollectFailure, DeviceRef
 from netmon.infra.vsphere import privileges
 
@@ -42,7 +44,9 @@ async def run(
     t_all = time.monotonic()
     port = int(secret.get("port") or 443)
 
-    def fail(step: str, message: str) -> tuple[bool, dict[str, Any]]:
+    def fail(
+        step: str, message: str, l10n: Mapping[str, str] | None = None
+    ) -> tuple[bool, dict[str, Any]]:
         done = {s["step"] for s in steps}
         steps.append({"step": step, "ok": False, "detail": message, "ms": 0})
         for s in STEPS[STEPS.index(step) + 1 :]:
@@ -53,6 +57,7 @@ async def run(
             "steps": steps,
             "certificate_sha256": getattr(sess, "certificate_sha256", None),
             "message": f"vSphere test failed at {step}: {message}"[:500],
+            "message_l10n": dict(l10n) if l10n else None,  # a known cause, with its fix
         }
 
     t0 = time.monotonic()
@@ -64,7 +69,8 @@ async def run(
             step = "tls"
         for s in STEPS[: STEPS.index(step)]:
             steps.append({"step": s, "ok": True, "detail": "", "ms": 0})
-        return fail(step, str(exc))
+        known = texts.VSPHERE_NO_PERMISSION if exc.error_class == "access_denied" else None
+        return fail(step, str(exc), known)
     except Exception as exc:  # noqa: BLE001 - reported, never raised
         return fail("connect", f"{type(exc).__name__}: {exc}")
     opened = _ms(t0)

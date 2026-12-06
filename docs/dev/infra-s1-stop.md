@@ -57,6 +57,13 @@ each step proves and where QA records it. The step numbers are the same in both 
 3. **בדיקת חיבור** עם כתובת ה-vCenter **בשם המלא (FQDN)**. לרשום: אילו שלבים עברו (connect / tls / auth / about /
    privileges), הגרסה שמוצגת, ומה מוצג ב„הרשאות החשבון” (קריאה בלבד / יותר מהרשאות קריאה / לא ניתן היה לקרוא).
 
+**פתרון תקלות — „auth” נכשל: לחשבון אין הרשאה ב-vCenter.** אם השלבים connect ו-tls עברו ו-auth נכשל עם ההודעה
+„החשבון התחבר אבל אין לו הרשאה ב-vCenter”: הסיסמה נכונה, אבל ל-vCenter אין לחשבון אף הרשאה על האובייקט העליון
+(למשל משתמש או קבוצת SSO שנוספו בלי Permission, או שהתפקיד ניתן רק על אובייקט נמוך יותר בעץ), ולכן vCenter מסרב
+לכניסה. התיקון ב-vSphere: לתת לחשבון (או לקבוצה שלו) את התפקיד **Read-only** על אובייקט ה-vCenter בראש העץ Hosts and
+Clusters, או ב-Administration ‹ Access Control ‹ Global Permissions, עם **Propagate to children** — ואז „בדיקת חיבור”
+שוב. כשל כזה אינו נחשב לסיסמה שגויה ואינו משהה את האיסוף.
+
 ### 4. הוספת ה-vCenter ושיוך התבנית
 1. הוספת התקן מסוג שירות בשם ה-vCenter (הכתובת: ה-FQDN), עם פרופיל החיבור מצעד 3.
 2. בדף ההתקן ‹ תבניות ‹ שיוך **VMware vCenter Server** ‹ תצוגה מקדימה. לרשום: הגרסה ומצב התמיכה, ההרשאות, מספרי
@@ -170,6 +177,17 @@ Availability / vSphere DRS), ומספר השרתים.
 | 12 | Optional: add a role to the test account on the test VM only → *Check privileges now* → `excess`, list, blocked; accept → collects, withdraw → blocked (both audited); remove the role → `read_only` | **IT.6.12-1** for an over-privileged 7.0.3 session (that the method sees the extra privilege on the entity), block / accept / withdraw on real data | architecture IT.6.12-1, data-model privilege check |
 | 13 | Alarms view: triggered alarms with `system_name` and `excluded`; vSphere *Alarm Definitions*: are the default exclude list's alarms present (by display name) | **IT.6.12-4** alarm system names on 7.0.3 — verified only for alarms that are triggered during the stop (the product sees system names of triggered alarms only); the rest stay **unverified**. Default list: `alarm.DatastoreDiskUsageAlarm`, `alarm.HostConnectionStateAlarm`, `alarm.HostConnectivityAlarm`, `alarm.HostPowerStateAlarm`, `alarm.HostCPUUsageAlarm`, `alarm.HostMemoryUsageAlarm`, `alarm.VmCPUUsageAlarm`, `alarm.VmMemoryUsageAlarm`, `alarm.HostHardwareFanAlarm`, `alarm.HostHardwarePowerAlarm`, `alarm.HostHardwareTemperatureAlarm`, `alarm.HostHardwareVoltageAlarm`, `alarm.HostHardwareSystemBoardAlarm`, `alarm.HostHardwareStorageAlarm`, `alarm.HostHardwareMemoryAlarm`, `alarm.HostHardwareProcessorAlarm` | data-model "vCenter alarms rollup" |
 | 14 | Undo: delete the test snapshot, test VM on, host out of maintenance, extra role removed; keep or remove the account and the binding (if removed with its host devices: no error) | environment back as before; unbind with `devices=delete` on real data (D1: delete vs inventory write, fixed in 32e4faf, follow-up 875ad2d) | — |
+
+**Troubleshooting — test connection fails at `auth` with "The account logged in but has no permission on the
+vCenter".** Seen in the owner's test round (bef8545, a new account added to "read-only"). Symptom: steps connect ✓ and
+tls ✓, auth ✗; before the fix the same case read "vSphere test failed at connect: vim.fault.NoPermission: Permission to
+perform this operation was denied." Cause: vCenter authenticated the account, then `SessionManager.Login` refused it
+with `vim.fault.NoPermission` because the account has no permission on the root folder (an SSO user / group added with
+no Permission, or the Read-only role granted only below the root). The product reports `auth` / `access_denied` (no
+authentication back-off: the password is right) with the text above, also in the collection state (`error_l10n`) and
+the collection-status sensor. Fix in vCenter: assign the **Read-only** role on the vCenter object (top of Hosts and
+Clusters) or under Administration › Access Control › Global Permissions, with **Propagate to children**; then test
+again.
 
 **Timing (as built and tested on vcsim, for reading the owner's notes).**
 - Right after a bind, `GET /api/infra/vsphere/{id}` answers `collection: null` and the source is `stale` until the

@@ -34,6 +34,16 @@ VSPHERE_NOT_INSTALLED: L10n = {
     "he": "רכיב האיסוף אינו מותקן: ספריית vSphere (pyvmomi) חסרה בהתקנה הזאת",
 }
 NOT_INSTALLED_BY_SOURCE: dict[str, L10n] = {"vsphere": VSPHERE_NOT_INSTALLED}
+# [infra-S1] owner's test round: vCenter authenticated the account but refused the login
+# (`vim.fault.NoPermission` from `SessionManager.Login`: no permission on the root folder)
+VSPHERE_NO_PERMISSION: L10n = {
+    "en": "The account logged in but has no permission on the vCenter: assign it the Read-only "
+    "role on the vCenter object (top of Hosts and Clusters, or Global Permissions) with "
+    "Propagate to children",
+    "he": "החשבון התחבר אבל אין לו הרשאה ב-vCenter: יש לתת לו את התפקיד Read-only על האובייקט "
+    "של ה-vCenter (בראש העץ Hosts and Clusters, או ב-Global Permissions) עם Propagate to "
+    "children",
+}
 # [infra-S1] a host device collected through its vCenter whose host object was removed there
 # (owner decision 2: nothing paused or deleted)
 HOST_REMOVED: L10n = {
@@ -151,6 +161,8 @@ def collection_error(
             "installation",
             "he": f"רכיב האיסוף אינו מותקן: הספרייה של {he_label} חסרה בהתקנה הזאת",
         }
+    if cls == "access_denied" and source == "vsphere":  # [infra-S1] NoPermission at login
+        return dict(VSPHERE_NO_PERMISSION)
     if cls == "access_denied":
         return {
             "en": "The device denied access with these credentials",
