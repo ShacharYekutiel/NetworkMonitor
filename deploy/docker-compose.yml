@@ -15,6 +15,14 @@
 # Nothing has to be edited. The DB password is generated on the first `up` by the
 # one-shot `init` service and stored in the `netmon-data` volume (/data/db_password).
 # Optional overrides (port, image names) go in deploy/.env — see deploy/.env.example.
+#
+# [infra-S8] Custom script sensors (optional, off by default): the script runner starts only
+# with the `scripts` profile:
+#
+#   docker compose -f deploy/docker-compose.yml --profile scripts up -d
+#
+# Scripts go in /etc/netmon/scripts on the host (root-owned; deploy/README.md, "Custom script
+# sensors"). The runner runs them as its own UID 10002, never as the app.
 
 name: netmon
 
@@ -43,11 +51,14 @@ services:
     pids_limit: 64
     volumes:
       - netmon-data:/data
+      - netmon-runner:/run/netmon-runner
     environment:
       # Must match the image's runtime user (Dockerfile NETMON_UID/NETMON_GID) and the
       # postgres user of the timescale image (uid/gid 70 on the Alpine-based images).
       APP_UID: "10001"
       PG_GID: "70"
+      # [infra-S8] the script runner (Dockerfile NETMON_RUNNER_UID): owns its socket directory
+      RUNNER_UID: "10002"
     command:
       - sh
       - -euc
@@ -65,6 +76,9 @@ services:
         chown "$$APP_UID:$$PG_GID" /data /data/db_password
         chmod 0750 /data
         chmod 0640 /data/db_password
+        # [infra-S8] the runner creates its socket here; the app only connects (read-only mount)
+        chown "$$RUNNER_UID:$$RUNNER_UID" /run/netmon-runner
+        chmod 0755 /run/netmon-runner
 
   db:
     image: ${NETMON_DB_IMAGE:-timescale/timescaledb:2.32.1-pg16}
@@ -101,7 +115,7 @@ services:
     shm_size: 256mb
 
   netmon:
-    build:
+    build: &netmon-build
       context: ..
       dockerfile: Dockerfile
       args:
@@ -147,6 +161,9 @@ services:
       # Corporate root CAs (TLS-inspecting firewalls): trusted at runtime, so a prebuilt
       # image from ghcr.io works too. See deploy/certs/README.md.
       - ./certs:/etc/netmon/certs:ro
+      # [infra-S8] the script runner's socket (/run/netmon-runner/runner.sock). Read-only: the
+      # app connects to it but can never replace it. Empty unless the `scripts` profile runs.
+      - netmon-runner:/run/netmon-runner:ro
     ports:
       - "${NETMON_HTTP_PORT:-8080}:8080"
       # [2b-3] SNMP traps (UDP 162) and syslog (UDP + TCP 514) on the standard host ports;
@@ -176,6 +193,82 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # [infra-S8] The custom-script runner (architecture § IT.13.2), profile `scripts` (owner
+  # item 41). Same image as `netmon`, its own identity (UID 10002, account netmon-runner, no
+  # login shell, root-owned marker /etc/netmon/script-runner.identity in the image). It has NO
+  # access to the data volume (secret.key, db_password), no DATABASE_URL and no password
+  # variable, and no capability. It talks to the app only through the socket volume and
+  # answers the app's UID (10001) only.
+  # UID 10002 must not be used by anything else on this host: the per-run process limit
+  # (RLIMIT_NPROC) counts every process of that UID host-wide.
+  script-runner:
+    profiles: [scripts]
+    build: *netmon-build
+    image: ${NETMON_IMAGE:-networkmonitor:local}
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    # tini as PID 1: when the server ends, the container ends, and every script with it.
+    init: true
+    user: "10002:10002"
+    <<: *hardening
+    # `env -u`: variables the image sets that the runner's `runner_env_clean` check refuses:
+    # the app's DATABASE_URL (no password, but none of the app's configuration belongs here)
+    # and the official Python image's GPG_KEY (a public release-signing fingerprint, but a
+    # `...KEY` name). Becomes `netmon script-runner` once that subcommand exists (cli.py).
+    entrypoint: ["env", "-u", "DATABASE_URL", "-u", "GPG_KEY",
+                 "python", "-I", "-m", "netmon.scriptrunner"]
+    command: []
+    working_dir: /
+    tmpfs:
+      # the runs' temporary files and the run records (/tmp/runner-state, 0700, runner only)
+      - /tmp:size=64m,mode=1777
+    # HARD TOTALS for all runs together (the per-run limits are app settings). Defaults:
+    # custom_scripts_concurrency 4 x custom_scripts_memory_mb 512 + the runner itself, and
+    # 4 x custom_scripts_max_processes 64 + the runner's own tasks. Raise them in deploy/.env
+    # if you raise those settings.
+    mem_limit: ${NETMON_SCRIPTS_MEM_LIMIT:-2560m}
+    pids_limit: ${NETMON_SCRIPTS_PIDS_LIMIT:-512}
+    environment:
+      NETMON_SCRIPTS_DIR: /scripts
+      NETMON_SCRIPT_RUNNER_SOCKET: /run/netmon-runner/runner.sock
+      NETMON_RUNNER_STATE: /tmp/runner-state
+      # the only peer the runner answers: the app (Dockerfile NETMON_UID)
+      NETMON_RUNNER_CLIENT_UID: "10001"
+      # the database's UID (never the runner's): the db service's user
+      NETMON_RUNNER_DB_UID: "${NETMON_DB_UID:-70}"
+      TZ: ${TZ:-UTC}
+    volumes:
+      # the administrator's scripts, read-only (created root:root 0755 by Docker if absent)
+      - ${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}:/scripts:ro
+      - netmon-runner:/run/netmon-runner
+    # Its own network (owner item 56): by default the same outbound reach as the app, so a
+    # script can reach any host the server can. To tighten it, see deploy/README.md
+    # ("Custom script sensors": internal: true, a customer network, or network_mode: none).
+    networks: [netmon-scripts]
+    # Unprivileged ICMP (ping) for scripts, as for the app.
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import os, stat, sys; sys.exit(not stat.S_ISSOCK(os.stat('/run/netmon-runner/runner.sock').st_mode))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    # the server ends its runs on SIGTERM and waits up to 30 s for them
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
 volumes:
   netmon-db:
   netmon-data:
+  netmon-runner:
+
+networks:
+  netmon-scripts:
+    driver: bridge

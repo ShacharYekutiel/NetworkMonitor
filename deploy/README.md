@@ -174,6 +174,61 @@ and the firewall, not from every access switch (≈ 0.4 GB of database per busy 
   requests (≥ 70 s) to `api.telegram.org` (long polling), or lower *Telegram poll timeout* in the settings. SSH,
   SNMP, flows and LDAP never use the proxy.
 
+### Custom script sensors [infra-S8]
+
+Custom script sensors run administrator-provided scripts (Nagios-plugin compatible) on the monitoring server. They are
+**off by default**. The scripts run in a separate **script runner** process with its own identity: it cannot read the
+app's data (`secret.key`, the DB password), has no database access and no capability, and it answers only the app.
+Only an OS administrator puts scripts on the server; nothing in the web UI can add or change one.
+
+| | Docker | Native Linux |
+|---|---|---|
+| Turn on | `docker compose -f deploy/docker-compose.yml --profile scripts up -d` | `sudo systemctl enable --now netmon-script-runner.socket` |
+| Scripts directory | `/etc/netmon/scripts` on the host (another one: `NETMON_SCRIPTS_DIR` in `deploy/.env`), mounted read-only | `/etc/netmon/scripts`, created by `install.sh` |
+| Ownership | root-owned, not writable by group / others (the runner refuses a writable directory) | the same |
+| Runner identity | UID 10002 (`netmon-runner`, no login shell); the app is 10001 | a systemd dynamic user `netmon-script-runner` |
+| Hard totals for all runs together | `mem_limit` (`NETMON_SCRIPTS_MEM_LIMIT`, default 2560m) and `pids_limit` (`NETMON_SCRIPTS_PIDS_LIMIT`, default 512) | `MemoryMax=2560M`, `TasksMax=512` (`systemctl edit netmon-script-runner.service`) |
+| Turn off | `docker compose -f deploy/docker-compose.yml --profile scripts stop script-runner` | `sudo systemctl disable --now netmon-script-runner.socket netmon-script-runner.service` |
+
+- The per-run limits (time, memory, processes, how many run at once) are settings in the app; the hard totals above
+  cap all runs together. The defaults fit 4 runs at once of 512 MB and 64 processes each; raise the totals when you
+  raise those settings.
+- **Docker: reserve UID 10002 for the runner on this host.** The per-run process limit counts every process of that
+  UID on the host, so another container or user with UID 10002 would share it.
+- Uninstalling (`uninstall.sh`, or removing the stack) never deletes the scripts directory.
+
+**Network.** A script can reach any host the runner's network allows; the app's outbound filter does not apply to
+what a script does. In Docker the runner has its own network `netmon-scripts`, which by default has the same
+outbound reach as the app. To tighten it, put one of these in `deploy/docker-compose.override.yml` and start with
+`-f deploy/docker-compose.yml -f deploy/docker-compose.override.yml --profile scripts` (after a network change:
+`… --profile scripts down`, then `up -d`):
+
+```yaml
+# no route out of the server (scripts can check only local things)
+networks:
+  netmon-scripts:
+    internal: true
+```
+
+```yaml
+# a network you created for monitoring (docker network create ...), instead of the bridge
+networks:
+  netmon-scripts:
+    external: true
+    name: monitoring-net
+```
+
+```yaml
+# no network at all
+services:
+  script-runner:
+    networks: !reset []
+    network_mode: none
+```
+
+Native Linux: restrict the service with `IPAddressDeny=any` and `IPAddressAllow=<networks>` in a drop-in
+(`systemctl edit netmon-script-runner.service`).
+
 ### Backup and restore
 
 The data is in PostgreSQL. Back it up with `pg_dump` in custom format. The data directory holds `secret.key` (if it
@@ -343,10 +398,11 @@ retries with conservative settings. If it still fails:
 | Path | Purpose |
 |---|---|
 | `../Dockerfile` | Multi-stage build: Node builds the SPA, Python installs `netmon`, and the slim runtime runs as uid 10001 |
-| `docker-compose.yml` | Production stack (`init` + `db` + `netmon`) |
+| `docker-compose.yml` | Production stack (`init` + `db` + `netmon`; `script-runner` with `--profile scripts`) |
 | `docker-compose.dev.yml` | Development DB only (localhost:5432, `netmon`/`netmon`) |
 | `.env.example` | Optional compose overrides |
 | `linux/install.sh`, `linux/uninstall.sh`, `linux/netmon.service` | Native Linux |
+| `linux/netmon-script-runner.socket`, `linux/netmon-script-runner.service` | Native Linux script runner (installed disabled) |
 | `windows/install.ps1`, `windows/uninstall.ps1` | Native Windows |
 | `certs/` | Corporate root CA certificates for TLS-inspecting networks (git-ignored; see `certs/README.md`) |
 | `import-ca-certs.sh` | Normalises `certs/*` into the system trust store (used by the Dockerfile and `install.sh`) |
@@ -475,6 +531,21 @@ NetworkMonitor אוסף flow export ב-**UDP 2055** ‏(NetFlow v5/v9 ו-IPFIX),
   `HTTPS_PROXY` / `NO_PROXY` בסביבת התהליך של האפליקציה: ב-Docker ב-`environment:`, בלינוקס `install.sh --https-proxy`
   (או `sudo -E` עם `HTTPS_PROXY`), ב-Windows `install.ps1 -HttpsProxy`. ה-proxy חייב לאפשר בקשות ארוכות (70 שניות
   ומעלה) ל-`api.telegram.org`.
+
+### חיישני סקריפט מותאמים ‏[infra-S8]
+
+סקריפטים של מנהל המערכת (תואמי Nagios plugin) רצים בשרת הניטור, **כבויים כברירת מחדל**. הם רצים בתהליך נפרד
+(script runner) עם זהות משלו: בלי גישה לנתוני האפליקציה (`secret.key`, סיסמת ה-DB), בלי גישה למסד הנתונים ובלי
+capabilities, והוא עונה רק לאפליקציה. רק מנהל מערכת ההפעלה מניח סקריפטים בשרת; אי אפשר להוסיף או לשנות סקריפט מהממשק.
+
+- **Docker:** ‏`docker compose -f deploy/docker-compose.yml --profile scripts up -d`. הסקריפטים ב-`/etc/netmon/scripts`
+  במחשב המארח (מחובר לקריאה בלבד), בבעלות root ולא ניתן לכתיבה ע"י group / others. ה-runner רץ כ-UID 10002 — יש
+  לשמור את ה-UID הזה ל-runner בלבד במחשב המארח.
+- **לינוקס:** ‏`sudo systemctl enable --now netmon-script-runner.socket`. ‏`install.sh` יוצר את `/etc/netmon/scripts`.
+- המגבלות לכל ריצה הן הגדרות באפליקציה; הסכום הקשיח לכל הריצות יחד: ‏`mem_limit` / `pids_limit` ב-Docker,
+  ‏`MemoryMax=` / `TasksMax=` בלינוקס. הסרת ההתקנה לעולם לא מוחקת את תיקיית הסקריפטים.
+- **רשת:** סקריפט יכול להגיע לכל יעד שהרשת של ה-runner מאפשרת; מסנן התעבורה היוצאת של האפליקציה לא חל עליו.
+  ב-Docker ל-runner רשת משלו (`netmon-scripts`) ואפשר להדק אותה — דוגמאות בחלק האנגלי.
 
 ### גיבוי ושחזור
 
