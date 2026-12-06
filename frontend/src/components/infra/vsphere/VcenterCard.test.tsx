@@ -14,6 +14,7 @@ import type {
   VsphereSource,
 } from '../../../api/infraVsphere';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
+import { useAuth } from '../../../hooks/auth';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
 import { mkSource } from './__fixtures__/vms';
@@ -174,12 +175,32 @@ function routes(
 const posts = (calls: Call[], path: string, method = 'POST') =>
   calls.filter((c) => c.method === method && c.url === path);
 
-function renderCard(source = src()) {
-  return render(
+/** Rendered once the session is known (`/api/setup/status`, then `/api/auth/me`). */
+function AuthResolved() {
+  const { state, user } = useAuth();
+  return state === 'authenticated' ? (
+    <span data-testid="auth-resolved" data-role={user?.role} />
+  ) : null;
+}
+
+/**
+ * The card renders at once from `initial`, but every admin control (check / accept / withdraw,
+ * confirm hosts, conditions, rule actions) waits for `isAdmin`, i.e. for the two auth requests.
+ * In the app nothing renders before that (AppRoutes shows Loading while auth is `loading`); here
+ * DashWrap renders the card next to a still-loading AuthProvider. So wait until the session is
+ * known, both for the admin tests (the controls are there) and the viewer test (their absence
+ * means "viewer", not "not loaded yet"). Root cause of a one-off "Unable to find vc-accept"
+ * (2026-12-06), see docs/dev/infra-team.md "Open test issues".
+ */
+async function renderCard(source = src()) {
+  const r = render(
     <DashWrap>
       <VcenterCard initial={source} />
+      <AuthResolved />
     </DashWrap>,
   );
+  await screen.findByTestId('auth-resolved');
+  return r;
 }
 
 beforeEach(async () => {
@@ -299,7 +320,7 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
           : undefined,
       ),
     );
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     expect(await screen.findByTestId('vs-priv-blocking')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('vc-accept'));
     const dlg = await screen.findByTestId('vc-accept-dialog');
@@ -342,7 +363,7 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
         return undefined;
       }),
     );
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     fireEvent.click(await screen.findByTestId('vc-accept'));
     const dlg = await screen.findByTestId('vc-accept-dialog');
     fireEvent.click(within(dlg).getByRole('checkbox'));
@@ -379,7 +400,7 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
           : undefined,
       ),
     );
-    renderCard(accepted);
+    await renderCard(accepted);
     fireEvent.click(await screen.findByTestId('vc-withdraw'));
     const dlg = await screen.findByTestId('vc-withdraw-dialog');
     expect(posts(calls, '/api/infra/vsphere/7/privileges/accept', 'DELETE')).toHaveLength(0);
@@ -392,7 +413,9 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
 
   it('viewers: no check / accept / withdraw / confirm hosts / rule actions', async () => {
     mockFetch(routes({ role: 'viewer', rules: [rule()] }));
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
+    // the session is known and it is a viewer: the absences below are the viewer's, not "loading"
+    expect(screen.getByTestId('auth-resolved')).toHaveAttribute('data-role', 'viewer');
     await screen.findByTestId('vc-rule');
     expect(screen.queryByTestId('vc-check')).toBeNull();
     expect(screen.queryByTestId('vc-accept')).toBeNull();
@@ -442,7 +465,7 @@ describe('[infra-S1] S1-F3 hosts and conditions', () => {
       }),
     );
     const s = src({ hosts: { ...src().hosts, not_added_limit: 2, cap: 3 } });
-    renderCard(s);
+    await renderCard(s);
     expect(await screen.findByTestId('vc-hosts-summary')).toHaveTextContent(
       '3 host devices in ESXi',
     );
@@ -495,7 +518,7 @@ describe('[infra-S1] S1-F3 hosts and conditions', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     const rows = await screen.findAllByTestId('vc-cond');
     // the owner's switch: alert on every power-off (decision 3)
     fireEvent.click(within(rows[0]).getByRole('checkbox', { name: 'Alert on every power-off' }));
@@ -507,6 +530,9 @@ describe('[infra-S1] S1-F3 hosts and conditions', () => {
         params: { alert_every_power_off: true },
       }),
     );
+    // the switch is disabled while that save is in flight (the PUT is recorded when it starts):
+    // click it once the save has answered, as a user can
+    await waitFor(() => expect(within(rows[0]).getByRole('switch')).toBeEnabled());
     fireEvent.click(within(rows[0]).getByRole('switch'));
     await waitFor(() =>
       expect(
@@ -546,7 +572,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     const row = await screen.findByTestId('vc-rule');
     const enable = within(row).getByTestId('vc-rule-enable') as HTMLButtonElement;
     expect(enable.disabled).toBe(true);
@@ -583,7 +609,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     const row = await screen.findByTestId('vc-rule');
     fireEvent.click(within(row).getByTestId('vc-rule-preview-run'));
     await within(row).findByTestId('vc-rule-preview');
@@ -605,7 +631,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     const row = await screen.findByTestId('vc-rule');
     fireEvent.click(within(row).getByTestId('vc-rule-preview-run'));
     await within(row).findByTestId('vc-rule-preview');
@@ -639,7 +665,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     fireEvent.click(await screen.findByTestId('vc-rule-add'));
     const dlg = await screen.findByTestId('vc-rule-form');
     const save = within(dlg).getByTestId('vc-rule-form-save') as HTMLButtonElement;
@@ -679,7 +705,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     fireEvent.click(await screen.findByTestId('vc-rule-edit'));
     const dlg = await screen.findByTestId('vc-rule-form');
     const save = within(dlg).getByTestId('vc-rule-form-save') as HTMLButtonElement;
@@ -716,7 +742,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     const row = await screen.findByTestId('vc-rule');
     const enable = () => within(row).getByTestId('vc-rule-enable') as HTMLButtonElement;
     const clicked = clickWhenReady(() => !enable().disabled, enable);
@@ -740,7 +766,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
         return undefined;
       }),
     );
-    renderCard();
+    await renderCard();
     fireEvent.click(await screen.findByTestId('vc-rule-edit'));
     const dlg = await screen.findByTestId('vc-rule-form');
     fireEvent.change(within(dlg).getByTestId('vc-rule-folders'), {
@@ -767,7 +793,7 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
           : undefined,
       ),
     );
-    renderCard();
+    await renderCard();
     fireEvent.click(await screen.findByTestId('vc-rule-delete'));
     expect(await screen.findByText('Devices the rule created are kept.')).toBeInTheDocument();
     expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'DELETE')).toHaveLength(0);
@@ -783,7 +809,7 @@ describe('[infra-S1] S1-F3 Hebrew, phone', () => {
     stubViewport(390);
     await i18n.changeLanguage('he');
     mockFetch(routes({ lang: 'he', rules: [rule()] }));
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     expect(await screen.findByText('כללי הפיכה להתקן')).toBeInTheDocument();
     expect(screen.getByTestId('vs-priv-state')).toHaveTextContent('יותר מהרשאות קריאה');
     expect(screen.getByTestId('vc-accept')).toHaveTextContent('אישור הסיכון');

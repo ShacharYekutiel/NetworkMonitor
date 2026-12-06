@@ -323,8 +323,11 @@ describe('[infra-S1] S1-F4 source-object strip', () => {
     );
     const gone = await screen.findByTestId('source-gone');
     expect(gone).toHaveTextContent('The source object no longer exists in vCenter (removed');
+    // source-keep / -pause / -delete are admin controls: they appear once the session is known
+    // (/api/auth/me), after the strip itself; count the requests from then on
+    const keep = await within(gone).findByTestId('source-keep');
     const before = calls.length;
-    fireEvent.click(within(gone).getByTestId('source-keep'));
+    fireEvent.click(keep);
     expect(within(gone).getByTestId('source-kept')).toHaveTextContent(
       'The mark stays as information.',
     );
@@ -364,7 +367,8 @@ describe('[infra-S1] S1-F4 source-object strip', () => {
       </DashWrap>,
     );
     expect(await screen.findByText('המקור ב-vCenter · מכונה וירטואלית')).toBeInTheDocument();
-    expect(screen.getByTestId('source-keep')).toHaveTextContent('השארה');
+    // an admin control: it appears once the session is known (/api/auth/me), after the text above
+    expect(await screen.findByTestId('source-keep')).toHaveTextContent('השארה');
   });
 });
 
