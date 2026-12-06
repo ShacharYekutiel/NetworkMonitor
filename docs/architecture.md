@@ -4703,8 +4703,9 @@ reused; only plain values cross a restart: the bounds, the binding id and the ac
 request's `User` row is not used after the loop), after a backoff of 50 / 100 / 200 ms. Only when the **3 restarts**
 (4 attempts) run out: `409 unbind_plan_changed` ("try again"; nothing deleted; logged as a warning, each restart at
 info). It never falls back to locking a device after the binding. The bounds are settings (data-model § [infra-F0]
-Settings keys): `infra_unbind_max_rounds` (3 device rounds per attempt), `infra_unbind_max_restarts` (3) and
-`infra_unbind_backoff_ms` (50, doubled per restart).
+Settings keys): `infra_unbind_max_rounds` (3 device rounds per attempt, 1–20), `infra_unbind_max_restarts` (3, 0–5)
+and `infra_unbind_backoff_ms` (50, 0–1000, doubled per restart). The waits are inside the request but after the
+rollback (no lock, no transaction): at most `backoff_ms × (2^restarts − 1)` = 1000 × 31 ms = 31 s.
 
 Cost (timescaledb, one collector batch with N bindings of one sensor each, median of 5 after 2 warm-ups, before →
 after): N = 1: 13.5 → 24.8 ms (min 11.4 → 14.3 ms); N = 100 / 1 000 / 5 000: 275 → 291 ms, 2 985 → 2 813 ms,

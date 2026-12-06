@@ -479,13 +479,11 @@ async def test_unbind_loop_bounds_are_settings(
     rounds = _hook_plan(monkeypatch, after)
     attempts = _count_attempts(monkeypatch)
     waits: list[float] = []
-    real_sleep = asyncio.sleep
 
     async def sleep(s: float) -> None:
         waits.append(s)
-        await real_sleep(0)
 
-    monkeypatch.setattr("netmon.api.bindings.asyncio.sleep", sleep)
+    monkeypatch.setattr("netmon.api.bindings._unbind_backoff", sleep)
     r = await virt.put("/api/settings", json={"infra_unbind_max_rounds": 1,
                        "infra_unbind_max_restarts": 1, "infra_unbind_backoff_ms": 120})  # fmt: skip
     assert r.status_code == 200, r.text
@@ -496,9 +494,59 @@ async def test_unbind_loop_bounds_are_settings(
         assert len(attempts) == 2 and len(rounds) == 2, (attempts, rounds)
         assert waits == [0.12]
         assert [locks.unbind_backoff_s(50, i) for i in (1, 2, 3)] == [0.05, 0.1, 0.2]
-        for key, bad in (("infra_unbind_max_rounds", 0), ("infra_unbind_max_restarts", 11),
-                         ("infra_unbind_backoff_ms", 5001)):  # fmt: skip
+        for key, bad in (("infra_unbind_max_rounds", 0), ("infra_unbind_max_restarts", 6),
+                         ("infra_unbind_max_restarts", 10), ("infra_unbind_backoff_ms", 1001),
+                         ("infra_unbind_backoff_ms", 5000)):  # fmt: skip  # the old maxima too
             assert (await virt.put("/api/settings", json={key: bad})).status_code == 422, key
+    finally:
+        await virt.put("/api/settings", json={"infra_unbind_max_rounds": 3,
+                       "infra_unbind_max_restarts": 3, "infra_unbind_backoff_ms": 50})  # fmt: skip
+
+
+async def test_unbind_waits_after_the_rollback_holding_nothing(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """The restart's backoff sleeps AFTER the rollback: while the request waits, its database
+    backend (pid read on the request's own session at the start of the attempt) holds no lock
+    and is not `idle in transaction` — seen from a second connection (pg_locks,
+    pg_stat_activity)."""
+    from netmon.infra.inventory import locks
+
+    lab = await _vc_with_hosts(rt, virt, "loop-d", linked=1, spare=10)
+
+    async def after(n: int) -> None:
+        await _link_one(rt, lab)
+
+    _hook_plan(monkeypatch, after)
+    pids: list[int] = []
+    real_unbind = locks.lock_unbind
+
+    async def attempt(session: Any, *a: Any, **kw: Any) -> Any:
+        pids.append(int((await session.execute(text("SELECT pg_backend_pid()"))).scalar_one()))
+        return await real_unbind(session, *a, **kw)
+
+    monkeypatch.setattr(locks, "lock_unbind", attempt)
+    seen: list[tuple[list, list]] = []
+
+    async def sleep(_s: float) -> None:  # the backoff: look at the request's backend now
+        pid = pids[-1]
+        held = await q(rt, "SELECT locktype, mode FROM pg_locks WHERE pid = :p "
+                           "AND locktype <> 'virtualxid'", p=pid)  # fmt: skip
+        state = await q(rt, "SELECT state FROM pg_stat_activity WHERE pid = :p", p=pid)
+        seen.append((held, state))
+
+    monkeypatch.setattr("netmon.api.bindings._unbind_backoff", sleep)
+    r = await virt.put("/api/settings", json={"infra_unbind_max_rounds": 1,
+                       "infra_unbind_max_restarts": 2, "infra_unbind_backoff_ms": 10})  # fmt: skip
+    assert r.status_code == 200, r.text
+    try:
+        r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                              params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+        assert r.status_code == 409, r.text
+        assert len(seen) == 2, seen  # one wait per restart
+        for held, state in seen:
+            assert held == [], held  # no row / relation / transaction lock while waiting
+            assert all(s["state"] != "idle in transaction" for s in state), state
     finally:
         await virt.put("/api/settings", json={"infra_unbind_max_rounds": 3,
                        "infra_unbind_max_restarts": 3, "infra_unbind_backoff_ms": 50})  # fmt: skip
