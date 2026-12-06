@@ -157,6 +157,49 @@ export async function fixtureInventory(api: Api, tag = 'qa-infra'): Promise<Fixt
 // ---------------------------------------------------------------- "today" (1.8.0) models
 const ingestOn = (f: Record<string, boolean>) => !!(f.traps || f.syslog);
 
+// ---------------------------------------------------------------- [ops] the documented additions to 1.8.0
+// Release 1.9.0 carries "My operations" (docs/architecture.md § 18). It is not an infra feature and has no
+// toggle (§ 18.1 "Not a feature: always on"; owner decision: ops is always on, no toggle), so with every infra
+// toggle OFF the UI is 1.8.0's PLUS exactly these items — in exactly these places — and nothing else. Every
+// "OFF is today" comparison adds them to the 1.8.0 side explicitly; any other difference still fails. Add an
+// entry here only for an item § 18 documents, with its one-line reason.
+export const OPS_ADDITIONS = [
+  {
+    id: 'menu:/operations',
+    reason:
+      'the ☰ "My operations" history page link (any role), last of the Operations section — architecture § 18.8 "History page", owner decision: ops is always on, no toggle',
+  },
+  {
+    id: 'settings-tab:operations',
+    reason:
+      'the Settings › "Operations and exports" tab (admin), after the last 1.8.0 tab "Assistant (AI)" — architecture § 18.8 "Settings", owner decision: ops is always on, no toggle',
+  },
+] as const;
+
+/** The first entry of 1.8.0's ☰ "admin" section for any role (lib/menu.ts at main): the ops link goes before it. */
+const MENU_ADMIN_SECTION = ['/settings', '/users', '/audit', '/tokens', '/account'];
+
+/**
+ * OPS_ADDITIONS `menu:/operations`: a 1.8.0 menu ([href, label] — label key or rendered label) with the
+ * "My operations" link inserted where 1.9.0 puts it (end of the Operations section, before the admin section).
+ */
+export function withOpsMenu(menu: [string, string][], label: string): [string, string][] {
+  const i = menu.findIndex(([h]) => MENU_ADMIN_SECTION.includes(h));
+  if (i < 0) throw new Error(`withOpsMenu: no admin-section entry in ${JSON.stringify(menu)}`);
+  return [...menu.slice(0, i), ['/operations', label], ...menu.slice(i)];
+}
+
+/**
+ * OPS_ADDITIONS `settings-tab:operations`: a 1.8.0 `bodyDump` of a /settings page with the "Operations and
+ * exports" tab (not selected) inserted right after the tab bar's last 1.8.0 tab ("Assistant (AI)").
+ */
+export function withOpsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] {
+  const last = tr('settings.tab.assistant', {}, lang);
+  const at = dump.flatMap((t, i) => (t === last && dump[i - 1]?.startsWith('button[tab]:') ? [i + 1] : []));
+  if (at.length !== 1) throw new Error(`withOpsSettingsTab: ${at.length} "${last}" tabs in the 1.8.0 dump (want 1)`);
+  return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.operations', {}, lang), ...dump.slice(at[0])];
+}
+
 /** The ☰ screens list of 1.8.0 (frontend/src/lib/menu.ts at main): [href, label key] in order. */
 export function todayMenu(isAdmin: boolean, f: Record<string, boolean>): [string, string][] {
   const items: ([string, string] | false)[] = [

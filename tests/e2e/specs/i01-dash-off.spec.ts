@@ -38,6 +38,8 @@ import {
   tr,
   type AccountState,
   type Fixture,
+  withOpsMenu,
+  withOpsSettingsTab,
 } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -105,9 +107,9 @@ async function expectTodayHome(page: Page, api: Api, isAdmin: boolean, lang: Lan
   expect(last.dom).toEqual(last.want);
 }
 
-/** The ☰ screens list is 1.8.0's: same links in the same order, labelled in the UI language. */
+/** The ☰ screens list is 1.8.0's + OPS_ADDITIONS: same links in the same order, labelled in the UI language. */
 async function expectTodayMenu(page: Page, api: Api, isAdmin: boolean, lang: Lang): Promise<void> {
-  const want = todayMenu(isAdmin, await publicFeatures(api));
+  const want = withOpsMenu(todayMenu(isAdmin, await publicFeatures(api)), 'nav.myOperations');
   const nav = await menuNav(page);
   const got = await readMenu(nav);
   expect(got.map(([h]) => h), 'menu links (order)').toEqual(want.map(([h]) => h));
@@ -215,8 +217,9 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
 
 // Direct comparison with 1.8.0: the SPA of the branch point with main, served to a second browser against
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
-// toggles are OFF — the only allowed addition is the "Infrastructure and dashboards" card of Settings ›
-// Features (the switches that turn the features on). A device with `infra_kind` set keeps today's page.
+// toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
+// Features (the switches that turn the features on) and the always-on [ops] items of OPS_ADDITIONS (lib/dash.ts;
+// architecture § 18), added to the 1.8.0 side by name. A device with `infra_kind` set keeps today's page.
 test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and the kiosk screen form are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const nocWas = (await publicFeatures(admin)).noc;
@@ -236,6 +239,8 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
       const now = await signedIn(browser, ADMIN, width);
       await now.reload();
       for (const route of routes) {
+        // OPS_ADDITIONS settings-tab:operations — every /settings page of 1.9.0 has the Operations tab
+        const want = (d: string[]) => (route.startsWith('/settings') ? withOpsSettingsTab(d, lang) : d);
         let a: string[] = [];
         let b: string[] = [];
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -245,14 +250,15 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
           a = (await bodyDump(today)).map(relTime);
           b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
-          if (JSON.stringify(a) === JSON.stringify(b)) break;
+          if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
-        expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(a);
+        expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(want(a));
       }
       // the ☰ menu
       const navA = await readMenu(await menuNav(today));
       const navB = await readMenu(await menuNav(now));
-      expect(navB, `${lang}: menu as 1.8.0`).toEqual(navA);
+      // OPS_ADDITIONS menu:/operations
+      expect(navB, `${lang}: menu as 1.8.0 + ops`).toEqual(withOpsMenu(navA, tr('nav.myOperations', {}, lang)));
       await closeMenu(today);
       await closeMenu(now);
       // the kiosk screen form (a dialog)

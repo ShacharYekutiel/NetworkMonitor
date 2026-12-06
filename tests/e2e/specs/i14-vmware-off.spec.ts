@@ -29,6 +29,7 @@ import {
   useBaseSpa,
   type AccountState,
   type Fixture,
+  withOpsSettingsTab,
 } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -232,7 +233,8 @@ for (const [lang, width] of COMBOS) {
 }
 
 // The 1.8.0 SPA (branch point with main) against the same backend and data renders the S1-touched editors and
-// pages exactly as this build does while the feature is OFF.
+// pages exactly as this build does while the feature is OFF — plus, by name, the always-on [ops] Settings tab
+// (OPS_ADDITIONS settings-tab:operations in lib/dash.ts; architecture § 18) on the connection profiles page.
 test('1.8.0 SPA vs this SPA: dependency editors, maintenance page, connection profiles are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const dumps = async (page: Page) => {
@@ -262,9 +264,11 @@ test('1.8.0 SPA vs this SPA: dependency editors, maintenance page, connection pr
     for (let attempt = 0; attempt < 3; attempt++) {
       a = await dumps(today.page);
       b = await dumps(now.page);
+      a = { ...a, profiles: withOpsSettingsTab(a.profiles, lang) };
       if (JSON.stringify(a) === JSON.stringify(b)) break;
     }
-    for (const k of Object.keys(a)) expect(b[k], `${lang} ${width}px ${k}: as 1.8.0`).toEqual(a[k]);
+    expect(Object.keys(b), `${lang} ${width}px: same dumps`).toEqual(Object.keys(a));
+    for (const k of Object.keys(a)) expect(b[k], `${lang} ${width}px ${k}: as 1.8.0${k === 'profiles' ? ' + ops' : ''}`).toEqual(a[k]);
     expect(now.infra).toEqual([]);
     await today.page.context().close();
     await now.page.context().close();
