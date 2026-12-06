@@ -98,7 +98,9 @@ outside the scratchpad, delete your own temporary files, and do not keep Playwri
 - An infra build given to the owner for testing runs **on a throw-away database** until the infra slice is merged
   into a release: a DB that ran our provisional `0028` cannot be upgraded by a network release whose own `0028` is
   different. The same holds after each renumbering: a database stamped with a retired provisional number (e.g. the old
-  `0038_infra_sharepoint`) is recreated (`down -v`), never migrated in place.
+  `0038_infra_sharepoint`) is recreated (`down -v`), never migrated in place; the app refuses to start on it
+  ("schema revision 0038 is unknown … Recreate the database", `netmon.db.migrate.lineage_mismatch`). When a
+  renumbering adds a main migration with a schema object, add it to `LINEAGE_MARKERS` (by slug).
 
 ## Owner rules (binding on every task)
 

@@ -1,0 +1,95 @@
+"""[infra, 1.8.1 merge] A database stamped by an earlier numbering of the migrations is refused,
+never half-migrated (netmon.db.migrate.lineage_mismatch, docs/dev/infra-team.md § Migrations).
+
+The infra line's provisional migrations were 0028_infra_teams … 0038_infra_sharepoint before the
+1.8.1 merge and are 0031 … 0041 after it. A database built by the old numbering carries revision
+ids this chain also has (`0038` is now `0038_infra_cluster`): Alembic alone would run 0039–0041
+again (idempotent: no error) and stamp the head, and main's 0028–0030 would never run. The old
+databases are rebuilt here from this chain: the same revision id, the old schema's markers.
+"""
+
+from __future__ import annotations
+
+import asyncpg
+import pytest
+
+from netmon.db.migrate import SchemaRevisionMismatch, migration_head, run_migrations
+from tests.conftest import requires_db
+from tests.infra_helpers import alembic_version, down_revision_of, revision_of, scratch_database
+
+pytestmark = requires_db
+
+
+async def _shape(url: str) -> tuple[str | None, int, int]:
+    conn = await asyncpg.connect(url)
+    try:
+        rev = await conn.fetchval("SELECT version_num FROM alembic_version")
+        tables = await conn.fetchval(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+        )
+        cols = await conn.fetchval(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'"
+        )
+        return rev, int(tables), int(cols)
+    finally:
+        await conn.close()
+
+
+async def _sql(url: str, *stmts: str) -> None:
+    conn = await asyncpg.connect(url)
+    try:
+        for s in stmts:
+            await conn.execute(s)
+    finally:
+        await conn.close()
+
+
+async def test_old_infra_head_is_refused_and_left_unchanged() -> None:
+    """The owner's test DB: old head `0038` (= old 0038_infra_sharepoint), every infra table,
+    none of 1.8.1's schema. Start-up migration raises with the revision and "recreate", and
+    changes nothing (revision, tables, columns)."""
+    # the old head's id; this chain gives it to infra_cluster (`0038` at the 1.8.1 merge)
+    old_head = revision_of("infra_cluster")
+    async with scratch_database("lineage_old38") as (engine, url):
+        await run_migrations(engine)  # every infra table, then the old numbering's shape:
+        await _sql(
+            url,
+            "ALTER TABLE config_versions DROP COLUMN mask_rev",  # no 1.8.1 0029
+            "DROP TABLE ingest_dropped_sources",  # no 1.8.1 0030
+            f"UPDATE alembic_version SET version_num = '{old_head}'",
+        )
+        before = await _shape(url)
+        with pytest.raises(SchemaRevisionMismatch) as err:
+            await run_migrations(engine)
+        msg = str(err.value)
+        assert f"schema revision {old_head} is unknown" in msg and "Recreate the database" in msg
+        assert "ingest_dropped_sources missing" in msg and "\n" not in msg  # the CLI's one line
+        assert await _shape(url) == before  # never half-migrated
+        with pytest.raises(SchemaRevisionMismatch):  # `netmon migrate --to` too
+            await run_migrations(engine, target=migration_head())
+        assert await _shape(url) == before
+
+
+async def test_old_infra_first_revision_is_refused() -> None:
+    """Old `0028` (= old 0028_infra_teams on top of 1.8.0): this chain's 0028 is 1.8.1's
+    security migration; `teams` exists although 0031_infra_teams was never reached."""
+    async with scratch_database("lineage_old28") as (engine, url):
+        await run_migrations(engine, target="0028")
+        await _sql(url, "CREATE TABLE teams (id integer PRIMARY KEY)")
+        before = await _shape(url)
+        with pytest.raises(SchemaRevisionMismatch, match="table teams present"):
+            await run_migrations(engine)
+        assert await _shape(url) == before
+
+
+async def test_databases_of_this_chain_pass() -> None:
+    """Fresh, at main's head, at the head, and after a downgrade to main's head: no refusal."""
+    main_head = down_revision_of("infra_teams")  # main's head under the infra chain
+    async with scratch_database("lineage_ok") as (engine, url):
+        await run_migrations(engine, target=main_head)
+        await run_migrations(engine)
+        assert await alembic_version(url) == migration_head()
+        await run_migrations(engine, target=main_head)
+        assert await alembic_version(url) == main_head
+        await run_migrations(engine)
+        assert await alembic_version(url) == migration_head()

@@ -7596,7 +7596,13 @@ find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards"
 `0029_config_mask_rev`): every infra migration +3, `0031_infra_teams` revises `0030`. Chain now:
 `0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (S8 adds `0042_infra_custom_scripts`, `down_revision = "0041"`). Infra databases are throw-away
 (docs/dev/infra-team.md § Migrations): a database stamped with an old provisional number is recreated, never
-migrated in place.
+migrated in place. Start-up refuses it: `netmon.db.migrate.lineage_mismatch` compares the recorded revision with
+schema markers (`config_versions.mask_rev` ↔ `0029_config_mask_rev`, `ingest_dropped_sources` ↔
+`0030_dropped_sources`, `teams` ↔ `*_infra_teams`, found by slug): each must exist exactly when the revision
+reaches its migration. On a mismatch `run_migrations` raises `SchemaRevisionMismatch` before any step ("schema
+revision N is unknown … Recreate the database"): `netmon migrate` exits 1, `netmon serve` exits 3 (application
+start-up failed); nothing is written. A revision these scripts do not know at all keeps the 1.4.1 rule (newer
+release: start without migrating).
 
 # **[infra-S1]** VMware vCenter / ESXi (infrastructure line, slice S1)
 
