@@ -119,8 +119,8 @@ INFRA_KEYS_CONTRACT = {  # data-model § [infra-F0] Settings keys: default (None
     "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
     "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
     "infra_unbind_max_rounds": (3, 1, 20),  # IT.3.14 the unbind's lock loop
-    "infra_unbind_max_restarts": (3, 0, 10),
-    "infra_unbind_backoff_ms": (50, 0, 5000),
+    "infra_unbind_max_restarts": (3, 0, 5),
+    "infra_unbind_backoff_ms": (50, 0, 1000),
 }
 INFRA_FLAGS_CONTRACT = {
     "infra_user_sql_allowed": False,

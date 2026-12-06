@@ -666,6 +666,11 @@ async def _apply_items(
 
 
 # ---------------------------------------------------------------- unbind
+async def _unbind_backoff(seconds: float) -> None:
+    """The wait before an unbind restart (a seam for tests; module-level asyncio is shared)."""
+    await asyncio.sleep(seconds)
+
+
 async def _unbind_locked(
     session: Any, rt: Any, binding_id: int, devices: str | None, max_rounds: int
 ) -> tuple[TemplateBinding, str, Device, Any]:
@@ -769,7 +774,8 @@ async def delete_binding(
                 raise locks.unbind_plan_changed(binding_id) from None
             restarts += 1
             log.info("Unbind of binding %s: its devices changed, restart %d", binding_id, restarts)
-            await asyncio.sleep(locks.unbind_backoff_s(backoff_ms, restarts))
+            # after the rollback (lock_unbind rolled back): no lock, no transaction while waiting
+            await _unbind_backoff(locks.unbind_backoff_s(backoff_ms, restarts))
             session.expire_all()  # nothing loaded before the rollback is reused
             session.expunge_all()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
