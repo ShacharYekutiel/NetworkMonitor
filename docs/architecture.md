@@ -2967,6 +2967,24 @@ listener → alert-note worker → digest scheduler; the Telegram `/ask` handler
   literal `metadata*` hostnames), unspecified or multicast. Ordinary **private** VPC-endpoint IPs (`10.x`/`172.16.x`/
   `192.168.x`) stay allowed, so PrivateLink keeps working. A hostname is best-effort resolved and blocked if any
   address is blocked (validation-time only — a TOCTOU re-resolve is accepted for this admin-gated path).
+- **Endpoint change → stored credentials entered again** (owner decision, the rule of the AWS connections of 1.9.0).
+  *Threat:* an admin without the key points `endpoint_url`, `control_endpoint_url`, `ra_endpoint_url` or the KB
+  `endpoint_url` at their own host and receives requests signed with the stored credentials (a signed Bedrock call,
+  `Retrieve` or Roles Anywhere `CreateSession` can be replayed to AWS within its validity window) and the session
+  token. *Design answer* (`netmon.assistant.config.reentry_required` / `kb_reentry_required`, pure): an endpoint URL
+  added or changed (compared case-insensitively without a trailing slash) — or an `auth_mode` switch onto stored
+  material it did not use while any endpoint URL, the KB one included, is configured — needs the material the mode
+  uses in the same request: `access_key` → `secret_access_key`, `session_token` if stored (`""` clears it);
+  `roles_anywhere` → the uploaded key (delete the certificate, save, upload again) and a pending CSR key (delete the
+  CSR); otherwise `422 credentials_required_for_endpoint_change` naming the fields, never values. Applies to
+  `PUT /api/assistant/settings`, *Test* and *List models* with draft URLs (refused before anything is sent), and to
+  the KB `PUT` / *Test*, which accept the write-only `secret_access_key` / `session_token` and require them to equal
+  the stored ones (the KB has no credentials of its own). Removing URLs only is free. Not covered (host-provided
+  credentials, nothing to re-enter): `default_chain` and the host certificate files. The forms (`connReentry` /
+  `kbReentry` in `frontend/src/lib/assistant.ts`, mirror of the server rule) mark the secret field(s) required with a
+  short explanation (en + he) and keep *Save* / *Test* / *List models* disabled until they are entered; for Roles
+  Anywhere they explain the delete-save-upload order. `proxy_url` is not covered: TLS is verified end to end through
+  the proxy, so it never sees the signed request.
 - **Proxy** (`assistant.proxy_mode`): `env` (default) — httpx `trust_env=True`: `HTTPS_PROXY` / `NO_PROXY` from the
   process environment (§ 13.9.1 `app.env`); `direct` — never use a proxy (VPC endpoint over Direct Connect);
   `custom` — `assistant.proxy_url` (`http://host:port`, no credentials in 3b). With `env` and a VPC endpoint, the
@@ -3070,7 +3088,9 @@ call failed with a non-transient code: access/model/auth/network/Roles Anywhere)
 
 #### 14.2.6 Test connection and the bottom switch
 `POST /api/assistant/test` takes the **unsaved form values** merged over the stored settings (secret rules as the
-LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one:
+LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one (a draft endpoint URL that is not saved
+needs the stored credentials in the same request, § 14.2.2, else `422 credentials_required_for_endpoint_change`
+before anything is sent):
 1. `config` — required fields for the auth mode, URL syntax, ARN syntax (`arn:aws[-a-z]*:rolesanywhere:…`).
 2. `credentials` — obtain credentials (Roles Anywhere `CreateSession` / key present / chain source found);
    detail: source, expiration, Roles Anywhere `subjectArn`.
@@ -3613,6 +3633,8 @@ Unless stated otherwise the model is `model_id`; "light" = `model_id_light` when
   URL for a `bedrock-agent-runtime` VPC endpoint, results, min score, a short description the model sees — e.g.
   "IT runbooks and network diagrams") + *Test* (one Retrieve with "test"; shows the number of results and the first
   source) + bottom switch locked until the test succeeded (same `test_id` rule, separate hash of the KB fields).
+  A new or changed KB endpoint URL needs the connection's stored secret (and session token) entered again in the
+  same save or *Test* (§ 14.2.2, `credentials_required_for_endpoint_change`).
 - **What the customer sets up in AWS** (README, § 14.9.5): S3 bucket (or Confluence/SharePoint connector), a
   Knowledge Base with an embeddings model that handles **Hebrew and English** (a multilingual embeddings model), a
   vector store, the data source sync schedule, IAM `bedrock:Retrieve` on the KB for our role, and the
