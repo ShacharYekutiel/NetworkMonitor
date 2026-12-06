@@ -11,7 +11,16 @@ export const STORAGE_API = 'storage_api';
 
 /** Informational codes of a privilege report that never block (owner list decision 5). */
 /** [infra-S3] adds `uac_filtered` (a local administrator whose remote token UAC filters). */
-export const PRIVILEGE_NOTES = ['broad_read', 'uac_filtered'] as const;
+/** [infra-S4] the cluster access notes (IT.9.5): the cluster's security settings unreadable, or a */
+/** group (not the account by name) with full cluster access. */
+/** [infra-S5] owner item 58: the login's SQL Agent role also lets it create its own jobs. */
+export const PRIVILEGE_NOTES = [
+  'broad_read',
+  'uac_filtered',
+  'cluster_access_unknown',
+  'cluster_access_via_group_unknown',
+  'agent_own_jobs',
+] as const;
 export type PrivilegeNote = (typeof PRIVILEGE_NOTES)[number];
 
 /** The notes of a report this build knows (absent on a vSphere report of an older server). */

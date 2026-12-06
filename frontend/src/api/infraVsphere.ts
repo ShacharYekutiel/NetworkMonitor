@@ -129,13 +129,22 @@ export type PrivilegeReport = {
     | 'exchange_rbac'
     | 'none'
     | null;
-  excess: { privilege: string; entities: string[]; more: number }[];
+  excess: {
+    privilege: string;
+    entities: string[];
+    more: number;
+    /**
+     * [infra] the entry in the viewer's language (WinRM, ONTAP, SQL Server entries; names stay
+     * as they are); null for an entry that is a vendor identifier itself; absent on an older server
+     */
+    privilege_l10n?: L10n | null;
+  }[];
   digest: string | null;
   checked_at: string | null;
   blocking: boolean;
   message_l10n: L10n;
   /** [infra-S2] information that never blocks (`[]` for vSphere; absent on an older server) */
-  notes?: ('broad_read' | 'uac_filtered')[];
+  notes?: string[];
 };
 
 export type VsphereSource = {
