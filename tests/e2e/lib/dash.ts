@@ -176,6 +176,22 @@ export const OPS_ADDITIONS = [
   },
 ] as const;
 
+// Intended 1.9.0 bug fixes that change a text 1.8.0 renders (not features; no toggle). Like OPS_ADDITIONS,
+// each is named with its one-line reason and applied ONLY to the 1.8.0 side of a comparison, so this build's
+// text is compared as is and any other difference still fails.
+export const FIXES_1_9_0 = [
+  {
+    id: 'he-relative-time-(1)',
+    reason:
+      'Hebrew relative time drops CLDR\'s literal "(1)" ("לפני דקה (1)" -> "לפני דקה") — commit 3848bc9c (ops line, frontend/src/lib/format.ts formatRelative)',
+  },
+] as const;
+
+/** FIXES_1_9_0 `he-relative-time-(1)` on one 1.8.0 text line: only a Hebrew one-unit relative time ("לפני / בעוד שנייה|דקה|שעה (1)"). */
+export function as190(line: string): string {
+  return line.replace(/((?:לפני|בעוד) (?:שנייה|דקה|שעה)) \(1\)/g, '$1');
+}
+
 /** The first entry of 1.8.0's ☰ "admin" section for any role (lib/menu.ts at main): the ops link goes before it. */
 const MENU_ADMIN_SECTION = ['/settings', '/users', '/audit', '/tokens', '/account'];
 

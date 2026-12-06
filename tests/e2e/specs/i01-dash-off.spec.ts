@@ -40,6 +40,7 @@ import {
   type Fixture,
   withOpsMenu,
   withOpsSettingsTab,
+  as190,
 } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -219,7 +220,7 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
 // toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
 // Features (the switches that turn the features on) and the always-on [ops] items of OPS_ADDITIONS (lib/dash.ts;
-// architecture § 18), added to the 1.8.0 side by name. A device with `infra_kind` set keeps today's page.
+// architecture § 18) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name. A device with `infra_kind` set keeps today's page.
 test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and the kiosk screen form are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const nocWas = (await publicFeatures(admin)).noc;
@@ -248,7 +249,7 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
-          a = (await bodyDump(today)).map(relTime);
+          a = (await bodyDump(today)).map(relTime).map(as190); // FIXES_1_9_0: on the 1.8.0 side only
           b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
