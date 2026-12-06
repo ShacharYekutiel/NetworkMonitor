@@ -7,6 +7,7 @@ import {
   FEATURES, OID, SRC, SYSLOG_PORT, TRAP_PORT, expectFeatureDisabled, featureOff, featureOn, linkVarbinds, marker,
   publicFeatures, sendSyslog, sendTrap, setFeatures, shot2b3, sleep, tOr, trapPage, waitItems, waitReceivers,
 } from '../lib/lab2b3';
+import { storeUnknownSources } from '../lib/lab2b3';
 
 // [2b-3] 38 — feature toggles (architecture.md §12.0, data-model § Feature toggles, api.md [2b-3]):
 // fresh install: all 9 toggles OFF (Teams and API tokens are not toggles), nav hidden, endpoints 409 feature_disabled; each toggle ON/OFF without a
@@ -59,10 +60,13 @@ test('fresh install: every feature OFF in settings and /api/settings/public (als
   // 2b-3 defaults of the other keys (data-model § Settings keys)
   expect.soft(s).toMatchObject({
     trap_retention_days: 30, syslog_retention_days: 30, audit_retention_days: 365, trap_community_check: 'any',
-    trap_communities: null, trap_communities_count: 0, ingest_unknown_sources: 'store', ingest_ignored_sources: [],
+    trap_communities: null, trap_communities_count: 0, ingest_ignored_sources: [],
     flap_threshold: 5, flap_window_min: 10, flap_quiet_min: 15, siem_targets: [], trap_v3_users: [],
   });
   expect.soft(s.ldap).toMatchObject({ servers: [], security: 'ldaps', tls_verify: true, timeout_s: 5, bind_password: null, bind_password_set: false });
+  // [1.8.1] a new installation drops messages from unknown senders (an upgraded one keeps "store": migration 0028);
+  // the other 1.8.1 defaults: login slowdown after 5 failures, loopback targets blocked
+  expect.soft(s).toMatchObject({ ingest_unknown_sources: 'drop', login_user_slowdown_after: 5, egress_allow_loopback: false });
 });
 
 test('OFF: endpoints answer 409 feature_disabled (with the documented exceptions)', async () => {
@@ -129,6 +133,8 @@ test('OFF: no listener on the trap/syslog ports; health reports receivers disabl
 
 test('traps: ON without restart -> received and stored; OFF -> socket closed, nothing stored; ON again -> old data visible', async () => {
   const m = marker('qa38');
+  const restoreUnknown = await storeUnknownSources(admin); // [1.8.1] the trap comes from 127.0.0.99 (no device)
+  try {
   await featureOn(admin, 'traps');
   expect((await publicFeatures(admin)).traps).toBe(true);
   await waitReceivers(admin, ['trap'], 'listening');
@@ -153,6 +159,9 @@ test('traps: ON without restart -> received and stored; OFF -> socket closed, no
   const all = await trapPage(admin, { q: m, limit: 50 });
   expect(all.items.map((t: any) => t.summary.includes(`${m}-on`) ? 'on' : 'off')).toEqual(['on']);
   await featureOff(admin, 'traps');
+  } finally {
+    await restoreUnknown();
+  }
 });
 
 test('syslog: ON opens UDP+TCP, OFF closes them (TCP refused), toggle broadcast reaches the SPA without reload', async ({ page }) => {
@@ -166,8 +175,14 @@ test('syslog: ON opens UDP+TCP, OFF closes them (TCP refused), toggle broadcast 
   await expect(logsNav).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => (window as any).__e2eNoReload === true)).toBe(true);
   const m = marker('qa38s');
-  sendSyslog({ tcp: true, messages: [`<13>Nov  8 12:00:00 sw qa: ${m}`] });
-  await waitItems(admin, 'syslog', { q: m }, (it) => it.length === 1 && it[0].transport === 'tcp');
+  // [1.8.1] the sender (127.0.0.1) is not a device: stored only while unknown senders are stored
+  const restoreUnknown = await storeUnknownSources(admin);
+  try {
+    sendSyslog({ tcp: true, messages: [`<13>Nov  8 12:00:00 sw qa: ${m}`] });
+    await waitItems(admin, 'syslog', { q: m }, (it) => it.length === 1 && it[0].transport === 'tcp');
+  } finally {
+    await restoreUnknown();
+  }
   await featureOff(admin, 'syslog');
   await expect(logsNav).toHaveCount(0, { timeout: 10_000 });
   const refused = await new Promise<boolean>((res) => {

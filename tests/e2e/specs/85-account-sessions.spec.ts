@@ -2,8 +2,8 @@
 // (an iPhone User-Agent) is listed with its browser · system and IP; "Sign out" on its row ends
 // only that session (its cookie answers 401, this page stays signed in); "Sign out" on the row
 // of this browser is the normal sign out.
-import { expect, request as pwRequest, test } from '@playwright/test';
-import { Api, BASE_URL, apiAs, loginViaApi, shot } from '../lib/helpers';
+import { expect, test } from '@playwright/test';
+import { Api, BASE_URL, apiAs, loginViaApi, shot, newApiContext } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { T } from '../lib/lab2b2';
 
@@ -19,7 +19,7 @@ test('the account page lists both browsers; per-row sign out ends only that one'
   expect([201, 409]).toContain(created.status);
 
   // the "phone": its own cookie jar and User-Agent
-  const phoneCtx = await pwRequest.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { 'User-Agent': IPHONE } });
+  const phoneCtx = await newApiContext({ baseURL: BASE_URL, extraHTTPHeaders: { 'User-Agent': IPHONE } });
   const phone = new Api(phoneCtx);
   await phone.post('/api/auth/login', USER);
   await phone.get('/api/auth/me');

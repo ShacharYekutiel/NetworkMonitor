@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
@@ -27,16 +27,12 @@ from netmon.reports.scheduler import (
 )
 from netmon.schemas import _email
 from netmon.services import audit, settings_p3c
-from netmon.services.features import require
+from netmon.services.features import feature_disabled
 from netmon.services.security import DOCUMENT_CSP
 from netmon.services.serialize import iso, page
 
-
-def _feature(request: Request) -> None:
-    require(request.app.state.rt, "reports")
-
-
-router = APIRouter(dependencies=[Depends(_feature)])
+# [1.8.1] authentication before the feature state (feature_disabled)
+router = APIRouter(dependencies=[Depends(feature_disabled("reports"))])
 
 ReportSection = Literal[
     "availability",

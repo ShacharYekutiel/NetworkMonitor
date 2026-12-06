@@ -1,7 +1,12 @@
 """[1.4.1] SSRF egress filter for server-side requests to admin-supplied URLs.
 
 Used by the webhook channel, the Teams channel and the HTTP sensor (every place where the
-server fetches a URL an administrator typed in). The policy is `netmon.util.netguard`:
+server fetches a URL an administrator typed in); [1.8.1] also by every other connection to an
+address an administrator (or the operator's environment) supplies: the SMTP server, the
+Active Directory (LDAP) servers, the SIEM / syslog / trap forwarding targets and the Telegram
+Bot API base. Monitoring checks of devices (ping, SNMP, TCP port, SSH config backup) are not
+filtered: monitoring the local network is what the product is for. The policy is
+`netmon.util.netguard`:
 
 * always blocked: link-local (incl. the ``169.254.169.254`` cloud-metadata address and IPv6
   ``fe80::/10``), the metadata host aliases, the unspecified address, multicast;
@@ -17,6 +22,13 @@ the TLS SNI / certificate name stay the original host name). A host name that is
 after the check (DNS rebinding, TOCTOU) therefore cannot reach a blocked address. httpx sends
 every redirect hop through the transport again, so each hop is checked the same way.
 
+A pooled TLS connection is only ever reused for the TLS server name it was opened with. httpx
+pools connections by URL origin (scheme, host, port); once the host is the pinned IP address,
+two names on the same address (a redirect from ``a.example`` to ``b.example`` on one server, or
+an ``sni_hostname`` vhost) would share one connection and the second name's SNI and certificate
+name check would never happen. `GuardedTransport` therefore keeps one connection pool per TLS
+server name (`_tls_inner`), each an exact copy of the client's own transport settings.
+
 Requests that leave through an outbound proxy (``HTTPS_PROXY``; the Teams and webhook clients
 honour the environment) cannot be pinned: the proxy resolves and connects. They are still
 checked (IP literals, host aliases and, best effort, what the name resolves to here).
@@ -25,8 +37,10 @@ checked (IP literals, host aliases and, best effort, what the name resolves to h
 from __future__ import annotations
 
 import asyncio
+import copy
 import ipaddress
 import socket
+import ssl
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -74,9 +88,7 @@ def _is_loopback(host: str, addrs: list[str]) -> bool:
             ip = ipaddress.ip_address(a)
         except ValueError:
             continue
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_loopback:
+        if netguard.is_loopback_address(ip):
             return True
     return False
 
@@ -146,6 +158,45 @@ async def checked_addresses(
     return addrs
 
 
+def checked_addresses_sync(host: str, port: int) -> list[str]:
+    """`checked_addresses` for code that runs in a worker thread (the LDAP client): resolves
+    with the blocking resolver. Raises `EgressBlocked` / `httpx.ConnectError`."""
+    h = check_names(host)
+    lit = _literal(h)
+    if lit is not None:
+        return [lit]
+    try:
+        infos = socket.getaddrinfo(h, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise httpx.ConnectError(f"could not resolve {h}: {exc}") from exc
+    addrs: list[str] = []
+    for info in infos:
+        a = str(info[4][0])
+        if a not in addrs:
+            addrs.append(a)
+    allow = loopback_allowed()
+    for a in addrs:
+        if netguard.blocked_endpoint_host(a.split("%", 1)[0], allow_loopback=allow):
+            raise EgressBlocked(blocked_text(h, addrs))
+    if not addrs:
+        raise httpx.ConnectError(f"could not resolve {h}")
+    return addrs
+
+
+async def host_block_reason(host: str | None, port: int = 0) -> str | None:
+    """Save-time / report check of an admin-supplied host name (SMTP, LDAP, SIEM target): the
+    message when it is blocked *now*, else None (an unresolvable name is not an error here)."""
+    if not host or not isinstance(host, str):
+        return None
+    try:
+        await checked_addresses(host, port, must_resolve=False, timeout=5.0)
+    except EgressBlocked as exc:
+        return str(exc)
+    except httpx.HTTPError:
+        return None
+    return None
+
+
 async def url_block_reason(url: str | None) -> str | None:
     """Save-time check of an admin-supplied URL: the message when its host is blocked *now*,
     else None. A host that does not resolve (yet) is not an error here; the connection-time
@@ -174,17 +225,49 @@ CHECK = "check"  # outbound proxy: check (names, literals, what the name resolve
 NAMES = "names"  # a transport that opens no connection itself (mock / in-process app)
 
 
+def _is_tls_failure(exc: BaseException) -> bool:
+    """A connect error whose cause is the TLS handshake (certificate, name, protocol)."""
+    seen: BaseException | None = exc
+    for _ in range(5):
+        if seen is None:
+            return False
+        if isinstance(seen, ssl.SSLError):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
 class GuardedTransport(httpx.AsyncBaseTransport):
     """Wraps a transport: check the target of every request (so also every redirect hop).
 
     `PIN` (direct connections): connect to the checked IP address, keeping the original host
-    for the ``Host`` header and for TLS (SNI and certificate name check).
+    for the ``Host`` header and for TLS (SNI and certificate name check), unless the request
+    already carries its own ``sni_hostname`` extension.
     `CHECK` (the inner transport is an outbound proxy, which resolves and connects): check.
     `NAMES`: only the rules that need no DNS."""
 
     def __init__(self, inner: httpx.AsyncBaseTransport, *, mode: str = PIN) -> None:
         self.inner = inner
         self.mode = mode
+        # TLS server name -> the transport (connection pool) used only for that name
+        self._by_tls_name: dict[str, httpx.AsyncBaseTransport] = {}
+
+    def _tls_inner(self, request: httpx.Request) -> httpx.AsyncBaseTransport:
+        """The inner transport for `request`: for https, one pool per TLS server name (the
+        ``sni_hostname`` extension, else the URL host), so a connection opened (SNI sent,
+        certificate checked) for one name is never reused for another. The first name uses
+        `inner` itself, so a client that talks to one host behaves exactly as before. Plain
+        http and transports that open no connection themselves are not split."""
+        if request.url.scheme != "https" or not isinstance(self.inner, httpx.AsyncHTTPTransport):
+            return self.inner
+        sni = request.extensions.get("sni_hostname")
+        name = (sni if isinstance(sni, str) and sni else request.url.host).rstrip(".").lower()
+        transport = self._by_tls_name.get(name)
+        if transport is None:
+            # no await between the lookup and the insert: safe under concurrent requests
+            transport = _fresh_transport(self.inner) if self._by_tls_name else self.inner
+            self._by_tls_name[name] = transport
+        return transport
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         url = request.url
@@ -193,16 +276,17 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         port = url.port or (443 if url.scheme == "https" else 80)
         if self.mode == NAMES:
             check_names(host)
-            return await self.inner.handle_async_request(request)
+            return await self.inner.handle_async_request(request)  # opens no connection
         # the name lookup used to happen inside the connect, under its timeout: keep that
         limits = request.extensions.get("timeout") or {}
         dns_timeout = limits.get("connect") if isinstance(limits, dict) else None
         if self.mode == CHECK:
             await checked_addresses(host, port, must_resolve=False, timeout=dns_timeout or 5.0)
-            return await self.inner.handle_async_request(request)
+            # the proxy pool is keyed by the URL host, but a caller's sni_hostname can differ
+            return await self._tls_inner(request).handle_async_request(request)
         addrs = await checked_addresses(host, port, timeout=dns_timeout)
         if _literal(host) is not None:
-            return await self.inner.handle_async_request(request)
+            return await self._tls_inner(request).handle_async_request(request)
         last: Exception | None = None
         for addr in addrs[:MAX_ADDRESSES]:
             pinned = httpx.Request(
@@ -210,17 +294,53 @@ class GuardedTransport(httpx.AsyncBaseTransport):
                 url.copy_with(host=addr.split("%", 1)[0]),
                 headers=request.headers,  # Host: the original host (set when the request was built)
                 stream=request.stream,
-                extensions={**request.extensions, "sni_hostname": host.rstrip(".")},
+                # TLS name: the original host, unless the caller set its own (http_get vhost);
+                # the connection still goes only to the checked address above
+                extensions={
+                    **request.extensions,
+                    "sni_hostname": request.extensions.get("sni_hostname") or host.rstrip("."),
+                },
             )
             try:
-                return await self.inner.handle_async_request(pinned)
+                return await self._tls_inner(pinned).handle_async_request(pinned)
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                last = exc
+                # the next checked address is tried (each one verified in full); a TLS
+                # failure is the more telling error, so a later refusal never hides it
+                if not (last is not None and _is_tls_failure(last)) or _is_tls_failure(exc):
+                    last = exc
         assert last is not None
         raise last
 
     async def aclose(self) -> None:
+        extra = [t for t in self._by_tls_name.values() if t is not self.inner]
+        self._by_tls_name.clear()
+        for t in extra:
+            await t.aclose()
         await self.inner.aclose()
+
+
+_POOL_STATE = ("_connections", "_requests", "_optional_thread_lock")
+
+
+def _fresh_transport(transport: httpx.AsyncHTTPTransport) -> httpx.AsyncHTTPTransport:
+    """A copy of `transport` with the same settings (SSL context with verify / client cert,
+    http1 / http2, limits, keep-alive, retries, local address, socket options, proxy, network
+    backend) and an empty connection pool of its own.
+
+    httpx keeps the constructor arguments only inside the httpcore pool, so the pool is copied
+    and its connection state replaced. tests/test_141_egress.py fails loudly if httpcore moves
+    these attributes; at run time a moved attribute fails the request (never shares a pool)."""
+    pool = transport._pool  # noqa: SLF001
+    state = vars(pool)
+    if not all(k in state for k in _POOL_STATE):
+        raise httpx.ConnectError("egress: cannot open a separate TLS connection pool")
+    new_pool = copy.copy(pool)
+    new_pool._connections = []  # noqa: SLF001
+    new_pool._requests = []  # noqa: SLF001
+    new_pool._optional_thread_lock = type(pool._optional_thread_lock)()  # noqa: SLF001
+    clone = copy.copy(transport)
+    clone._pool = new_pool  # noqa: SLF001
+    return clone
 
 
 def guard_client(client: httpx.AsyncClient) -> httpx.AsyncClient:
@@ -242,6 +362,35 @@ def guard_client(client: httpx.AsyncClient) -> httpx.AsyncClient:
 def guarded_client(**kwargs: Any) -> httpx.AsyncClient:
     """`httpx.AsyncClient(**kwargs)` behind the egress filter."""
     return guard_client(httpx.AsyncClient(**kwargs))
+
+
+async def connect_checked_socket(host: str, port: int, *, timeout: float = 20.0) -> socket.socket:
+    """[1.8.1] A connected, non-blocking TCP socket to a checked address of `host` (for
+    clients that accept a ready socket, e.g. aiosmtplib). Raises `EgressBlocked`, `OSError` or
+    `TimeoutError`."""
+    addrs = await checked_addresses(host, port, timeout=timeout)
+    loop = asyncio.get_running_loop()
+    last: OSError | None = None
+    for addr in addrs[:MAX_ADDRESSES]:
+        family = socket.AF_INET6 if ":" in addr else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.setblocking(False)
+        try:
+            await asyncio.wait_for(loop.sock_connect(sock, (addr, port)), timeout)
+            return sock
+        except TimeoutError:
+            sock.close()
+            raise
+        except OSError as exc:
+            sock.close()
+            last = exc
+    raise last or OSError(f"could not connect to {host}")
+
+
+async def checked_datagram_target(host: str, port: int) -> tuple[str, int]:
+    """[1.8.1] (checked address, port) for a UDP sender: resolve once, check, send there."""
+    addrs = await checked_addresses(host, port, timeout=10.0)
+    return addrs[0].split("%", 1)[0], port
 
 
 async def open_checked_connection(

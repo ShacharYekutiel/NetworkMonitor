@@ -1,4 +1,5 @@
 import { expect, request as pwRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -13,12 +14,86 @@ export const VIEWER = { username: 'viewer1', password: 'Viewer-pass-1' };
 /** Minimum allowed by the API (data-model: 10 <= interval_s). */
 export const MIN_INTERVAL = 10;
 
+/** A unique name for a test object. node:crypto, not Math.random: some names end up next to
+ * credentials (CodeQL "insecure randomness"). */
 export function uid(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  return `${prefix}-${Date.now().toString(36)}${randomInt(1000)}`;
+}
+
+// ---------------------------------------------------------------- keep-alive race
+/**
+ * The request methods of an APIRequestContext that go over the network. Each one is retried once by
+ * withConnectionRetry when the request got no response on a reused keep-alive socket.
+ */
+const NETWORK_METHODS = new Set(['fetch', 'get', 'post', 'put', 'patch', 'delete', 'head']);
+const CONNECTION_RETRY = Symbol('e2e.connectionRetry');
+
+/**
+ * True for "the server closed the reused keep-alive socket under us": the request got no response at
+ * all (read ECONNRESET, write EPIPE, socket hang up). Never true for a timeout, an HTTP status
+ * (failOnStatusCode puts the status in the first line and the body only in later lines) or anything
+ * else. Only the first line is looked at: the rest is the call log / response text.
+ */
+export function isStaleConnectionError(e: unknown): boolean {
+  if (!(e instanceof Error) || e.name === 'TimeoutError') return false;
+  const first = e.message.split('\n', 1)[0];
+  return (
+    /^apiRequestContext\.\w+: /.test(first) && /\bECONNRESET\b|\bEPIPE\b|socket hang up/.test(first)
+  );
+}
+
+/**
+ * Wraps a request context so that every request is retried exactly once on a stale keep-alive socket.
+ *
+ * Why: uvicorn closes an idle keep-alive connection after timeout_keep_alive (5 s, netmon serve keeps
+ * uvicorn's default) and Playwright's request context (a Node http.Agent with keepAlive) can write the
+ * next request onto that socket at the same moment. The request never reaches the app and the call
+ * fails with "read ECONNRESET" / "socket hang up" (CI run 47633117616: a cleanup DELETE after an admin
+ * context was idle while the test drove the UI). Browsers retry this case themselves; Node does not.
+ * Idempotent: wrapping a wrapped context returns it unchanged.
+ */
+export function withConnectionRetry(ctx: APIRequestContext): APIRequestContext {
+  if ((ctx as any)[CONNECTION_RETRY]) return ctx;
+  return new Proxy(ctx, {
+    get(target, prop) {
+      if (prop === CONNECTION_RETRY) return true;
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== 'function') return value;
+      if (typeof prop !== 'string' || !NETWORK_METHODS.has(prop)) return value.bind(target);
+      return async (...args: unknown[]) => {
+        try {
+          return await (target as any)[prop](...args);
+        } catch (e) {
+          if (!isStaleConnectionError(e)) throw e;
+          const arg = args[0] as any;
+          const url = typeof arg === 'string' ? arg : (arg?.url?.() ?? '?');
+          const method =
+            prop === 'fetch'
+              ? ((args[1] as any)?.method ?? arg?.method?.() ?? 'GET')
+              : prop.toUpperCase();
+          const reason = (e as Error).message.split('\n', 1)[0];
+          process.stderr.write(
+            `e2e: ${method} ${url}: ${reason} (stale keep-alive socket), retrying once\n`,
+          );
+          return await (target as any)[prop](...args);
+        }
+      };
+    },
+  });
+}
+
+/** pwRequest.newContext with the keep-alive retry: use this for every browser-less API context. */
+export async function newApiContext(
+  options?: Parameters<typeof pwRequest.newContext>[0],
+): Promise<APIRequestContext> {
+  return withConnectionRetry(await pwRequest.newContext(options));
 }
 
 export class Api {
-  constructor(readonly ctx: APIRequestContext) {}
+  readonly ctx: APIRequestContext;
+  constructor(ctx: APIRequestContext) {
+    this.ctx = withConnectionRetry(ctx);
+  }
 
   async call<T = any>(method: string, path: string, body?: unknown, okStatus?: number[]): Promise<T> {
     const r = await this.ctx.fetch(path, {
@@ -50,7 +125,7 @@ export class Api {
 
 /** An API client with its own cookie jar, logged in as the given user. */
 export async function apiAs(user = ADMIN): Promise<Api> {
-  const ctx = await pwRequest.newContext({ baseURL: BASE_URL });
+  const ctx = await newApiContext({ baseURL: BASE_URL });
   const api = new Api(ctx);
   await ensureSetup(api);
   await api.post('/api/auth/login', user);
@@ -64,9 +139,12 @@ export async function apiAs(user = ADMIN): Promise<Api> {
 export async function ensureSetup(api: Api): Promise<void> {
   const s = await api.get<{ setup_required: boolean }>('/api/setup/status');
   if (s.setup_required) {
-    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en' });
+    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en', setup_token: SETUP_TOKEN });
   }
 }
+
+/** [1.8.1] the one-time setup token of this run (run.sh presets NETMON_SETUP_TOKEN to it). */
+export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? null;
 
 // ---------------------------------------------------------------- [prefs] account preferences
 /**

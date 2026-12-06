@@ -1,6 +1,6 @@
 id: hpe_arubaos_switch
 name: 'HPE ArubaOS-Switch'
-version: 1
+version: 2
 confidence: unverified
 priority: 110
 match:
@@ -18,11 +18,14 @@ commands:
 error_patterns: ['^\s*Invalid input:']
 ignore_lines: ['^Running configuration:$']
 secrets:
-  - '^\s*password (?:manager|operator|port-access) .*?(?:sha1|sha256|plaintext) "?((?<=")[^"]+|[^"\s]+)'
-  - '\bpassword\b.*?\b(?:sha1|sha256|plaintext) "?((?<=")[^"]+|[^"\s]+)'
+  - '^\s*password (?:manager|operator|port-access) .*?(?:sha1|sha256|plaintext) (?:"([^"]+)|([^"\s]+))'
+  - '\bpassword\b.*?\b(?:sha1|sha256|plaintext) (?:"([^"]+)|([^"\s]+))'
   - '^\s*snmp-server community "([^"]+)"'
-  - '\bkey "?((?<=")[^"]+|[^"\s]+)'
-  - '\b(?:auth|priv)\s+(?:md5|sha\S*|des|3des|aes\S*)\s+"?((?<=")[^"]+|[^"\s]+)'
+  # [1.8.1] trap receivers carry the community; NTP authentication key value
+  - '^\s*snmp-server host \S+ community (?:"([^"]+)|([^"\s]+))'
+  - '\bkey-value (?:"([^"]+)|([^"\s]+))'
+  - '\bkey (?:"([^"]+)|([^"\s]+))'
+  - '\b(?:auth|priv)\s+(?:md5|sha\S*|des|3des|aes\S*)\s+(?:"([^"]+)|([^"\s]+))'
 strip_ansi: true
 legacy_algorithms: false
 notes: 'Needs a manager-level account. Old firmware may need legacy_algorithms in the credentials.'

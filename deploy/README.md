@@ -10,7 +10,7 @@
 
 There are three ways to install NetworkMonitor. In each one the web UI listens on port **8080**, the health check
 is at `/api/health`, and every secret is generated automatically, so there is nothing to edit. On first visit the
-setup wizard creates the admin user.
+setup wizard creates the admin user; it asks for the one-time setup token ([First run](#first-run-the-setup-token-181)).
 
 | | Docker (recommended) | Native Linux | Native Windows |
 |---|---|---|---|
@@ -25,13 +25,44 @@ If TimescaleDB is not available, the app runs in plain PostgreSQL mode automatic
 and is the normal case on Windows. `GET /api/health/details` (signed in) reports `"timescale": true|false`; the
 public `GET /api/health` answers only `{"status": "ok"}` (or `503 {"status": "fail"}` without a database).
 
+### First run: the setup token [1.8.1]
+
+Until the first administrator exists, the setup page asks for a one-time **setup token**, so that nobody else on
+the network can claim a new installation before its owner does. The server creates it at its first start, prints it
+once in its log (line *Initial setup is waiting for its first administrator*) and stores it in the file
+`setup-token` in its data directory (readable by the service account only). The file is deleted after the setup.
+
+- **Docker:** `docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token`, or
+  `docker compose -f deploy/docker-compose.yml logs netmon | grep 'setup token'`. The file is `/data/setup-token` in
+  the volume `netmon_netmon-data` (on a Linux host with the default Docker root:
+  `sudo cat /var/lib/docker/volumes/netmon_netmon-data/_data/setup-token`).
+- **Native Linux:** `sudo cat /var/lib/netmon/setup-token`, or `sudo journalctl -u netmon | grep 'setup token'`.
+  The installer prints this command at the end.
+- **Native Windows** (elevated PowerShell): `Get-Content "$env:ProgramData\NetworkMonitor\setup-token"`, or
+  `Select-String 'setup token' "$env:ProgramData\NetworkMonitor\logs\service.log"`. The installer prints the path at
+  the end.
+- **Production server (GitOps):** see [docs/production.md](../docs/production.md#first-administrator-setup-token-181).
+
+**Automated installations** preset the token instead (it is then neither printed nor written to the file). Use
+letters, digits and `. _ ~ + / = -`, at most 256 characters, e.g. `openssl rand -hex 24`:
+
+- Docker: `NETMON_SETUP_TOKEN=<value>` in `deploy/.env` before the first `docker compose -f deploy/docker-compose.yml up -d`.
+- Native Linux: `sudo ./deploy/linux/install.sh --setup-token <value>` (or `NETMON_SETUP_TOKEN` in the installer's
+  environment); it is written to `/var/lib/netmon/netmon.env`.
+- Native Windows: `.\deploy\windows\install.ps1 -SetupToken <value>` (or `$env:NETMON_SETUP_TOKEN`); it is written to
+  `%ProgramData%\NetworkMonitor\netmon.env`.
+
+A script that creates the administrator itself sends the token as `setup_token` in `POST /api/setup`
+([api.md](../docs/api.md)). `NETMON_SETUP_TOKEN_REQUIRED=0` turns the protection off (not recommended).
+
 ### 1. Docker
 
 Requirements: Docker Engine 24 or newer with the Compose plugin.
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d
-# open http://<server>:8080
+# open http://<server>:8080; the setup page asks for the one-time setup token:
+docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token
 ```
 
 - The first `up` builds the image and starts three services. `init` is one-shot: it writes a random DB password to
@@ -68,7 +99,8 @@ any port conflict (see [Traps and syslog](#traps-and-syslog), [Flows](#flows-net
 Kerberos SSO it installs `libgssapi-krb5-2` (RHEL: `krb5-libs`) and builds python-gssapi (gcc + krb5 headers); if
 that is not possible it warns and installs without Kerberos.
 Options: `--port N`, `--no-timescale`, `--no-firewall`, `--no-kerberos`, `--https-proxy URL`, `--no-proxy LIST`,
-`--wheel FILE`, `--source DIR`.
+`--setup-token VALUE`, `--wheel FILE`, `--source DIR`. First run: the setup page asks for the token in
+`/var/lib/netmon/setup-token` (`sudo cat /var/lib/netmon/setup-token`).
 
 ### 3. Native Windows (service)
 
@@ -86,7 +118,8 @@ taken from `deploy\windows\nssm.exe` if you put one there; otherwise it is downl
 LocalSystem with automatic start. The script then opens TCP 8080 in Windows Firewall and prints the URL. If
 PostgreSQL was already installed, pass `-PostgresSuperPassword` or type the password when prompted. Other options:
 `-Port`, `-Wheel`, `-SourceDir`, `-SkipTimescale`, `-NssmPath`, `-IngestRemoteAddress`, `-DisableWindowsSnmpTrap`,
-`-HttpsProxy`, `-NoProxy`.
+`-HttpsProxy`, `-NoProxy`, `-SetupToken`. First run: the setup page asks for the token in
+`%ProgramData%\NetworkMonitor\setup-token` (`Get-Content "$env:ProgramData\NetworkMonitor\setup-token"`, elevated).
 It also adds the firewall rules `NetworkMonitor-Traps` (UDP 162), `NetworkMonitor-Syslog-UDP` (UDP 514),
 `NetworkMonitor-Syslog-TCP` (TCP 514) and, phase 3, `NetworkMonitor-NetFlow` (UDP 2055), `NetworkMonitor-IPFIX`
 (UDP 4739), `NetworkMonitor-sFlow` (UDP 6343) (removed by `uninstall.ps1`; `-IngestRemoteAddress 10.0.0.0/8,LocalSubnet`
@@ -125,6 +158,9 @@ and command and fills the disk quickly (about 75 MB/day per message per second).
 
 The device should send from the address NetworkMonitor monitors it on. Otherwise add the other address in the device
 form (*Additional source addresses*) or use "Assign to device" on the *Unknown sources* tab of the Logs page.
+**[1.8.1] A new installation drops** syslog and traps from addresses that are not a device (counted as dropped
+`unknown_source` in `GET /api/ingest/status`): add the device (or its *Additional source addresses*) before you
+point it at NetworkMonitor, or set *Messages from unknown sources* to *Store*. An upgraded installation keeps storing.
 
 ### Flows (NetFlow / IPFIX / sFlow) [phase 3]
 
@@ -359,7 +395,7 @@ retries with conservative settings. If it still fails:
 
 יש שלוש דרכים להתקין את NetworkMonitor. בכל אחת מהן ממשק הווב מאזין בפורט **8080**, ובדיקת התקינות זמינה
 בכתובת `/api/health`. כל הסודות (סיסמאות, מפתחות) נוצרים אוטומטית, כך שאין מה לערוך. בכניסה הראשונה לממשק, אשף
-ההתקנה יוצר את משתמש המנהל.
+ההתקנה יוצר את משתמש המנהל; הוא מבקש את קוד ההתקנה החד-פעמי (ראו "הפעלה ראשונה" למטה).
 
 | | Docker (מומלץ) | לינוקס (מקומית) | Windows (מקומית) |
 |---|---|---|---|
@@ -372,6 +408,36 @@ retries with conservative settings. If it still fails:
 כש-TimescaleDB לא זמין, המערכת עוברת אוטומטית ל-PostgreSQL רגיל. מצב זה נתמך במלואו, והוא המצב הרגיל ב-Windows.
 השדה `timescale` בתשובה של `/api/health/details` (למשתמש מחובר) מראה באיזה מצב המערכת פועלת. הכתובת הציבורית
 `/api/health` מחזירה רק `{"status": "ok"}` (או `503` עם `{"status": "fail"}` כשאין מסד נתונים).
+
+### הפעלה ראשונה: קוד ההתקנה (setup token) ‏[1.8.1]
+
+עד שנוצר המנהל הראשון, דף ההתקנה מבקש **קוד התקנה חד-פעמי**, כדי שאף אחד אחר ברשת לא יוכל להשתלט על התקנה
+חדשה לפני הבעלים שלה. השרת יוצר את הקוד בהפעלה הראשונה, מדפיס אותו פעם אחת ביומן (השורה
+*Initial setup is waiting for its first administrator*) ושומר אותו בקובץ `setup-token` בתיקיית הנתונים (קריא רק
+לחשבון השירות). הקובץ נמחק אחרי ההתקנה.
+
+- **Docker:** <span dir="ltr">`docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token`</span>, או
+  <span dir="ltr">`docker compose -f deploy/docker-compose.yml logs netmon | grep 'setup token'`</span>. הקובץ הוא
+  <span dir="ltr">`/data/setup-token`</span> בווליום `netmon_netmon-data` (במארח לינוקס עם תיקיית Docker רגילה:
+  <span dir="ltr">`sudo cat /var/lib/docker/volumes/netmon_netmon-data/_data/setup-token`</span>).
+- **לינוקס:** <span dir="ltr">`sudo cat /var/lib/netmon/setup-token`</span>, או
+  <span dir="ltr">`sudo journalctl -u netmon | grep 'setup token'`</span>. סקריפט ההתקנה מדפיס את הפקודה בסוף.
+- **Windows** ‏(PowerShell כמנהל): <span dir="ltr">`Get-Content "$env:ProgramData\NetworkMonitor\setup-token"`</span>, או
+  <span dir="ltr">`Select-String 'setup token' "$env:ProgramData\NetworkMonitor\logs\service.log"`</span>. סקריפט
+  ההתקנה מדפיס את הנתיב בסוף.
+- **שרת ייצור (GitOps):** ראו [docs/production.md](../docs/production.md#first-administrator-setup-token-181).
+
+**התקנה אוטומטית** יכולה לקבוע את הקוד מראש (אז הוא לא מודפס ולא נכתב לקובץ). מותרים אותיות, ספרות ו-
+<span dir="ltr">`. _ ~ + / = -`</span>, עד 256 תווים, למשל <span dir="ltr">`openssl rand -hex 24`</span>:
+
+- Docker: <span dir="ltr">`NETMON_SETUP_TOKEN=<value>`</span> בקובץ `deploy/.env` לפני ה-`up -d` הראשון.
+- לינוקס: <span dir="ltr">`sudo ./deploy/linux/install.sh --setup-token <value>`</span> (או `NETMON_SETUP_TOKEN` בסביבה
+  של סקריפט ההתקנה); נכתב ל-<span dir="ltr">`/var/lib/netmon/netmon.env`</span>.
+- Windows: <span dir="ltr">`.\deploy\windows\install.ps1 -SetupToken <value>`</span> (או
+  <span dir="ltr">`$env:NETMON_SETUP_TOKEN`</span>); נכתב ל-<span dir="ltr">`%ProgramData%\NetworkMonitor\netmon.env`</span>.
+
+סקריפט שיוצר את המנהל בעצמו שולח את הקוד בשדה `setup_token` של <span dir="ltr">`POST /api/setup`</span>
+([api.md](../docs/api.md)). <span dir="ltr">`NETMON_SETUP_TOKEN_REQUIRED=0`</span> מבטל את ההגנה (לא מומלץ).
 
 ### 1. Docker
 
@@ -450,6 +516,9 @@ NetworkMonitor מקבל SNMP traps ב-**UDP 162** ו-syslog ב-**UDP ו-TCP 514*
 - דוגמאות הגדרה ל-HPE Comware, ‏ArubaOS-Switch ו-Check Point Gaia נמצאות בחלק האנגלי
   ([Traps and syslog](#traps-and-syslog)). התחביר משתנה לפי דגם וגרסה — **יש לבדוק על המכשיר**. מומלץ לשלוח syslog
   ברמת `warning`.
+- **[1.8.1] התקנה חדשה זורקת** syslog ו-traps מכתובות שאינן מכשיר: הוסיפו את המכשיר (או את *כתובות המקור
+  הנוספות* שלו) לפני שמפנים אותו ל-NetworkMonitor, או קבעו *Messages from unknown sources* ל-*Store*. התקנה
+  משודרגת ממשיכה לשמור.
 
 ### Flows ‏(NetFlow / IPFIX / sFlow) ‏[שלב 3]
 

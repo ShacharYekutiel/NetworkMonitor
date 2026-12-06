@@ -245,6 +245,7 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
   const [replaceComm, setReplaceComm] = useState(false);
   const [communities, setCommunities] = useState('');
   const [unknown, setUnknown] = useState<'store' | 'drop'>('store');
+  const [droppedMax, setDroppedMax] = useState('1000');
   const [ignored, setIgnored] = useState('');
   const [v3, setV3] = useState<V3Row[]>([]);
   const [linkScope, setLinkScope] = useState<'important' | 'all'>('important');
@@ -260,6 +261,7 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
     setReplaceComm(false);
     setCommunities('');
     setUnknown(settings.ingest_unknown_sources ?? 'store');
+    setDroppedMax(String(settings.ingest_dropped_sources_max ?? 1000));
     setIgnored((settings.ingest_ignored_sources ?? []).join('\n'));
     setV3(v3Rows(settings.trap_v3_users));
   }, [settings]);
@@ -278,6 +280,7 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
     v3: v3.some((r) => v3RowError(r, v3) !== null),
     known: check === 'known' && !(replaceComm ? comm.length : settings.trap_communities_count),
     minTagged: !intInRange(minTagged, 1, 100),
+    droppedMax: !intInRange(droppedMax, 0, 10000),
   };
   const invalid = Object.values(errs).some(Boolean) || commBad;
   const submit = (e: FormEvent) => {
@@ -288,6 +291,9 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
       syslog_retention_days: Number(syslogDays),
       trap_community_check: check,
       ingest_unknown_sources: unknown,
+      ...(settings.ingest_dropped_sources_max !== undefined || droppedMax !== '1000'
+        ? { ingest_dropped_sources_max: Number(droppedMax) }
+        : {}),
       ingest_ignored_sources: ign.list,
       trap_v3_users: v3Input(v3),
       event_linkdown_scope: linkScope,
@@ -342,6 +348,28 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
             </Select>
           </Field>
         </div>
+        {/* [1.8.1] dropped senders are still listed (bounded: anyone can spoof a UDP sender) */}
+        <Field
+          label={t('ingestSettings.droppedMax')}
+          hint={bad(
+            errs.droppedMax,
+            'ingestSettings.droppedMaxErr',
+            t('ingestSettings.droppedMaxHint'),
+          )}
+          className="sm:max-w-md"
+        >
+          <Input
+            type="number"
+            min={0}
+            max={10000}
+            value={droppedMax}
+            onChange={(e) => setDroppedMax(e.target.value)}
+            dir="ltr"
+            aria-invalid={errs.droppedMax}
+            data-testid="ingest-dropped-max"
+            data-anchor="ingest-dropped-max"
+          />
+        </Field>
         <fieldset className="space-y-3 rounded-lg border border-line px-4 py-3.5">
           <legend className="px-1 text-xs font-semibold text-ink-muted">
             {t('ingestSettings.trapAuth')}

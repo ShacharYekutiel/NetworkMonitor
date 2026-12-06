@@ -703,7 +703,8 @@ async def test_migration_0019_connection_profiles(mode: str, rt) -> None:  # typ
         try:
             assert await conn.fetchval("SELECT version_num FROM alembic_version") == HEAD
             after = await snapshot()
-            assert after == before  # no data changed: every effective credential identical
+            # [1.8.1] 0028 drops the plaintext copies: compare what every node resolves to
+            assert [r[:2] for r in after] == [r[:2] for r in before]
             assert effective(after, d1) == effective(before, d1)
             assert effective(after, d1)["community"] == "gc"
             assert effective(after, d2)["community"] == "own"

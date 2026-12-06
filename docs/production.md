@@ -557,6 +557,41 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.8.1] Upgrade and rollback (security hardening)
+
+Full list of behaviour changes, defaults and off switches: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+- **Migration `0028`** (no schema change, seconds): an existing installation keeps storing syslog / traps from unknown
+  sources; *Allow targets on this server (loopback)* is turned on when the SMTP server, an AD server or a SIEM target
+  is on this server (logged); the plaintext copies of encrypted secrets are removed.
+- **Deploy.** As usual (the pre-deploy dump is taken because the app image changes). No new environment variable is
+  needed in `compose.yaml`: the defaults apply (`NETMON_MAX_BODY_BYTES` 2 MiB; the setup token only matters before the
+  first administrator exists: [First administrator](#first-administrator-setup-token-181)).
+- **Verify.** `sudo ./ops/status.sh` (1.8.1, healthy); in `docker compose logs netmon` no "blocked by the egress
+  filter" warning, or only for targets you expect; *Send test email*, the AD test and the SIEM test once.
+- **Rollback to 1.8.0: fully reversible** by reverting `release.env` only. 1.8.0 starts on the 0028 database without
+  migrating and reads the encrypted secrets and the settings rows as 1.8.1 left them (stored unknown-source policy,
+  loopback setting). A rollback further back than 1.4.2 needs `netmon secrets restore-plaintext` first.
+
+### First administrator (setup token) [1.8.1]
+
+An existing server is not affected (its administrator exists; no token is created). On a **new** server the setup page at `https://<fqdn>/` asks for a one-time setup token until the first
+administrator exists. The app creates it at startup, prints it once in its log and stores it in `/data/setup-token`
+in the `netmon-data` volume (owner-only, deleted after the setup). `bootstrap.sh` prints these commands at the end:
+
+```bash
+cd /opt/netmon/deploy/production
+sudo docker compose --env-file release.env exec netmon cat /data/setup-token
+# or: the log line "Initial setup is waiting for its first administrator"
+sudo docker compose --env-file release.env logs netmon | grep 'setup token'
+```
+
+Automated (unattended) server builds preset it instead: `NETMON_SETUP_TOKEN=<value>` (letters, digits and
+`. _ ~ + / = -`, at most 256 characters, e.g. from `openssl rand -hex 24`) in `/etc/netmon-gitops/app.env` before the
+first deploy (`bootstrap.sh` keeps an existing `app.env`); a preset token is neither printed nor written to the file.
+The script that creates the administrator sends it as `setup_token` in `POST /api/setup` (api.md § [1.8.1]). Remove
+the line once the administrator exists. `NETMON_SETUP_TOKEN_REQUIRED=0` turns the protection off (not recommended).
+
 ## [1.8.0] Upgrade and rollback (read before deploying)
 
 1.8.0 = 1.7.0 (section below) + per-device alert grouping with pending-notification visibility, and "existing

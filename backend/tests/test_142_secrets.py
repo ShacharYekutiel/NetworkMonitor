@@ -145,6 +145,16 @@ def _dec(rt: Any, value: str, owner: str, field: str) -> Any:
 
 # ---------------------------------------------------------------- 1.4.2 writes, 1.4.1 reads
 async def test_writes_keep_141_form_and_add_encrypted_copy(rt: Any, admin: Any) -> None:
+    """[1.8.1] The plaintext-copy mode is no longer the default: it is what `netmon secrets
+    restore-plaintext` turns on (for a rollback to 1.4.1)."""
+    secretbox.set_plaintext_copy(True)
+    try:
+        await _writes_keep_141_form(rt, admin)
+    finally:
+        secretbox.set_plaintext_copy(False)
+
+
+async def _writes_keep_141_form(rt: Any, admin: Any) -> None:
     ids = await _populate(admin)
     dev = await _raw(rt, "SELECT snmp_credentials FROM devices WHERE id = :i", i=ids["device"])
     grp = await _raw(rt, "SELECT snmp_credentials FROM groups WHERE id = :i", i=ids["group"])
@@ -275,7 +285,7 @@ async def test_remove_and_restore_plaintext(rt: Any, admin: Any) -> None:
         assert "v1:" not in stored and "_sealed" not in stored
         assert all(s in stored for s in (TRAP_C, SMTP_PW, BOT, EXTRA_C, COMMUNITY + "2"))
     finally:
-        secretbox.set_plaintext_copy(True)
+        secretbox.set_plaintext_copy(False)  # [1.8.1] the default: encrypted only
 
 
 async def test_ciphertext_bound_to_row_and_key(rt: Any, admin: Any) -> None:
@@ -317,7 +327,7 @@ async def test_ciphertext_bound_to_row_and_key(rt: Any, admin: Any) -> None:
             with pytest.raises(secretbox.SecretsUnreadable):
                 await conn.run_sync(lambda c: secretbox.transform_all(c, wrong, None))
     finally:
-        secretbox.set_plaintext_copy(True)
+        secretbox.set_plaintext_copy(False)  # [1.8.1] the default: encrypted only
 
 
 async def test_rekey(rt: Any, admin: Any) -> None:
@@ -338,7 +348,7 @@ async def test_rekey(rt: Any, admin: Any) -> None:
         async with rt.engine.begin() as conn:  # back, so the session runtime keeps working
             await conn.run_sync(lambda c: rekey.rekey_all(c, new, old))
     finally:
-        secretbox.configure(old, plaintext_copy=True)
+        secretbox.configure(old, plaintext_copy=False)  # [1.8.1] the default
     async with rt.engine.begin() as conn:
         with pytest.raises(rekey.RekeyError):
             await conn.run_sync(lambda c: rekey.rekey_all(c, new, old))
@@ -451,8 +461,9 @@ async def test_migration_0012_up_down_up(mode: str, rt: Any, tmp_path: Any) -> N
             finally:
                 await c.close()
 
-        await run_migrations(engine, secret_key=key)  # up
-        assert await db_revision(engine) == migration_head()
+        # [1.8.1] 0012 itself (0028 removes the plaintext copies: checked at the end)
+        await run_migrations(engine, secret_key=key, target="0012")  # up
+        assert await db_revision(engine) == "0012"
         s = await snapshot()
         assert s["dev"]["community"] == COMMUNITY  # 1.4.1 keeps reading after a rollback
         assert (
@@ -467,7 +478,7 @@ async def test_migration_0012_up_down_up(mode: str, rt: Any, tmp_path: Any) -> N
         assert s["opts"]["extra_communities_enc"] and s["settings"]["smtp"]["password_enc"]
         assert s["settings"]["trap_v3_users"][0]["auth_key_enc"]
         assert EXTRA_C not in s["audit"] and '"***"' in s["audit"]  # one-way scrub
-        await run_migrations(engine, secret_key=key)  # idempotent: nothing rewritten
+        await run_migrations(engine, secret_key=key, target="0012")  # idempotent
         assert (await snapshot())["dev"] == s["dev"]
         # remove the plaintext (CLI), then down: the exact 1.4.1 form comes back
         async with engine.begin() as conn:
@@ -487,9 +498,15 @@ async def test_migration_0012_up_down_up(mode: str, rt: Any, tmp_path: Any) -> N
         assert s["settings"]["smtp"] == {"host": "m", "password": SMTP_PW}
         assert secretbox.STATE_KEY not in s["settings"]
         assert "_enc" not in json.dumps(s) and "_sealed" not in json.dumps(s)
-        await run_migrations(engine, secret_key=key)  # up again
+        await run_migrations(engine, secret_key=key, target="0012")  # up again
         s = await snapshot()
         assert s["dev"]["community"] == COMMUNITY and s["dev"]["community_enc"]
+        await run_migrations(engine, secret_key=key)  # [1.8.1] head: 0028, encrypted only
+        assert await db_revision(engine) == migration_head()
+        s = await snapshot()
+        assert "community" not in s["dev"] and s["dev"]["community_enc"]
+        assert COMMUNITY not in json.dumps(s) and TRAP_C not in json.dumps(s["settings"])
+        assert s["settings"][secretbox.STATE_KEY] is True
         # a wrong key cannot take a database without plaintext down: nothing changes
         async with engine.begin() as conn:
             await conn.run_sync(lambda sc: secretbox.transform_all(sc, key, False))

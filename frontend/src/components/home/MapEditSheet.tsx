@@ -38,7 +38,9 @@ export function MapEditSheet({ open, onClose }: { open: boolean; onClose: () => 
     if (q.data) setV(q.data);
   }, [q.data]);
   const save = useMutation({
-    mutationFn: () => premium.setHomeMap(v),
+    // [race] the body is passed by the Save click: the form is filled in an effect, and a mutation
+    // gets its new function only after that commit's effects
+    mutationFn: (body: HomeMapSettings) => premium.setHomeMap(body),
     onSuccess: (r) => {
       qc.setQueryData(qkPremium.homeMap, r);
       void qc.invalidateQueries({ queryKey: ['overview-map'] });
@@ -71,7 +73,12 @@ export function MapEditSheet({ open, onClose }: { open: boolean; onClose: () => 
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" busy={save.isPending} onClick={() => save.mutate()}>
+          <Button
+            variant="primary"
+            busy={save.isPending}
+            disabled={!q.data}
+            onClick={() => save.mutate(v)}
+          >
             {t('common.save')}
           </Button>
         </>

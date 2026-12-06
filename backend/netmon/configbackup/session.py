@@ -114,6 +114,18 @@ class _Steps:
         self._t = now
 
 
+def error_line(driver: Driver, line: str) -> str:
+    """[1.8.1] An output line quoted in an error message (status, event): the driver's per-line
+    secret rules applied first, then cut to 200 characters."""
+    from netmon.configbackup import masking
+
+    try:
+        rules = driver.masker().line_rules
+    except Exception:  # noqa: BLE001 - a driver object without a masker: quote nothing
+        return "(output line not shown)"
+    return masking.apply_spans(line, masking.rule_spans(line, rules)).strip()[:200]
+
+
 def _last_line(buf: str) -> str:
     tail = clean_terminal(buf[-TAIL:])
     return tail.rsplit("\n", 1)[-1]
@@ -181,7 +193,7 @@ class _Shell:
                 if re.search(pat, line):
                     raise SessionError(
                         "command_error",
-                        f"{command}: {line.strip()[:200]}",
+                        f"{command}: {error_line(self.driver, line)}",
                         step,
                         self.steps.items,
                     )
@@ -276,7 +288,7 @@ async def _exec_mode(
             else:
                 for line in clean_terminal(out).split("\n")[:ERROR_SCAN_LINES]:
                     if any(re.search(p, line) for p in driver.error_patterns):
-                        err = line.strip()[:200]
+                        err = error_line(driver, line)
                         break
             if err is None:
                 outputs.append((cmd, out))

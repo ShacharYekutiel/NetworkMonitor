@@ -27,6 +27,10 @@
 #      [3] The flow receivers (UDP 2055/4739/6343) are > 1024 and need no capability.
 #   6. Prints the URL, the firewall lines for traps/syslog/flows and any port conflict
 #      (snmptrapd / rsyslog / nfcapd already listening on 162 / 514 / 2055 / 4739 / 6343).
+#      [1.8.1] Until the first administrator exists, the setup page asks for a one-time setup
+#      token: the installer prints where it is (sudo cat /var/lib/netmon/setup-token, or
+#      journalctl -u netmon). Automated installs can preset it: --setup-token <value> or
+#      NETMON_SETUP_TOKEN in the installer's environment (written to netmon.env).
 # Corporate TLS inspection: certificates in deploy/certs/ (see deploy/certs/README.md) are
 # added to the system trust store first, so apt/dnf, pip, npm and the app trust them.
 # Outbound proxy: when HTTPS_PROXY is set for the installer (sudo -E) or --https-proxy is
@@ -62,6 +66,7 @@ OPT_FIREWALL=1
 OPT_KERBEROS=1
 OPT_HTTPS_PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
 OPT_NO_PROXY="${NO_PROXY:-${no_proxy:-}}"
+OPT_SETUP_TOKEN="${NETMON_SETUP_TOKEN:-}"
 
 usage() {
   cat <<EOF
@@ -85,6 +90,11 @@ Options:
                         Amazon Bedrock endpoint names that resolve privately), e.g.
                         .corp.local,bedrock-runtime.il-central-1.amazonaws.com
                         (localhost and .vpce.amazonaws.com are always included)
+  --setup-token <value> Preset the one-time setup token the setup page asks for before the
+                        first administrator exists (automated installs). Default:
+                        NETMON_SETUP_TOKEN of the installer's environment, else the value of
+                        an earlier run, else the server generates one and stores it in
+                        /var/lib/netmon/setup-token (also printed in journalctl -u netmon)
   -h, --help            Show this help
 EOF
 }
@@ -100,6 +110,7 @@ while [ $# -gt 0 ]; do
     --no-kerberos) OPT_KERBEROS=0; shift ;;
     --https-proxy) OPT_HTTPS_PROXY="${2:?--https-proxy needs a value}"; shift 2 ;;
     --no-proxy) OPT_NO_PROXY="${2:?--no-proxy needs a value}"; shift 2 ;;
+    --setup-token) OPT_SETUP_TOKEN="${2:?--setup-token needs a value}"; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -760,6 +771,16 @@ fi
 PORT="${PORT:-8080}"
 case "$PORT" in '' | *[!0-9]*) die "Invalid port: ${PORT}" ;; esac
 
+# [1.8.1] Preset setup token (--setup-token / NETMON_SETUP_TOKEN), kept on re-runs.
+SETUP_TOKEN="$OPT_SETUP_TOKEN"
+if [ -z "$SETUP_TOKEN" ] && [ -f "$ENV_FILE" ]; then
+  SETUP_TOKEN="$(sed -n 's/^NETMON_SETUP_TOKEN=//p' "$ENV_FILE" | head -n1)"
+fi
+case "$SETUP_TOKEN" in
+  *[!A-Za-z0-9._~+/=-]*) die "--setup-token / NETMON_SETUP_TOKEN: use letters, digits and . _ ~ + / = - only" ;;
+esac
+[ "${#SETUP_TOKEN}" -le 256 ] || die "--setup-token / NETMON_SETUP_TOKEN: at most 256 characters"
+
 log "Writing ${ENV_FILE}"
 umask 077
 cat >"${WORK}/netmon.env" <<EOF
@@ -768,6 +789,9 @@ cat >"${WORK}/netmon.env" <<EOF
 DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@127.0.0.1:${PG_PORT}/${DB_NAME}
 NETMON_PORT=${PORT}
 EOF
+if [ -n "$SETUP_TOKEN" ]; then
+  echo "NETMON_SETUP_TOKEN=${SETUP_TOKEN}" >>"${WORK}/netmon.env"
+fi
 install -m 0600 -o "$APP_USER" -g "$APP_USER" "${WORK}/netmon.env" "$ENV_FILE"
 umask 022
 
@@ -845,6 +869,19 @@ HOST_IP="${HOST_IP:-$(hostname -f 2>/dev/null || hostname)}"
 echo
 printf '%sNetworkMonitor %s is running.%s\n' "$C_GREEN" "$APP_VERSION" "$C_OFF"
 echo "  Open:     http://${HOST_IP}:${PORT}  (complete the setup wizard on first visit)"
+# [1.8.1] The setup page asks for the one-time setup token until the first administrator exists.
+SETUP_STATUS="$(curl -fsS -m 5 "http://127.0.0.1:${PORT}/api/setup/status" 2>/dev/null || true)"
+case "$SETUP_STATUS" in
+  *'"setup_token_required":true'*)
+    if [ -n "$SETUP_TOKEN" ]; then
+      echo "  Setup:    the setup page asks for the setup token you preset (--setup-token / NETMON_SETUP_TOKEN)"
+    else
+      echo "  Setup:    the setup page asks for a one-time setup token. Show it with:"
+      echo "              sudo cat ${DATA_DIR}/setup-token"
+      echo "            (also in: journalctl -u netmon | grep 'setup token'; deleted after the setup)"
+    fi
+    ;;
+esac
 echo "  Health:   http://${HOST_IP}:${PORT}/api/health"
 echo "  Service:  systemctl status netmon   |   logs: journalctl -u netmon -f"
 echo "  Data:     ${DATA_DIR}   (config: ${ENV_FILE})"

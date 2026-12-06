@@ -1,0 +1,9 @@
+hostname cx1
+user admin group administrators password ciphertext XSECRETXa1
+snmp-server community XSECRETXc1
+snmp-server host 10.0.0.9 trap version v2c community XSECRETXc2
+snmpv3 user u auth sha auth-pass ciphertext XSECRETXa2 priv aes priv-pass ciphertext XSECRETXp2
+radius-server host 10.0.0.20 key ciphertext XSECRETXr1
+ntp authentication-key 1 md5 ciphertext XSECRETXn1
+router bgp 65001
+    neighbor 10.0.0.1 password ciphertext XSECRETXb1

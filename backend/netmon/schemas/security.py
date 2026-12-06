@@ -14,6 +14,7 @@ class SecuritySettingsMixin(BaseModel):
     session_max_age_h: int | None = Field(default=None, ge=1, le=SESSION_MAX_AGE_H_MAX)
     login_ip_max_failures: int | None = Field(default=None, ge=0, le=10000)
     frame_ancestors: list[str] | None = Field(default=None, max_length=20)
+    login_user_slowdown_after: int | None = Field(default=None, ge=0, le=1000)  # [1.8.1]
 
     @field_validator("frame_ancestors")
     @classmethod

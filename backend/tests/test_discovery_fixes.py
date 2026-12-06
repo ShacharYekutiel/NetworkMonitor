@@ -129,7 +129,11 @@ async def test_import_into_other_group_gets_own_credentials(
             )
         ).scalar_one()
     assert creds["community_enc"].startswith("v1:")  # [1.4.2] encrypted copy
-    assert creds["community"] == "corp-secret" and creds["port"] == corp_agent
+    assert "community" not in creds  # [1.8.1] encrypted only
+    from netmon.services import secretbox
+
+    assert secretbox.open_snmp(creds, "device", dev_id)["community"] == "corp-secret"
+    assert creds["port"] == corp_agent
     assert creds["timeout_s"] == 2 and creds["retries"] == 1
     assert "corp-secret" not in r.text
     # into the scan's own group (same credentials): inherit

@@ -148,6 +148,11 @@ describe('i18n', () => {
       // [2b-2]
       'ports_disabled',
       'ports_refresh_running',
+      // [1.8.1]
+      'payload_too_large',
+      'invalid_value',
+      'setup_token_invalid',
+      'secret_required',
     ];
     for (const c of codes) {
       expect(enFlat[`errors.${c}`], c).toBeTruthy();

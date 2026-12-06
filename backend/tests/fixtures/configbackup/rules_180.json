@@ -1,0 +1,52 @@
+{
+ "aruba_cx": [
+  "\\bciphertext (\\S+)",
+  "\\bplaintext (\\S+)",
+  "^\\s*snmp-server community (\\S+)"
+ ],
+ "checkpoint_gaia": [
+  "password-hash (\\S+)",
+  "^set snmp community (\\S+)",
+  "^set expert-password-hash (\\S+)",
+  "\\b(?:auth|privacy)-pass-(?:phrase|hash) (\\S+)",
+  "(?<![\\w-])secret (\\S+)",
+  "^(?:add|set) aaa tacacs-servers .*?\\bkey (\\S+)"
+ ],
+ "cisco_ios": [
+  "^\\s*enable (?:secret|password)(?: \\d)? (\\S+)",
+  "^\\s*username \\S+ .*?(?:secret|password)(?: \\d)? (\\S+)",
+  "^\\s*snmp-server community (\\S+)",
+  "^\\s*snmp-server host \\S+ (?:informs |traps )?(?:version (?:1|2c|3 \\S+) )?(\\S+)",
+  "\\bpre-shared-key(?: (?:local|remote))?(?: \\d)? (\\S+)",
+  "\\bkey(?:-string)?(?: \\d+)?(?: md5)?(?: \\d)? (\\S+)",
+  "(?<![\\w-])password(?: \\d)? (\\S+)",
+  "\\bauth (?:md5|sha\\S*) (\\S+)",
+  "\\bpriv (?:des\\S*|3des|aes(?: \\d+)?) (\\S+)"
+ ],
+ "fortigate": [
+  "\\bset [\\w-]+ ENC (\\S+)"
+ ],
+ "hpe_arubaos_switch": [
+  "^\\s*password (?:manager|operator|port-access) .*?(?:sha1|sha256|plaintext) \"?((?<=\")[^\"]+|[^\"\\s]+)",
+  "\\bpassword\\b.*?\\b(?:sha1|sha256|plaintext) \"?((?<=\")[^\"]+|[^\"\\s]+)",
+  "^\\s*snmp-server community \"([^\"]+)\"",
+  "\\bkey \"?((?<=\")[^\"]+|[^\"\\s]+)",
+  "\\b(?:auth|priv)\\s+(?:md5|sha\\S*|des|3des|aes\\S*)\\s+\"?((?<=\")[^\"]+|[^\"\\s]+)"
+ ],
+ "hpe_comware": [
+  "\\b(?:cipher|hash)\\s+(?!authentication-mode\\b|privacy-mode\\b)(\\S+)",
+  "^\\s*snmp-agent community (?:(?:read|write)\\s+)?(?:simple\\s+|cipher\\s+)?(\\S+)",
+  "\\b(?:authentication-mode|privacy-mode)\\s+\\S+\\s+(?!cipher\\b|simple\\b)(\\S+)",
+  "\\b(?:key|password)\\s+(?:\\S+\\s+)?(?:simple|cipher)\\s+(\\S+)"
+ ],
+ "mellanox_onyx": [
+  "^\\s*snmp-server community (\\S+)",
+  "^\\s*username \\S+ password(?: \\d+)? (\\S+)",
+  "(?<![\\w-])password(?: \\d+)? (\\S+)",
+  "(?<![\\w-])key(?: \\d+)? (\\S+)",
+  "\\b(?:auth|priv)\\s+(?:md5|sha\\S*|des|3des|aes\\S*)\\s+(\\S+)"
+ ],
+ "mikrotik_routeros": [
+  "\\b[\\w-]*(?:password|secret|passphrase|pre-shared-key|private-key|auth-key|psk)=(\"[^\"]*\"|\\S+)"
+ ]
+}

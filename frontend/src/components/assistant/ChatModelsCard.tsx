@@ -50,14 +50,10 @@ export function ChatModelsCard({ s }: { s: AssistantSettings }) {
   const errs = chatModelsErrors(rows);
   const invalid = Object.keys(errs).length > 0;
   const full = rows.length >= CHAT_MODELS_MAX;
+  // the list comes from the submit handler: a mutationFn reading `rows` would run the previous
+  // render's closure for a click right after the stored list refilled the rows (an empty list)
   const save = useMutation({
-    mutationFn: () =>
-      endpoints3b.updateSettings({
-        chat_models: rows.map((r): ChatModel => ({
-          id: r.id.trim(),
-          label: r.label.trim() || null,
-        })),
-      }),
+    mutationFn: (chat_models: ChatModel[]) => endpoints3b.updateSettings({ chat_models }),
     onSuccess: (r) => {
       qc.setQueryData(qk3b.settings, r);
       void qc.invalidateQueries({ queryKey: qk3b.status });
@@ -76,7 +72,8 @@ export function ChatModelsCard({ s }: { s: AssistantSettings }) {
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!invalid) save.mutate();
+    if (!invalid)
+      save.mutate(rows.map((r): ChatModel => ({ id: r.id.trim(), label: r.label.trim() || null })));
   };
   const effective = chatModelOptions(s.chat_models_effective ?? []);
 

@@ -205,19 +205,28 @@ async def test_runtime_start_updates_and_keeps_lock(
 
 
 # ---------------------------------------------------------------- [1.5.1] after a DB restart
-async def _kill_lock_backend(url: str) -> None:
-    """Terminates the lock session, as a PostgreSQL restart (a recreated db container) does."""
+async def _kill_lock_backend(url: str) -> list[int]:
+    """Terminates the lock session, as a PostgreSQL restart (a recreated db container) does,
+    and waits until it has exited. Returns the terminated pids.
+
+    Only the lock of THIS database: the advisory lock id is the same in every database, and
+    the suite's session runtime (`rt`) holds it in the main test database. Killing that one
+    too made its watchdog re-acquire it and run its own extension check through the
+    monkeypatched update_extension during these tests (CI job 146006134425: 3 calls, not 2)."""
     from netmon.runtime import ADVISORY_LOCK_ID
 
     c = await asyncpg.connect(url)
     try:
-        await c.execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' "
-            "AND objid = $1",
+        rows = await c.fetch(
+            "SELECT pid, pg_terminate_backend(pid, 10000) AS gone FROM pg_locks "
+            "WHERE locktype = 'advisory' AND objid = $1 "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
             ADVISORY_LOCK_ID,
         )
     finally:
         await c.close()
+    assert all(r["gone"] for r in rows), rows
+    return [r["pid"] for r in rows]
 
 
 async def _start_without_update(
@@ -242,6 +251,33 @@ async def _start_without_update(
     finally:
         monkeypatch.setattr(timescale, "update_extension", real)
     return runtime
+
+
+@requires_db
+async def test_kill_lock_backend_spares_other_databases(
+    rt: Runtime, old_ts_db: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper terminates the lock session of the scratch database only, never the lock
+    of the suite's session runtime in another database (same advisory lock id)."""
+    from netmon.runtime import ADVISORY_LOCK_ID
+
+    url, _old, _new = old_ts_db
+    runtime = await _start_without_update(url, tmp_path, monkeypatch)
+    # read rt's lock session from outside: its watchdog may be using the lock connection
+    sql = (
+        "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND granted "
+        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    )
+    c = await asyncpg.connect(_plain(rt.settings.database_url))
+    try:
+        mine = await runtime._lock_conn.fetchval("SELECT pg_backend_pid()")
+        suite = await c.fetchval(sql, ADVISORY_LOCK_ID)
+        assert suite is not None
+        assert await _kill_lock_backend(url) == [mine]
+        assert await c.fetchval(sql, ADVISORY_LOCK_ID) == suite
+    finally:
+        await c.close()
+        await runtime.stop()
 
 
 @requires_db

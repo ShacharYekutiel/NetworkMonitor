@@ -65,7 +65,14 @@ DEFAULTS: dict[str, Any] = {
     "trap_community_check": "any",
     "trap_communities": [],
     "trap_v3_users": [],
-    "ingest_unknown_sources": "store",
+    # [1.8.1] new installations drop syslog / traps from addresses that are not a device;
+    # migration 0028 stores "store" (the earlier default) for an existing installation
+    "ingest_unknown_sources": "drop",
+    # [1.8.1] at most this many senders of dropped unknown-source messages are listed (the
+    # table `ingest_dropped_sources` and the in-memory pending set): anyone can send UDP with
+    # any (spoofed) source address, so the list must not grow without bound; the least
+    # recently seen sender is evicted first; 0 = do not record dropped senders
+    "ingest_dropped_sources_max": 1000,
     "ingest_ignored_sources": [],
     # [1.2.1] repetitive traps: keep only the newest N per source and OID (OFF by default)
     "trap_collapse_enabled": False,
@@ -98,6 +105,12 @@ DEFAULTS: dict[str, Any] = {
     "sensor_event_flap_enabled": True,
     "important_port_criteria": ["uplink", "lag", "trunk", "irf"],
     "important_port_description_pattern": "",
+    # [1.8.1] marking a port important creates its interface sensor, removing the mark deletes
+    # it (netmon.ports.mark_sensor); ON also after an upgrade (a fix, not a new feature)
+    "important_port_auto_sensor": True,
+    # [1.8.1] read-only: written by migration 0028 when it turned `egress_allow_loopback` on
+    # ({"at", "targets": [{"kind", "host"}]}); cleared when an admin saves that setting
+    "egress_allow_loopback_auto": None,
     # internal: version of the one-time interface-sensor impact backfill that has run
     "impact_backfill_version": "",
     "siem_targets": [],
@@ -153,6 +166,7 @@ NOISE_KEYS = (
     "sensor_event_flap_enabled",
 )
 IMPORTANT_PORT_KEYS = ("important_port_criteria", "important_port_description_pattern")
+PORT_SENSOR_KEYS = ("important_port_auto_sensor",)  # [1.8.1] plain keys
 GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
 # [notif-log] plain keys written by PUT /api/settings
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
@@ -277,6 +291,8 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in ASSISTANT_DEFAULTS},  # [3b]
         **{k: values[k] for k in SECURITY_DEFAULTS},  # [1.4.1]
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
+        **{k: values[k] for k in PORT_SENSOR_KEYS},  # [1.8.1]
+        "egress_allow_loopback_auto": values.get("egress_allow_loopback_auto"),  # [1.8.1]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
     }
@@ -309,6 +325,7 @@ def ingest_settings_out(values: dict[str, Any]) -> dict[str, Any]:
             "trap_communities_count": len(values.get("trap_communities") or []),
             "trap_v3_users": users,
             "ingest_unknown_sources": values["ingest_unknown_sources"],
+            "ingest_dropped_sources_max": int(values.get("ingest_dropped_sources_max", 1000)),
             "ingest_ignored_sources": list(values.get("ingest_ignored_sources") or []),
             "trap_collapse_enabled": bool(values.get("trap_collapse_enabled", False)),
             "trap_collapse_oids": list(values.get("trap_collapse_oids") or []),

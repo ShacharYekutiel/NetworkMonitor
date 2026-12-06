@@ -15,7 +15,7 @@ from netmon.poller.checks import PLUGINS
 from netmon.poller.types import CheckContext, CheckResult, EvaluatedResult, evaluate
 from netmon.services import dependencies
 from netmon.services import events as events_svc
-from netmon.services.sensors import channel_thresholds, effective_paused
+from netmon.services.sensors import channel_thresholds, effective_paused, lock_roots
 from netmon.services.serialize import event_out, iso, now_utc
 
 if TYPE_CHECKING:
@@ -79,6 +79,10 @@ async def persist(
     recheck_parent: list[int] = []
     recheck_self = False
     async with rt.sessionmaker() as session:
+        # [next] group -> device -> sensor, the order of a device / group delete (no deadlock
+        # with a delete running while this check is written; services.sensors.lock_roots)
+        if not await lock_roots(session, [sensor_id]):
+            return None
         sensor = (
             await session.execute(select(Sensor).where(Sensor.id == sensor_id).with_for_update())
         ).scalar_one_or_none()

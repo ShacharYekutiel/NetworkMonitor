@@ -79,6 +79,8 @@ EOF
 }
 
 TAG="$(date +%s)_$$"
+# [1.8.1] the setup token of this run (NETMON_SETUP_TOKEN of the backend; the specs read E2E_SETUP_TOKEN)
+E2E_SETUP_TOKEN="${E2E_SETUP_TOKEN:-e2e-setup-$TAG}"
 DB="netmon_e2e_${TAG}"
 WORK="$(mktemp -d -t netmon-e2e-XXXXXX)"
 LOGS="$HERE/test-results/logs"
@@ -244,6 +246,10 @@ export NETMON_LOG_LEVEL=info NETMON_TELEGRAM_API_BASE="$TELEGRAM_MOCK_URL" NETMO
 export NETMON_TEST_PTR_FILE="$ROOT/tests/sim/ports/ptr.json"
 export NETMON_TRAP_PORT="$TRAP_PORT" NETMON_SYSLOG_PORT="$SYSLOG_PORT" NETMON_SYSLOG_TCP_PORT="$SYSLOG_PORT"
 export NETMON_INGEST_HOST=127.0.0.1 NETMON_EXTRA_CA_FILE="$EXTRA_CA_FILES"
+# [1.8.1] the one-time setup token is ON, as on a real installation; its value is preset and known to the
+# specs (E2E_SETUP_TOKEN): the wizard (spec 01) and ensureSetup enter it (docs/release-notes-1.8.1-security.md)
+export NETMON_SETUP_TOKEN_REQUIRED=\${NETMON_SETUP_TOKEN_REQUIRED:-1}
+export NETMON_SETUP_TOKEN="$E2E_SETUP_TOKEN"
 # [3b] deterministic AWS default chain: nothing inherited from the shell (the mock IMDS is the only source)
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_CONTAINER_CREDENTIALS_FULL_URI \
   AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE \
@@ -289,7 +295,7 @@ wait_for() { # name, command...
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.5
   done
-  echo "e2e: $name did not become ready"; tail -50 "$LOGS"/*.log; exit 1
+  echo "e2e: $name did not become ready"; tail -n 50 "$LOGS"/*.log; exit 1
 }
 wait_for backend curl -fsS "http://127.0.0.1:$APP_PORT/api/health"
 wait_for http_target curl -fsS "http://127.0.0.1:$HTTP_PORT/health"
@@ -312,7 +318,7 @@ if [ ! -d "$HERE/node_modules/@playwright/test" ]; then
   (cd "$HERE" && npm install --silent)
 fi
 
-export BASE_URL="http://127.0.0.1:$APP_PORT"
+export BASE_URL="http://127.0.0.1:$APP_PORT" E2E_SETUP_TOKEN
 export SNMP_PORT HTTP_TARGET_URL="http://127.0.0.1:$HTTP_PORT" WEBHOOK_URL="http://127.0.0.1:$HOOK_PORT"
 export SCREENSHOT_DIR="${SCREENSHOT_DIR:-$HERE/test-results/screenshots}"
 export TELEGRAM_MOCK_URL DISCOVERY_SNMP_PORT=1161 BACKEND_LOG="$LOGS/backend.log" SIM_DIR="$ROOT/tests/sim" PY

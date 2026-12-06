@@ -525,6 +525,8 @@ function SessionTokenField({
  * Test connection + the enable switch at the bottom; the switch is locked until a test of the
  * current form values succeeded in this page session (any connection edit locks it again).
  */
+type SettingsBody = Parameters<typeof endpoints3b.updateSettings>[0];
+
 export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; auditOn: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -572,22 +574,24 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
     void qc.invalidateQueries({ queryKey: qk.settings });
     void qc.invalidateQueries({ queryKey: qk3b.status });
   };
+  // Every request body (and the tested key) comes from the click / submit handler: a mutationFn
+  // reading `f` or `testId` would run the previous render's closure for a click right after the
+  // form was refilled from the stored settings, or right after a test unlocked the switch.
   const save = useMutation({
-    mutationFn: () =>
-      endpoints3b.updateSettings({ ...connInput(f), ...(testId ? { test_id: testId } : {}) }),
+    mutationFn: (body: SettingsBody) => endpoints3b.updateSettings(body),
     onSuccess: (r) => {
       onSaved(r);
       toast.push('success', t('common.saved'));
     },
   });
   const test = useMutation({
-    mutationFn: () => endpoints3b.test(connInput(f)),
+    mutationFn: (v: { input: Record<string, unknown>; key: string }) => endpoints3b.test(v.input),
     onMutate: () => setTestResult(null),
-    onSuccess: (r) => {
+    onSuccess: (r, v) => {
       setTestResult(r);
       if (r.ok && r.test_id) {
         sessionTest = {
-          key,
+          key: v.key,
           id: r.test_id,
           expires: r.expires_at ? Date.parse(r.expires_at) : Date.now() + 30 * 60_000,
         };
@@ -596,19 +600,16 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
     },
   });
   const listModels = useMutation({
-    mutationFn: () => endpoints3b.models(connInput(f)),
+    mutationFn: (input: Record<string, unknown>) => endpoints3b.models(input),
     onSuccess: (r) => setModels(r.items),
   });
   const toggle = useMutation({
-    mutationFn: (on: boolean) =>
-      endpoints3b.updateSettings(
-        on ? { ...connInput(f), enabled: true, test_id: testId ?? undefined } : { enabled: false },
-      ),
+    mutationFn: (body: SettingsBody) => endpoints3b.updateSettings(body),
     onSuccess: (r) => onSaved(r),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!invalid) save.mutate();
+    if (!invalid) save.mutate({ ...connInput(f), ...(testId ? { test_id: testId } : {}) });
   };
   const accessKeyAge = daysUntil(f.access_key_created_at || null);
   const locked = s.enabled && f.auth_mode === 'roles_anywhere';
@@ -853,7 +854,11 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
                 aria-invalid={!!errs.model_id}
                 data-testid="model-id"
               />
-              <Button size="sm" onClick={() => listModels.mutate()} busy={listModels.isPending}>
+              <Button
+                size="sm"
+                onClick={() => listModels.mutate(connInput(f))}
+                busy={listModels.isPending}
+              >
                 {t('assistant.settings.listModels')}
               </Button>
             </div>
@@ -972,7 +977,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
         <div className="space-y-3 border-t border-line pt-4">
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              onClick={() => test.mutate()}
+              onClick={() => test.mutate({ input: connInput(f), key })}
               busy={test.isPending}
               disabled={invalid}
               data-testid="test-connection"
@@ -1005,7 +1010,13 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
           >
             <Toggle
               checked={s.enabled}
-              onChange={(v) => toggle.mutate(v)}
+              onChange={(v) =>
+                toggle.mutate(
+                  v
+                    ? { ...connInput(f), enabled: true, test_id: testId ?? undefined }
+                    : { enabled: false },
+                )
+              }
               label={t('features.name.assistant')}
               busy={toggle.isPending}
               disabled={!s.enabled && (!testId || invalid || !auditOn)}

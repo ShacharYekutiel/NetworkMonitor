@@ -1,0 +1,11 @@
+ sysname cw1
+ snmp-agent community read cipher $c$3$XSECRETXc1
+ snmp-agent target-host trap address udp-domain 10.0.0.9 params securityname XSECRETXc2 v2c
+ snmp-agent usm-user v3 u g cipher authentication-mode sha $c$3$XSECRETXa1 privacy-mode aes128 $c$3$XSECRETXp1
+local-user admin class manage
+ password hash $h$6$XSECRETXu1
+radius scheme r
+ key authentication cipher $c$3$XSECRETXr1
+ ntp-service authentication-keyid 1 authentication-mode md5 cipher $c$3$XSECRETXn1
+interface Vlan-interface10
+ ip address 10.10.0.2 255.255.255.0

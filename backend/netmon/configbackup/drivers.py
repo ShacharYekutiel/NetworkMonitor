@@ -15,6 +15,9 @@ from typing import Any
 
 import yaml
 
+from netmon.configbackup import masking
+from netmon.util import saferegex
+
 log = logging.getLogger("netmon.configbackup.drivers")
 
 ID_RE = re.compile(r"^[a-z0-9_]{2,64}$")
@@ -26,9 +29,13 @@ SESSION_SETUP_ALLOWED = frozenset(
         "terminal width 0",
         "terminal pager 0",
         "set clienv rows 0",
+        "no cli session paging enable",  # Onyx: "Configures CLI options for this session only"
     }
 )
 BACKUP_PREFIXES = ("display ", "show ", "/export", 'clish -c "show ')
+# [1.8.1] backup commands allowed only as this exact string (no prefix, no arguments): Cumulus
+# Linux NVUE "nv config show" (owner decision; any other "nv ..." command is rejected)
+BACKUP_EXACT = frozenset({"nv config show"})
 FORBIDDEN_CHARS = (";", "|", "&", ">", "<", "`", "$(", "\n", "\r")
 FORBIDDEN_FIRST_WORDS = frozenset(
     {
@@ -71,6 +78,9 @@ TOP_KEYS = frozenset(
         "error_patterns",
         "ignore_lines",
         "secrets",
+        "blocks",
+        "multiline_secrets",
+        "structure",
         "strip_ansi",
         "legacy_algorithms",
         "timeouts",
@@ -79,6 +89,7 @@ TOP_KEYS = frozenset(
 )
 MAX_REGEX = 300
 MAX_PATTERNS = 64
+MAX_NAME = 128
 
 
 class DriverError(ValueError):
@@ -116,6 +127,9 @@ class Driver:
     error_patterns: tuple[str, ...] = ()
     ignore_lines: tuple[str, ...] = ()
     secrets: tuple[str, ...] = ()
+    blocks: masking.BlockSpec | None = None
+    multiline_secrets: tuple[masking.MultilineRule, ...] = ()
+    structure: masking.StructureSpec | None = None
     strip_ansi: bool = True
     legacy_algorithms: bool = False
     prompt_s: float = 30.0
@@ -129,6 +143,14 @@ class Driver:
             r = re.compile(pattern)
             self._rx[pattern] = r
         return r
+
+    def masker(self) -> masking.Masker:
+        """[1.8.1] The compiled masking spec (line, block, multi-line and structure rules)."""
+        m = self._rx.get("__masker__")
+        if m is None:
+            m = masking.Masker(self.secrets, self.blocks, self.multiline_secrets, self.structure)
+            self._rx["__masker__"] = m  # type: ignore[assignment]
+        return m  # type: ignore[return-value]
 
     def out(self) -> dict[str, Any]:
         """api.md `ConfigDriver`."""
@@ -151,8 +173,8 @@ def _first_word(cmd: str) -> str:
 
 
 def check_backup_command(cmd: Any, where: str) -> str:
-    """A backup command (or fallback): `display `, `show `, `/export` or `clish -c "show `,
-    no shell metacharacters, no forbidden first word."""
+    """A backup command (or fallback): `display `, `show `, `/export` or `clish -c "show `, or
+    exactly one of BACKUP_EXACT; no shell metacharacters, no forbidden first word."""
     if not isinstance(cmd, str) or not cmd.strip():
         raise DriverError(f"{where}: must be a non-empty string")
     if cmd != cmd.strip():
@@ -162,11 +184,13 @@ def check_backup_command(cmd: Any, where: str) -> str:
     for ch in FORBIDDEN_CHARS:
         if ch in cmd:
             raise DriverError(f"{where}: contains the forbidden sequence {ch!r}")
+    if cmd in BACKUP_EXACT:
+        return cmd
     low = cmd.lower()
     if not any(low.startswith(p) for p in BACKUP_PREFIXES) and low != "/export":
         raise DriverError(
             f"{where}: a backup command must start with 'display ', 'show ', '/export' or "
-            "'clish -c \"show '"
+            "'clish -c \"show ', or be exactly 'nv config show'"
         )
     if _first_word(cmd) in FORBIDDEN_FIRST_WORDS:
         raise DriverError(f"{where}: forbidden command {_first_word(cmd)!r}")
@@ -206,6 +230,104 @@ def _regex(value: Any, where: str, groups: int | None = None) -> str:
     if groups is not None and rx.groups < groups:
         raise DriverError(f"{where}: needs a capture group")
     return value
+
+
+def _re2(value: Any, where: str, groups: int | None = None) -> str:
+    """[1.8.1] A regex the linear-time engine (RE2) runs: every new masking rule type."""
+    _regex(value, where, groups)
+    try:
+        saferegex.check_safe(value, max_len=MAX_REGEX, ignorecase=False)
+    except saferegex.SafePatternError as exc:
+        raise DriverError(f"{where}: {exc} (RE2: no look-around, no back-references)") from None
+    return value
+
+
+def _names(value: Any, where: str, lo: int, hi: int) -> tuple[str, ...]:
+    if (
+        not isinstance(value, list)
+        or not lo <= len(value) <= hi
+        or not all(
+            isinstance(v, str) and v.strip() == v and v and len(v) <= MAX_NAME and "\n" not in v
+            for v in value
+        )
+    ):
+        raise DriverError(f"{where}: a list of {lo}-{hi} names (1-{MAX_NAME} characters)")
+    return tuple(value)
+
+
+def _blocks(value: Any) -> masking.BlockSpec | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"style", "open", "close", "quote", "rules"}:
+        raise DriverError("blocks: only style, open, close, quote and rules")
+    style = value.get("style", "nested")
+    if style not in ("nested", "section"):
+        raise DriverError("blocks.style: nested or section")
+    opn = _re2(value.get("open"), "blocks.open", groups=1)
+    close = value.get("close")
+    if style == "nested":
+        close = _re2(close, "blocks.close")
+    elif close is not None:
+        raise DriverError("blocks.close: only for the nested style")
+    quote = value.get("quote")
+    if quote is not None and quote not in ('"', "'"):
+        raise DriverError("blocks.quote: '\"', \"'\" or null")
+    rules_in = value.get("rules")
+    if not isinstance(rules_in, list) or not 1 <= len(rules_in) <= 32:
+        raise DriverError("blocks.rules: 1-32 entries")
+    rules = []
+    for i, r in enumerate(rules_in):
+        if not isinstance(r, dict) or set(r) != {"inside", "pattern"}:
+            raise DriverError(f"blocks.rules[{i}]: needs exactly inside and pattern")
+        inside = _names(r["inside"], f"blocks.rules[{i}].inside", 1, 8)
+        if any(" ".join(n.split()) != n for n in inside):
+            raise DriverError(f"blocks.rules[{i}].inside: single spaces between words")
+        rules.append(
+            masking.BlockRule(inside, _re2(r["pattern"], f"blocks.rules[{i}].pattern", groups=1))
+        )
+    return masking.BlockSpec(style, opn, close, quote, tuple(rules))
+
+
+def _multiline(value: Any) -> tuple[masking.MultilineRule, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > 16:
+        raise DriverError("multiline_secrets: a list (at most 16)")
+    out = []
+    for i, r in enumerate(value):
+        if not isinstance(r, dict) or set(r) != {"start", "end"}:
+            raise DriverError(f"multiline_secrets[{i}]: needs exactly start and end")
+        out.append(
+            masking.MultilineRule(
+                _re2(r["start"], f"multiline_secrets[{i}].start", groups=1),
+                _re2(r["end"], f"multiline_secrets[{i}].end"),
+            )
+        )
+    return tuple(out)
+
+
+def _structure(value: Any) -> masking.StructureSpec | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"keys_under", "values_of"}:
+        raise DriverError("structure: only keys_under and values_of")
+    keys = _names(value.get("keys_under") or [], "structure.keys_under", 0, 32)
+    vals_in = value.get("values_of") or []
+    if not isinstance(vals_in, list) or len(vals_in) > 16:
+        raise DriverError("structure.values_of: a list (at most 16)")
+    vals = []
+    for i, v in enumerate(vals_in):
+        if not isinstance(v, dict) or "keys" not in v or set(v) - {"keys", "under"}:
+            raise DriverError(f"structure.values_of[{i}]: needs keys (and optional under)")
+        vals.append(
+            masking.ValuesRule(
+                _names(v["keys"], f"structure.values_of[{i}].keys", 1, 64),
+                _names(v.get("under") or [], f"structure.values_of[{i}].under", 0, 16),
+            )
+        )
+    if not keys and not vals:
+        raise DriverError("structure: needs keys_under or values_of")
+    return masking.StructureSpec(keys, tuple(vals))
 
 
 def _regex_list(value: Any, where: str, groups: int | None = None) -> tuple[str, ...]:
@@ -327,6 +449,11 @@ def validate_driver(data: Any, file_id: str | None = None) -> Driver:
     notes = data.get("notes") or ""
     if not isinstance(notes, str):
         raise DriverError("notes: must be a string")
+    blocks = _blocks(data.get("blocks"))
+    structure = _structure(data.get("structure"))
+    if blocks is not None and structure is not None:
+        raise DriverError("blocks and structure: at most one of them")
+    multiline = _multiline(data.get("multiline_secrets"))
     return Driver(
         id=did,
         name=name.strip(),
@@ -344,6 +471,9 @@ def validate_driver(data: Any, file_id: str | None = None) -> Driver:
         error_patterns=_regex_list(data.get("error_patterns"), "error_patterns"),
         ignore_lines=_regex_list(data.get("ignore_lines"), "ignore_lines"),
         secrets=_regex_list(data.get("secrets"), "secrets", groups=1),
+        blocks=blocks,
+        multiline_secrets=multiline,
+        structure=structure,
         strip_ansi=strip_ansi,
         legacy_algorithms=legacy,
         prompt_s=float(prompt_s),

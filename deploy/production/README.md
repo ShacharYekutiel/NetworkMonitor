@@ -159,7 +159,23 @@ cd /opt/netmon/deploy/production && sudo -E NETMON_FQDN=netmonitor.corp.local ./
 - שומר את ה-FQDN ב-`/etc/netmon-gitops/site.env`;
 - אם אין עדיין תעודה: יוצר **תעודה זמנית self-signed ל-30 יום**, כדי ש-HTTPS יעבוד מיד;
 - מתקין ומפעיל את ה-timers ומריץ את ה-deploy הראשון;
-- מדפיס את הכתובת.
+- מדפיס את הכתובת ואת הפקודה שמציגה את קוד ההתקנה החד-פעמי.
+
+**[1.8.1] קוד ההתקנה (setup token).** עד שנוצר המנהל הראשון, דף ההתקנה מבקש קוד חד-פעמי. האפליקציה יוצרת אותו
+בהפעלה, מדפיסה אותו פעם אחת ביומן ושומרת אותו ב-`/data/setup-token` בווליום `netmon-data` (נמחק אחרי ההתקנה):
+
+<div dir="ltr">
+
+```bash
+cd /opt/netmon/deploy/production
+sudo docker compose --env-file release.env exec netmon cat /data/setup-token
+sudo docker compose --env-file release.env logs netmon | grep 'setup token'   # or from the log
+```
+
+</div>
+
+בהקמה אוטומטית אפשר לקבוע את הקוד מראש: `NETMON_SETUP_TOKEN=<value>` בקובץ `/etc/netmon-gitops/app.env` לפני
+`bootstrap.sh` (קובץ קיים נשמר). פרטים: [docs/production.md](../../docs/production.md#first-administrator-setup-token-181).
 
 אפשר להריץ שוב בכל עת (idempotent): tokens, תעודות ונתונים נשמרים.
 

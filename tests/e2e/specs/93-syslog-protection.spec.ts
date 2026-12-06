@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { T } from '../lib/lab2b2';
-import { featureOn, marker, sendSyslog, sleep, waitItems, waitReceivers } from '../lib/lab2b3';
+import { featureOn, marker, sendSyslog, sleep, storeUnknownSources, waitItems, waitReceivers } from '../lib/lab2b3';
 import { features, setFeatures } from '../lib/lab3';
 
 // [syslog-protection] 93 — syslog flood protection (docs/api.md "[syslog-protection]", data-model.md
@@ -56,8 +56,12 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(SHOT_DIR, `${name}.png`) });
 }
 
+let restoreUnknown: (() => Promise<void>) | null = null;
+
 test.beforeAll(async () => {
   api = await apiAs();
+  // [1.8.1] the senders (127.0.0.93-.97) are not devices: stored only while unknown senders are stored
+  restoreUnknown = await storeUnknownSources(api);
   auditWas = (await features(api)).audit;
   await setFeatures(api, { audit: true });
   await featureOn(api, 'syslog');
@@ -71,6 +75,7 @@ test.afterAll(async () => {
   await api.put('/api/settings', DEFAULTS).catch(() => undefined);
   if (auditWas === false) await setFeatures(api, { audit: false }).catch(() => undefined);
   await api.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
+  if (restoreUnknown) await restoreUnknown().catch(() => undefined);
 });
 
 test('defaults after the upgrade: dedup and the rate limit ON, no filter rules; admin only', async () => {

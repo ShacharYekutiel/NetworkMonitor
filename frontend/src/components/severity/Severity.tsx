@@ -226,28 +226,49 @@ const ROWS: {
 /**
  * The mapping table: one row per key (status × impact, then the informational row), each an
  * editable select (or the tag when read-only), the default next to it.
+ *
+ * `stacked` (the Events / Home popover): below the sm breakpoint the four columns do not fit the
+ * card (QA 1.8.1: a 460px table scrolled sideways in a 327px card and cut Severity and Default),
+ * so each row becomes a small two-column block whose cells carry their column name. Same markup,
+ * only the display changes; from sm up it is the table as before.
  */
 export function SeverityMappingTable({
   value,
   defaults,
   onChange,
   readOnly,
+  stacked,
 }: {
   value: SeverityMapping;
   defaults: SeverityMapping;
   onChange?: (key: SeverityMappingKey, s: Severity) => void;
   readOnly?: boolean;
+  stacked?: boolean;
 }) {
   const { t } = useTranslation();
   const word = useSeverityWord();
   const th = 'px-3 py-2 text-start text-xs font-semibold text-ink-muted';
+  // the stacked cells: no table padding, the column name as a small caption above the value
+  const td = stacked ? 'max-sm:block max-sm:min-w-0 max-sm:p-0' : '';
+  const caption = (key: string) =>
+    stacked ? (
+      <span className="block text-xs text-ink-muted sm:hidden">{t(`severity.mapping.${key}`)}</span>
+    ) : null;
   return (
-    <div className="overflow-x-auto rounded-lg bg-surface-sunken">
+    <div
+      className={cx(
+        'rounded-lg bg-surface-sunken',
+        stacked ? 'sm:overflow-x-auto' : 'overflow-x-auto',
+      )}
+    >
       <table
-        className="w-full min-w-[460px] border-collapse text-sm"
+        className={cx(
+          'w-full border-collapse text-sm',
+          stacked ? 'max-sm:block sm:min-w-[460px]' : 'min-w-[460px]',
+        )}
         data-testid="severity-mapping"
       >
-        <thead>
+        <thead className={cx(stacked && 'max-sm:hidden')}>
           <tr className="border-b border-line">
             <th className={th}>{t('severity.mapping.status')}</th>
             <th className={th}>{t('severity.mapping.impact')}</th>
@@ -255,7 +276,7 @@ export function SeverityMappingTable({
             <th className={th}>{t('severity.mapping.default')}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className={cx(stacked && 'max-sm:block')}>
           {ROWS.map((r) => {
             const changed = value[r.key] !== defaults[r.key];
             const label =
@@ -267,9 +288,13 @@ export function SeverityMappingTable({
                 key={r.key}
                 data-testid="severity-mapping-row"
                 data-key={r.key}
-                className="border-b border-line last:border-b-0"
+                className={cx(
+                  'border-b border-line last:border-b-0',
+                  stacked &&
+                    'max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-3 max-sm:py-2.5',
+                )}
               >
-                <td className="px-3 py-2 align-middle">
+                <td className={cx('px-3 py-2 align-middle', td)}>
                   {r.status === null ? (
                     <span className="grid">
                       <b className="font-medium">{t('severity.mapping.info')}</b>
@@ -278,13 +303,22 @@ export function SeverityMappingTable({
                       </span>
                     </span>
                   ) : (
-                    <span className="font-medium">{t(`status.${r.status}`)}</span>
+                    <>
+                      {caption('status')}
+                      <span className="font-medium">{t(`status.${r.status}`)}</span>
+                    </>
                   )}
                 </td>
-                <td className="px-3 py-2 align-middle text-ink-muted">
-                  {r.impact ? t(`impact.option.${r.impact}`) : '—'}
+                <td className={cx('px-3 py-2 align-middle text-ink-muted', td)}>
+                  {r.impact && caption('impact')}
+                  {r.impact ? (
+                    t(`impact.option.${r.impact}`)
+                  ) : (
+                    <span className={cx(stacked && 'max-sm:hidden')}>—</span>
+                  )}
                 </td>
-                <td className="px-3 py-1.5 align-middle">
+                <td className={cx('px-3 py-1.5 align-middle', td)}>
+                  {caption('severity')}
                   {readOnly ? (
                     <SeverityTag severity={value[r.key]} />
                   ) : (
@@ -304,8 +338,9 @@ export function SeverityMappingTable({
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2 align-middle">
-                  <span className="inline-flex items-center gap-1.5">
+                <td className={cx('px-3 py-2 align-middle', td)}>
+                  {caption('default')}
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
                     <SeverityTag severity={defaults[r.key]} testId="severity-default" />
                     {changed && (
                       <span
@@ -469,7 +504,12 @@ export function SeverityMappingInfo() {
         <b className="text-[15px] font-semibold">{t('severity.mapping.title')}</b>
         <p className="m-0 text-xs text-ink-muted">{t('severity.mapping.intro')}</p>
         {q.data ? (
-          <SeverityMappingTable value={q.data.mapping} defaults={q.data.defaults} readOnly />
+          <SeverityMappingTable
+            value={q.data.mapping}
+            defaults={q.data.defaults}
+            readOnly
+            stacked
+          />
         ) : (
           <ErrorBox error={q.error} />
         )}

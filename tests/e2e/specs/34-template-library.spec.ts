@@ -7,14 +7,14 @@ import { findDevice } from '../lib/lab2b';
 import { E2E_DATA_DIR, T, clearUserTemplates, installUserTemplates, removeUserTemplate, shot2b2, userTemplateDir } from '../lib/lab2b2';
 
 // [2b-2] (g) Template library (data-model § Template library, api.md [2b-2] Device templates):
-// 19 built-ins in order with verified/confidence; the nine converted templates equal the 2b-1 data; user
+// 22 built-ins in order with verified/confidence; the nine converted templates equal the 2b-1 data; user
 // override directory (10 fixture files, 7 errors) + reload; load errors in the UI; delete override -> back to
 // built-in; Comware suggestion still hpe_comware; apply a user template; viewer sees no errors / user_dir.
 // default mode: a failure does not hide the results of the later tests (state is re-derived per test)
 test.describe.configure({ mode: 'default' });
 
 let api: Api;
-const ORDER = ['opnsense', 'unifi_ap', 'printer', 'apc_ups', 'aruba_cx', 'aruba_wifi', 'checkpoint_gaia', 'cisco_ios', 'dell_idrac', 'fortinet_fortigate', 'hpe_arubaos_switch', 'hpe_comware', 'hpe_ilo', 'mikrotik_routeros', 'paloalto_panos', 'nas_server', 'generic_snmp', 'http_server', 'generic_ping'];
+const ORDER = ['opnsense', 'unifi_ap', 'printer', 'apc_ups', 'aruba_cx', 'aruba_wifi', 'checkpoint_gaia', 'cisco_ios', 'dell_idrac', 'fortinet_fortigate', 'hpe_arubaos_switch', 'hpe_comware', 'hpe_ilo', 'mellanox_onyx', 'mikrotik_routeros', 'nvidia_cumulus', 'paloalto_panos', 'sonic', 'nas_server', 'generic_snmp', 'http_server', 'generic_ping'];
 const CONVERTED = ['opnsense', 'unifi_ap', 'printer', 'hpe_arubaos_switch', 'hpe_comware', 'nas_server', 'generic_snmp', 'http_server', 'generic_ping'];
 const NEW = ORDER.filter((x) => !CONVERTED.includes(x));
 const FIXTURE_2B1 = join(__dirname, '..', '..', '..', 'backend', 'tests', 'fixtures', 'templates_2b1.json');
@@ -50,10 +50,10 @@ test.afterAll(async () => {
   await raw(api, 'POST', '/api/device-templates/reload');
 });
 
-test('built-in library: 19 templates, order, zero errors, verified + confidence + names', async () => {
+test('built-in library: 22 templates, order, zero errors, verified + confidence + names', async () => {
   const r = await api.get('/api/device-templates');
   expect(r.items.map((t: any) => t.id)).toEqual(ORDER);
-  expect(r.library).toMatchObject({ builtin_count: 19, user_count: 0, overridden: [], errors: [] });
+  expect(r.library).toMatchObject({ builtin_count: 22, user_count: 0, overridden: [], errors: [] });
   expect(r.library.user_dir).toBeTruthy();
   if (E2E_DATA_DIR) expect(r.library.user_dir).toBe(userTemplateDir());
   for (const t of r.items) {
@@ -109,7 +109,7 @@ test('user directory: 10 files -> 3 user templates, 1 override, 7 errors; reload
   await loginViaApi(page, undefined, '/templates');
   await wsRegistered(ws); // the templates.reloaded broadcast of the reload below must reach this page
   const lib = await api.post('/api/device-templates/reload');
-  expect(lib).toMatchObject({ builtin_count: 19, user_count: 3, overridden: ['hpe_comware'], user_dir: userTemplateDir() });
+  expect(lib).toMatchObject({ builtin_count: 22, user_count: 3, overridden: ['hpe_comware'], user_dir: userTemplateDir() });
   const errs = lib.errors.map((e: any) => ({ file: e.file, id: e.template_id, path: e.path, msg: e.message, source: e.source }));
   const byFile = Object.fromEntries(errs.map((e: any) => [e.file, e]));
   expect(Object.keys(byFile).sort()).toEqual(['bad/badoid.yaml', 'bad/broken.yaml', 'bad/noconf.yaml', 'bad/unknown_key.yaml', 'bad/wrong_name.yaml', 'dup/acme_ups.yml', 'override/generic_snmp.yaml']);
@@ -133,7 +133,7 @@ test('user directory: 10 files -> 3 user templates, 1 override, 7 errors; reload
   expect(by.acme_json).toMatchObject({ source: 'user', file: 'json/acme_json.json' });
   expect(by.acme_json.name.he).toBe(by.acme_json.name.en); // he defaults to en
   expect(by.generic_snmp).toMatchObject({ source: 'builtin', overrides_builtin: false });
-  expect(list.items).toHaveLength(21);
+  expect(list.items).toHaveLength(24); // 22 built-in + 3 user templates, one of which overrides a built-in ([1.8.1] +3 Mellanox / NVIDIA)
   const ids = list.items.map((t: any) => t.id);
   expect(ids.indexOf('hpe_comware')).toBeLessThan(ids.indexOf('apc_ups')); // priority 55 before the 50s
   expect(list.library.errors).toHaveLength(7);
@@ -141,7 +141,7 @@ test('user directory: 10 files -> 3 user templates, 1 override, 7 errors; reload
 
   await expect.poll(() => ws.frames.filter((f) => f.type === 'templates.reloaded').length).toBeGreaterThanOrEqual(1);
   const f = ws.frames.filter((x) => x.type === 'templates.reloaded').pop();
-  expect(f.data).toMatchObject({ count: 21, error_count: 7 });
+  expect(f.data).toMatchObject({ count: 24, error_count: 7 });
   expect(f.data.loaded_at).toBe(lib.loaded_at);
 
   // UI (live via templates.reloaded, no reload of the page): errors panel, user badges, user dir
@@ -168,7 +168,7 @@ test('Reload button (admin) shows counts; Comware apply/suggestion with the over
   const resp = page.waitForResponse((r) => r.url().endsWith('/api/device-templates/reload') && r.request().method() === 'POST');
   await page.getByRole('button', { name: T('templates.reload') }).click();
   expect((await resp).status()).toBe(200);
-  await expect(page.getByText(T('templates.reloadDone', { builtin: 19, user: 3, errors: 7 }))).toBeVisible();
+  await expect(page.getByText(T('templates.reloadDone', { builtin: 22, user: 3, errors: 7 }))).toBeVisible();
   // apply-template validates against the current registry (user templates included)
   const gid = await ensureGroup(api, 'QA Templates 2b-2');
   const d = await api.post('/api/devices', { group_id: gid, name: 'qa-acme-ups', host: '127.0.0.108', snmp_credentials: { version: 'v2c', port: DISCOVERY_SNMP_PORT, community: 'public', timeout_s: 1, retries: 0 }, auto_sensors: [] });
@@ -209,7 +209,7 @@ test('viewer: library without errors and user_dir; reload 403; no Reload button'
   const r = await viewer.get('/api/device-templates');
   expect(r.library.errors).toEqual([]);
   expect(r.library.user_dir).toBe('');
-  expect(r.library.builtin_count).toBe(19);
+  expect(r.library.builtin_count).toBe(22);
   expect((await raw(viewer, 'POST', '/api/device-templates/reload')).status).toBe(403);
   await loginViaApi(page, VIEWER, '/templates');
   await expect(card(page, 'checkpoint_gaia')).toBeVisible();
@@ -217,7 +217,7 @@ test('viewer: library without errors and user_dir; reload 403; no Reload button'
   await expect(page.getByTestId('template-errors')).toHaveCount(0);
 });
 
-test('Templates page: all 19 cards, verified/unverified badges, version, confidence chips, when, notes', async ({ page }) => {
+test('Templates page: all 22 cards, verified/unverified badges, version, confidence chips, when, notes', async ({ page }) => {
   if (E2E_DATA_DIR) {
     clearUserTemplates();
     await api.post('/api/device-templates/reload');

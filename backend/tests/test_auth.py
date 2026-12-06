@@ -13,7 +13,7 @@ pytestmark = requires_db
 
 async def test_setup_flow(client: httpx.AsyncClient) -> None:
     r = await client.get("/api/setup/status")
-    assert r.json() == {"setup_required": True}
+    assert r.json() == {"setup_required": True, "setup_token_required": False}  # suite: off
     # gated endpoints answer setup_required while there are no users
     r = await client.get("/api/tree")
     assert r.status_code == 403
@@ -54,7 +54,10 @@ async def test_setup_flow(client: httpx.AsyncClient) -> None:
     assert "httponly" in cookie and "samesite=strict" in cookie and "max-age=43200" in cookie
     assert "secure" not in cookie  # plain http
 
-    assert (await client.get("/api/setup/status")).json() == {"setup_required": False}
+    assert (await client.get("/api/setup/status")).json() == {
+        "setup_required": False,
+        "setup_token_required": False,
+    }
     assert (await client.get("/api/settings/public")).json()["default_language"] == "he"
     r = await client.get("/api/groups")
     assert [g["name"] for g in r.json()["items"]] == ["Default"]

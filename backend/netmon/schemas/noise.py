@@ -18,6 +18,7 @@ class NoiseSettingsMixin(BaseModel):
     sensor_event_flap_enabled: bool | None = None
     important_port_criteria: list[ImportantCriterion] | None = Field(default=None, max_length=5)
     important_port_description_pattern: str | None = Field(default=None, max_length=200)
+    important_port_auto_sensor: bool | None = None  # [1.8.1] netmon.ports.mark_sensor
 
     @field_validator("important_port_criteria")
     @classmethod

@@ -7,6 +7,7 @@ import {
   marker, sendSyslog, sendTrap, shot2b3, siemDown, siemRecords, siemUp, sleep, tOr, teamsRecords, teamsStatus, waitEventSensor,
   waitItems, waitReceivers,
 } from '../lib/lab2b3';
+import { storeUnknownSources } from '../lib/lab2b3';
 
 // [2b-3] 48 — Microsoft Teams channel against tests/sim/teams_mock.py (architecture.md §12.10, api.md [2b-3]
 // Teams), API tokens (§12.11), SIEM forwarding to tests/sim/ingest/siem_sink.py (§12.5).
@@ -218,6 +219,9 @@ test.describe('SIEM forwarding', () => {
     await admin.put('/api/settings', { siem_targets: [{ ...s.siem_targets[0], min_severity: 5 }] });
     await clearSiem();
     const m = marker('qa48f');
+    // [1.8.1] stored (not dropped) so that "stored but not forwarded" is what is checked
+    const restoreUnknown = await storeUnknownSources(admin);
+    try {
     sendSyslog({ from: SRC.aos, messages: [`<14>Nov  8 12:00:00 sw a: ${m} info`, `<12>Nov  8 12:00:00 sw a: ${m} warn`] });
     sendSyslog({ from: SRC.unknown, messages: [`<12>Nov  8 12:00:00 sw a: ${m} unknown`] });
     sendTrap({ from: SRC.aos, oid: OID.coldStart, varbinds: [`1.3.6.1.2.1.1.5.0=s:${m}`] });
@@ -229,6 +233,9 @@ test.describe('SIEM forwarding', () => {
     expect(lines.some((l) => l.includes(`${m} unknown`))).toBe(false);
     const trap = lines.find((l) => l.includes('snmptrap'));
     expect(trap).toMatch(/^<13[0-9]>1 \S+ \S+ snmptrap - coldStart \[origin ip="127\.0\.0\.81"/);
+    } finally {
+      await restoreUnknown();
+    }
   });
 
   test('sink down: dropped/errors grow while ingestion continues; recovers when the sink is back', async () => {

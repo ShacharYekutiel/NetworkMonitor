@@ -1,0 +1,18 @@
+# 2026-11-08 02:47:03 by RouterOS 7.16
+/interface wireguard
+add listen-port=13231 mtu=1420 name=wg1 private-key="XSECRETXw1="
+/interface wireguard peers
+add allowed-address=10.9.0.2/32 interface=wg1 preshared-key="XSECRETXw2" public-key="pubKEY="
+/ip ipsec identity
+add peer=p1 secret=XSECRETXi1
+/routing bgp connection
+add name=b1 remote.address=10.0.0.1 tcp-md5-key=XSECRETXb1
+/snmp community
+set [ find default=yes ] name=XSECRETXc1
+add addresses=10.0.0.0/8 name="XSECRETX c2"
+/snmp
+set enabled=yes trap-community=XSECRETXc3
+/ppp secret
+add name=u1 password="XSECRETX\"p1" service=pppoe
+/system identity
+set name=rb1

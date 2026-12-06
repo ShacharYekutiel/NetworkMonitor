@@ -78,6 +78,8 @@ class SetupIn(_In):
     language: Language = "en"
     # [2b-1] the browser zone; an invalid value is ignored by the setup endpoint (logged)
     timezone: str | None = Field(default=None, max_length=128)
+    # [1.8.1] the one-time setup token (server log / data-dir file `setup-token`)
+    setup_token: str | None = Field(default=None, max_length=256)
 
     _u = field_validator("username")(lambda cls, v: _username(v))
     _e = field_validator("email")(lambda cls, v: _email(v))
@@ -107,14 +109,18 @@ class MePatch(_In):
 
 
 class LogoutIn(_In):
-    """[1.4.1] `everywhere`: end every session of the user, not only this one."""
+    """[1.4.1] `everywhere`: end every session of the user, not only this one. [1.8.1]
+    `revoke_api_tokens` (with `everywhere`, default true): also revoke the user's API tokens."""
 
     everywhere: bool = False
+    revoke_api_tokens: bool = True
 
 
 class ChangePasswordIn(_In):
     current_password: str = Field(max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+    # [1.8.1] a new password also revokes the user's API tokens (false keeps them)
+    revoke_api_tokens: bool = True
 
 
 class UserCreate(_In):
@@ -134,6 +140,8 @@ class UserPatch(_In):
     language: Language | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+    # [1.8.1] with `password`: also revoke the user's API tokens (false keeps them)
+    revoke_api_tokens: bool = True
 
     _e = field_validator("email")(lambda cls, v: _email(v))
 
@@ -441,15 +449,26 @@ class EmailConfig(BaseModel):
 
 
 class WebhookConfig(BaseModel):
+    """[1.8.1] `url` and the header values are write-only secrets (webhook URLs commonly embed
+    a token): None = keep on PATCH; in `headers` a null value keeps that header's stored value
+    and an omitted header is removed. Responses carry `url: null`, `url_set`, `url_host` and
+    the header names with null values (`headers_set`)."""
+
     model_config = ConfigDict(extra="forbid")
-    url: str = Field(max_length=2048)
-    headers: dict[str, str] = Field(default_factory=dict)
+    url: str | None = Field(default=None, max_length=2048)
+    headers: dict[str, str | None] | None = Field(default=None, max_length=50)
     verify_tls: bool = True
     timeout_s: int = Field(default=10, ge=1, le=60)
+    # response-only keys a client may echo back; ignored
+    url_set: bool | None = None
+    url_host: str | None = None
+    headers_set: bool | None = None
 
     @field_validator("url")
     @classmethod
-    def _url(cls, v: str) -> str:
+    def _url(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return v
         return validate_http_url(v)
 
 

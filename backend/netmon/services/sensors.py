@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import select, text
@@ -127,6 +128,75 @@ async def check_language(session: AsyncSession, config: dict[str, Any] | None) -
     from netmon.services import settings as settings_svc
 
     return str(await settings_svc.get(session, "default_language") or "en")
+
+
+async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
+    """[next] Lock order "root first": take FOR KEY SHARE on the groups, then the devices of
+    `sensor_ids` (ascending ids), BEFORE the caller locks / updates the sensor rows.
+
+    A status change INSERTs an event whose foreign keys take FOR KEY SHARE on its device and
+    group. Taken after the sensor row lock, that inverts the order of a device / group delete
+    (devices/groups row -> ON DELETE CASCADE -> sensors) and the two deadlock. FOR KEY SHARE
+    conflicts only with a delete or a key change, not with an ordinary device / group update.
+    Returns the ids of the sensors that still exist."""
+    if not sensor_ids:
+        return set()
+    rows = (
+        await session.execute(
+            text(
+                "SELECT s.id, s.device_id, d.group_id FROM sensors s "
+                "JOIN devices d ON d.id = s.device_id WHERE s.id = ANY(:ids)"
+            ),
+            {"ids": list(sensor_ids)},
+        )
+    ).all()
+    await _lock_groups_devices(
+        session, {r.group_id for r in rows if r.group_id is not None}, {r.device_id for r in rows}
+    )
+    return {r.id for r in rows}
+
+
+async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) -> set[int]:
+    """[next] `lock_roots` for a transaction that knows its devices, not its sensors: FOR KEY
+    SHARE on the groups, then the devices (ascending ids), BEFORE the caller locks or updates
+    any row that cascades from a device (sensors, alert_state, device_incidents, ...) and then
+    writes a row with a foreign key to the device (an event, a device incident).
+
+    Without it such a transaction holds a child row and waits for the device's FOR KEY SHARE
+    while `DELETE FROM devices` holds the device row and waits for that child (its ON DELETE
+    CASCADE): a deadlock (40P01). Returns the ids of the devices that still exist (a device
+    deleted meanwhile is not locked: the caller writes no row that references it)."""
+    ids = sorted({int(d) for d in device_ids if d is not None})
+    if not ids:
+        return set()
+    groups = (
+        await session.execute(
+            text("SELECT DISTINCT group_id FROM devices WHERE id = ANY(:d)"), {"d": ids}
+        )
+    ).scalars()
+    return await _lock_groups_devices(session, {g for g in groups if g is not None}, set(ids))
+
+
+async def _lock_groups_devices(
+    session: AsyncSession, group_ids: set[int], device_ids: set[int]
+) -> set[int]:
+    """Groups, then devices, each in ascending id order. Returns the devices locked."""
+    if group_ids:
+        await session.execute(
+            text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"),
+            {"g": sorted(group_ids)},
+        )
+    if not device_ids:
+        return set()
+    return {
+        int(x)
+        for x in (
+            await session.execute(
+                text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
+                {"d": sorted(device_ids)},
+            )
+        ).scalars()
+    }
 
 
 def effective_paused(sensor: Sensor, device: Device) -> bool:

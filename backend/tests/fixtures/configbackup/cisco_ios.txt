@@ -1,0 +1,37 @@
+hostname r1
+enable secret 9 $9$XSECRETXen1
+enable password level 15 7 XSECRETXen2
+username admin privilege 15 secret 9 $9$XSECRETXu1
+username ops password 7 XSECRETXu2
+snmp-server community XSECRETXc1 RO
+snmp-server community XSECRETXc2 view v1 RW 10
+snmp-server user mon g v3 auth sha XSECRETXa1 priv aes 128 XSECRETXp1
+snmp-server host 10.0.0.9 version 2c XSECRETXc3
+snmp-server host 10.0.0.10 informs version 2c XSECRETXc4
+tacacs server T1
+ address ipv4 10.0.0.5
+ key 7 XSECRETXt1
+radius server R1
+ key 7 XSECRETXr1
+ntp authentication-key 1 md5 XSECRETXn1 7
+crypto isakmp key 0 XSECRETXk1 address 1.2.3.4
+crypto ikev2 keyring KR
+ peer P
+  pre-shared-key local XSECRETXk2
+interface Vlan10
+ ip address 10.10.0.1 255.255.255.0
+ ip ospf message-digest-key 1 md5 7 XSECRETXo1
+ standby 1 authentication XSECRETXh1
+ standby 2 authentication md5 key-string 7 XSECRETXh2
+ vrrp 3 authentication text XSECRETXv1
+ ip nhrp authentication XSECRETXnh
+router bgp 65000
+ neighbor 10.0.0.2 password 7 XSECRETXb1
+key chain KC
+ key 1
+  key-string 7 XSECRETXkc
+dot11 ssid lab
+ wpa-psk ascii 7 XSECRETXw1
+line vty 0 4
+ password 7 XSECRETXl1
+end

@@ -479,6 +479,10 @@ Create request:
   "problem_sensors": [ /* Sensor × up to 20, status down then warning, longest-in-state first */ ] }
 ```
 
+**[1.8.1]** `problem_count` (integer, additive): the exact number of sensors in `down` or `warning` that are not
+acknowledged — the same filter as `problem_sensors` (from [2b-1] on: not acknowledged), without its limit of 20; any
+size. Use it for headline counts ("155 need attention"); `problem_sensors` itself is unchanged (at most 20).
+
 ### Notification channels (admin)
 
 | Method & path | Request | Response |
@@ -1687,15 +1691,27 @@ type IngestStatus = { receivers: ReceiverStatus[]; counters_since: string;
   tcp_connections: number; nat_suspected: boolean; nat_address: string | null;
   v3_failures: { time: string; source_ip: string; engine_id: string; username: string; reason: string }[];   // admins only, else []
   forwarders: ForwarderStatus[];                            // admins only, else []
-  trgm: boolean; timescale: boolean };
-type UnknownSource = { source_ip: string; syslog_count: number; trap_count: number; last_seen: string;
-  last_hostname: string; ignored: boolean };
+  trgm: boolean; timescale: boolean;
+  // [1.8.1] the unknown-source policy and the senders whose messages it drops (any viewer).
+  // dropped_senders / _24h: rows of the dropped-sender list (all / last_seen within 24 h), as of the
+  // last flush (<= 10 s old); pending: senders noted in memory since then; evicted: senders pushed out
+  // of the in-memory set by the cap before a flush (since start). The number of dropped messages is
+  // counters.{trap,syslog}.dropped.unknown_source.
+  unknown_sources: { policy: "store" | "drop"; dropped_senders: number; dropped_senders_24h: number;
+    pending: number; max_senders: number; evicted: number } };
+type UnknownSource = { source_ip: string;
+  syslog_count: number; trap_count: number;        // STORED messages without a device in the window
+  first_seen: string; last_seen: string;           // over stored and dropped messages ([1.8.1] first_seen)
+  last_hostname: string;                           // from the newest stored syslog message; "" when none
+  ignored: boolean;
+  // [1.8.1] policy "drop": messages of this sender were dropped (sender recorded, content never kept)
+  dropped: boolean; dropped_syslog_count: number; dropped_trap_count: number };
 ```
 | Method & path | Role | Request | Response |
 |---|---|---|---|
 | `GET /api/ingest/status` | viewer | — | `IngestStatus` |
-| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc) |
-| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. |
+| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc; one item per address). **[1.8.1]** Also lists senders whose messages were dropped by `ingest_unknown_sources = "drop"` (`dropped: true`, `dropped_*_count`, `first_seen` / `last_seen`; `syslog_count` / `trap_count` 0 and `last_hostname` "" unless messages of it were also stored). An address that is a device source is not listed. |
+| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. **[1.8.1]** Works the same for a dropped sender: its dropped-sender entry is removed and its next messages are stored for the device (dropped messages cannot be recovered). |
 | `POST /api/ingest/forwarders/test` | admin | `{"target_id": "a1b2c3"}` or `{"target": SiemTarget}` (unsaved) | `200 {"ok": true, "message": "sent"}`; `502 forward_error` |
 
 "Ignore source" is `PUT /api/settings {"ingest_ignored_sources": [...]}` (the UI appends).
@@ -2194,7 +2210,7 @@ problem/escalation/reminder). **Email:** a button-styled link "Acknowledge" with
 link is admin-only) and `new_mac` (from `new_device` events). Available when the respective features have data.
 
 ### [3] Audit actions (feature `audit`)
-`config.view`, `config.export`, `config.backup_all`, `config.host_key_accept`, `config.host_key_reset`,
+`config.view`, `config.export`, `config.backup_all`, `config.remask` [1.8.1], `config.host_key_accept`, `config.host_key_reset`,
 `device.update` covers `ssh_credentials` (secrets as `***`), `flows.exporter_update`, `newdev.acknowledge`,
 `newdev.forget`, `newdev.restart_learning`, `newdev.allowlist_create|delete`, `sso.keytab_upload`,
 `sso.keytab_delete`, `sso.settings_update`, `report.create|update|delete|run|resend`,
@@ -4804,3 +4820,191 @@ BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the he
 link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
 (≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
 as every alert message.
+
+## [1.8.1] Release 1.8.1 contract (security hardening)
+
+Additive unless marked **changed**. Every protection is on by default and has an off switch (a setting, a request
+field, or — where a setting cannot work because nobody is logged in yet — an environment variable). Behaviour
+changes and what to check after upgrading: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+### [1.8.1] Errors
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_value` | a request value the database cannot hold (a NUL character in a text, a number out of range, …), and any NUL character (`%00`) in the URL path or query. Before 1.8.1: `500` |
+| 403 | `setup_token_invalid` | `POST /api/setup` without the right one-time setup token; `details: [{loc: ["body","setup_token"]}]` |
+| 413 | `payload_too_large` | request body above the size limit (`NETMON_MAX_BODY_BYTES`, default 2 MiB); answered before authentication, the body is not read |
+| 422 | `secret_required` | a connection test would send a stored secret to a target that does not use it; `details[].loc` names each secret to enter (`["body","credentials","community"]`, `["body","ldap","bind_password"]`, …) |
+
+### [1.8.1] Order of checks — **changed**
+- Authentication comes before the feature state: an endpoint of a feature that is OFF answers an anonymous caller
+  `401 unauthenticated` (was `409 feature_disabled`); a signed-in caller still gets `409 feature_disabled`. Public
+  endpoints (login, setup, health, `GET /api/settings/public`, the SSO sign-in flows, the kiosk view) are unchanged.
+- `GET /api/docs` (Swagger UI) and `GET /api/openapi.json` need a login (any role): `401` otherwise. ReDoc is not
+  served (`404`).
+- No `server` response header. WebSocket frames from the browser are limited to 64 KiB.
+
+### [1.8.1] Request body size
+Every request with a body larger than `NETMON_MAX_BODY_BYTES` (bytes; default `2097152`; `0` = no limit) is answered
+`413 payload_too_large`. A declared `Content-Length` above the limit is refused before the body is read; a chunked
+body is refused as soon as the limit is crossed. An invalid `Content-Length` → `400 bad_request`. No endpoint needs
+more (the keytab and certificate uploads keep their own 64 KiB limits).
+
+### [1.8.1] Setup — **changed**
+`GET /api/setup/status` → `{ "setup_required": boolean, "setup_token_required": boolean }`.
+
+`POST /api/setup` gains `setup_token: string | null` (≤ 256). While `setup_token_required` is true the token must
+match the one-time setup token: the server creates it at startup while no user exists, prints it once in the server
+log and stores it in the file `setup-token` in the data directory (owner-only); it is deleted after the setup.
+Missing / wrong → `403 setup_token_invalid` (10 wrong tokens per 5 minutes per address → `429 rate_limited`).
+Off switch for automated installations: `NETMON_SETUP_TOKEN_REQUIRED=0`; `NETMON_SETUP_TOKEN=<value>` presets a
+known token instead (then it is not printed or written). Order: `409 setup_already_done` first, then the token.
+
+### [1.8.1] Auth — **changed**
+- `POST /api/auth/change-password` gains `revoke_api_tokens: boolean` (default **true**): the new password also
+  revokes every active API token of the user. Audit: one `api_token.revoke` row per token with
+  `changes.reason = [null, "password_change"]`; the `user.update` row carries `api_tokens_revoked: [null, n]`.
+- `POST /api/auth/logout` with `{ "everywhere": true }` gains `revoke_api_tokens` (default **true**, reason
+  `logout_everywhere`; the `auth.logout` row carries `api_tokens_revoked`). A plain logout (this browser) never
+  touches API tokens.
+- `PATCH /api/users/{id}` with `password` (admin reset) gains `revoke_api_tokens` (default **true**, reason
+  `password_reset`).
+- `POST /api/auth/login`: per user name, across all addresses: after `login_user_slowdown_after` failed password
+  logins for that name in 15 minutes, attempts for it are answered one at a time, each after a delay that doubles
+  from 1 s to 10 s. Never a lockout: the right password still signs in, and the answers are identical for an existing
+  and an unknown user name. More than 20 waiting attempts for one name → `429 rate_limited` at once (the same body as
+  the other throttles). A successful login clears the name's counter.
+
+### [1.8.1] Settings
+`GET /api/settings` returns, `PUT /api/settings` accepts (admin):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | failed logins per user name (any address) in 15 min before the slowdown; `0` = off |
+| `ingest_unknown_sources` | `"store"` \| `"drop"` | **changed**: `"drop"` for a new installation | syslog / traps from an address that is not a device. An upgraded installation keeps `"store"` (migration 0028). With `"drop"` the messages are not stored, but each sender is recorded (address, first / last seen, number of dropped syslog messages and traps; never the content) and listed by `GET /api/ingest/unknown-sources` with `dropped: true`, so it can be assigned to a device; `GET /api/ingest/status` → `unknown_sources` counts them. Switching to `"store"` keeps the recorded senders listed (until they expire) and stores the next messages; switching to `"drop"` deletes nothing. |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | **[1.8.1]** at most this many dropped senders are recorded (anyone can send UDP from any spoofed address, so the list is bounded); the least recently seen is removed first; `0` = record none. Entries expire after the longer of `trap_retention_days` / `syslog_retention_days` without a message, and when the address becomes a device source. |
+| `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
+| `egress_allow_loopback_auto` | `{ "at": string; "targets": { "kind": "smtp" \| "ldap" \| "siem"; "host": string }[] } \| null` | `null` | **read-only** (ignored on PUT; admin-only like every key here): written by migration 0028 in the same step that turns `egress_allow_loopback` on — `at` = the upgrade time (ISO, UTC), one entry per target found on this server, `host` = `host:port` as configured (`[v6]:port`; user info stripped, never a secret). `null` on a new installation and on an upgrade that did not need it; cleared to `null` whenever an admin saves `egress_allow_loopback` (either value). The Security card shows the notice while it is set and the setting is on |
+
+### [1.8.1] Egress filter — **changed**
+The filter of [1.4.1] now also applies to the SMTP server, the Active Directory servers, the SIEM / syslog / trap
+forwarding targets and the Telegram Bot API base: the name is resolved once, every address is checked and the
+connection goes to the checked address (TLS still verifies the configured name). Additionally blocked everywhere:
+`0.0.0.0/8`, `fd00:ec2::254`, and IPv6 forms of a blocked IPv4 address (`::ffff:a.b.c.d`, NAT64 `64:ff9b::/96` and
+`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo, `::a.b.c.d`). Private ranges stay allowed; monitoring checks of devices
+are not filtered. Failures: SMTP `502 smtp_error`, SIEM test `502 forward_error`, AD test a server row with the
+message, Telegram `502 telegram_error`, each with the `Blocked target: …` text; the send log classifies them as
+`egress_blocked`.
+
+### [1.8.1] Connection tests with stored secrets — **changed**
+- `POST /api/connection-profiles/{id}/test` (every kind): the profile's stored secrets are used only when the target is
+  a `device_id` whose device uses the profile for that kind: its effective credentials resolve to this profile, assigned
+  to the device itself or inherited through its groups. A device whose own manual credentials or own other profile (or
+  a lower group's manual credentials or other profile) take precedence does not use it, even when a higher group
+  references the profile (fixed in 1.8.1: before, any reference in the chain qualified). For a typed `host`, or a
+  device that does not use the profile, every secret the test would send (SNMP v1/v2c `community`; v3 `v3_auth_key` /
+  `v3_priv_key`; SSH `password`, `private_key`, `passphrase`, `enable_password` that are set) must be entered in
+  `credentials` in the same request, else `422 secret_required`. Nothing is sent before this check.
+  `POST /api/connection-profiles/test` (unsaved profile) is unchanged: it never uses a stored secret.
+- `POST /api/ldap/test` and `/api/ldap/test-user`: a test whose `ldap` object changes `servers`, `domain`, `security`
+  or `tls_verify` must carry `bind_password`, else `422 secret_required` (`loc: ["body","ldap","bind_password"]`).
+
+### [1.8.1] Webhook channel secrets — **changed**
+`config.url` and the values of `config.headers` are write-only, like the Teams URL. Responses:
+
+```ts
+type WebhookConfigOut = {
+  url: null; url_set: boolean; url_host: string | null;   // host only
+  headers: Record<string, null>; headers_set: boolean;    // header names, never values
+  verify_tls: boolean; timeout_s: number;
+};
+```
+Requests: `url` omitted / null keeps the stored URL (required when creating); `headers` omitted / null keeps all; a
+`headers` object replaces the set of headers, where a `null` value keeps that header's stored value (a new header
+needs a value: `422`). `url_set`, `url_host`, `headers_set` are ignored on input.
+
+### [1.8.1] HTTP sensor URL — **changed**
+For a non-admin (viewer, or a viewer-role API token) every sensor `config.url` of an `http` sensor is returned with
+its secret parts replaced by `***`: the user info (`https://***@host/…`) and the value of any query / fragment
+parameter whose name looks like a credential (token, key, secret, pass, auth, sig, session, code, …) or whose value
+looks like one (16+ token characters). Admins see the full URL. Status messages and event texts of HTTP checks never
+contain these parts (for anyone).
+
+### [1.8.1] Unchanged on purpose
+CSRF checks for mutating requests without an `Origin` header (decided: no change).
+
+## [1.8.1] Important port: automatic interface sensor
+
+Fix of 1.7.0 behaviour (owner report): marking a port important did not create its interface sensor (a template
+re-apply was needed). Additive; one setting switches it off (then everything below is as in 1.8.0).
+Implementation: `netmon.ports.mark_sensor`.
+
+### [1.8.1] Settings
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` (also after an upgrade) | the manual mark of a port manages the port's `snmp_interface` sensor (below); `false` = 1.8.0 |
+
+### [1.8.1] What the mark does (switch ON)
+Only the **manual** mark acts (`PUT …/importance`); a port important by the criteria alone gets no sensor.
+
+| Change of `importance_override` | Port's interface sensor(s) |
+|---|---|
+| any → `true` (also `true` again) | none: **created**, impact `critical`; one or more: kept (never a second one), impact raised to `critical` |
+| `true` → `false` | **deleted** (every `snmp_interface` sensor of that ifIndex, also one a template created) |
+| `true` → `null` (auto) | kept when the criteria make the port important without the mark (counted criteria or `description`), else **deleted** |
+| any other (`null` ↔ `false`) | nothing |
+
+- **The created sensor** is the one the device's template defines for interfaces, as a template apply makes it:
+  type `snmp_interface`, `config {if_index, if_name}`, the entry's channel overrides, interval (the entry's or
+  `default_interval_s`), name = the port name (`switch_ports.name`, else `descr`, else `Interface <n>`), status
+  `unknown` (`paused` on a paused device), `origin` `template:<id>`. *The device's template* = the template of the
+  device's most recently created sensor with `origin` `template:<id>` that still exists and has an
+  `snmp_interfaces` entry. No such template: the `generic_snmp` interface entry, `origin` `auto`. The entry's type /
+  name filters, `oper_up_only` and `max` do not apply (the user chose the port explicitly).
+- **No SNMP is needed**: the sensor is built from the stored port inventory row. A device that is unreachable at the
+  moment still gets the sensor; it reports what it reports (down / error) like any new sensor. A port that is no
+  longer in the inventory cannot be marked (`404`, unchanged).
+- **First status and alerts** follow the rules for every new sensor (as a template apply): `unknown` until the first
+  poll; a port that is down then changes `unknown → down` and alert rules treat it as any such change (per-device
+  grouping, maintenance, dependencies and acknowledgements apply as usual).
+- **Deletion** uses the manual sensor-delete path (`DELETE /api/sensors/{id}`): history deleted, `sensor.delete`
+  audit row, the sensor dropped from its incident, WebSocket `config.changed`; an alert rule that named the sensor
+  (scope `selected`) stays and, emptied, matches nothing.
+- Serialized per device with template applies and discovery imports (no duplicate under concurrent calls).
+- Audit (when the audit feature is ON), actor = the admin who changed the mark: `sensor.create` /
+  `sensor.update` (`changes.impact`) / `sensor.delete` with `reason` **`port_marked_important`** (create, raise) or
+  **`port_mark_removed`** (delete); the `switch_port.update` row also carries `sensor_created: [null, id]` /
+  `sensors_deleted: [[ids], null]`.
+- Nothing is ever sent to the device; maintenance windows, dependencies, grouping and config-backup sensors are not
+  touched.
+
+### [1.8.1] `PUT /api/devices/{id}/ports/{if_index}/importance` — **changed** (additive)
+Request unchanged. Response: the `Port` as before plus `sensor_effect: PortSensorEffect`:
+```ts
+type PortSensorRef = { sensor_id: number; name: string };
+type PortSensorEffect = {
+  auto_sensor: boolean;            // the setting; false -> every field below empty / null
+  dry_run: boolean;                // true only from /preview
+  sensor_created: { sensor_id: number | null;   // null in a preview
+                    name: string; impact: "critical"; template_id: string;
+                    device_template: boolean } | null;   // false = generic SNMP interface sensor
+  impact_raised: (PortSensorRef & { old_impact: "warning" | "none" })[];
+  sensor_deleted: PortSensorRef[];
+  sensor_kept: PortSensorRef[];    // existing sensors that stay as they are
+};
+```
+The `Port`'s `sensor_id` / `sensor_status` already reflect the change. WebSocket `ports.updated` is also sent when
+only the sensor changed; `config.changed` for the sensor (`created` / `deleted`) or the device (impact raised).
+
+### [1.8.1] `POST /api/devices/{id}/ports/{if_index}/importance/preview` — new
+Admin. Body as the PUT (`{"important": true | false | null}`). Returns the `PortSensorEffect` the PUT would produce
+now (`dry_run: true`); nothing is written. `404` unknown device / port, `422` invalid body, `403` viewer. The Ports tab
+builds its confirmation from it ("the sensor *X* and its history will be deleted").
+
+### [1.8.1] Apply template — **changed** (additive)
+With `remove_unselected_interfaces`, an interface sensor of a port the user marked important is **not** removed (switch
+ON); the result gains `kept_important: {sensor_id, name}[]`. A re-apply never duplicates the mark's sensor (same
+identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
+
+### [1.8.1] Not done
+- No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
+  return one combined preview.

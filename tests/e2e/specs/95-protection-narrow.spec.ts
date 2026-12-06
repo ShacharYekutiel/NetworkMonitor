@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { Api, apiAs, loginViaApi } from '../lib/helpers';
 import { horizontalOverflow } from '../lib/lab';
 import { setLang } from '../lib/lab2b2';
-import { SRC, featureOn, marker, sendSyslog, waitReceivers } from '../lib/lab2b3';
+import { SRC, featureOn, marker, sendSyslog, storeUnknownSources, waitReceivers } from '../lib/lab2b3';
 
 // [1.5.1] 95 — production finding: Logs → Flood protection at ~590 px in Hebrew had its counter
 // cards and the "by source" table cut off on the left (the summary grid's implicit track grew to
@@ -27,8 +27,12 @@ const M = marker('qa95');
 const PROGRAM = 'qa95prog';
 const TALKER_ROWS = 26;
 
+let restoreUnknown: (() => Promise<void>) | null = null;
+
 test.beforeAll(async () => {
   admin = await apiAs();
+  // [1.8.1] 127.0.0.99 is not a device: its row ("unknown" badge) needs unknown senders stored
+  restoreUnknown = await storeUnknownSources(admin);
   await featureOn(admin, 'syslog');
   await waitReceivers(admin, ['syslog_udp'], 'listening');
   // duplicates -> the per-source counters ("by source" table) have a row
@@ -54,6 +58,10 @@ test.beforeAll(async () => {
       { timeout: 20_000 },
     )
     .toBe(1); // in the default (UI) list of 20
+});
+
+test.afterAll(async () => {
+  if (restoreUnknown) await restoreUnknown();
 });
 
 type Box = { left: number; right: number; top: number; bottom: number };

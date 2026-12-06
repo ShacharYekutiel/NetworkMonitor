@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { endpoints } from '../api/endpoints';
+import { endpoints, qk } from '../api/endpoints';
 import { browserTimeZone } from '../lib/maintenance';
 import { isApiError } from '../api/client';
 
@@ -36,6 +37,11 @@ import { AUTH_WIDE, AuthShell } from './AuthShell';
 
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,64}$/;
 
+/** [1.8.1] a 403 setup_token_invalid belongs to the token field, not to the form. */
+export function isSetupTokenError(e: unknown): boolean {
+  return isApiError(e) && e.code === 'setup_token_invalid';
+}
+
 export function SetupPage() {
   const { t, i18n } = useTranslation();
   const { signedIn } = useAuth();
@@ -48,6 +54,12 @@ export function SetupPage() {
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [token, setToken] = useState('');
+  // [1.8.1] the one-time setup token (GET /api/setup/status → setup_token_required)
+  const status = useQuery({ queryKey: qk.setupStatus, queryFn: endpoints.setupStatus });
+  const tokenRequired = status.data?.setup_token_required === true;
+  const tokenErr = isSetupTokenError(error);
+  const tokenOk = !tokenRequired || token.trim().length > 0;
 
   const usernameOk = USERNAME_RE.test(username);
   const pwOk = password.length >= 8 && password.length <= 128;
@@ -59,7 +71,7 @@ export function SetupPage() {
       setStep(1);
       return;
     }
-    if (!usernameOk || !pwOk || !match) return;
+    if (!usernameOk || !pwOk || !match || !tokenOk) return;
     setBusy(true);
     setError(null);
     try {
@@ -68,6 +80,7 @@ export function SetupPage() {
         password,
         email: email.trim() || null,
         language,
+        ...(tokenRequired ? { setup_token: token.trim() } : {}),
       });
       signedIn(r.user);
       navigate('/', { replace: true });
@@ -134,6 +147,37 @@ export function SetupPage() {
         )}
         {step === 1 && (
           <>
+            {tokenRequired && (
+              <Field
+                label={t('setup.token')}
+                hint={
+                  tokenErr ? (
+                    <span className="text-status-down" data-testid="setup-token-error">
+                      {t('errors.setup_token_invalid')}
+                    </span>
+                  ) : (
+                    t('setup.tokenHint')
+                  )
+                }
+                required
+              >
+                <Input
+                  value={token}
+                  onChange={(e) => {
+                    setToken(e.target.value);
+                    if (tokenErr) setError(null);
+                  }}
+                  dir="ltr"
+                  className="h-11 font-mono"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                  aria-invalid={tokenErr}
+                  data-testid="setup-token"
+                  required
+                />
+              </Field>
+            )}
             <Field
               label={t('setup.username')}
               hint={!usernameOk ? t('validation.username') : undefined}
@@ -144,7 +188,7 @@ export function SetupPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 dir="ltr"
                 className="h-11"
-                autoFocus
+                autoFocus={!tokenRequired}
                 required
               />
             </Field>
@@ -185,7 +229,7 @@ export function SetupPage() {
                 required
               />
             </Field>
-            <ErrorBox error={error} />
+            {!tokenErr && <ErrorBox error={error} />}
             <div className="flex gap-2.5">
               <Button onClick={() => setStep(0)} className="!h-[50px] !rounded-[14px]">
                 {t('common.back')}
@@ -195,7 +239,7 @@ export function SetupPage() {
                 variant="primary"
                 className={cx(AUTH_WIDE, 'flex-1')}
                 busy={busy}
-                disabled={!usernameOk || !pwOk || !match}
+                disabled={!usernameOk || !pwOk || !match || !tokenOk}
               >
                 {t('setup.submit')}
               </Button>

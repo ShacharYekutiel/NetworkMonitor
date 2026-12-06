@@ -160,7 +160,11 @@ export function TableDownload({
         {busy && <Spinner className="h-3.5 w-3.5" />}
         {t('assistant.export.download')}
       </a>
-      {card && <span className="basis-full text-[12px] text-ink-subtle">{kindText}</span>}
+      {/* [1.8.1] say plainly what the file holds: a data table is rebuilt from the system's
+          data, so it can have more rows than the summary shown in the answer */}
+      <span className="basis-full text-[12px] text-ink-subtle" data-testid="table-download-note">
+        {source.kind === 'data' ? t('assistant.export.dataNote') : t('assistant.export.shownNote')}
+      </span>
     </span>
   );
 }

@@ -95,7 +95,7 @@ CONF
     fi
     sleep 0.2
   done
-  echo "setup_kdc: KDC did not answer; log:" >&2; tail -20 "$DIR/kdc.log" >&2; exit 1 ;;
+  echo "setup_kdc: KDC did not answer; log:" >&2; tail -n 20 "$DIR/kdc.log" >&2; exit 1 ;;
 stop)
   [ -f "$DIR/kdc.pid" ] && kill "$(cat "$DIR/kdc.pid")" 2>/dev/null || true
   rm -f "$DIR/kdc.pid" ;;

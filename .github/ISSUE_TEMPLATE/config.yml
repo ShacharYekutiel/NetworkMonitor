@@ -1,0 +1,6 @@
+# [1.8.1] Only the bug / feature forms; security reports go to private vulnerability reporting.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ShacharYekutiel/NetworkMonitor/security/advisories/new
+    about: Please report security problems privately here, never in a public issue.
