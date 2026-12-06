@@ -57,6 +57,10 @@ STALE_ERRORS: tuple[type[BaseException], ...] = (
     ssl.SSLEOFError,
     ssl.SSLZeroReturnError,
 )
+# `Login` creates a server-side session: retried only when the request cannot have reached the
+# server (a write on a reset connection), never after it may have been processed (a reset or a
+# close while reading the answer would log in twice and leak a session until it expires)
+LOGIN_STALE_ERRORS: tuple[type[BaseException], ...] = (BrokenPipeError,)
 
 DEFAULT_PORT = 443
 CONNECT_TIMEOUT_S = 30.0  # connect + version discovery + login, per attempt
@@ -121,6 +125,12 @@ def _failure(exc: BaseException, pv: Any | None = None) -> CollectFailure:
         return CollectFailure(str(exc), step="resolve", cls="refused")
     if pv is not None and client.is_fault(pv, exc, "InvalidLogin"):
         return CollectFailure("vSphere authentication failed", step="auth", cls="auth_failed")
+    if pv is not None and client.is_fault(pv, exc, "NoPermission"):
+        # authenticated, then refused (no permission on the root folder): `access_denied`, the
+        # existing class for "authenticated, not authorised"; never counts for the back-off
+        from netmon.infra import texts
+
+        return CollectFailure(texts.VSPHERE_NO_PERMISSION["en"], step="auth", cls="access_denied")
     if isinstance(exc, ssl.SSLCertVerificationError):
         return CollectFailure(
             f"certificate verify failed: {exc.verify_message}", step="tls", cls="tls"
@@ -306,14 +316,15 @@ class VsphereSession:
         try:
             return fn(*args)
         except STALE_ERRORS as exc:
-            if not reused:
+            if not reused or (fn is client.login and not isinstance(exc, LOGIN_STALE_ERRORS)):
                 raise
             self.stale_retries += 1
             log.info(
-                "vSphere %s: a kept-alive connection was closed by the server (%s); "
+                "vSphere %s: a kept-alive connection was closed by the server (%s in %s); "
                 "retrying once on a fresh connection",
                 self.device.host if self.device else "?",
                 type(exc).__name__,
+                getattr(fn, "__name__", "call"),
             )
             client.drop_connections(self._si)
             return fn(*args)
