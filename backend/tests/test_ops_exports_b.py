@@ -108,6 +108,12 @@ async def test_config_zip_direct_limit_header(
         "/api/operations/estimate", json={"kind": "export.config_zip", "params": {}}
     )
     assert est.json() == {"rows": 3, "direct_max": 2, "direct": False}
+    # [1.9.0] the direct ZIP is built in memory: the max is the measured safe size (10 000)
+    r = await admin.put("/api/settings", json={"config_export_direct_max_devices": 10_001})
+    assert r.status_code == 422, r.text
+    r = await admin.put("/api/settings", json={"config_export_direct_max_devices": 10_000})
+    assert r.status_code == 200, r.text
+    assert r.json()["config_export_direct_max_devices"] == 10_000
 
 
 async def test_ports_csv_background_any_role(

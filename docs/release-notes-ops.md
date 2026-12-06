@@ -52,7 +52,9 @@ closed; others had fixed size ceilings.
 `operations_result_details_max` 10 000, `sensor_bulk_sync_max` 1000, `tree_move_sync_max_devices` 5000,
 `tree_move_sync_max_groups` 1000, `discovery_import_sync_max_items` 256, `discovery_keep_scans` 200,
 `existing_problems_notify_max` 10 000, `audit_export_direct_max_rows` 100 000,
-`config_export_direct_max_devices` 2000, `assistant_export_direct_max_rows` 5000,
+`config_export_direct_max_devices` 2000 (1–10 000: the direct ZIP is built in memory; tested to 10 000
+devices at ~75 KB each, peak +1 GB and 12 s to the first byte; for more devices use the background export),
+`assistant_export_direct_max_rows` 5000,
 `exports_assistant_max_rows` 100 000, `exports_assistant_timeout_s` 300, `exports_retention_hours` 72,
 `exports_max_total_mb` 5120, `exports_min_free_mb` 1024, `exports_concurrency` 2, and the tuning values
 `operations_flush_interval_s` 2, `operations_frame_interval_ms` 500, `operations_sensor_batch_size` 1000.
