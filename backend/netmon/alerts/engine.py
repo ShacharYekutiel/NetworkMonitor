@@ -586,25 +586,9 @@ class AlertEngine:
         now = self.rt.clock.now()
         async with self._lock:
             async with self.rt.sessionmaker() as session:
-                rows = (
-                    await session.execute(
-                        text(
-                            """
-                            SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at,
-                                   s.escalation_due_at, s.primary_sent_at,
-                                   se.status AS sensor_status, se.ack_at, se.device_id,
-                                   r.enabled, r.on_statuses,
-                                   (r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id))
-                                       AS rule_covers,
-                                   r.escalation_after_s, r.escalation_channel_ids
-                            FROM alert_state s JOIN sensors se ON se.id = s.sensor_id
-                            JOIN alert_rules r ON r.id = s.rule_id
-                            WHERE s.maintenance_suppressed AND s.status IN ('down','warning')
-                            FOR UPDATE OF s
-                            """
-                        )
-                    )
-                ).all()
+                rows = await _lock_suppressed(
+                    session, "s.maintenance_suppressed AND s.status IN ('down','warning')", {}
+                )
                 n = 0
                 for r in rows:
                     if maint is not None and maint.in_maintenance(r.device_id):
@@ -661,23 +645,11 @@ class AlertEngine:
         cond = "" if all_rows else " AND s.sensor_id = ANY(:ids)"
         async with self._lock:
             async with self.rt.sessionmaker() as session:
-                rows = (
-                    await session.execute(
-                        text(
-                            "SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at, "
-                            "s.escalation_due_at, s.primary_sent_at, se.status AS sensor_status, "
-                            "se.ack_at, se.device_id, r.enabled, r.on_statuses, "
-                            "(r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) "
-                            "AS rule_covers, r.escalation_after_s, "
-                            "r.escalation_channel_ids FROM alert_state s "
-                            "JOIN sensors se ON se.id = s.sensor_id "
-                            "JOIN alert_rules r ON r.id = s.rule_id "
-                            "WHERE s.flap_suppressed AND s.status IN ('down','warning')"
-                            f"{cond} FOR UPDATE OF s"
-                        ),
-                        {} if all_rows else {"ids": list(sensor_ids or [])},
-                    )
-                ).all()
+                rows = await _lock_suppressed(
+                    session,
+                    f"s.flap_suppressed AND s.status IN ('down','warning'){cond}",
+                    {} if all_rows else {"ids": list(sensor_ids or [])},
+                )
                 n = 0
                 for r in rows:
                     key = {"r": r.rule_id, "s": r.sensor_id}
@@ -2117,6 +2089,55 @@ async def _apply_results(session: Any, p: _Plan, now: datetime) -> None:
     )
 
 
+async def _lock_suppressed(session: Any, where: str, params: dict[str, Any]) -> list[Any]:
+    """[1.9] The suppressed rows a "left maintenance" / "left flapping" pass re-arms (`where`
+    on `alert_state s`), locked in the order of services.sensors.lock_device_roots: their
+    devices (with the groups) FOR KEY SHARE, their sensors FOR KEY SHARE (ascending ids), then
+    the rows FOR UPDATE in ascending (rule_id, sensor_id). Before 1.9 the rows were locked
+    first, in the plan's order, and a `DELETE devices` cascading over the same rows in its own
+    order (sensor by sensor) deadlocked with the pass. The engine's own writers are serialized
+    by its in-process lock, so the candidates cannot change between the two statements; a row
+    of a device / sensor deleted meanwhile is skipped (it is gone)."""
+    from netmon.services.sensors import lock_device_roots, lock_sensor_keys
+
+    cand = (
+        await session.execute(
+            text(
+                "SELECT DISTINCT s.sensor_id, se.device_id FROM alert_state s "  # noqa: S608
+                f"JOIN sensors se ON se.id = s.sensor_id WHERE {where}"
+            ),
+            params,
+        )
+    ).all()
+    if not cand:
+        return []
+    devices = await lock_device_roots(session, {int(c.device_id) for c in cand})
+    sensors = await lock_sensor_keys(
+        session, [int(c.sensor_id) for c in cand if c.device_id in devices]
+    )
+    if not sensors:
+        return []
+    return list(
+        (
+            await session.execute(
+                text(
+                    "SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at, "  # noqa: S608
+                    "s.escalation_due_at, s.primary_sent_at, se.status AS sensor_status, "
+                    "se.ack_at, se.device_id, r.enabled, r.on_statuses, "
+                    "(r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) "
+                    "AS rule_covers, r.escalation_after_s, "
+                    "r.escalation_channel_ids FROM alert_state s "
+                    "JOIN sensors se ON se.id = s.sensor_id "
+                    "JOIN alert_rules r ON r.id = s.rule_id "
+                    f"WHERE {where} AND s.sensor_id = ANY(:locked_sensors) "
+                    "ORDER BY s.rule_id, s.sensor_id FOR UPDATE OF s"
+                ),
+                {**params, "locked_sensors": sorted(sensors)},
+            )
+        ).all()
+    )
+
+
 async def apply_event(
     session: Any,
     event: dict[str, Any],
@@ -2160,7 +2181,7 @@ async def apply_event(
                     "r.enabled, r.on_statuses, r.delay_s, r.escalation_after_s, "
                     "r.escalation_channel_ids FROM alert_state s "
                     "JOIN alert_rules r ON r.id = s.rule_id WHERE s.sensor_id = :s "
-                    "FOR UPDATE OF s"
+                    "ORDER BY s.rule_id FOR UPDATE OF s"  # [1.9] ascending primary key
                 ),
                 {"s": sid},
             )

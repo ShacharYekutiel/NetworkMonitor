@@ -96,7 +96,11 @@ chat acknowledge (device, then the sensor) and the sensor deletes (group, device
 then the `DELETE`), **[1.9]** the port importance mark (`PUT …/ports/{if}/importance`: group, device first, then the
 `port_importance_overrides` row — a child of the device — and the port's sensors `FOR UPDATE` / `DELETE`; before,
 the unmark held the override row and then the sensor while `DELETE devices` / `groups` cascades sensors → override
-rows, `tests/test_next_port_unmark_lock_order.py`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
+rows, `tests/test_next_port_unmark_lock_order.py`), **[1.9]** the "left maintenance" / "left flapping" passes (the
+candidates' devices, their sensors `FOR KEY SHARE`, then the suppressed `alert_state` rows `ORDER BY rule_id,
+sensor_id FOR UPDATE`; before, the rows came first in the plan's order and deadlocked with `DELETE devices` cascading
+sensor by sensor over the same rows, `tests/test_next_left_suppressed_lock_order.py`; `apply_event` locks a sensor's
+rows `ORDER BY rule_id`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
 `FOR KEY SHARE` (the event's foreign key), the order opposite to `DELETE sensors` (40P01). The engine's own steps are
 also serialized by its in-process lock; the order matters against the API, the poller and the deletes. Reproducers:
 `tests/test_next_delete_alert_lock_order.py`, `test_next_delete_sensor_lock_order.py`,
