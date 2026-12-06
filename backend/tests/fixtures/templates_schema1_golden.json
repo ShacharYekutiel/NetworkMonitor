@@ -3840,6 +3840,701 @@
   },
   {
    "description": {
+    "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, disk, temperatures, fan and power sensor status, power supply and fan state, active ports. Every Onyx / MLNX-OS model, including InfiniBand switches (InfiniBand-specific state is not monitored).",
+    "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, דיסק, טמפרטורות, מצב חיישני מאווררים והספק, מצב ספקי כוח ומאווררים, פורטים פעילים. כל דגמי Onyx / MLNX-OS, כולל מתגי InfiniBand (מצב ייעודי ל-InfiniBand אינו מנוטר)."
+   },
+   "entries": [
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Ping",
+      "he": "פינג"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "ping",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "System",
+      "he": "מערכת"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "snmp_system",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "CPU Load",
+      "he": "עומס מעבד"
+     },
+     "notes": "HOST-RESOURCES hrProcessorLoad (standard). Onyx support not documented: created only when the probe answers.",
+     "probe": true,
+     "type": "snmp_cpu",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Memory",
+      "he": "זיכרון"
+     },
+     "notes": "HOST-RESOURCES hrStorageRam (standard). Onyx support not documented: created only when the probe answers.",
+     "probe": true,
+     "type": "snmp_memory",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {
+      "storage_descr": "/"
+     },
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Disk /",
+      "he": "דיסק /"
+     },
+     "notes": "HOST-RESOURCES hrStorage '/' (standard); the partition name on Onyx is a guess: created only when found.",
+     "probe": true,
+     "type": "snmp_disk",
+     "when": []
+    },
+    {
+     "channels": [
+      {
+       "down_max": 85,
+       "key": "value",
+       "warning_max": 70
+      }
+     ],
+     "confidence": "low",
+     "config": {
+      "unit": "°C",
+      "value_type": "gauge"
+     },
+     "entity_sensor_scale": true,
+     "filters": [
+      {
+       "in": [
+        8
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": null,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 16,
+     "name": {
+      "en": "Temperature {label}",
+      "he": "טמפרטורה {label}"
+     },
+     "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard). Onyx documents temperature / fan / power sensor entities in ENTITY-MIB; the sensor table itself is not confirmed. Board sensors (9-digit entPhysicalIndex) come before transceivers (10-digit).",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {
+      "value_map": {
+       "1": {
+        "status": "up",
+        "text": "ok"
+       },
+       "2": {
+        "status": "warning",
+        "text": "unavailable"
+       },
+       "3": {
+        "status": "down",
+        "text": "nonoperational"
+       }
+      },
+      "value_map_default": "warning",
+      "value_type": "enum"
+     },
+     "filters": [
+      {
+       "in": [
+        3,
+        4,
+        5,
+        6,
+        10
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": 300,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 32,
+     "name": {
+      "en": "{label} status",
+      "he": "{label} מצב"
+     },
+     "notes": "ENTITY-SENSOR-MIB (standard): fan (rpm) and power sensors. Onyx support not confirmed.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {
+      "value_map": {
+       "1": {
+        "status": "warning",
+        "text": "unknown"
+       },
+       "2": {
+        "status": "down",
+        "text": "disabled"
+       },
+       "3": {
+        "status": "up",
+        "text": "enabled"
+       },
+       "4": {
+        "status": "warning",
+        "text": "testing"
+       }
+      },
+      "value_map_default": "warning",
+      "value_type": "enum"
+     },
+     "filters": [
+      {
+       "in": [
+        6,
+        7
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.47.1.1.1.1.5"
+      }
+     ],
+     "interval_s": 300,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 16,
+     "name": {
+      "en": "{label} state",
+      "he": "{label} מצב תפעולי"
+     },
+     "notes": "ENTITY-STATE-MIB (RFC 4268, standard). Onyx ships MELLANOX-ENTITY-STATE-MIB (PSU insertion traps), which extends it; polling support not confirmed.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.131.1.1.1.3"
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "exclude_if_types": [
+      1,
+      24,
+      53,
+      131,
+      136
+     ],
+     "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+     "include_name_regex": null,
+     "kind": "snmp_interfaces",
+     "max": 64,
+     "notes": "",
+     "oper_up_only": true
+    }
+   ],
+   "file": "mellanox/mellanox_onyx.yaml",
+   "id": "mellanox_onyx",
+   "match": [
+    {
+     "any_open_ports": null,
+     "device_classes": null,
+     "enterprises": null,
+     "requires_snmp": true,
+     "sys_descr_regex": null,
+     "sys_object_id_prefixes": [
+      "1.3.6.1.4.1.33049.1.1.1"
+     ],
+     "vendors": null
+    },
+    {
+     "any_open_ports": null,
+     "device_classes": null,
+     "enterprises": [
+      33049
+     ],
+     "requires_snmp": true,
+     "sys_descr_regex": "\\bOnyx\\b|MLNX-?OS|,SWv\\d",
+     "sys_object_id_prefixes": null,
+     "vendors": null
+    }
+   ],
+   "name": {
+    "en": "Mellanox / NVIDIA Onyx (MLNX-OS)",
+    "he": "Mellanox / NVIDIA Onyx (MLNX-OS)"
+   },
+   "overrides_builtin": false,
+   "priority": 50,
+   "replaces": [],
+   "requires_snmp": true,
+   "source": "builtin",
+   "vendor": "mellanox",
+   "verified": false,
+   "verified_note": "Not verified: no device or SNMP walk available yet",
+   "version": 1
+  },
+  {
+   "description": {
+    "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, disk, temperatures, fan and power sensor status, active ports. Any Cumulus Linux release and switch model (Mellanox / NVIDIA Spectrum and others).",
+    "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, דיסק, טמפרטורות, מצב חיישני מאווררים והספק, פורטים פעילים. כל גרסה של Cumulus Linux וכל דגם מתג (Mellanox / NVIDIA Spectrum ואחרים)."
+   },
+   "entries": [
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Ping",
+      "he": "פינג"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "ping",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "System",
+      "he": "מערכת"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "snmp_system",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "medium",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "CPU Load",
+      "he": "עומס מעבד"
+     },
+     "notes": "HOST-RESOURCES hrProcessorLoad (standard; listed by NVIDIA, present in a published Cumulus 4.2.1 walk).",
+     "probe": true,
+     "type": "snmp_cpu",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "medium",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Memory",
+      "he": "זיכרון"
+     },
+     "notes": "HOST-RESOURCES hrStorageRam (standard; 'Physical memory' in a published Cumulus 4.2.1 walk). Linux counts cache as used.",
+     "probe": true,
+     "type": "snmp_memory",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "medium",
+     "config": {
+      "storage_descr": "/"
+     },
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Disk /",
+      "he": "דיסק /"
+     },
+     "notes": "HOST-RESOURCES hrStorage '/' (present in a published Cumulus 4.2.1 walk).",
+     "probe": true,
+     "type": "snmp_disk",
+     "when": []
+    },
+    {
+     "channels": [
+      {
+       "down_max": 85,
+       "key": "value",
+       "warning_max": 70
+      }
+     ],
+     "confidence": "medium",
+     "config": {
+      "unit": "°C",
+      "value_type": "gauge"
+     },
+     "entity_sensor_scale": true,
+     "filters": [
+      {
+       "in": [
+        8
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": null,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 16,
+     "name": {
+      "en": "Temperature {label}",
+      "he": "טמפרטורה {label}"
+     },
+     "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard): listed by NVIDIA for Cumulus (entity_sensor_pp.py). Row layout and scale unconfirmed: scaled per row by entPhySensorScale/Precision.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+    },
+    {
+     "channels": [],
+     "confidence": "medium",
+     "config": {
+      "value_map": {
+       "1": {
+        "status": "up",
+        "text": "ok"
+       },
+       "2": {
+        "status": "warning",
+        "text": "unavailable"
+       },
+       "3": {
+        "status": "down",
+        "text": "nonoperational"
+       }
+      },
+      "value_map_default": "warning",
+      "value_type": "enum"
+     },
+     "filters": [
+      {
+       "in": [
+        3,
+        4,
+        5,
+        6,
+        10
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": 300,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 32,
+     "name": {
+      "en": "{label} status",
+      "he": "{label} מצב"
+     },
+     "notes": "ENTITY-SENSOR-MIB (standard, listed by NVIDIA for Cumulus): fan (rpm) and power-supply sensors.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "exclude_if_types": [
+      1,
+      24,
+      53,
+      131,
+      136
+     ],
+     "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+     "include_name_regex": null,
+     "kind": "snmp_interfaces",
+     "max": 64,
+     "notes": "",
+     "oper_up_only": true
+    }
+   ],
+   "file": "mellanox/nvidia_cumulus.yaml",
+   "id": "nvidia_cumulus",
+   "match": [
+    {
+     "any_open_ports": null,
+     "device_classes": null,
+     "enterprises": [
+      40310
+     ],
+     "requires_snmp": true,
+     "sys_descr_regex": null,
+     "sys_object_id_prefixes": null,
+     "vendors": null
+    },
+    {
+     "any_open_ports": null,
+     "device_classes": null,
+     "enterprises": null,
+     "requires_snmp": true,
+     "sys_descr_regex": "Cumulus Linux|\\bSMP Cumulus\\b|-cl-\\d+-(amd64|arm64|armhf)\\b|\\+cl\\d+\\.\\d",
+     "sys_object_id_prefixes": null,
+     "vendors": null
+    }
+   ],
+   "name": {
+    "en": "NVIDIA Cumulus Linux switch",
+    "he": "מתג NVIDIA Cumulus Linux"
+   },
+   "overrides_builtin": false,
+   "priority": 50,
+   "replaces": [],
+   "requires_snmp": true,
+   "source": "builtin",
+   "vendor": "nvidia",
+   "verified": false,
+   "verified_note": "Not verified: no device or SNMP walk available yet",
+   "version": 1
+  },
+  {
+   "description": {
+    "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, temperatures, fan and power sensor status, active ports. Any SONiC build and platform (Mellanox / NVIDIA Spectrum and others).",
+    "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, טמפרטורות, מצב חיישני מאווררים והספק, פורטים פעילים. כל גרסה ופלטפורמה של SONiC (Mellanox / NVIDIA Spectrum ואחרות)."
+   },
+   "entries": [
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Ping",
+      "he": "פינג"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "ping",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "System",
+      "he": "מערכת"
+     },
+     "notes": "",
+     "probe": false,
+     "type": "snmp_system",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "CPU Load",
+      "he": "עומס מעבד"
+     },
+     "notes": "HOST-RESOURCES hrProcessorLoad (standard, answered by the Net-SNMP master agent); not documented by SONiC: created only when the probe answers.",
+     "probe": true,
+     "type": "snmp_cpu",
+     "when": []
+    },
+    {
+     "channels": [],
+     "confidence": "low",
+     "config": {},
+     "interval_s": null,
+     "kind": "sensor",
+     "name": {
+      "en": "Memory",
+      "he": "זיכרון"
+     },
+     "notes": "HOST-RESOURCES hrStorageRam (standard); not documented by SONiC: created only when the probe answers.",
+     "probe": true,
+     "type": "snmp_memory",
+     "when": []
+    },
+    {
+     "channels": [
+      {
+       "down_max": 85,
+       "key": "value",
+       "warning_max": 70
+      }
+     ],
+     "confidence": "medium",
+     "config": {
+      "unit": "°C",
+      "value_type": "gauge"
+     },
+     "entity_sensor_scale": true,
+     "filters": [
+      {
+       "in": [
+        8
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": null,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 16,
+     "name": {
+      "en": "Temperature {label}",
+      "he": "טמפרטורה {label}"
+     },
+     "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard): listed by sonic-snmpagent. Which rows come first (board or transceiver) is unconfirmed.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+    },
+    {
+     "channels": [],
+     "confidence": "medium",
+     "config": {
+      "value_map": {
+       "1": {
+        "status": "up",
+        "text": "ok"
+       },
+       "2": {
+        "status": "warning",
+        "text": "unavailable"
+       },
+       "3": {
+        "status": "down",
+        "text": "nonoperational"
+       }
+      },
+      "value_map_default": "warning",
+      "value_type": "enum"
+     },
+     "filters": [
+      {
+       "in": [
+        3,
+        4,
+        5,
+        6,
+        10
+       ],
+       "not_in": null,
+       "oid": "1.3.6.1.2.1.99.1.1.1.1"
+      }
+     ],
+     "interval_s": 300,
+     "kind": "snmp_table",
+     "label2_oid": null,
+     "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+     "max": 32,
+     "name": {
+      "en": "{label} status",
+      "he": "{label} מצב"
+     },
+     "notes": "ENTITY-SENSOR-MIB (standard, listed by sonic-snmpagent): fan (rpm) and power sensors.",
+     "percent_of_column": null,
+     "skip_zero": false,
+     "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+    },
+    {
+     "channels": [],
+     "confidence": null,
+     "exclude_if_types": [
+      1,
+      24,
+      53,
+      131,
+      136
+     ],
+     "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+     "include_name_regex": null,
+     "kind": "snmp_interfaces",
+     "max": 64,
+     "notes": "",
+     "oper_up_only": true
+    }
+   ],
+   "file": "mellanox/sonic.yaml",
+   "id": "sonic",
+   "match": [
+    {
+     "any_open_ports": null,
+     "device_classes": null,
+     "enterprises": null,
+     "requires_snmp": true,
+     "sys_descr_regex": "SONiC Software Version|\\bSONiC\\.\\d",
+     "sys_object_id_prefixes": null,
+     "vendors": null
+    }
+   ],
+   "name": {
+    "en": "SONiC switch",
+    "he": "מתג SONiC"
+   },
+   "overrides_builtin": false,
+   "priority": 50,
+   "replaces": [],
+   "requires_snmp": true,
+   "source": "builtin",
+   "vendor": "sonic",
+   "verified": false,
+   "verified_note": "Not verified: no device or SNMP walk available yet",
+   "version": 1
+  },
+  {
+   "description": {
     "en": "Ping, system, CPU, memory, temperature, voltage, fans and active interfaces",
     "he": "פינג, מערכת, מעבד, זיכרון, טמפרטורה, מתח, מאווררים וממשקים פעילים"
    },
@@ -4856,7 +5551,7 @@
   ]
  },
  "user": {
-  "builtin_count": 19,
+  "builtin_count": 22,
   "errors": [],
   "order": [
    "opnsense",
@@ -4872,8 +5567,11 @@
    "hpe_arubaos_switch",
    "hpe_comware",
    "hpe_ilo",
+   "mellanox_onyx",
    "mikrotik_routeros",
+   "nvidia_cumulus",
    "paloalto_panos",
+   "sonic",
    "nas_server",
    "generic_snmp",
    "http_server",
@@ -4893,11 +5591,14 @@
    "hpe_comware",
    "hpe_ilo",
    "http_server",
+   "mellanox_onyx",
    "mikrotik_routeros",
    "nas_server",
+   "nvidia_cumulus",
    "opnsense",
    "paloalto_panos",
    "printer",
+   "sonic",
    "unifi_ap"
   ],
   "templates": [
@@ -8590,6 +9291,281 @@
    },
    {
     "description": {
+     "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, disk, temperatures, fan and power sensor status, power supply and fan state, active ports. Every Onyx / MLNX-OS model, including InfiniBand switches (InfiniBand-specific state is not monitored).",
+     "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, דיסק, טמפרטורות, מצב חיישני מאווררים והספק, מצב ספקי כוח ומאווררים, פורטים פעילים. כל דגמי Onyx / MLNX-OS, כולל מתגי InfiniBand (מצב ייעודי ל-InfiniBand אינו מנוטר)."
+    },
+    "entries": [
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Ping",
+       "he": "פינג"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "ping",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "System",
+       "he": "מערכת"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "snmp_system",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "CPU Load",
+       "he": "עומס מעבד"
+      },
+      "notes": "HOST-RESOURCES hrProcessorLoad (standard). Onyx support not documented: created only when the probe answers.",
+      "probe": true,
+      "type": "snmp_cpu",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Memory",
+       "he": "זיכרון"
+      },
+      "notes": "HOST-RESOURCES hrStorageRam (standard). Onyx support not documented: created only when the probe answers.",
+      "probe": true,
+      "type": "snmp_memory",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {
+       "storage_descr": "/"
+      },
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Disk /",
+       "he": "דיסק /"
+      },
+      "notes": "HOST-RESOURCES hrStorage '/' (standard); the partition name on Onyx is a guess: created only when found.",
+      "probe": true,
+      "type": "snmp_disk",
+      "when": []
+     },
+     {
+      "channels": [
+       {
+        "down_max": 85,
+        "key": "value",
+        "warning_max": 70
+       }
+      ],
+      "confidence": "low",
+      "config": {
+       "unit": "°C",
+       "value_type": "gauge"
+      },
+      "entity_sensor_scale": true,
+      "filters": [
+       {
+        "in": [
+         8
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": null,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 16,
+      "name": {
+       "en": "Temperature {label}",
+       "he": "טמפרטורה {label}"
+      },
+      "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard). Onyx documents temperature / fan / power sensor entities in ENTITY-MIB; the sensor table itself is not confirmed. Board sensors (9-digit entPhysicalIndex) come before transceivers (10-digit).",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {
+       "value_map": {
+        "1": {
+         "status": "up",
+         "text": "ok"
+        },
+        "2": {
+         "status": "warning",
+         "text": "unavailable"
+        },
+        "3": {
+         "status": "down",
+         "text": "nonoperational"
+        }
+       },
+       "value_map_default": "warning",
+       "value_type": "enum"
+      },
+      "filters": [
+       {
+        "in": [
+         3,
+         4,
+         5,
+         6,
+         10
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": 300,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 32,
+      "name": {
+       "en": "{label} status",
+       "he": "{label} מצב"
+      },
+      "notes": "ENTITY-SENSOR-MIB (standard): fan (rpm) and power sensors. Onyx support not confirmed.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {
+       "value_map": {
+        "1": {
+         "status": "warning",
+         "text": "unknown"
+        },
+        "2": {
+         "status": "down",
+         "text": "disabled"
+        },
+        "3": {
+         "status": "up",
+         "text": "enabled"
+        },
+        "4": {
+         "status": "warning",
+         "text": "testing"
+        }
+       },
+       "value_map_default": "warning",
+       "value_type": "enum"
+      },
+      "filters": [
+       {
+        "in": [
+         6,
+         7
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.47.1.1.1.1.5"
+       }
+      ],
+      "interval_s": 300,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 16,
+      "name": {
+       "en": "{label} state",
+       "he": "{label} מצב תפעולי"
+      },
+      "notes": "ENTITY-STATE-MIB (RFC 4268, standard). Onyx ships MELLANOX-ENTITY-STATE-MIB (PSU insertion traps), which extends it; polling support not confirmed.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.131.1.1.1.3"
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "exclude_if_types": [
+       1,
+       24,
+       53,
+       131,
+       136
+      ],
+      "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+      "include_name_regex": null,
+      "kind": "snmp_interfaces",
+      "max": 64,
+      "notes": "",
+      "oper_up_only": true
+     }
+    ],
+    "file": "mellanox/mellanox_onyx.yaml",
+    "id": "mellanox_onyx",
+    "match": [
+     {
+      "any_open_ports": null,
+      "device_classes": null,
+      "enterprises": null,
+      "requires_snmp": true,
+      "sys_descr_regex": null,
+      "sys_object_id_prefixes": [
+       "1.3.6.1.4.1.33049.1.1.1"
+      ],
+      "vendors": null
+     },
+     {
+      "any_open_ports": null,
+      "device_classes": null,
+      "enterprises": [
+       33049
+      ],
+      "requires_snmp": true,
+      "sys_descr_regex": "\\bOnyx\\b|MLNX-?OS|,SWv\\d",
+      "sys_object_id_prefixes": null,
+      "vendors": null
+     }
+    ],
+    "name": {
+     "en": "Mellanox / NVIDIA Onyx (MLNX-OS)",
+     "he": "Mellanox / NVIDIA Onyx (MLNX-OS)"
+    },
+    "overrides_builtin": true,
+    "priority": 50,
+    "replaces": [],
+    "requires_snmp": true,
+    "source": "user",
+    "vendor": "mellanox",
+    "verified": false,
+    "verified_note": "Not verified: no device or SNMP walk available yet",
+    "version": 1
+   },
+   {
+    "description": {
      "en": "Ping, system, CPU, memory, temperature, voltage, fans and active interfaces",
      "he": "פינג, מערכת, מעבד, זיכרון, טמפרטורה, מתח, מאווררים וממשקים פעילים"
     },
@@ -8875,6 +9851,230 @@
    },
    {
     "description": {
+     "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, disk, temperatures, fan and power sensor status, active ports. Any Cumulus Linux release and switch model (Mellanox / NVIDIA Spectrum and others).",
+     "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, דיסק, טמפרטורות, מצב חיישני מאווררים והספק, פורטים פעילים. כל גרסה של Cumulus Linux וכל דגם מתג (Mellanox / NVIDIA Spectrum ואחרים)."
+    },
+    "entries": [
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Ping",
+       "he": "פינג"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "ping",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "System",
+       "he": "מערכת"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "snmp_system",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "medium",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "CPU Load",
+       "he": "עומס מעבד"
+      },
+      "notes": "HOST-RESOURCES hrProcessorLoad (standard; listed by NVIDIA, present in a published Cumulus 4.2.1 walk).",
+      "probe": true,
+      "type": "snmp_cpu",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "medium",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Memory",
+       "he": "זיכרון"
+      },
+      "notes": "HOST-RESOURCES hrStorageRam (standard; 'Physical memory' in a published Cumulus 4.2.1 walk). Linux counts cache as used.",
+      "probe": true,
+      "type": "snmp_memory",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "medium",
+      "config": {
+       "storage_descr": "/"
+      },
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Disk /",
+       "he": "דיסק /"
+      },
+      "notes": "HOST-RESOURCES hrStorage '/' (present in a published Cumulus 4.2.1 walk).",
+      "probe": true,
+      "type": "snmp_disk",
+      "when": []
+     },
+     {
+      "channels": [
+       {
+        "down_max": 85,
+        "key": "value",
+        "warning_max": 70
+       }
+      ],
+      "confidence": "medium",
+      "config": {
+       "unit": "°C",
+       "value_type": "gauge"
+      },
+      "entity_sensor_scale": true,
+      "filters": [
+       {
+        "in": [
+         8
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": null,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 16,
+      "name": {
+       "en": "Temperature {label}",
+       "he": "טמפרטורה {label}"
+      },
+      "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard): listed by NVIDIA for Cumulus (entity_sensor_pp.py). Row layout and scale unconfirmed: scaled per row by entPhySensorScale/Precision.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+     },
+     {
+      "channels": [],
+      "confidence": "medium",
+      "config": {
+       "value_map": {
+        "1": {
+         "status": "up",
+         "text": "ok"
+        },
+        "2": {
+         "status": "warning",
+         "text": "unavailable"
+        },
+        "3": {
+         "status": "down",
+         "text": "nonoperational"
+        }
+       },
+       "value_map_default": "warning",
+       "value_type": "enum"
+      },
+      "filters": [
+       {
+        "in": [
+         3,
+         4,
+         5,
+         6,
+         10
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": 300,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 32,
+      "name": {
+       "en": "{label} status",
+       "he": "{label} מצב"
+      },
+      "notes": "ENTITY-SENSOR-MIB (standard, listed by NVIDIA for Cumulus): fan (rpm) and power-supply sensors.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "exclude_if_types": [
+       1,
+       24,
+       53,
+       131,
+       136
+      ],
+      "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+      "include_name_regex": null,
+      "kind": "snmp_interfaces",
+      "max": 64,
+      "notes": "",
+      "oper_up_only": true
+     }
+    ],
+    "file": "mellanox/nvidia_cumulus.yaml",
+    "id": "nvidia_cumulus",
+    "match": [
+     {
+      "any_open_ports": null,
+      "device_classes": null,
+      "enterprises": [
+       40310
+      ],
+      "requires_snmp": true,
+      "sys_descr_regex": null,
+      "sys_object_id_prefixes": null,
+      "vendors": null
+     },
+     {
+      "any_open_ports": null,
+      "device_classes": null,
+      "enterprises": null,
+      "requires_snmp": true,
+      "sys_descr_regex": "Cumulus Linux|\\bSMP Cumulus\\b|-cl-\\d+-(amd64|arm64|armhf)\\b|\\+cl\\d+\\.\\d",
+      "sys_object_id_prefixes": null,
+      "vendors": null
+     }
+    ],
+    "name": {
+     "en": "NVIDIA Cumulus Linux switch",
+     "he": "מתג NVIDIA Cumulus Linux"
+    },
+    "overrides_builtin": true,
+    "priority": 50,
+    "replaces": [],
+    "requires_snmp": true,
+    "source": "user",
+    "vendor": "nvidia",
+    "verified": false,
+    "verified_note": "Not verified: no device or SNMP walk available yet",
+    "version": 1
+   },
+   {
+    "description": {
      "en": "Ping, system, CPU, sessions, HA state and active interfaces",
      "he": "פינג, מערכת, מעבד, סשנים, מצב HA וממשקים פעילים"
     },
@@ -9066,6 +10266,202 @@
     "vendor": "paloalto",
     "verified": false,
     "verified_note": "",
+    "version": 1
+   },
+   {
+    "description": {
+     "en": "NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs only, anything the switch does not answer is skipped. Ping, system, CPU, memory, temperatures, fan and power sensor status, active ports. Any SONiC build and platform (Mellanox / NVIDIA Spectrum and others).",
+     "he": "טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, טמפרטורות, מצב חיישני מאווררים והספק, פורטים פעילים. כל גרסה ופלטפורמה של SONiC (Mellanox / NVIDIA Spectrum ואחרות)."
+    },
+    "entries": [
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Ping",
+       "he": "פינג"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "ping",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "System",
+       "he": "מערכת"
+      },
+      "notes": "",
+      "probe": false,
+      "type": "snmp_system",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "CPU Load",
+       "he": "עומס מעבד"
+      },
+      "notes": "HOST-RESOURCES hrProcessorLoad (standard, answered by the Net-SNMP master agent); not documented by SONiC: created only when the probe answers.",
+      "probe": true,
+      "type": "snmp_cpu",
+      "when": []
+     },
+     {
+      "channels": [],
+      "confidence": "low",
+      "config": {},
+      "interval_s": null,
+      "kind": "sensor",
+      "name": {
+       "en": "Memory",
+       "he": "זיכרון"
+      },
+      "notes": "HOST-RESOURCES hrStorageRam (standard); not documented by SONiC: created only when the probe answers.",
+      "probe": true,
+      "type": "snmp_memory",
+      "when": []
+     },
+     {
+      "channels": [
+       {
+        "down_max": 85,
+        "key": "value",
+        "warning_max": 70
+       }
+      ],
+      "confidence": "medium",
+      "config": {
+       "unit": "°C",
+       "value_type": "gauge"
+      },
+      "entity_sensor_scale": true,
+      "filters": [
+       {
+        "in": [
+         8
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": null,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 16,
+      "name": {
+       "en": "Temperature {label}",
+       "he": "טמפרטורה {label}"
+      },
+      "notes": "ENTITY-SENSOR-MIB (RFC 3433, standard): listed by sonic-snmpagent. Which rows come first (board or transceiver) is unconfirmed.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+     },
+     {
+      "channels": [],
+      "confidence": "medium",
+      "config": {
+       "value_map": {
+        "1": {
+         "status": "up",
+         "text": "ok"
+        },
+        "2": {
+         "status": "warning",
+         "text": "unavailable"
+        },
+        "3": {
+         "status": "down",
+         "text": "nonoperational"
+        }
+       },
+       "value_map_default": "warning",
+       "value_type": "enum"
+      },
+      "filters": [
+       {
+        "in": [
+         3,
+         4,
+         5,
+         6,
+         10
+        ],
+        "not_in": null,
+        "oid": "1.3.6.1.2.1.99.1.1.1.1"
+       }
+      ],
+      "interval_s": 300,
+      "kind": "snmp_table",
+      "label2_oid": null,
+      "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+      "max": 32,
+      "name": {
+       "en": "{label} status",
+       "he": "{label} מצב"
+      },
+      "notes": "ENTITY-SENSOR-MIB (standard, listed by sonic-snmpagent): fan (rpm) and power sensors.",
+      "percent_of_column": null,
+      "skip_zero": false,
+      "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+     },
+     {
+      "channels": [],
+      "confidence": null,
+      "exclude_if_types": [
+       1,
+       24,
+       53,
+       131,
+       136
+      ],
+      "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+      "include_name_regex": null,
+      "kind": "snmp_interfaces",
+      "max": 64,
+      "notes": "",
+      "oper_up_only": true
+     }
+    ],
+    "file": "mellanox/sonic.yaml",
+    "id": "sonic",
+    "match": [
+     {
+      "any_open_ports": null,
+      "device_classes": null,
+      "enterprises": null,
+      "requires_snmp": true,
+      "sys_descr_regex": "SONiC Software Version|\\bSONiC\\.\\d",
+      "sys_object_id_prefixes": null,
+      "vendors": null
+     }
+    ],
+    "name": {
+     "en": "SONiC switch",
+     "he": "מתג SONiC"
+    },
+    "overrides_builtin": true,
+    "priority": 50,
+    "replaces": [],
+    "requires_snmp": true,
+    "source": "user",
+    "vendor": "sonic",
+    "verified": false,
+    "verified_note": "Not verified: no device or SNMP walk available yet",
     "version": 1
    },
    {
@@ -9511,6 +10907,6 @@
     "version": 1
    }
   ],
-  "user_count": 19
+  "user_count": 22
  }
 }

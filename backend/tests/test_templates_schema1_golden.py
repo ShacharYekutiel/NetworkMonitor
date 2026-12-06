@@ -13,6 +13,12 @@ schema-2 change and is committed. It holds:
 The test re-computes all of it with the current loader and requires deep equality. The fixture is
 never regenerated to make a loader change pass: a difference is a schema-1 regression. (To create
 it in the first place: `python -m tests.test_templates_schema1_golden --write`.)
+
+[1.8.1 merge] main 1.8.1 shipped three new schema-1 templates (mellanox/mellanox_onyx.yaml,
+nvidia_cumulus.yaml, sonic.yaml). Their entries (and the `user` section's counts / order that
+follow from them) were computed with main's own loader on main's library, which has no schema-2
+change; the 19 earlier entries, `errors` and `constants` were checked identical there and are
+unchanged here. The fixture was not rewritten from this branch's loader.
 """
 
 from __future__ import annotations
