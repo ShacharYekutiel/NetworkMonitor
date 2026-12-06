@@ -231,7 +231,19 @@ async def app(rt: Runtime) -> Any:
 
 @pytest.fixture
 async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
+    await reset_between_tests(rt, app)
+    yield
+
+
+async def reset_between_tests(rt: Runtime, app: Any) -> None:
+    """The `clean` fixture: the shared runtime back to a fresh install between two tests."""
     await rt.drain()
+    if getattr(rt, "operations", None) is not None:
+        # [ops] the throttled summaries / frames an earlier test scheduled go out NOW: after the
+        # TRUNCATE below the user ids restart at 1, and a late summary of that test's user 2..n
+        # reached the next test's hub listeners as another user's frame
+        # (test_ops_qa_sched::test_scheduled_report_run, after test_ops_qa_scale's 20 users)
+        await rt.operations.idle()
     conn = await asyncpg.connect(_plain(rt.settings.database_url))
     try:
         for attempt in range(5):
@@ -289,7 +301,6 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     if rt.maintenance is not None:
         rt.maintenance.reset_state()
         await rt.maintenance.reload()
-    yield
 
 
 @pytest.fixture

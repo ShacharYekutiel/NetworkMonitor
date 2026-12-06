@@ -775,6 +775,8 @@ class OperationsService:
         self._next_flush = 0.0
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
+        # held by a loop pass while it sends the throttled frames / summaries, and by `idle`
+        self._send_lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._closing = False
         self._last_warn = 0.0
@@ -1127,12 +1129,12 @@ class OperationsService:
                 nxt = due if nxt is None else min(nxt, due)
         return None if nxt is None else max(0.0, nxt - now)
 
-    async def _send_due_summaries(self, now: float) -> float | None:
+    async def _send_due_summaries(self, now: float, force: bool = False) -> float | None:
         nxt: float | None = None
         iv = self.frame_interval_s
         for uid in list(self._summary_due):
             due = self._last_summary.get(uid, 0.0) + iv
-            if due > now:
+            if due > now and not force:
                 nxt = due if nxt is None else min(nxt, due)
                 continue
             self._summary_due.discard(uid)
@@ -1164,6 +1166,22 @@ class OperationsService:
             "unseen_failed": int(r.unseen_failed),
             "unseen_partial": int(r.unseen_partial),
         }
+
+    async def idle(self) -> None:
+        """Tests (between two tests, after `rt.drain()`): the frames and summaries still
+        waiting for their interval go out now and the dirty values are written, so nothing
+        scheduled before this call is sent after it returns. Waits for a loop pass that is
+        sending (it holds `_send_lock` across its summary queries). The next test reuses user
+        and operation ids (TRUNCATE ... RESTART IDENTITY): a late summary of an earlier test's
+        user would reach that test's frame listeners as another user's frame."""
+        async with self._send_lock:
+            for h in list(self._frames):
+                if h.finished:
+                    self._frames.discard(h)
+                else:
+                    self._send_now(h)
+            await self._send_due_summaries(time.monotonic(), force=True)
+        await self.flush()
 
     def schedule_summary(self, user_id: int) -> None:
         """seen / dismiss (API): a summary frame within one interval."""
@@ -1498,11 +1516,14 @@ class OperationsService:
     async def _iteration(self) -> None:
         now = time.monotonic()
         await self._refresh_roles(now)
+        async with self._send_lock:  # `idle` waits for these sends
+            frames_wait = self._send_due_frames(now)
+            summaries_wait = await self._send_due_summaries(now)
         waits = [
             w
             for w in (
-                self._send_due_frames(now),
-                await self._send_due_summaries(now),
+                frames_wait,
+                summaries_wait,
                 (max(0.0, self._next_flush - now) if (self._dirty or self._unfinished) else None),
             )
             if w is not None
