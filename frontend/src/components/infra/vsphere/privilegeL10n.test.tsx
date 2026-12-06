@@ -113,8 +113,10 @@ describe('privilege notes', () => {
     const ro = report({ state: 'read_only', method: 'sql_permissions', excess: [], digest: null,
       notes: ['agent_own_jobs', 'databases_skipped: 2'] }); // prettier-ignore
     const { unmount } = render(<PrivilegeReportView report={ro} source="db" />);
-    const line = screen.getByTestId('priv-note');
-    expect(line).toHaveAttribute('data-note', 'agent_own_jobs');
+    const agent = () =>
+      screen.getAllByTestId('priv-note').find((l) => l.dataset.note === 'agent_own_jobs')!;
+    const line = agent();
+    expect(line).toHaveAttribute('data-tone', 'info');
     expect(line).toHaveTextContent(
       'This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs.',
     );
@@ -123,11 +125,79 @@ describe('privilege notes', () => {
     unmount();
     await i18n.changeLanguage('he');
     render(<PrivilegeReportView report={ro} source="db" />);
-    const heLine = screen.getByTestId('priv-note');
+    const heLine = agent();
     expect(within(heLine).getByText(/ליצור ולנהל משימות SQL Agent משלו/)).toBeTruthy();
     expect(hebrewOnly(heLine.textContent ?? '', ['NetworkMonitor', 'SQL Agent', 'Agent'])).toBe(
       true,
     );
+  });
+});
+
+describe('SQL Server database notes (shown, not filtered out)', () => {
+  const dbs = ['qa_hr', 'qa_fin', 'sales', 'hr2', 'ops', 'arch', 'old'];
+  const sql = report({ state: 'read_only', method: 'sql_permissions', excess: [], digest: null,
+    notes: ['databases_skipped: 3', ...dbs.map((d) => `database_unreadable: ${d}`),
+      'database_not_checked: we]ird'] }); // prettier-ignore
+  const lines = (): Record<string, HTMLElement> =>
+    Object.fromEntries(screen.getAllByTestId('priv-note').map((l) => [l.dataset.note, l]));
+
+  it('en: one line per note, its tone, its data within the report limits', () => {
+    render(<PrivilegeReportView report={sql} source="db" />);
+    const l = lines();
+    expect(Object.keys(l)).toEqual([
+      'databases_skipped',
+      'database_unreadable',
+      'database_not_checked',
+    ]);
+    expect(l.databases_skipped).toHaveAttribute('data-tone', 'info');
+    expect(l.databases_skipped).toHaveTextContent(
+      'Information: databases left out by the skip rule',
+    );
+    expect(l.databases_skipped).toHaveTextContent('kept out of this check: 3.');
+    expect(within(l.databases_skipped).queryByTestId('priv-note-data')).toBeNull();
+    expect(l.database_unreadable).toHaveAttribute('data-tone', 'warning');
+    expect(l.database_unreadable).toHaveTextContent('Warning: some databases could not be checked');
+    // the first five names (the entity limit of an excess entry), then a count
+    expect(within(l.database_unreadable).getByTestId('priv-note-data')).toHaveTextContent(
+      'Databases: qa_hr, qa_fin, sales, hr2, ops and 2 more',
+    );
+    expect(l.database_not_checked).toHaveAttribute('data-tone', 'warning');
+    expect(l.database_not_checked).toHaveTextContent('Warning: some databases were not checked');
+    expect(l.database_not_checked).toHaveTextContent('Databases: we]ird');
+    expect(screen.getByTestId('vs-priv-state')).toHaveAttribute('data-state', 'read_only');
+    expect(screen.queryByTestId('vs-priv-blocking')).toBeNull();
+  });
+
+  it('he: the same notes in Hebrew, the names and the count kept as data', async () => {
+    await i18n.changeLanguage('he');
+    render(<PrivilegeReportView report={sql} source="db" />);
+    const l = lines();
+    expect(l.databases_skipped).toHaveTextContent(
+      'לידיעה: מסדי נתונים שכלל הדילוג השאיר מחוץ לבדיקה',
+    );
+    expect(l.database_unreadable).toHaveTextContent('אזהרה: לא ניתן היה לבדוק חלק ממסדי הנתונים');
+    expect(l.database_unreadable).toHaveTextContent('qa_hr, qa_fin, sales, hr2, ops ועוד שניים');
+    expect(l.database_not_checked).toHaveTextContent('אזהרה: חלק ממסדי הנתונים לא נבדקו');
+    expect(l.database_unreadable).toHaveAttribute('data-tone', 'warning');
+    expect(l.databases_skipped).toHaveAttribute('data-tone', 'info');
+    for (const line of Object.values(l)) {
+      expect(hebrewOnly(line.textContent ?? '', [...dbs, 'we]ird', 'SQL'])).toBe(true);
+    }
+  });
+
+  it('the database list refused: a warning line without data', () => {
+    render(
+      <PrivilegeReportView report={report({ notes: ['databases_unreadable'] })} source="db" />,
+    );
+    const line = screen.getByTestId('priv-note');
+    expect(line).toHaveAttribute('data-note', 'databases_unreadable');
+    expect(line).toHaveAttribute('data-tone', 'warning');
+    expect(line).toHaveTextContent('Warning: the list of databases could not be read');
+  });
+
+  it('a caller that shows a note itself can leave it out (the skip-rule line of the SQL card)', () => {
+    render(<PrivilegeReportView report={sql} source="db" omitNotes={['databases_skipped']} />);
+    expect(Object.keys(lines())).toEqual(['database_unreadable', 'database_not_checked']);
   });
 });
 
@@ -160,5 +230,26 @@ describe('infra_attr_change event', () => {
     expect(text).toBe('QA-FS01: התפקיד עבר מהצומת NODE-2 לצומת NODE-3');
     expect(hebrewOnly(text, ['QA-FS01', 'NODE-2', 'NODE-3'])).toBe(true);
     expect(result.current({ ...ev, message_l10n: null })).toBe(ev.message);
+  });
+
+  it('infra_object_change (and every other infra kind): the same field, he', async () => {
+    const obj: NmEvent = {
+      ...ev,
+      kind: 'infra_object_change' as NmEvent['kind'],
+      message: 'VM x: powered off (powered off by u)',
+      message_l10n: {
+        en: 'VM x: powered off (powered off by u)',
+        he: 'מכונה וירטואלית x: מצב ההפעלה: כבוי (כובה על ידי u)',
+      },
+    };
+    const { result, rerender } = renderHook(() => useEventMessage());
+    expect(result.current(obj)).toBe('VM x: powered off (powered off by u)');
+    await i18n.changeLanguage('he');
+    rerender();
+    expect(result.current(obj)).toBe('מכונה וירטואלית x: מצב ההפעלה: כבוי (כובה על ידי u)');
+    expect(hebrewOnly(result.current(obj), ['x', 'u'])).toBe(true);
+    const older: NmEvent = { ...obj }; // no text of the server's own: the key is absent
+    delete older.message_l10n;
+    expect(result.current(older)).toBe(obj.message);
   });
 });

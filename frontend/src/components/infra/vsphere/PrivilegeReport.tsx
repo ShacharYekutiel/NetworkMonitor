@@ -4,7 +4,11 @@
 // dialog (S1-F2) and the vCenter card (S1-F3). [infra-S2] the same view for an ONTAP account
 // (`source="storage"`: the vendor-specific hints in ONTAP words, and the `notes` information line).
 import { useTranslation } from 'react-i18next';
-import { privilegeNotesOf } from '../../../api/infraStorage';
+import {
+  PRIVILEGE_NOTE_NAMES_MAX,
+  PRIVILEGE_NOTE_TONE,
+  privilegeNoteItemsOf,
+} from '../../../api/infraStorage';
 import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { serverText, useInfraT } from '../../../i18n/infra';
 import { formatDateTime } from '../../../lib/format';
@@ -53,12 +57,15 @@ export function PrivilegeReportView({
   report,
   title = true,
   source = 'vsphere',
+  omitNotes = [],
 }: {
   report: PrivilegeReport;
   /** show the "Account privileges" heading */
   title?: boolean;
   /** [infra-S2] [infra-S3] [infra-S5] whose account: the vendor-specific hints follow it */
   source?: 'vsphere' | 'storage' | 'winrm' | 'db' | 'exchange';
+  /** notes the caller shows itself (the SQL instance card's own skip-rule line) */
+  omitNotes?: string[];
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -75,7 +82,7 @@ export function PrivilegeReportView({
               ? `s6.priv.${k}`
               : `s1.priv.${k}`,
     );
-  const notes = privilegeNotesOf(report);
+  const notes = privilegeNoteItemsOf(report).filter((x) => !omitNotes.includes(x.note));
   const missing = (((report as { notes?: unknown }).notes as unknown[] | undefined) ?? [])
     .filter((x): x is string => typeof x === 'string' && x.startsWith('missing: '))
     .map((x) => x.slice('missing: '.length));
@@ -133,20 +140,49 @@ export function PrivilegeReportView({
           </ul>
         </div>
       )}
-      {/* every note is information (its title says so): never a warning, an error or a block */}
-      {notes.map((n) => (
-        <div
-          key={n}
-          role="note"
-          className="grid gap-1 rounded-lg border border-line px-3 py-2 text-[13px]"
-          data-testid="priv-note"
-          data-note={n}
-          data-tone="info"
-        >
-          <span className="font-medium">{ti(`s2.priv.note.${n}.title`)}</span>
-          <span className="text-ink-muted">{ti(`s2.priv.note.${n}.body`)}</span>
-        </div>
-      ))}
+      {/* a note never blocks: information (its title says so), or a warning when the check could
+          not see part of the rights (PRIVILEGE_NOTE_TONE); a note's data (database names) shown as
+          the excess entities are: the first five, then a count */}
+      {notes.map(({ note: n, values }) => {
+        const tone = PRIVILEGE_NOTE_TONE[n];
+        const count = n === 'databases_skipped' ? (values[0] ?? '') : null;
+        const names = count === null ? values : [];
+        const more = names.length - PRIVILEGE_NOTE_NAMES_MAX;
+        return (
+          <div
+            key={n}
+            role="note"
+            className={cx(
+              'grid gap-1 rounded-lg border px-3 py-2 text-[13px]',
+              tone === 'warning' ? 'border-status-warning bg-status-warning-soft' : 'border-line',
+            )}
+            data-testid="priv-note"
+            data-note={n}
+            data-tone={tone}
+          >
+            <span
+              className={cx(
+                'inline-flex items-center gap-1 font-medium',
+                tone === 'warning' && 'text-status-warning',
+              )}
+            >
+              {tone === 'warning' && <StatusGlyph status="warning" />}
+              {ti(`s2.priv.note.${n}.title`)}
+            </span>
+            <span className="text-ink-muted">
+              {ti(`s2.priv.note.${n}.body`, { n: count ?? '' })}
+            </span>
+            {names.length > 0 && (
+              <span className="text-ink-muted" data-testid="priv-note-data">
+                {ti('s2.priv.noteData', {
+                  list: names.slice(0, PRIVILEGE_NOTE_NAMES_MAX).join(', '),
+                })}
+                {more > 0 && <> {ti('s1.priv.more', { count: more })}</>}
+              </span>
+            )}
+          </div>
+        );
+      })}
       {/* [infra-S6] approved commands the account cannot run (`missing: <cmdlet>`): never blocking */}
       {missing.length > 0 && (
         <div
