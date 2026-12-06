@@ -791,3 +791,209 @@ async def test_result_keeps_its_credential_across_a_plan_reload(
     release.set()
     await task
     assert [it.credential_ref for it in items] == ["profile:1"]
+
+
+# ---------------------------------------------------------------- run_soon while starting
+class _ToggleRt:
+    """Scheduling without a database, with real area toggles (`_any_on`)."""
+
+    infra_load = None
+
+    def __init__(self) -> None:
+        self.on: dict[str, bool] = {"infra_servers": True}
+        outer = self
+
+        class Features:
+            @staticmethod
+            def enabled(name: str) -> bool:
+                return outer.on.get(name, False)
+
+        self.features = Features()
+
+
+def _starting_collector(plan: Any) -> tuple[Any, asyncio.Event, list[set[int]]]:
+    """A collector whose start (`begin`) waits in its plan reload until `gate` is set — the
+    window of a feature switched ON while the collector is still starting. The reload reads the
+    plan (the bindings in the database) before it waits, as the real one does; nothing runs in
+    the background (the test reads the due times: due at the clock's `now` = collected at the
+    loop's next pass)."""
+    from netmon.infra.collector.runtime import Plan
+
+    c = _spread_collector(_ToggleRt())
+    gate = asyncio.Event()
+    reloads: list[set[int]] = []
+
+    async def reload() -> None:
+        snap = Plan(units=dict(plan.units))  # what the database held when the reload read it
+        reloads.append({u.binding_id for u in snap.units.values()})
+        if len(reloads) == 1:
+            await gate.wait()  # the start's reload, slow (a busy database)
+        c.install_plan(snap)
+
+    async def nothing() -> None:
+        return None
+
+    async def no_loop() -> None:
+        await asyncio.Event().wait()
+
+    c.reload = reload
+    c.load_settings = nothing
+    c.kerberos_conf = nothing
+    c._loop = no_loop  # noqa: SLF001
+    c.writer.on_final = nothing
+    return c, gate, reloads
+
+
+def _late_binding(bid: int) -> int:
+    """A binding id whose (device, source) is placed late in the first-collection window (so
+    "due at once" and "spread" cannot coincide)."""
+    from netmon.infra.collector.runtime import spread_fraction
+
+    assert spread_fraction(bid, "synthetic") > 0.2
+    return bid
+
+
+async def test_bind_while_the_collector_starts_runs_at_once() -> None:
+    """i17 candidate (1): an area switched ON, the collector still starting (`running` False);
+    a binding created and bound then (its `run_soon` arrives before the collector is up, after
+    the start's reload read the bindings) is collected at once when the collector is up — not
+    at the next plan reload (RELOAD_S) plus its spread."""
+    plan = _spread_plan(0)
+    c, gate, reloads = _starting_collector(plan)
+    start = asyncio.create_task(c.feature_changed("infra_servers", True))
+    await asyncio.sleep(0)
+    assert reloads == [set()] and not c.running  # starting: the reload read no binding yet
+    bid = _late_binding(7)
+    plan.units.update(_spread_plan(1, first_binding=bid).units)  # POST …/bindings committed
+    c.run_binding_soon(bid)  # its run_soon while the collector starts
+    gate.set()
+    await start
+    await c.idle()
+    try:
+        assert c.running
+        assert _first_due(c).get(bid) == 1000.0, (_first_due(c), reloads)
+    finally:
+        await c.end()
+
+
+async def test_soon_requests_while_starting_are_deduplicated_and_bounded() -> None:
+    plan = _spread_plan(0)
+    c, gate, reloads = _starting_collector(plan)
+    c.settings["infra_first_collection_burst"] = 3
+    start = asyncio.create_task(c.feature_changed("infra_servers", True))
+    await asyncio.sleep(0)
+    a, b, d, e = (_late_binding(x) for x in (7, 10, 17, 18))
+    for bid in (a, b, d, e):
+        plan.units.update(_spread_plan(1, first_binding=bid).units)
+    for _ in range(5):
+        c.run_binding_soon(a)  # repeated: one entry
+    c.run_binding_soon(b, first=False)
+    c.run_binding_soon(b)  # "sync now" stays never-spread
+    c.run_binding_soon(d)
+    c.run_binding_soon(e)  # over the bound (the burst): left to the start's spread
+    assert c._soon_pending == {a: True, b: False, d: True}  # noqa: SLF001
+    gate.set()
+    await start
+    await c.idle()
+    try:
+        assert len(reloads) == 2  # the start's reload, then one for all the queued requests
+        due = _first_due(c)
+        assert due[a] == due[b] == due[d] == 1000.0
+        assert 1000.0 < due[e] < 1060.0  # in the plan, spread within its first interval
+        assert c._soon_pending == {}  # noqa: SLF001
+    finally:
+        await c.end()
+
+
+async def test_soon_requests_dropped_when_the_feature_goes_off() -> None:
+    plan = _spread_plan(0)
+    c, gate, reloads = _starting_collector(plan)
+    gate.set()  # no wait: the collector is simply not running (start timed out, or not yet)
+    bid = _late_binding(7)
+    plan.units.update(_spread_plan(1, first_binding=bid).units)
+    c.run_binding_soon(bid)
+    assert c._soon_pending == {bid: True}  # noqa: SLF001
+    c.rt.on["infra_servers"] = False  # the last area OFF
+    await c.feature_changed("infra_servers", False)
+    assert c._soon_pending == {}  # noqa: SLF001
+    c.run_binding_soon(bid)  # everything OFF: nothing to queue for
+    assert c._soon_pending == {}  # noqa: SLF001
+    # ON again: the binding gets the start's spread, not a stale "at once"
+    c.rt.on["infra_servers"] = True
+    n = len(reloads)
+    await c.feature_changed("infra_servers", True)
+    await c.idle()
+    try:
+        assert len(reloads) == n + 1  # the start's reload only
+        assert 1000.0 < _first_due(c)[bid] < 1060.0
+    finally:
+        await c.end()
+
+
+async def test_soon_request_for_a_binding_deleted_while_queued() -> None:
+    plan = _spread_plan(0)
+    c, gate, reloads = _starting_collector(plan)
+    start = asyncio.create_task(c.feature_changed("infra_servers", True))
+    await asyncio.sleep(0)
+    plan.units.update(_spread_plan(1, first_binding=7).units)
+    c.run_binding_soon(7)
+    for key in [k for k, u in plan.units.items() if u.binding_id == 7]:
+        del plan.units[key]  # deleted before the collector is up
+    gate.set()
+    await start
+    await c.idle()
+    try:
+        assert c.running and c._due == {} and c._soon_pending == {}  # noqa: SLF001
+        assert c.due_groups(2000.0) == []
+    finally:
+        await c.end()
+
+
+@requires_db
+async def test_bind_during_the_feature_start_is_collected_promptly(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    syn_templates: None,
+    counting: list[str],
+) -> None:
+    """The same with the database and the background loop: the area switched ON (the toggle is
+    already visible to requests) while the collector's start is still reading the plan; a bind
+    then; its first collection runs within seconds of the collector being up."""
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    real_reload = c.reload
+    gate = asyncio.Event()
+    waiting = asyncio.Event()
+    calls = [0]
+
+    async def reload() -> None:
+        calls[0] += 1
+        await real_reload()
+        if calls[0] == 1:
+            waiting.set()
+            await gate.wait()  # the start's reload has read the plan; still starting
+
+    c.reload = reload  # type: ignore[method-assign]
+    old = rt.infra_collector
+    rt.infra_collector = c
+    rt.features.values["infra_servers"] = True
+    start = asyncio.create_task(c.feature_changed("infra_servers", True))
+    try:
+        await asyncio.wait_for(waiting.wait(), 30)
+        d = await make_device(admin, host="10.1.1.9")
+        r = await admin.post(f"/api/devices/{d['id']}/bindings", json={"template_id": "qa_syn"})
+        assert r.status_code == 201, r.text
+        assert not c.running
+        counting.clear()  # the bind's own probe / preview do not count
+        gate.set()
+        await start
+        for _ in range(100):  # 5 s of real time; the fake clock never reaches RELOAD_S
+            if counting:
+                break
+            await asyncio.sleep(0.05)
+        assert sorted(counting) == ["other", "rows"], c._due  # noqa: SLF001
+    finally:
+        gate.set()
+        rt.features.values.pop("infra_servers", None)
+        await c.end()
+        rt.infra_collector = old
