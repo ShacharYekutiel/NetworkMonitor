@@ -22,6 +22,7 @@ import { timeZones } from '../lib/maintenance';
 import { portSettingsErrors } from '../lib/ports';
 import { Navigate, useSearchParams } from 'react-router';
 import { FeaturesTab } from '../components/features/FeaturesTab';
+import { SectionBoundary } from '../components/SectionBoundary';
 import { AuditRetentionCard, IngestTab } from '../components/features/IngestSettings';
 import { ImportantPortsCard, SensorEventNoiseCard } from '../components/settings/NoiseSettings';
 import { LdapTab } from '../components/features/LdapSettings';
@@ -493,38 +494,108 @@ export function SettingsPage() {
       <ErrorBox error={q.error} />
       {q.data && tab === 'general' && (
         <>
-          <GeneralCard settings={q.data} />
-          <PortsCard settings={q.data} />
-          <SensorEventNoiseCard settings={q.data} />
-          <ImportantPortsCard settings={q.data} />
-          <SmtpCard settings={q.data} />
+          <SectionBoundary name="GeneralCard" resetKey={tab}>
+            <GeneralCard settings={q.data} />
+          </SectionBoundary>
+          <SectionBoundary name="PortsCard" resetKey={tab}>
+            <PortsCard settings={q.data} />
+          </SectionBoundary>
+          <SectionBoundary name="SensorEventNoiseCard" resetKey={tab}>
+            <SensorEventNoiseCard settings={q.data} />
+          </SectionBoundary>
+          <SectionBoundary name="ImportantPortsCard" resetKey={tab}>
+            <ImportantPortsCard settings={q.data} />
+          </SectionBoundary>
+          <SectionBoundary name="SmtpCard" resetKey={tab}>
+            <SmtpCard settings={q.data} />
+          </SectionBoundary>
           {/* [severity] only while the feature is on (its switch is in Features) */}
           {featuresFromSettings(q.data).alert_severity && (
-            <Card title={t('severity.mapping.title')} anchor={cardAnchor('severity')}>
-              <SeverityMappingEditor />
-            </Card>
+            <SectionBoundary name="SeverityMapping" resetKey={tab}>
+              <Card title={t('severity.mapping.title')} anchor={cardAnchor('severity')}>
+                <SeverityMappingEditor />
+              </Card>
+            </SectionBoundary>
           )}
-          <SecurityCard settings={q.data} />
+          <SectionBoundary name="SecurityCard" resetKey={tab}>
+            <SecurityCard settings={q.data} />
+          </SectionBoundary>
         </>
       )}
-      {q.data && tab === 'features' && <FeaturesTab settings={q.data} />}
-      {q.data && tab === 'ingest' && <IngestTab settings={q.data} />}
-      {q.data && tab === 'siem' && <SiemTab settings={q.data} />}
-      {q.data && tab === 'ldap' && <LdapTab settings={q.data} />}
-      {q.data && tab === 'sso' && <SsoTab settings={q.data} />}
-      {tab === 'connectionProfiles' && <ConnectionProfilesTab />}
-      {q.data && tab === 'backup' && <BackupSettingsTab settings={q.data} />}
-      {q.data && tab === 'flows' && <FlowSettingsTab settings={q.data} />}
-      {q.data && tab === 'newDevices' && <NewDeviceSettingsTab settings={q.data} />}
-      {q.data && tab === 'reports' && <ReportSettingsTab settings={q.data} />}
-      {q.data && tab === 'noc' && <NocTab settings={q.data} />}
-      {q.data && tab === 'chatAck' && <ChatAckSettingsTab settings={q.data} />}
-      {q.data && tab === 'assistant' && <AssistantSettingsTab settings={q.data} />}
+      {q.data && tab === 'features' && (
+        <SectionBoundary name="settings-features" resetKey={tab}>
+          <FeaturesTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'ingest' && (
+        <SectionBoundary name="settings-ingest" resetKey={tab}>
+          <IngestTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'siem' && (
+        <SectionBoundary name="settings-siem" resetKey={tab}>
+          <SiemTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'ldap' && (
+        <SectionBoundary name="settings-ldap" resetKey={tab}>
+          <LdapTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'sso' && (
+        <SectionBoundary name="settings-sso" resetKey={tab}>
+          <SsoTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {tab === 'connectionProfiles' && (
+        <SectionBoundary name="settings-connectionProfiles" resetKey={tab}>
+          <ConnectionProfilesTab />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'backup' && (
+        <SectionBoundary name="settings-backup" resetKey={tab}>
+          <BackupSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'flows' && (
+        <SectionBoundary name="settings-flows" resetKey={tab}>
+          <FlowSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'newDevices' && (
+        <SectionBoundary name="settings-newDevices" resetKey={tab}>
+          <NewDeviceSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'reports' && (
+        <SectionBoundary name="settings-reports" resetKey={tab}>
+          <ReportSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'noc' && (
+        <SectionBoundary name="settings-noc" resetKey={tab}>
+          <NocTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'chatAck' && (
+        <SectionBoundary name="settings-chatAck" resetKey={tab}>
+          <ChatAckSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'assistant' && (
+        <SectionBoundary name="settings-assistant" resetKey={tab}>
+          <AssistantSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
       {q.data && tab === 'audit' && (
         <>
-          <FeatureToggleCard names={['audit']} settings={q.data} />
+          <SectionBoundary name="settings-audit" resetKey={tab}>
+            <FeatureToggleCard names={['audit']} settings={q.data} />
+          </SectionBoundary>
           <FeatureSection feature="audit" settings={q.data}>
-            <AuditRetentionCard settings={q.data} />
+            <SectionBoundary name="AuditRetentionCard" resetKey={tab}>
+              <AuditRetentionCard settings={q.data} />
+            </SectionBoundary>
           </FeatureSection>
         </>
       )}

@@ -2933,5 +2933,10 @@
     "shortHostAfter": ". Change its address to the FQDN, or the sign-in may fail. The binding can still be created.",
     "shortHostNoName": "Kerberos needs the device's full DNS name (FQDN), but this device is registered by a short name. Change its address to the FQDN, or the sign-in may fail.",
     "shortHostToast": "Bound. Kerberos needs the device's full DNS name: change “{{host}}” to the FQDN, or the sign-in may fail."
+  },
+  "boundary": {
+    "title": "This section could not be shown",
+    "body": "An error occurred in this part of the page. The rest of the page still works. Try again, or reload the page; if it repeats, report the text below.",
+    "retry": "Try again"
   }
 }

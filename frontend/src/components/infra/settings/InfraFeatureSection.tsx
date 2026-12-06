@@ -18,6 +18,7 @@ import { Toggle, useSaveSettings } from '../../features/common';
 import { Card, ConfirmDialog, cx, ErrorBox } from '../../ui';
 import { useToast } from '../../toast';
 import { InfraLimits } from './InfraLimits';
+import { SectionBoundary } from '../../SectionBoundary';
 import { InfraProtections, INFRA_PROTECTIONS_ANCHOR } from './InfraProtections';
 
 export function InfraFeatureSection({ settings }: { settings: Settings }) {
@@ -149,9 +150,13 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
         {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
         {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && (
           <>
-            <InfraProtections settings={settings} />
+            <SectionBoundary name="infra-protections">
+              <InfraProtections settings={settings} />
+            </SectionBoundary>
             {/* IT-X7: collapsed, admins (this page is admin-only) */}
-            <InfraLimits settings={settings} />
+            <SectionBoundary name="infra-limits">
+              <InfraLimits settings={settings} />
+            </SectionBoundary>
           </>
         )}
       </Card>
