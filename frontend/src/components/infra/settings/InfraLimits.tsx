@@ -50,6 +50,10 @@ export const LIMITS: Limit[] = [
   // IT-X27 first-collection spread (data-model § Lag measurement "First-collection spread")
   { key: 'infra_first_collection_spread_s', def: 60, min: 0, max: 600, unit: 's', since: 'IT-X27' },
   { key: 'infra_first_collection_burst', def: 10, min: 1, max: 10_000, since: 'IT-X27' },
+  // the unbind's bounded lock loop (architecture § IT.3.14), shown when the server has them
+  { key: 'infra_unbind_max_rounds', def: 3, min: 1, max: 20, since: 'IT.3.14' },
+  { key: 'infra_unbind_max_restarts', def: 3, min: 0, max: 5, since: 'IT.3.14' },
+  { key: 'infra_unbind_backoff_ms', def: 50, min: 0, max: 1000, unit: 'ms', since: 'IT.3.14' },
 ];
 
 export function automaticOf(settings: object): Automatic | null {
