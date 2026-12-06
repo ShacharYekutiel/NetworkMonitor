@@ -6934,7 +6934,7 @@ Nine **binding-only** types are added, one per source (design § 3.1 (c)): `win_
 |---|---|---|
 | `infra_sync` | an instance-set sync added ≥ 6 or removed / paused any instances, or hit its cap | `Instance sync on SRV1 (Windows services): 12 added, 1 no longer present` |
 | `infra_collection` | a (device, source) collection changed state ok ↔ failed, or entered / left back-off | `WinRM collection failed on SRV1: authentication failed (paused 1 h to avoid locking the account)` |
-| `infra_attr_change` | an attribute with `track: event` changed (debounced, § Instance sets) | `DB03: mounted_on EX1 → EX2` |
+| `infra_attr_change` | an attribute with `track: event` changed (debounced, § Instance sets) | `DB03: mounted_on EX1 → EX2` — **[infra-owner] l10n (68b24b14):** stored in English like every message; the API adds `Event.message_l10n` (en / he) parsed from it at read time (api.md § [infra-F0] Type changes); nothing stored |
 | `infra_binding_version` | a binding's detected product version changed, or variants switched | `SQL Server on DB1 is now 16.0.4135; 3 queries switched variant` |
 
 All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to viewers like other events.
@@ -7645,7 +7645,7 @@ rules and the relations read from it.
 | name | varchar(256) | NOT NULL |
 | parent_ref | varchar(64) | NULL — the inventory parent (folder / cluster / resource pool) |
 | attributes | jsonb | NOT NULL DEFAULT '{}' — the fixed attribute list of the type (below); ≤ 8 KiB per row (larger values truncated, `attributes._truncated = true`) |
-| conditions | jsonb | NOT NULL DEFAULT '{}' — `{"<condition>": {"state": "warning" \| "down", "since": iso, "detail": str ≤ 200}}`, only conditions currently met (§ Inventory conditions) |
+| conditions | jsonb | NOT NULL DEFAULT '{}' — `{"<condition>": {"state": "warning" \| "down", "since": iso, "detail": str ≤ 200, "detail_l10n": {"en", "he"} (each ≤ 200)}}`, only conditions currently met (§ Inventory conditions). **[infra-owner] l10n (68b24b14):** `detail_l10n` written beside `detail` (= its `en`) by every vSphere condition; a condition written before has none until re-evaluated (the API then answers `{en: detail, he: detail}`) |
 | device_id | integer | NULL FK `devices.id` ON DELETE SET NULL — the device this object **is** (a promoted VM, a host device, a linked existing device); `UNIQUE (device_id)` where not null (one device ↔ one object) |
 | first_seen, last_seen | timestamptz | NOT NULL |
 | deleted_at | timestamptz | NULL — the object no longer exists in vCenter ("no longer exists", never removed at once) |
@@ -8482,7 +8482,7 @@ a changed domain password never locks the account through many servers).
 | account_kind | text | NULL `CHECK (account_kind IN ('domain','local','service'))` |
 | privilege_state | text | NOT NULL DEFAULT 'not_checked' `CHECK (privilege_state IN ('not_checked','read_only','excess','unknown'))` |
 | privileges_excess | jsonb | NOT NULL DEFAULT '[]' — `[{"privilege": "registry write: HKLM\\…" \| "member of Administrators", "entities": [], "more": 0}]`, sorted |
-| privilege_notes | jsonb | NOT NULL DEFAULT '[]' — e.g. `uac_filtered` (a local administrator whose remote token is filtered) |
+| privilege_notes | jsonb | NOT NULL DEFAULT '[]' — `uac_filtered` (a local administrator whose remote token is filtered), and (S4 cluster access) `cluster_access_unknown`, `cluster_access_via_group_unknown` — the full list (`winrm/privileges.py` `NOTES`) |
 | privileges_digest | char(64) | NULL |
 | privileges_checked_at | timestamptz | NULL |
 | privilege_method | text | NULL — `check_access` \| `none` |
@@ -8774,7 +8774,7 @@ TLS trust → `422 secret_required`, no connection. No credential → `error_ste
 | machine_name | varchar(256) | NULL — the VNN for the FCI `cluster_role` match (`Network Name` resource; architecture § IT.10.9) |
 | topology | text | NULL `CHECK (topology IN ('standalone','fci','ag_replica','fci_ag'))` |
 | encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated (always `mandatory` with pytds 1.17.1; `strict` kept in the CHECK for a later client) |
-| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code) |
+| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code); `privilege_notes` may hold `database_unreadable: <db>`, `databases_skipped: <count>`, and **[infra-owner] `agent_own_jobs`** (owner item 58: information only, never in `privileges_excess` or the digest; architecture § IT.10.7). `privileges_excess[].privilege` stays the English entry; its en / he text (`privilege_l10n`) is derived at read time, not stored |
 | ag_offers | jsonb | NOT NULL DEFAULT '[]' — AGs found on this replica and not yet a device: `[{"ag": name, "listener": dns name \| null}]` (item 22) |
 
 Created with the binding (bind transaction), deleted with it. Privileges: the shared `infra/privileges` rules

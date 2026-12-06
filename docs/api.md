@@ -5579,6 +5579,9 @@ present, additive): `KioskScreen.dashboards` / `rotation_s`, `KioskView.rotation
 reply's new keys, and the admin `Settings` object (`GET` / `PUT /api/settings`): every [teams-T] / [dash-D1] /
 [infra-F0] settings key and `settings_automatic` (§ [infra-F0] Settings below) are always present, at their defaults
 while the features are OFF (QA's "OFF is today" golden lists each of them in `NEW_SETTINGS`).
+**[infra-owner] l10n (68b24b14), as built:** `Event.message_l10n` (row below) is also always present — `null` on
+every network event — so network event answers and frames gain one key. Pending the network lead's confirmation of
+this exception (otherwise the server must omit the key when `null`; the client already reads an absent key as `null`).
 
 | Type | Change |
 |---|---|
@@ -5587,6 +5590,7 @@ while the features are OFF (QA's "OFF is today" golden lists each of them in `NE
 | `Sensor` | binding-only sensors carry `binding: {id, template_id, template_name} \| null` (null until F0-07a fills it, and for detached / collection-status sensors) and `stretched_interval_s: number \| null`; other sensors carry neither key |
 | Template list items (`GET /api/device-templates`) | schema-1 items unchanged. Schema-2 items: **exactly** the `ServiceTemplateListItem` shape below (a summary; the full normalised template is `GET /api/device-templates/{id}`). Listed only while their `requires.feature` is ON. A schema-2 item carries **no** `entries`, `match`, `priority` or `requires_snmp` (schema-1 keys): a client tells the two apart by `schema === 2`, and "apply template" (`POST /api/devices/{id}/apply-template`) offers schema-1 items only — a service template is bound (`POST /api/devices/{id}/bindings`) |
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` (a new value, not a new key) |
+| `Event` (`GET /api/events`, `GET /api/sensors/{id}/events`, device incident `messages`, home dashboard `recent_events`, WebSocket `event.created` / `event.updated`) | **[infra-owner] l10n (68b24b14):** **`message_l10n: L10n \| null`** — the message in en / he where the server can say it in both languages, built **at read time** from the stored message (`services/serialize.py` `event_out`; the stored `message` stays English, data-model § [infra-F0] Event kinds). Today only kind **`infra_attr_change`** (texts `infra/sets/attrs.py` `MESSAGES`: change / repeated / opening; the label and values are data, a tracked attribute's name in Hebrew where known, e.g. the cluster role's `OwnerNode` "the role moved from node X to node Y"); `en` equals `message`. `null` for every other kind, and for an `infra_attr_change` message that does not parse (e.g. cut at 4000 characters). The client shows `message_l10n[lang]` when non-null, else `message`. **As built the key is always present (`null`)**, also on network events — an exception to the general rule above (see the note there) |
 
 ### [infra-F0] Settings (`GET` / `PUT /api/settings`, admin)
 
@@ -6011,11 +6015,19 @@ sent on sockets.
 type PrivilegeReport = {
   state: "not_checked" | "read_only" | "excess" | "unknown";
   method: "has_privilege_on_entities" | "fetch_user_privileges" | "none" | null;
-  excess: { privilege: string; entities: string[]; more: number }[];   // sorted by privilege; entities ≤ 5 names
+  excess: { privilege: string; entities: string[]; more: number;       // sorted by privilege; entities ≤ 5 names
+            privilege_l10n?: L10n | null }[];
+      // [infra-owner] l10n (68b24b14): `privilege_l10n` = the entry in en / he, built at read time from the stored
+      // English `privilege` (names inside it — group, role, database, permission, path, query — are data, the same in
+      // both languages). Present (L10n or null) on the WinRM (S3, with the S4 cluster entry), ONTAP (S2) and SQL
+      // Server (S5) reports; null = an entry this build does not recognise (the client shows `privilege`); absent on
+      // the vSphere (privilege ids stay codes) and Exchange (cmdlet names) reports. `privilege` and `digest` unchanged
   digest: string | null;                     // SHA-256 of the sorted excess privilege ids; what an acceptance names
   checked_at: string | null;
   blocking: boolean;                         // true = collection is blocked now (excess, not accepted, protection ON)
   message_l10n: L10n };                      // "The account has 14 privileges beyond read: …" / "Privileges could not be read …"
+                                             // [infra-owner] l10n: for WinRM / ONTAP / SQL reports `he` lists the
+                                             // entries' Hebrew texts (first 5, as `en`)
 type VsphereSource = {
   binding_id: number; device_id: number; device_name: string;
   api_type: "VirtualCenter" | "HostAgent" | null; version: string | null; build: string | null;
@@ -6067,6 +6079,10 @@ type InfraObject = {
   cluster: { ref: string; name: string } | null;
   datastores: { ref: string; name: string }[];   // VMs / hosts: resolved server-side (same join as host / cluster); [] otherwise
   conditions: Record<string, { state: "warning" | "down"; since: string; detail: string; detail_l10n: L10n }>;
+      // [infra-owner] l10n (68b24b14): `detail_l10n` is always present; every vSphere condition (power_off_unexpected
+      // sources user / user_unnamed / guest / unknown / maintenance, snapshot_age, heartbeat_lost, tools_not_running,
+      // guest_disk_full) is stored with its Hebrew text (values — user name, days, tools state, % — are data).
+      // A condition stored before then, until it is re-evaluated: `{en: detail, he: detail}`. `detail` = `detail_l10n.en`
   status: "up" | "warning" | "down";         // worst condition state; "up" when none
   device: { id: number; name: string } | null;                      // promoted / host device
   first_seen: string; last_seen: string; deleted_at: string | null };
@@ -6440,7 +6456,7 @@ credential of its own; nodes use theirs).
 | `Device` / `TreeDevice` | a node device's `infra_source`-like mark is **not** added; the cluster membership is visible through `GET /api/infra/relations?device_id=` (F0) and the cluster card |
 | `Binding.detected_facts` | `Record<string, string \| boolean> \| null` — declared template facts (S4-04, data-model § [infra-S4] Schema-2 additions: `facts`) are booleans, e.g. `{"cluster_member": true}`; probe facts stay strings. A fact is set only by an ok, not-truncated result and never flips to false on an error; absent = never determined |
 | `CollectionState` of the cluster device | `via_device_id: number \| null`, `via_device_name: string \| null` — the node that served (present only on cluster devices) |
-| `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access` |
+| `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access`. **[infra-owner] l10n (68b24b14):** both are information lines that never block (UI texts `infra.s2.priv.note.<code>`, en / he; the WinRM check writes exactly `uac_filtered` and these two); the entry's `privilege_l10n` is `{"en": "cluster full access", "he": "גישה מלאה לאשכול"}` |
 | Event list | `infra_vendor_event` rows with prefix `Cluster` carry `vendor.subject` = the node name |
 | `WinrmHost` (`GET /api/infra/servers`, `/{device_id}`; reading S4-F1, 46ca724) | gains **`cluster_member: {"cluster_device_id": number \| null, "cluster_name": string \| null} \| null`** — `null` = not known to be a cluster node; otherwise: when the device has a `member_of` relation to a `windows_failover_cluster` device (S4) → that device's id and its stored cluster name (`infra_cluster_sources.cluster_name`, else the device name); else, when its `windows_server` binding's S4-04 fact `cluster_member` is true (the `ClusSvc` probe) → both `null` ("in a failover cluster, not set up yet" — the probe reads no cluster name: `MSCluster` needs cluster read access the server binding does not assume). Derived **in the page statement** (LEFT JOINs on the binding's `detected_facts` and the relation; no statement per row). `GET /api/infra/servers` gains the filter **`cluster_member=true \| false`** and the sort **`sort=cluster_member`** (members first, then name) for the seed picker |
 
@@ -6507,7 +6523,7 @@ frame, audit value, export or log carries a password, a connection string, or a 
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"db"`; `password_set`; `credentials.warnings` may hold `kdc_required_with_sso` (Kerberos, as S3) and `browser_ignored`. **`encrypt`:** the only accepted value is `"mandatory"`; the UI lists `"strict"` **disabled** with the text "not supported by NetworkMonitor yet" / "עדיין לא נתמך ב-NetworkMonitor" and never sends it (the server answers `422 strict_not_supported` if a client does). `auth: "service_identity"` where `capabilities.db_service_identity.available` is false → `422 not_available_here` (`message_l10n` carries the reason) |
 | `GET /api/infra/kinds` response | `capabilities` gains **`db_service_identity: {"available": boolean, "reason": string \| null}`** — present while `infra_applications` is ON; **the same shape and the same condition** as `winrm_service_identity` ([infra-S3]: native Windows install, service under a domain account (gMSA), SSPI usable; reasons `not_windows` / `container` / `sspi_missing` / `builtin_account` / `not_domain_account`); evaluated once at start-up |
 | `QueryKindInfo` | entry `sql_query` (`safety_class: "R2"`, `user_authorable: "switch"`, `installed: false` without pytds) |
-| `PrivilegeReport` | `method` gains `"sql_permissions"` |
+| `PrivilegeReport` | `method` gains `"sql_permissions"`. `notes` may hold `database_unreadable: <db>` (that database's reads refused, or its name cannot be quoted by our `USE`), `databases_skipped: <count>` (owner item 40, a count only) and **[infra-owner] l10n (68b24b14) `agent_own_jobs`** (owner item 58, decided ב (b)): the login is a member of a SQL Agent role in `msdb` (`SQLAgentUserRole` / `SQLAgentReaderRole` / `SQLAgentOperatorRole`, read `agent_roles`, architecture § IT.10.7), which also lets it create and run its own Agent jobs. **Information only:** never an `excess` entry, not in the digest, never blocking, never changes `state`; absent when `msdb` is skipped by the item-40 rule or the read is refused. Shown as an information line (not a warning) in the `db` connection test result and the bind dialog's report. `excess[].privilege_l10n` ([infra-S1] Types) for the entries `server role <role>`, `server permission <permission>`, `<db>: role <role>`, `<db>: <permission>` — on `SqlSource` and `SqlPreview` (see the conntest row in § Endpoints for the connection test) |
 | `BindingPreview` | **`sql: SqlPreview \| null`** — non-null for `mssql_instance`; always present (`null`) for other schema-2 templates |
 | `Channel` (sensor channels in sensor / binding answers) | gains **`effective_thresholds: {"<bound>": {"value": number \| null, "source": "sensor" \| "param" \| "setting", "setting": string, "param": string \| null}}`** (as built, a723971) — present **only** on a channel whose template bound follows a setting (data-model § Schema 2 `sensors[]`; `bounds_from` is the snapshot / normalised key, not an API field); `<bound>` ∈ `warning_min` / `warning_max` / `down_min` / `down_max`; `value` is the effective bound at the last evaluation, `source` where it came from. The channel's own `warning_*` / `down_*` stay as stored (null while following). Rows skipped by `skip_when` carry no value and no cell status |
 | `BindingPreview` `counts[<set>]` / `SetCap` | gain **`max_setting: string`** — present only when the set's `max` follows a setting (`max_from`, item 20): the settings key that sets the cap |
@@ -6541,7 +6557,7 @@ type SqlSource = {
 
 | Method & path | Role | Request | Response |
 |---|---|---|---|
-| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}`; `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `strict_not_supported`, `routing_refused`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}` (**[infra-owner] l10n:** `privileges.notes` carries `agent_own_jobs` when the login is in a SQL Agent role — the UI shows it as an information line, never a block; as built (`api/conn_profiles.py` `_db_test`) this report goes through the storage formatter (`storage/sources.py` `privileges_out`, WinRM / ONTAP texts only), so its `excess[].privilege_l10n` is `null` for the SQL entries and the client shows `privilege` — see § Type changes); `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `strict_not_supported`, `routing_refused`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
 | `PUT /api/{groups\|devices}/{id}/node-credentials/db` | admin | F0 shape | as F0; `422` per data-model |
 | `POST /api/devices/{id}/bindings` (`mssql_instance`, `dry_run`) | admin | F0 body (`params.instance`, `params.critical_jobs`, the item-19 params) + `"sql"?: {"accept_risk_digest"?}` | dry run `200 BindingPreview` with `sql: SqlPreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_sql_sources` row in the transaction; `409 privileges_changed` for a stale digest) |
 | `GET /api/infra/sql` | viewer | `q`, `cursor`, `limit` (1–200), `state` | `{"items": SqlSource[], "next_cursor"}` |
