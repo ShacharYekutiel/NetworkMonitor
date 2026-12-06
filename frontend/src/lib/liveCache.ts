@@ -2,6 +2,12 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { qk } from '../api/endpoints';
 import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
+import { qkStorage } from '../api/infraStorage';
+import { qkServers } from '../api/infraServers';
+import { qkClusters } from '../api/infraClusters';
+import { qkSql } from '../api/infraSql';
+import { qkExchange } from '../api/infraExchange';
+import { qkVsphere } from '../api/infraVsphere';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -121,6 +127,31 @@ export function applyLiveMessage(
   msg: WsMessage,
   batch: InvalidationBatcher,
 ): void {
+  // [infra-F0] `infra.collection` (a device's source changed state, e.g. blocked → ok once an
+  // accepted risk lets collection start): the cards that show that state follow it — the
+  // accept answer itself still says "blocked" (QA S2 defect; S1 / S3 had the same gap)
+  // (a frame type, not an i18n key: backticks keep it out of the i18n literal check)
+  if ((msg.type as string) === `infra.collection`) {
+    const c = (msg as unknown as { data?: { device_id?: number; source?: string } }).data;
+    if (c?.source === 'storage_api') batch.add(qkStorage.all);
+    else if (c?.source === 'vsphere') {
+      // the cards only (not the VM list): the sources and each source
+      batch.add(qkVsphere.sources);
+      batch.add([...qkVsphere.all, 'source']);
+    } else if (c?.source === 'winrm') {
+      if (typeof c.device_id === 'number') batch.add(qkServers.host(c.device_id));
+      batch.add([...qkServers.all, 'list']);
+      // [infra-S4] a cluster device's state follows its serving node ("via node")
+      batch.add(qkClusters.all);
+    } else if (c?.source === 'ldap' || c?.source === 'psrp') {
+      // [infra-S6] the organisation cards (option A / B collection state)
+      batch.add(qkExchange.all);
+    } else if (c?.source === 'db') {
+      // [infra-S5] the instance cards (blocked → ok after an accepted risk)
+      batch.add(qkSql.all);
+    }
+    return;
+  }
   switch (msg.type) {
     case 'sensor.update': {
       // [2b-3] event sensors: their conditions change with the status/message.
@@ -349,6 +380,44 @@ export function applyLiveMessage(
       if (entity === 'config_backup') {
         batch.add(qk3.deviceConfig(id));
         batch.add(['config-backups']);
+        break;
+      }
+      // [infra-S2] a storage source changed (one frame per binding, `id` = binding id; after a
+      // check, accept, withdraw, bind or unbind): the cluster cards and the tree's warning marks
+      if ((entity as string) === 'infra_storage_source') {
+        batch.add(qkStorage.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S1] a vCenter source changed (check, accept, withdraw, …; `id` = binding id)
+      if ((entity as string) === 'infra_vsphere_source') {
+        batch.add(qkVsphere.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
+      if ((entity as string) === 'infra_cluster_source') {
+        batch.add(qkClusters.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S6] an Exchange organisation changed (`id` = binding id; members, opt-in, privileges)
+      if ((entity as string) === 'infra_exchange_org') {
+        batch.add(qkExchange.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S5] a SQL Server source changed (`id` = binding id; check, accept, withdraw, AG device)
+      if ((entity as string) === 'infra_sql_source') {
+        batch.add(qkSql.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S3] a Windows host changed (`id` = device id): its card and the servers list
+      if ((entity as string) === 'infra_winrm_host') {
+        batch.add(qkServers.host(id));
+        batch.add([...qkServers.all, 'list']);
+        batch.add(qk.tree);
         break;
       }
       // Settings (time zone, default language) are public: refetch them if announced.

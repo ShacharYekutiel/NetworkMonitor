@@ -1,0 +1,9 @@
+{
+  "description": "Over-privileged account: the read set plus VM power and host maintenance privileges on every entity, plus Authorization.ModifyPermissions on the root folder only (group-d1, the same moref in every vcsim model). Both methods answer. Expected product state: excess with 4 excess privilege ids.",
+  "privilege_list": "universe.txt",
+  "granted": {
+    "*": ["System.Anonymous", "System.Read", "System.View", "VirtualMachine.Interact.PowerOff", "VirtualMachine.Interact.PowerOn", "Host.Config.Maintenance"],
+    "group-d1": ["Authorization.ModifyPermissions"]
+  },
+  "methods": {"HasPrivilegeOnEntities": "answer", "FetchUserPrivilegeOnEntities": "answer"}
+}

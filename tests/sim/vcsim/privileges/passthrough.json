@@ -1,0 +1,4 @@
+{
+  "description": "No interception: the shim only forwards (and logs calls, Host header and, with --about, rewrites AboutInfo). Privileges then behave as vcsim's: everything granted, privilegeList empty.",
+  "intercept": false
+}

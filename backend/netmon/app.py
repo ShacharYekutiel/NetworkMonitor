@@ -55,10 +55,49 @@ from netmon.api import (  # [3]
     ws,
 )
 from netmon.api import (
+    bindings as bindings_api,  # [infra-F0] F0-07a
+)
+from netmon.api import (
+    dashboards as dashboards_api,  # [dash-D1] D1-B9
+)
+from netmon.api import (
+    infra as infra_api,  # [infra-F0] F0-08
+)
+from netmon.api import (
+    infra_clusters as infra_clusters_api,  # [infra-S4]
+)
+from netmon.api import (
+    infra_exchange as infra_exchange_api,  # [infra-S6]
+)
+from netmon.api import (
+    infra_objects as infra_objects_api,  # [infra-S1] S1-05
+)
+from netmon.api import (
+    infra_servers as infra_servers_api,  # [infra-S3]
+)
+from netmon.api import (
+    infra_sets as infra_sets_api,  # [infra-F0] F0-05
+)
+from netmon.api import (
+    infra_sharepoint as infra_sharepoint_api,  # [infra-S7]
+)
+from netmon.api import (
+    infra_sql as infra_sql_api,  # [infra-S5]
+)
+from netmon.api import (
+    infra_storage as infra_storage_api,  # [infra-S2]
+)
+from netmon.api import (
+    infra_vsphere as infra_vsphere_api,  # [infra-S1]
+)
+from netmon.api import (
     notification_log as notification_log_api,  # [notif-log]
 )
 from netmon.api import operations as operations_api  # [ops]
 from netmon.api import settings as settings_api
+from netmon.api import (
+    teams as teams_api,  # [teams-T] T-B2
+)
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
 from netmon.config import Settings, load_settings
@@ -103,6 +142,19 @@ ROUTERS = (
     events.router,
     device_incidents.router,  # [grouping]
     dashboard.router,
+    dashboards_api.router,  # [dash-D1] 409 feature_disabled while OFF
+    teams_api.router,  # [teams-T] 409 feature_disabled while OFF (except /mine)
+    bindings_api.router,  # [infra-F0] 409 feature_disabled while every infra area is OFF
+    infra_sets_api.router,  # [infra-F0] F0-05 sets and instances (same rule)
+    infra_api.router,  # [infra-F0] F0-08 node credentials, collection state (same rule)
+    infra_vsphere_api.router,  # [infra-S1] 409 feature_disabled while infra_virtualization OFF
+    infra_storage_api.router,  # [infra-S2] 409 feature_disabled while infra_storage OFF
+    infra_servers_api.router,  # [infra-S3] 409 feature_disabled while infra_servers OFF
+    infra_clusters_api.router,  # [infra-S4] 409 feature_disabled while infra_servers OFF
+    infra_sql_api.router,  # [infra-S5] 409 feature_disabled while infra_applications OFF
+    infra_exchange_api.router,  # [infra-S6] 409 feature_disabled while infra_applications OFF
+    infra_sharepoint_api.router,  # [infra-S7] 409 feature_disabled while infra_applications OFF
+    infra_objects_api.router,  # [infra-S1] S1-05 the inventory object list (same rule)
     alerting.router,
     notification_log_api.router,  # [notif-log]
     settings_api.router,

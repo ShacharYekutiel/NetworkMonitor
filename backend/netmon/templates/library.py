@@ -300,7 +300,12 @@ def _sensor_entry(e: dict[str, Any], path: str) -> dict[str, Any]:
 
     _keys(e, path, SENSOR_KEYS, ("kind", "type", "name"))
     type_ = e["type"]
-    if not isinstance(type_, str) or type_ not in SENSOR_TYPES or SENSOR_TYPES[type_].passive:
+    if (
+        not isinstance(type_, str)
+        or type_ not in SENSOR_TYPES
+        or SENSOR_TYPES[type_].passive
+        or SENSOR_TYPES[type_].binding_only  # [infra-F0] same message as before F0
+    ):
         # [2b-3] passive event sensors are never created by templates
         raise TemplateError(_join(path, "type"), f"unknown sensor type: {type_}")
     name = _l10n(e["name"], _join(path, "name"), 1, 128)
@@ -555,13 +560,21 @@ def _list(v: Any, path: str, lo: int, hi: int) -> list[Any]:
     return v
 
 
-def validate_template(data: Any, stem: str) -> dict[str, Any]:
+def validate_template(data: Any, stem: str, ctx: Any = None) -> dict[str, Any]:
     """Validate one parsed file. Returns the normalised template dict (every key present,
-    without the source keys); raises TemplateError on the first problem."""
+    without the source keys); raises TemplateError on the first problem.
+
+    [infra-F0] `schema: 2` files go to `netmon.templates.schema2` when the caller passes a
+    `schema2.LoadContext` (`ctx`: the file's source, `infra_user_sql_allowed`); without one the
+    schema-1 path answers exactly as before."""
     if not isinstance(data, dict):
         raise TemplateError("", "not a mapping")
     if "schema" not in data:
         raise TemplateError("", "missing key: schema")
+    if ctx is not None and type(data["schema"]) is int and data["schema"] == 2:
+        from netmon.templates import schema2
+
+        return schema2.validate(data, stem, ctx)
     if data["schema"] != SCHEMA_VERSION or isinstance(data["schema"], bool):
         raise TemplateError("schema", f"unsupported schema version: {data['schema']}")
     _keys(data, "", TOP_KEYS, ("id", "name", "priority", "match", "entries"))
@@ -656,9 +669,15 @@ def template_files(root: Path) -> list[tuple[str, Path]]:
     return sorted(found, key=lambda x: x[0])
 
 
-def load_dir(root: Path, source: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def load_dir(
+    root: Path, source: str, *, user_sql_allowed: bool = False
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Load every template file under `root` (recursively). Returns (templates, errors). Any
-    error rejects the whole file; other files still load. Templates keep file order."""
+    error rejects the whole file; other files still load. Templates keep file order.
+    [infra-F0] `schema: 2` files are validated with the safety rules of `source`."""
+    from netmon.templates.schema2 import LoadContext
+
+    ctx = LoadContext(source=source, user_sql_allowed=user_sql_allowed)
     templates: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     seen: dict[str, str] = {}
@@ -680,7 +699,7 @@ def load_dir(root: Path, source: str) -> tuple[list[dict[str, Any]], list[dict[s
             data = parse_text(text, path.suffix.lower())
             if isinstance(data, dict) and isinstance(data.get("id"), str):
                 tid = data["id"]
-            t = validate_template(data, stem)
+            t = validate_template(data, stem, ctx.for_file(text, path.suffix.lower()))
             if t["id"] in seen:
                 raise TemplateError("", f'duplicate id "{t["id"]}" (also in {seen[t["id"]]})')
         except TemplateError as exc:

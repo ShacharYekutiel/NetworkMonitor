@@ -1,0 +1,391 @@
+# [infra-S7] S7-04 a SharePoint farm (architecture § IT.12.7 / IT.12.8; data-model § [infra-S7]).
+# Bound on the farm's service device, whose host is the published address (the load balancer's
+# name / VIP, or the one server of a single-server farm). Web applications (a per-URL list):
+# unauthenticated HTTP GETs with `vhost` through the published address and on each member server
+# (each_member), and their certificates (tls_cert with vhost). Never a credential (NL-1): vhost
+# forces http_auth off and a device credential that would authenticate is refused at bind.
+# The connection only ever goes to the farm device's / a member device's own checked address; the
+# vhost sets the TLS SNI, the certificate name check and the Host header (NL-2). Response bodies are
+# never stored (keyword flag only), only allow-listed headers are read, redirects are answers (NL-3).
+# No SQL from S7: content databases are the mssql_instance rows, shown by a foreign view.
+# No version probe: the farm's version and support come from its members' `setup` rows.
+schema: 2
+id: sharepoint_farm
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the SharePoint HTTP mock only; which headers SharePoint sends with a 401 / 302 is unverified"
+name: {en: "SharePoint farm", he: "חוות SharePoint"}
+description:
+  en: "A SharePoint farm: web applications through the published address and on each server (status, response time, SharePoint health score), their certificates, member servers and content databases"
+  he: "חוות SharePoint: יישומי אינטרנט דרך הכתובת המפורסמת ובכל שרת (מצב, זמן תגובה, ציון העומס של SharePoint), האישורים שלהם, שרתי החווה ומסדי התוכן"
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+applies_to: {infra_kind: [service]}
+priority_class: availability
+params:
+  - key: web_apps
+    type: object_list
+    item_key: id
+    default: []
+    label: {en: "Web applications", he: "יישומי אינטרנט"}
+    help:
+      en: "Each address is checked without credentials; the host name is the Host / SNI name, the connection still goes to the farm's (or the server's) own address"
+      he: "כל כתובת נבדקת ללא פרטי גישה; שם המארח הוא שם ה-Host / SNI, והחיבור עדיין יוצא לכתובת של החווה (או של השרת) עצמה"
+    fields:
+      - key: id
+        type: string
+        label: {en: "Id", he: "מזהה"}
+      - key: host
+        type: string
+        required: true
+        max_len: 253
+        label: {en: "Host name", he: "שם מארח"}
+        help:
+          en: "The web application's published host name, e.g. intranet.example.com (a name, never an address)"
+          he: "שם המארח המפורסם של יישום האינטרנט, למשל intranet.example.com (שם, לא כתובת)"
+      - key: path
+        type: string
+        default: "/"
+        max_len: 512
+        label: {en: "Path", he: "נתיב"}
+      - key: scheme
+        type: enum
+        values: [https, http]
+        default: https
+        label: {en: "Protocol", he: "פרוטוקול"}
+      - key: port
+        type: integer
+        min: 1
+        max: 65535
+        label: {en: "Port", he: "פורט"}
+        help:
+          en: "Empty = the protocol's port"
+          he: "ריק = הפורט של הפרוטוקול"
+      - key: expect_status
+        type: string_list
+        default: ["200", "302", "401"]
+        max_items: 20
+        max_len: 3
+        label: {en: "Statuses that count as alive", he: "קודי מצב שנחשבים פעילים"}
+        help:
+          en: "An unauthenticated request to SharePoint usually answers 401 (Windows sign-in) or 302 (a sign-in page)"
+          he: "בקשה ללא הזדהות ל-SharePoint עונה בדרך כלל 401 (כניסת Windows) או 302 (דף כניסה)"
+      - key: keyword
+        type: string
+        default: ""
+        max_len: 256
+        label: {en: "Keyword", he: "מילת מפתח"}
+        help:
+          en: "Text a 200 page must contain (exact text); empty = not checked"
+          he: "טקסט שדף 200 חייב להכיל (טקסט מדויק); ריק = לא נבדק"
+      - key: via_farm
+        type: boolean
+        default: true
+        label: {en: "Check through the farm address", he: "בדיקה דרך כתובת החווה"}
+      - key: via_members
+        type: boolean
+        default: true  # owner item 31
+        label: {en: "Check on each server", he: "בדיקה בכל שרת"}
+      - key: cert
+        type: boolean
+        default: true
+        label: {en: "Check the certificate", he: "בדיקת האישור"}
+        help:
+          en: "https only"
+          he: "‏https בלבד"
+      - key: warning_ms
+        type: integer
+        default: 0
+        min: 0
+        max: 600000
+        label: {en: "Slow from (ms)", he: "איטי מ-(ms)"}
+        help:
+          en: "0 = the setting infra_sharepoint_web_app_warning_ms"
+          he: "0 = ההגדרה infra_sharepoint_web_app_warning_ms"
+      - key: down_ms
+        type: integer
+        default: 0
+        min: 0
+        max: 600000
+        label: {en: "Down from (ms)", he: "תקלה מ-(ms)"}
+        help:
+          en: "0 = the setting infra_sharepoint_web_app_down_ms"
+          he: "0 = ההגדרה infra_sharepoint_web_app_down_ms"
+  - key: sql_instances
+    type: binding_list
+    template: mssql_instance
+    max_items: 16
+    default: []
+    label: {en: "SQL Server instances of the farm", he: "מופעי SQL Server של החווה"}
+    help:
+      en: "Their stored databases are shown here; nothing is read from SharePoint's databases"
+      he: "המסדים השמורים שלהם מוצגים כאן; שום דבר אינו נקרא ממסדי SharePoint"
+  - key: content_db_pattern
+    type: string
+    default: "(?i)content"  # owner item 33
+    max_len: 200
+    label: {en: "Content database names (pattern)", he: "שמות מסדי התוכן (תבנית)"}
+    help:
+      en: "A regular expression over the database names of the linked instances"
+      he: "ביטוי רגולרי על שמות המסדים של המופעים המקושרים"
+queries:
+  - id: web_app
+    for_each: web_apps
+    for_each_when: via_farm
+    name: {en: "{item.host} through the farm", he: "{item.host} דרך החווה"}
+    interval_s: 60
+    timeout_s: 20
+    kind: http_get
+    vhost: {item: host}
+    scheme: {item: scheme}
+    port: {item: port}
+    path: {item: path}
+    expect_status: {item: expect_status}
+    extract:
+      - {field: keyword, contains: {item: keyword}}
+      - {field: health_score, header: X-SharePointHealthScore}  # verified, MS-WSSHP 3.1.5.19
+      - {field: sp_version, header: MicrosoftSharePointTeamServices}  # unverified
+      - {field: server_ms, header: SPRequestDuration}  # unverified
+  - id: web_app_members
+    for_each: web_apps
+    for_each_when: via_members
+    each_member: true
+    name: {en: "{item.host} on each server", he: "{item.host} בכל שרת"}
+    interval_s: 120
+    timeout_s: 20
+    kind: http_get
+    vhost: {item: host}
+    scheme: {item: scheme}
+    port: {item: port}
+    path: {item: path}
+    expect_status: {item: expect_status}
+    extract:
+      - {field: health_score, header: X-SharePointHealthScore}
+  - id: web_app_cert
+    for_each: web_apps
+    for_each_when: cert
+    name: {en: "{item.host} certificate", he: "האישור של {item.host}"}
+    interval_s: 3600
+    timeout_s: 20
+    kind: probe
+    mode: tls_cert
+    port: {item: port}
+    vhost: {item: host}
+sensors:
+  - id: web_app
+    for_each: web_apps
+    name: {en: "Web application {item.host}", he: "יישום אינטרנט {item.host}"}
+    query: web_app
+    channels:
+      - key: alive
+        name: {en: "Alive", he: "פעיל"}
+        compute: {op: first, field: alive}
+        down_min: 1
+        primary: true
+      - key: ms
+        name: {en: "Response time", he: "זמן תגובה"}
+        unit: ms
+        compute: {op: first, field: ms}
+        warning_max: {setting: infra_sharepoint_web_app_warning_ms, item: warning_ms}
+        down_max: {setting: infra_sharepoint_web_app_down_ms, item: down_ms}
+      - key: health_score
+        name: {en: "SharePoint health score", he: "ציון העומס של SharePoint"}
+        compute: {op: first, field: health_score}
+        warning_max: {setting: infra_sharepoint_health_score_warning}
+        down_max: {setting: infra_sharepoint_health_score_down}
+      - key: server_ms
+        name: {en: "Server time", he: "זמן בשרת"}
+        unit: ms
+        compute: {op: first, field: server_ms}
+      - key: tls_ok
+        name: {en: "TLS certificate accepted", he: "אישור TLS התקבל"}
+        compute: {op: first, field: tls_ok}
+        down_min: 1
+      - key: keyword
+        name: {en: "Keyword found", he: "מילת המפתח נמצאה"}
+        compute: {op: first, field: keyword}
+        down_min: 1
+  - id: cert
+    for_each: web_apps
+    name: {en: "Certificate {item.host}", he: "אישור {item.host}"}
+    query: web_app_cert
+    channels:
+      - key: days_left
+        name: {en: "Days left", he: "ימים שנותרו"}
+        unit: d
+        compute: {op: first, field: days_left}
+        warning_min: {setting: infra_sharepoint_cert_warning_days}
+        down_min: {setting: infra_sharepoint_cert_down_days}
+        primary: true
+      - key: chain_ok
+        name: {en: "Chain trusted", he: "השרשרת מהימנה"}
+        compute: {op: first, field: chain_ok}
+        down_min: 1
+      - key: name_ok
+        name: {en: "Name matches", he: "השם תואם"}
+        compute: {op: first, field: name_ok}
+        down_min: 1
+instance_sets:
+  - id: web_app_servers
+    name: {en: "Web applications on each server", he: "יישומי אינטרנט בכל שרת"}
+    query: web_app_members  # the union of the copies; each row gains `item`, `member`
+    key: [item, member]
+    label: [item, member]
+    attributes: [item, member, alive, ms, health_score, tls_ok, tls_error, status_code]
+    auto_add: [[{field: member, op: ne, value: ""}]]
+    max: {setting: infra_each_member_requests_max}
+    missing_policy: warning
+    purge_missing: true
+    sensor:
+      name: {en: "Web application {label}", he: "יישום אינטרנט {label}"}
+      channels:
+        - key: alive
+          name: {en: "Alive", he: "פעיל"}
+          compute: {op: first, field: alive}
+          down_min: 1
+          primary: true
+        - key: ms
+          name: {en: "Response time", he: "זמן תגובה"}
+          unit: ms
+          compute: {op: first, field: ms}
+          warning_max: {setting: infra_sharepoint_web_app_warning_ms}
+          down_max: {setting: infra_sharepoint_web_app_down_ms}
+        - key: health_score
+          name: {en: "SharePoint health score", he: "ציון העומס של SharePoint"}
+          compute: {op: first, field: health_score}
+          warning_max: {setting: infra_sharepoint_health_score_warning}
+          down_max: {setting: infra_sharepoint_health_score_down}
+        - key: tls_ok
+          name: {en: "TLS certificate accepted", he: "אישור TLS התקבל"}
+          compute: {op: first, field: tls_ok}
+          down_min: 1
+rollups:
+  - id: web_app_server_failures
+    name: {en: "Web applications failing on a server", he: "יישומי אינטרנט שנכשלים בשרת"}
+    set: web_app_servers
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not alive", he: "אינם פעילים"}
+        compute: {op: count_where, where: {field: alive, op: equals, value: 0}}
+        warning_max: 0
+        primary: true
+views:
+  - id: web_app_servers
+    title: {en: "Web applications on each server", he: "יישומי אינטרנט בכל שרת"}
+    set: web_app_servers
+    columns:
+      - {field: attr.item, title: {en: "Web application", he: "יישום אינטרנט"}}
+      - {field: attr.member, title: {en: "Server", he: "שרת"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.status_code, title: {en: "HTTP status", he: "קוד HTTP"}}
+      - {field: channel.ms, title: {en: "Response time", he: "זמן תגובה"}}
+      - {field: channel.health_score, title: {en: "Health score", he: "ציון עומס"}}
+      - {field: attr.tls_error, title: {en: "TLS problem", he: "בעיית TLS"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [attr.status_code]
+  - id: servers
+    title: {en: "Servers", he: "שרתים"}
+    foreign: {template: sharepoint_server, set: setup, bindings: members}
+    columns:
+      - {field: device, title: {en: "Server", he: "שרת"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.version, title: {en: "Version", he: "גרסה"}}
+      - {field: attr.server_role, title: {en: "Role", he: "תפקיד"}}
+      - {field: attr.build_month, title: {en: "Build released", he: "ה-build שוחרר"}}
+  - id: services
+    title: {en: "Services on the servers", he: "שירותים בשרתים"}
+    foreign: {template: sharepoint_server, set: services, bindings: members}
+    columns:
+      - {field: device, title: {en: "Server", he: "שרת"}}
+      - {field: label, title: {en: "Service", he: "שירות"}}
+      - {field: attr.State, title: {en: "State", he: "מצב שירות"}}
+      - {field: attr.StartMode, title: {en: "Start mode", he: "אופן הפעלה"}}
+    default_sort: [{field: attr.State, dir: desc}]
+  - id: app_pools
+    title: {en: "Application pools", he: "מאגרי יישומים"}
+    foreign: {template: sharepoint_server, set: app_pools, bindings: members}
+    columns:
+      - {field: device, title: {en: "Server", he: "שרת"}}
+      - {field: label, title: {en: "Pool", he: "מאגר"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.CurrentApplicationPoolState, title: {en: "State code", he: "קוד מצב"}}
+    default_sort: [{field: status, dir: desc}]
+  - id: content_dbs
+    title: {en: "Content databases", he: "מסדי תוכן"}
+    foreign: {template: mssql_instance, set: databases, bindings: {param: sql_instances}}
+    row_filter: {field: label, regex: {param: content_db_pattern}}
+    cell_bounds:
+      - {field: attr.size_mb, divide_by: 1024, warning_max: {setting: infra_sharepoint_content_db_warning_gb}, down_max: {setting: infra_sharepoint_content_db_down_gb}}
+    columns:
+      - {field: label, title: {en: "Database", he: "מסד"}}
+      - {field: device, title: {en: "SQL Server", he: "SQL Server"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.state_desc, title: {en: "State", he: "מצב מסד"}}
+      - {field: attr.size_mb, title: {en: "Size (MB)", he: "גודל (MB)"}}
+      - {field: attr.volume_free_mb, title: {en: "Volume free (MB)", he: "פנוי בכרך (MB)"}}
+      - {field: attr.full_backup_at, title: {en: "Last full backup", he: "גיבוי מלא אחרון"}}
+      - {field: attr.log_backup_at, title: {en: "Last log backup", he: "גיבוי יומן אחרון"}}
+    default_sort: [{field: attr.size_mb, dir: desc}]
+dashboards:
+  - id: farm
+    title: {en: "SharePoint farm", he: "חוות SharePoint"}
+    variables:
+      - {key: farm, type: binding, label: {en: "Farm", he: "חווה"}, default: null, filter: {template: sharepoint_farm}}
+    widgets:
+      - id: member_failures
+        type: value
+        x: 0
+        y: 0
+        w: 4
+        h: 3
+        title: {en: "Web applications failing on a server", he: "יישומי אינטרנט שנכשלים בשרת"}
+        bind: {template_sensor: {template: sharepoint_farm, sensor: web_app_server_failures, channel: count, scope: {var: farm}}}
+        options: {}
+      - id: web_apps
+        type: status_list
+        x: 4
+        y: 0
+        w: 8
+        h: 5
+        title: {en: "Web applications", he: "יישומי אינטרנט"}
+        bind: {template_sensor: {template: sharepoint_farm, sensor: web_app, channel: alive, scope: {var: farm}}}
+        options: {}
+      - id: web_app_servers
+        type: table
+        x: 0
+        y: 5
+        w: 12
+        h: 5
+        title: null
+        bind: {view: {template: sharepoint_farm, view: web_app_servers, scope: {var: farm}}}
+        options: {}
+      - id: servers
+        type: table
+        x: 0
+        y: 10
+        w: 6
+        h: 4
+        title: null
+        bind: {view: {template: sharepoint_farm, view: servers, scope: {var: farm}}}
+        options: {}
+      - id: app_pools
+        type: table
+        x: 6
+        y: 10
+        w: 6
+        h: 4
+        title: null
+        bind: {view: {template: sharepoint_farm, view: app_pools, scope: {var: farm}}}
+        options: {}
+      - id: content_dbs
+        type: table
+        x: 0
+        y: 14
+        w: 12
+        h: 5
+        title: null
+        bind: {view: {template: sharepoint_farm, view: content_dbs, scope: {var: farm}}}
+        options: {}

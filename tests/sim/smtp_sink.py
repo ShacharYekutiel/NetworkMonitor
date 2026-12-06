@@ -11,7 +11,16 @@ HTTP (127.0.0.1:--http-port):
                        "text" (text/plain part), "html" (text/html part), "size", "attachments": [{filename, type}],
                        "remote_resources": [...http(s) src/href found in the HTML that would load remotely]}]
   DELETE /messages
+  [infra-S6] S6-Q0 (additive, for the Exchange `probe` smtp mode):
+  GET    /commands   [{"time", "peer", "verb", "tls", "arg" (EHLO / HELO only; other arguments are never logged)}]
+  GET    /violations [{... "kind": "mail_command"}]: any MAIL / RCPT / DATA while --no-mail
+  DELETE /commands   clears both
 Prints "READY smtp=<port> http=<port>".
+
+[infra-S6] options: --no-mail (MAIL / RCPT / DATA answered 550 and recorded as violations: a probe must never send
+mail), --tls-cert / --tls-key (STARTTLS offered in EHLO), --banner TEXT (the 220 greeting's text after the host).
+Every SMTP command the client sends is logged by verb (commands aiosmtpd does not know get its 500 and are not
+logged).
 """
 
 from __future__ import annotations
@@ -19,19 +28,60 @@ from __future__ import annotations
 import argparse
 import email
 import email.policy
+import functools
 import json
 import re
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from aiosmtpd.controller import Controller
-from aiosmtpd.smtp import AuthResult
+from aiosmtpd.smtp import SMTP, AuthResult
 
 LOCK = threading.Lock()
 MESSAGES: list[dict] = []
 OUT: Path | None = None
+# [infra-S6] S6-Q0 command log and the "no mail" rule
+COMMANDS: list[dict] = []
+VIOLATIONS: list[dict] = []
+NO_MAIL = False
+MAIL_VERBS = {"MAIL", "RCPT", "DATA"}
+VERBS = ("HELO", "EHLO", "MAIL", "RCPT", "DATA", "RSET", "NOOP", "QUIT", "VRFY", "EXPN", "HELP", "AUTH", "STARTTLS")
+
+
+def _logged(verb: str):  # noqa: ANN202
+    base = getattr(SMTP, f"smtp_{verb}")
+
+    @functools.wraps(base)
+    async def method(self, arg):  # noqa: ANN001, ANN202
+        peer = self.session.peer[0] if self.session is not None and self.session.peer else None
+        rec = {"time": time.time(), "peer": peer, "verb": verb, "tls": self._tls_protocol is not None,
+               "arg": arg if verb in ("EHLO", "HELO") else None}
+        with LOCK:
+            COMMANDS.append(rec)
+        if NO_MAIL and verb in MAIL_VERBS:
+            with LOCK:
+                VIOLATIONS.append({**rec, "kind": "mail_command"})
+            await self.push("550 5.7.1 QA sink: no mail is accepted here")
+            return None
+        return await base(self, arg)
+
+    return method
+
+
+class LoggingSMTP(SMTP):
+    """aiosmtpd's SMTP with every known verb logged (and MAIL / RCPT / DATA refused with --no-mail)."""
+
+
+for _verb in VERBS:
+    setattr(LoggingSMTP, f"smtp_{_verb}", _logged(_verb))
+
+
+class LoggingController(Controller):
+    def factory(self) -> SMTP:
+        return LoggingSMTP(self.handler, **self.SMTP_kwargs)
 REMOTE = re.compile(r"""(?:src|background)\s*=\s*["']?(https?://[^"' >]+)|url\(\s*["']?(https?://[^)"']+)""", re.I)
 
 
@@ -92,28 +142,51 @@ class Http(BaseHTTPRequestHandler):
         elif self.path.startswith("/messages"):
             with LOCK:
                 self._json(200, list(MESSAGES))
+        elif self.path.startswith("/commands"):
+            with LOCK:
+                self._json(200, list(COMMANDS))
+        elif self.path.startswith("/violations"):
+            with LOCK:
+                self._json(200, list(VIOLATIONS))
         else:
             self._json(404, {"error": "not found"})
 
     def do_DELETE(self) -> None:  # noqa: N802
         with LOCK:
-            MESSAGES.clear()
+            if self.path.startswith("/commands"):
+                COMMANDS.clear()
+                VIOLATIONS.clear()
+            else:
+                MESSAGES.clear()
         self._json(200, {"ok": True})
 
 
 def main() -> None:
-    global OUT
+    global OUT, NO_MAIL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--smtp-port", type=int, default=18025)
     ap.add_argument("--http-port", type=int, default=18026)
     ap.add_argument("--out", default="")
+    ap.add_argument("--no-mail", action="store_true", help="[infra-S6] refuse and record MAIL / RCPT / DATA")
+    ap.add_argument("--tls-cert", default="", help="[infra-S6] PEM certificate: STARTTLS is offered")
+    ap.add_argument("--tls-key", default="")
+    ap.add_argument("--banner", default="", help="[infra-S6] the 220 greeting's text")
     a = ap.parse_args()
+    NO_MAIL = a.no_mail
     if a.out:
         OUT = Path(a.out)
         OUT.write_text("")
-    ctl = Controller(Handler(), hostname=a.host, port=a.smtp_port, authenticator=any_auth,
-                     auth_require_tls=False, data_size_limit=10 * 1024 * 1024)
+    extra: dict = {}
+    if a.tls_cert:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(a.tls_cert, a.tls_key or None)
+        extra["tls_context"] = tls
+    if a.banner:
+        extra["ident"] = a.banner
+    ctl = LoggingController(Handler(), hostname=a.host, port=a.smtp_port, authenticator=any_auth,
+                            auth_require_tls=False, data_size_limit=10 * 1024 * 1024, **extra)
     ctl.start()
     http = ThreadingHTTPServer((a.host, a.http_port), Http)
     print(f"READY smtp={a.smtp_port} http={http.server_address[1]}", flush=True)

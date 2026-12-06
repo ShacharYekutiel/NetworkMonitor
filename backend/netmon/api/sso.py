@@ -27,7 +27,11 @@ from netmon.api.deps import DB, RT, Admin, Audit, client_ip, feature_on, request
 from netmon.api.errors import ApiError, error_response
 from netmon.auth import kerberos_pure, oidc
 from netmon.models import User
-from netmon.services import audit, settings_p3c
+from netmon.services import (
+    audit,
+    settings_p3c,
+    team_sync,  # [teams-T]
+)
 from netmon.services import settings as settings_svc
 from netmon.services.audit import AuditCtx
 from netmon.services.auth import cookie_secure, session_token, set_session_cookie
@@ -121,8 +125,9 @@ async def kerberos_login(request: Request, rt: RT, session: DB) -> Response:
     cfg = ldap_config.to_config(stored_ldap, rt.secret_key)
     if not ldap_pure.valid_sam(name):
         raise await failed("unknown_user", accepted.principal)
+    teams = await team_sync.ldap_teams_for_login(rt, session, name, rt.clock.now())  # [teams-T]
     await session.close()  # no DB connection is held while the directory answers
-    outcome = await request.app.state.directory.lookup(cfg, name, now=rt.clock.now())
+    outcome = await request.app.state.directory.lookup(cfg, name, now=rt.clock.now(), teams=teams)
     if outcome.unavailable:
         await _sso_failed(rt, request, "directory_unavailable", "ldap", accepted.principal)
         raise ApiError(
@@ -576,6 +581,7 @@ async def _upsert_oidc_user(
             await session.commit()
             raise _OidcRefused("inactive")
         user.last_login_at = now
+    await team_sync.write_oidc(session, rt, actor, user, claims, now)  # [teams-T]
     await audit.record(
         session,
         actor,

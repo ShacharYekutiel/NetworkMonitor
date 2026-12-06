@@ -33,6 +33,7 @@ import { SeverityOverrideFields, type SeverityChoice } from './severity/Severity
 import { NoiseOverrideFields } from './noise/NoiseOverride';
 import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
 import { useToast } from './toast';
+import { useInitOnOpen } from '../hooks/initOnOpen';
 import {
   DialogProgress,
   DialogProgressFooter,
@@ -478,9 +479,13 @@ export function EditSensorModal({
   const [errors, setErrors] = useState<ConfigErrors>({});
   // [if-noise] event-log noise protection override (polled sensors)
   const [noise, setNoise] = useState(noiseFormFrom(sensor.event_noise));
+  // [1.9] the sensor as the form opened: the base of the "only what changed" event_noise keys
+  const [base, setBase] = useState<Sensor>(sensor);
 
-  useEffect(() => {
-    if (!open) return;
+  // Filled once per open (and once more when the sensor type's fields arrive): a sensor.update
+  // cache patch or a refetch of the sensor must not replace unsaved edits.
+  useInitOnOpen(open, `${sensor.id}:${def ? 'def' : ''}`, () => {
+    setBase(sensor);
     setNoise(noiseFormFrom(sensor.event_noise));
     setName(sensor.name);
     setImpact(sensor.impact ?? 'critical');
@@ -490,8 +495,7 @@ export function EditSensorModal({
     setSortOrder(String(sensor.sort_order));
     if (def) setRaw(rawFromConfig(def.config_fields, sensor.config));
     setErrors({});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, def]);
+  });
 
   const m = useMutation({
     mutationFn: (body: SensorInput) => endpoints.updateSensor(sensor.id, body),
@@ -524,7 +528,7 @@ export function EditSensorModal({
     if (Object.keys(errs).length) return;
     const noiseErr = noiseFormErrors(noise);
     if (noiseErr.polls || noiseErr.minS) return;
-    const eventNoise = noiseFormToInput(noise, sensor.event_noise); // only what changed
+    const eventNoise = noiseFormToInput(noise, base.event_noise); // only what changed
     m.mutate({
       name: name.trim(),
       interval_s: intervalVal,

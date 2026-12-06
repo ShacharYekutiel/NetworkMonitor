@@ -1,0 +1,34 @@
+// [dash-D1] Routes of the dashboard builder (architecture § IT.2.3). Mounted by router.tsx at
+// `dashboards/*` inside the app shell; every route shows the feature-off page while `dashboards`
+// is OFF. `/` is `HomeRoute` (today's page while OFF).
+import { Route, Routes } from 'react-router';
+import { DashGate } from './DashFeatureOff';
+import { DashboardViewPage, HomeDashboard, TodayHome } from './DashboardView';
+import { DashboardEditorPage } from './DashboardEditor';
+import { DashboardList, NewDashboardPage } from './DashboardList';
+import { ImportWizard } from './ImportWizard';
+import { useInfraFeature } from '../../hooks/infraFeatures';
+
+export function DashRoutes() {
+  return (
+    <DashGate>
+      <Routes>
+        <Route index element={<DashboardList />} />
+        <Route path="new" element={<NewDashboardPage />} />
+        <Route path="import" element={<ImportWizard />} />
+        <Route path=":id" element={<DashboardViewPage />} />
+        <Route path=":id/edit" element={<DashboardEditorPage />} />
+        <Route path="*" element={<DashboardList />} />
+      </Routes>
+    </DashGate>
+  );
+}
+
+/**
+ * `/`: today's home page while `dashboards` is OFF (the unchanged component, rendered at once,
+ * also while the settings load); the home dashboard while ON.
+ */
+export function HomeRoute() {
+  const { on } = useInfraFeature('dashboards');
+  return on ? <HomeDashboard /> : <TodayHome />;
+}

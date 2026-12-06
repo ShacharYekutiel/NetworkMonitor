@@ -1,0 +1,6 @@
+{
+  "description": "privilegeList is empty (as vcsim itself serves it) while the account is over-privileged: a check that derives the ids to ask about from privilegeList alone finds nothing. For the test that the product does not report read_only from an empty universe.",
+  "privilege_list": [],
+  "granted": {"*": ["System.Anonymous", "System.Read", "System.View", "VirtualMachine.Interact.PowerOff"]},
+  "methods": {"HasPrivilegeOnEntities": "answer", "FetchUserPrivilegeOnEntities": "answer"}
+}

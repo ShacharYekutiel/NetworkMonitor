@@ -1,0 +1,16 @@
+# [infra QA] F0-Q1 broken fixture: a schema-2 key in a schema-1 file stays `unknown key: queries`
+# expected (path empty, as the 1.8.0 schema-1 loader reports it): unknown key: queries
+schema: 1
+id: qa_schema1_with_queries
+version: 1
+vendor: null
+verified: true
+verified_note: "No SNMP objects"
+name: {en: "QA schema 1", he: "בדיקה סכמה 1"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+requires_snmp: false
+priority: 0
+match: []
+entries:
+  - {kind: sensor, type: ping, name: {en: Ping, he: פינג}}
+queries: []

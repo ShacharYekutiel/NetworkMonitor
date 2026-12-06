@@ -63,6 +63,7 @@ import { TrapsView } from '../components/logs/TrapsView';
 import { ConfigTab } from '../components/configbackup/ConfigTab';
 import { NewDevicesBadge } from '../components/newdevices/NewDevicesBadge';
 import { SnmpSourceLine } from '../components/SnmpSource';
+import { ServerLayout, isServerTab, useServerKind } from '../components/infra/server/ServerLayout';
 
 type DeviceTab = 'ports' | 'sensors' | 'logs' | 'timeline' | 'config';
 
@@ -319,6 +320,8 @@ export function DevicePage() {
     device.data?.effective_snmp,
     device.data?.snmp_credentials,
   );
+  // [infra-F0] the server page (a device with `infra_kind` while an infra area is ON); null = today's page
+  const serverKind = useServerKind(device.data);
 
   if (device.isLoading) return <Loading />;
   if (device.error || !device.data) return <ErrorBox error={device.error} />;
@@ -516,7 +519,18 @@ export function DevicePage() {
           )}
         </Card>
       )}
-      {tabs.length > 1 && (
+      {/* [infra-F0] server page: header / health strips and the tab bar with Views and Templates */}
+      {serverKind && (
+        <ServerLayout
+          deviceId={d.id}
+          kind={serverKind}
+          tabs={tabs}
+          tab={rawTab}
+          fallback={tab}
+          onTab={(k) => setTab(k as DeviceTab)}
+        />
+      )}
+      {!serverKind && tabs.length > 1 && (
         <div role="tablist" aria-label={t('ports.tabs')} className={cx(SEG_TRACK, 'flex')}>
           {tabs.map((k) => (
             <button
@@ -536,6 +550,8 @@ export function DevicePage() {
           ))}
         </div>
       )}
+      {!(serverKind && isServerTab(rawTab)) && (
+        <>
       {tab === 'logs' && <DeviceLogs deviceId={d.id} />}
       {tab === 'timeline' && <TimelineTab deviceId={d.id} />}
       {tab === 'config' && <ConfigTab device={d} />}
@@ -552,6 +568,8 @@ export function DevicePage() {
           <Card title={t('devices.recentEvents')} bodyClassName="p-0">
             {events.data ? <EventsTable events={events.data.items} /> : <Loading />}
           </Card>
+        </>
+      )}
         </>
       )}
 

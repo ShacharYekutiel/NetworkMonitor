@@ -183,6 +183,12 @@ async def patch_group(
         await _check_unique(session, new_parent, new_name, g.id)
     g.parent_id = new_parent
     g.name = new_name
+    warnings: list[dict] = []  # [infra-S7] NL-V 5 move warnings
+    if new_parent != before.get("parent_id"):  # [infra-S7] NL-V 5: what devices inherit
+        from netmon.infra.bindings import vhost_guard
+
+        await session.flush()  # never refused: a warning (the credential is not sent)
+        warnings = await vhost_guard.vhost_move_warnings(session, group_ids=[g.id])
     if "description" in fields and body.description is not None:
         g.description = body.description
     if "sort_order" in fields and body.sort_order is not None:
@@ -216,9 +222,10 @@ async def patch_group(
     if grouping_changed and rt.alerts is not None:  # [grouping] devices below may be off now
         await rt.alerts.grouping_changed(None)
     rt.config_changed("group", g.id, "updated")
-    return group_out(
+    out = group_out(
         g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
     )
+    return {**out, "warnings": warnings}
 
 
 @router.delete("/api/groups/{group_id}", status_code=204)
@@ -337,6 +344,10 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
         session, rt, [s.id for s in sensors if s.status in ("down", "warning")]
     )
     refs = await device_incidents.device_refs(session, devices)
+    # [infra-S1] the vCenter privilege mark: one statement while the feature is ON, none OFF
+    from netmon.infra.inventory.sources import tree_warnings
+
+    infra_warn = await tree_warnings(session, rt)
 
     def sensor_node(s: Sensor) -> dict:
         tdef = SENSOR_TYPES.get(s.type)
@@ -372,6 +383,8 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "parent_device_id": eff.device_id if (eff := deps.effective_parent(inv, did)) else None,
             "incident": refs.get(did),  # [grouping]
             "sensors": [sensor_node(s) for s in ss],
+            # [infra-S1] present only when not empty
+            **({"infra_warnings": infra_warn[did]} if did in infra_warn else {}),
         }
 
     def group_node(gid: int, depth: int = 0) -> dict:
@@ -430,7 +443,7 @@ async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit)
     operation kind has no ceiling."""
     await sync_ceilings(session, body)
     plan = await apply_move(rt, session, ctx, body.device_ids, body.group_ids, body.target_group_id)
-    return _plan_out(plan)
+    return {**_plan_out(plan), "warnings": plan.warnings}  # [infra-S7] NL-V 5
 
 
 async def sync_ceilings(session: Any, body: TreeMoveIn) -> None:

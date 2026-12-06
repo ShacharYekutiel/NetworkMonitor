@@ -27,6 +27,8 @@ class MovePlan:
     # already in the target, or carried along by a moved ancestor group
     skipped_devices: list[int] = field(default_factory=list)
     skipped_groups: list[int] = field(default_factory=list)
+    # [infra-S7] NL-V 5: set by apply_move, `vhost_credential_not_sent` per affected device
+    warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _unknown(loc: str, ids: list[tuple[int, int]], what: str) -> list[dict[str, Any]]:
@@ -337,6 +339,11 @@ async def apply_move(
             raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
     # a device that inherits its dependency now inherits from the new groups
     await deps.check_no_cycle(session)
+    from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: a warning, never a block
+
+    plan.warnings = await vhost_guard.vhost_move_warnings(
+        session, device_ids=[d for d, _ in plan.devices], group_ids=[g for g, _ in plan.groups]
+    )
     check_cancel()
     if op is not None:
         op.block_cancel()  # the commit starts: 409 not_cancellable from now on

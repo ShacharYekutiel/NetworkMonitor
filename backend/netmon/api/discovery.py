@@ -556,6 +556,12 @@ async def import_scan(
     await session.commit()
     items = [i.model_dump() for i in body.items]
     result = await import_results(rt, scan, group_id, items, lang, audit_ctx=ctx)
+    from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5, as for the moves
+
+    created = [c.get("device_id") for c in result.get("created", []) if isinstance(c, dict)]
+    result["warnings"] = await vhost_guard.vhost_move_warnings(
+        session, device_ids=[int(i) for i in created if i is not None]
+    )
     await audit_import(rt, ctx, scan.id, group_id, result)
     return result
 

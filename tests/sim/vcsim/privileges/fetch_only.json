@@ -1,0 +1,9 @@
+{
+  "description": "HasPrivilegeOnEntities is MethodNotFound, FetchUserPrivilegeOnEntities answers (the fallback path; account over-privileged as excess.json). Expected product state: excess, privilege_method fetch_user_privileges.",
+  "privilege_list": "universe.txt",
+  "granted": {
+    "*": ["System.Anonymous", "System.Read", "System.View", "VirtualMachine.Interact.PowerOff", "VirtualMachine.Interact.PowerOn", "Host.Config.Maintenance"],
+    "group-d1": ["Authorization.ModifyPermissions"]
+  },
+  "methods": {"HasPrivilegeOnEntities": "method_not_found", "FetchUserPrivilegeOnEntities": "answer"}
+}

@@ -1,0 +1,27 @@
+# [infra QA] F0-Q1 broken fixture: requires.feature is not an infra area toggle
+# expected: requires.feature: the requires.feature dashboards is not an infrastructure feature
+schema: 2
+id: qa_bad_feature
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_bad_feature", he: "בדיקה שבורה qa_bad_feature"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: dashboards}
+queries:
+  - id: about
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: 8080
+    path: /api/about
+    extract:
+      - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}

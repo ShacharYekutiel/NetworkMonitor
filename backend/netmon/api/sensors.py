@@ -59,12 +59,74 @@ from netmon.services.status import load_inventory
 router = APIRouter()
 
 
+# [infra-F0] the five infrastructure area toggles (data-model § [infra-F0] Settings keys)
+INFRA_AREA_FEATURES = (
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+)
+
+
+def _binding_channel_overrides(s: Sensor, channels: Any) -> dict[str, dict[str, float | None]]:
+    """[infra-F0] Threshold overrides of a binding sensor: its channel rows (created from the
+    binding's snapshot) are its channels; same rules and messages as the fixed types."""
+    from netmon.poller.sensor_types import THRESHOLD_KEYS
+
+    keys = {c.key for c in s.channels}
+    if not isinstance(channels, list):
+        raise ApiError(
+            422,
+            "validation_error",
+            "channels must be a list",
+            [{"loc": ["body", "channels"], "msg": "must be a list"}],
+        )
+    errors: list[dict[str, Any]] = []
+    out: dict[str, dict[str, float | None]] = {}
+    for i, entry in enumerate(channels):
+        loc: list[Any] = ["body", "channels", i]
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            errors.append({"loc": loc, "msg": "must be an object with a key"})
+            continue
+        if entry["key"] not in keys:
+            errors.append({"loc": [*loc, "key"], "msg": f"unknown channel {entry['key']!r}"})
+            continue
+        for k, v in entry.items():
+            if k == "key":
+                continue
+            if k not in THRESHOLD_KEYS:
+                errors.append({"loc": [*loc, k], "msg": "unknown field"})
+            elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                errors.append({"loc": [*loc, k], "msg": "must be a number or null"})
+            else:
+                out.setdefault(entry["key"], {})[k] = float(v) if v is not None else None
+    if errors:
+        raise ApiError(422, "validation_error", "Invalid channel thresholds", errors)
+    return out
+
+
+def _binding_error() -> ApiError:
+    return ApiError(
+        422,
+        "binding_only_sensor_type",
+        "Sensors of this type are created by binding a service template to the device",
+    )
+
+
 @router.get("/api/sensor-types")
-async def sensor_types(_: Viewer) -> dict:
+async def sensor_types(_: Viewer, rt: RT) -> dict:
     from netmon.poller.value_maps import api_value_maps
 
+    # [infra-F0] binding-only types are listed only while an infrastructure area is ON: with
+    # every area OFF the list is exactly today's (they cannot exist then)
+    infra_on = any(rt.features.enabled(f) for f in INFRA_AREA_FEATURES)
     return {
-        "items": [SENSOR_TYPES[t].to_api() for t in SENSOR_TYPES_ORDER],
+        "items": [
+            SENSOR_TYPES[t].to_api()
+            for t in SENSOR_TYPES_ORDER
+            if infra_on or not SENSOR_TYPES[t].binding_only
+        ],
         "value_maps": api_value_maps(),  # [1.3.1] named value maps (texts en/he)
     }
 
@@ -308,6 +370,8 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
     kind per item): validation, audit `sensor.create`, commit, scheduler upsert,
     `config_changed`. Raises the endpoint's `ApiError`s."""
     tdef = get_type(body.type)
+    if tdef.binding_only:  # [infra-F0]
+        raise _binding_error()
     device = await session.get(Device, body.device_id)
     if device is None:
         raise validation_error(["body", "device_id"], "device does not exist")
@@ -399,6 +463,13 @@ async def patch_sensor(
             "severity_down",  # [severity]
             "severity_warning",
         }
+    if SENSOR_TYPES[s.type].binding_only and (  # [infra-F0] config / type follow the binding
+        ("type" in fields and body.type is not None and body.type != s.type)
+        or ("config" in fields and body.config is not None and body.config != s.config)
+    ):
+        raise _binding_error()
+    if SENSOR_TYPES[s.type].binding_only:
+        fields = fields - {"config", "type"}  # unchanged values: nothing to apply
     if "type" in fields and body.type is not None and body.type != s.type:
         raise ApiError(400, "invalid_sensor_type", "The sensor type cannot be changed")
     if "config" in fields and body.config is not None:
@@ -418,7 +489,10 @@ async def patch_sensor(
                 s.state = {}
             sync_channel_units(s)
     if "channels" in fields and body.channels is not None:
-        apply_channel_overrides(s, validate_channel_overrides(s.type, body.channels))
+        if SENSOR_TYPES[s.type].binding_only:  # [infra-F0] the channels are the snapshot's
+            apply_channel_overrides(s, _binding_channel_overrides(s, body.channels))
+        else:
+            apply_channel_overrides(s, validate_channel_overrides(s.type, body.channels))
     if "name" in fields and body.name:
         s.name = body.name.strip()
     if "interval_s" in fields and body.interval_s is not None:
@@ -840,6 +914,8 @@ def _passive_error() -> ApiError:
 @router.post("/api/sensors/test")
 async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict:
     tdef = get_type(body.type)
+    if tdef.binding_only:  # [infra-F0]
+        raise _binding_error()
     if tdef.passive:
         raise _passive_error()
     cfg = validate_config(tdef.type, body.config)

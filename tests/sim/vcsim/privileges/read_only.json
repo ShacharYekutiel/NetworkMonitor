@@ -1,0 +1,6 @@
+{
+  "description": "Read-only account: exactly the read set (vcsim's ReadOnly role: System.Anonymous, System.Read, System.View) on every entity; both privilege methods answer. Expected product state: read_only.",
+  "privilege_list": "universe.txt",
+  "granted": {"*": ["System.Anonymous", "System.Read", "System.View"]},
+  "methods": {"HasPrivilegeOnEntities": "answer", "FetchUserPrivilegeOnEntities": "answer"}
+}

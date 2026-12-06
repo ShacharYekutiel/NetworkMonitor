@@ -34,6 +34,7 @@ import {
   useOperationDialog,
 } from '../operations/OperationDialog';
 import { countersLine } from '../../lib/operations';
+import { useInitOnOpen } from '../../hooks/initOnOpen';
 import { Button, ErrorBox, Field, Input, Modal, Select, TAG, TAG_TONE, cx } from '../ui';
 import {
   OverrideCard,
@@ -251,12 +252,15 @@ export function SensorNoiseModal({
   const qc = useQueryClient();
   const toast = useToast();
   const [form, setForm] = useState<NoiseForm>(noiseFormFrom(sensor.event_noise));
-  useEffect(() => {
-    if (open) setForm(noiseFormFrom(sensor.event_noise));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  // [1.9] the override as the form opened: the base of the "only what changed" keys (a refetch
+  // after someone else's change must not make their value look like ours to revert)
+  const [base, setBase] = useState(sensor.event_noise);
+  useInitOnOpen(open, sensor.id, () => {
+    setBase(sensor.event_noise);
+    setForm(noiseFormFrom(sensor.event_noise));
+  });
   const err = noiseFormErrors(form);
-  const body = noiseFormToInput(form, sensor.event_noise);
+  const body = noiseFormToInput(form, base);
   const m = useMutation({
     mutationFn: () => endpoints.updateSensor(sensor.id, { event_noise: body }),
     onSuccess: (s) => {

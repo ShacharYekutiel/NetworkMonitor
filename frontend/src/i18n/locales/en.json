@@ -400,7 +400,8 @@
     "new_device": "New device",
     "sensor_flapping": "Sensor flapping",
     "alert_grouped": "Grouped alert",
-    "notification_held": "Notification held"
+    "notification_held": "Notification held",
+    "infra_vendor_event": "Vendor event"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",
@@ -5460,7 +5461,14 @@
     "intro": "Named SNMP and SSH credential sets. A group or device can use a profile instead of its own credentials; a change to the profile applies everywhere it is used, at the next check.",
     "kind": {
       "snmp": "SNMP",
-      "ssh": "SSH"
+      "ssh": "SSH",
+      "http_api": "HTTPS API",
+      "vsphere": "vSphere",
+      "storage_api": "Storage API",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP (Exchange)",
+      "psrp": "Exchange PowerShell"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

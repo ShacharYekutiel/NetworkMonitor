@@ -1,0 +1,33 @@
+# [infra-S5] S5-05 / S5-09 the Always On availability group's service device (owner item 22;
+# data-model § [infra-S5] "Relations, AG devices"). A **non-collecting** marker: it gives the AG
+# device (host = the listener's DNS name) a binding so that scope=service views and dashboards
+# address it. It reads nothing and never connects (no TDS connection to the listener is ever
+# made): the AG-wide views are assembled from the member replicas' own mssql_instance bindings.
+schema: 2
+id: mssql_ag
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Reads nothing: the availability group's views come from its replicas' bindings"
+name: {en: "SQL Server availability group", he: "קבוצת זמינות של SQL Server"}
+description:
+  en: "An Always On availability group as a service device: its replicas and databases, assembled from the replicas' own SQL Server instance bindings (nothing is read through the listener)"
+  he: "קבוצת זמינות Always On כהתקן שירות: העותקים ומסדי הנתונים שלה, מורכבים מהקישורים של מופעי SQL Server של העותקים עצמם (דבר אינו נקרא דרך המאזין)"
+priority: 0
+match: []
+requires: {source: db, feature: infra_applications}
+applies_to: {infra_kind: [service]}
+collects: false
+instance_param: ag
+params:
+  - key: ag
+    type: string
+    required: true
+    max_len: 128
+    label: {en: "Availability group", he: "קבוצת זמינות"}
+  - key: listener
+    type: string
+    default: ""
+    max_len: 253
+    label: {en: "Listener DNS name", he: "שם ה-DNS של המאזין"}
+queries: []

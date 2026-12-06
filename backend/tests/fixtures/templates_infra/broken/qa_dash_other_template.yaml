@@ -1,0 +1,42 @@
+# [infra QA] F0-Q1 broken fixture: a template dashboard bound to another template
+# expected: None: dashboard widget ver references template other_template (only this template is allowed)
+schema: 2
+id: qa_dash_other_template
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_dash_other_template", he: "בדיקה שבורה qa_dash_other_template"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+queries:
+  - id: about
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: 8080
+    path: /api/about
+    extract:
+      - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}
+dashboards:
+  - id: main
+    title: {en: "Main", he: "ראשי"}
+    variables: []
+    widgets:
+      - id: ver
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 2
+        title: null
+        bind: {template_sensor: {template: other_template, sensor: version, channel: major, scope: {device_id: 1}}}
+        options: {}
+    mobile: {order: null, heights: {}}

@@ -1,0 +1,359 @@
+"""[infra-S2] S2-08 the shipped `netapp_ontap` template (architecture § IT.7.4 / IT.7.7 / IT.7.8):
+it loads in every file-source context and through the shipped registry; version status by date
+(9.12.1 supported in its limited phase until 2028-02-28, 9.19.1 supported, 9.8 best effort, a
+9.20.1 string newer, 9.10.1 best effort from 2027-02-01 with one event from the support pass);
+the bind preview against each mock release (every query ok; on 9.8 `cluster_perf` is "not
+supported" and `takeover_check` not present); a collection fills the sets, `days_to_full` is on
+aggregates and volumes, and the `volumes_full` rollup counts a volume that has no sensor; the
+"NetApp cluster" dashboard copies and renders for one cluster."""
+
+# ruff: noqa: E501  (tables read best one case per line)
+from __future__ import annotations
+
+import copy
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+from sqlalchemy import text
+
+from netmon.infra.bindings import version as ver
+from netmon.runtime import Runtime
+from netmon.templates import registry, schema2
+from tests.conftest import make_device, requires_db
+from tests.conftest_ontap import OntapMock
+from tests.schema2_cases import load
+
+FILE = (
+    Path(__file__).resolve().parents[1]
+    / "netmon"
+    / "templates"
+    / "library"
+    / "netapp"
+    / "netapp_ontap.yaml"
+)
+
+
+def _data() -> dict[str, Any]:
+    return yaml.safe_load(FILE.read_text(encoding="utf-8"))
+
+
+def _extract(query_id: str, variant: int | None = None) -> list[dict[str, Any]]:
+    from netmon.infra.kinds import rest_get
+
+    q = next(q for q in _data()["queries"] if q["id"] == query_id)
+    v = q["variants"][variant] if variant is not None else q
+    fields = {k: v[k] for k in ("path", "select", "rows", "extract", "login")}
+    return rest_get.validate_fields(fields, "q").fields["extract"]
+
+
+@pytest.mark.parametrize("variant", [0, 1])
+def test_volume_labels_are_svm_qualified_and_flexgroups_name_every_tier(variant: int) -> None:
+    """Lead follow-up on S2-08: a name is unique per SVM (volumes, LUNs, LIFs) or per node
+    (ports) only, so the set labels are `svm:name` / `node:name` (the set key stays the uuid);
+    a FlexGroup's local tiers are all listed."""
+    from netmon.infra.kinds import rest_get
+
+    ex = _extract("volumes", variant)
+    recs = [
+        {"uuid": "u1", "name": "vol1", "svm": {"name": "svm1"}, "aggregates": [{"name": "aggr1_n1"}]},
+        {"uuid": "u2", "name": "vol1", "svm": {"name": "svm2"},
+         "aggregates": [{"name": "aggr1_n1"}, {"name": "aggr1_n2"}]},
+    ]  # fmt: skip
+    rows = [rest_get.extract_row(r, ex, 1024) for r in recs]
+    assert [r["full_name"] for r in rows] == ["svm1:vol1", "svm2:vol1"]
+    assert [r["name"] for r in rows] == ["vol1", "vol1"]
+    assert [r["aggregates"] for r in rows] == ["aggr1_n1", "aggr1_n1,aggr1_n2"]
+
+
+def test_set_labels_and_keys() -> None:
+    from netmon.infra.kinds import rest_get
+
+    sets = {s["id"]: s for s in _data()["instance_sets"]}
+    for sid in ("volumes", "luns", "lifs", "ports"):
+        assert (sets[sid]["key"], sets[sid]["label"]) == ("uuid", "full_name"), sid
+        assert "name" in sets[sid]["attributes"], sid
+    lun = rest_get.extract_row(
+        {"name": "/vol/v1/lun1", "svm": {"name": "svm2"}}, _extract("luns"), 1024
+    )
+    lif = rest_get.extract_row({"name": "data1", "svm": {"name": "svm1"}}, _extract("lifs"), 1024)
+    port = rest_get.extract_row({"name": "e0a", "node": {"name": "n2"}}, _extract("ports"), 1024)
+    assert (lun["full_name"], lif["full_name"], port["full_name"]) == (
+        "svm2:/vol/v1/lun1",
+        "svm1:data1",
+        "n2:e0a",
+    )
+
+
+# ------------------------------------------------------------------ loading
+@pytest.mark.parametrize("source", ["shipped", "user", "community"])
+def test_loads_in_every_file_source(source: str) -> None:
+    t = load(copy.deepcopy(_data()), source)
+    assert t["id"] == "netapp_ontap" and t["requires"] == {
+        "source": "storage_api",
+        "feature": "infra_storage",
+    }
+    assert t["verified"] is False and t["best_effort_below"] == "9.6"
+    assert t["coverage_note"]["en"].startswith(
+        "Dates from NetApp's support-dates knowledge-base article"
+    )
+    assert len(t["support_phases"]) == 14
+    for q in t["queries"]:
+        assert q["source"] == "storage_api"
+        for v in q["variants"] or []:
+            assert v["verified"] is False
+    q = {x["id"]: x for x in t["queries"]}
+    assert [v["when"]["version"] for v in q["volumes"]["variants"]] == [">=9.10.1", ">=9.6"]
+    assert [v["when"]["version"] for v in q["cluster_perf"]["variants"]] == [">=9.10.1"]
+    assert q["ems"]["events"]["prefix"] == "EMS" and q["ems"]["fields"]["cursor"]["param"] == "time"
+    sets = {s["id"]: s for s in t["instance_sets"]}
+    for sid in ("aggregates", "volumes"):
+        assert "days_to_full" in [c["key"] for c in sets[sid]["sensor"]["channels"]], sid
+    assert sets["volumes"]["purge_missing"] and sets["volumes"]["max"] == 500
+    assert "purge_missing" not in sets["nodes"]
+    assert [d["id"] for d in t["dashboards"]] == ["cluster"]
+
+
+def test_shipped_registry_holds_it() -> None:
+    reg = registry.build(registry.BUILTIN_DIR, None)
+    assert "netapp_ontap" in {t["id"] for t in reg.service_templates}, reg.errors
+    assert not [e for e in reg.errors if "netapp" in str(e)]
+
+
+@pytest.mark.parametrize(
+    ("detected", "today", "status"),
+    [
+        ("9.12.1", date(2026, 12, 3), "supported"),  # limited support until 2028-02-28
+        ("9.12.1", date(2028, 2, 28), "supported"),
+        ("9.12.1", date(2028, 2, 29), "best_effort"),
+        ("9.19.1", date(2026, 12, 3), "supported"),
+        ("9.10.1", date(2027, 1, 31), "supported"),
+        ("9.10.1", date(2027, 2, 1), "best_effort"),
+        ("9.9.1", date(2026, 12, 3), "best_effort"),
+        ("9.8", date(2026, 12, 3), "best_effort"),
+        ("9.5", date(2026, 12, 3), "best_effort"),
+        ("9.20.1", date(2026, 12, 3), "newer"),
+    ],
+)
+def test_version_status_by_date(detected: str, today: date, status: str) -> None:
+    t = load(_data(), "shipped")
+    assert ver.version_status(t, schema2.parse_version(detected), today, ver.phases_of(t)) == status
+
+
+def test_support_view_names_the_limited_phase() -> None:
+    t = load(_data(), "shipped")
+    sup = ver.support(ver.phases_of(t), schema2.parse_version("9.12.1"), date(2026, 12, 3), 90)
+    assert sup is not None and sup["phase"] == "limited" and sup["phase_ends"] == "2028-02-28"
+
+
+# ------------------------------------------------------------------ against the mock
+@pytest.fixture
+async def storage(rt: Runtime, admin: httpx.AsyncClient) -> Any:
+    rt.features.values["infra_storage"] = True
+    try:
+        yield admin
+    finally:
+        rt.features.values.pop("infra_storage", None)
+
+
+async def _cluster(admin: httpx.AsyncClient, mock: OntapMock, name: str) -> int:
+    d = await make_device(admin, name=name, host=mock.host, infra_kind="service")
+    cred = {
+        "username": mock.username("ro"),
+        "password": mock.password,
+        "port": mock.port,
+        "verify_tls": True,
+        "ca_pem": mock.ca_pem,
+    }
+    r = await admin.put(
+        f"/api/devices/{d['id']}/node-credentials/storage_api", json={"credentials": cred}
+    )
+    assert r.status_code == 200, r.text
+    return int(d["id"])
+
+
+EXPECTED = {"9.8": "best_effort", "9.12.1": "supported", "9.19.1": "supported"}
+
+
+@requires_db
+@pytest.mark.parametrize("release", list(EXPECTED))
+async def test_bind_preview_per_release(
+    rt: Runtime, storage: httpx.AsyncClient, ontap_mock_factory: Any, release: str
+) -> None:
+    mock = ontap_mock_factory(release=release)
+    dev = await _cluster(storage, mock, f"ontap-{release}")
+    t0 = datetime.now(UTC)
+    r = await storage.post(
+        f"/api/devices/{dev}/bindings", json={"template_id": "netapp_ontap", "dry_run": True}
+    )
+    assert r.status_code == 200, r.text
+    assert (datetime.now(UTC) - t0).total_seconds() < 60
+    p = r.json()
+    assert (p["detected_version"], p["version_status"]) == (release, EXPECTED[release]), p
+    st = {q["id"]: (q["status"], q.get("message"), q["rows"]) for q in p["queries"]}
+    want_not_ok = {"cluster_perf", "takeover_check"} if release == "9.8" else set()
+    assert {k for k, v in st.items() if v[0] != "ok"} == want_not_ok, st
+    if release == "9.8":
+        assert st["cluster_perf"][0] == "unsupported_version"
+        assert st["takeover_check"][0] == "not_present", st["takeover_check"]
+    assert st["volumes"][2] == 40 and st["disks"][2] == 24 and st["ems"][2] >= 0
+    assert {log["method"] for log in mock.log()} == {"GET"}
+    async with rt.sessionmaker() as s:  # a dry run stores nothing
+        n = (
+            await s.execute(
+                text("SELECT count(*) FROM template_bindings WHERE device_id = :d"), {"d": dev}
+            )
+        ).scalar_one()
+    assert n == 0
+
+
+@requires_db
+async def test_support_pass_event_for_9_10_1(rt: Runtime, storage: httpx.AsyncClient) -> None:
+    """A 9.10.1 binding read on 2027-02-01 (the day after its limited support ended): best
+    effort by date alone, one `infra_binding_version` event."""
+    from netmon.infra.bindings import service as svc
+    from netmon.templates import registry as reg
+
+    d = await make_device(storage, name="ontap-old", host="192.0.2.50", infra_kind="service")
+    t = reg.current().service_by_id["netapp_ontap"]
+    snap = svc.snapshot_or_error(
+        t, {"ems_exclude": [], "lag_warning_s": 86400, "lag_down_s": 172800}, 10_000_000
+    )
+    import json
+
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO template_bindings (device_id, template_id, template_version, template_source, "
+                "resolved, resolved_digest, detected_version, version_status) VALUES (:d, 'netapp_ontap', 1, "
+                "'builtin', CAST(:r AS jsonb), repeat('a', 64), '9.10.1', 'supported')"
+            ),
+            {"d": d["id"], "r": json.dumps(snap)},
+        )
+        await s.commit()
+    async with rt.sessionmaker() as s:
+        evs = await svc.support_pass(s, rt, datetime(2027, 1, 31, 12, tzinfo=UTC))
+        assert evs == []
+        evs = await svc.support_pass(s, rt, datetime(2027, 2, 1, 12, tzinfo=UTC))
+        await s.commit()
+    assert (
+        len(evs) == 1
+        and "out of vendor support" in evs[0].message
+        and "limited ended 2027-01-31" in evs[0].message
+    )
+    async with rt.sessionmaker() as s:
+        st = (
+            await s.execute(
+                text("SELECT version_status FROM template_bindings WHERE device_id = :d"),
+                {"d": d["id"]},
+            )
+        ).scalar_one()
+    assert st == "best_effort"
+
+
+@requires_db
+async def test_collection_sets_rollup_and_dashboard(
+    rt: Runtime, storage: httpx.AsyncClient, ontap_mock: OntapMock
+) -> None:
+    from netmon.infra.collector.runtime import InfraCollector
+
+    dev = await _cluster(storage, ontap_mock, "ontap-dash")
+    r = await storage.post(
+        f"/api/devices/{dev}/bindings", json={"template_id": "netapp_ontap", "dry_run": False}
+    )
+    assert r.status_code == 201, r.text
+    binding = r.json()["id"]
+    # a small sensor cap on volumes: the rollup still counts the volumes left without a sensor
+    sets = (await storage.get(f"/api/bindings/{binding}/sets")).json()["items"]
+    vol = next(s for s in sets if s["set_key"] == "volumes")
+    r = await storage.patch(f"/api/infra/sets/{vol['id']}", json={"max_instances": 2})
+    assert r.status_code == 200, r.text
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    await c.load_settings()
+    c.writer.start()
+    old = rt.infra_collector
+    rt.infra_collector = c
+    rt.features.values["dashboards"] = True
+    try:
+        for _ in range(3):  # inventory, then sets sync, then the rollups over the rows
+            await c.reload()
+            await c.idle()
+            now[0] += 4000
+            await c.reload()
+            await c.run_due()
+            await c.writer.flush()
+            await rt.drain()
+        async with rt.sessionmaker() as s:
+            rows = {
+                r.set_key: r.n
+                for r in await s.execute(
+                    text(
+                        "SELECT s.set_key, count(i.id) AS n FROM infra_instance_sets s LEFT JOIN infra_instances i "
+                        "ON i.set_id = s.id WHERE s.binding_id = :b GROUP BY 1"
+                    ),
+                    {"b": binding},
+                )
+            }
+            sensors = {
+                r.name: dict(r._mapping)  # noqa: SLF001
+                for r in await s.execute(
+                    text("SELECT name, status, status_message FROM sensors WHERE device_id = :d"),
+                    {"d": dev},
+                )
+            }
+        assert rows["volumes"] == 40 and rows["aggregates"] == 4 and rows["nodes"] == 2, rows
+        assert rows["disks"] == 24 and rows["lifs"] == 8 and rows["snapmirror"] == 3, rows
+        async with rt.sessionmaker() as s:
+            labels = {
+                (r.set_key, r.label): r.attributes
+                for r in await s.execute(
+                    text(
+                        "SELECT s.set_key, i.label, i.attributes FROM infra_instances i "
+                        "JOIN infra_instance_sets s ON s.id = i.set_id WHERE s.binding_id = :b"
+                    ),
+                    {"b": binding},
+                )
+            }
+        by_set: dict[str, list[str]] = {}
+        for sk, label in labels:
+            by_set.setdefault(sk, []).append(label)
+        for sk in ("volumes", "luns", "lifs"):
+            assert all(label.split(":", 1)[0].startswith("svm") for label in by_set[sk]), by_set[sk]
+        assert all(":" in label for label in by_set["ports"]), by_set["ports"]
+        assert ("volumes", "svm1:vol_svm1_001") in labels
+        assert labels[("volumes", "svm1:vol_svm1_001")]["aggregates"] == "aggr2_n1"
+        vol_sensors = [n for n in sensors if n.startswith("Volume ")]
+        assert len(vol_sensors) == 2, vol_sensors  # capped
+        full = sensors["Volumes nearly full"]
+        assert full["status"] == "down", full  # two volumes above 95 %, with or without a sensor
+        assert sensors["Broken disks"]["status"] == "down"
+        assert sensors["SnapMirror unhealthy"]["status"] == "down"
+        r = await storage.get("/api/device-templates/netapp_ontap/dashboards")
+        assert r.status_code == 200, r.text
+        assert [d["id"] for d in r.json()["items"]] == ["cluster"]
+        r = await storage.post(
+            "/api/device-templates/netapp_ontap/dashboards/cluster/copy",
+            json={"owner": {"kind": "personal"}},
+        )
+        assert r.status_code == 201, r.text
+        dash = r.json()
+        r = await storage.post(
+            f"/api/dashboards/{dash['id']}/data", json={"variables": {"cluster": binding}}
+        )
+        assert r.status_code == 200, r.text
+        w = r.json()["widgets"]
+        assert w["volumes"]["state"] == "ok" and w["volumes"]["data"]["total"] == 40, w["volumes"]
+        assert w["aggregates"]["state"] == "ok" and w["aggregates"]["data"]["total"] == 4
+        assert (
+            w["disks_broken"]["state"] == "ok"
+            and w["disks_broken"]["data"]["channel"]["value"] >= 1
+        )
+    finally:
+        rt.infra_collector = old
+        await c.end()
+        rt.features.values.pop("dashboards", None)

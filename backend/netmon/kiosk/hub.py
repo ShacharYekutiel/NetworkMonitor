@@ -4,7 +4,11 @@ Kiosk sockets (`/ws/kiosk`) are kept apart from the session hub. While `noc` is 
 listens to the main hub's broadcasts and sends `{"type": "kiosk.refresh"}` (debounced 5 s) on
 any status / acknowledgement / maintenance change; the client then refetches
 `/api/kiosk/view`. Disabling a screen, regenerating its token or turning the feature OFF closes
-its sockets with 4403."""
+its sockets with 4403.
+
+[dash-D1] `kiosk.refresh` is also sent (debounced 5 s) to the screens whose rotation shows a
+dashboard that was saved, deleted or re-shared (`refresh_screens`, called by the dashboards
+API), and to every screen when the feature `dashboards` is toggled."""
 
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ CONFIG_ENTITIES = ("device", "group", "sensor", "maintenance", "kiosk_screen")
 
 
 class KioskHub:
-    features = ("noc",)
+    features = ("noc", "dashboards")
 
     def __init__(self, rt: Any) -> None:
         self.rt = rt
@@ -41,6 +45,8 @@ class KioskHub:
         self._queue: asyncio.Queue[dict[str, Any]] | None = None
         self._task: asyncio.Task[None] | None = None
         self._pending: asyncio.TimerHandle | None = None
+        self._screens: set[int] = set()  # [dash-D1] screens waiting for a debounced refresh
+        self._screens_timer: asyncio.TimerHandle | None = None
         self.debounce_s = DEBOUNCE_S
 
     # ------------------------------------------------------------ component API
@@ -49,6 +55,9 @@ class KioskHub:
             self._listen()
 
     async def feature_changed(self, name: str, on: bool) -> None:
+        if name == "dashboards":  # [dash-D1] the screens switch between rotation and widgets
+            self.schedule_refresh()
+            return
         if on:
             self._listen()
         else:
@@ -80,6 +89,10 @@ class KioskHub:
         if self._pending is not None:
             self._pending.cancel()
             self._pending = None
+        if self._screens_timer is not None:
+            self._screens_timer.cancel()
+            self._screens_timer = None
+            self._screens.clear()
 
     async def _drain(self) -> None:
         assert self._queue is not None
@@ -101,6 +114,27 @@ class KioskHub:
             return
         loop = asyncio.get_running_loop()
         self._pending = loop.call_later(self.debounce_s, self._fire)
+
+    def refresh_screens(self, screen_ids: list[int]) -> None:
+        """[dash-D1] Debounced `kiosk.refresh` for these screens (a dashboard of their rotation
+        changed)."""
+        wanted = {s for s in screen_ids if s in self.conns}
+        if not wanted:
+            return
+        self._screens |= wanted
+        if self._screens_timer is None:
+            loop = asyncio.get_running_loop()
+            self._screens_timer = loop.call_later(self.debounce_s, self._fire_screens)
+
+    def _fire_screens(self) -> None:
+        self._screens_timer = None
+        ids, self._screens = sorted(self._screens), set()
+
+        async def run() -> None:
+            for sid in ids:
+                await self.refresh(sid)
+
+        asyncio.ensure_future(run())
 
     def _fire(self) -> None:
         self._pending = None

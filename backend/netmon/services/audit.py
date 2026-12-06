@@ -143,6 +143,42 @@ def entity(
 
 
 # ---------------------------------------------------------------- pure: changes / redaction
+# [infra-S3] write-only secret fields declared by the credential kinds (services/conn_profiles
+# KindSpec.secret_fields), masked as leaf names on top of SECRET_NAMES (never instead of it)
+_KIND_SECRET_NAMES: set[str] = set()
+# ordinary audit fields across the app: a kind declaring one of them (a typo) would blank it
+# in every audit row, so the registration refuses it at import
+NOT_SECRET_NAMES = frozenset(
+    {
+        "id",
+        "name",
+        "host",
+        "username",
+        "user",
+        "port",
+        "description",
+        "kind",
+        "auth",
+        "mode",
+        "type",
+        "realm",
+        "transport",
+        "verify_tls",
+    }
+)
+
+
+def register_secret_fields(names: Iterable[str]) -> None:
+    """Add a credential kind's declared secret fields (each also as `<name>_enc`); a name of
+    NOT_SECRET_NAMES raises ValueError (at import: a declaration typo never reaches a row)."""
+    names = tuple(names)
+    bad = sorted(set(names) & NOT_SECRET_NAMES)
+    if bad:
+        raise ValueError(f"not a secret field name: {', '.join(bad)}")
+    for name in names:
+        _KIND_SECRET_NAMES.update((name, f"{name}_enc"))
+
+
 def _is_secret(path: str, extra: frozenset[str]) -> bool:
     leaf = path.rsplit(".", 1)[-1]
     # [1.4.2] any encrypted value (`<name>_enc`, `_sealed`) is masked too
@@ -152,6 +188,7 @@ def _is_secret(path: str, extra: frozenset[str]) -> bool:
         or leaf == "_sealed"
         or path in extra
         or leaf in extra
+        or leaf in _KIND_SECRET_NAMES
     )
 
 
@@ -603,12 +640,18 @@ async def record_settings(
             continue
         if key.startswith(FEATURE_PREFIX) and key.endswith(FEATURE_SUFFIX):
             feature = key[len(FEATURE_PREFIX) : -len(FEATURE_SUFFIX)]
+            changes = {key: [bool(old), bool(new)]}
+            from netmon.services.features import dependents_of  # [infra-S6]
+
+            deps = dependents_of(feature, after)  # stored ON features that need this one
+            if deps:
+                changes["reactivated" if new else "inactive"] = [None, deps]
             await record(
                 session,
                 ctx.with_enabled(True) if feature == "audit" else ctx,
                 "feature.enable" if new else "feature.disable",
                 entity("feature", None, feature),
-                {key: [bool(old), bool(new)]},
+                changes,
             )
             continue
         others_old[key] = old

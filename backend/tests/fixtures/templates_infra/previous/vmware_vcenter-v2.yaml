@@ -1,0 +1,395 @@
+# [infra-S1] S1-06 vCenter Server (architecture § IT.6.8; data-model § [infra-S1]). Kind `vsphere`:
+# typed fields only - our code builds every property spec; nothing here reaches vCenter as text.
+# Property paths and counters are from the vSphere Web Services API reference (7.0 / 8.0 / 9.x);
+# none is known to differ between those versions, so every query has one variant `>=7.0`,
+# **unverified** until a real-environment stop (infra-monitoring.md § 11). Support dates from a
+# secondary source (S1 decisions 6 / 7), unverified at the vendor (F0-14).
+schema: 2
+id: vmware_vcenter
+version: 2
+vendor: vmware
+verified: false
+verified_note: "Checked against vcsim only; not yet against a real vCenter"
+name: {en: "VMware vCenter Server", he: "VMware vCenter Server"}
+description:
+  en: "vCenter inventory: clusters, hosts, datastores, triggered alarms, VMs"
+  he: "מלאי vCenter: אשכולות, מארחים, אחסונים, התראות שהופעלו, מכונות וירטואליות"
+priority: 0
+match: []
+requires: {source: vsphere, feature: infra_virtualization}
+applies_to: {infra_kind: [service]}
+coverage_date: "2026-12-03"
+coverage_note:
+  en: "Dates from a secondary source (endoflife.date, read 2026-12-02); not yet checked at the vendor"
+  he: "התאריכים ממקור משני (endoflife.date, נקרא 2026-12-02); עדיין לא נבדקו מול היצרן"
+supported_versions:
+  - range: ">=7.0,<8.0"
+    phases:
+      - {phase: general, ends: "2025-10-02"}
+      - {phase: technical_guidance, ends: "2027-04-02"}
+  - range: ">=8.0,<9.0"
+    phases: [{phase: general, ends: "2027-10-11"}]
+  - range: ">=9.0,<9.1"
+    phases: [{phase: general, ends: "2027-09-17"}]
+  - range: ">=9.1,<9.2"
+    phases: [{phase: general, ends: "2028-08-12"}]
+best_effort_below: "7.0"
+version_probe: {query: about, field: version, parse: dotted, platform_field: api_type}
+priority_class: inventory
+params:
+  - key: alarm_exclude
+    type: string_list
+    max_items: 200
+    max_len: 256
+    label: {en: "Alarms not counted (system name or exact name)", he: "התראות שלא נספרות (שם מערכת או שם מדויק)"}
+    help:
+      en: "Alarms that duplicate NetworkMonitor's own sensors; they are still listed in the alarms view"
+      he: "התראות שמכפילות את החיישנים של NetworkMonitor; הן עדיין מופיעות בתצוגת ההתראות"
+    default:
+      - alarm.DatastoreDiskUsageAlarm
+      - alarm.HostConnectionStateAlarm
+      - alarm.HostConnectivityAlarm
+      - alarm.HostPowerStateAlarm
+      - alarm.HostCPUUsageAlarm
+      - alarm.HostMemoryUsageAlarm
+      - alarm.VmCPUUsageAlarm
+      - alarm.VmMemoryUsageAlarm
+      - alarm.HostHardwareFanAlarm
+      - alarm.HostHardwarePowerAlarm
+      - alarm.HostHardwareTemperatureAlarm
+      - alarm.HostHardwareVoltageAlarm
+      - alarm.HostHardwareSystemBoardAlarm
+      - alarm.HostHardwareStorageAlarm
+      - alarm.HostHardwareMemoryAlarm
+      - alarm.HostHardwareProcessorAlarm
+queries:
+  # the version probe, and the inventory pulse: any vsphere query refreshes the mirror when the
+  # update interval has passed, so this cheap query (no remote call) runs at that interval
+  - id: about
+    name: {en: "Product information", he: "פרטי המוצר"}
+    interval_s: 15
+    timeout_s: 120
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: about
+  - id: clusters
+    name: {en: "Clusters", he: "אשכולות"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: ClusterComputeResource
+        fields:
+          ha: configurationEx.dasConfig.enabled
+          drs: configurationEx.drsConfig.enabled
+          admission_control: configurationEx.dasConfig.admissionControlEnabled
+          hosts: summary.numHosts
+          effective_hosts: summary.numEffectiveHosts
+          overall: overallStatus
+  - id: hosts
+    name: {en: "Hosts", he: "מארחים"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: HostSystem
+        fields:
+          connection: runtime.connectionState
+          power: runtime.powerState
+          maintenance: runtime.inMaintenanceMode
+          overall: overallStatus
+          version: summary.config.product.version
+  - id: datastores
+    name: {en: "Datastores", he: "אחסונים"}
+    interval_s: 300
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: Datastore
+        fields:
+          capacity: summary.capacity
+          free: summary.freeSpace
+          accessible: summary.accessible
+          ds_type: summary.type
+          overall: overallStatus
+  - id: alarms
+    name: {en: "Triggered alarms", he: "התראות שהופעלו"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: alarms
+        exclude: {param: alarm_exclude}
+sensors: []
+instance_sets:
+  - id: clusters
+    name: {en: "Clusters", he: "אשכולות"}
+    query: clusters
+    key: moref
+    label: name
+    attributes: [ha, drs, admission_control, hosts, effective_hosts, overall]
+    max: 500
+    missing_policy: alert
+    sensor:
+      name: {en: "Cluster {label}", he: "אשכול {label}"}
+      channels:
+        - key: overall
+          name: {en: "Overall status", he: "מצב כללי"}
+          compute: {op: value_map, field: overall, map: {green: up, yellow: warning, red: down, gray: unknown}, default: unknown}
+          primary: true
+        - key: effective_hosts
+          name: {en: "Usable hosts", he: "מארחים זמינים"}
+          compute: {op: first, field: effective_hosts}
+        - key: hosts
+          name: {en: "Hosts", he: "מארחים"}
+          compute: {op: first, field: hosts}
+        - key: ha
+          name: {en: "HA", he: "HA"}
+          compute: {op: value_map, field: ha, map: {"true": 1, "false": 0}, default: 0}
+        - key: drs
+          name: {en: "DRS", he: "DRS"}
+          compute: {op: value_map, field: drs, map: {"true": 1, "false": 0}, default: 0}
+  - id: hosts
+    name: {en: "Hosts", he: "מארחים"}
+    query: hosts
+    key: moref
+    label: name
+    attributes: [connection, power, maintenance, overall, version]
+    max: 500
+    missing_policy: warning
+  - id: datastores
+    name: {en: "Datastores", he: "אחסונים"}
+    query: datastores
+    key: moref
+    label: name
+    attributes: [capacity, free, accessible, ds_type, overall]
+    max: 500
+    missing_policy: alert
+    sensor:
+      name: {en: "Datastore {label}", he: "אחסון {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: capacity, free: free}
+          warning_max: 85
+          down_max: 95
+          primary: true
+        - key: free
+          name: {en: "Free", he: "פנוי"}
+          unit: B
+          compute: {op: first, field: free}
+        - key: accessible
+          name: {en: "Accessible", he: "נגיש"}
+          compute: {op: value_map, field: accessible, map: {"true": up, "false": down}, default: unknown}
+        # [infra-S1] S1-15 capacity forecast (data-model § Capacity forecast; design § 7.1)
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: capacity, free: free}
+          warning_min: 30
+          down_min: 7
+  - id: alarms
+    name: {en: "Triggered alarms", he: "התראות שהופעלו"}
+    query: alarms
+    key: key
+    label: name
+    attributes: [system_name, status, entity_type, entity_name, time, acknowledged, excluded]
+    max: 500
+    missing_policy: warning
+rollups:
+  - id: alarms
+    name: {en: "vCenter alarms", he: "התראות vCenter"}
+    set: alarms
+    list_field: label
+    channels:
+      - key: red
+        name: {en: "Red", he: "אדום"}
+        compute: {op: count_where, where: [{field: status, op: equals, value: red}, {field: excluded, op: equals, value: false}]}
+        down_max: 0
+        primary: true
+      - key: yellow
+        name: {en: "Yellow", he: "צהוב"}
+        compute: {op: count_where, where: [{field: status, op: equals, value: yellow}, {field: excluded, op: equals, value: false}]}
+        warning_max: 0
+  - id: hosts_not_connected
+    name: {en: "Hosts not connected", he: "מארחים לא מחוברים"}
+    set: hosts
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: connection, op: ne, value: connected}}
+        down_max: 0
+  - id: datastores_inaccessible
+    name: {en: "Datastores not accessible", he: "אחסונים לא נגישים"}
+    set: datastores
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: accessible, op: equals, value: false}}
+        down_max: 0
+views:
+  - id: clusters
+    title: {en: "Clusters", he: "אשכולות"}
+    set: clusters
+    columns:
+      - {field: label, title: {en: "Cluster", he: "אשכול"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.ha, title: {en: "HA", he: "HA"}}
+      - {field: attr.drs, title: {en: "DRS", he: "DRS"}}
+      - {field: attr.effective_hosts, title: {en: "Usable hosts", he: "מארחים זמינים"}}
+      - {field: attr.hosts, title: {en: "Hosts", he: "מארחים"}}
+    card_fields: [status, attr.effective_hosts]
+  - id: hosts
+    title: {en: "Hosts", he: "מארחים"}
+    set: hosts
+    columns:
+      - {field: label, title: {en: "Host", he: "מארח"}}
+      - {field: attr.connection, title: {en: "Connection", he: "חיבור"}}
+      - {field: attr.power, title: {en: "Power", he: "הפעלה"}}
+      - {field: attr.maintenance, title: {en: "Maintenance", he: "תחזוקה"}}
+      - {field: attr.version, title: {en: "Version", he: "גרסה"}}
+    card_fields: [attr.connection, attr.power]
+  - id: datastores
+    title: {en: "Datastores", he: "אחסונים"}
+    set: datastores
+    columns:
+      - {field: label, title: {en: "Datastore", he: "אחסון"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: channel.free, title: {en: "Free", he: "פנוי"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+      - {field: attr.ds_type, title: {en: "Type", he: "סוג"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]
+  - id: alarms
+    title: {en: "Triggered alarms", he: "התראות שהופעלו"}
+    set: alarms
+    columns:
+      - {field: label, title: {en: "Alarm", he: "התראה"}}
+      - {field: attr.status, title: {en: "Severity", he: "חומרה"}}
+      - {field: attr.entity_name, title: {en: "Object", he: "אובייקט"}}
+      - {field: attr.time, title: {en: "Since", he: "מאז"}}
+      - {field: attr.acknowledged, title: {en: "Acknowledged", he: "אושרה"}}
+      - {field: attr.excluded, title: {en: "Not counted", he: "לא נספרת"}}
+    default_sort: [{field: attr.time, dir: desc}]
+    card_fields: [attr.status, attr.entity_name]
+  - id: vms
+    title: {en: "Virtual machines", he: "מכונות וירטואליות"}
+    objects: vm
+    columns:
+      - {field: label, title: {en: "VM", he: "מכונה"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.power, title: {en: "Power", he: "הפעלה"}}
+      - {field: host.name, title: {en: "Host", he: "מארח"}}
+      - {field: attr.guest_os, title: {en: "Guest OS", he: "מערכת הפעלה"}}
+      - {field: attr.ip, title: {en: "IP address", he: "כתובת IP"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.power]
+  - id: snapshots
+    title: {en: "Snapshots", he: "תמונות מצב"}
+    objects: vm
+    columns:
+      - {field: label, title: {en: "VM", he: "מכונה"}}
+      - {field: attr.snapshot_count, title: {en: "Snapshots", he: "תמונות מצב"}}
+      - {field: attr.snapshot_oldest_age_d, title: {en: "Oldest (days)", he: "הישנה ביותר (ימים)"}}
+      - {field: condition.snapshot_age, title: {en: "Condition", he: "מצב"}}
+    default_sort: [{field: attr.snapshot_oldest_age_d, dir: desc}]
+    card_fields: [attr.snapshot_count, attr.snapshot_oldest_age_d]
+dashboards:
+  - id: overview
+    title: {en: "VMware overview", he: "סקירת VMware"}
+    variables:
+      - {key: vcenter, type: binding, label: {en: "vCenter", he: "vCenter"}, default: null, filter: {template: vmware_vcenter}}
+    widgets:
+      - id: alarms_red
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Red alarms", he: "התראות אדומות"}
+        bind: {template_sensor: {template: vmware_vcenter, sensor: alarms, channel: red, scope: {var: vcenter}}}
+        options: {}
+      - id: alarms_yellow
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Yellow alarms", he: "התראות צהובות"}
+        bind: {template_sensor: {template: vmware_vcenter, sensor: alarms, channel: yellow, scope: {var: vcenter}}}
+        options: {}
+      - id: hosts_down
+        type: value
+        x: 6
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Hosts not connected", he: "מארחים לא מחוברים"}
+        bind: {template_sensor: {template: vmware_vcenter, sensor: hosts_not_connected, channel: count, scope: {var: vcenter}}}
+        options: {}
+      - id: ds_down
+        type: value
+        x: 9
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Datastores not accessible", he: "אחסונים לא נגישים"}
+        bind: {template_sensor: {template: vmware_vcenter, sensor: datastores_inaccessible, channel: count, scope: {var: vcenter}}}
+        options: {}
+      - id: datastores
+        type: table
+        x: 0
+        y: 3
+        w: 12
+        h: 6
+        title: null
+        bind: {view: {template: vmware_vcenter, view: datastores, scope: {var: vcenter}}}
+        options: {}
+      - id: vms
+        type: table
+        x: 0
+        y: 9
+        w: 6
+        h: 6
+        title: {en: "VMs by condition", he: "מכונות לפי מצב"}
+        bind: {view: {template: vmware_vcenter, view: vms, scope: {var: vcenter}}}
+        options: {}
+      - id: alarms
+        type: table
+        x: 6
+        y: 9
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: vmware_vcenter, view: alarms, scope: {var: vcenter}}}
+        options: {}
+      - id: clusters
+        type: table
+        x: 0
+        y: 15
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: vmware_vcenter, view: clusters, scope: {var: vcenter}}}
+        options: {}
+      - id: snapshots
+        type: table
+        x: 6
+        y: 15
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: vmware_vcenter, view: snapshots, scope: {var: vcenter}}}
+        options: {}
+    mobile: {order: [alarms_red, alarms_yellow, hosts_down, ds_down, vms, alarms, datastores, clusters, snapshots], heights: {}}

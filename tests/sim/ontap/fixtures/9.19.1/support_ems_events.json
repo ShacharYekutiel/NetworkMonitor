@@ -1,0 +1,172 @@
+{
+ "records": [
+  {
+   "index": 1000,
+   "log_message": "Call home for BATTERY LOW",
+   "message": {
+    "name": "callhome.battery.low",
+    "severity": "alert"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T08:00:00Z"
+  },
+  {
+   "index": 1001,
+   "log_message": "Fan 2 in module B is failed",
+   "message": {
+    "name": "monitor.fan.failed",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T08:05:00Z"
+  },
+  {
+   "index": 1002,
+   "log_message": "Volume vol_svm1_011@vserver:svm1 is full (using or reserving 97% of space)",
+   "message": {
+    "name": "wafl.vol.full",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T09:10:00Z"
+  },
+  {
+   "index": 1003,
+   "log_message": "Relationship svm_dr:vol_svm_dr_035 is out of sync",
+   "message": {
+    "name": "sms.status.out.of.sync",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T09:12:00Z"
+  },
+  {
+   "index": 1004,
+   "log_message": "Disk 1.0.20 is missing from the system",
+   "message": {
+    "name": "raid.disk.missing",
+    "severity": "alert"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T10:00:00Z"
+  },
+  {
+   "index": 1005,
+   "log_message": "Disk 1.0.20 (QAdisk000020): failed",
+   "message": {
+    "name": "disk.failmsg",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T10:30:00Z"
+  },
+  {
+   "index": 1006,
+   "log_message": "LIF svm2_data2 (on virtual server svm2) is down",
+   "message": {
+    "name": "vifmgr.lifdown.noports",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T11:00:00Z"
+  },
+  {
+   "index": 1007,
+   "log_message": "No redundant ports for LIF svm2_mgmt",
+   "message": {
+    "name": "vifmgr.lifs.noredundancy",
+    "severity": "error"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T11:00:00Z"
+  },
+  {
+   "index": 1008,
+   "log_message": "LDAP server 198.51.100.200 response is slow",
+   "message": {
+    "name": "secd.ldap.slowServer",
+    "severity": "notice"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T12:00:00Z"
+  },
+  {
+   "index": 1009,
+   "log_message": "Job 101 completed",
+   "message": {
+    "name": "mgmtgwd.jobmgr.jobcomplete",
+    "severity": "informational"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T12:30:00Z"
+  },
+  {
+   "index": 1010,
+   "log_message": "debug message",
+   "message": {
+    "name": "kern.syslog.msg",
+    "severity": "debug"
+   },
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "source": "qa",
+   "time": "2026-12-01T13:00:00Z"
+  },
+  {
+   "index": 1011,
+   "log_message": "Shelf 1 power supply fault",
+   "message": {
+    "name": "monitor.shelf.fault",
+    "severity": "emergency"
+   },
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "source": "qa",
+   "time": "2026-12-01T13:30:00Z"
+  }
+ ]
+}
