@@ -2980,7 +2980,13 @@ listener → alert-note worker → digest scheduler; the Telegram `/ask` handler
   `PUT /api/assistant/settings`, *Test* and *List models* with draft URLs (refused before anything is sent), and to
   the KB `PUT` / *Test*, which accept the write-only `secret_access_key` / `session_token` and require them to equal
   the stored ones (the KB has no credentials of its own). Removing URLs only is free. Not covered (host-provided
-  credentials, nothing to re-enter): `default_chain` and the host certificate files. The forms (`connReentry` /
+  credentials, nothing to re-enter): `default_chain` and the host certificate files. **[1.9] Owner decision 6:**
+  `default_chain` override changes are **audited, not blocked** — the host's own credentials (env / container /
+  IMDSv2) follow an override, so every save that adds, changes or removes an override (KB included) while the
+  resulting mode is `default_chain`, or that switches into it with overrides configured, writes
+  `assistant.endpoint_override_change` (pure `config.default_chain_override_changes`: changed keys, old → new
+  `scheme://host[:port]` only, an explanation note; never a full URL or a secret). No row on unrelated saves; no
+  role check; the other modes are unchanged. The forms (`connReentry` /
   `kbReentry` in `frontend/src/lib/assistant.ts`, mirror of the server rule) mark the secret field(s) required with a
   short explanation (en + he) and keep *Save* / *Test* / *List models* disabled until they are entered; for Roles
   Anywhere they explain the delete-save-upload order. `proxy_url` is not covered: TLS is verified end to end through
@@ -3406,6 +3412,7 @@ The assistant **requires the `audit` feature** (owner: every question audited in
 | `assistant.feedback` | user | `message_id`, `rating` (comments are not audited) |
 | `assistant.conversation_delete` | user | `conversation_id` (or `all: n`) |
 | `assistant.test` | user | `ok`, `error_code`, `steps` (names + ok) |
+| `assistant.endpoint_override_change` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2 "Endpoint change"): per override key `[old_host, new_host]` (`scheme://host[:port]`), `auth_mode` on a switch into `default_chain`, `note` (explanation); `reason` `default_chain_endpoint_override` |
 | `assistant.settings_update` | user | per field (secrets `***`); `assistant.cert_upload` / `assistant.cert_delete` (metadata only); `assistant.csr_create` / `assistant.csr_delete` (subject, key type) |
 | `assistant.explain_alert`, `assistant.diff_explain`, `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft` | user | ids, purpose, usage, status |
 | `assistant.incident_summary`, `assistant.alert_note`, `assistant.digest`, `assistant.report_summary` | system | ids, model, usage, status, skip reason |

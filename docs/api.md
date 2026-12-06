@@ -2393,6 +2393,21 @@ names only, never values. Removing endpoint URLs only (back to the AWS defaults)
 (`NETMON_AWS_RA_*_FILE`). A test whose `settings` carry their own `secret_access_key` (and `session_token` when one
 is stored) is not affected.
 
+**[1.9] `default_chain` endpoint overrides are audited, not blocked (owner decision 6).** In `default_chain` the
+server's own credentials (environment / container credentials / EC2 IMDSv2) sign the requests sent to the endpoint
+overrides, so an override change redirects the host's credentials without any re-entry. Every
+`PUT /api/assistant/settings` or `PUT /api/assistant/knowledge` that adds, changes or removes `endpoint_url`,
+`control_endpoint_url`, `ra_endpoint_url` or the Knowledge Base `endpoint_url` (compared as above) while the
+resulting `auth_mode` is `default_chain` — and a switch INTO `default_chain` while any of them is configured —
+writes one extra audit row `assistant.endpoint_override_change` (entity `assistant` / `connection` or
+`knowledge_base`, `reason: "default_chain_endpoint_override"`) in the same transaction:
+`changes: {"<key>": [old_host, new_host], "auth_mode": [old, "default_chain"] /* on a switch only */, "note": [null,
+"<explanation>"]}`, keys `endpoint_url` / `control_endpoint_url` / `ra_endpoint_url` / `kb.endpoint_url`; on a switch
+every configured override is listed. Hosts are `scheme://host[:port]` only (lower case), never a path, query, user
+info, credential or token. No row when no override changed (unrelated saves, the same URL in other case / with a
+slash) or when the resulting mode is not `default_chain`. No block and no extra role check; the other modes keep
+the re-entry rule above. `assistant.settings_update` is written as before.
+
 ### [3b] Ask, stream, conversations
 | Method & path | Request | Response |
 |---|---|---|
@@ -2664,6 +2679,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
 `assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
+`assistant.endpoint_override_change` [1.9],
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`

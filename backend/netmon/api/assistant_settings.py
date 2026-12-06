@@ -77,6 +77,22 @@ async def _check_reentry(session: Any, stored: dict[str, Any], cfg: dict[str, An
     _require_reentry(config.reentry_required(stored, cfg, fields, kb=kb, host_files=host_files))
 
 
+async def _audit_default_chain_overrides(
+    session: Any, ctx: Any, name: str, changes: dict[str, Any] | None
+) -> None:
+    """Owner decision 6: an endpoint override change in `default_chain` (host credentials,
+    nothing to re-enter) is not blocked but audited with an explanation (hosts only)."""
+    if changes:
+        await audit.record(
+            session,
+            ctx,
+            config.DEFAULT_CHAIN_OVERRIDE_ACTION,
+            audit.entity("assistant", None, name),
+            changes,
+            reason=config.DEFAULT_CHAIN_OVERRIDE_REASON,
+        )
+
+
 def _audit_view(cfg: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in cfg.items() if k not in NOT_AUDITED}
 
@@ -153,6 +169,13 @@ async def put_settings(
             changes,
             secret_keys=SECRET_FIELDS,
         )
+    kb = await config.load_kb(session)
+    await _audit_default_chain_overrides(
+        session,
+        ctx,
+        "connection",
+        config.default_chain_override_changes(current, merged, kb_before=kb),
+    )
     if turning_on or turning_off:
         await _set_feature(session, ctx, rt, "assistant", bool(want), before=on_now)
     await session.commit()
@@ -558,6 +581,15 @@ async def put_knowledge(
             audit.entity("assistant", None, "knowledge_base"),
             changes,
         )
+    conn_cfg = await config.load(session)
+    await _audit_default_chain_overrides(
+        session,
+        ctx,
+        "knowledge_base",
+        config.default_chain_override_changes(
+            conn_cfg, conn_cfg, kb_before=current, kb_after=merged
+        ),
+    )
     if turning_on or turning_off:
         await _set_feature(session, ctx, rt, "ai_knowledge", bool(want), before=on_now)
     await session.commit()

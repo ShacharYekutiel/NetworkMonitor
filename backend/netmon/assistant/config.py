@@ -649,6 +649,67 @@ def kb_reentry_required(
     return out
 
 
+# ---------------------------------------------------------------- default_chain overrides (pure)
+DEFAULT_CHAIN_OVERRIDE_ACTION = "assistant.endpoint_override_change"
+DEFAULT_CHAIN_OVERRIDE_REASON = "default_chain_endpoint_override"
+DEFAULT_CHAIN_OVERRIDE_NOTE = (
+    "auth_mode default_chain: the server's own AWS credentials (environment, container "
+    "credentials or EC2 IMDSv2) sign the requests sent to these endpoint overrides; nothing "
+    "is stored, so no re-entry was required (owner decision: audited, not blocked)"
+)
+
+
+def endpoint_host(url: str | None) -> str | None:
+    """`scheme://host[:port]` of an override URL: never a path, query, fragment or user info
+    (the audit of `default_chain` override changes)."""
+    if not url:
+        return None
+    try:
+        parts = urlsplit(str(url).strip())
+        port = parts.port
+    except ValueError:
+        return "invalid"
+    host = (parts.hostname or "").lower()
+    if not parts.scheme or not host:
+        return "invalid"
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port is not None else "")
+
+
+def default_chain_override_changes(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    kb_before: dict[str, Any] | None = None,
+    kb_after: dict[str, Any] | None = None,
+) -> dict[str, list[Any]] | None:
+    """Owner decision 6: in `default_chain` the host's own credentials are sent to the endpoint
+    overrides, and changing one needs no re-entry, so every save that adds, changes or removes
+    an override while the resulting mode is `default_chain` (or that switches INTO
+    `default_chain` while overrides are configured) is audited. `before` / `after` = the
+    connection settings, `kb_before` / `kb_after` = the Knowledge Base settings (its
+    `endpoint_url` as `kb.endpoint_url`; omitted `kb_after` = unchanged). Returns the audit
+    `changes` (`{key: [old_host, new_host]}`, `auth_mode` when it switched, `note`), or None
+    when no row is due. Hosts only (`scheme://host[:port]`), never a full URL or a secret."""
+    if after.get("auth_mode") != "default_chain":
+        return None
+    kb_after = kb_before if kb_after is None else kb_after
+    old, new = endpoint_urls(before, kb_before), endpoint_urls(after, kb_after)
+    switched = before.get("auth_mode") != "default_chain"
+    changed = sorted(k for k in {*old, *new} if old.get(k) != new.get(k))
+    if not changed and not (switched and new):
+        return None
+    keys = sorted({*changed, *new}) if switched else changed
+    out: dict[str, list[Any]] = {
+        k: [endpoint_host(old.get(k)), endpoint_host(new.get(k))] for k in keys
+    }
+    if switched:
+        out["auth_mode"] = [before.get("auth_mode"), "default_chain"]
+    out["note"] = [None, DEFAULT_CHAIN_OVERRIDE_NOTE]
+    return out
+
+
 def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
     return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
 
