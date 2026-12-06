@@ -108,6 +108,12 @@ async def test_config_zip_direct_limit_header(
         "/api/operations/estimate", json={"kind": "export.config_zip", "params": {}}
     )
     assert est.json() == {"rows": 3, "direct_max": 2, "direct": False}
+    # [1.9.0] the direct ZIP is built in memory: the max is the measured safe size (10 000)
+    r = await admin.put("/api/settings", json={"config_export_direct_max_devices": 10_001})
+    assert r.status_code == 422, r.text
+    r = await admin.put("/api/settings", json={"config_export_direct_max_devices": 10_000})
+    assert r.status_code == 200, r.text
+    assert r.json()["config_export_direct_max_devices"] == 10_000
 
 
 async def test_ports_csv_background_any_role(
@@ -125,3 +131,39 @@ async def test_ports_csv_background_any_role(
     assert f.content.startswith("﻿".encode())
     r = await start(viewer, "export.ports_csv", {"device_id": 999999})
     assert r.status_code == 404
+
+
+@requires_db
+async def test_file_download_releases_the_db_session_before_streaming(
+    rt: Runtime, admin: httpx.AsyncClient, feats: Any, monkeypatch: Any
+) -> None:
+    """A slow GB-scale download must not hold a pooled connection for the whole transfer: the
+    request's session is closed before the FileResponse starts sending."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import netmon.api.operations as ops_api
+
+    feats(config_backup=True, audit=True)
+    await _configs(rt, admin, 2)
+    r = await start(admin, "export.config_zip", {"group_id": None})
+    assert r.status_code == 202, r.text
+    op = await wait_done(admin, r.json()["operation"]["id"])
+    assert op["state"] == "succeeded", op
+
+    order: list[str] = []
+    real_close = AsyncSession.close
+    real_file = ops_api.FileResponse
+
+    async def close(self: AsyncSession) -> None:
+        order.append("close")
+        await real_close(self)
+
+    def file_response(*a: Any, **kw: Any) -> Any:
+        order.append("file")
+        return real_file(*a, **kw)
+
+    monkeypatch.setattr(AsyncSession, "close", close)
+    monkeypatch.setattr(ops_api, "FileResponse", file_response)
+    f = await admin.get(f"/api/operations/{op['id']}/file")
+    assert f.status_code == 200
+    assert "file" in order and "close" in order[: order.index("file")], order

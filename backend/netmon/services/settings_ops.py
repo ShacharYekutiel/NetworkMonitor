@@ -24,7 +24,14 @@ SETTINGS_RANGES: dict[str, tuple[int, int, int]] = {
     "discovery_keep_scans": (200, 1, 100_000),
     "existing_problems_notify_max": (10_000, 0, 1_000_000),
     "audit_export_direct_max_rows": (100_000, 1000, 10_000_000),
-    "config_export_direct_max_devices": (2000, 1, 1_000_000),
+    # [1.9.0] the direct ZIP is built in memory before the first byte (api/configbackup.py
+    # export_zip). Measured with the real server (75 KB Cisco-like configs, ~7:1 DEFLATE):
+    # 2 000 devices +0.2 GB peak RSS / 2.4 s to first byte, 10 000 +0.9-1.0 GB / 11-12 s,
+    # 50 000 +4.5 GB / 58 s. The max is the largest measured size under ~1.5 GB and ~60 s
+    # (proxy header wait); above it the `export.config_zip` background kind streams to disk.
+    # Memory grows with config size: 10 000 x 300 KB took +3.3 GB / 46 s, 2 000 x 300 KB
+    # +0.7 GB / 9 s, so the default stays 2 000.
+    "config_export_direct_max_devices": (2000, 1, 10_000),
     "assistant_export_direct_max_rows": (5000, 100, 100_000),
     "exports_assistant_max_rows": (100_000, 1000, 10_000_000),
     "exports_assistant_timeout_s": (300, 10, 3600),
