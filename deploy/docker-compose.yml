@@ -213,10 +213,14 @@ services:
     init: true
     user: "10002:10002"
     <<: *hardening
-    # `env -u`: variables the image sets that the runner's `runner_env_clean` check refuses:
-    # the app's DATABASE_URL (no password, but none of the app's configuration belongs here)
-    # and the official Python image's GPG_KEY (a public release-signing fingerprint, but a
-    # `...KEY` name). Becomes `netmon script-runner` once that subcommand exists (cli.py).
+    # `env -u`: the image sets two variables the runner's `runner_env_clean` self-check refuses
+    # (it fails on DATABASE_URL and on any name ending in PASSWORD / SECRET / TOKEN / KEY): the
+    # app's DATABASE_URL (Dockerfile ENV; no password, but none of the app's configuration
+    # belongs in the runner) and the Python base image's GPG_KEY (a public release-signing
+    # fingerprint). Docker and compose cannot remove a variable an image sets (`environment:`
+    # can only override it, and an empty value still counts), so they are dropped here, right
+    # before the runner starts. `python -I -m netmon.scriptrunner` is the runner's permanent
+    # entry point (no `netmon` subcommand); -I ignores PYTHON* variables and the current dir.
     entrypoint: ["env", "-u", "DATABASE_URL", "-u", "GPG_KEY",
                  "python", "-I", "-m", "netmon.scriptrunner"]
     command: []
@@ -224,10 +228,13 @@ services:
     tmpfs:
       # the runs' temporary files and the run records (/tmp/runner-state, 0700, runner only)
       - /tmp:size=64m,mode=1777
-    # HARD TOTALS for all runs together (the per-run limits are app settings). Defaults:
-    # custom_scripts_concurrency 4 x custom_scripts_memory_mb 512 + the runner itself, and
-    # 4 x custom_scripts_max_processes 64 + the runner's own tasks. Raise them in deploy/.env
-    # if you raise those settings.
+    # HARD TOTALS for all runs together (the per-run limits are app settings), settable in
+    # deploy/.env. Defaults sized for the default settings: memory 4 runs at once
+    # (custom_scripts_concurrency) x 512 MB (custom_scripts_memory_mb) = 2048 MB + 512 MB for
+    # the runner, its supervisors and interpreter overhead = 2560m; tasks 4 x 64
+    # (custom_scripts_max_processes) = 256 + the runner's own, doubled for headroom = 512.
+    # Raise them when you raise those settings; the kernel enforces them on everything in the
+    # container (in Docker the runner has no cgroup of its own per run: see deploy/README.md).
     mem_limit: ${NETMON_SCRIPTS_MEM_LIMIT:-2560m}
     pids_limit: ${NETMON_SCRIPTS_PIDS_LIMIT:-512}
     environment:
@@ -242,6 +249,11 @@ services:
     volumes:
       # the administrator's scripts, read-only (created root:root 0755 by Docker if absent)
       - ${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}:/scripts:ro
+      # The socket: the runner creates runner.sock with mode 0666 in this 0755 directory
+      # (owner 10002, set by init), so the app (10001) can reach it with connect(). The file
+      # mode does NOT decide who may talk: the runner reads the peer's UID with SO_PEERCRED
+      # (set by the kernel, not by the client) and answers only NETMON_RUNNER_CLIENT_UID
+      # (10001); any other UID gets no answer, only a log line.
       - netmon-runner:/run/netmon-runner
     # Its own network (owner item 56): by default the same outbound reach as the app, so a
     # script can reach any host the server can. To tighten it, see deploy/README.md
