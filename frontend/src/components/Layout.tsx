@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
+import { RouteErrorBoundary } from './AppErrorBoundary';
 import { useTranslation } from 'react-i18next';
 import { DOCK_MIN_WIDTH, useMinWidth } from '../hooks/media';
 import { useSensorTypes } from '../hooks/queries';
@@ -177,7 +178,9 @@ export function Layout() {
                 pinned ? 'px-9' : 'mx-auto max-w-page px-6',
               )}
             >
-              <Outlet />
+              <RouteErrorBoundary>
+                <Outlet />
+              </RouteErrorBoundary>
             </div>
           </main>
           <TopBar menuId={MENU_ID} menuOpen={open || pinned} onMenu={onMenu} />
