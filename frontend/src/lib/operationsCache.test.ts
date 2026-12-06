@@ -24,6 +24,8 @@ function op(
     progress: { done: 0, total: 10, unit: 'sensors' },
     counters: {},
     failures_total: 0,
+    warnings: [],
+    warnings_total: 0,
     failures_stored: 0,
     results_total: 0,
     results_stored: 0,

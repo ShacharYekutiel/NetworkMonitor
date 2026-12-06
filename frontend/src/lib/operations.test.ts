@@ -32,6 +32,8 @@ function op(id: number, kind: OperationKind, extra: Partial<Operation> = {}): Op
     progress: { done: 0, total: null, unit: null },
     counters: {},
     failures_total: 0,
+    warnings: [],
+    warnings_total: 0,
     failures_stored: 0,
     results_total: 0,
     results_stored: 0,
