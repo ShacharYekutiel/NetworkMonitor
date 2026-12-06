@@ -19,7 +19,13 @@ import pytest
 
 from netmon.db.migrate import SchemaRevisionMismatch, migration_head, run_migrations
 from tests.conftest import requires_db
-from tests.infra_helpers import alembic_version, down_revision_of, revision_of, scratch_database
+from tests.infra_helpers import (
+    alembic_version,
+    down_revision_of,
+    migration_module,
+    revision_of,
+    scratch_database,
+)
 
 pytestmark = requires_db
 
@@ -95,6 +101,26 @@ async def test_old_infra_first_revision_is_refused() -> None:
         before = await _shape(url)
         with pytest.raises(SchemaRevisionMismatch, match="table teams present"):
             await run_migrations(engine)
+        assert await _shape(url) == before
+
+
+async def test_old_ops_revision_is_refused_and_left_unchanged() -> None:
+    """[ops] 1.9.0 integration: an ops test build stamped `0031` (the ops line's provisional
+    `0031_operations` on 1.8.1's `0030`) has the operations tables and no `teams`. This chain's
+    `0031` is `infra_teams` and `operations` is after the infra head: refused, unchanged."""
+    ops = migration_module("operations")
+    assert ops.down_revision == revision_of("infra_sharepoint")  # after the infra head
+    old_ops = revision_of("infra_teams")  # the id the ops line gave `operations`
+    async with scratch_database("lineage_old_ops31") as (engine, url):
+        await run_migrations(engine, target=down_revision_of("infra_teams"))  # 1.8.1's head
+        await _sql(url, *ops.UPGRADE, *ops.SCHEDULED_UPGRADE)  # what the ops line's 0031 did
+        await _sql(url, f"UPDATE alembic_version SET version_num = '{old_ops}'")
+        before = await _shape(url)
+        with pytest.raises(SchemaRevisionMismatch) as err:
+            await run_migrations(engine)
+        msg = str(err.value)
+        assert "table teams missing" in msg and "table operations present" in msg
+        assert "discovery_profiles.configured_by present" in msg
         assert await _shape(url) == before
 
 

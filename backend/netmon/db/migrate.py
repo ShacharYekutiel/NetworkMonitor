@@ -80,6 +80,13 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("config_mask_rev", "config_versions", "mask_rev"),  # 1.8.1
     ("dropped_sources", "ingest_dropped_sources", None),  # 1.8.1
     ("infra_teams", "teams", None),  # first infra migration
+    # [ops] 1.9.0 integration: `0042_operations` (was `0031` on the ops line; an ops test build
+    # stamped `0031` has no `teams` and has these, so it is refused as another numbering)
+    ("operations", "operations", None),
+    ("operations", "operation_failures", None),
+    ("operations", "operation_results", None),
+    ("operations", "discovery_profiles", "configured_by"),  # [ops-sched]
+    ("operations", "reports", "configured_by"),  # [ops-sched]
 )
 
 
