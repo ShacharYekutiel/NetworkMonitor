@@ -126,6 +126,28 @@ function Cell({
 }
 
 /**
+ * S2-15: the row's backing (`backed_by.*` cells) matched more than one object (a datastore whose
+ * NFS export / LUN matches several storage volumes); the cells show the first one.
+ */
+function AmbiguousMark() {
+  const ti = useInfraT();
+  return (
+    <span
+      data-testid="view-backed-ambiguous"
+      className="inline-flex items-center gap-1 rounded-md bg-chip px-1.5 py-0.5 text-[12px] font-normal text-ink-muted"
+    >
+      <StatusGlyph status="warning" size={12} />
+      {ti('f0.views.backedByAmbiguous')}
+    </span>
+  );
+}
+
+/** The first `backed_by.*` column: where a row's ambiguous backing is said. */
+export function backedByColumn(p: ViewPage): string | null {
+  return p.columns.find((c) => c.field.startsWith('backed_by.'))?.field ?? null;
+}
+
+/**
  * IT-X14: a cell's own status (`cell_status`, IT-X12) as colour **and** glyph, with the words for
  * screen readers ("Used: Down"). `up` is the normal case and carries no mark; no key (or an older
  * server without the map) = no mark.
@@ -174,6 +196,7 @@ export function ViewPageRows({
   const { i18n } = useTranslation();
   const units = useViewUnits(p, !!kiosk);
   const now = useNow(1000);
+  const backed = backedByColumn(p);
   return phone ? (
     <ul className="m-0 grid list-none gap-2 p-0">
       {p.rows.map((r) => (
@@ -195,6 +218,7 @@ export function ViewPageRows({
                 />
               </CellMark>
               {i === 0 && r.present === false && <GoneMark />}
+              {c.field === backed && r.backed_by_ambiguous && <AmbiguousMark />}
             </div>
           ))}
         </li>
@@ -232,6 +256,12 @@ export function ViewPageRows({
                     <>
                       {' '}
                       <GoneMark />
+                    </>
+                  )}
+                  {c.field === backed && r.backed_by_ambiguous && (
+                    <>
+                      {' '}
+                      <AmbiguousMark />
                     </>
                   )}
                 </td>

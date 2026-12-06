@@ -249,6 +249,11 @@ export type ViewPage = {
     cell_status?: Record<string, CellStatus>;
     /** ratified 3f1b0b2 (additive): false = the instance no longer exists; absent on an older server */
     present?: boolean;
+    /**
+     * S2-15 (additive, views with `backed_by` only): the backing matched several candidates; the
+     * `backed_by.*` cells show the first one
+     */
+    backed_by_ambiguous?: boolean;
   }[];
   total: number;
   capped: boolean;

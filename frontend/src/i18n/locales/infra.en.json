@@ -670,7 +670,8 @@
       "next": "Next",
       "empty": "No rows.",
       "rows_one": "1 row",
-      "rows_other": "{{count}} rows"
+      "rows_other": "{{count}} rows",
+      "backedByAmbiguous": "matches more than one object; the first one is shown"
     },
     "bind": {
       "none": "No service templates are bound to this device.",
