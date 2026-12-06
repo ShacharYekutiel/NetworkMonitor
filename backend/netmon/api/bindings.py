@@ -11,6 +11,7 @@ the binding with its snapshot and creates its sensors."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
@@ -41,11 +42,13 @@ from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
 from netmon.schemas.infra import BindingCreate, BindingPatch, UpgradeApply, UpgradeSkip
 from netmon.services import audit
+from netmon.services import settings as settings_svc
 from netmon.services.retention import delete_sensor_measurements
 from netmon.services.sensors import set_sensor_status
 from netmon.services.serialize import now_utc
 
 router = APIRouter()
+log = logging.getLogger("netmon.api.bindings")
 
 
 # ---------------------------------------------------------------- helpers
@@ -664,7 +667,7 @@ async def _apply_items(
 
 # ---------------------------------------------------------------- unbind
 async def _unbind_locked(
-    session: Any, rt: Any, binding_id: int, devices: str | None
+    session: Any, rt: Any, binding_id: int, devices: str | None, max_rounds: int
 ) -> tuple[TemplateBinding, str, Device, Any]:
     """One attempt of the unbind's lock step (root first, infra.inventory.locks): the binding,
     its device and its plan read fresh, the devices and the binding locked. Raises
@@ -683,7 +686,11 @@ async def _unbind_locked(
         # a bounded loop until the plan holds still (locks.lock_unbind; else UnbindRestart)
         bid = b.id
         vs = await locks.lock_unbind(
-            session, bid, lambda: inv_hosts.unbind_plan(session, bid), devices == "delete"
+            session,
+            bid,
+            lambda: inv_hosts.unbind_plan(session, bid),
+            devices == "delete",
+            max_rounds,
         )
         if vs is None:
             raise svc.not_found()
@@ -698,7 +705,11 @@ async def _unbind_locked(
 
         bid = b.id
         cp = await locks.lock_unbind(
-            session, bid, lambda: cluster_nodes.unbind_plan(session, bid), devices == "delete"
+            session,
+            bid,
+            lambda: cluster_nodes.unbind_plan(session, bid),
+            devices == "delete",
+            max_rounds,
         )
         if cp is None:
             raise svc.not_found()
@@ -733,16 +744,32 @@ async def delete_binding(
     # backoff; 409 unbind_plan_changed only once the restarts run out
     from netmon.infra.inventory import locks
 
+    # plain values only across a restart: the bounds (settings), the binding id and the actor —
+    # `actx` holds scalars (AuditCtx: actor id / name / ip from request.state.auth), never the
+    # `User` row (`_`, loaded by current_user in this session: detached after a restart and not
+    # used below). Everything else is re-read by `_unbind_locked`.
+    max_rounds, max_restarts, backoff_ms = [
+        int(await settings_svc.get(session, k)) for k in locks.UNBIND_SETTINGS
+    ]
     restarts = 0
     while True:
         try:
-            b, template_id, device, vs = await _unbind_locked(session, rt, binding_id, devices)
+            b, template_id, device, vs = await _unbind_locked(
+                session, rt, binding_id, devices, max_rounds
+            )
             break
         except locks.UnbindRestart:
-            if restarts >= locks.UNBIND_MAX_RESTARTS:
+            if restarts >= max_restarts:
+                log.warning(
+                    "Unbind of binding %s: its devices kept changing through %d restart(s) "
+                    "(409 unbind_plan_changed, nothing deleted)",
+                    binding_id,
+                    restarts,
+                )
                 raise locks.unbind_plan_changed(binding_id) from None
-            await asyncio.sleep(locks.UNBIND_BACKOFF_S[restarts])
             restarts += 1
+            log.info("Unbind of binding %s: its devices changed, restart %d", binding_id, restarts)
+            await asyncio.sleep(locks.unbind_backoff_s(backoff_ms, restarts))
             session.expire_all()  # nothing loaded before the rollback is reused
             session.expunge_all()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []

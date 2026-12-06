@@ -229,15 +229,27 @@ async def lock_for_delete(
     return r.first() is not None
 
 
-UNBIND_MAX_ROUNDS = 3  # device-locking rounds per attempt of an unbind whose plan names devices
-UNBIND_MAX_RESTARTS = 3  # whole-loop restarts (after a rollback) before 409 unbind_plan_changed
-UNBIND_BACKOFF_S = (0.05, 0.1, 0.2)  # before restart 1 / 2 / 3 (do not race the writer again)
+# the bounds of the unbind's lock loop are settings (services.settings INFRA_LIMITS):
+# `infra_unbind_max_rounds` (device-locking rounds per attempt), `infra_unbind_max_restarts`
+# (whole-attempt restarts before 409 unbind_plan_changed), `infra_unbind_backoff_ms` (wait
+# before restart 1, doubled for each next one)
+UNBIND_SETTINGS = (
+    "infra_unbind_max_rounds",
+    "infra_unbind_max_restarts",
+    "infra_unbind_backoff_ms",
+)
+
+
+def unbind_backoff_s(backoff_ms: int, restart: int) -> float:
+    """The wait before restart `restart` (1, 2, ...): the base, doubled per restart."""
+    return max(0, int(backoff_ms)) * (2 ** max(0, restart - 1)) / 1000.0
 
 
 class UnbindRestart(Exception):  # noqa: N818 - a control-flow signal, not an error
     """The unbind's plan moved (a device after the binding lock, or more device rounds than
-    `UNBIND_MAX_ROUNDS`): every lock was released (rollback); the caller restarts the whole
-    attempt from scratch (`api.bindings.delete_binding`), at most `UNBIND_MAX_RESTARTS` times."""
+    `infra_unbind_max_rounds`): every lock was released (rollback); the caller restarts the
+    whole attempt from scratch (`api.bindings.delete_binding`), at most
+    `infra_unbind_max_restarts` times."""
 
 
 UNBIND_PLAN_CHANGED_L10N = {
@@ -248,7 +260,7 @@ UNBIND_PLAN_CHANGED_L10N = {
 
 def unbind_plan_changed(binding_id: int) -> Exception:
     """`409 unbind_plan_changed`: the unbind's device plan kept changing through every restart
-    (`lock_unbind`, `UNBIND_MAX_RESTARTS`)."""
+    (`lock_unbind`, `infra_unbind_max_restarts`)."""
     from netmon.api.errors import ApiError
 
     msg = UNBIND_PLAN_CHANGED_L10N
@@ -261,7 +273,7 @@ async def lock_unbind(
     binding_id: int,
     plan: Callable[[], Awaitable[Any]],
     deletes_devices: bool,
-    max_rounds: int = UNBIND_MAX_ROUNDS,
+    max_rounds: int = 3,
 ) -> Any:
     """The delete of a binding whose unbind plan names devices (a vCenter / ESXi source, a
     cluster): a bounded loop, root first, never the old order. Each round reads the plan
