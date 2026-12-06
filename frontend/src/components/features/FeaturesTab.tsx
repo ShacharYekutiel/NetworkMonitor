@@ -8,6 +8,7 @@ import { cardAnchor } from '../../lib/settingsIndex';
 import { AI_FEATURES } from '../../api/types';
 import { useAssistantStatus, useStatusLineText } from '../assistant/common';
 import { InfraFeatureSection } from '../infra/settings/InfraFeatureSection';
+import { SectionBoundary } from '../SectionBoundary';
 
 /** [3b] state / idle reason / status line of an assistant feature (GET /api/assistant/status). */
 function AiStatusLine({ name }: { name: FeatureName }) {
@@ -84,37 +85,43 @@ export function FeaturesTab({ settings }: { settings: Settings }) {
   })).filter((g) => g.names.length);
   return (
     <div className="space-y-6">
-      <Card title={t('features.title')} bodyClassName="p-0" anchor={cardAnchor('features')}>
-        <p className="border-b border-line px-4 py-2 text-xs text-ink-muted">
-          {t('features.intro')}
-        </p>
-        <div data-testid="features-list">
-          {here.map((g) => (
-            <section key={g.key} aria-labelledby={`fg-${g.key}`}>
-              <GroupHeading id={`fg-${g.key}`} k={g.key} />
-              <FeatureToggleList names={g.names} settings={settings} />
-            </section>
-          ))}
-        </div>
-      </Card>
-      <Card title={t('features.ownTabTitle')} bodyClassName="p-0">
-        <p className="border-b border-line px-4 py-2 text-xs text-ink-muted">
-          {t('features.ownTabIntro')}
-        </p>
-        <div data-testid="features-overview">
-          {moved.map((g) => (
-            <section key={g.key} aria-labelledby={`fo-${g.key}`}>
-              <GroupHeading id={`fo-${g.key}`} k={g.key} />
-              <ul className="divide-y divide-line">
-                {g.names.map((n) => (
-                  <OverviewRow key={n} name={n} on={f[n]} />
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      </Card>
-      <InfraFeatureSection settings={settings} />
+      <SectionBoundary name="features">
+        <Card title={t('features.title')} bodyClassName="p-0" anchor={cardAnchor('features')}>
+          <p className="border-b border-line px-4 py-2 text-xs text-ink-muted">
+            {t('features.intro')}
+          </p>
+          <div data-testid="features-list">
+            {here.map((g) => (
+              <section key={g.key} aria-labelledby={`fg-${g.key}`}>
+                <GroupHeading id={`fg-${g.key}`} k={g.key} />
+                <FeatureToggleList names={g.names} settings={settings} />
+              </section>
+            ))}
+          </div>
+        </Card>
+      </SectionBoundary>
+      <SectionBoundary name="features-overview">
+        <Card title={t('features.ownTabTitle')} bodyClassName="p-0">
+          <p className="border-b border-line px-4 py-2 text-xs text-ink-muted">
+            {t('features.ownTabIntro')}
+          </p>
+          <div data-testid="features-overview">
+            {moved.map((g) => (
+              <section key={g.key} aria-labelledby={`fo-${g.key}`}>
+                <GroupHeading id={`fo-${g.key}`} k={g.key} />
+                <ul className="divide-y divide-line">
+                  {g.names.map((n) => (
+                    <OverviewRow key={n} name={n} on={f[n]} />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </Card>
+      </SectionBoundary>
+      <SectionBoundary name="infra-features">
+        <InfraFeatureSection settings={settings} />
+      </SectionBoundary>
     </div>
   );
 }
