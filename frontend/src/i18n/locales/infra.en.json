@@ -1704,8 +1704,8 @@
           "body": "The cluster gives full access to a group, not to this account by name. Whether the account is a member of that group cannot be told from here; check the group and the cluster's permissions in Failover Cluster Manager."
         },
         "agent_own_jobs": {
-          "title": "Information: the login's SQL Agent role also lets it create its own jobs",
-          "body": "This role also lets the login create its own Agent jobs; they run with its own rights. NetworkMonitor never creates jobs: the role is what lets it read the job history."
+          "title": "Information: the login's SQL Agent role also lets it manage its own jobs",
+          "body": "This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs. The role is what lets it read the job history."
         }
       }
     },

@@ -95,6 +95,42 @@ async def test_sysadmin_blocks_with_protection(loopback: None, tds_sim_factory: 
     assert ok and out["privileges"]["blocking"] is False
 
 
+# owner item 58, decided b (2026-12-06): a login in one of msdb's SQL Agent roles gets the
+# information note `agent_own_jobs` in the connection test's privilege report (never an excess
+# entry, never blocking); without such a role, or when the read is refused, no note.
+NO_AGENT = dict.fromkeys(P.AGENT_ROLES, 0)
+
+
+@pytest.mark.parametrize(
+    ("agent", "note"),
+    [
+        ({**NO_AGENT, "SQLAgentUserRole": 1}, True),
+        ({**NO_AGENT, "SQLAgentReaderRole": 1}, True),
+        ({**NO_AGENT, "SQLAgentOperatorRole": 1}, True),
+        (NO_AGENT, False),
+        (None, False),  # the read refused: says nothing
+    ],
+)
+async def test_agent_role_note_in_the_test_result(
+    loopback: None, tds_sim_factory: Any, agent: dict[str, int] | None, note: bool
+) -> None:
+    stub = sql_stub(tds_sim_factory)
+    stub.tables["agent_roles"] = (
+        {"error": (229, 14, "The SELECT permission was denied on the object.")}
+        if agent is None
+        else [{"database_name": "msdb", **agent}]
+    )
+    ok, out = await conntest.run(stub.host, secret(stub), S.SqlLimits())
+    assert ok, out
+    rep = out["privileges"]
+    assert (P.NOTE_AGENT_JOBS in rep["notes"]) is note, rep["notes"]
+    # information only: the report stays read-only, nothing in excess, never blocking
+    assert rep["state"] == "read_only" and rep["excess"] == [] and rep["blocking"] is False
+    assert "agent_roles" in stub.catalog_query_ids()
+    assert stub.violations == []
+    assert stub.password not in repr(out)
+
+
 @pytest.mark.parametrize(
     ("fault", "kw", "step", "reason"),
     [
@@ -181,6 +217,9 @@ async def test_api_device_test_uses_the_stored_secret(
     assert body["ok"] is True and body["kind"] == "db"
     assert body["privileges"]["state"] == "read_only"
     assert set(body["privileges"]) >= {"state", "method", "excess", "digest", "blocking", "notes"}
+    # owner item 58: the sim's login holds SQLAgentReaderRole, as the setup guide grants it
+    assert P.NOTE_AGENT_JOBS in body["privileges"]["notes"]
+    assert body["privileges"]["blocking"] is False
     assert stub.login7_with_password() == 1
     assert stub.password not in r.text
     # nothing stored: the credential is unchanged (no pin taken, nothing accepted)

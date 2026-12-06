@@ -133,12 +133,15 @@ export function PrivilegeReportView({
           </ul>
         </div>
       )}
+      {/* every note is information (its title says so): never a warning, an error or a block */}
       {notes.map((n) => (
         <div
           key={n}
+          role="note"
           className="grid gap-1 rounded-lg border border-line px-3 py-2 text-[13px]"
           data-testid="priv-note"
           data-note={n}
+          data-tone="info"
         >
           <span className="font-medium">{ti(`s2.priv.note.${n}.title`)}</span>
           <span className="text-ink-muted">{ti(`s2.priv.note.${n}.body`)}</span>

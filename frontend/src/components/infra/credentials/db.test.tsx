@@ -453,6 +453,7 @@ describe('[infra-S5] S5-F1 db connection test', () => {
     address_tried: 1,
   };
   const input = dbFormToInput({ ...dbFormFrom(null), username: 'r', password: SECRET });
+  const RO_MSG = { en: 'The login only reads.', he: 'הכניסה רק קוראת.' };
 
   it('unsaved credentials: kind db; instance and port in the body; six steps; what the server is; privilege report; no accept', async () => {
     const calls = mockFetch(
@@ -507,6 +508,76 @@ describe('[infra-S5] S5-F1 db connection test', () => {
     );
     fireEvent.change(await screen.findByTestId('db-test-instance'), { target: { value: 'a b' } });
     expect(screen.getByTestId('db-test-run')).toBeDisabled();
+  });
+
+  // owner item 58, decided b (2026-12-06): a read-only login in a SQL Agent role gets the
+  // `agent_own_jobs` information line in the connection test's result, in en and he; it is not a
+  // warning, not an error and not a block (the report stays read-only).
+  it.each([
+    [
+      'en',
+      "Information: the login's SQL Agent role also lets it manage its own jobs",
+      'This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs.',
+    ],
+    [
+      'he',
+      'לידיעה: תפקיד ה-SQL Agent של החשבון מאפשר לו גם לנהל משימות משלו',
+      'התפקיד הזה מאפשר לחשבון גם ליצור ולנהל משימות SQL Agent משלו (הן רצות רק עם ההרשאות של החשבון עצמו). NetworkMonitor רק קורא: הוא לעולם לא יוצר משימות ולא משנה אותן.',
+    ],
+  ] as const)(
+    'owner item 58: the SQL Agent information line in the test result (%s)',
+    async (lang, title, body) => {
+      await i18n.changeLanguage(lang);
+      const roAgent = priv({ state: 'read_only', excess: [], message_l10n: RO_MSG, notes: ['agent_own_jobs'] }); // prettier-ignore
+      mockFetch(
+        routes({ lang }, (m, url) =>
+          m === 'POST' && url === '/api/connection-profiles/test'
+            ? { status: 200, body: { ...ok, privileges: roAgent } }
+            : undefined,
+        ),
+      );
+      wrap(
+        <DbTestDialog
+          open
+          onClose={() => undefined}
+          name="sql01"
+          deviceId={8}
+          credentials={input}
+        />,
+      );
+      fireEvent.click(await screen.findByTestId('db-test-run'));
+      const res = await screen.findByTestId('db-test-result');
+      const line = within(res).getByTestId('priv-note');
+      expect(line).toHaveAttribute('data-note', 'agent_own_jobs');
+      expect(line).toHaveAttribute('data-tone', 'info');
+      expect(line).toHaveAttribute('role', 'note');
+      expect(line).toHaveTextContent(title);
+      expect(line).toHaveTextContent(body);
+      // information: no warning / error styling, not an alert, the report read-only and not blocking
+      expect(line.className).not.toMatch(/status-(warning|down)|danger|error/);
+      expect(line.querySelector('[class*="status-warning"], [class*="status-down"]')).toBeNull();
+      expect(within(res).queryByRole('alert')).toBeNull();
+      expect(within(res).getByTestId('vs-priv-state')).toHaveAttribute('data-state', 'read_only');
+      expect(within(res).queryByTestId('vs-priv-blocking')).toBeNull();
+      expect(screen.queryByTestId('db-test-reason')).toBeNull();
+    },
+  );
+
+  it('owner item 58: no SQL Agent line when the report has no such note', async () => {
+    const ro = priv({ state: 'read_only', excess: [], message_l10n: RO_MSG, notes: [] });
+    mockFetch(
+      routes({}, (m, url) =>
+        m === 'POST' && url === '/api/connection-profiles/test'
+          ? { status: 200, body: { ...ok, privileges: ro } }
+          : undefined,
+      ),
+    );
+    wrap(
+      <DbTestDialog open onClose={() => undefined} name="sql01" deviceId={8} credentials={input} />,
+    );
+    fireEvent.click(await screen.findByTestId('db-test-run'));
+    const res = await screen.findByTestId('db-test-result');
+    expect(within(res).queryByTestId('priv-note')).toBeNull();
   });
 
   const failWith = (reason: string | null, l10n: { en: string; he: string } | null) => ({

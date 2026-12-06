@@ -116,7 +116,7 @@ describe('privilege notes', () => {
     const line = screen.getByTestId('priv-note');
     expect(line).toHaveAttribute('data-note', 'agent_own_jobs');
     expect(line).toHaveTextContent(
-      'This role also lets the login create its own Agent jobs; they run with its own rights.',
+      'This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs.',
     );
     expect(screen.getByTestId('vs-priv-state')).toHaveAttribute('data-state', 'read_only');
     expect(screen.queryByTestId('vs-priv-blocking')).toBeNull();
@@ -124,7 +124,7 @@ describe('privilege notes', () => {
     await i18n.changeLanguage('he');
     render(<PrivilegeReportView report={ro} source="db" />);
     const heLine = screen.getByTestId('priv-note');
-    expect(within(heLine).getByText(/ליצור משימות Agent משלו/)).toBeTruthy();
+    expect(within(heLine).getByText(/ליצור ולנהל משימות SQL Agent משלו/)).toBeTruthy();
     expect(hebrewOnly(heLine.textContent ?? '', ['NetworkMonitor', 'SQL Agent', 'Agent'])).toBe(
       true,
     );

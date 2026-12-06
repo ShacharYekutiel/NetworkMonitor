@@ -95,6 +95,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     expect(api.sql.about).toMatchObject({ product_version: '16.0.4185.3', engine_edition: 3, encryption: 'mandatory' });
     expect(api.sql.topology).toBe('standalone');
     expect(api.sql.privileges.state).toBe('read_only');
+    // owner item 58 (decided b): the login's SQLAgentReaderRole → the information note, never a block
+    expect(api.sql.privileges.notes).toContain('agent_own_jobs');
+    expect(api.sql.privileges.blocking).toBe(false);
     const { page, errors, answers } = await open(browser, lang, width);
     const dlg = await preview(page, dev);
     const block = dlg.getByTestId('sql-bind');
@@ -103,6 +106,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await expect(block.getByTestId('sql-bind-topology')).toContainText(tr('infra.s5.topo.standalone', {}, lang));
     await expect(block.getByTestId('sql-bind-accept')).toHaveCount(0);
     await expect(block.getByTestId('sql-bind-express')).toHaveCount(0);
+    const agentNote = block.locator('[data-testid="priv-note"][data-note="agent_own_jobs"]');
+    await expect(agentNote).toHaveAttribute('data-tone', 'info');
+    await expect(agentNote).toContainText(tr('infra.s2.priv.note.agent_own_jobs.title', {}, lang));
     for (const set of Object.keys(api.sql.counts).filter((k) => ['databases', 'jobs', 'ag_replicas', 'ag_databases'].includes(k))) {
       await expect(block.locator(`[data-testid="sql-bind-set"][data-set="${set}"]`), set).toBeVisible();
     }
