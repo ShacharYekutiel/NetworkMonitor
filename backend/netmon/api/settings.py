@@ -62,6 +62,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     for key in (
         *settings_svc.NOISE_KEYS,  # [if-noise]
         *settings_svc.IMPORTANT_PORT_KEYS,
+        *settings_svc.PORT_SENSOR_KEYS,  # [1.8.1]
         *settings_svc.GROUPING_KEYS,  # [grouping]
         *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
     ):
@@ -70,6 +71,9 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     for key in security_svc.KEYS:  # [1.4.1]
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
+    if "egress_allow_loopback" in fields and body.egress_allow_loopback is not None:
+        # [1.8.1] the admin decided: the upgrade's notice (migration 0028) is gone
+        await settings_svc.put(session, "egress_allow_loopback_auto", None)
     retention_changed = False
     if "smtp" in fields and body.smtp is not None:
         smtp = dict(current["smtp"])
@@ -170,6 +174,7 @@ INGEST_PLAIN_KEYS = (
     "syslog_retention_days",
     "trap_community_check",
     "ingest_unknown_sources",
+    "ingest_dropped_sources_max",  # [1.8.1]
     "ingest_ignored_sources",
     "flap_threshold",
     "flap_window_min",
@@ -353,6 +358,7 @@ async def _apply_2b3_ingest(rt: RT, before: dict, after: dict) -> None:
             "trap_communities",
             "trap_v3_users",
             "ingest_unknown_sources",
+            "ingest_dropped_sources_max",  # [1.8.1]
             "ingest_ignored_sources",
             "trap_collapse_enabled",
             "trap_collapse_oids",

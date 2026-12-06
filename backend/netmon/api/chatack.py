@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -17,15 +17,11 @@ from netmon.chatack import linking, service, tokens
 from netmon.chatack.telegram_poller import TelegramApiError, TelegramPollers
 from netmon.models import User
 from netmon.services import audit
-from netmon.services.features import require
+from netmon.services.features import feature_disabled
 from netmon.services.serialize import acknowledgement_out, iso, sensor_out
 
-
-def _feature(request: Request) -> None:
-    require(request.app.state.rt, "chat_ack")
-
-
-router = APIRouter(dependencies=[Depends(_feature)])
+# [1.8.1] authentication before the feature state (feature_disabled)
+router = APIRouter(dependencies=[Depends(feature_disabled("chat_ack"))])
 
 
 async def _session_admin(user: Annotated[User, Depends(require_session)]) -> User:

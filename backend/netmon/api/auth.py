@@ -25,6 +25,7 @@ from netmon.api.deps import (
     request_audit_ctx,
 )
 from netmon.api.errors import ApiError, not_found, validation_error
+from netmon.api.tokens import revoke_user_tokens
 from netmon.models import Group, User
 from netmon.schemas import (
     ChangePasswordIn,
@@ -37,6 +38,7 @@ from netmon.schemas import (
 )
 from netmon.services import (
     audit,
+    setup_token,
     team_sync,  # [teams-T]
 )
 from netmon.services import preferences as preferences_svc
@@ -46,6 +48,7 @@ from netmon.services import settings as settings_svc
 from netmon.services.audit import AuditCtx
 from netmon.services.auth import (
     PW_CHANGE_THROTTLE_IP,
+    LoginThrottled,
     burn_verify,
     clear_session_cookie,
     cookie_secure,
@@ -89,7 +92,15 @@ def _user_entity(u: User) -> audit.Entity:
 # ---------------------------------------------------------------- setup
 @router.get("/api/setup/status")
 async def setup_status(rt: RT) -> dict:
-    return {"setup_required": not await rt.has_users()}
+    pending = not await rt.has_users()
+    return {
+        "setup_required": pending,
+        # [1.8.1] the setup page asks for the one-time setup token
+        "setup_token_required": pending and setup_token.required(rt),
+    }
+
+
+SETUP_THROTTLE_NAME = "\x00setup"  # [1.8.1] wrong setup tokens share the login throttle
 
 
 @router.post("/api/setup", status_code=201)
@@ -98,6 +109,21 @@ async def setup(body: SetupIn, request: Request, rt: RT, session: DB) -> JSONRes
     count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
     if count:
         raise ApiError(409, "setup_already_done", "Setup has already been completed")
+    # [1.8.1] pre-setup takeover: only someone who can read the server's log or data
+    # directory knows the token
+    ip = _client_ip(request, rt)
+    limiter = request.app.state.login_limiter
+    if limiter.blocked(ip, SETUP_THROTTLE_NAME):
+        raise ApiError(429, "rate_limited", "Too many wrong setup tokens; try again later")
+    if not setup_token.matches(rt, body.setup_token):
+        limiter.fail(ip, SETUP_THROTTLE_NAME)
+        raise ApiError(
+            403,
+            "setup_token_invalid",
+            "The setup token is missing or wrong (see the server log or the file "
+            "setup-token in the data directory)",
+            [{"loc": ["body", "setup_token"], "msg": "invalid"}],
+        )
     user = User(
         username=body.username,
         email=body.email,
@@ -133,6 +159,7 @@ async def setup(body: SetupIn, request: Request, rt: RT, session: DB) -> JSONRes
         await rt.maintenance.reload()
     await session.refresh(user)
     rt.mark_has_users()
+    setup_token.finished(rt)  # [1.8.1]
     rt.config_changed("group", 0, "created")
     return _login_response(request, rt, user, 201)
 
@@ -164,6 +191,18 @@ async def login(body: LoginIn, request: Request, rt: RT, session: DB) -> JSONRes
     if limiter.blocked(ip, body.username):
         await _login_failed(request, rt, body.username, "rate_limited", None, ip)
         raise ApiError(429, "rate_limited", "Too many failed logins; try again later")
+    try:
+        # [1.8.1] attempts for a user name with many recent failures wait their turn
+        async with limiter.user_slot(body.username):
+            return await _login(body, request, rt, session, ip, limiter)
+    except LoginThrottled:
+        await _login_failed(request, rt, body.username, "rate_limited", None, ip)
+        raise ApiError(429, "rate_limited", "Too many failed logins; try again later") from None
+
+
+async def _login(
+    body: LoginIn, request: Request, rt: RT, session: DB, ip: str, limiter: Any
+) -> JSONResponse:
     user = (
         await session.execute(
             select(User).where(func.lower(User.username) == body.username.lower())
@@ -409,9 +448,14 @@ async def logout(
     auth = getattr(request.state, "auth", None)
     sid = getattr(auth, "sid", None)
     everywhere = bool(body and body.everywhere)
+    revoked = 0
     if everywhere:
         user.token_version += 1
         await sessions_svc.forget_user(rt, session, user.id)
+        if body is not None and body.revoke_api_tokens:  # [1.8.1]
+            revoked = await revoke_user_tokens(
+                session, ctx, user.id, rt.clock.now(), "logout_everywhere"
+            )
     elif sid:
         await security_svc.revoke_session(rt, session, sid, user.id)
         await sessions_svc.forget(rt, session, sid)
@@ -420,7 +464,7 @@ async def logout(
         ctx,
         "auth.logout",
         _user_entity(user),
-        {"everywhere": [None, True]} if everywhere else None,
+        {"everywhere": [None, True], "api_tokens_revoked": [None, revoked]} if everywhere else None,
         source=user.source,
     )
     await session.commit()
@@ -556,9 +600,11 @@ async def change_password(
     limiter.reset(PW_CHANGE_THROTTLE_IP, guess_key)
     user.password_hash = await hash_password(body.new_password)
     user.token_version += 1
-    await audit.record(
-        session, ctx, "user.update", _user_entity(user), {"password": ["***", "***"]}
-    )
+    changes: dict[str, Any] = {"password": ["***", "***"]}
+    if body.revoke_api_tokens:  # [1.8.1] a new password ends the API tokens too
+        n = await revoke_user_tokens(session, ctx, user.id, rt.clock.now(), "password_change")
+        changes["api_tokens_revoked"] = [None, n]
+    await audit.record(session, ctx, "user.update", _user_entity(user), changes)
     await session.commit()
     # this browser gets a new cookie: its sockets reconnect (4000); other sessions get 4401
     await rt.hub.close_user(user.id, WS_SESSION_RENEWED)
@@ -682,6 +728,9 @@ async def patch_user(
     changes = audit.diff(before, _user_values(user))
     if password_changed:
         changes["password"] = ["***", "***"]
+        if body.revoke_api_tokens:  # [1.8.1] a password reset ends the API tokens too
+            n = await revoke_user_tokens(session, ctx, user.id, rt.clock.now(), "password_reset")
+            changes["api_tokens_revoked"] = [None, n]
     if changes:
         await audit.record(session, ctx, "user.update", _user_entity(user), changes)
     await session.commit()

@@ -294,7 +294,11 @@ async def test_scan_import_end_to_end(rt, admin: httpx.AsyncClient, lab: Lab) ->
                 text("SELECT credentials FROM discovery_scans WHERE id = :id"), {"id": scan["id"]}
             )
         ).scalar_one()
-    assert creds[1]["community"] == "printers"
+    from netmon.services import secretbox
+
+    # [1.8.1] encrypted only (no plaintext copy)
+    assert secretbox.open_scan_credentials(scan["id"], creds)[1]["community"] == "printers"
+    assert "printers" not in str(creds)
     r = await admin.get("/api/discovery/scans")
     assert "printers" not in r.text and r.json()["items"][0]["id"] == scan["id"]
 
@@ -385,7 +389,8 @@ async def test_scan_import_end_to_end(rt, admin: httpx.AsyncClient, lab: Lab) ->
         )[0]["community"]
         == "printers"
     )
-    assert pcreds["community"] == "printers" and pcreds["port"] == SNMP_PORT
+    assert "community" not in pcreds  # [1.8.1] encrypted only
+    assert pcreds["port"] == SNMP_PORT
     pr = await sensors_of(pdev)
     assert {
         "Ping",
@@ -812,8 +817,12 @@ async def test_profiles_crud(rt, admin: httpx.AsyncClient) -> None:  # type: ign
             )
         ).scalar_one()
     assert stored["extra_communities_enc"] and stored["extra_v3_enc"]  # [1.4.2] copies
-    assert stored["extra_communities"] == ["monitor"]
-    assert stored["extra_v3"][0]["v3_priv_key"] == "privpass1"
+    assert "extra_communities" not in stored  # [1.8.1] encrypted only
+    from netmon.services import secretbox
+
+    plain = secretbox.open_profile_options(p["id"], stored)
+    assert plain["extra_communities"] == ["monitor"]
+    assert plain["extra_v3"][0]["v3_priv_key"] == "privpass1"
     r = await admin.patch(
         f"/api/discovery/profiles/{p['id']}",
         json={"options": {"extra_communities": [], "extra_v3": None}, "schedule_enabled": True},

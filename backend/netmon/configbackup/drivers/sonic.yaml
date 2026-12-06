@@ -1,0 +1,25 @@
+id: sonic
+name: 'SONiC'
+version: 2
+confidence: unverified
+priority: 160
+match:
+  templates: ['sonic']
+mode: exec
+prompt: null
+commands:
+  - command: 'show runningconfiguration all'
+error_patterns: ['^Error: ']
+ignore_lines: []
+# config_db JSON. Values of password / passkey / secret keys (TACPLUS, RADIUS, LDAP bind,
+# SNMP_USER auth / encryption, BGP auth_password) and MACsec CAKs.
+secrets:
+  - '"(?i:[a-z0-9_]*(?:passkey|password|passwd|secret|_cak|psk|private_key|token))"\s*:\s*"((?:[^"\\]|\\.)*)"'
+# [1.8.1] the SNMP community names are the KEYS of SNMP_COMMUNITY (also the redis-dump form
+# "SNMP_COMMUNITY|<community>"); NTP_KEY entries hold the key in "value"
+structure:
+  keys_under: ['SNMP_COMMUNITY']
+  values_of:
+    - keys: ['value']
+      under: ['NTP_KEY']
+notes: 'Not verified on real equipment. Read-only (config_db JSON). SNMP community names (JSON keys) are masked by structure.'

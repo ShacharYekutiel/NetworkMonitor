@@ -28,7 +28,7 @@ type AuthCtx = {
   signedIn: (user: User) => void;
   setUser: (user: User) => void;
   /** [1.4.1] `everywhere`: also end the user's sessions in other browsers */
-  logout: (everywhere?: boolean) => Promise<void>;
+  logout: (everywhere?: boolean, revokeApiTokens?: boolean) => Promise<void>;
   /** Session expired or was revoked. */
   expire: () => void;
   /**
@@ -121,11 +121,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(
-    async (everywhere = false) => {
+    async (everywhere = false, revokeApiTokens = true) => {
       // [3] the login page must not sign in again automatically (Kerberos) after a logout
       writeSkip(typeof sessionStorage === 'undefined' ? null : sessionStorage, true);
       try {
-        await endpoints.logout(everywhere);
+        await endpoints.logout(everywhere, revokeApiTokens);
       } catch {
         /* ignore */
       }

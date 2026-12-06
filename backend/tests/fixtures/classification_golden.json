@@ -1,0 +1,8432 @@
+[
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD OPNsense.localdomain 14.1-RELEASE-p5 FreeBSD 14.1-RELEASE-p5 stable/24.7-n267758-abc amd64",
+  "sys_name": "OPNsense.localdomain",
+  "probes": [],
+  "pf": true,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "opnsense",
+   1
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE stable/24.7-n1 amd64",
+  "sys_name": "fw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "opnsense",
+   1
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "fw",
+  "probes": [],
+  "pf": true,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "freebsd",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD box 14.1-RELEASE amd64",
+  "sys_name": "box",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.1.2.1.1",
+  "sys_descr": "pfSense fw.home 2.7.2-RELEASE",
+  "sys_name": "fw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.1.2.1.1",
+  "sys_descr": "bsnmpd",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux U6-Lite 4.4.153 #1 SMP mips",
+  "sys_name": "U6-Lite-Office",
+  "probes": [
+   "unifi_vap"
+  ],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux ap 4.4.153 mips",
+  "sys_name": "ap",
+  "probes": [
+   "unifi_vap"
+  ],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux UAP-AC-Pro 3.3.8",
+  "sys_name": "ap",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.6",
+  "sys_descr": "UniFi access point",
+  "sys_name": "ap",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.4",
+  "sys_descr": "USW-24-PoE, 6.5.59",
+  "sys_name": "sw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "switch",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.4",
+  "sys_descr": "EdgeOS v2.0.9",
+  "sys_name": "er",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.9",
+  "sys_descr": "something",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.2.3.9.1",
+  "sys_descr": "Brother NC-8300h, Firmware Ver.1.10",
+  "sys_name": "BRN",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.9.1",
+  "sys_descr": "HP ETHERNET MULTI-ENVIRONMENT,JETDIRECT",
+  "sys_name": "hp",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   "hp",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux printer",
+  "sys_name": "p",
+  "probes": [
+   "printer_mib"
+  ],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   null,
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1",
+  "sys_descr": "Linux DiskStation",
+  "sys_name": "ds",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux nas 4.4",
+  "sys_name": "nas",
+  "probes": [
+   "synology"
+  ],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux qnap",
+  "sys_name": "q",
+  "probes": [
+   "qnap"
+  ],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.1.3.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 6.3",
+  "sys_name": "pc",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.1.3.1.3",
+  "sys_descr": "Windows Server 2022",
+  "sys_name": "srv",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.1208",
+  "sys_descr": "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8",
+  "sys_name": "core-sw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "switch",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.1",
+  "sys_descr": "Cisco IOS Software, ISR4321",
+  "sys_name": "rtr",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Cisco Aironet 1832",
+  "sys_name": "ap",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "access_point",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1",
+  "sys_descr": "RouterOS CRS326-24G",
+  "sys_name": "crs",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "switch",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1",
+  "sys_descr": "RouterOS RB4011",
+  "sys_name": "rb",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.3.27",
+  "sys_descr": "APC Web/SNMP Management Card",
+  "sys_name": "ups",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux web01 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "web01",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   22
+  ],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Windows host",
+  "sys_name": "w",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Darwin mac 23.0",
+  "sys_name": "m",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.255",
+  "sys_descr": "something",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "Generic switch",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "Home gateway",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "Laser printer",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "embedded linux",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "Windows 11",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.77777.1",
+  "sys_descr": "mystery box",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   9100
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   null,
+   13
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   80,
+   631
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "printer",
+   null,
+   13
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   3389
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   null,
+   14
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   53,
+   3389
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   null,
+   14
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   53,
+   443
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "router",
+   null,
+   15
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   22
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "server",
+   null,
+   16
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   445
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "workstation",
+   null,
+   17
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   8080
+  ],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "unknown",
+   null,
+   18
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": null,
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": false,
+  "source": "test_discovery_units.CASES",
+  "expected": [
+   "unknown",
+   null,
+   18
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD OPNsense.localdomain 14.1-RELEASE-p5 FreeBSD 14.1-RELEASE-p5 stable/24.7-n267758-abc amd64",
+  "sys_name": "OPNsense.localdomain",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/discovery/opnsense/public.snmprec",
+  "expected": [
+   "router",
+   "opnsense",
+   1
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.2.3.9.1",
+  "sys_descr": "Brother NC-8300h, Firmware Ver.1.10",
+  "sys_name": "BRN3C2AF4",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/discovery/printer/printers.snmprec",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.1208",
+  "sys_descr": "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8",
+  "sys_name": "sw-core-2960x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/discovery/switch/public.snmprec",
+  "expected": [
+   "switch",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux U6-Lite 4.4.153 #1 SMP ... mips",
+  "sys_name": "U6-Lite-Office",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/discovery/unifi_ap/public.snmprec",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.137",
+  "sys_descr": "HP J9773A 2530-24G-PoEP Switch, revision YA.16.10.0010, ROM YA.15.20 (/ws/swbuildm/rel_yakima_qaoff/code/build/lvm(swbuildm_rel_yakima_qaoff_rel_yakima))",
+  "sys_name": "access-2",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/hpe/access2/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.137",
+  "sys_descr": "HP J9773A 2530-24G-PoEP Switch, revision YA.16.10.0010, ROM YA.15.20 (/ws/swbuildm/rel_yakima_qaoff/code/build/lvm(swbuildm_rel_yakima_qaoff_rel_yakima))",
+  "sys_name": "access-2",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/hpe/access2_noprinter/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "core-sw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/hpe/arubaos/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.11.1.177",
+  "sys_descr": "HPE Comware Platform Software, Software Version 7.1.070, Release 6328 HPE 1950-24G-2SFP+-2XGT Switch",
+  "sys_name": "access-1",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/hpe/comware/public.snmprec",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux U6-Lite 4.4.153 #1 SMP Wed Jul 5 2023 mips",
+  "sys_name": "U6-Lite-Office",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/hpe/unifi_lldp/public.snmprec",
+  "expected": [
+   "access_point",
+   "ubiquiti",
+   3
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "newdev-access",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/newdev/run1/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "newdev-access",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/newdev/run2/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux gw2 5.10.0-28-amd64 #1 SMP Debian 5.10.209-2 x86_64",
+  "sys_name": "gw2",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arp_legacy/public.snmprec",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD OPNsense.lan 14.1-RELEASE-p5 FreeBSD 14.1-RELEASE-p5 stable/24.7-n267758-9d6d3e1c0e7 SMP amd64",
+  "sys_name": "fw-arp",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arp_router/public.snmprec",
+  "expected": [
+   "router",
+   "opnsense",
+   1
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.4.1.1.1.200",
+  "sys_descr": "Aruba JL658A 6300M 24SFP+ 4SFP56 Swch FL.10.13.1000",
+  "sys_name": "port-cx",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arubacx/public.snmprec",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "port-aos",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arubaos/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "port-aos52",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arubaos52/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "port-aos",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/arubaos_nomac7/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.11.1.177",
+  "sys_descr": "HPE Comware Platform Software, Software Version 7.1.070, Release 6328 HPE 5130-24G-PoE+-4SFP+ EI Switch",
+  "sys_name": "port-cw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/comware/public.snmprec",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.2.3.7.11.181",
+  "sys_descr": "Aruba JL256A 2930F-48G-4SFP+ Switch, revision WC.16.11.0012, ROM WC.16.01.0010 (/ws/swbuildm/rel_tacoma_qaoff/code/build/lvm(swbuildm_rel_tacoma_qaoff_rel_tacoma))",
+  "sys_name": "lag-aos",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/lag_aos/public.snmprec",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.11.1.177",
+  "sys_descr": "HPE Comware Platform Software, Software Version 7.1.070, Release 6328 HPE 5130-24G-PoE+-4SFP+ EI Switch",
+  "sys_name": "lag-cw",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/ports/lag_cw/public.snmprec",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux netmon-sim 6.1.0 x86_64 (NetworkMonitor E2E simulator)",
+  "sys_name": "netmon-sim",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/snmp/public.snmprec",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2.111",
+  "sys_descr": "ArubaOS (MODEL: 515), Version 8.10.0.6",
+  "sys_name": "instant-vc",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/aruba_instant/public.snmprec",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.6.123.1.49",
+  "sys_descr": "Linux gw-hq 3.10.0-1160.15.2cpx86_64 #1 SMP Wed Jun 1 12:00:00 IDT 2022 x86_64",
+  "sys_name": "gw-hq",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/checkpoint/public.snmprec",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux gw-cl1 3.10.0-1160.15.2cpx86_64 #1 SMP Wed Jun 1 12:00:00 IDT 2022 x86_64",
+  "sys_name": "gw-cl1",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/checkpoint_cluster/public.snmprec",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.3.27",
+  "sys_descr": "APC Web/SNMP Management Card (MB:v4.1.0 PF:v6.9.6 PN:apc_hw05_aos_696.bin)",
+  "sys_name": "syn-apc",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/apc_ups/public.snmprec",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.4.1.1.1.200",
+  "sys_descr": "Aruba JL658A 6300M 24SFP+ 4SFP56 Swch FL.10.13.1000",
+  "sys_name": "syn-cx",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/aruba_cx/public.snmprec",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2.111",
+  "sys_descr": "ArubaOS (MODEL: 515), Version 8.10.0.6",
+  "sys_name": "syn-aruba-wifi",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/aruba_wifi/public.snmprec",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.6.123.1.49",
+  "sys_descr": "Linux gw-hq 3.10.0-1160.15.2cpx86_64 #1 SMP Wed Jun 1 12:00:00 IDT 2022 x86_64",
+  "sys_name": "syn-checkpoint",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/checkpoint_gaia/public.snmprec",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2068",
+  "sys_descr": "Cisco IOS Software, ISR4300 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 16.9.4",
+  "sys_name": "syn-cisco",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/cisco_ios/public.snmprec",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.10892.5",
+  "sys_descr": "Dell Out-of-band SNMP Agent for Remote Access Controller",
+  "sys_name": "syn-idrac",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/dell_idrac/public.snmprec",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.101.1.641",
+  "sys_descr": "FortiGate-60F v7.2.8,build1639",
+  "sys_name": "syn-fortigate",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/fortinet_fortigate/public.snmprec",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.9.4.11",
+  "sys_descr": "Integrated Lights-Out 5 2.72 Sep 04 2022",
+  "sys_name": "syn-ilo",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/hpe_ilo/public.snmprec",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1",
+  "sys_descr": "RouterOS RB4011iGS+",
+  "sys_name": "syn-mikrotik",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/mikrotik_routeros/public.snmprec",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.2.3.53",
+  "sys_descr": "Palo Alto Networks PA-440 series firewall",
+  "sys_name": "syn-panos",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "tests/sim/vendors/synthetic/paloalto_panos/public.snmprec",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.9.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "cisco",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.171.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "d-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.232.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "hp",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.253.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "xerox",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.311.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   8
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.318.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "apc",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.367.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "ricoh",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.641.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "lexmark",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.674.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "dell",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.890.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "zyxel",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1248.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "epson",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1347.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "kyocera",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.1602.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "canon",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2011.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "huawei",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2435.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   "brother",
+   5
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2620.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "checkpoint",
+   9
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.2636.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "juniper",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4413.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "broadcom",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.4526.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "netgear",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.6574.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "synology",
+   6
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.11863.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "tp-link",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12325.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "pfsense",
+   2
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.12356.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "fortinet",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14823.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.14988.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "mikrotik",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.24681.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "nas",
+   "qnap",
+   7
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25461.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   "paloalto",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.25506.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "h3c",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.41112.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   "ubiquiti",
+   4
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "access_point",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.47196.1.2",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   "aruba",
+   10
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.10",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "linux",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.13",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "microsoft",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.16",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   "apple",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.8",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   "freebsd",
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.8072.3.2.3",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   11
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "Linux ufm 5.4.0 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": "NEO appliance",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "Linux ufm 5.4.0 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.99998.1",
+  "sys_descr": "NEO appliance",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "Linux ufm 5.4.0 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.2.1",
+  "sys_descr": "NEO appliance",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "Linux ufm 5.4.0 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.1.1.3.1",
+  "sys_descr": "NEO appliance",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Linux host1 5.10.0-21-amd64 #1 SMP Debian x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Ethernet Switch 24 ports",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "switch",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Router OS",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "router",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Wireless access point AP1",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Linux cumulus-backup 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Linux sonic-dev 6.1.0-18-amd64 #1 SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Linux web1 5.15.0-91-generic #101-Ubuntu SMP x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "FreeBSD fw 14.1-RELEASE amd64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Hardware: Intel64 - Software: Windows Version 10.0",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "workstation",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Printer LaserJet",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "printer",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "Linux ufm 5.4.0 x86_64",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "server",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": "1.3.6.1.4.1.33049.2.1",
+  "sys_descr": "NEO appliance",
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": true,
+  "source": "grid",
+  "expected": [
+   "unknown",
+   null,
+   12
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   9100
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "printer",
+   null,
+   13
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   3389
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "workstation",
+   null,
+   14
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   53,
+   3389
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "server",
+   null,
+   14
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   53,
+   80
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "router",
+   null,
+   15
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   22
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "server",
+   null,
+   16
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [
+   445
+  ],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "workstation",
+   null,
+   17
+  ]
+ },
+ {
+  "sys_object_id": null,
+  "sys_descr": null,
+  "sys_name": "x",
+  "probes": [],
+  "pf": false,
+  "open_ports": [],
+  "snmp_ok": false,
+  "source": "grid-ports",
+  "expected": [
+   "unknown",
+   null,
+   18
+  ]
+ }
+]

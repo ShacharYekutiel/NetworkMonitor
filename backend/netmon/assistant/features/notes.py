@@ -533,18 +533,20 @@ class NoteWorker:
         await nlog_svc.log_entries(self.rt, entries)
         return out
 
+    def _tg_client(self) -> httpx.AsyncClient:
+        """[1.8.1] The Telegram API base is configurable, so this client goes through the
+        egress filter like alerts/telegram.py and the chat-ack poller."""
+        if self.transport is not None:  # tests
+            return httpx.AsyncClient(timeout=10.0, transport=self.transport)
+        from netmon.tlsutil import client_ssl_context
+        from netmon.util.egress import guarded_client
+
+        return guarded_client(timeout=10.0, verify=client_ssl_context(), trust_env=True)
+
     async def _tg_call(self, token: str, method: str, body: dict[str, Any]) -> Any:
         from netmon.alerts import telegram as tg
 
-        kw: dict[str, Any] = {"timeout": 10.0}
-        if self.transport is not None:
-            kw["transport"] = self.transport
-        else:
-            from netmon.tlsutil import client_ssl_context
-
-            kw["verify"] = client_ssl_context()
-            kw["trust_env"] = True
-        async with httpx.AsyncClient(**kw) as c:
+        async with self._tg_client() as c:
             resp = await c.post(f"{tg.api_base()}/bot{token}/{method}", json=body)
         try:
             data = resp.json()

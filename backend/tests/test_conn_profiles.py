@@ -842,7 +842,11 @@ async def test_snmp_profile_test(rt: Runtime, admin: httpx.AsyncClient, agent: s
     await features(admin, audit=True)
     p = await profile(admin, "snmp", "T", snmp_creds())
     d = await make_device(admin, host=agent, name="t")
+    # [1.8.1] the stored community goes only to a device that uses the profile
     r = await admin.post(f"/api/connection-profiles/{p['id']}/test", json={"device_id": d["id"]})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "secret_required"
+    dp = await make_device(admin, host=agent, name="uses-p", snmp_profile_id=p["id"])
+    r = await admin.post(f"/api/connection-profiles/{p['id']}/test", json={"device_id": dp["id"]})
     assert r.status_code == 200, r.text
     j = r.json()
     assert j["ok"] and j["kind"] == "snmp" and j["host"] == agent and j["version"] == "v2c"
@@ -876,7 +880,7 @@ async def test_snmp_profile_test(rt: Runtime, admin: httpx.AsyncClient, agent: s
     assert r.status_code == 404
     rows = await audit_rows(rt, "connection_profile.test")
     assert rows[0].entity_id == p["id"] and rows[0].changes == {
-        "target": [None, f"device:{d['id']}"], "ok": [None, True],
+        "target": [None, f"device:{dp['id']}"], "ok": [None, True],
     }  # fmt: skip
     assert rows[1].changes["ok"] == [None, False]
     assert any(r.entity_id is None and r.changes["target"] == [None, f"host:{agent}"] for r in rows)
@@ -887,8 +891,15 @@ async def test_ssh_profile_test(rt: Runtime, admin: httpx.AsyncClient, sim: Sim)
     p = await profile(
         admin, "ssh", "SSH T", {"username": "netmon", "password": SSH_PW, "port": sim.port}
     )
-    # host target, no driver: login only
+    # [1.8.1] a typed host gets no stored secret: the password is entered again
     r = await admin.post(f"/api/connection-profiles/{p['id']}/test", json={"host": "127.0.0.1"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "secret_required"
+    typed = {"password": SSH_PW}
+    # host target, no driver: login only
+    r = await admin.post(
+        f"/api/connection-profiles/{p['id']}/test",
+        json={"host": "127.0.0.1", "credentials": typed},
+    )
     assert r.status_code == 200, r.text
     j = r.json()
     assert j["ok"] and j["kind"] == "ssh" and j["driver"] is None
@@ -897,7 +908,7 @@ async def test_ssh_profile_test(rt: Runtime, admin: httpx.AsyncClient, sim: Sim)
     # with a driver: prompt and the session-only setup command; no backup command
     r = await admin.post(
         f"/api/connection-profiles/{p['id']}/test",
-        json={"host": "127.0.0.1", "driver": "hpe_comware"},
+        json={"host": "127.0.0.1", "driver": "hpe_comware", "credentials": typed},
     )
     assert r.status_code == 200, r.text
     assert [s["step"] for s in r.json()["steps"]] == [
@@ -916,8 +927,8 @@ async def test_ssh_profile_test(rt: Runtime, admin: httpx.AsyncClient, sim: Sim)
     )
     assert r.status_code == 502 and r.json()["error"]["code"] == "ssh_error"
     assert r.json()["error"]["details"][0]["step"] == "auth" and "bad" not in r.text
-    # a device: no pin is written by a profile test
-    d = await make_device(admin, name="ssh-dev", host="127.0.0.1")
+    # a device (that uses the profile): no pin is written by a profile test
+    d = await make_device(admin, name="ssh-dev", host="127.0.0.1", ssh_profile_id=p["id"])
     r = await admin.post(f"/api/connection-profiles/{p['id']}/test", json={"device_id": d["id"]})
     assert r.status_code == 200
     async with rt.sessionmaker() as s:

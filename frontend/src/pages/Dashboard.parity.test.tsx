@@ -1,6 +1,8 @@
 // [dash-D1] D1-F2 parity: today's home page renders the same DOM before and after it was split into
 // the shared blocks of components/home/blocks (architecture § IT.2.5). The snapshots were written
 // from the page as it was before the split; the split must not change a single node.
+// [1.8.1] merge of main into infra: regenerated from main's 1.8.1 pre-split pages/Dashboard.tsx
+// (narrow problem rows, `problem_count`), then the split page checked against them unchanged.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

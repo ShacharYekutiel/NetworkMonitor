@@ -208,9 +208,12 @@ jobs:
         run: |
           NETMON_DB_IMAGE="$OLD_DB_IMAGE" $COMPOSE up -d --no-build
           for _ in $(seq 90); do curl -fsS http://localhost:8080/api/health >/dev/null 2>&1 && break; sleep 2; done
-          curl -fsS -c cookies.txt -X POST -H 'Content-Type: application/json' \
-            -d '{"username":"admin","password":"ci-Secret-123","email":null,"language":"en"}' \
-            http://localhost:8080/api/setup >/dev/null
+          # [1.8.1] with the setup token protection ON (from 1.8.1 on the pinned image has it):
+          # token read from /data/setup-token; an older pinned image reports no token and is
+          # set up without one. Either way the second setup must be refused.
+          # shellcheck disable=SC2086 # $COMPOSE is a command line (word splitting wanted)
+          .github/scripts/setup-admin.sh http://localhost:8080 cookies.txt -- \
+            $COMPOSE exec -T netmon cat /data/setup-token
           curl -fsS -b cookies.txt http://localhost:8080/api/health/details | tee h.json; echo
           python3 -c 'import json; h = json.load(open("h.json")); assert h["timescale"] is True, h'
           $COMPOSE exec -T db psql -XAt -U netmon -d netmon -c "SELECT 'extension ' || extversion FROM pg_extension WHERE extname = 'timescaledb'"

@@ -1,0 +1,27 @@
+id: nvidia_cumulus
+name: 'NVIDIA Cumulus Linux (NVUE)'
+version: 1
+confidence: unverified
+priority: 170
+match:
+  templates: ['nvidia_cumulus']
+mode: exec
+prompt: null
+commands:
+  - command: 'nv config show'
+error_patterns: ['^Error: ']
+ignore_lines: []
+# NVUE YAML. Secrets that NVUE takes as identifiers (nv set ... readonly-community <id>,
+# community-password <id>, username <u> auth-md5 <id> encrypt-aes <id>) are mapping KEYS;
+# passwords and keys elsewhere are values. Unknown shapes are masked broadly (fail closed).
+structure:
+  keys_under: ['readonly-community', 'readonly-community-v6', 'community-password', 'auth-md5',
+               'auth-sha', 'encrypt-aes', 'encrypt-des']
+  values_of:
+    - keys: ['password', 'hashed-password', 'secret', 'key', 'md5-key', 'auth-key',
+             'passphrase', 'pre-shared-key', 'psk', 'private-key', 'token', 'api-key',
+             'community', 'community-password', 'auth-md5', 'auth-sha', 'encrypt-aes',
+             'encrypt-des']
+    - keys: ['value']
+      under: ['key', 'authentication-key', 'keys']
+notes: 'Not verified on real equipment. Read-only (nv config show, YAML). SNMP communities and SNMPv3 keys (YAML keys) are masked by structure.'

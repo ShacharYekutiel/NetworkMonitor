@@ -666,26 +666,45 @@ async def bulk_delete(body: BulkDeleteIn, _: Admin, rt: RT, session: DB, ctx: Au
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
         raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
+    devices = await delete_rows(session, ctx, list(rows))
+    await session.commit()
+    await after_delete(rt, devices, ids)
+    return {"deleted": len(ids)}
+
+
+async def delete_rows(
+    session: Any, ctx: Any, rows: list[Sensor], *, reason: str | None = None
+) -> list[int]:
+    """The one sensor-delete path (single, bulk, [1.8.1] port mark removed): a `sensor.delete`
+    audit row per sensor (`reason` e.g. `port_mark_removed`), the event-sensor opt-out, the
+    delete. The caller commits, then calls `after_delete`. Returns the devices touched."""
     for s in sorted(rows, key=lambda x: x.id):
         await audit.record(
-            session, ctx, "sensor.delete", sensor_entity(s), audit.deleted(sensor_audit_values(s))
+            session,
+            ctx,
+            "sensor.delete",
+            sensor_entity(s),
+            audit.deleted(sensor_audit_values(s)),
+            reason=reason,
         )
         if is_passive(s.type):  # [2b-3] a deleted event sensor is not re-created
             dev = await session.get(Device, s.device_id)
             if dev is not None and s.type not in (dev.event_sensor_optout or []):
                 dev.event_sensor_optout = [*(dev.event_sensor_optout or []), s.type]
         await session.delete(s)
-    devices = sorted({s.device_id for s in rows})
-    await session.commit()
+    return sorted({s.device_id for s in rows})
+
+
+async def after_delete(rt: Any, device_ids: list[int], ids: list[int]) -> None:
+    """After the commit of `delete_rows`: incidents, scheduler, history, WebSocket."""
     if rt.alerts is not None:  # [grouping] deleted members are dropped from their incidents
-        await rt.alerts.members_changed(devices)
+        await rt.alerts.members_changed(device_ids)
     if rt.scheduler:
         for sensor_id in ids:
             rt.scheduler.remove(sensor_id)
     rt.spawn(delete_sensor_measurements(rt, ids))
     for sensor_id in ids:
         rt.config_changed("sensor", sensor_id, "deleted")
-    return {"deleted": len(ids)}
 
 
 # ---------------------------------------------------------------- [2b-1] acknowledge
@@ -802,22 +821,9 @@ async def delete_sensor(sensor_id: int, _: Admin, rt: RT, session: DB, ctx: Audi
     s = await session.get(Sensor, sensor_id)
     if s is None:
         raise not_found("Sensor")
-    await audit.record(
-        session, ctx, "sensor.delete", sensor_entity(s), audit.deleted(sensor_audit_values(s))
-    )
-    if is_passive(s.type):  # [2b-3] a deleted event sensor is not re-created
-        dev = await session.get(Device, s.device_id)
-        if dev is not None and s.type not in (dev.event_sensor_optout or []):
-            dev.event_sensor_optout = [*(dev.event_sensor_optout or []), s.type]
-    device_id = s.device_id
-    await session.delete(s)
+    devices = await delete_rows(session, ctx, [s])
     await session.commit()
-    if rt.alerts is not None:  # [grouping] a deleted member is dropped from its incident
-        await rt.alerts.members_changed([device_id])
-    if rt.scheduler:
-        rt.scheduler.remove(sensor_id)
-    rt.spawn(delete_sensor_measurements(rt, [sensor_id]))
-    rt.config_changed("sensor", sensor_id, "deleted")
+    await after_delete(rt, devices, [sensor_id])
     return Response(status_code=204)
 
 

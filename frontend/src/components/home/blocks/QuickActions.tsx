@@ -64,7 +64,7 @@ export function QuickActions() {
   const [addGroup, setAddGroup] = useState(false);
   const [addDevice, setAddDevice] = useState(false);
   if (!data) return null;
-  const n = data.problem_sensors.length;
+  const n = data.problem_count ?? data.problem_sensors.length; // [1.8.1] not capped at 20
   return (
     <>
       <ul

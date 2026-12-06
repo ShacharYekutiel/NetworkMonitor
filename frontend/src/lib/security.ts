@@ -27,16 +27,20 @@ function intIn(v: string, min: number, max: number): boolean {
 export function securitySettingsErrors(form: {
   maxAge: string;
   ipCap: string;
+  /** [1.8.1] login_user_slowdown_after (0–1000) */
+  userSlow?: string;
   ancestors: string;
 }): {
   maxAge: boolean;
   ipCap: boolean;
+  userSlow: boolean;
   ancestors: boolean;
 } {
   const parsed = parseFrameAncestors(form.ancestors);
   return {
     maxAge: !intIn(form.maxAge, 1, 720),
     ipCap: !intIn(form.ipCap, 0, 10000),
+    userSlow: form.userSlow !== undefined && !intIn(form.userSlow, 0, 1000),
     ancestors: parsed.invalid.length > 0 || parsed.origins.length > 20,
   };
 }

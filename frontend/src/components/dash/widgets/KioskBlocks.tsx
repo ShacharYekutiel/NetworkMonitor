@@ -18,7 +18,7 @@ import { scopedDashboard } from './Builtin';
 
 function Headline({ d }: { d: Dashboard }) {
   const { t } = useTranslation();
-  const n = d.problem_sensors.length;
+  const n = d.problem_count ?? d.problem_sensors.length; // [1.8.1] not capped at 20
   return (
     <div className="grid justify-items-center gap-1.5 text-center" data-testid="kiosk-headline">
       <h2 className="m-0 text-[clamp(36px,4vw,60px)] font-semibold leading-none tracking-[-0.03em]">

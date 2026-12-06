@@ -49,7 +49,7 @@ export function HomeHeader() {
   const [site, setSite] = useHomeSite();
   const map = useHomeMap(site);
   if (!data) return null;
-  const n = data.problem_sensors.length;
+  const n = data.problem_count ?? data.problem_sensors.length; // [1.8.1] not capped at 20
   return (
     <div className="grid justify-items-center gap-1.5 pt-[18px] text-center">
       <SitePicker value={site} name={map.data?.scope.name} onChange={setSite} />

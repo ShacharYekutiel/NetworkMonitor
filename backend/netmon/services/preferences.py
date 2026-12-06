@@ -264,6 +264,7 @@ PREFERENCES: dict[str, Check] = {
     # notifications page tab (channels)
     "notifications.tab": _enum("channels", "rules", "grouping", "log"),
     "notification_log.view": _table_view,  # send log: hidden columns, sort (all shown, newest)
+    "report.button": _bool,  # [1.8.1] floating "report a bug / request a feature" button (true)
 }
 
 

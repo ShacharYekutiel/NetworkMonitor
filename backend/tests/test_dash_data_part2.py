@@ -387,9 +387,14 @@ def _block(wid: str, block: str, y: int, scope: int | None = None) -> dict[str, 
 
 
 SCOPED_KEYS = {
-    "home_header": ["sensor_counts", "device_counts", "problem_sensors"],
+    "home_header": ["sensor_counts", "device_counts", "problem_sensors", "problem_count"],
     "status_counts": ["sensor_counts", "device_counts", "group_count"],
-    "problems": ["problem_sensors", "severity_counts", "severity_counts_unacknowledged"],
+    "problems": [
+        "problem_sensors",
+        "problem_count",
+        "severity_counts",
+        "severity_counts_unacknowledged",
+    ],
     "acknowledged": ["acknowledged_sensors", "acknowledged_count"],
     "unreachable": ["unreachable_devices"],
     "recent_events": ["recent_events"],

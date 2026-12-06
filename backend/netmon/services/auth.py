@@ -6,7 +6,8 @@ import asyncio
 import secrets
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 import jwt
@@ -172,6 +173,10 @@ def clear_session_cookie(response: Response, secure: bool) -> None:
     )
 
 
+class LoginThrottled(Exception):
+    """[1.8.1] Too many attempts for one user name are waiting already (answered 429)."""
+
+
 class LoginLimiter:
     """Failed-login throttle (in memory, per process).
 
@@ -181,24 +186,42 @@ class LoginLimiter:
       (one valid account must not buy unlimited guesses), and existing sessions are never
       affected: a busy NAT address can at worst not start *new* password logins for the rest
       of the window. `ip_max` is the setting `login_ip_max_failures` (0 = off).
+    * [1.8.1] per user name across **all** addresses (guessing one account from many
+      addresses): after `user_after()` failures in 15 minutes the attempts for that name are
+      answered one at a time, each after a delay that doubles from 1 s up to 10 s. This is a
+      slowdown, never a lockout (the right password still signs in after the delay), and it is
+      keyed on the name as typed, so an unknown name behaves exactly like an existing one. At
+      most `USER_MAX_WAITING` attempts may wait per name; more answer 429 at once. A successful
+      login clears the name's counter. `user_after` is the setting
+      `login_user_slowdown_after` (0 = off).
 
     `ip_wide=False` keeps a caller (Kerberos SSO, whose automatic attempts fail routinely on
-    non-domain machines) out of the address-wide counter."""
+    non-domain machines) out of the address-wide and the name-wide counters."""
+
+    USER_WINDOW_S = 900.0
+    USER_BASE_DELAY_S = 1.0
+    USER_MAX_DELAY_S = 10.0
+    USER_MAX_WAITING = 20
 
     def __init__(
         self,
         max_failures: int = 10,
         window_s: float = 300.0,
         ip_max: Callable[[], int] | None = None,
+        user_after: Callable[[], int] | None = None,
     ) -> None:
         self.max = max_failures
         self.window = window_s
         self.ip_max = ip_max or (lambda: 0)
+        self.user_after = user_after or (lambda: 0)
         self._fails: dict[tuple[str, str], deque[float]] = defaultdict(deque)
         self._ip_fails: dict[str, deque[float]] = defaultdict(deque)
+        self._user_fails: dict[str, deque[float]] = defaultdict(deque)
+        self._user_locks: dict[str, asyncio.Lock] = {}
+        self._user_waiting: dict[str, int] = defaultdict(int)
 
-    def _trim(self, q: deque[float]) -> deque[float]:
-        cutoff = time.monotonic() - self.window
+    def _trim(self, q: deque[float], window: float | None = None) -> deque[float]:
+        cutoff = time.monotonic() - (self.window if window is None else window)
         while q and q[0] < cutoff:
             q.popleft()
         return q
@@ -220,12 +243,51 @@ class LoginLimiter:
             return False
         return len(self._prune(key)) >= self.max
 
+    # ------------------------------------------------------------ [1.8.1] per user name
+    def user_delay(self, username: str) -> float:
+        """Seconds an attempt for `username` waits now (0 = no slowdown)."""
+        after = self.user_after()
+        name = username.lower()
+        if after <= 0 or name not in self._user_fails:
+            return 0.0
+        n = len(self._trim(self._user_fails[name], self.USER_WINDOW_S))
+        if n < after:
+            return 0.0
+        return float(min(self.USER_MAX_DELAY_S, self.USER_BASE_DELAY_S * 2 ** (n - after)))
+
+    @asynccontextmanager
+    async def user_slot(self, username: str) -> AsyncIterator[None]:
+        """Hold the attempt for `username` until it may be checked (see the class doc).
+        Raises `LoginThrottled` when too many attempts for the name are waiting already."""
+        name = username.lower()
+        if self.user_delay(name) <= 0:
+            yield
+            return
+        if self._user_waiting[name] >= self.USER_MAX_WAITING:
+            raise LoginThrottled
+        self._user_waiting[name] += 1
+        try:
+            lock = self._user_locks.setdefault(name, asyncio.Lock())
+            async with lock:
+                delay = self.user_delay(name)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                yield
+        finally:
+            self._user_waiting[name] -= 1
+            if self._user_waiting[name] <= 0:
+                self._user_waiting.pop(name, None)
+                lock_ = self._user_locks.get(name)
+                if lock_ is not None and not lock_.locked():
+                    self._user_locks.pop(name, None)
+
     def fail(self, ip: str, username: str, *, ip_wide: bool = True) -> None:
         key = (ip, username.lower())
         now = time.monotonic()
         self._prune(key).append(now)
         if ip_wide:
             self._trim(self._ip_fails[ip]).append(now)
+            self._trim(self._user_fails[username.lower()], self.USER_WINDOW_S).append(now)
         if len(self._fails) > 10000:
             for k in list(self._fails)[:5000]:
                 if not self._prune(k):
@@ -234,10 +296,18 @@ class LoginLimiter:
             for ip_ in list(self._ip_fails)[:5000]:
                 if not self._trim(self._ip_fails[ip_]):
                     del self._ip_fails[ip_]
+        if len(self._user_fails) > 10000:
+            for n in list(self._user_fails)[:5000]:
+                if not self._trim(self._user_fails[n], self.USER_WINDOW_S):
+                    del self._user_fails[n]
 
     def reset(self, ip: str, username: str) -> None:
         self._fails.pop((ip, username.lower()), None)
+        self._user_fails.pop(username.lower(), None)
 
     def clear(self) -> None:
         self._fails.clear()
         self._ip_fails.clear()
+        self._user_fails.clear()
+        self._user_waiting.clear()
+        self._user_locks.clear()

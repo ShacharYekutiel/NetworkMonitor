@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from netmon.configbackup import credentials, drivers, normalize, service, sysoid
+from netmon.configbackup import credentials, drivers, masking, normalize, remask, service, sysoid
 from netmon.configbackup.session import HostKeyInfo, SessionError, run_session
 from netmon.services import events as events_svc
 from netmon.services import settings as settings_svc
@@ -128,14 +128,30 @@ class ConfigBackupRunner:
         self._pending_schedule_now = False
         self._runs: dict[int, BackupRun] = {}  # [backup-report] open runs
         self._run_of: dict[int, int] = {}  # device -> its open run
+        self._remask_task: asyncio.Task[Any] | None = None  # [1.8.1] stored-version re-masking
 
     # ================================================================ component interface
     async def start(self, snapshot: dict[str, bool]) -> None:
+        # [1.8.1] stored versions are re-masked whatever the feature says (they exist either way)
+        self._remask_task = asyncio.create_task(self._remask(), name="netmon-configbackup-remask")
         if snapshot.get("config_backup"):
             await self._on(startup=True)
 
     async def stop(self) -> None:
+        if self._remask_task is not None:
+            self._remask_task.cancel()
+            with contextlib.suppress(BaseException):
+                await self._remask_task
+            self._remask_task = None
         await self._stop_tasks()
+
+    async def _remask(self) -> None:
+        try:
+            await remask.run(self.rt)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - retried at the next start (mask_rev is the marker)
+            log.exception("Re-masking stored configuration versions failed")
 
     async def feature_changed(self, name: str, on: bool) -> None:
         if name != "config_backup":
@@ -703,7 +719,7 @@ class ConfigBackupRunner:
                 (
                     await session.execute(
                         text(
-                            "SELECT id, sha256, content FROM config_versions "
+                            "SELECT id, sha256, content, masked, mask_rev FROM config_versions "
                             "WHERE device_id = :d AND is_latest"
                         ),
                         {"d": c.id},
@@ -712,6 +728,10 @@ class ConfigBackupRunner:
                 .mappings()
                 .first()
             )
+        if latest is not None and mask:
+            # [1.8.1] compare with the latest version under the current masking rules
+            latest = await remask.ensure_latest(rt, dict(latest))
+        note = masking_note(norm.notes) if mask else None
         if latest is not None and str(latest["sha256"]).strip() == norm.sha256:
             row = await self._write_status(
                 c.id,
@@ -719,7 +739,7 @@ class ConfigBackupRunner:
                 last_attempt_at=now,
                 last_result="unchanged",
                 last_error=None,
-                last_message=None,
+                last_message=note,
                 last_trigger=trigger,
                 last_duration_ms=ms,
                 last_success_at=now,
@@ -749,8 +769,9 @@ class ConfigBackupRunner:
                         text(
                             "INSERT INTO config_versions (device_id, collected_at, trigger, "
                             "driver, sha256, content, masked, size_bytes, lines, added, removed, "
-                            "initial, is_latest) VALUES (:d, :at, :tr, :drv, :sha, :content, "
-                            ":masked, :size, :lines, :added, :removed, :initial, true) "
+                            "initial, is_latest, mask_rev) VALUES (:d, :at, :tr, :drv, :sha, "
+                            ":content, :masked, :size, :lines, :added, :removed, :initial, true, "
+                            ":rev) "
                             f"RETURNING {service.VERSION_COLUMNS}"
                         ),
                         {
@@ -766,6 +787,7 @@ class ConfigBackupRunner:
                             "added": added,
                             "removed": removed,
                             "initial": initial,
+                            "rev": masking.MASK_REV,
                         },
                     )
                 )
@@ -808,7 +830,7 @@ class ConfigBackupRunner:
             last_attempt_at=now,
             last_result="ok",
             last_error=None,
-            last_message=None,
+            last_message=note,
             last_trigger=trigger,
             last_duration_ms=ms,
             last_success_at=now,
@@ -1019,6 +1041,16 @@ class ConfigBackupRunner:
             c.status = row
         self._broadcast(c, running=False)
         self.rt.config_changed("config_backup", c.id, "updated")
+
+
+def masking_note(notes: tuple[str, ...] | list[str]) -> str | None:
+    """[1.8.1] Status detail when the masking had to fail closed: fixed texts, never content."""
+    if not notes:
+        return None
+    return (
+        "Stored with more removed than the secrets alone: part of the output could not be "
+        f"followed ({'; '.join(notes)})"
+    )[:500]
 
 
 def failed_message(failures: int, code: str, message: str) -> str:

@@ -2,7 +2,7 @@
 // Moved unchanged from pages/Dashboard.tsx (architecture § IT.2.5).
 import { useEffect } from 'react';
 import { Link } from 'react-router';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import type { Sensor } from '../../../api/types';
 import { ExplainButton } from '../../assistant/ExplainButton';
 import { AckAction } from '../../Acknowledge';
@@ -12,6 +12,7 @@ import { SeverityCountChips, SeverityMappingInfo } from '../../severity/Severity
 import { useEntityMenu } from '../../treemenu/TreeContextMenu';
 import { PendingLine, showsPending } from '../../alerts/PendingNotification';
 import { cx, ErrorBox, GroupList, GroupTitle, ListRow } from '../../ui';
+import { useShell } from '../../shell/shellContext';
 import { useAuth } from '../../../hooks/auth';
 import { useLocalizeMessage } from '../../../hooks/localize';
 import { elapsed } from '../../../lib/homeMap';
@@ -20,6 +21,13 @@ import { toggleSeverity } from '../../../lib/severity';
 import { Section } from './Section';
 import { useHomeDashboard, useNow, useProblemFilters } from './shared';
 
+/**
+ * One "needs attention" row: status dot, device · sensor names and the message, then the severity
+ * tag, the incident link, the elapsed time and the admin buttons. Below the sm breakpoint those
+ * trailing items move to a second line under the text (QA 1.8.1: at 390px they kept their width
+ * and squeezed the names to 0-4px and the message to 25px), and the device and sensor names stack
+ * (no separator); each is cut with an ellipsis only when it is wider than the whole row.
+ */
 export function ProblemRow({ s, now, severity }: { s: Sensor; now: number; severity?: boolean }) {
   const { t } = useTranslation();
   const menu = useEntityMenu();
@@ -29,7 +37,7 @@ export function ProblemRow({ s, now, severity }: { s: Sensor; now: number; sever
   return (
     <li
       {...menu({ kind: 'sensor', id: s.id })}
-      className="flex items-center gap-3.5 px-5 py-3.5"
+      className="flex items-center gap-3.5 px-5 py-3.5 max-sm:flex-wrap max-sm:gap-y-2"
       data-testid="problem-row"
     >
       <span
@@ -39,59 +47,102 @@ export function ProblemRow({ s, now, severity }: { s: Sensor; now: number; sever
       />
       {/* the status word with the colour (status never by colour alone) */}
       <span className="sr-only">{t(`status.${s.status}`)}</span>
-      <span className="grid min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-1.5 text-[15.5px]">
+      {/* narrow: the text takes the whole first line next to the dot (dot 10px + gap 14px) */}
+      <span className="grid min-w-0 flex-1 max-sm:basis-[calc(100%-1.5rem)]">
+        <span className="flex min-w-0 items-baseline gap-1.5 text-[15.5px] max-sm:flex-col max-sm:gap-0">
           <Link
             {...menu({ kind: 'device', id: s.device_id })}
             to={`/devices/${s.device_id}`}
             dir="ltr"
-            className="truncate font-medium text-ink no-underline hover:underline [font-family:var(--font-display)]"
+            className="max-w-full truncate font-medium text-ink no-underline hover:underline [font-family:var(--font-display)]"
           >
             {s.device_name}
           </Link>
-          <span className="text-ink-subtle">·</span>
-          <Link to={`/sensors/${s.id}`} className="truncate text-ink no-underline hover:underline">
+          <span aria-hidden="true" className="text-ink-subtle max-sm:hidden">
+            ·
+          </span>
+          <Link
+            to={`/sensors/${s.id}`}
+            className="max-w-full truncate text-ink no-underline hover:underline"
+          >
             {s.name}
           </Link>
         </span>
-        <span dir="auto" className="truncate text-[13.5px] text-ink-muted">
+        <span
+          dir="auto"
+          className="truncate text-[13.5px] text-ink-muted max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:break-words"
+          data-testid="problem-message"
+        >
           {localize(s.status_message) || t(`status.${s.status}`)}
         </span>
         {/* [grouping] held notification with its countdown */}
         {showsPending(s) && <PendingLine pending={s.pending_notification} compact />}
       </span>
-      {severity && <SeverityTag severity={s.severity} />}
-      {/* [grouping] covered by a device incident */}
-      {s.device_incident_id ? (
-        <Link
-          to={`/device-incidents/${s.device_incident_id}`}
-          className="inline-flex shrink-0 text-accent-ink"
-          title={t('di.covered', { id: s.device_incident_id })}
-          aria-label={t('di.covered', { id: s.device_incident_id })}
-          data-testid="problem-incident"
-        >
-          <IncidentIcon size={15} />
-        </Link>
-      ) : null}
-      {e && (
-        <span className="num shrink-0 text-[13px] font-medium text-ink-muted" dir="ltr">
-          {'clock' in e ? e.clock : t('home.days', { count: e.days })}
-        </span>
-      )}
-      {isAdmin && (
-        <span className="inline-flex shrink-0 items-center gap-1">
-          <ExplainButton sensorId={s.id} />
-          <AckAction sensor={s} />
-        </span>
-      )}
+      {/* narrow: a second line under the text, from the text's start edge */}
+      <span className="flex shrink-0 items-center gap-3.5 empty:hidden max-sm:w-full max-sm:ps-6">
+        {severity && <SeverityTag severity={s.severity} />}
+        {/* [grouping] covered by a device incident */}
+        {s.device_incident_id ? (
+          <Link
+            to={`/device-incidents/${s.device_incident_id}`}
+            className="inline-flex shrink-0 text-accent-ink"
+            title={t('di.covered', { id: s.device_incident_id })}
+            aria-label={t('di.covered', { id: s.device_incident_id })}
+            data-testid="problem-incident"
+          >
+            <IncidentIcon size={15} />
+          </Link>
+        ) : null}
+        {e && (
+          <span className="num shrink-0 text-[13px] font-medium text-ink-muted" dir="ltr">
+            {'clock' in e ? e.clock : t('home.days', { count: e.days })}
+          </span>
+        )}
+        {isAdmin && (
+          <span className="inline-flex shrink-0 items-center gap-1 max-sm:ms-auto">
+            <ExplainButton sensorId={s.id} />
+            <AckAction sensor={s} />
+          </span>
+        )}
+      </span>
     </li>
   );
 }
 
 /**
- * `scrollToRule`: scroll to the list once the `?rule=` problems arrive. Today's page keeps its own
- * effect for that (same timing as before the split) and passes false.
+ * The last row of a capped problem list: "Showing 20 of N", then where the rest are, with the
+ * device tree (opens the menu on Inventory, like the Devices quick action) and the Events page as
+ * links. Wraps instead of an ellipsis (QA 1.8.1: the English line was cut at 390px).
  */
+function ProblemsMore({ shown, total }: { shown: number; total: number }) {
+  const { t } = useTranslation();
+  const shell = useShell();
+  const link = 'font-medium text-accent-ink underline-offset-2 hover:underline';
+  return (
+    <ListRow
+      testId="problems-more"
+      wrap
+      title={t('home.problemsShown', { shown, total })}
+      subtitle={
+        <Trans
+          i18nKey="home.problemsMore"
+          components={{
+            tree: (
+              <button
+                type="button"
+                onClick={() => shell.openMenu('inventory')}
+                className={cx(link, 'inline p-0 text-start')}
+                data-testid="problems-more-tree"
+              />
+            ),
+            events: <Link to="/events" className={link} data-testid="problems-more-events" />,
+          }}
+        />
+      }
+    />
+  );
+}
+
 export function Problems({ scrollToRule = true }: { scrollToRule?: boolean }) {
   const { t } = useTranslation();
   const now = useNow();
@@ -103,7 +154,9 @@ export function Problems({ scrollToRule = true }: { scrollToRule?: boolean }) {
       document.getElementById('nm-problems')?.scrollIntoView({ block: 'start' });
   }, [scrollToRule, ruleFilter, ruleProblems.data]);
   if (!data) return null;
-  const n = data.problem_sensors.length;
+  // [1.8.1] the list holds at most 20: the server's exact count when it sends one
+  const n = data.problem_count ?? data.problem_sensors.length;
+  const shown = data.problem_sensors.length;
   return (
     <Section id="nm-problems">
       <GroupTitle
@@ -166,6 +219,7 @@ export function Problems({ scrollToRule = true }: { scrollToRule?: boolean }) {
           {data.problem_sensors.map((s) => (
             <ProblemRow key={s.id} s={s} now={now} severity={!!sevCounts} />
           ))}
+          {n > shown && <ProblemsMore shown={shown} total={n} />}
         </GroupList>
       ) : (
         <GroupList>

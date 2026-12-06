@@ -27,6 +27,25 @@ def _setup_logging(level: str) -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+WS_MAX_MESSAGE_BYTES = 64 * 1024  # [1.8.1] the browser sends only small subscribe / ping frames
+
+
+def uvicorn_config_kwargs(*, host: str, port: int, log_level: str) -> dict[str, object]:
+    """uvicorn options shared by `serve` and `serve` in development mode."""
+    return {
+        "host": host,
+        "port": port,
+        "log_level": log_level,
+        "ws_ping_interval": 30,
+        "ws_ping_timeout": 30,
+        # [1.8.1] no `server: uvicorn` header (it names the software and its stack)
+        "server_header": False,
+        "ws_max_size": WS_MAX_MESSAGE_BYTES,
+        # [3] Kerberos SSO: Negotiate headers of users in many groups are 10-40 KB
+        "h11_max_incomplete_event_size": H11_MAX_HEADER_BYTES,
+    }
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -48,14 +67,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         uvicorn.run(
             "netmon.app:create_app",
             factory=True,
-            host=host,
-            port=port,
             reload=True,
             reload_dirs=[str(__import__("pathlib").Path(__file__).parent)],
-            log_level=settings.netmon_log_level,
-            ws_ping_interval=30,
-            ws_ping_timeout=30,
-            h11_max_incomplete_event_size=H11_MAX_HEADER_BYTES,
+            **uvicorn_config_kwargs(host=host, port=port, log_level=settings.netmon_log_level),  # type: ignore[arg-type]
         )
         return 0
     from netmon.app import create_app
@@ -63,17 +77,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     app = create_app(settings)
     config = uvicorn.Config(
         app,
-        host=host,
-        port=port,
-        log_level=settings.netmon_log_level,
-        ws_ping_interval=30,
-        ws_ping_timeout=30,
         # X-Forwarded-* is interpreted by the app itself (NETMON_TRUST_PROXY); uvicorn's
         # rewriting would trust the spoofable leftmost X-Forwarded-For entry.
         proxy_headers=False,
         workers=1,
-        # [3] Kerberos SSO: Negotiate headers of users in many groups are 10-40 KB
-        h11_max_incomplete_event_size=H11_MAX_HEADER_BYTES,
+        **uvicorn_config_kwargs(host=host, port=port, log_level=settings.netmon_log_level),  # type: ignore[arg-type]
     )
     server = uvicorn.Server(config)
     server.run()

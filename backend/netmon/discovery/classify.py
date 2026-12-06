@@ -53,6 +53,8 @@ VENDORS: dict[int, tuple[str | None, str | None]] = {
     12356: ("fortinet", "router"),
     14823: ("aruba", "access_point"),
     14988: ("mikrotik", "router"),
+    33049: ("mellanox", "switch"),  # [1.8.1] Onyx / MLNX-OS: switch only in the switchXFamily arc
+    40310: ("nvidia", "switch"),  # [1.8.1] Cumulus Linux (default snmpd.conf sysObjectID)
     24681: ("qnap", None),
     25461: ("paloalto", "router"),
     25506: ("h3c", "switch"),  # [2b-1] H3C / HPE Comware
@@ -86,6 +88,16 @@ RE_V_SWITCH = re.compile(
 RE_ARUBA_SWITCH = re.compile(r"\(MODEL:\s*S\d{4}|\bswitch\b", _I)  # Mobility Access Switch
 RE_V_AP = re.compile(r"\b(access point|aironet)\b|\bAP\d", _I)
 RE_G_SWITCH = re.compile(r"switch", _I)
+# [1.8.1] Mellanox / NVIDIA: MELLANOX-PRODUCTS-MIB switchXFamily (one arc per switch model,
+# Ethernet and InfiniBand); UFM (.1.1.2) / NEO (.1.1.3) appliances are not switches
+MELLANOX_SWITCH_PREFIX = "1.3.6.1.4.1.33049.1.1.1."
+RE_ONYX = re.compile(r"\bOnyx\b|MLNX-?OS|,SWv\d", _I)
+# network operating systems that answer the Net-SNMP Linux sysObjectID (same markers as the
+# nvidia_cumulus / sonic templates)
+RE_CUMULUS = re.compile(
+    r"Cumulus Linux|\bSMP Cumulus\b|-cl-\d+-(amd64|arm64|armhf)\b|\+cl\d+\.\d", _I
+)
+RE_SONIC = re.compile(r"SONiC Software Version|\bSONiC\.\d", _I)
 RE_G_ROUTER = re.compile(r"router|routeros|gateway", _I)
 RE_G_PRINTER = re.compile(r"printer|jetdirect", _I)
 RE_G_SERVER = re.compile(r"linux|unix|bsd", _I)
@@ -171,8 +183,24 @@ def classify_rule(
         # [2b-2] 9a Check Point (enterprise or the svn subtree probe); reported as rule 9
         if ent == 2620 or "checkpoint" in probes:
             return "router", "checkpoint", 9
+        # [1.8.1] 9b switch operating systems recognised by sysDescr (also behind the Net-SNMP
+        # Linux sysObjectID or another vendor's enterprise); reported as rule 10
+        if RE_SONIC.search(descr):
+            return "switch", "sonic", 10
+        if RE_CUMULUS.search(descr):
+            return "switch", "nvidia", 10
+        # [1.8.1] Mellanox enterprise: a switch only in the switchXFamily arc or with an Onyx /
+        # MLNX-OS sysDescr; other 33049 devices (UFM / NEO appliances) skip rule 10
+        mellanox_other = ent == 33049 and not (
+            oid.startswith(MELLANOX_SWITCH_PREFIX) or RE_ONYX.search(descr)
+        )
         # 10 vendor table with a plain default class
-        if ent is not None and ent in VENDORS and VENDORS[ent][1] is not None:
+        if (
+            ent is not None
+            and ent in VENDORS
+            and VENDORS[ent][1] is not None
+            and not mellanox_other
+        ):
             slug, default_class = VENDORS[ent]
             if ent == 14823:  # [2b-2] Aruba (HPE) wireless: "ArubaOS" must not mean switch
                 if RE_ARUBA_SWITCH.search(descr):

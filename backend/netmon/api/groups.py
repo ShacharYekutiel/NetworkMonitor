@@ -233,11 +233,37 @@ async def delete_group(group_id: int, _: Admin, rt: RT, session: DB, ctx: Audit)
     if g is None:
         raise not_found("Group")
     await audit.record(session, ctx, "group.delete", _entity(g), audit.deleted(_values(g)))
+    # [1.8.1] root first: the subtree's groups FOR UPDATE (ascending ids; a new child or device
+    # waits), as the poller's lock_roots expects (group -> device -> sensor)
+    gids = list(
+        (
+            await session.execute(
+                text(
+                    "SELECT id FROM groups WHERE id IN (WITH RECURSIVE t(id) AS ("
+                    "SELECT CAST(:g AS integer) UNION SELECT c.id FROM groups c "
+                    "JOIN t ON c.parent_id = t.id) SELECT id FROM t) ORDER BY id FOR UPDATE"
+                ),
+                {"g": group_id},
+            )
+        ).scalars()
+    )
     inv = await load_inventory(session)
-    gids = set(inv.descendants(group_id))
     sensor_ids = [
         sid for sid, s in inv.sensors.items() if inv.devices[s["device_id"]]["group_id"] in gids
     ]
+    # [1.8.1] The devices (and through them their sensors) go in a statement of their own,
+    # before the groups. In ONE `DELETE FROM groups` an events row of a sensor is set to NULL
+    # three times (group_id, device_id, sensor_id); in a database restored from a dump the
+    # foreign keys' triggers fire in another order (events_device_id before the sensors
+    # cascade), the device_id update then re-checks events.sensor_id after the sensor is gone
+    # and before its own SET NULL: ForeignKeyViolation events_sensor_id_fkey (a 500).
+    await session.execute(
+        text(
+            "DELETE FROM devices WHERE id IN (SELECT id FROM devices WHERE group_id = ANY(:g) "
+            "ORDER BY id FOR UPDATE)"
+        ),
+        {"g": gids},
+    )
     await session.delete(g)
     await session.commit()
     if rt.scheduler:

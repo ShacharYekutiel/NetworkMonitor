@@ -104,7 +104,10 @@ test('2+3 grouped message: one device.incident webhook, Telegram "DEVICE PROBABL
   const dt = inc[0].time - first;
   expect(dt, `webhook ${dt.toFixed(2)} s after the first failure`).toBeGreaterThanOrEqual(29.5);
   expect(dt).toBeLessThan(33);
-  expect(secs(b.incident.opened_at, b.incident.notified_at)).toBe(30);
+  // notified_at is the send time: the first engine pass at or after opened_at + W (one tick late at most)
+  const sentAfter30 = secs(b.incident.opened_at, b.incident.notified_at);
+  expect(sentAfter30, `notified ${sentAfter30} s after opened`).toBeGreaterThanOrEqual(30);
+  expect(sentAfter30).toBeLessThan(32);
   // Telegram: one message, text and counts agree with the payload
   await expect.poll(async () => (await tgFor(d.name)).length, { timeout: 15_000 }).toBe(1);
   const tg = tgText((await tgFor(d.name))[0]);
@@ -303,7 +306,10 @@ test('10 window configurable: device W = 10 -> grouped 10 s after the first due;
   const dt = inc.time - (await firstProblemAt(d.device.id));
   expect(dt, `${dt.toFixed(2)} s`).toBeGreaterThanOrEqual(9.5);
   expect(dt).toBeLessThan(13);
-  expect(secs(inc.body.incident.opened_at, inc.body.incident.notified_at)).toBe(10);
+  // notified_at is the send time: the first engine pass at or after opened_at + W (one tick late at most)
+  const sentAfter10 = secs(inc.body.incident.opened_at, inc.body.incident.notified_at);
+  expect(sentAfter10, `notified ${sentAfter10} s after opened`).toBeGreaterThanOrEqual(10);
+  expect(sentAfter10).toBeLessThan(12);
   await testCleanup(s);
 
   // W = 0: sensors failing in different passes -> individual messages at their due time, no incident row

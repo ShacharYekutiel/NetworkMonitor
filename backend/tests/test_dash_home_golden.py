@@ -8,6 +8,10 @@ secrets revealed) and viewer, with `alert_severity` OFF and ON. Ids and times ar
 (stable labels), nothing else. It is regenerated only from a checkout whose endpoint is the
 pre-move one: `HOME_GOLDEN_WRITE=1 betest.sh tests/test_dash_home_golden.py` — never to make a
 red test green.
+
+[1.8.1] merge of main into infra: `problem_count` (1.8.1, the exact number behind the capped
+`problem_sensors`) was added to each case by hand, equal to its `problem_sensors` length (3 < 20,
+so exact); the pre-move 1.8.1 endpoint returns the same key.
 """
 
 from __future__ import annotations

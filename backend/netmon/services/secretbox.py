@@ -9,13 +9,13 @@ Stored form: next to a secret field `f` of a JSON object, `f_enc` =
 (`netmon/secret/<owner>/<field>`, owner e.g. `device:12`, `channel:3`, `settings:smtp`), so a
 ciphertext copied to another row or field does not decrypt.
 
-Transition (one release): 1.4.1 must keep working on a database 1.4.2 has written, because
-the automatic GitOps rollback starts the previous image on the migrated database. So by
-default 1.4.2 keeps the plaintext field **in place and in sync** next to the encrypted copy
-("plaintext copy" mode). The plaintext is removed:
-  - by the next release's migration (after 1.4.2 is known good), or
-  - earlier, on purpose: `netmon secrets remove-plaintext` (reversible with
-    `netmon secrets restore-plaintext`, which a rollback to 1.4.1 then needs).
+Transition: 1.4.1 must keep working on a database 1.4.2 has written, because the automatic
+GitOps rollback starts the previous image on the migrated database. So 1.4.2 - 1.8.0 kept the
+plaintext field **in place and in sync** next to the encrypted copy ("plaintext copy" mode).
+[1.8.1] Migration 0028 removes the plaintext copies (every release since 1.4.2 reads the
+encrypted copy) and new writes are encrypted only; `netmon secrets restore-plaintext` brings
+the copies back on purpose (a rollback to 1.4.1 needs that), `remove-plaintext` removes them
+again.
 Without the plaintext copy, non-object values (trap community list, scan credential
 snapshot) are stored as `{"_sealed": <ciphertext>}`.
 
@@ -63,7 +63,7 @@ NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 _KEY: str | None = None
-_PLAINTEXT_COPY = True
+_PLAINTEXT_COPY = False  # [1.8.1] encrypted only (migration 0028); the runtime sets the mode
 _warned: set[str] = set()
 
 

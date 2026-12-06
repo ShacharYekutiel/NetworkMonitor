@@ -4,7 +4,8 @@
 #
 #   docker compose -f deploy/docker-compose.yml up -d
 #
-# then open http://<server>:8080 and complete the setup wizard.
+# then open http://<server>:8080 and complete the setup wizard. It asks for the one-time setup
+# token: docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token
 # SNMP traps (UDP 162) and syslog (UDP+TCP 514) are published too; they are received only
 # after an administrator turns them on in Settings -> Features (deploy/README.md,
 # "Traps and syslog"; Docker Desktop loses the sender IP - see there).
@@ -155,6 +156,12 @@ services:
       NETMON_NETFLOW_PORT: "2055"
       NETMON_IPFIX_PORT: "4739"
       NETMON_SFLOW_PORT: "6343"
+      # [1.8.1] First administrator: the setup page asks for a one-time setup token, generated
+      # at the first start and stored in /data/setup-token (deleted after the setup); read it
+      # with `docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token`.
+      # Automated installations can preset it instead: NETMON_SETUP_TOKEN=<value> in deploy/.env
+      # (empty = generated).
+      NETMON_SETUP_TOKEN: ${NETMON_SETUP_TOKEN:-}
       TZ: ${TZ:-UTC}
     volumes:
       - netmon-data:/data

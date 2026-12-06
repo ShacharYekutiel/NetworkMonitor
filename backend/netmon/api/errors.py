@@ -59,6 +59,7 @@ _HTTP_CODES = {
     404: "not_found",
     405: "method_not_allowed",
     409: "conflict",
+    413: "payload_too_large",  # [1.8.1] request body size limit
     415: "unsupported_media_type",
     422: "validation_error",
     429: "rate_limited",
@@ -94,6 +95,28 @@ def install_error_handlers(app: FastAPI) -> None:
         )
         message = exc.detail if isinstance(exc.detail, str) else code
         return error_response(exc.status_code, code, message, headers=getattr(exc, "headers", None))
+
+    from sqlalchemy.exc import DBAPIError
+
+    @app.exception_handler(DBAPIError)
+    async def _database(request: Request, exc: DBAPIError) -> JSONResponse:
+        """[1.8.1] A value the database refuses as data (SQLSTATE class 22: a NUL character in
+        a text, a number out of range, an invalid date, ...) is the client's mistake: 400 with
+        the usual envelope (before 1.8.1 a 500 whose connection could be dropped). The
+        parameters are never logged."""
+        state = str(getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", "") or "")
+        if state.startswith("22"):
+            log.info(
+                "Refused a request value the database cannot use (SQLSTATE %s) on %s %s",
+                state,
+                request.method,
+                request.url.path,
+            )
+            return error_response(
+                400, "invalid_value", "The request contains a value that is not valid here"
+            )
+        log.exception("Database error: %s", type(exc).__name__)
+        return error_response(500, "internal_error", "Internal server error")
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:

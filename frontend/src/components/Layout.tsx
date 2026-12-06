@@ -12,6 +12,7 @@ import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
 import { LoadBanner } from './infra/LoadBanner';
 import { MenuPanel } from './shell/MenuPanel';
+import { ReportButton } from './shell/ReportButton';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
@@ -184,6 +185,8 @@ export function Layout() {
             </div>
           </main>
           <TopBar menuId={MENU_ID} menuOpen={open || pinned} onMenu={onMenu} />
+          {/* [1.8.1] report a bug / request a feature (under the menu sheet, drawers, toasts) */}
+          <ReportButton />
           {!pinned && (
             <>
               <div

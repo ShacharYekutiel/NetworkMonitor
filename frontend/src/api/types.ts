@@ -859,8 +859,10 @@ export type Dashboard = {
   device_counts: StatusCounts;
   group_count: number;
   recent_events: NmEvent[];
-  /** down/warning, not acknowledged */
+  /** down/warning, not acknowledged (the first 20 only: use problem_count for the number) */
   problem_sensors: Sensor[];
+  /** [1.8.1] exact number of down/warning sensors not acknowledged; older servers omit it */
+  problem_count?: number;
   /** [2b-1] */
   acknowledged_sensors: Sensor[];
   acknowledged_count: number;
@@ -885,11 +887,23 @@ export type EmailChannelConfig = {
   /** [3] */ ack_link?: boolean;
   /** [3b] */ ai_note_email?: boolean;
 };
+/** [1.8.1] url and header values are write-only (responses: url null, url_set, url_host, names) */
 export type WebhookChannelConfig = {
-  url: string;
-  headers: Record<string, string>;
+  url: null;
+  url_set: boolean;
+  url_host: string | null;
+  /** header names; the values are never returned */
+  headers: Record<string, null>;
+  headers_set: boolean;
   verify_tls: boolean;
   timeout_s: number;
+};
+/** omitted / null url keeps the stored one; a null header value keeps that header's value */
+export type WebhookChannelConfigInput = {
+  url?: string | null;
+  headers?: Record<string, string | null> | null;
+  verify_tls?: boolean;
+  timeout_s?: number;
 };
 /** [2a] */
 export type TelegramChannelConfig = {
@@ -1121,10 +1135,18 @@ export type Settings = {
   reverse_dns: boolean;
   /** [1.4.1] webhook / Teams / HTTP-sensor targets on this server (loopback) are allowed */
   egress_allow_loopback?: boolean;
+  /**
+   * [1.8.1] set when the upgrade (migration 0028) turned
+   * egress_allow_loopback on because these targets are on this server; null / absent otherwise,
+   * and cleared once an admin saves egress_allow_loopback. Read-only.
+   */
+  egress_allow_loopback_auto?: EgressLoopbackAuto | null;
   /** [1.4.1] absolute lifetime of a login session, hours (1–720; AD / OIDC: at most 12) */
   session_max_age_h?: number;
   /** [1.4.1] failed logins per client address in 5 minutes, all user names; 0 = off */
   login_ip_max_failures?: number;
+  /** [1.8.1] failed logins per user name (any address) in 15 min before the slowdown; 0 = off */
+  login_user_slowdown_after?: number;
   /** [1.4.1] origins that may embed the app in a frame, besides the app itself */
   frame_ancestors?: string[];
   /** [if-noise] sensor event debounce (ON by default) */
@@ -2598,14 +2620,32 @@ export type IngestStatus = {
   trgm: boolean;
   timescale: boolean;
   syslog_protection: SyslogProtectionStatus;
+  /** [1.8.1] the unknown-source policy and the senders it drops (optional: older servers) */
+  unknown_sources?: IngestUnknownSources;
+};
+/** [1.8.1] dropped_senders / _24h as of the last flush (<= 10 s old); pending: noted since then */
+export type IngestUnknownSources = {
+  policy: 'store' | 'drop';
+  dropped_senders: number;
+  dropped_senders_24h: number;
+  pending: number;
+  max_senders: number;
+  evicted: number;
 };
 export type UnknownSource = {
   source_ip: string;
+  /** STORED messages without a device in the window */
   syslog_count: number;
   trap_count: number;
+  /** [1.8.1] over stored and dropped messages */
+  first_seen?: string;
   last_seen: string;
   last_hostname: string;
   ignored: boolean;
+  /** [1.8.1] policy "drop": messages of this sender were dropped (sender recorded, never the content) */
+  dropped?: boolean;
+  dropped_syslog_count?: number;
+  dropped_trap_count?: number;
 };
 
 export type EventRuleKind = 'trap' | 'syslog';
@@ -2784,6 +2824,8 @@ export type Settings2b3 = {
   trap_communities_count: number;
   trap_v3_users: TrapV3User[];
   ingest_unknown_sources: 'store' | 'drop';
+  /** [1.8.1] dropped senders recorded at most (0–10000, default 1000; 0 = record none) */
+  ingest_dropped_sources_max?: number;
   ingest_ignored_sources: string[];
   /** [1.2.1] repetitive traps: keep the newest `trap_collapse_keep` per source and OID */
   trap_collapse_enabled: boolean;
@@ -2941,4 +2983,12 @@ export type ApiToken = {
   last_used_ip: string | null;
   revoked_at: string | null;
   state: ApiTokenState;
+};
+
+/** [1.8.1] see Settings.egress_allow_loopback_auto */
+export type EgressLoopbackAuto = {
+  /** when the upgrade turned the setting on (ISO) */
+  at: string;
+  /** the targets found on this server */
+  targets: { kind: 'smtp' | 'ldap' | 'siem'; host: string }[];
 };

@@ -684,6 +684,32 @@ async def _ssh_test(
     }
 
 
+async def _check_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
+    """[1.8.1] A saved profile's stored secret goes only to a device that uses the profile:
+    its effective credentials for the kind resolve to it (assigned directly, or inherited
+    through its groups). Testing against a typed host, or a device outside the profile's
+    use, needs every secret the test would send entered again in `credentials`: `422
+    secret_required`, details name the fields. Nothing is sent before this check."""
+    missing = conn_profiles.stored_secrets_used(p.kind, p.data, p.id, body.credentials)
+    if not missing:
+        return
+    if body.device_id is not None and body.host is None:
+        d = await session.get(Device, body.device_id)
+        if d is None:
+            raise not_found("Device")
+        if await conn_profiles.device_may_use(session, p.kind, d, p.id):
+            return
+        why = "the device does not use this profile"
+    else:
+        why = "the target is not a device that uses this profile"
+    raise ApiError(
+        422,
+        "secret_required",
+        f"Enter the secret again to test the profile against this target ({why})",
+        [{"loc": ["body", "credentials", f], "msg": "required for this target"} for f in missing],
+    )
+
+
 @router.post("/api/connection-profiles/test")
 async def test_new_profile(
     body: ProfileTestNewIn, _: Admin, rt: RT, session: DB, ctx: Audit
@@ -867,8 +893,8 @@ async def _check_node_secret_target(session: DB, p: ConnectionProfile, body: Pro
     credential of the kind is this profile (assigned to the device, or inherited through its
     groups with nothing lower taking precedence). A typed host, or a device that does not use
     the profile, needs every stored secret the test would send entered again in `credentials`:
-    `422 secret_required`, details name the fields. Nothing is sent before this check. Folds
-    into `_check_secret_target` at the main -> infra merge (same shape and texts)."""
+    `422 secret_required`, details name the fields. Nothing is sent before this check. Same
+    shape and texts as `_check_secret_target`; only the stored-secret field list differs."""
     missing = _node_secrets_used(p, body.credentials)
     if not missing:
         return
@@ -876,8 +902,7 @@ async def _check_node_secret_target(session: DB, p: ConnectionProfile, body: Pro
         d = await session.get(Device, body.device_id)
         if d is None:
             raise not_found("Device")
-        res = await conn_profiles.resolve_device(session, p.kind, d)
-        if res.mode == "profile" and res.profile_id == p.id:
+        if await conn_profiles.device_may_use(session, p.kind, d, p.id):
             return
         why = "the device does not use this profile"
     else:
@@ -898,6 +923,8 @@ async def test_profile(
     sp = _check_kind(p.kind, ["body", "kind"], rt)
     if sp.node_table:  # [infra-S2] the 1.8.1 stored-secret rule for node-table kinds
         await _check_node_secret_target(session, p, body)
+    else:
+        await _check_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
     if p.kind in ("ldap", "psrp"):  # [infra-S6] NL-1: a changed travel rule needs the secret

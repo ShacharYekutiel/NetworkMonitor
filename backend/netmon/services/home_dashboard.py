@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.models import Device, Event, Sensor
@@ -87,6 +87,10 @@ async def build(
         prob_q = prob_q.where(Device.id.in_(sorted(devices_in) or [0]))
         ack_q = ack_q.where(Device.id.in_(sorted(devices_in) or [0]))
     problems = (await session.execute(prob_q.order_by(*order).limit(20))).all()
+    # [1.8.1] the exact number behind problem_sensors (the list stays capped at 20)
+    problem_count = int(
+        (await session.execute(select(func.count()).select_from(prob_q.subquery()))).scalar_one()
+    )
     acked = (await session.execute(ack_q.order_by(sev, Sensor.ack_at.asc(), Sensor.id))).all()
 
     from netmon.api.sensors import grouping_fields
@@ -141,6 +145,7 @@ async def build(
         "group_count": len(inv.groups) if limit is None else len(groups_in),
         "recent_events": [event_out(e) for e in events],
         "problem_sensors": [out(s, d) for s, d in problems],
+        "problem_count": problem_count,  # [1.8.1]
         "acknowledged_sensors": [out(s, d) for s, d in acked[:20]],
         "acknowledged_count": len(acked),
         "unreachable_devices": unreachable,

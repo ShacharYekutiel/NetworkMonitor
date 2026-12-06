@@ -195,7 +195,11 @@ async def test_settings_and_users_and_logins(
     await admin.delete(f"/api/users/{uid}")
     users = await _rows(rt, "entity_type = 'user' AND action LIKE 'user.%'")
     assert [r["action"] for r in users] == ["user.create", "user.update", "user.delete"]
-    assert _changes(users[1]) == {"role": ["viewer", "admin"], "password": ["***", "***"]}
+    assert _changes(users[1]) == {
+        "role": ["viewer", "admin"],
+        "password": ["***", "***"],
+        "api_tokens_revoked": [None, 0],  # [1.8.1] a password reset revokes the API tokens
+    }
     # logins / logouts
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:

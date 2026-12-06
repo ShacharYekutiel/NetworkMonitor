@@ -4,6 +4,7 @@ chosen loopback source address (Linux routes all of 127/8 locally)."""
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import socket
 import sys
 from collections.abc import Awaitable, Callable
@@ -16,8 +17,17 @@ LOOPBACK_ALIASES = sys.platform.startswith("linux")
 
 
 def src(addr: str) -> str:
-    """127.0.0.x source addresses only work on Linux; elsewhere everything is 127.0.0.1."""
-    return addr if LOOPBACK_ALIASES else "127.0.0.1"
+    """127.0.0.x source addresses only work on Linux; elsewhere everything is 127.0.0.1.
+
+    Only a loopback literal is ever returned: the test senders never bind to all interfaces
+    ("" / 0.0.0.0) or to a routable address."""
+    try:
+        ip = ipaddress.IPv4Address(addr)
+    except ValueError:
+        raise ValueError(f"test sender address must be a 127.x literal, got {addr!r}") from None
+    if not ip.is_loopback:
+        raise ValueError(f"test sender address must be a 127.x literal, got {addr!r}")
+    return str(ip) if LOOPBACK_ALIASES else "127.0.0.1"
 
 
 def send_udp(port: int, data: bytes, source: str = "127.0.0.81") -> None:

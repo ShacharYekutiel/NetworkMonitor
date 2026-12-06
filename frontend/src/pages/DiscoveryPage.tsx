@@ -231,7 +231,9 @@ function NewScanCard() {
               type="submit"
               variant="primary"
               busy={start.isPending}
-              disabled={!summary.entries.length}
+              // The target group comes from the tree: until it has loaded, submit would return
+              // without a request or a message (seen as an E2E spec 16 failure on a cold load).
+              disabled={!summary.entries.length || groupId === null}
             >
               {t('discovery.startScan')}
             </Button>

@@ -40,8 +40,11 @@ test('API: built-in templates, sorted by priority', async () => {
     'hpe_arubaos_switch',
     'hpe_comware',
     'hpe_ilo',
+    'mellanox_onyx', // [1.8.1] Mellanox / NVIDIA switches
     'mikrotik_routeros',
+    'nvidia_cumulus', // [1.8.1]
     'paloalto_panos',
+    'sonic', // [1.8.1]
     'nas_server',
     'generic_snmp',
     'http_server',

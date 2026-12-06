@@ -214,11 +214,34 @@ class _Conn:
         self.latency_ms: int | None = None
 
     def open(self) -> None:
+        """[1.8.1] The server name is resolved once and checked by the egress filter; the
+        connection goes to the checked address (TLS still verifies the server name)."""
+        import httpx
+
+        from netmon.util import egress
+
+        try:
+            addrs = egress.checked_addresses_sync(self.target.host, self.target.port)
+        except egress.EgressBlocked as exc:
+            raise _Unavailable(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise _Unavailable(str(exc) or type(exc).__name__) from exc
+        last: _Unavailable | None = None
+        for addr in addrs[: egress.MAX_ADDRESSES]:
+            try:
+                self._open_at(addr.split("%", 1)[0])
+                return
+            except _Unavailable as exc:
+                last = exc
+        assert last is not None
+        raise last
+
+    def _open_at(self, address: str) -> None:
         from ldap3 import NONE, SYNC, Connection, Server
 
         t = float(self.cfg.timeout_s)
         server = Server(
-            self.target.host,
+            address,
             port=self.target.port,
             use_ssl=self.cfg.security == "ldaps",
             tls=self.tls,

@@ -93,6 +93,10 @@ DRIVERS: dict[str, dict] = {
         "commands": ["show full-configuration"],
         "ignore_lines": [r"^#conf_file_ver=", r"^#buildno="],
         "secrets": [r"\bset [\w-]+ ENC (\S+)"],
+        # [1.8.1] context rule: the SNMP community is `set name "..."` inside
+        # `config system snmp community` (config ... end nesting)
+        "block_secrets": {"open": r"^\s*config\s+(.+?)\s*$", "close": r"^\s*end\s*$",
+                          "block": "system snmp community", "secret": r'^\s*set name "([^"]*)"'},
     },
     "mikrotik_routeros": {
         "mode": "exec",
@@ -121,7 +125,7 @@ FIXTURE_SECRETS = [
     "$6$rounds=10000$QrStUvWxYz012345",                                                          # checkpoint
     "$9$nhEmQVczB7dqsO", "$9$6Ux3jHw8rBp1wE", "$9$QW9OL3bAXuK7mE", "R0uterComm", "0822455D0A16544541",  # cisco
     "SH2xR3mpC8aWZqFdj9mVr1YeTEbm4fWqXoaFhhvMWl6pN0PvX0eY4AqAl8=", "SH2bmV0bW9uYmFja3VwSGFzaGVkUGFzc3dvcmRGb3J0aUdhdGU=",
-    "M2Nk3x7Yq0aZ4b5c6d7e8f9g0h1i2j3k4l5m6n7o8p9q0r1s2t3u==",                                   # fortigate
+    "M2Nk3x7Yq0aZ4b5c6d7e8f9g0h1i2j3k4l5m6n7o8p9q0r1s2t3u==", "FgtComm",                        # fortigate
 ]
 
 
@@ -154,6 +158,8 @@ def normalize(text: str, driver: str, mask: bool = True) -> str:
     if mask:
         sec = [re.compile(p) for p in d["secrets"]]
         lines = [mask_line(x, sec) for x in lines]
+        if "block_secrets" in d:
+            lines = mask_block(lines, d["block_secrets"])
     while lines and lines[0] == "":
         lines.pop(0)
     while lines and lines[-1] == "":
@@ -186,6 +192,22 @@ def mask_line(line: str, regexes: list[re.Pattern]) -> str:
         pos = b
     out.append(line[pos:])
     return "".join(out)
+
+
+def mask_block(lines: list[str], spec: dict) -> list[str]:
+    """Independent oracle of the product's block-scoped rule (one level, as the fixtures need)."""
+    stack: list[str] = []
+    out = []
+    o, c, s = re.compile(spec["open"]), re.compile(spec["close"]), re.compile(spec["secret"])
+    for x in lines:
+        if c.match(x):
+            stack.pop()
+        elif m := o.match(x):
+            stack.append(" ".join(m.group(1).split()))
+        elif stack and stack[-1] == spec["block"]:
+            x = mask_line(x, [s])
+        out.append(x)
+    return out
 
 
 def expected(personality: str, version: str, hostname: str, mask: bool = True) -> str:

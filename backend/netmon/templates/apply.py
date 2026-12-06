@@ -5,9 +5,11 @@ Shared by `POST /api/devices/{id}/apply-template` and the discovery importer."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from collections import Counter
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -646,28 +648,34 @@ async def apply_template(
 
     Applies to the same device are serialized (per-device lock), so concurrent apply-template /
     import calls cannot create duplicate sensors."""
+    async with device_lock(device_id):
+        replace_ids: list[int] = []
+        if remove_sensor_ids:
+            replace_ids = await _validate_replace_ids(rt, device_id, template, remove_sensor_ids)
+        return await _apply_template(
+            rt,
+            device_id,
+            template,
+            lang,
+            budget_s=budget_s,
+            broadcast=broadcast,
+            audit_ctx=audit_ctx,
+            interfaces=interfaces,
+            remove_unselected=remove_unselected,
+            refresh_s=refresh_s,
+            replace_ids=replace_ids,
+        )
+
+
+@contextlib.asynccontextmanager
+async def device_lock(device_id: int) -> AsyncIterator[None]:
+    """The per-device lock of the sensor-creating paths (template apply, discovery import,
+    [1.8.1] the automatic sensor of a port marked important): one at a time per device."""
     lock, users = _device_locks.get(device_id, (asyncio.Lock(), 0))
     _device_locks[device_id] = (lock, users + 1)
     try:
         async with lock:
-            replace_ids: list[int] = []
-            if remove_sensor_ids:
-                replace_ids = await _validate_replace_ids(
-                    rt, device_id, template, remove_sensor_ids
-                )
-            return await _apply_template(
-                rt,
-                device_id,
-                template,
-                lang,
-                budget_s=budget_s,
-                broadcast=broadcast,
-                audit_ctx=audit_ctx,
-                interfaces=interfaces,
-                remove_unselected=remove_unselected,
-                refresh_s=refresh_s,
-                replace_ids=replace_ids,
-            )
+            yield
     finally:
         lock, users = _device_locks[device_id]
         if users <= 1:
@@ -758,6 +766,7 @@ async def _apply_template(
             "skipped": first["skipped"] + second["skipped"],
             "removed": second["removed"],
             "replaced": first["replaced"],
+            "kept_important": second["kept_important"],
         }
     if remove_unselected:
         selection.selected = set(interfaces) if isinstance(interfaces, list) else set()
@@ -882,24 +891,32 @@ async def _apply_template(
         # selection: an explicit list, "none", or a successful enumeration)
         removed: list[dict[str, Any]] = []
         remove_ids: list[int] = []
+        kept_important: list[dict[str, Any]] = []
         sel_set = selection.selected
         if remove_unselected and sel_set is not None:
             known = isinstance(interfaces, list) or interfaces == "none"
             known = known or (iface_entries > 0 and not iface_failed)
             if known:
+                from netmon.ports.mark_sensor import marked_ports
+
                 rows = (
                     await session.execute(
-                        select(Sensor.id, Sensor.type, Sensor.config)
+                        select(Sensor.id, Sensor.name, Sensor.type, Sensor.config)
                         .where(Sensor.device_id == device_id, Sensor.type == "snmp_interface")
                         .order_by(Sensor.id)
                     )
                 ).all()
+                # [1.8.1] the sensor of a port the user marked important stays (auto-sensor on)
+                marked = await marked_ports(session, device_id)
                 new_ids = {s.id for s in new_sensors}  # flushed (ids set) by the query above
                 for r in rows:
                     if r.id in new_ids:
                         continue
                     key = identity(r.type, r.config)
                     if key is None or key[1] in sel_set:
+                        continue
+                    if key[1] in marked:
+                        kept_important.append({"sensor_id": r.id, "name": r.name})
                         continue
                     remove_ids.append(r.id)
         # Lock order: every sensor row to delete is locked (ascending id) before anything of
@@ -1005,4 +1022,5 @@ async def _apply_template(
         "skipped": skipped,
         "removed": removed,  # [1.3]
         "replaced": replaced,  # [template-switch]
+        "kept_important": kept_important,  # [1.8.1] not removed: the port is marked important
     }

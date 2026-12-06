@@ -24,10 +24,15 @@ PAYLOAD_ALWAYS = ("group_tiles", "topology_map")
 NO_KIOSK = ("quick_actions", "screens_nav", "ai_incidents")
 # block -> its keys of GET /api/dashboard (api.md § Built-in block payloads)
 HOME_KEYS: dict[str, tuple[str, ...]] = {
-    "home_header": ("sensor_counts", "device_counts", "problem_sensors"),
+    "home_header": ("sensor_counts", "device_counts", "problem_sensors", "problem_count"),
     "status_counts": ("sensor_counts", "device_counts", "group_count"),
     "maintenance_banner": ("maintenance",),
-    "problems": ("problem_sensors", "severity_counts", "severity_counts_unacknowledged"),
+    "problems": (
+        "problem_sensors",
+        "problem_count",  # [1.8.1]
+        "severity_counts",
+        "severity_counts_unacknowledged",
+    ),
     "acknowledged": ("acknowledged_sensors", "acknowledged_count"),
     "unreachable": ("unreachable_devices",),
     "recent_events": ("recent_events",),

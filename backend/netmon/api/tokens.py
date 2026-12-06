@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-from typing import Literal
+from datetime import datetime, timedelta
+from typing import Any, Literal
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.api.deps import DB, RT, Audit, SessionUser
 from netmon.api.errors import ApiError, conflict, not_found, validation_error
@@ -28,6 +29,38 @@ class ApiTokenIn(BaseModel):
 
 def _entity(tok: ApiToken) -> audit.Entity:
     return audit.entity("api_token", tok.id, tok.name)
+
+
+async def revoke_user_tokens(
+    session: AsyncSession, ctx: Any, user_id: int, now: datetime, reason: str
+) -> int:
+    """[1.8.1] Revoke every active API token of a user (a password change / reset or "log out
+    everywhere" ends them too, unless the request keeps them). One `api_token.revoke` audit
+    row per token, with the reason (`password_change` | `password_reset` | `logout_everywhere`).
+    Returns the number of tokens revoked; the caller commits."""
+    rows = (
+        (
+            await session.execute(
+                select(ApiToken).where(
+                    ApiToken.user_id == user_id,
+                    ApiToken.revoked_at.is_(None),
+                    ApiToken.expires_at > now,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for tok in rows:
+        tok.revoked_at = now
+        await audit.record(
+            session,
+            ctx,
+            "api_token.revoke",
+            _entity(tok),
+            {"revoked": [False, True], "reason": [None, reason]},
+        )
+    return len(rows)
 
 
 @router.get("/api/tokens")

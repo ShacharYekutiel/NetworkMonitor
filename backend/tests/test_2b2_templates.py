@@ -1,5 +1,5 @@
 """[2b-2] Template library: schema validation (every error class), the built-in library
-(zero errors, 19 templates, identical behaviour of the nine 2b-1 templates), user overrides,
+(zero errors, 22 templates, identical behaviour of the nine 2b-1 templates), user overrides,
 reload with errors, apply of a user template."""
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def test_builtin_library_loads_without_errors() -> None:
     # [infra-S1] the shipped schema-2 service templates (templates/library/vmware) are counted
     # by their own tests (tests/test_infra_vmware_templates.py)
     templates = [t for t in templates if t.get("schema") != 2]
-    assert len(templates) == 19
+    assert len(templates) == 22
     for t in templates:
         assert t["source"] == "builtin" and t["overrides_builtin"] is False
         assert t["file"] == f"{Path(t['file']).parent.as_posix()}/{t['id']}.yaml"
@@ -81,6 +81,9 @@ def test_builtin_library_loads_without_errors() -> None:
         "apc_ups",
         "hpe_ilo",
         "dell_idrac",
+        "mellanox_onyx",  # [1.8.1] Mellanox / NVIDIA switches (not verified on equipment)
+        "nvidia_cumulus",
+        "sonic",
     }
     assert all(not t["verified"] for t in templates if t["id"] in new)
     verified = {t["id"] for t in templates if t["verified"]}
@@ -132,6 +135,7 @@ def test_library_files_style() -> None:
         "mikrotik",
         "apc",
         "dell",
+        "mellanox",
         "vmware",  # [infra-S1] schema-2 service templates (S1-06)
         "netapp",  # [infra-S2] schema-2 service template (S2-08)
         "microsoft",  # [infra-S3] schema-2 service templates (S3-05)
@@ -455,7 +459,7 @@ async def test_user_override_and_reload(
         assert r.status_code == 200, r.text
         lib = r.json()
         assert (lib["builtin_count"], lib["user_count"], lib["overridden"]) == (
-            19,
+            22,
             3,
             ["hpe_comware"],
         )
@@ -491,7 +495,7 @@ async def test_user_override_and_reload(
             if m["type"] == "templates.reloaded"
         ]
         assert len(reloaded) == 1
-        assert reloaded[0]["data"]["count"] == 21 and reloaded[0]["data"]["error_count"] == 7
+        assert reloaded[0]["data"]["count"] == 24 and reloaded[0]["data"]["error_count"] == 7
 
         body = (await admin.get("/api/device-templates")).json()
         items = {t["id"]: t for t in body["items"]}
@@ -540,7 +544,7 @@ async def test_user_override_and_reload(
         rt.hub.listeners.remove(q)
         shutil.rmtree(udir, ignore_errors=True)
         await registry.reload(rt, broadcast=False)
-    assert get_template("acme_ups") is None and len(TEMPLATES) == 19
+    assert get_template("acme_ups") is None and len(TEMPLATES) == 22
 
 
 def test_yaml_pitfalls(tmp_path: Path) -> None:

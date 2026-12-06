@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-MASK = "<secret removed>"
+from netmon.configbackup import masking
+
+MASK = masking.MASK
 DIFF_CONTEXT = 3
 DIFF_MAX_LINES = 20000
 ANSI_RE = re.compile(
@@ -31,6 +33,8 @@ class NormalizedConfig:
     sha256: str
     lines: int
     size_bytes: int
+    # [1.8.1] fixed texts (never content) when the masking had to fail closed somewhere
+    notes: tuple[str, ...] = ()
 
 
 def clean_terminal(raw: str, strip_ansi: bool = True) -> str:
@@ -48,38 +52,17 @@ def clean_terminal(raw: str, strip_ansi: bool = True) -> str:
     return CTRL_RE.sub("", s)
 
 
-def mask_line(line: str, patterns: list[re.Pattern[str]]) -> str:
-    """Replace the group-1 captures of every pattern with `<secret removed>`.
+def mask_line(line: str, patterns: list[Any]) -> str:
+    """Replace every participating capture group of every match of every pattern with
+    `<secret removed>`.
 
-    Every pattern is matched against the ORIGINAL line and the union of the (non-empty) group-1
-    spans is replaced once. Matching the original (not the progressively masked) line keeps the
-    rules independent of their order and stops a rule from matching inside the mask text itself
-    (e.g. `secret (\\S+)` on `... <secret removed>`); a line may carry several secrets (SNMPv3
-    auth + priv keys), each found by `finditer`."""
-    spans: list[tuple[int, int]] = []
-    for rx in patterns:
-        for m in rx.finditer(line):
-            if m.lastindex is None or m.start(1) < 0 or m.end(1) <= m.start(1):
-                continue
-            spans.append((m.start(1), m.end(1)))
-    if not spans:
-        return line
-    spans.sort()
-    out: list[str] = []
-    pos = 0
-    cur_a, cur_b = spans[0]
-    for a, b in spans[1:]:
-        if a <= cur_b:
-            cur_b = max(cur_b, b)
-            continue
-        out.append(line[pos:cur_a])
-        out.append(MASK)
-        pos = cur_b
-        cur_a, cur_b = a, b
-    out.append(line[pos:cur_a])
-    out.append(MASK)
-    out.append(line[cur_b:])
-    return "".join(out)
+    Every pattern is matched against the ORIGINAL line and the union of the (non-empty) spans
+    is replaced once. Matching the original (not the progressively masked) line keeps the
+    rules independent of their order; a capture that touches an existing placeholder takes the
+    whole placeholder, so masked text masks to itself (`secret (\\S+)` on
+    `... <secret removed>`); a line may carry several secrets (SNMPv3 auth + priv keys), each
+    found by `finditer`."""
+    return masking.apply_spans(line, masking.rule_spans(line, patterns))
 
 
 def _strip_echo(lines: list[str], command: str, prompt: re.Pattern[str] | None) -> list[str]:
@@ -115,26 +98,63 @@ def normalize_output(
     secrets: list[str] | tuple[str, ...] = (),
     mask: bool = True,
     strip_ansi: bool = True,
+    masker: masking.Masker | None = None,
 ) -> list[str]:
     """One command's output -> cleaned lines (echo, trailing prompt and ignored lines removed,
     trailing white space stripped, secrets masked when `mask`)."""
+    return normalize_output_ex(
+        raw,
+        command,
+        prompt=prompt,
+        ignore_lines=ignore_lines,
+        secrets=secrets,
+        mask=mask,
+        strip_ansi=strip_ansi,
+        masker=masker,
+    )[0]
+
+
+def normalize_output_ex(
+    raw: str,
+    command: str,
+    *,
+    prompt: str | None = None,
+    ignore_lines: list[str] | tuple[str, ...] = (),
+    secrets: list[str] | tuple[str, ...] = (),
+    mask: bool = True,
+    strip_ansi: bool = True,
+    masker: masking.Masker | None = None,
+) -> tuple[list[str], tuple[str, ...]]:
+    """As `normalize_output`, plus the masking notes ([1.8.1] context-aware masking: line,
+    block, multi-line and structure rules of the driver, see `masking`)."""
     prx = re.compile(prompt) if prompt else None
     ign = [re.compile(p) for p in ignore_lines]
-    sec = [re.compile(p) for p in secrets] if mask else []
     lines = clean_terminal(raw, strip_ansi).split("\n")
     lines = _strip_echo(lines, command, prx)
     lines = _strip_prompt(lines, prx)
-    out: list[str] = []
-    for line in lines:
-        line = line.rstrip()
-        if any(rx.match(line) for rx in ign):
-            continue
-        out.append(mask_line(line, sec) if sec else line)
-    while out and not out[0]:
-        out.pop(0)
-    while out and not out[-1]:
-        out.pop()
-    return out
+    out = [line.rstrip() for line in lines]
+    out = [line for line in out if not any(rx.match(line) for rx in ign)]
+    notes: tuple[str, ...] = ()
+    if mask:
+        m = masker if masker is not None else masking.Masker(secrets)
+        out, notes = m.mask(out)
+    return _trim(out), notes
+
+
+def _trim(out: list[str]) -> list[str]:
+    a, b = 0, len(out)
+    while a < b and not out[a]:
+        a += 1
+    while b > a and not out[b - 1]:
+        b -= 1
+    return out[a:b]
+
+
+def _masker(driver: Any) -> masking.Masker:
+    get = getattr(driver, "masker", None)
+    if callable(get):
+        return get()
+    return masking.Masker(getattr(driver, "secrets", ()))
 
 
 def normalize(
@@ -145,31 +165,73 @@ def normalize(
     """`outputs`: (command, raw output) per backup command. With more than one command the
     outputs are joined with a header line `# ==== <command> ====`."""
     parts: list[str] = []
+    notes: set[str] = set()
     multi = len(outputs) > 1
+    m = _masker(driver) if mask else None
     for command, raw in outputs:
-        lines = normalize_output(
+        lines, n = normalize_output_ex(
             raw,
             command,
             prompt=getattr(driver, "prompt", None),
             ignore_lines=getattr(driver, "ignore_lines", ()),
-            secrets=getattr(driver, "secrets", ()),
             mask=mask,
             strip_ansi=getattr(driver, "strip_ansi", True),
+            masker=m,
         )
+        notes.update(n)
         if multi:
             parts.append(f"# ==== {command} ====")
         parts.extend(lines)
     text = "\n".join(parts) + "\n" if parts else ""
-    return finish(text)
+    return finish(text, tuple(sorted(notes)))
 
 
-def finish(text: str) -> NormalizedConfig:
+def remask(text: str, driver: Any) -> NormalizedConfig:
+    """[1.8.1] Re-mask stored (already normalised and masked) content with the driver's current
+    rules: the output of `normalize(outputs, driver)` for the same device output, as long as
+    the current rules mask at least what the rules of the stored version masked. Idempotent.
+    Several commands: split at the `# ==== <command> ====` headers `normalize` wrote."""
+    cmds: set[str] = set()
+    several = len(getattr(driver, "commands", ())) > 1
+    for c in getattr(driver, "commands", ()):
+        cmds.add(getattr(c, "command", c))
+        fb = getattr(c, "fallback", None)
+        if fb:
+            cmds.add(fb)
+    headers = {f"# ==== {c} ====" for c in cmds}
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    m = _masker(driver)
+    out: list[str] = []
+    notes: set[str] = set()
+    chunk: list[str] = []
+
+    def flush() -> None:
+        masked, n = m.mask(chunk)
+        notes.update(n)
+        out.extend(_trim(masked))
+        chunk.clear()
+
+    for line in lines:
+        if several and line in headers:
+            flush()
+            out.append(line)
+            continue
+        chunk.append(line)
+    flush()
+    new = "\n".join(out) + "\n" if out else ""
+    return finish(new, tuple(sorted(notes)))
+
+
+def finish(text: str, notes: tuple[str, ...] = ()) -> NormalizedConfig:
     data = text.encode("utf-8")
     return NormalizedConfig(
         text=text,
         sha256=hashlib.sha256(data).hexdigest(),
         lines=text.count("\n"),
         size_bytes=len(data),
+        notes=notes,
     )
 
 

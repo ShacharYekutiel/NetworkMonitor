@@ -1,0 +1,8 @@
+hostname sw-1
+snmp-server community XSECRETXc1 ro
+snmp-server host 10.0.0.9 traps version 2c XSECRETXc2
+username admin password 7 XSECRETXu1
+radius-server key 7 XSECRETXr1
+ntp authentication-key 1 md5 XSECRETXn1
+snmp-server user mon v3 auth sha XSECRETXa1 priv aes-128 XSECRETXp1
+interface ethernet 1/1 description uplink

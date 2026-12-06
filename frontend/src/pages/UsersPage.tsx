@@ -32,6 +32,7 @@ import { ActionRow, Avatar } from '../components/kit';
 import { useAuth } from '../hooks/auth';
 import { formatDateTime, formatRelative } from '../lib/format';
 import { TokensTable } from '../components/TokensTable';
+import { RevokeTokensCheckbox, activeTokenCount } from '../components/RevokeTokens';
 
 /** [2b-3] Local / AD badge. */
 export function SourceBadge({ source }: { source?: User['source'] }) {
@@ -58,6 +59,14 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
   const [language, setLanguage] = useState<Language>('en');
   const [active, setActive] = useState(true);
   const [password, setPassword] = useState('');
+  // [1.8.1] an admin password reset revokes the user's API tokens unless unchecked
+  const [revoke, setRevoke] = useState(true);
+  const resetting = !!user && !!password;
+  const allTokens = useQuery({
+    queryKey: qk.tokens(true),
+    queryFn: () => endpoints.tokens(true),
+    enabled: open && !!user,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +76,7 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
     setLanguage(user?.language ?? 'en');
     setActive(user?.is_active ?? true);
     setPassword('');
+    setRevoke(true);
   }, [open, user]);
 
   const m = useMutation({
@@ -74,6 +84,7 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
       user ? endpoints.updateUser(user.id, body) : endpoints.createUser(body),
     onSuccess: (u) => {
       void qc.invalidateQueries({ queryKey: qk.users });
+      void qc.invalidateQueries({ queryKey: ['tokens'] });
       if (me && u.id === me.id) setUser(u);
       toast.push('success', t('common.saved'));
       onClose();
@@ -97,7 +108,10 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
     const body: UserInput = { email: email.trim() || null, role, language };
     if (user) {
       body.is_active = active;
-      if (password) body.password = password;
+      if (password) {
+        body.password = password;
+        body.revoke_api_tokens = revoke;
+      }
     } else {
       body.username = username.trim();
       body.password = password;
@@ -160,6 +174,13 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
               required={!user}
             />
           </Field>
+        )}
+        {resetting && !ldap && (
+          <RevokeTokensCheckbox
+            checked={revoke}
+            onChange={setRevoke}
+            count={activeTokenCount(allTokens.data?.items, user?.id)}
+          />
         )}
         {user && <Checkbox label={t('users.active')} checked={active} onChange={setActive} />}
         <ErrorBox error={m.error} />

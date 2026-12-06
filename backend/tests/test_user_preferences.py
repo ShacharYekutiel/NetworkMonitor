@@ -70,6 +70,7 @@ def test_whitelist_validation() -> None:
         "assistant.chat_model": "anthropic.claude-sonnet-4-5:0",
         "notification_log.view": {"hidden": ["detail"], "sort": {"col": "time", "dir": "desc"}},
         "notifications.tab": "log",
+        "report.button": False,
         "table.sensors": {"order": ["name", "status"], "widths": {"name": 240}},
         "table.syslog-top-talkers": {"widths": {}},
     }
@@ -92,6 +93,8 @@ def test_whitelist_validation() -> None:
         {"notification_log.view": []},
         {"notifications.tab": "other"},
         {"notifications.tab": 1},
+        {"report.button": "false"},
+        {"report.button": 0},
         {"notification_log.view": {"other": 1}},
         {"notification_log.view": {"hidden": "time"}},
         {"notification_log.view": {"hidden": ["c"] * 41}},
@@ -332,6 +335,7 @@ async def test_every_key_roundtrips(viewer: httpx.AsyncClient) -> None:
         "assistant.chat_model": "model-a",
         "notification_log.view": {"hidden": ["rule"], "sort": {"col": "channel", "dir": "asc"}},
         "notifications.tab": "grouping",
+        "report.button": False,
         "table.events": {"order": ["time"], "widths": {"time": 180}},
     }
     r = await _patch(viewer, full)
