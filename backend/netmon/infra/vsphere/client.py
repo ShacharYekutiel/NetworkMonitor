@@ -175,6 +175,12 @@ def set_timeout(si: Any, timeout: float) -> None:
                 pass
 
 
+def idle_connections(si: Any) -> int:
+    """Kept-alive connections in the stub's pool: the next call reuses one of them."""
+    stub = getattr(si, "_stub", None)
+    return len(getattr(stub, "pool", None) or [])
+
+
 def drop_connections(si: Any) -> None:
     stub = getattr(si, "_stub", None)
     drop = getattr(stub, "DropConnections", None)

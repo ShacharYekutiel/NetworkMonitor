@@ -12,6 +12,11 @@
   session's locks: an asyncio lock orders the calls and a thread lock makes sure two calls of
   one session never overlap, even when a caller gave up waiting (pyVmomi's stub is not shared
   between concurrent calls). Each call has its timeout as the socket timeout.
+- **A closed keep-alive connection** (a vCenter restart, a load balancer's idle timeout): a
+  call that went out on a connection reused from pyVmomi's pool and failed because the server
+  had reset or closed it (`STALE_ERRORS`) is retried once at once on a fresh connection (the
+  login on the connection the discovery kept alive too). Never retried: a call on a fresh
+  connection, a refused connection, an authentication or a TLS failure.
 
 No fork, no process pool (Windows Proactor loop compatible). Collector code: no database,
 no runtime; pyVmomi only through `client`."""
@@ -20,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import http.client
+import logging
 import os
 import ssl
 import threading
@@ -37,6 +43,20 @@ from netmon.infra.vsphere import alarms, client, mirror, perf, poweroff, tags, t
 from netmon.util import egress
 
 T = TypeVar("T")
+
+log = logging.getLogger("netmon.infra.vsphere")
+
+# a request on a reused keep-alive connection that the server (or a load balancer) has reset or
+# closed (`http.client.RemoteDisconnected` is a `ConnectionResetError`); the TLS EOFs are the
+# same on an established TLS connection (no handshake on a reused one). Not here: refused,
+# timeouts, other TLS errors, vSphere faults
+STALE_ERRORS: tuple[type[BaseException], ...] = (
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    ssl.SSLEOFError,
+    ssl.SSLZeroReturnError,
+)
 
 DEFAULT_PORT = 443
 CONNECT_TIMEOUT_S = 30.0  # connect + version discovery + login, per attempt
@@ -109,6 +129,14 @@ def _failure(exc: BaseException, pv: Any | None = None) -> CollectFailure:
         return CollectFailure(f"TLS failed: {exc}", step="tls", cls="tls")
     if isinstance(exc, ConnectionRefusedError):
         return CollectFailure("connection refused", step="connect", cls="refused")
+    if isinstance(exc, STALE_ERRORS):  # still failing after the one retry on a fresh connection
+        # `refused`: the closest class (data-model § error_class has none for a reset / closed
+        # connection); the text tells it from a refusal
+        return CollectFailure(
+            f"the connection was closed by the server ({type(exc).__name__})",
+            step="connect",
+            cls="refused",
+        )
     if isinstance(exc, OSError):
         return CollectFailure(f"{type(exc).__name__}: {exc}", step="connect", cls="refused")
     msg = getattr(exc, "msg", None) or str(exc) or type(exc).__name__
@@ -148,6 +176,7 @@ class VsphereSession:
         self.auth_failed = False
         self.calls = 0  # remote calls made through `call` (tests / statement counters)
         self.relogins = 0
+        self.stale_retries = 0  # calls retried once on a fresh connection (STALE_ERRORS)
         self._si: Any = None
         self._content: Any = None
         self._pv: Any = None
@@ -229,14 +258,17 @@ class VsphereSession:
         else:
             raise last or CollectFailure(f"could not connect to {device.host}", cls="refused")
         try:
-            await self._run(client.login, self._content, self._user, self._password)
+            # on the connection the discovery's `RetrieveContent` kept alive
+            await self._run(
+                self._fresh_on_stale, client.login, self._content, self._user, self._password
+            )
+            self.about = await self._run(self._fresh_on_stale, client.about, self._content)
         except Exception as exc:  # noqa: BLE001
             f = _failure(exc, self._pv)
             if f.error_class == "auth_failed":
                 self.auth_failed = True
             await self._drop()
             raise f from None
-        self.about = await self._run(client.about, self._content)
 
     async def _drop(self) -> None:
         si = self._si
@@ -264,7 +296,27 @@ class VsphereSession:
     # ---------------------------------------------------------------- calls
     def _timed(self, fn: Callable[..., T], timeout: float, *args: Any) -> T:
         client.set_timeout(self._si, timeout)
-        return fn(*args)
+        return self._fresh_on_stale(fn, *args)
+
+    def _fresh_on_stale(self, fn: Callable[..., T], *args: Any) -> T:
+        """Run `fn(*args)` (in the pool thread, under the session's thread lock); when it went
+        out on a reused pooled connection and the server had reset or closed it, once more on
+        a fresh connection (pyVmomi drops its pool on a socket error; dropped here as well)."""
+        reused = client.idle_connections(self._si) > 0
+        try:
+            return fn(*args)
+        except STALE_ERRORS as exc:
+            if not reused:
+                raise
+            self.stale_retries += 1
+            log.info(
+                "vSphere %s: a kept-alive connection was closed by the server (%s); "
+                "retrying once on a fresh connection",
+                self.device.host if self.device else "?",
+                type(exc).__name__,
+            )
+            client.drop_connections(self._si)
+            return fn(*args)
 
     async def call(self, fn: Callable[..., T], *args: Any, timeout: float = 30.0) -> T:
         """Run `fn(content, *args)` (a pyVmomi call) in the pool under the session's locks,
