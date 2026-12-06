@@ -455,7 +455,7 @@ async def _vsphere_test(
             502,
             "vsphere_error",
             body["message"],
-            [{k: body[k] for k in ("step", "steps", "certificate_sha256")}],
+            [{k: body[k] for k in ("step", "steps", "certificate_sha256", "message_l10n")}],
         )
     body["privileges"] = sources.privileges_out(body["privileges"], body["privileges"]["blocking"])
     return body

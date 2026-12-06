@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -65,14 +65,15 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
         raise ApiError(400, "invalid_cursor", "Malformed cursor") from None
 
 
-async def farm_binding(session: Any, binding_id: int) -> Any:
-    """The `sharepoint_farm` binding (the binding's lock first); `404`, `422
+async def farm_binding(session: Any, binding_id: int, group_ids: Iterable[int] = ()) -> Any:
+    """The `sharepoint_farm` binding (the binding's lock first; its device and group, and
+    `group_ids` — the groups a members confirm creates devices in — before it); `404`, `422
     not_sharepoint_binding`."""
     from netmon.api.errors import ApiError, not_found
     from netmon.infra.inventory import locks
     from netmon.models.infra import TemplateBinding
 
-    await locks.share_binding(session, binding_id)
+    await locks.share_binding(session, binding_id, group_ids)
     b = await session.get(TemplateBinding, binding_id, populate_existing=True)
     if b is None:
         raise not_found("Binding")

@@ -156,7 +156,9 @@ async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
     return {r.id for r in rows}
 
 
-async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) -> set[int]:
+async def lock_device_roots(
+    session: AsyncSession, device_ids: Iterable[int], group_ids: Iterable[int] = ()
+) -> set[int]:
     """[next] `lock_roots` for a transaction that knows its devices, not its sensors: FOR KEY
     SHARE on the groups, then the devices (ascending ids), BEFORE the caller locks or updates
     any row that cascades from a device (sensors, alert_state, device_incidents, ...) and then
@@ -165,16 +167,23 @@ async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) ->
     Without it such a transaction holds a child row and waits for the device's FOR KEY SHARE
     while `DELETE FROM devices` holds the device row and waits for that child (its ON DELETE
     CASCADE): a deadlock (40P01). Returns the ids of the devices that still exist (a device
-    deleted meanwhile is not locked: the caller writes no row that references it)."""
+    deleted meanwhile is not locked: the caller writes no row that references it).
+    `group_ids`: more groups for the same step-1 statement (groups the caller creates devices
+    in), locked with the devices' groups in one ascending pass."""
     ids = sorted({int(d) for d in device_ids if d is not None})
+    extra = {int(g) for g in group_ids if g is not None}
     if not ids:
+        if extra:
+            await _lock_groups_devices(session, extra, set())
         return set()
     groups = (
         await session.execute(
             text("SELECT DISTINCT group_id FROM devices WHERE id = ANY(:d)"), {"d": ids}
         )
     ).scalars()
-    return await _lock_groups_devices(session, {g for g in groups if g is not None}, set(ids))
+    return await _lock_groups_devices(
+        session, {int(g) for g in groups if g is not None} | extra, set(ids)
+    )
 
 
 async def _lock_groups_devices(

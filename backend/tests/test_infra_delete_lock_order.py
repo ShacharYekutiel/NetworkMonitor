@@ -348,17 +348,35 @@ async def test_unbind_host_added_between_reads_converges_in_round_2(
     assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) == []
 
 
+def _count_attempts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The unbind's attempts (`locks.lock_unbind` calls) and the restarts it signalled."""
+    from netmon.infra.inventory import locks
+
+    real = locks.lock_unbind
+    out: list[int] = []
+
+    async def attempt(*a: Any, **kw: Any) -> Any:
+        out.append(1)
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(locks, "lock_unbind", attempt)
+    return out
+
+
 async def test_unbind_plan_that_keeps_growing_is_409(
     rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:  # fmt: skip
-    """A plan that grows after every read: 3 device rounds, then rollback and `409
-    unbind_plan_changed` (en + he), nothing deleted — never a device locked after the binding."""
-    lab = await _vc_with_hosts(rt, virt, "loop-b", linked=1, spare=6)
+    """A plan that grows after every read: each attempt locks 3 device rounds, sees a 4th new
+    device, rolls back (every lock released) and restarts from scratch, with a backoff; after
+    the 3 restarts (4 attempts) `409 unbind_plan_changed` (en + he), nothing deleted — never a
+    device locked after the binding."""
+    lab = await _vc_with_hosts(rt, virt, "loop-b", linked=1, spare=20)
 
     async def after(n: int) -> None:
         await _link_one(rt, lab)
 
     rounds = _hook_plan(monkeypatch, after)
+    attempts = _count_attempts(monkeypatch)
     before = await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-b-esx%'")
     r = await virt.delete(f"/api/bindings/{lab['binding']}",
                           params={"sensors": "delete", "devices": "delete"})  # fmt: skip
@@ -367,8 +385,168 @@ async def test_unbind_plan_that_keeps_growing_is_409(
     assert e["code"] == "unbind_plan_changed"
     l10n = e["details"][0]["message_l10n"]
     assert l10n["en"].endswith("Try again.") and l10n["he"] and e["details"][0]["binding_id"]
-    assert len(rounds) == 3, rounds
-    # nothing deleted (the hook's own committed devices are the only change)
+    n_attempts, max_rounds = 3 + 1, 3  # infra_unbind_max_restarts / _max_rounds defaults
+    assert len(attempts) == n_attempts
+    assert len(rounds) == n_attempts * max_rounds == 12, rounds
+    # nothing deleted (the hook's own committed devices are the only change): one per plan read,
+    # 4 reads per attempt (3 locking rounds + the read that found a 4th new device)
     after_n = await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-b-esx%'")
-    assert after_n == before + 4  # one per plan read (4 reads), none deleted
+    assert after_n == before + n_attempts * (max_rounds + 1)
     assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) != []
+
+
+async def test_unbind_restarts_when_a_promotion_commits_during_the_binding_wait(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:  # fmt: skip
+    """The CI race of `test_delete_while_a_promotion_runs`, made deterministic: a VM promotion
+    holds the vCenter binding's KEY SHARE and its new device (uncommitted); the unbind
+    (`devices=delete`) locks the devices of its plan and waits for the binding FOR UPDATE
+    (pg_stat_activity). Meanwhile a third transaction renames the vCenter device (a NO KEY
+    UPDATE: compatible with the unbind's KEY SHARE). The promotion then commits a device the
+    unbind has not locked: the unbind rolls back and restarts from scratch — the promoted
+    device is in the fresh plan and deleted (204), and the binding.delete audit row names the
+    device by its new name (re-read, no stale ORM object, no MissingGreenlet)."""
+    from netmon.infra.inventory import promote as pm
+    from netmon.infra.inventory import writer as iw
+    from tests.test_infra_vsphere_unbind_race import _vm
+
+    caplog.set_level(logging.DEBUG)
+    admin = virt
+    lab = await _vc(rt, admin, "VC-restart")
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    objs = [host("rs-h0", "rs-esx0"), _vm("rs-vm1", "rs-vm1"), _vm("rs-vm2", "rs-vm2")]
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=objs, counts={"vm": 2}), t0)
+    oid = {r: await _count(rt, "SELECT id FROM infra_objects WHERE binding_id = :b AND ref = :r",
+                           b=lab["binding"], r=r) for r in ("rs-vm1", "rs-vm2")}  # fmt: skip
+    r = await admin.post("/api/infra/objects/promote", json={
+        "object_ids": [oid["rs-vm1"]], "group_id": gid, "templates": [], "add_ping": False,
+        "dry_run": False})  # fmt: skip
+    assert r.status_code in (200, 201), r.text
+    gate = Gate()
+    real_sync = iw.sync_relations
+
+    async def held_sync(*a: Any, **kw: Any) -> Any:
+        if not gate.used:
+            await gate.hold()  # the promotion holds the root KEY SHARE and its new device
+        return await real_sync(*a, **kw)
+
+    monkeypatch.setattr(iw, "sync_relations", held_sync)
+    attempts = _count_attempts(monkeypatch)
+    prom = asyncio.create_task(pm.promote(rt, pm.Request([oid["rs-vm2"]], gid, [], add_ping=False)))
+    await asyncio.wait_for(gate.reached.wait(), 15)
+    both = {"sensors": "delete", "devices": "delete"}
+    delete = asyncio.create_task(admin.delete(f"/api/bindings/{lab['binding']}", params=both))
+    await _waits(rt, "%template_bindings%FOR UPDATE%")  # the unbind waits for the binding
+    async with rt.sessionmaker() as s:  # a concurrent change the restart must see fresh
+        await s.execute(text("UPDATE devices SET name = 'VC-restart-renamed' WHERE id = :d"),
+                        {"d": lab["vc"]})  # fmt: skip
+        await s.commit()
+    gate.released.set()
+    res, r = await asyncio.wait_for(asyncio.gather(prom, delete, return_exceptions=True), 30)
+    logged = [rec.getMessage() + str(rec.exc_info or "") for rec in caplog.records]
+    assert not any("MissingGreenlet" in x or "greenlet_spawn" in x for x in logged), logged
+    assert not isinstance(res, BaseException), res
+    assert not isinstance(r, BaseException) and r.status_code == 204, r
+    assert len(attempts) == 2  # one restart
+    assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'rs-vm%'") == 0
+    assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) == []
+    names = await q(rt, "SELECT entity_name, actor_type, actor_user_id, actor_name FROM audit_log "
+                        "WHERE action = 'binding.delete' ORDER BY id DESC LIMIT 1")  # fmt: skip
+    assert names and "VC-restart-renamed" in str(names[0]["entity_name"]), names
+    # the actor: the request's own (current_user loaded its User row in this request's session,
+    # the session that was rolled back and expunged); the audit row carries its id and name
+    me = (await admin.get("/api/auth/me")).json()["user"]
+    row = names[0]
+    got = (row["actor_type"], row["actor_user_id"], row["actor_name"])
+    assert got == ("user", me["id"], me["username"]), names
+
+
+async def test_unbind_loop_bounds_are_settings(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """`infra_unbind_max_rounds` / `_max_restarts` / `_backoff_ms` drive the loop (no hard-coded
+    ceiling): with 1 round and 1 restart a growing plan gives 2 attempts x 1 round, then 409;
+    the waits follow the backoff setting, doubled per restart."""
+    from netmon.infra.inventory import locks
+
+    lab = await _vc_with_hosts(rt, virt, "loop-c", linked=1, spare=10)
+
+    async def after(n: int) -> None:
+        await _link_one(rt, lab)
+
+    rounds = _hook_plan(monkeypatch, after)
+    attempts = _count_attempts(monkeypatch)
+    waits: list[float] = []
+
+    async def sleep(s: float) -> None:
+        waits.append(s)
+
+    monkeypatch.setattr("netmon.api.bindings._unbind_backoff", sleep)
+    r = await virt.put("/api/settings", json={"infra_unbind_max_rounds": 1,
+                       "infra_unbind_max_restarts": 1, "infra_unbind_backoff_ms": 120})  # fmt: skip
+    assert r.status_code == 200, r.text
+    try:
+        r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                              params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+        assert r.status_code == 409 and r.json()["error"]["code"] == "unbind_plan_changed", r.text
+        assert len(attempts) == 2 and len(rounds) == 2, (attempts, rounds)
+        assert waits == [0.12]
+        assert [locks.unbind_backoff_s(50, i) for i in (1, 2, 3)] == [0.05, 0.1, 0.2]
+        for key, bad in (("infra_unbind_max_rounds", 0), ("infra_unbind_max_restarts", 6),
+                         ("infra_unbind_max_restarts", 10), ("infra_unbind_backoff_ms", 1001),
+                         ("infra_unbind_backoff_ms", 5000)):  # fmt: skip  # the old maxima too
+            assert (await virt.put("/api/settings", json={key: bad})).status_code == 422, key
+    finally:
+        await virt.put("/api/settings", json={"infra_unbind_max_rounds": 3,
+                       "infra_unbind_max_restarts": 3, "infra_unbind_backoff_ms": 50})  # fmt: skip
+
+
+async def test_unbind_waits_after_the_rollback_holding_nothing(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """The restart's backoff sleeps AFTER the rollback: while the request waits, its database
+    backend (pid read on the request's own session at the start of the attempt) holds no lock
+    and is not `idle in transaction` — seen from a second connection (pg_locks,
+    pg_stat_activity)."""
+    from netmon.infra.inventory import locks
+
+    lab = await _vc_with_hosts(rt, virt, "loop-d", linked=1, spare=10)
+
+    async def after(n: int) -> None:
+        await _link_one(rt, lab)
+
+    _hook_plan(monkeypatch, after)
+    pids: list[int] = []
+    real_unbind = locks.lock_unbind
+
+    async def attempt(session: Any, *a: Any, **kw: Any) -> Any:
+        pids.append(int((await session.execute(text("SELECT pg_backend_pid()"))).scalar_one()))
+        return await real_unbind(session, *a, **kw)
+
+    monkeypatch.setattr(locks, "lock_unbind", attempt)
+    seen: list[tuple[list, list]] = []
+
+    async def sleep(_s: float) -> None:  # the backoff: look at the request's backend now
+        pid = pids[-1]
+        held = await q(rt, "SELECT locktype, mode FROM pg_locks WHERE pid = :p "
+                           "AND locktype <> 'virtualxid'", p=pid)  # fmt: skip
+        state = await q(rt, "SELECT state FROM pg_stat_activity WHERE pid = :p", p=pid)
+        seen.append((held, state))
+
+    monkeypatch.setattr("netmon.api.bindings._unbind_backoff", sleep)
+    r = await virt.put("/api/settings", json={"infra_unbind_max_rounds": 1,
+                       "infra_unbind_max_restarts": 2, "infra_unbind_backoff_ms": 10})  # fmt: skip
+    assert r.status_code == 200, r.text
+    try:
+        r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                              params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+        assert r.status_code == 409, r.text
+        assert len(seen) == 2, seen  # one wait per restart
+        for held, state in seen:
+            assert held == [], held  # no row / relation / transaction lock while waiting
+            assert all(s["state"] != "idle in transaction" for s in state), state
+    finally:
+        await virt.put("/api/settings", json={"infra_unbind_max_rounds": 3,
+                       "infra_unbind_max_restarts": 3, "infra_unbind_backoff_ms": 50})  # fmt: skip

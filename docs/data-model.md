@@ -7828,6 +7828,9 @@ shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a
 | `infra_lag_warning_s` / `infra_lag_critical_s` | 30 (5–3600) / 120 (10–86 400; > warning) | Limits | p95 delay at which monitoring counts as degraded / overloaded |
 | `infra_first_collection_spread_s` | 60 (0–600) | Limits | first collections after a start or a burst of binds are spread over this many seconds (at most one interval), so a burst does not flood the database and every open screen at once; 0 = all at once (IT-X27) |
 | `infra_first_collection_burst` | 10 (1–10 000) | Limits | first collections a user's bind / resume may start at once within the spread window before further ones are spread (IT-X27) |
+| `infra_unbind_max_rounds` | 3 (1–20) | Limits | device-locking rounds one attempt of an unbind (a vCenter / ESXi source, a cluster) may take while its device plan grows, before the attempt starts again (architecture § IT.3.14) |
+| `infra_unbind_max_restarts` | 3 (0–5) | Limits | times such an unbind, whose devices keep changing, rolls back and starts again from scratch before it answers `409 unbind_plan_changed` ("try again", nothing deleted); 0 = no restart |
+| `infra_unbind_backoff_ms` | 50 (0–1000) | Limits | wait before the unbind's first restart, doubled for each next one (50 / 100 / 200 ms by default), so a restart does not race the same writer (e.g. a VM promotion) again; 0 = at once. The waits happen inside the `DELETE` request, **after** the rollback (no lock and no transaction held while waiting): the total is `infra_unbind_backoff_ms × (2^infra_unbind_max_restarts − 1)` — 350 ms by default, at most 1000 × 31 ms = 31 s at the range maxima, well under a request timeout |
 
 ## [infra-F0] Migration (`0033_infra_foundations`)
 
@@ -9218,6 +9221,7 @@ there.
 | Key | Default (range) | Group | Reason |
 |---|---|---|---|
 | `infra_first_run_concurrency` | 4 (1–1024, the same upper bound as `infra_collect_concurrency`: first runs are collections and run inside that total) | Limits | how many newly bound servers get their first version check and collection at the same time (the bindings a members / nodes confirm, the AD import or a VM promote creates); protects the collector and the monitored servers after a large confirm. The others wait, `Binding.first_run = "waiting"` (api.md) |
+| `infra_soon_queue_max` | 1000 (1–100 000) | Limits | [infra-F0] bindings whose immediate collection (`run_soon`: a bind, a resume, sync now) was asked while the collector is starting (an area just switched ON), kept — one entry per binding — and run as soon as it is up; a request beyond it is logged and its binding gets the start's first-collection spread (within one interval, IT-X27). Every area switched OFF drops the kept requests (logged) |
 
 Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
 `cert_down_days`; integer, **default 0 = follow the setting** — not null: the loader refuses a null `integer`

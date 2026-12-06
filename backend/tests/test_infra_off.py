@@ -140,6 +140,9 @@ NEW_SETTINGS: dict[str, Any] = {
     # contract 1acf2e2 (IT-X27): first collections spread over up to 60 s above a burst of 10
     "infra_first_collection_spread_s": 60,
     "infra_first_collection_burst": 10,
+    "infra_unbind_max_rounds": 3,  # IT.3.14 the unbind's lock loop
+    "infra_unbind_max_restarts": 3,
+    "infra_unbind_backoff_ms": 50,
     # [infra-S1] data-model § [infra-S1] Settings keys (S1-07)
     "infra_maintenance_follows_host": True,
     "infra_vsphere_block_excess_privileges": True,
@@ -215,6 +218,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_exchange_cert_warning_days": 60,
     "infra_exchange_cert_down_days": 14,
     "infra_first_run_concurrency": 4,  # QA8 DEFECT_CONFIRM_BIND
+    "infra_soon_queue_max": 1000,  # run_soon while the collector starts
     "infra_exchange_db_not_preferred_status": "warning",
     "infra_exchange_maintenance_status": "warning",
     # [infra-S7] S7-06 (architecture § IT.12.12; owner items 30-36 as settings)

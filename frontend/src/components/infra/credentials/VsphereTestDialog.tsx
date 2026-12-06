@@ -12,7 +12,7 @@ import {
   type VsphereTestInput,
   type VsphereTestResult,
 } from '../../../api/infraVsphere';
-import { useInfraT } from '../../../i18n/infra';
+import { serverText, useInfraT } from '../../../i18n/infra';
 import { DevicePicker } from '../../Dependency';
 import { ModeRadios } from '../../CredentialModePicker';
 import { StatusGlyph } from '../../Status';
@@ -56,7 +56,7 @@ export function VsphereTestDialog({
   /** "pin this certificate": puts the fingerprint into the form */
   onPin?: (sha: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const ti = useInfraT();
   const [targetKind, setTargetKind] = useState<'device' | 'host'>('device');
   const [dev, setDev] = useState<number | null>(deviceId ?? null);
@@ -201,7 +201,17 @@ export function VsphereTestDialog({
           targetKind={targetKind}
           prefix="vsphere-test"
         />
-        {run.error && !gate && <ErrorBox error={run.error} />}
+        {/* a694d2c: a known cause (e.g. no permission on the vCenter) with its fix in the viewer's
+            language; otherwise the plain error */}
+        {run.error && !gate && fail?.message_l10n && serverText('', fail.message_l10n, i18n.language) ? (
+          <Notice tone="warning" className="text-[13px]">
+            <span data-testid="vsphere-test-reason" data-step={fail.step ?? ''}>
+              {serverText('', fail.message_l10n, i18n.language)}
+            </span>
+          </Notice>
+        ) : (
+          run.error && !gate && <ErrorBox error={run.error} />
+        )}
         {fail?.steps && <TestSteps steps={fail.steps} testId="vsphere-test-steps" />}
         {r && (
           <div className="space-y-3" data-testid="vsphere-test-result">

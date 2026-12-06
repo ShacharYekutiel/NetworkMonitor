@@ -111,7 +111,7 @@ async def exchange_members(
     only servers of that preview are accepted (`422 unknown_server`)."""
     from netmon.services import audit
 
-    b = await xs.org_binding(session, binding_id)
+    b = await xs.org_binding(session, binding_id, xorg.create_group_ids(body.items))
     bid, did = b.id, b.device_id
     dev = await _device(session, did)
     current = await xorg.current_preview(session, bid, did)

@@ -102,6 +102,11 @@ INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_lag_critical_s": (120, 10, 86_400),  # and > infra_lag_warning_s
     "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
     "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
+    # the unbind's bounded lock loop (architecture § IT.3.14, infra.inventory.locks.lock_unbind)
+    "infra_unbind_max_rounds": (3, 1, 20),
+    # worst-case total wait inside the request: backoff_ms x (2^restarts - 1) = 1000 x 31 = 31 s
+    "infra_unbind_max_restarts": (3, 0, 5),
+    "infra_unbind_backoff_ms": (50, 0, 1000),
 }
 # [infra-S1] data-model § [infra-S1] Settings keys (append-only; kept apart from the F0 registry,
 # whose contract test lists exactly the F0 keys): protections (booleans) -> default ...
@@ -293,6 +298,8 @@ EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_exchange_cert_down_days": (14, 0, 3650),  # item 25 (<= warning)
     # QA8 DEFECT_CONFIRM_BIND: the first runs of a confirm's / promote's new bindings at once
     "infra_first_run_concurrency": (4, 1, 1024),
+    # [infra-F0] run_soon while the collector starts: requests kept (one per binding)
+    "infra_soon_queue_max": (1000, 1, 100_000),
 }
 # ... and the two status choices (items 26 / 27)
 EXCH_OTHER: dict[str, Any] = {
@@ -337,6 +344,8 @@ EXCH_REASONS: dict[str, str] = {
     "maintenance; off = shown only",
     "infra_first_run_concurrency": "newly bound servers getting their first version check and "
     "collection at the same time; protects the collector and the servers after a large confirm",
+    "infra_soon_queue_max": "bindings whose immediate collection was asked while the "
+    "collector starts, kept until it is up; more are logged and spread within one interval",
 }
 # [infra-S7] architecture § IT.12.12 (append-only; owner items 30-36 as settings). No protection
 # switch: the read-only and no-credential rules are by construction. The boolean ...
@@ -471,6 +480,12 @@ INFRA_REASONS: dict[str, str] = {
     "0 = at once",
     "infra_first_collection_burst": "first collections a user's bind or resume may start at once "
     "within the spread window before further ones are spread",
+    "infra_unbind_max_rounds": "device-locking rounds one unbind attempt may take while its "
+    "device plan grows before it starts again",
+    "infra_unbind_max_restarts": "times an unbind whose devices keep changing starts again from "
+    "scratch before it answers 409 (try again)",
+    "infra_unbind_backoff_ms": "wait before an unbind's first restart, doubled for each next one; "
+    "total wait backoff x (2^restarts - 1), at most 31 s; 0 = at once",
 }
 
 DEFAULTS: dict[str, Any] = {

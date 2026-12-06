@@ -190,6 +190,15 @@ VSPHERE_CTX_KEYS = (
 )
 
 
+SOON_QUEUE_KEY = "infra_soon_queue_max"
+
+
+def _soon_queue_default() -> int:
+    from netmon.services import settings as settings_svc
+
+    return int(settings_svc.defaults()[SOON_QUEUE_KEY])
+
+
 async def read_settings(rt: Any) -> dict[str, Any]:
     out: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
     try:
@@ -465,6 +474,11 @@ class InfraCollector:
         self._first_probe: set[int] = set()  # [infra-S1] new via-bindings: probe at once
         self._first_probed: set[int] = set()
         self._first_run: dict[int, str] = {}  # [infra-S6] Binding.first_run
+        # binding -> `first` of the `run_binding_soon` requests that came while an area is ON
+        # but the collector is not running yet (starting): run once it is up (`_drain_soon`);
+        # one entry per binding, at most `infra_soon_queue_max` (`_queue_soon`)
+        self._soon_pending: dict[int, bool] = {}
+        self.soon_queue_max = _soon_queue_default()
         self._support_next: Any = None  # [infra-S1] S1-17 next daily support pass (wall clock)
         # [infra-S1] S1-09: next check-only job of a blocked vCenter; forced checks
         self._privilege_due: dict[Any, float] = {}  # [infra-S2] keyed by `_privilege_key`
@@ -536,6 +550,13 @@ class InfraCollector:
 
     async def load_settings(self) -> None:
         new = await read_settings(self.rt)
+        try:
+            from netmon.services import settings as settings_svc
+
+            async with self.rt.sessionmaker() as session:
+                self.soon_queue_max = int(await settings_svc.get(session, SOON_QUEUE_KEY))
+        except Exception:  # noqa: BLE001 - the value in force stays
+            log.warning("Cannot read %s; the previous value stays", SOON_QUEUE_KEY)
         old, self.settings = self.settings, new
         if new["infra_sessions_per_target"] != old["infra_sessions_per_target"]:
             await self.pool.close()
@@ -660,6 +681,7 @@ class InfraCollector:
         if self._task is None or self._task.done():
             self.running = True
             self._task = asyncio.create_task(self._loop(), name="netmon-infra-collector")
+        self._drain_soon()
         self._wake.set()
 
     async def end(self) -> None:
@@ -672,6 +694,14 @@ class InfraCollector:
         await self.idle()
         await self.writer.stop(final=True)  # IT-X24: the one final stop
         await self.pool.close()
+        if self._soon_pending:  # an area OFF / shutdown: nothing waits for the next start
+            log.info(
+                "Dropped the immediate collection of %d binding(s) asked while the collector "
+                "was starting (stopped): %s",
+                len(self._soon_pending),
+                sorted(self._soon_pending),
+            )
+            self._soon_pending.clear()
 
     async def stop(self) -> None:
         await self.end()
@@ -1147,15 +1177,69 @@ class InfraCollector:
     def run_binding_soon(self, binding_id: int, first: bool = True) -> None:
         """The binding's collection soon (api.md `run_soon`). `first` (a bind / resume): at once
         unless a burst of first collections is under way, then within its spread window
-        (IT-X27); `first=False` ("sync now"): at once, never spread."""
+        (IT-X27); `first=False` ("sync now"): at once, never spread. While the collector is
+        starting, the request waits for it (`_queue_soon`)."""
         if not self.running:
+            self._queue_soon(binding_id, first)
             return
         task = asyncio.create_task(self._soon(binding_id, first))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    def _queue_soon(self, binding_id: int, first: bool) -> None:
+        """A `run_binding_soon` while the collector is not running. With an area ON it is
+        starting (`FeatureManager.apply` shows the toggle ON before `begin` has finished): the
+        request waits for `begin` (`_drain_soon`), else a bind in that window — after the start's
+        reload read the bindings — would wait for the next plan reload (RELOAD_S) and its spread.
+        Every area OFF: nothing will start, nothing is kept (logged). One entry per binding (a
+        repeat keeps one; "sync now" `first=False` is never spread, so it wins). Bounded by
+        `infra_soon_queue_max`; a request beyond it is logged, and the drain's plan reload still
+        puts its binding in the plan (first collection spread within its interval, IT-X27)."""
+        if not self._any_on():
+            log.info(
+                "Binding %s: immediate collection not kept, every infrastructure area is OFF",
+                binding_id,
+            )
+            return
+        if binding_id in self._soon_pending:
+            self._soon_pending[binding_id] = self._soon_pending[binding_id] and first
+            return
+        if len(self._soon_pending) >= max(1, int(self.soon_queue_max)):
+            log.warning(
+                "Binding %s: immediate collection not kept while the collector starts (%s = %s "
+                "reached); its first collection follows the start's spread",
+                binding_id,
+                SOON_QUEUE_KEY,
+                self.soon_queue_max,
+            )
+            return
+        self._soon_pending[binding_id] = first
+
+    def _drain_soon(self) -> None:
+        """`begin`: the requests queued while the collector was starting, after one plan reload
+        (the bindings committed meanwhile), as `run_binding_soon` (the burst and the spread
+        apply; the jobs run through the loop's concurrency slots)."""
+        if not self.running or not self._soon_pending:
+            return
+        pending, self._soon_pending = self._soon_pending, {}
+        task = asyncio.create_task(self._soon_many(pending))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _soon_many(self, pending: Mapping[int, bool]) -> None:
+        try:
+            await self.reload()
+        except Exception:  # noqa: BLE001 - the loop's periodic reload picks them up
+            log.exception("Re-reading the plan for the bindings bound during the start failed")
+            return
+        for binding_id, first in pending.items():  # a deleted binding has no unit: nothing
+            self._schedule_soon(binding_id, first)
+
     async def _soon(self, binding_id: int, first: bool = True) -> None:
         await self.reload()
+        self._schedule_soon(binding_id, first)
+
+    def _schedule_soon(self, binding_id: int, first: bool) -> None:
         now = self.clock()
         gks = {
             (u.device_id, u.source) for u in self.plan.units.values() if u.binding_id == binding_id

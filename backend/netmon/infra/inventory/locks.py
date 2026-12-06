@@ -81,20 +81,38 @@ async def _devices_of(
     return {int(r[0]) for r in rows if r[0] is not None}
 
 
+async def share_groups(session: Any, group_ids: Iterable[int]) -> set[int]:
+    """Step 1 alone: FOR KEY SHARE on these groups (ascending ids), for a transaction that
+    creates devices in them (a deleted group would otherwise fail the device INSERT on its
+    foreign key). The caller takes no lock below step 1 before it (a caller that locks a
+    binding first passes these groups to `share_binding(group_ids=…)`, which takes them in its
+    own step 1; this call then only re-reads them). Returns the groups that exist."""
+    ids = sorted({int(g) for g in group_ids})
+    if not ids:
+        return set()
+    rows = await session.execute(
+        text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"), {"g": ids}
+    )
+    return {int(r[0]) for r in rows}
+
+
 async def lock_devices_first(
     session: Any,
     *,
     binding_ids: Iterable[int] = (),
     device_ids: Iterable[int] = (),
     sensor_ids: Iterable[int] = (),
+    group_ids: Iterable[int] = (),
 ) -> set[int]:
     """Steps 1-2 of the order: FOR KEY SHARE on the groups, then the devices (ascending ids) of
     these bindings (their roots included), devices and sensors — `services.sensors.
-    lock_device_roots`, before any binding or leaf lock. Returns the devices that still exist."""
+    lock_device_roots`, before any binding or leaf lock. `group_ids`: more groups for step 1
+    (the groups the transaction creates devices in), taken in the same ascending statement.
+    Returns the devices that still exist."""
     from netmon.services.sensors import lock_device_roots
 
     ids = {int(d) for d in device_ids} | await _devices_of(session, binding_ids, sensor_ids)
-    return await lock_device_roots(session, ids)
+    return await lock_device_roots(session, ids, group_ids)
 
 
 async def lock_devices_for_delete(
@@ -152,10 +170,12 @@ async def share_sources(session: Any, device_ids: Iterable[int]) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
-async def share_binding(session: Any, binding_id: int) -> bool:
+async def share_binding(session: Any, binding_id: int, group_ids: Iterable[int] = ()) -> bool:
     """`FOR KEY SHARE` on one source binding (its device and group first); False when it is
-    gone."""
-    await lock_devices_first(session, binding_ids=[binding_id])
+    gone. `group_ids`: the groups the caller will create devices in, locked in step 1 with the
+    device's group (never after the binding: a group delete holds the group and waits for the
+    device's group below it, the caller would hold that one and wait for the group — 40P01)."""
+    await lock_devices_first(session, binding_ids=[binding_id], group_ids=group_ids)
     r = await session.execute(
         text("SELECT id FROM template_bindings WHERE id = :b FOR KEY SHARE"), {"b": binding_id}
     )
@@ -229,7 +249,29 @@ async def lock_for_delete(
     return r.first() is not None
 
 
-UNBIND_MAX_ROUNDS = 3  # device-locking rounds of an unbind whose plan deletes devices
+# the bounds of the unbind's lock loop are settings (services.settings INFRA_LIMITS):
+# `infra_unbind_max_rounds` (device-locking rounds per attempt), `infra_unbind_max_restarts`
+# (whole-attempt restarts before 409 unbind_plan_changed), `infra_unbind_backoff_ms` (wait
+# before restart 1, doubled for each next one)
+UNBIND_SETTINGS = (
+    "infra_unbind_max_rounds",
+    "infra_unbind_max_restarts",
+    "infra_unbind_backoff_ms",
+)
+
+
+def unbind_backoff_s(backoff_ms: int, restart: int) -> float:
+    """The wait before restart `restart` (1, 2, ...): the base, doubled per restart."""
+    return max(0, int(backoff_ms)) * (2 ** max(0, restart - 1)) / 1000.0
+
+
+class UnbindRestart(Exception):  # noqa: N818 - a control-flow signal, not an error
+    """The unbind's plan moved (a device after the binding lock, or more device rounds than
+    `infra_unbind_max_rounds`): every lock was released (rollback); the caller restarts the
+    whole attempt from scratch (`api.bindings.delete_binding`), at most
+    `infra_unbind_max_restarts` times."""
+
+
 UNBIND_PLAN_CHANGED_L10N = {
     "en": "The devices of this source changed while it was being removed. Try again.",
     "he": "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.",
@@ -237,7 +279,8 @@ UNBIND_PLAN_CHANGED_L10N = {
 
 
 def unbind_plan_changed(binding_id: int) -> Exception:
-    """`409 unbind_plan_changed`: the unbind's device plan kept changing (`lock_unbind`)."""
+    """`409 unbind_plan_changed`: the unbind's device plan kept changing through every restart
+    (`lock_unbind`, `infra_unbind_max_restarts`)."""
     from netmon.api.errors import ApiError
 
     msg = UNBIND_PLAN_CHANGED_L10N
@@ -250,7 +293,7 @@ async def lock_unbind(
     binding_id: int,
     plan: Callable[[], Awaitable[Any]],
     deletes_devices: bool,
-    max_rounds: int = UNBIND_MAX_ROUNDS,
+    max_rounds: int = 3,
 ) -> Any:
     """The delete of a binding whose unbind plan names devices (a vCenter / ESXi source, a
     cluster): a bounded loop, root first, never the old order. Each round reads the plan
@@ -262,9 +305,11 @@ async def lock_unbind(
     device locks — still devices before the binding and the leaves, so within the order: the
     rows a concurrent writer waits for are only ever devices we hold, and it holds no binding
     or leaf lock we need before its own device step. More than `max_rounds` device rounds (the
-    plan keeps growing), or a device appearing after the binding lock (devices may not be
-    locked after it): rollback and `409 unbind_plan_changed` (nothing deleted). None when the
-    binding is gone."""
+    plan keeps growing), or a device appearing after the binding lock (e.g. a promotion that
+    held the binding's KEY SHARE commits a new device while we wait for the binding; a device
+    may not be locked after the binding): rollback (every lock released) and `UnbindRestart` —
+    the caller restarts the whole attempt, bounded, and answers `409 unbind_plan_changed` only
+    when the restarts run out. None when the binding is gone."""
     locked: set[int] = set()  # every device locked (either mode)
     locked_gone: set[int] = set()  # the subset locked FOR UPDATE
     rounds = 0
@@ -280,7 +325,7 @@ async def lock_unbind(
         if new_gone or new_keep:
             if rounds >= max_rounds:
                 await session.rollback()
-                raise unbind_plan_changed(binding_id)
+                raise UnbindRestart(binding_id)
             rounds += 1
             await lock_devices_for_delete(session, new_keep, new_gone)
             locked |= new_keep | new_gone
@@ -296,7 +341,7 @@ async def lock_unbind(
         if {int(d) for d in (p.created if deletes_devices else [])} <= locked_gone:
             return p
         await session.rollback()  # a device after the binding lock would invert the order
-        raise unbind_plan_changed(binding_id)
+        raise UnbindRestart(binding_id)
 
 
 # ------------------------------------------------------------------ any binding: its root

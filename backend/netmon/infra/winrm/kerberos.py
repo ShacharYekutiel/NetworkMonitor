@@ -40,13 +40,19 @@ KRB5_REALM_UNKNOWN = -1765328230
 KRB5_REALM_CANT_RESOLVE = -1765328164
 KRB5_KT_NOTFOUND = -1765328203
 
+# [infra-S6] `spn_unknown`: the principal krb5 asked for, and the hint (network lead): a KDC knows a
+# server's SPN under its FQDN only, so the device is entered by its FQDN (the UI's `krb.fqdnHint`)
+SPN_UNKNOWN = (
+    "the KDC does not know the service principal {principal}. The KDC knows a server's service "
+    "principal under its full DNS name (FQDN) only: register the device by its full DNS name "
+    "(FQDN), e.g. {service}/<fqdn>"
+)
+
 REASONS: dict[int, tuple[str, str]] = {
     KRB5KRB_AP_ERR_SKEW: (
         "clock_skew", "the clocks of this server and the KDC differ by more than 5 minutes"
     ),
-    KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN: (
-        "spn_unknown", "the KDC does not know the service principal {principal}"
-    ),
+    KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN: ("spn_unknown", SPN_UNKNOWN),
     KRB5KDC_ERR_C_PRINCIPAL_UNKNOWN: ("auth_failed", "the KDC does not know this user"),
     KRB5KDC_ERR_PREAUTH_FAILED: ("auth_failed", "the password or keytab was not accepted"),
     KRB5KRB_AP_ERR_BAD_INTEGRITY: ("auth_failed", "the password or keytab was not accepted"),
@@ -61,8 +67,10 @@ REASONS: dict[int, tuple[str, str]] = {
 HE: dict[str, str] = {
     "the clocks of this server and the KDC differ by more than 5 minutes":
         "השעונים של השרת הזה ושל ה-KDC שונים ביותר מ-5 דקות",
-    "the KDC does not know the service principal {principal}":
-        "ה-KDC אינו מכיר את שם השירות \u200e{principal}\u200e",
+    SPN_UNKNOWN:
+        "ה-KDC אינו מכיר את שם השירות \u200e{principal}\u200e. ה-KDC מכיר את שם השירות של שרת "
+        "לפי שם ה-DNS המלא שלו (FQDN) בלבד: רשמו את ההתקן לפי שם ה-DNS המלא שלו (FQDN), "
+        "לדוגמה \u200e{service}/<fqdn>\u200e",
     "the KDC does not know this user": "ה-KDC אינו מכיר את המשתמש הזה",
     "the password or keytab was not accepted": "הסיסמה או קובץ ה-keytab לא התקבלו",
     "the account's password has expired": "תוקף הסיסמה של החשבון פג",
@@ -76,6 +84,61 @@ HE: dict[str, str] = {
     "this gssapi cannot use a password (use a keytab)":
         "ספריית gssapi זו אינה יכולה להשתמש בסיסמה (יש להשתמש בקובץ keytab)",
 }  # fmt: skip
+
+# [infra-S6] every Kerberos reason's own text (en / he), for a failure whose message has no Hebrew
+# of its own (e.g. a refusal before any ticket is asked for): never the step's text with English
+REASON_TEXTS: dict[str, dict[str, str]] = {
+    "clock_skew": {
+        "en": "The clocks of this server and the KDC differ by more than 5 minutes: "
+        "synchronise them (NTP)",
+        "he": "השעונים של השרת הזה ושל ה-KDC שונים ביותר מ-5 דקות: יש לסנכרן אותם (NTP)",
+    },
+    "spn_unknown": {
+        "en": "The KDC does not know the server's service principal. The KDC knows a server's "
+        "service principal under its full DNS name (FQDN) only: register the device by its "
+        "full DNS name (FQDN), e.g. HTTP/<fqdn>",
+        "he": "ה-KDC אינו מכיר את שם השירות של השרת. ה-KDC מכיר את שם השירות של שרת לפי שם "
+        "ה-DNS המלא שלו (FQDN) בלבד: רשמו את ההתקן לפי שם ה-DNS המלא שלו (FQDN), לדוגמה "
+        "\u200eHTTP/<fqdn>\u200e",
+    },
+    "auth_failed": {
+        "en": "The user name, password or keytab was not accepted",
+        "he": "שם המשתמש, הסיסמה או קובץ ה-keytab לא התקבלו",
+    },
+    "kdc_unreachable": {
+        "en": "No Kerberos KDC of the realm answered: check the KDC names in the credential "
+        "and the network path to them",
+        "he": "אף KDC של Kerberos בתחום לא ענה: יש לבדוק את שמות ה-KDC בפרטי הגישה ואת "
+        "הדרך ברשת אליהם",
+    },
+    "realm_unknown": {
+        "en": "No KDC is known for the realm: enter the realm's KDC in the credential",
+        "he": "לא ידוע KDC לתחום: יש להזין את ה-KDC של התחום בפרטי הגישה",
+    },
+    "ip_address_kerberos": {
+        "en": "Kerberos needs the server's DNS name: enter the host name, not an IP address",
+        "he": "\u200fKerberos צריך את שם ה-DNS של השרת: יש להזין שם מארח ולא כתובת IP",
+    },
+    "kdc_required_with_sso": {
+        "en": "SSO Kerberos is on, so no KDC is looked up in DNS: enter the KDC in the credential",
+        "he": "\u200fKerberos של SSO פעיל, ולכן KDC לא מחופש ב-DNS: יש להזין את ה-KDC בפרטי הגישה",
+    },
+    "kerberos_not_installed": {
+        "en": "Kerberos is not available in this installation",
+        "he": "\u200fKerberos אינו זמין בהתקנה זו",
+    },
+    "password_extension_missing": {
+        "en": "This installation's Kerberos library cannot sign in with a password: use a keytab",
+        "he": "ספריית Kerberos בהתקנה זו אינה יכולה להיכנס עם סיסמה: יש להשתמש בקובץ keytab",
+    },
+}
+
+
+def reason_he(reason: str | None) -> str | None:
+    """The Hebrew of a Kerberos reason's own text (None: not a Kerberos reason)."""
+    t = REASON_TEXTS.get(reason or "")
+    return t["he"] if t else None
+
 
 # MIT's text of KDC_ERR_S_PRINCIPAL_UNKNOWN: "Server HTTP/exch01.corp.test@EXAMPLE.TEST not found
 # in Kerberos database" (the name after qualify_shortname / domain_realm, as the KDC was asked)
@@ -101,8 +164,8 @@ class KerberosError(Exception):
         self.message_he = message_he if message_he is not None else HE.get(message)
 
     def l10n(self) -> dict[str, str]:
-        """`message_l10n` (`he` falls back to the English text only when no Hebrew exists)."""
-        return {"en": self.message, "he": self.message_he or self.message}
+        """`message_l10n` (`he`: the text's own Hebrew, else the reason's, else the English)."""
+        return {"en": self.message, "he": self.message_he or reason_he(self.reason) or self.message}
 
 
 # MIT's message texts (a SPNEGO context reports mech-local minor codes, so the text decides)
@@ -125,7 +188,8 @@ def error_of(
     if code is not None and code in REASONS:
         reason, msg = REASONS[code]
         asked = requested_principal(text) or spn or f"HTTP/{spn_host}"
-        return KerberosError(reason, msg.format(principal=asked), HE[msg].format(principal=asked))
+        v = {"principal": asked, "service": asked.split("/", 1)[0] if "/" in asked else "HTTP"}
+        return KerberosError(reason, msg.format(**v), HE[msg].format(**v))
     low = text.lower()
     if "not found in kerberos database" in low:
         # "Server HTTP/x@R not found …" (the SPN) or "Client u@R not found …" (the user)

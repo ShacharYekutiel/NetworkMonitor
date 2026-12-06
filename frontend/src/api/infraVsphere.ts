@@ -272,6 +272,9 @@ export type VsphereTestFailure = {
   step?: string;
   steps?: VsphereTestStep[];
   certificate_sha256?: string | null;
+  /** a694d2c: a known cause with its fix in both languages (e.g. NoPermission at Login, step
+   * `auth`); null / absent otherwise (an older server) */
+  message_l10n?: L10n | null;
 };
 
 export const vsphereCredApi = {

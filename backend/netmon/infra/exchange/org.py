@@ -522,6 +522,33 @@ def rows_of(results: Mapping[str, Any], qid: str) -> list[Mapping[str, Any]] | N
 
 
 # ------------------------------------------------------------------ members confirm
+def create_group_ids(items: Sequence[Any]) -> list[int]:
+    """The explicit `group_id`s of the `create` items: the members confirm passes them to its
+    binding lookup (`org_binding` / `farm_binding` → `share_binding`), which locks them in step
+    1 with the parent device's group (the default), before the device and the binding."""
+    return sorted({int(it.group_id) for it in items if it.action == "create" and it.group_id})
+
+
+async def check_create_groups(session: Any, items: Sequence[Any], default_group: int) -> None:
+    """The groups the `create` items go to: the item's `group_id`, else `default_group` (the
+    organisation's / farm's device group; S6 and S7 members confirm), never any other group.
+    FOR KEY SHARE (lock order step 1, `locks.share_groups`): the caller's binding lookup took
+    them already, in its own step 1 (`create_group_ids`; the default is the parent device's
+    group), so this re-reads them; a concurrent group delete cannot fail the device INSERT nor
+    deadlock with it. A group that does not exist → `422 validation_error` at
+    `["body", "items", i, "group_id"]`, nothing written."""
+    from netmon.api.errors import validation_error
+    from netmon.infra.inventory.locks import share_groups
+
+    want = {
+        i: int(it.group_id or default_group) for i, it in enumerate(items) if it.action == "create"
+    }
+    found = await share_groups(session, want.values())
+    for i, g in want.items():
+        if g not in found:
+            raise validation_error(["body", "items", i, "group_id"], "group does not exist")
+
+
 async def confirm(
     session: Any,
     rt: Any,
@@ -533,10 +560,11 @@ async def confirm(
 ) -> dict[str, int]:
     """Apply the admin's choices for the servers of the current read (`current`: `match()`
     rows). `link` needs one of the row's devices (its match or a candidate, or `device_id`);
-    `create` a new device in `group_id` (default: the organisation device's group). Each linked
-    / created server: `infra_kind = server`, `member_of` → the organisation (source `ldap`),
-    the asked templates bound with their defaults. `422 unknown_server` for a name not in the
-    read; nothing is written then."""
+    `create` a new device in `group_id` (default: the organisation device's group; never any
+    other group). Each linked / created server: `infra_kind = server`, `member_of` → the
+    organisation (source `ldap`), the asked templates bound with their defaults. `422
+    unknown_server` for a name not in the read, `422 validation_error` at `items[i].group_id`
+    for a group that does not exist; nothing is written then."""
     from netmon.api.errors import ApiError, validation_error
     from netmon.infra.inventory.hosts import bind_defaults
     from netmon.infra.servers import hosts
@@ -552,6 +580,7 @@ async def confirm(
                 "A server is not in the organisation's current read",
                 [{"loc": ["body", "items", i, "server"], "msg": "not in the current read"}],
             )
+    await check_create_groups(session, items, int(org_device.group_id))
     counts = {"linked": 0, "created": 0, "bound": 0, "skipped": 0}
     created: list[int] = []
     for i, it in enumerate(items):

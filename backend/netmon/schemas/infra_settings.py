@@ -92,6 +92,9 @@ class InfraSettingsPut(BaseModel):
     infra_instance_event_threshold: int | None = _limit("infra_instance_event_threshold")
     infra_first_collection_spread_s: int | None = _limit("infra_first_collection_spread_s")
     infra_first_collection_burst: int | None = _limit("infra_first_collection_burst")
+    infra_unbind_max_rounds: int | None = _limit("infra_unbind_max_rounds")
+    infra_unbind_max_restarts: int | None = _limit("infra_unbind_max_restarts")
+    infra_unbind_backoff_ms: int | None = _limit("infra_unbind_backoff_ms")
     dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
     dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
     dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")
@@ -199,6 +202,7 @@ class InfraSettingsPut(BaseModel):
     infra_exchange_cert_warning_days: int | None = _limit("infra_exchange_cert_warning_days")
     infra_exchange_cert_down_days: int | None = _limit("infra_exchange_cert_down_days")
     infra_first_run_concurrency: int | None = _limit("infra_first_run_concurrency")
+    infra_soon_queue_max: int | None = _limit("infra_soon_queue_max")
     infra_exchange_db_not_preferred_status: Literal["warning", "down", "off"] | None = None
     infra_exchange_maintenance_status: Literal["warning", "down", "off"] | None = None
     # [infra-S7] architecture § IT.12.12 (owner items 30-36 as settings)

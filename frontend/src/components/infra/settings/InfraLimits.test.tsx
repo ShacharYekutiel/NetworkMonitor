@@ -8,6 +8,10 @@ import { DashWrap, dashRoutes } from '../../../test/dash';
 import { InfraFeatureSection } from './InfraFeatureSection';
 import { LIMITS, limitErrors } from './InfraLimits';
 
+const UNBIND = { infra_unbind_max_rounds: 3, infra_unbind_max_restarts: 3, infra_unbind_backoff_ms: 50 };
+const UNBIND_KEYS = Object.keys(UNBIND);
+const SOON = { infra_soon_queue_max: 1000 };
+
 function setup(lang: 'en' | 'he' = 'en') {
   return mockFetch(
     dashRoutes({ lang }, (m, url, body) => (m === 'PUT' && url === '/api/settings' ? { status: 200, body: body as object } : undefined)),
@@ -28,8 +32,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const sec = screen.getByTestId('infra-limits') as HTMLDetailsElement;
     expect(sec.open).toBe(false);
     expect(sec.querySelector('summary')!.textContent).toBe('Advanced — limits and tuning');
-    // a server before IT-X27 (no first-collection keys in its answer): those two rows are not offered
-    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 2);
+    // a server before IT-X27 / IT.3.14 / 4fdaade (no first-collection, unbind or run-soon keys in its answer): those rows are not offered
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 2 - UNBIND_KEYS.length - 1);
+    expect(sec.querySelector('[data-limit="infra_soon_queue_max"]')).toBeNull();
     const conc = sec.querySelector('[data-limit="infra_sessions_per_target"]')!;
     expect(conc.textContent).toContain('protects the monitored system');
     expect(conc.textContent).toContain('1–8');
@@ -109,7 +114,7 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const calls = setup();
     show({ feature_infra_servers_enabled: true, ...AUTO, ...X27 });
     const sec = screen.getByTestId('infra-limits');
-    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length);
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - UNBIND_KEYS.length - 1);
     const spread = sec.querySelector('[data-limit="infra_first_collection_spread_s"]')!;
     expect(spread.textContent).toContain('First collections spread over');
     expect(spread.textContent).toContain('0 = all at once');
@@ -140,6 +145,105 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(document.querySelector('[data-limit="infra_first_collection_burst"]')!.textContent).toContain(
       'שיוך בודד מתבצע מיד',
     );
+    await i18n.changeLanguage('en');
+  });
+  it('IT.3.14: the three unbind-loop rows with their reasons, ranges, defaults and units', async () => {
+    const calls = setup();
+    show({ feature_infra_servers_enabled: true, ...AUTO, ...X27, ...UNBIND });
+    const sec = screen.getByTestId('infra-limits');
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 1);
+    const rounds = sec.querySelector('[data-limit="infra_unbind_max_rounds"]')!;
+    expect(rounds.textContent).toContain('Unbind locking rounds');
+    expect(rounds.textContent).toContain('keeps growing');
+    expect(rounds.textContent).toContain('1–20');
+    expect(rounds.textContent).toContain('default 3');
+    const restarts = sec.querySelector('[data-limit="infra_unbind_max_restarts"]')!;
+    expect(restarts.textContent).toContain('Unbind restarts');
+    expect(restarts.textContent).toContain('“try again” (409)');
+    expect(restarts.textContent).toContain('0–5');
+    expect(restarts.textContent).toContain('default 3');
+    const backoff = sec.querySelector('[data-limit="infra_unbind_backoff_ms"]')!;
+    expect(backoff.textContent).toContain('Wait before an unbind restart');
+    expect(backoff.textContent).toContain('0 = at once');
+    expect(backoff.textContent).toContain('(2^restarts − 1), so at most 31 s');
+    expect(backoff.textContent).toContain('0–1,000');
+    expect(backoff.textContent).toContain('default 50');
+    expect(backoff.textContent).toContain('milliseconds');
+    fireEvent.change(field('infra_unbind_max_rounds'), { target: { value: '21' } });
+    fireEvent.change(field('infra_unbind_max_restarts'), { target: { value: '6' } });
+    fireEvent.change(field('infra_unbind_backoff_ms'), { target: { value: '1001' } });
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual([
+      'Must be from 1 to 20',
+      'Must be from 0 to 5',
+      'Must be from 0 to 1,000',
+    ]);
+    expect((screen.getByTestId('limits-save') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field('infra_unbind_max_rounds'), { target: { value: '20' } });
+    fireEvent.change(field('infra_unbind_max_restarts'), { target: { value: '0' } });
+    fireEvent.change(field('infra_unbind_backoff_ms'), { target: { value: '1000' } });
+    expect(screen.queryByTestId('limit-error')).toBeNull();
+    fireEvent.click(screen.getByTestId('limits-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      infra_unbind_max_rounds: 20,
+      infra_unbind_max_restarts: 0,
+      infra_unbind_backoff_ms: 1000,
+    });
+  });
+
+  it('IT.3.14 in Hebrew', async () => {
+    setup('he');
+    await i18n.changeLanguage('he');
+    show({ feature_infra_servers_enabled: true, ...AUTO, ...UNBIND });
+    const row = (k: string) => document.querySelector(`[data-limit="${k}"]`)!.textContent!;
+    expect(row('infra_unbind_max_rounds')).toContain('סבבי נעילה בביטול שיוך');
+    expect(row('infra_unbind_max_rounds')).toContain('1–20');
+    expect(row('infra_unbind_max_restarts')).toContain('„נסו שוב” (409)');
+    expect(row('infra_unbind_max_restarts')).toContain('0–5');
+    expect(row('infra_unbind_backoff_ms')).toContain('31 שניות לכל היותר');
+    expect(row('infra_unbind_backoff_ms')).toContain('0–1,000');
+    await i18n.changeLanguage('en');
+  });
+
+  it('4fdaade: the run-soon queue row (1–100,000, default 1000), shown with any area when the server has it', async () => {
+    const calls = setup();
+    show({ feature_infra_storage_enabled: true, ...AUTO, ...X27, ...UNBIND, ...SOON });
+    const sec = screen.getByTestId('infra-limits');
+    expect(sec.querySelectorAll('[data-limit]').length).toBeGreaterThan(0);
+    const soon = sec.querySelector('[data-limit="infra_soon_queue_max"]')!;
+    expect(soon.textContent).toContain('Immediate collections kept during start-up');
+    expect(soon.textContent).toContain('normal start-up spread');
+    expect(soon.textContent).toContain('1–100,000');
+    expect(soon.textContent).toContain('default 1,000');
+    expect(field('infra_soon_queue_max').value).toBe('1000');
+    expect(field('infra_soon_queue_max').min).toBe('1');
+    expect(field('infra_soon_queue_max').max).toBe('100000');
+    expect(limitErrors({ infra_soon_queue_max: '0' }).infra_soon_queue_max).toBe('range');
+    expect(limitErrors({ infra_soon_queue_max: '100001' }).infra_soon_queue_max).toBe('range');
+    expect(limitErrors({ infra_soon_queue_max: '1' }).infra_soon_queue_max).toBeUndefined();
+    expect(limitErrors({ infra_soon_queue_max: '100000' }).infra_soon_queue_max).toBeUndefined();
+    fireEvent.change(field('infra_soon_queue_max'), { target: { value: '0' } });
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 100,000']);
+    fireEvent.change(field('infra_soon_queue_max'), { target: { value: '5000' } });
+    fireEvent.click(screen.getByTestId('limits-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ infra_soon_queue_max: 5000 });
+  });
+
+  it('every row with every key the server has', () => {
+    setup();
+    show({ feature_infra_servers_enabled: true, ...AUTO, ...X27, ...UNBIND, ...SOON });
+    expect(screen.getByTestId('infra-limits').querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length);
+  });
+
+  it('the run-soon queue row in Hebrew', async () => {
+    setup('he');
+    await i18n.changeLanguage('he');
+    show({ feature_infra_servers_enabled: true, ...SOON });
+    const row = document.querySelector('[data-limit="infra_soon_queue_max"]')!.textContent!;
+    expect(row).toContain('איסופים מיידיים שנשמרים בזמן ההפעלה');
+    expect(row).toContain('הפיזור הרגיל של ההפעלה');
+    expect(row).toContain('1–100,000');
     await i18n.changeLanguage('en');
   });
 });
