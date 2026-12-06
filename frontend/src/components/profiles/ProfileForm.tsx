@@ -144,9 +144,12 @@ export function ProfileForm({
         {profile && affected > 0 && (
           <Notice tone="warning">{t('profiles.affects', { count: affected })}</Notice>
         )}
+        {/* Creating: the kind choice gets the whole row (its options grow with the infra switches and
+            wrap onto more lines); editing shows the fixed kind as text next to the name. */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field
             label={t('profiles.name')}
+            className={profile ? undefined : 'sm:col-span-2'}
             required
             hint={
               nameTaken ? (
@@ -166,6 +169,7 @@ export function ProfileForm({
           <FieldGroup
             label={t('profiles.kindLabel')}
             hint={profile ? t('profiles.kindFixed') : undefined}
+            className={profile ? undefined : 'sm:col-span-2'}
           >
             {profile ? (
               <span className="text-[14.5px] font-medium">

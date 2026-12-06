@@ -113,7 +113,6 @@ export function HttpApiFields({
             label: ti(`f0.cred.authKind.${a}`),
           }))}
           testId="http-auth"
-          wrap
         />
       </FieldGroup>
       {value.auth === 'basic' && (
