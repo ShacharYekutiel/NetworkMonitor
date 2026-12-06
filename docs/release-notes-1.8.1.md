@@ -2,9 +2,7 @@
 
 Security changes of this release: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
 
-## [next]
-
-Changes on the network line after 1.8.1 (not released yet).
+## Fixes added before the release
 
 ### No event-log flood after a restart
 
@@ -14,8 +12,12 @@ a typical installation. A restart now writes no status change for a sensor whose
 that really changed while the server was down (for example, now down) is recorded as before. A sensor the poller
 cannot reach for three of its intervals after the start still shows *unknown*.
 
-### Deleting a device while it is being checked The same applies when the alert engine is sending or recording a notification for the
-device, and when a problem is acknowledged at that moment (incident, sensor or chat button).
+### Deleting a device while it is being checked
+
+Deleting a device or a group at the moment one of its sensors changed status could fail with a database deadlock
+(the delete answered with an error, or the check result was lost). The check now takes its database locks in the
+same order as the delete, so both complete. The same applies when the alert engine is sending or recording a
+notification for the device, and when a problem is acknowledged at that moment (incident, sensor or chat button).
 
 ### Outgoing HTTPS connections
 
@@ -28,15 +30,15 @@ context sets TLS 1.2 as an explicit minimum.
 
 *Start scan* in a new discovery scan waits until its target group is chosen; closing a context menu no longer pulls
 the focus back into it; a preference changed just before leaving a screen is still saved.
+An open device or group form keeps the changes you typed when the device's status or data updates in the
+background (before, they were replaced by the saved values and *Save* did not send them). The SSO, Active Directory
+and assistant settings, SIEM *Test*, connection profile *Test*, template apply, the home map, syslog cleanup,
+topology suggestions and reports send exactly what the screen shows.
 
 ### Installation: a dependency upper bound
 
 `opentelemetry-api` 1.46 changed a function that FastAPI 0.165 calls, so every request failed on a fresh install.
 The package is limited to versions below 1.46 until FastAPI follows.
-
-Deleting a device or a group at the moment one of its sensors changed status could fail with a database deadlock
-(the delete answered with an error, or the check result was lost). The check now takes its database locks in the
-same order as the delete, so both complete.
 
 ## Open screens during a large outage
 
