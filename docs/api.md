@@ -5943,7 +5943,7 @@ wizard's binding finder).**
 |---|---|---|
 | 422 | `binding_only_sensor_type` | creating a sensor of a binding-only type, or changing its `config` / `type` |
 | 409 | `binding_exists` | a second binding of the same template and `instance_key` on a device |
-| 409 | `unbind_plan_changed` | `DELETE /api/bindings/{id}` of a vCenter / ESXi source or a cluster: the devices it would unlink or delete kept changing while their locks were taken (more than 3 rounds; architecture § IT.3.14). Nothing was deleted; try again. `details: [{"binding_id", "message_l10n": {en, he}}]` ("The devices of this source changed while it was being removed. Try again." / "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.") |
+| 409 | `unbind_plan_changed` | `DELETE /api/bindings/{id}` of a vCenter / ESXi source or a cluster: the devices it would unlink or delete kept changing while their locks were taken: each time the plan moved (more than 3 device rounds in an attempt, or a device appearing after the binding lock) the attempt rolled back and restarted from scratch, and the 3 restarts (4 attempts, 50 / 100 / 200 ms apart) ran out (architecture § IT.3.14). Nothing was deleted; try again. `details: [{"binding_id", "message_l10n": {en, he}}]` ("The devices of this source changed while it was being removed. Try again." / "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.") |
 | 422 | `template_not_bindable` | binding a schema-1 template |
 | 409 | `upgrade_stale` | the template changed between upgrade preview and apply |
 | 409 | `import_digest_mismatch` | template import apply with other content than previewed |

@@ -4695,7 +4695,11 @@ An unbind whose plan names devices (a vCenter / ESXi source, a cluster; `locks.l
 each round reads the plan and locks the devices not yet locked (groups, then those devices ascending; `FOR UPDATE` for
 those a `devices=delete` unbind removes) — a later round still locks devices before the binding and the leaves, so
 it stays within the order; once a read names no new device the binding row is locked `FOR UPDATE` and the plan read
-once more. More than 3 device rounds, or a device appearing after the binding lock: rollback and `409
+once more. When the plan moved — more than 3 device rounds in one attempt, or a device appearing after the binding
+lock (e.g. a VM promotion that held the binding's `KEY SHARE` commits its new device while the unbind waits for the
+binding) — the attempt **rolls back** (every lock released) and the whole attempt **restarts from scratch** inside
+the request: the binding, its device and the plan are read again (`expire_all` / `expunge_all`, no ORM object
+reused), after a backoff of 50 / 100 / 200 ms. Only when the **3 restarts** (4 attempts) run out: `409
 unbind_plan_changed` ("try again"; nothing deleted). It never falls back to locking a device after the binding.
 
 Cost (timescaledb, one collector batch with N bindings of one sensor each, median of 5 after 2 warm-ups, before →

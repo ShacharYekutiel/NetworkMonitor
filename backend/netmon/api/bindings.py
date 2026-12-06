@@ -663,16 +663,12 @@ async def _apply_items(
 
 
 # ---------------------------------------------------------------- unbind
-@router.delete("/api/bindings/{binding_id}", status_code=204)
-async def delete_binding(
-    binding_id: int,
-    _: Admin,
-    rt: RT,
-    session: DB,
-    actx: Audit,
-    sensors: Annotated[Literal["keep", "pause", "delete"], Query()],
-    devices: Annotated[Literal["keep", "pause", "delete"] | None, Query()] = None,
-) -> Response:
+async def _unbind_locked(
+    session: Any, rt: Any, binding_id: int, devices: str | None
+) -> tuple[TemplateBinding, str, Device, Any]:
+    """One attempt of the unbind's lock step (root first, infra.inventory.locks): the binding,
+    its device and its plan read fresh, the devices and the binding locked. Raises
+    `locks.UnbindRestart` (after a rollback) when the plan moved; `delete_binding` restarts."""
     b = await _binding(session, rt, binding_id)
     template_id = b.template_id  # [infra-S2] S2-09 the frame after the commit
     device = await svc.device_or_404(session, b.device_id)
@@ -684,7 +680,7 @@ async def delete_binding(
     vs = inv_hosts.UnbindPlan()
     if b.template_id in ("vmware_vcenter", "vmware_esxi_host") and b.via_binding_id is None:
         # devices (those `devices=delete` removes: FOR UPDATE), then the binding row (QA D1):
-        # a bounded loop until the plan holds still (locks.lock_unbind; 409 unbind_plan_changed)
+        # a bounded loop until the plan holds still (locks.lock_unbind; else UnbindRestart)
         bid = b.id
         vs = await locks.lock_unbind(
             session, bid, lambda: inv_hosts.unbind_plan(session, bid), devices == "delete"
@@ -719,6 +715,36 @@ async def delete_binding(
             raise svc.not_found()
     elif not await locks.lock_for_delete(session, b.id):  # any other binding (every template)
         raise svc.not_found()
+    return b, template_id, device, vs
+
+
+@router.delete("/api/bindings/{binding_id}", status_code=204)
+async def delete_binding(
+    binding_id: int,
+    _: Admin,
+    rt: RT,
+    session: DB,
+    actx: Audit,
+    sensors: Annotated[Literal["keep", "pause", "delete"], Query()],
+    devices: Annotated[Literal["keep", "pause", "delete"] | None, Query()] = None,
+) -> Response:
+    # lock order root first: a bounded loop of attempts (infra.inventory.locks.lock_unbind); a
+    # plan that moved rolls back every lock and the whole read path restarts from scratch, with a
+    # backoff; 409 unbind_plan_changed only once the restarts run out
+    from netmon.infra.inventory import locks
+
+    restarts = 0
+    while True:
+        try:
+            b, template_id, device, vs = await _unbind_locked(session, rt, binding_id, devices)
+            break
+        except locks.UnbindRestart:
+            if restarts >= locks.UNBIND_MAX_RESTARTS:
+                raise locks.unbind_plan_changed(binding_id) from None
+            await asyncio.sleep(locks.UNBIND_BACKOFF_S[restarts])
+            restarts += 1
+            session.expire_all()  # nothing loaded before the rollback is reused
+            session.expunge_all()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
     for vid in vs.via:
         vb = await session.get(TemplateBinding, vid)
