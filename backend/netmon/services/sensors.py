@@ -130,7 +130,9 @@ async def check_language(session: AsyncSession, config: dict[str, Any] | None) -
     return str(await settings_svc.get(session, "default_language") or "en")
 
 
-async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
+async def lock_roots(
+    session: AsyncSession, sensor_ids: list[int], *, dependents: bool = False
+) -> set[int]:
     """[next] Lock order "root first": take FOR KEY SHARE on the groups, then the devices of
     `sensor_ids` (ascending ids), BEFORE the caller locks / updates the sensor rows.
 
@@ -138,7 +140,10 @@ async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
     group. Taken after the sensor row lock, that inverts the order of a device / group delete
     (devices/groups row -> ON DELETE CASCADE -> sensors) and the two deadlock. FOR KEY SHARE
     conflicts only with a delete or a key change, not with an ordinary device / group update.
-    Returns the ids of the sensors that still exist."""
+    Returns the ids of the sensors that still exist.
+
+    [1.9] `dependents=True` (every sensor-delete path): also the groups / devices that DEPEND on
+    these sensors (`dependency_sensor_id`, ON DELETE SET NULL), see `lock_device_roots`."""
     if not sensor_ids:
         return set()
     rows = (
@@ -151,12 +156,17 @@ async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
         )
     ).all()
     await _lock_groups_devices(
-        session, {r.group_id for r in rows if r.group_id is not None}, {r.device_id for r in rows}
+        session,
+        {r.group_id for r in rows if r.group_id is not None},
+        {r.device_id for r in rows},
+        dependents_of=sensor_ids if dependents else (),
     )
     return {r.id for r in rows}
 
 
-async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) -> set[int]:
+async def lock_device_roots(
+    session: AsyncSession, device_ids: Iterable[int], *, dependents_of: Iterable[int] = ()
+) -> set[int]:
     """[next] `lock_roots` for a transaction that knows its devices, not its sensors: FOR KEY
     SHARE on the groups, then the devices (ascending ids), BEFORE the caller locks or updates
     any row that cascades from a device (sensors, alert_state, device_incidents, ...) and then
@@ -191,7 +201,18 @@ async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) ->
        which the transaction already holds.
 
     A transaction may skip levels but never goes back up: once it holds a row of one level it
-    takes no new lock of a level above it."""
+    takes no new lock of a level above it.
+
+    [1.9] `dependents_of` (sensor ids; every sensor-delete path passes the sensors it deletes):
+    `devices.dependency_sensor_id` / `groups.dependency_sensor_id` reference sensors ON DELETE
+    SET NULL, so `DELETE FROM sensors` also UPDATEs the OTHER groups / devices that depend on
+    them (FOR NO KEY UPDATE, taken inside the DELETE, after the sensor row). They are locked
+    here FOR NO KEY UPDATE, ascending ids, each level right after its roots (groups: roots, then
+    dependents; devices: roots, then dependents). Without it a transaction that holds such a
+    dependent row and then waits for the sensor delete deadlocked with it (DELETE /api/devices
+    of the parent: `reset_dependents` first; POST /api/devices/dependencies). A device depends
+    on one sensor, so two deletes of different sensors never share a dependent, and
+    FOR NO KEY UPDATE does not conflict with the roots' FOR KEY SHARE."""
     ids = sorted({int(d) for d in device_ids if d is not None})
     if not ids:
         return set()
@@ -200,7 +221,9 @@ async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) ->
             text("SELECT DISTINCT group_id FROM devices WHERE id = ANY(:d)"), {"d": ids}
         )
     ).scalars()
-    return await _lock_groups_devices(session, {g for g in groups if g is not None}, set(ids))
+    return await _lock_groups_devices(
+        session, {g for g in groups if g is not None}, set(ids), dependents_of=dependents_of
+    )
 
 
 async def lock_sensor_keys(
@@ -237,25 +260,49 @@ async def lock_sensor_keys(
 
 
 async def _lock_groups_devices(
-    session: AsyncSession, group_ids: set[int], device_ids: set[int]
+    session: AsyncSession,
+    group_ids: set[int],
+    device_ids: set[int],
+    *,
+    dependents_of: Iterable[int] = (),
 ) -> set[int]:
-    """Groups, then devices, each in ascending id order. Returns the devices locked."""
+    """Groups, then devices, each in ascending id order (FOR KEY SHARE); with `dependents_of`
+    (sensor ids) each level is followed by its rows that depend on those sensors (FOR NO KEY
+    UPDATE, ascending). Returns the devices locked (FOR KEY SHARE)."""
+    deps = sorted({int(s) for s in dependents_of if s is not None})
     if group_ids:
         await session.execute(
             text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"),
             {"g": sorted(group_ids)},
         )
-    if not device_ids:
-        return set()
-    return {
-        int(x)
-        for x in (
-            await session.execute(
-                text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
-                {"d": sorted(device_ids)},
-            )
-        ).scalars()
-    }
+    if deps:
+        await session.execute(
+            text(
+                "SELECT id FROM groups WHERE dependency_sensor_id = ANY(:s) "
+                "ORDER BY id FOR NO KEY UPDATE"
+            ),
+            {"s": deps},
+        )
+    locked: set[int] = set()
+    if device_ids:
+        locked = {
+            int(x)
+            for x in (
+                await session.execute(
+                    text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
+                    {"d": sorted(device_ids)},
+                )
+            ).scalars()
+        }
+    if deps:
+        await session.execute(
+            text(
+                "SELECT id FROM devices WHERE dependency_sensor_id = ANY(:s) "
+                "ORDER BY id FOR NO KEY UPDATE"
+            ),
+            {"s": deps},
+        )
+    return locked
 
 
 def effective_paused(sensor: Sensor, device: Device) -> bool:

@@ -84,13 +84,15 @@ def hold_add_event(monkeypatch: pytest.MonkeyPatch, kind: str) -> Gate:
 
 
 async def _delete_waits(rt: Runtime, timeout: float = 10.0) -> None:
-    """Until a `DELETE FROM devices` backend waits for a row lock."""
+    """Until the device delete waits for a row lock ([1.9] at its own row, `SELECT ... FOR
+    UPDATE` before `reset_dependents`, or in the `DELETE FROM devices` cascade)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         rows = await q(
             rt,
             "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
-            "AND wait_event_type = 'Lock' AND query ILIKE 'DELETE FROM devices%'",
+            "AND wait_event_type = 'Lock' AND (query ILIKE 'DELETE FROM devices%' "
+            "OR query ILIKE 'SELECT id FROM devices WHERE id = % FOR UPDATE')",
         )
         if rows:
             return
@@ -116,8 +118,10 @@ async def race(
     task = asyncio.create_task(writer())
     await asyncio.wait_for(gate.reached.wait(), 15)
     delete = asyncio.create_task(admin.delete(f"/api/devices/{device_id}"))
-    await _delete_waits(rt)
-    gate.released.set()
+    try:
+        await _delete_waits(rt)
+    finally:  # never leave the writer hanging (a failed wait still ends the test)
+        gate.released.set()
     res, r = await asyncio.gather(task, delete, return_exceptions=True)
     await rt.drain()
     logged = [rec.getMessage() + str(rec.exc_info or "") for rec in caplog.records]

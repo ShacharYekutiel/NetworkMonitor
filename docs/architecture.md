@@ -76,7 +76,15 @@ reference). The deletes cascade root first — `DELETE groups` → devices → s
 sensors → `alert_state`, `device_incidents`, `DELETE sensors` (DELETE /api/sensors/{id}, bulk delete) → its
 `alert_state` rows — and every transaction that touches alerting rows takes its locks in the same order:
 
-1. groups, then devices: `FOR KEY SHARE`, ascending ids (`lock_device_roots` / `lock_roots`);
+1. groups, then devices: `FOR KEY SHARE`, ascending ids (`lock_device_roots` / `lock_roots`). **[1.9]** A
+   sensor delete (single, bulk, port unmark, template replace / remove) also locks, each level right after its
+   roots, the groups / devices that **depend on** the deleted sensors (`dependency_sensor_id`, `ON DELETE SET
+   NULL`: the `DELETE` UPDATEs them) `FOR NO KEY UPDATE`, ascending (`dependents=True` / `dependents_of`), and
+   `DELETE /api/devices/{id}` locks its own row `FOR UPDATE` before `reset_dependents` touches its dependents.
+   Before, a device delete of the sensor's device (dependent row, then the device) or a dependency write
+   (dependent row, then the sensor's foreign key) deadlocked with the sensor delete
+   (`tests/test_next_dependency_sensor_lock_order.py`). A device depends on one sensor, so two deletes of
+   different sensors never share a dependent;
 2. sensors, ascending ids, in one statement: `FOR KEY SHARE` for a transaction that only writes rows referencing them
    (alert engine, existing problems: `lock_sensor_keys`, the sensors whose `alert_state` rows it may lock),
    `FOR UPDATE` / `FOR NO KEY UPDATE` for one that changes them (acknowledge, chat acknowledge, poller, sensor delete);

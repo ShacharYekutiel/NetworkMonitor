@@ -475,14 +475,16 @@ async def put_port_importance(
     from netmon.templates.apply import device_lock
 
     async with device_lock(device_id):  # no duplicate with a concurrent apply / mark
-        # [1.9] root first for the whole transaction (services.sensors.lock_device_roots):
-        # group, device FOR KEY SHARE before the override row (a child of the device) and the
-        # port's sensors (FOR UPDATE / DELETE in mark_sensor.apply). Without it the unmark held
-        # the override row, then the sensor, while DELETE devices / groups cascades sensors ->
-        # override rows: a deadlock (tests/test_next_port_unmark_lock_order.py).
-        await lock_device_roots(session, [device_id])
         d, port, old = await _importance_target(session, device_id, if_index)
         eff = await mark_sensor.plan(session, device_id, port, old, body.important, dry_run=False)
+        # [1.9] root first for the whole write (services.sensors.lock_device_roots): group,
+        # device FOR KEY SHARE (with the groups / devices that depend on the sensors to delete:
+        # their ON DELETE SET NULL) before the override row (a child of the device) and the
+        # port's sensors (FOR UPDATE / DELETE in mark_sensor.apply). Without it the unmark held
+        # the override row, then the sensor, while DELETE devices / groups cascades sensors ->
+        # override rows: a deadlock (tests/test_next_port_unmark_lock_order.py). The reads
+        # above take no lock (the per-device lock serializes the marks).
+        await lock_device_roots(session, [device_id], dependents_of=eff.delete_ids())
         if body.important is None:
             await session.execute(
                 text(

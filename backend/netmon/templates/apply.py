@@ -856,6 +856,25 @@ async def _apply_template(
     new_sensors: list[Sensor] = []
     seen = set(existing)
     async with rt.sessionmaker() as session:
+        # [1.9] root first for the whole write (services.sensors.lock_device_roots): group,
+        # device FOR KEY SHARE, with the groups / devices that depend on a sensor this apply may
+        # delete (ON DELETE SET NULL: the replaced sensors, and with `remove_unselected` the
+        # device's interface sensors), before the inserts and the sensor locks below.
+        from netmon.services.sensors import lock_device_roots
+
+        maybe_deleted = list(replace_ids or [])
+        if remove_unselected:
+            maybe_deleted += [
+                int(x)
+                for x in (
+                    await session.execute(
+                        select(Sensor.id).where(
+                            Sensor.device_id == device_id, Sensor.type == "snmp_interface"
+                        )
+                    )
+                ).scalars()
+            ]
+        await lock_device_roots(session, [device_id], dependents_of=maybe_deleted)
         for slot in slots:
             if slot.skip is not None:
                 skipped.append(slot.skip)

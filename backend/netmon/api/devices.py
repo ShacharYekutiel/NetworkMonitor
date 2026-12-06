@@ -414,6 +414,14 @@ async def identify(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
 
 @router.delete("/api/devices/{device_id}", status_code=204)
 async def delete_device(device_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+    # [1.9] root first: the device row before its dependents (`reset_dependents`) and the
+    # cascade. Taken after them, it waited for a sensor delete holding the device's FOR KEY
+    # SHARE while that delete waited for a dependent row in its ON DELETE SET NULL (40P01).
+    locked = await session.execute(
+        text("SELECT id FROM devices WHERE id = :d FOR UPDATE"), {"d": device_id}
+    )
+    if locked.scalar() is None:
+        raise not_found("Device")
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
