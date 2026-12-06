@@ -50,14 +50,10 @@ describe('[if-noise] sensor event noise card', () => {
     fireEvent.click(boxes[1]); // flapping off
     fireEvent.click(save);
     await waitFor(() => expect(f).toHaveBeenCalled());
+    // [1.9] only the changed keys
     expect(body(f)).toEqual({
-      sensor_event_debounce_enabled: true,
       sensor_event_debounce_polls: 2,
-      sensor_event_debounce_min_s: 0,
       sensor_event_flap_enabled: false,
-      flap_threshold: 5,
-      flap_window_min: 10,
-      flap_quiet_min: 15,
     });
   });
 });

@@ -1,10 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type { Language, Settings, SettingsInput, SmtpSecurity } from '../api/types';
 import { SecretField } from '../components/SnmpEditor';
-import { useToast } from '../components/toast';
 import {
   Button,
   Card,
@@ -26,7 +25,9 @@ import { AuditRetentionCard, IngestTab } from '../components/features/IngestSett
 import { ImportantPortsCard, SensorEventNoiseCard } from '../components/settings/NoiseSettings';
 import { LdapTab } from '../components/features/LdapSettings';
 import { SiemTab } from '../components/features/SiemSettings';
-import { FeatureSection } from '../components/features/common';
+import { FeatureSection, useSettingsForm } from '../components/features/common';
+import { ServerChangeNotice } from '../components/ServerChangeNotice';
+
 import { FeatureToggleCard } from '../components/features/FeatureToggle';
 import {
   ALL_OFF,
@@ -52,40 +53,21 @@ import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsT
 import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
 
-function SmtpCard({ settings }: { settings: Settings }) {
+export function SmtpCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const toast = useToast();
   const s = settings.smtp;
-  const [host, setHost] = useState(s.host);
-  const [port, setPort] = useState(String(s.port));
-  const [security, setSecurity] = useState<SmtpSecurity>(s.security);
-  const [username, setUsername] = useState(s.username ?? '');
-  const [password, setPassword] = useState('');
-  const [clearPw, setClearPw] = useState(false);
-  const [fromAddress, setFromAddress] = useState(s.from_address);
-  const [fromName, setFromName] = useState(s.from_name);
+  const { form, save, submit: send } = useSettingsForm(settings, smtpForm);
+  const [host, setHost] = form.field('host');
+  const [port, setPort] = form.field('port');
+  const [security, setSecurity] = form.field('security');
+  const [username, setUsername] = form.field('username');
+  const [password, setPassword] = form.field('password');
+  const [clearPw, setClearPw] = form.field('clearPw');
+  const [fromAddress, setFromAddress] = form.field('fromAddress');
+  const [fromName, setFromName] = form.field('fromName');
   const [testTo, setTestTo] = useState('');
   const [testMsg, setTestMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    setHost(s.host);
-    setPort(String(s.port));
-    setSecurity(s.security);
-    setUsername(s.username ?? '');
-    setFromAddress(s.from_address);
-    setFromName(s.from_name);
-    setPassword('');
-    setClearPw(false);
-  }, [s]);
-
-  const save = useMutation({
-    mutationFn: (body: SettingsInput) => endpoints.updateSettings(body),
-    onSuccess: (r) => {
-      qc.setQueryData(qk.settings, r);
-      toast.push('success', t('common.saved'));
-    },
-  });
   const test = useMutation({
     mutationFn: () => endpoints.testSmtp(testTo.trim()),
     onSuccess: (r) => setTestMsg(r.ok ? t('settings.smtpTestOk') : r.message),
@@ -94,22 +76,29 @@ function SmtpCard({ settings }: { settings: Settings }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const smtp: NonNullable<SettingsInput['smtp']> = {
-      host: host.trim(),
-      port: Number(port) || 587,
-      security,
-      username: username.trim() || null,
-      from_address: fromAddress.trim(),
-      from_name: fromName,
-    };
-    if (clearPw) smtp.password = '';
-    else if (password) smtp.password = password;
-    save.mutate({ smtp });
+    // `smtp` is merged field by field by the server: only the changed fields are sent
+    send(
+      (v) => {
+        const smtp: NonNullable<SettingsInput['smtp']> = {
+          host: v.host.trim(),
+          port: Number(v.port) || 587,
+          security: v.security,
+          username: v.username.trim() || null,
+          from_address: v.fromAddress.trim(),
+          from_name: v.fromName,
+        };
+        if (v.clearPw) smtp.password = '';
+        else if (v.password) smtp.password = v.password;
+        return { smtp };
+      },
+      { fieldMerged: ['smtp'] },
+    );
   };
 
   return (
     <Card title={t('settings.smtp')} anchor={cardAnchor('smtp')}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4" data-testid="smtp-settings">
+        <ServerChangeNotice form={form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label={t('settings.smtpHost')} className="sm:col-span-2">
             <Input value={host} onChange={(e) => setHost(e.target.value)} dir="ltr" />
@@ -199,56 +188,58 @@ function SmtpCard({ settings }: { settings: Settings }) {
   );
 }
 
-function GeneralCard({ settings }: { settings: Settings }) {
+const smtpForm = (settings: Settings) => ({
+  host: settings.smtp.host,
+  port: String(settings.smtp.port),
+  security: settings.smtp.security as SmtpSecurity,
+  username: settings.smtp.username ?? '',
+  password: '',
+  clearPw: false,
+  fromAddress: settings.smtp.from_address,
+  fromName: settings.smtp.from_name,
+});
+
+const generalForm = (settings: Settings) => ({
+  retention: String(settings.retention_days),
+  eventRetention: String(settings.event_retention_days),
+  interval: String(settings.default_interval_s),
+  lang: settings.default_language as Language,
+  baseUrl: settings.public_base_url ?? '',
+  tz: settings.timezone ?? 'UTC',
+  topoMin: String(settings.topology_refresh_min ?? 30),
+});
+
+export function GeneralCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [retention, setRetention] = useState(String(settings.retention_days));
-  const [eventRetention, setEventRetention] = useState(String(settings.event_retention_days));
-  const [interval, setInterval] = useState(String(settings.default_interval_s));
-  const [lang, setLang] = useState<Language>(settings.default_language);
-  const [baseUrl, setBaseUrl] = useState(settings.public_base_url ?? '');
-  const [tz, setTz] = useState(settings.timezone ?? 'UTC');
-  const [topoMin, setTopoMin] = useState(String(settings.topology_refresh_min ?? 30));
+  const { form, save, submit: send } = useSettingsForm(settings, generalForm);
+  const [retention, setRetention] = form.field('retention');
+  const [eventRetention, setEventRetention] = form.field('eventRetention');
+  const [interval, setInterval] = form.field('interval');
+  const [lang, setLang] = form.field('lang');
+  const [baseUrl, setBaseUrl] = form.field('baseUrl');
+  const [tz, setTz] = form.field('tz');
+  const [topoMin, setTopoMin] = form.field('topoMin');
   const zones = timeZones(settings.timezone);
   const topoN = Number(topoMin);
   const topoOk = /^\d+$/.test(topoMin.trim()) && (topoN === 0 || (topoN >= 5 && topoN <= 1440));
 
-  useEffect(() => {
-    setTz(settings.timezone ?? 'UTC');
-    setTopoMin(String(settings.topology_refresh_min ?? 30));
-    setRetention(String(settings.retention_days));
-    setEventRetention(String(settings.event_retention_days));
-    setInterval(String(settings.default_interval_s));
-    setLang(settings.default_language);
-    setBaseUrl(settings.public_base_url ?? '');
-  }, [settings]);
-
-  const save = useMutation({
-    mutationFn: (body: SettingsInput) => endpoints.updateSettings(body),
-    onSuccess: (r) => {
-      qc.setQueryData(qk.settings, r);
-      void qc.invalidateQueries({ queryKey: qk.publicSettings });
-      toast.push('success', t('common.saved'));
-    },
-  });
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate({
-      retention_days: Number(retention),
-      event_retention_days: Number(eventRetention),
-      default_interval_s: Number(interval),
-      default_language: lang,
-      public_base_url: baseUrl.trim() || null,
-      timezone: tz,
-      topology_refresh_min: topoN,
-    });
+    send((v) => ({
+      retention_days: Number(v.retention),
+      event_retention_days: Number(v.eventRetention),
+      default_interval_s: Number(v.interval),
+      default_language: v.lang,
+      public_base_url: v.baseUrl.trim() || null,
+      timezone: v.tz,
+      topology_refresh_min: Number(v.topoMin),
+    }));
   };
 
   return (
     <Card title={t('settings.general')} anchor={cardAnchor('general')}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4" data-testid="general-settings">
+        <ServerChangeNotice form={form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label={t('settings.retentionDays')} hint={t('settings.retentionHint')}>
             <Input
@@ -346,42 +337,42 @@ function GeneralCard({ settings }: { settings: Settings }) {
 function PortsCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
-  const [interval, setInterval] = useState(String(settings.port_inventory_min ?? 10));
-  const [threshold, setThreshold] = useState(String(settings.uplink_mac_threshold ?? 5));
-  const [retention, setRetention] = useState(String(settings.port_mac_retention_days ?? 30));
-  const [rdns, setRdns] = useState(settings.reverse_dns ?? true);
-  useEffect(() => {
-    setInterval(String(settings.port_inventory_min ?? 10));
-    setThreshold(String(settings.uplink_mac_threshold ?? 5));
-    setRetention(String(settings.port_mac_retention_days ?? 30));
-    setRdns(settings.reverse_dns ?? true);
-  }, [settings]);
+  const {
+    form,
+    save,
+    submit: send,
+  } = useSettingsForm(
+    settings,
+    (s) => ({
+      interval: String(s.port_inventory_min ?? 10),
+      threshold: String(s.uplink_mac_threshold ?? 5),
+      retention: String(s.port_mac_retention_days ?? 30),
+      rdns: s.reverse_dns ?? true,
+    }),
+    { onSaved: () => void qc.invalidateQueries({ queryKey: ['device-ports'] }) },
+  );
+  const [interval, setInterval] = form.field('interval');
+  const [threshold, setThreshold] = form.field('threshold');
+  const [retention, setRetention] = form.field('retention');
+  const [rdns, setRdns] = form.field('rdns');
   const err = portSettingsErrors({ interval, threshold, retention });
   const invalid = err.interval || err.threshold || err.retention;
-  const save = useMutation({
-    mutationFn: (body: SettingsInput) => endpoints.updateSettings(body),
-    onSuccess: (r) => {
-      qc.setQueryData(qk.settings, r);
-      void qc.invalidateQueries({ queryKey: ['device-ports'] });
-      toast.push('success', t('common.saved'));
-    },
-  });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    save.mutate({
-      port_inventory_min: Number(interval),
-      uplink_mac_threshold: Number(threshold),
-      port_mac_retention_days: Number(retention),
-      reverse_dns: rdns,
-    });
+    send((v) => ({
+      port_inventory_min: Number(v.interval),
+      uplink_mac_threshold: Number(v.threshold),
+      port_mac_retention_days: Number(v.retention),
+      reverse_dns: v.rdns,
+    }));
   };
   const hint = (bad: boolean, ok: string, errKey: string) =>
     bad ? <span className="text-status-down">{t(errKey)}</span> : ok;
   return (
     <Card title={t('settings.ports.title')} anchor={cardAnchor('ports')}>
       <form onSubmit={submit} className="space-y-4" data-testid="ports-settings">
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('settings.ports.intro')}</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field

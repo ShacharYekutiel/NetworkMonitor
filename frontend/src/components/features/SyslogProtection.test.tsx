@@ -58,11 +58,10 @@ describe('[syslog-protection] settings card', () => {
     fireEvent.click(save);
     await waitFor(() => expect(f).toHaveBeenCalled());
     const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    // [1.9] only the changed keys
     expect(JSON.parse(String(init.body))).toEqual({
-      syslog_dedup_enabled: true,
       syslog_dedup_window_s: 120,
       syslog_rate_limit_enabled: false,
-      syslog_rate_limit_per_min: 3000,
     });
   });
 });

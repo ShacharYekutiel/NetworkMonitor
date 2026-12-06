@@ -590,7 +590,7 @@ The `Settings` shape:
 | `event.created` | `Event` | After an event is written |
 | `device.status` | `{"id":3,"status":"down","status_counts":StatusCounts}` | The device's rollup status or counts changed |
 | `group.status` | `{"id":1,"status":"down","status_counts":StatusCounts}` | Sent for every ancestor group whose rollup changed |
-| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. |
+| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. **[1.9]** adds `{"entity":"settings","id":0,"action":"updated"}` after a `PUT /api/settings` that changed a value (open Settings pages refetch; a form with unsaved edits keeps them and shows "another admin saved"). |
 | **[2a]** `discovery.progress` | see [Discovery WS messages](#discovery-websocket-messages) | **Admins only** |
 | **[2a]** `discovery.result` | see below | **Admins only** |
 | **[2a]** `discovery.finished` | see below | **Admins only** |

@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints3b, qk3b } from '../../api/endpoints3b';
@@ -42,19 +45,19 @@ export function ChatModelsCard({ s }: { s: AssistantSettings }) {
   const qc = useQueryClient();
   const toast = useToast();
   const errText = useAssistantErrorText();
-  const [rows, setRows] = useState<Row[]>(() => rowsOf(s));
+  // [1.9] another admin's save / a refetch never replaces the unsaved rows (notice instead)
+  const form = useServerForm({ rows: rowsOf(s) });
+  const [rows, setRows] = form.field('rows');
   const [models, setModels] = useState<ModelListItem[] | null>(null);
-  useEffect(() => {
-    setRows(rowsOf(s));
-  }, [s]);
   const errs = chatModelsErrors(rows);
   const invalid = Object.keys(errs).length > 0;
   const full = rows.length >= CHAT_MODELS_MAX;
   // the list comes from the submit handler: a mutationFn reading `rows` would run the previous
   // render's closure for a click right after the stored list refilled the rows (an empty list)
   const save = useMutation({
-    mutationFn: (chat_models: ChatModel[]) => endpoints3b.updateSettings({ chat_models }),
+    mutationFn: (body: { chat_models?: ChatModel[] }) => endpoints3b.updateSettings(body),
     onSuccess: (r) => {
+      form.reset({ rows: rowsOf(r) });
       qc.setQueryData(qk3b.settings, r);
       void qc.invalidateQueries({ queryKey: qk3b.status });
       toast.push('success', t('common.saved'));
@@ -73,13 +76,21 @@ export function ChatModelsCard({ s }: { s: AssistantSettings }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!invalid)
-      save.mutate(rows.map((r): ChatModel => ({ id: r.id.trim(), label: r.label.trim() || null })));
+      save.mutate(
+        form.diff((v) => ({
+          chat_models: v.rows.map((r): ChatModel => ({
+            id: r.id.trim(),
+            label: r.label.trim() || null,
+          })),
+        })),
+      );
   };
   const effective = chatModelOptions(s.chat_models_effective ?? []);
 
   return (
     <Card title={t('assistant.chatModels.title')} anchor={cardAnchor('assistantChatModels')}>
       <form onSubmit={submit} className="space-y-3" data-testid="assistant-chat-models">
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('assistant.chatModels.hint')}</p>
         {rows.length === 0 && (
           <p className="text-xs text-ink-muted" data-testid="chat-models-default">

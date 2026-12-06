@@ -139,7 +139,7 @@ export type AssistantSettingsInput = Partial<AssistantConnectionInput> & {
   redact_internal_ips?: boolean;
   internal_cidrs?: string[];
   chat_redact_ips?: boolean;
-  prices?: AssistantPrices;
+  prices?: Partial<AssistantPrices>; // merged field by field
   chat_models?: ChatModel[];
   enabled?: boolean;
   test_id?: string;

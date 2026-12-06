@@ -5789,5 +5789,11 @@
     "urlLong": "The URL is too long (at most 2048 characters).",
     "headersStoredHint": "One \"Name: value\" per line. The saved values are hidden: a header with an empty value keeps its saved value, a new value replaces it, and a removed line deletes the header.",
     "headerNeedsValue": "A new header needs a value: {{names}}."
+  },
+  "serverForm": {
+    "changed": "Another admin saved a change to these settings.",
+    "kept": "What you typed stays in the form; saving sends only the fields you changed.",
+    "load": "Load the change",
+    "loadHint": "Discards your edits and shows the saved settings."
   }
 }

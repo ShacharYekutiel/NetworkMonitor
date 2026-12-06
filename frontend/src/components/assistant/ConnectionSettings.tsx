@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qk } from '../../api/endpoints';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
 import { endpoints3b, qk3b } from '../../api/endpoints3b';
 import {
   AUTH_MODES,
@@ -546,34 +548,14 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const qc = useQueryClient();
   const toast = useToast();
   const errText = useAssistantErrorText();
-  const [f, setF] = useState<ConnForm>(() => connFormFrom(s));
+  // [1.9] refilled only when the stored connection fields change and the form has no unsaved
+  // edits; otherwise the edits are kept and a notice offers the saved values
+  const form = useServerForm<ConnForm>(connFormFrom(s));
+  const f = form.values;
+  const setF = form.setValues;
   const [models, setModels] = useState<ModelListItem[] | null>(null);
   const [testResult, setTestResult] = useState<AssistantTestResult | null>(null);
   const [, force] = useState(0);
-  useEffect(() => {
-    setF(connFormFrom(s));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    s.auth_mode,
-    s.region,
-    s.model_id,
-    s.model_id_light,
-    s.endpoint_url,
-    s.control_endpoint_url,
-    s.proxy_mode,
-    s.proxy_url,
-    s.prompt_caching,
-    s.access_key_id,
-    s.secret_access_key_set,
-    s.session_token_set,
-    s.access_key_created_at,
-    s.ra_region,
-    s.ra_endpoint_url,
-    s.ra_trust_anchor_arn,
-    s.ra_profile_arn,
-    s.ra_role_arn,
-    s.ra_session_seconds,
-  ]);
   const set = <K extends keyof ConnForm>(k: K, v: ConnForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const errs = connErrors(f);
   const invalid = Object.keys(errs).length > 0;
@@ -587,6 +569,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const storedKey = connKey(connFormFrom(s), certVersion(s.certificate));
   const dirty = key !== storedKey;
   const onSaved = (r: AssistantSettings) => {
+    form.reset(connFormFrom(r));
     qc.setQueryData(qk3b.settings, r);
     void qc.invalidateQueries({ queryKey: qk.publicSettings });
     void qc.invalidateQueries({ queryKey: qk.settings });
@@ -627,8 +610,10 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    // only the changed fields: the server merges them over the stored settings (a field another
+    // admin changed meanwhile is kept, and the connection test covers the merged result)
     if (!invalid && !reentryBlocked)
-      save.mutate({ ...connInput(f), ...(testId ? { test_id: testId } : {}) });
+      save.mutate({ ...form.diff(connInput), ...(testId ? { test_id: testId } : {}) });
   };
   const accessKeyAge = daysUntil(f.access_key_created_at || null);
   const locked = s.enabled && f.auth_mode === 'roles_anywhere';
@@ -640,6 +625,8 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
       actions={<AssistantStateBadge state={s.state} />}
     >
       <form onSubmit={submit} className="space-y-4" data-testid="assistant-connection">
+        <ServerChangeNotice form={form} />
+
         <p className="text-xs text-ink-muted">{t('assistant.settings.connectionIntro')}</p>
         {s.state_error && (
           <p role="alert" className="text-sm text-status-down">

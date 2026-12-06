@@ -60,7 +60,8 @@ export const premium = {
       api.get<OverviewMap>('/overview/map', groupId === null ? undefined : { group_id: groupId }),
     ),
   homeMap: () => orNull(api.get<HomeMapSettings>('/settings/home-map')),
-  setHomeMap: (body: HomeMapSettings) => api.put<HomeMapSettings>('/settings/home-map', body),
+  setHomeMap: (body: Partial<HomeMapSettings>) =>
+    api.put<HomeMapSettings>('/settings/home-map', body),
   /** Admin override of the device type behind a port; null = automatic */
   setPortKind: (deviceId: number, portKey: string | number, kind: DeviceKind | null) =>
     api.put<unknown>(
