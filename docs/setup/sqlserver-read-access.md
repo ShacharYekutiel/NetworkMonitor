@@ -53,9 +53,10 @@ GRANT SELECT ON [dbo].[backupset] TO [netmon_ro];         -- last full / differe
 
 On Express, skip the `SQLAgentReaderRole` line; NetworkMonitor skips the jobs query on Express.
 
-Good to know: Microsoft's `SQLAgentReaderRole` includes `SQLAgentUserRole`, so the login could also create and run
-Agent jobs of its own (they run with the login's own rights only). NetworkMonitor never does, and its rights check does
-not report this role. If your policy forbids even that, tell the team: granting `SELECT` on `dbo.sysjobs` and
+Good to know: Microsoft's `SQLAgentReaderRole` includes `SQLAgentUserRole`, so this login can also create and manage
+SQL Agent jobs of its own (they run with the login's own rights only). NetworkMonitor only reads: it never creates or
+changes jobs. The connection test (and the login's rights check) shows this as an **information** line, not a warning;
+it never blocks collection. If your policy forbids even that, tell the team: granting `SELECT` on `dbo.sysjobs` and
 `dbo.sysjobhistory` instead is **unverified** for the jobs query.
 
 ## 4. Connection
