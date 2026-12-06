@@ -888,3 +888,23 @@ A hosted machine cannot show:
 **Recommendation:** a, and a visible warning (not a refusal) on Windows versions the automatic tests do not cover.
 
 **Provisional default:** a, with the warning. Reversible: test setup and a display rule; no data changes.
+
+## 58. The SQL Server login's Agent role can also create jobs
+
+**Question:** to read SQL Agent job history, the read-only login gets the standard msdb role `SQLAgentReaderRole`
+(architecture § IT.10, the S5 contract). Microsoft's `SQLAgentReaderRole` includes `SQLAgentUserRole`, so this login can
+also **create and run its own Agent jobs**. Such jobs run only with the login's own (read-only) rights; they cannot gain
+more. NetworkMonitor never creates jobs. Today the product's "login privileges" report does not mention this.
+
+**Options:**
+- a. Keep the role, and say so only in the setup guide (done: `docs/setup/sqlserver-read-access.*`).
+- b. Keep the role, and also show it in the "login privileges" report as an information line (not a warning, not a
+  block): "this role also lets the login create its own Agent jobs; they run with its own rights".
+- c. Replace the role with object grants on `msdb.dbo.sysjobs` / `dbo.sysjobhistory` only. Whether the jobs query works
+  with only those grants on every supported SQL Server version is **not verified**; if a version needs more, the jobs
+  view would show "no access" there.
+
+**Recommendation:** b. It keeps the supported, documented way of reading job history, and makes the extra ability
+visible where you check the login, without blocking anything.
+
+**Provisional default:** b. Reversible: one information line in the report; no data and no grants change.
