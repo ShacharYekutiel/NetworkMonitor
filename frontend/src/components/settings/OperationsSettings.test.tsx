@@ -29,10 +29,10 @@ const limits = (u: typeof usage | null) => ({
   },
 });
 
-/** SETTINGS_RANGES of the backend: key → [default, min, max] (the one source of these values). */
+/** SETTINGS_RANGES of the backend (services/settings_ops.py since the 1.9.0 integration): key → [default, min, max]. */
 function backendRanges(): Record<string, [number, number, number]> {
   const src = readFileSync(
-    resolve(__dirname, '../../../../backend/netmon/schemas/operations.py'),
+    resolve(__dirname, '../../../../backend/netmon/services/settings_ops.py'),
     'utf8',
   );
   const block = /SETTINGS_RANGES[^{]*\{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';

@@ -13,7 +13,7 @@ export type OpsSettingDef = { key: string; min: number; max: number; def: number
 
 /**
  * The [ops] settings keys with their ranges and defaults (api.md § [ops] Settings keys). They must
- * equal backend `netmon/schemas/operations.py` SETTINGS_RANGES: OperationsSettings.test.tsx reads
+ * equal backend `netmon/services/settings_ops.py` SETTINGS_RANGES: OperationsSettings.test.tsx reads
  * that file and fails on any difference or missing key.
  */
 export const OPS_SETTINGS: Record<'operations' | 'large' | 'exports', OpsSettingDef[]> = {
