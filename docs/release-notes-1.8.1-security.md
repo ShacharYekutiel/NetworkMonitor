@@ -128,8 +128,8 @@ An administrator can change the assistant's Bedrock endpoint URLs (*Endpoint URL
 Anywhere endpoint and the Knowledge Base endpoint) without entering the stored AWS credentials again. The next
 connection test or assistant call then sends requests signed with those credentials, and a stored session token
 itself, to the new address. The secret access key and the certificate key never leave the server, but a signed
-request can be replayed to AWS for a short time. Only an administrator can do this, and the change is written to
-the audit log.
+request can be replayed to AWS for a short time. This also happens on *Test* with an unsaved URL. Only an
+administrator can do this. A saved change is written to the audit log; a test with an unsaved URL is not.
 
 Until the fix: give the administrator role only to people who may hold the assistant's AWS credentials, and review
 the audit log for changes to the assistant settings. 1.9.0 requires the stored credentials to be entered again
