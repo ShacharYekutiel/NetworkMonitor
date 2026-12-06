@@ -10,6 +10,7 @@ import type { PromoteResult } from '../../../api/infraVsphere';
 import type { Device } from '../../../api/types';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
+import { AuthResolved, waitForAuth } from '../testAuth';
 import { clickWhenReady } from '../../../test/race';
 import { mkVm } from './__fixtures__/vms';
 import { InfraWarningIcon, InfraWarningLine } from './InfraWarningMark';
@@ -319,15 +320,16 @@ describe('[infra-S1] S1-F4 source-object strip', () => {
     const { unmount } = render(
       <DashWrap>
         <SourceObjectStrip device={dev({ infra_source: src(false) })} />
+        <AuthResolved />
       </DashWrap>,
     );
+    // source-keep / -pause / -delete are admin controls: they appear once the session is known
+    // (../testAuth.tsx); count the requests from then on
+    await waitForAuth('admin');
     const gone = await screen.findByTestId('source-gone');
     expect(gone).toHaveTextContent('The source object no longer exists in vCenter (removed');
-    // source-keep / -pause / -delete are admin controls: they appear once the session is known
-    // (/api/auth/me), after the strip itself; count the requests from then on
-    const keep = await within(gone).findByTestId('source-keep');
     const before = calls.length;
-    fireEvent.click(keep);
+    fireEvent.click(within(gone).getByTestId('source-keep'));
     expect(within(gone).getByTestId('source-kept')).toHaveTextContent(
       'The mark stays as information.',
     );
@@ -364,11 +366,12 @@ describe('[infra-S1] S1-F4 source-object strip', () => {
     render(
       <DashWrap>
         <SourceObjectStrip device={dev({ infra_source: src(false) })} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth('admin'); // source-keep is an admin control (../testAuth.tsx)
     expect(await screen.findByText('המקור ב-vCenter · מכונה וירטואלית')).toBeInTheDocument();
-    // an admin control: it appears once the session is known (/api/auth/me), after the text above
-    expect(await screen.findByTestId('source-keep')).toHaveTextContent('השארה');
+    expect(screen.getByTestId('source-keep')).toHaveTextContent('השארה');
   });
 });
 

@@ -18,6 +18,7 @@ import type { WinrmHost } from '../../../api/infraServers';
 import type { NmEvent } from '../../../api/types';
 import { logsQuery } from './LogsTab';
 import { uptimeText } from './WindowsCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const DIGEST = 'd'.repeat(64);
 const zero = { up: 0, warning: 0, down: 0, paused: 0, unknown: 0, unreachable: 0, total: 0 };
@@ -184,9 +185,9 @@ function routes(
     return undefined;
   };
 }
-function wrap(path = '/devices/7') {
+async function wrap(path = '/devices/7') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const r = render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <MemoryRouter initialEntries={[path]}>
@@ -194,11 +195,15 @@ function wrap(path = '/devices/7') {
             <Routes>
               <Route path="/devices/:id" element={<DevicePage />} />
             </Routes>
+            <AuthResolved />
           </AuthProvider>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
 }
 const logCalls = (calls: Call[]) =>
   calls.filter((c) => c.url.startsWith('/api/events?') && c.url.includes('infra_vendor_event'));
@@ -242,7 +247,7 @@ describe('[infra-S3] S3-F3 pure', () => {
 describe('[infra-S3] S3-F3 Windows server page', () => {
   it('OFF: no card, no Logs tab, no servers request', async () => {
     const calls = mockFetch(routes({ on: false }));
-    wrap();
+    await wrap();
     await screen.findByTestId('device-title');
     await act(async () => {});
     expect(screen.queryByTestId('win-card')).toBeNull();
@@ -263,7 +268,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
           : undefined,
       ),
     );
-    wrap();
+    await wrap();
     await screen.findByTestId('server-tabs');
     await act(async () => {});
     expect(screen.queryByTestId('win-card')).toBeNull();
@@ -274,7 +279,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
 
   it('header: OS, version, product type, account kind, uptime and last boot, pending reboot with its reason', async () => {
     mockFetch(routes({}));
-    wrap();
+    await wrap();
     const card = await screen.findByTestId('win-card');
     expect(within(card).getByTestId('win-header')).toHaveTextContent(
       'Microsoft Windows Server 2022 Standard10.0.20348· server',
@@ -312,7 +317,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
         return undefined;
       }),
     );
-    wrap();
+    await wrap();
     const card = await screen.findByTestId('win-card');
     expect(within(card).getByTestId('win-blocked')).toHaveTextContent(
       'Collection blocked: the Windows account can change this server',
@@ -358,7 +363,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
             : undefined,
       ),
     );
-    wrap();
+    await wrap();
     const card = await screen.findByTestId('win-card');
     fireEvent.click(within(card).getByTestId('win-accept'));
     const dlg = await screen.findByTestId('win-accept-dialog');
@@ -374,7 +379,8 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
 
   it('viewer: the state, no actions', async () => {
     mockFetch(routes({ host: excessHost(), viewer: true }));
-    wrap();
+    await wrap();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     const card = await screen.findByTestId('win-card');
     expect(within(card).getByTestId('win-privileges')).toHaveAttribute('data-state', 'excess');
     expect(within(card).queryByTestId('win-check')).toBeNull();
@@ -383,7 +389,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
 
   it('Logs tab: 24 h by default; level, log and source go into the query; the vendor line', async () => {
     const calls = mockFetch(routes({}));
-    wrap('/devices/7?tab=logs');
+    await wrap('/devices/7?tab=logs');
     const logs = await screen.findByTestId('win-logs');
     await waitFor(() => expect(within(logs).getAllByTestId('win-log-row')).toHaveLength(3));
     const first = params(logCalls(calls)[0]);
@@ -424,7 +430,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
   it('Hebrew at phone width: the card and the Logs tab in Hebrew', async () => {
     stubViewport(390);
     mockFetch(routes({ lang: 'he', host: excessHost() }));
-    wrap('/devices/7?tab=logs');
+    await wrap('/devices/7?tab=logs');
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('win-card');
     expect(screen.getByRole('heading', { name: 'שרת Windows' })).toBeInTheDocument();

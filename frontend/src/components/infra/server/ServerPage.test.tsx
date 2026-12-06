@@ -15,6 +15,7 @@ import { stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
 import type { Binding, BindingPreview } from '../../../api/infra';
 import type { Device } from '../../../api/types';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const zero = { up: 0, warning: 0, down: 0, paused: 0, unknown: 0, unreachable: 0, total: 0 };
 const device = (extra: Record<string, unknown> = {}) => ({
@@ -271,9 +272,9 @@ function routes(features: Record<string, boolean>, dev: Record<string, unknown>,
   };
 }
 
-function wrap(node: React.ReactNode, path = '/devices/7') {
+async function wrap(node: React.ReactNode, path = '/devices/7') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const r = render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <MemoryRouter initialEntries={[path]}>
@@ -281,11 +282,15 @@ function wrap(node: React.ReactNode, path = '/devices/7') {
             <Routes>
               <Route path="/devices/:id" element={node} />
             </Routes>
+            <AuthResolved />
           </AuthProvider>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
 }
 
 const ON = { infra_applications: true };
@@ -307,7 +312,7 @@ afterEach(async () => {
 describe('[infra-F0] F0-F1 server layout', () => {
   it('OFF: a server device shows no infra strips or tabs', async () => {
     mockFetch(routes({}, device()));
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     await screen.findByTestId('device-title');
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('server-strips')).toBeNull();
@@ -316,7 +321,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
 
   it("ON without infra_kind: today's page", async () => {
     mockFetch(routes(ON, device({ infra_kind: null })));
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     await screen.findByTestId('device-title');
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('server-strips')).toBeNull();
@@ -324,7 +329,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
 
   it('ON: header, collection and health strips, tabs with Views and Templates', async () => {
     mockFetch(routes(ON, device()));
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     const header = await screen.findByTestId('server-header');
     expect(header.textContent).toContain('Server');
     await waitFor(() =>
@@ -342,13 +347,13 @@ describe('[infra-F0] F0-F1 server layout', () => {
 
   it('Views tab: a table on desktop, cards on a phone; numbers LTR', async () => {
     mockFetch(routes(ON, device()));
-    const v = wrap(<DevicePage />, '/devices/7?tab=views');
+    const v = await wrap(<DevicePage />, '/devices/7?tab=views');
     await waitFor(() => expect(screen.getAllByTestId('view-row')).toHaveLength(2));
     expect(screen.getByText('12').closest('bdi')?.getAttribute('dir')).toBe('ltr');
     v.unmount();
     stubViewport(390);
     mockFetch(routes(ON, device()));
-    wrap(<DevicePage />, '/devices/7?tab=views');
+    await wrap(<DevicePage />, '/devices/7?tab=views');
     await waitFor(() => expect(screen.getAllByTestId('view-card')).toHaveLength(2));
     expect(screen.getByTestId('server-tab-select')).toBeTruthy();
   });
@@ -368,7 +373,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -431,7 +436,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -474,7 +479,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -524,7 +529,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     const dlg = await screen.findByTestId('upgrade-dialog');
     await within(dlg).findByTestId('upgrade-preview');
@@ -599,7 +604,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     const dlg = await screen.findByTestId('upgrade-dialog');
     const inst = (await within(dlg).findByLabelText(/^Instance name/)) as HTMLInputElement;
@@ -672,7 +677,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           return undefined;
         }),
       );
-      wrap(<DevicePage />, '/devices/7?tab=bindings');
+      await wrap(<DevicePage />, '/devices/7?tab=bindings');
       const open = await screen.findByTestId('upgrade-open');
       const btn = () => screen.getByTestId(button) as HTMLButtonElement;
       const clicked = clickWhenReady(() => !!screen.queryByTestId(button) && !btn().disabled, btn);
@@ -693,7 +698,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     expect(
       await within(await screen.findByTestId('upgrade-dialog')).findByText(/no newer version/i),
@@ -728,7 +733,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     expect((await screen.findByTestId('binding-paused-note')).textContent).toContain(
       'Template binding paused',
     );
@@ -741,7 +746,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         m === 'DELETE' && url.startsWith('/api/bindings/31') ? { status: 204 } : undefined,
       ),
     );
-    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
     fireEvent.click(await screen.findByTestId('unbind-open'));
     const dlg = await screen.findByTestId('unbind-dialog');
     fireEvent.click(dlg.querySelector(`[data-choice="${choice}"]`) as HTMLElement);
@@ -759,7 +764,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
 
   it('tab preference: the remembered tab opens without ?tab=', async () => {
     mockFetch(routes(ON, device(), withPref('bindings')));
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     await screen.findByTestId('bindings-tab');
     expect(
       within(screen.getByTestId('server-tabs')).getByRole('tab', { selected: true }).textContent,
@@ -779,7 +784,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : withPref('bindings')(m, url),
       ),
     );
-    wrap(<DevicePage />, '/devices/7?tab=views');
+    await wrap(<DevicePage />, '/devices/7?tab=views');
     await screen.findByTestId('views-tab');
     fireEvent.click(
       within(screen.getByTestId('server-tabs')).getByRole('tab', { name: 'Sensors' }),
@@ -796,7 +801,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
 
   it('tab preference: an unknown remembered id opens the first tab', async () => {
     mockFetch(routes(ON, device(), withPref('nope')));
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     await screen.findByTestId('server-tabs');
     await waitFor(() =>
       expect(
@@ -814,7 +819,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    wrap(<DevicePage />);
+    await wrap(<DevicePage />);
     await screen.findByTestId('server-tabs');
     const tabs = within(screen.getByTestId('server-tabs'))
       .getAllByRole('tab')
@@ -829,7 +834,7 @@ describe('[infra-F0] device form infra_kind', () => {
     const calls = mockFetch(
       routes({}, dev as never, (m) => (m === 'PATCH' ? { status: 200, body: dev } : undefined)),
     );
-    wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+    await wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
     const dlg = await screen.findByRole('dialog');
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('device-infra-kind')).toBeNull();
@@ -841,7 +846,7 @@ describe('[infra-F0] device form infra_kind', () => {
     const calls = mockFetch(
       routes(ON, dev as never, (m) => (m === 'PATCH' ? { status: 200, body: dev } : undefined)),
     );
-    wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+    await wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
     const sel = await screen.findByTestId('device-infra-kind');
     fireEvent.change(sel, { target: { value: 'server' } });
     fireEvent.submit(sel.closest('form') as HTMLFormElement);

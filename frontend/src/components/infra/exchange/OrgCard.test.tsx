@@ -17,6 +17,7 @@ import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { OrgCards } from './OrgCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const DIGEST = 'c'.repeat(64);
 const priv = (extra: Partial<PrivilegeReport> = {}): PrivilegeReport => ({
@@ -100,12 +101,17 @@ function setup(
     return undefined;
   });
 }
-const show = () =>
-  render(
+const show = async () => {
+  const r = render(
     <DashWrap>
       <OrgCards deviceId={8} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 
 beforeEach(async () => {
   stubViewport(1280);
@@ -119,7 +125,7 @@ afterEach(async () => {
 describe('[infra-S6] S6-F3 organisation card', () => {
   it('OFF: no card, no request', async () => {
     const calls = setup({ on: false });
-    show();
+    await show();
     await waitFor(() =>
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
@@ -132,7 +138,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
 
   it('versions, members and notices, DAGs, not-preferred databases, queues, certificates', async () => {
     setup();
-    show();
+    await show();
     const card = await screen.findByTestId('ex-card');
     expect(
       screen.getByRole('heading', { name: 'Exchange organisation Example Org' }),
@@ -160,7 +166,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
 
   it('cmdlets with the global toggle off: the OFF text, a link for admins, no opt-in', async () => {
     setup({ org: org({ cmdlets: cmdlets({ feature_on: false }) }) });
-    show();
+    await show();
     const c = await screen.findByTestId('ex-cmdlets');
     expect(c).toHaveAttribute('data-state', 'feature_off');
     expect(within(c).getByTestId('ex-cmdlets-off')).toHaveTextContent(
@@ -177,7 +183,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
         lang,
         org: org({ cmdlets: cmdlets({ feature_on: false, feature_state: 'inactive' }) }),
       });
-      show();
+      await show();
       await waitFor(() => expect(i18n.language).toBe(lang));
       const c = await screen.findByTestId('ex-cmdlets');
       expect(c).toHaveAttribute('data-state', 'feature_inactive');
@@ -197,7 +203,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
           }
         : undefined,
     );
-    show();
+    await show();
     const c = await screen.findByTestId('ex-cmdlets');
     expect(c).toHaveAttribute('data-state', 'not_opted');
     fireEvent.click(within(c).getByTestId('ex-optin'));
@@ -232,7 +238,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
           }
         : undefined,
     );
-    show();
+    await show();
     fireEvent.click(await screen.findByTestId('ex-optin'));
     const dlg = await screen.findByTestId('ex-optin-dialog');
     fireEvent.click(within(dlg).getByRole('checkbox'));
@@ -274,7 +280,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
         return { status: 200, body: cmdlets() };
       return undefined;
     });
-    show();
+    await show();
     const c = await screen.findByTestId('ex-cmdlets');
     expect(c).toHaveAttribute('data-state', 'blocked');
     expect(within(c).getByTestId('ex-cmdlets-blocked')).toHaveTextContent('Collection waits');
@@ -300,6 +306,9 @@ describe('[infra-S6] S6-F3 organisation card', () => {
       within(await screen.findByTestId('ex-withdraw-dialog')).getByTestId('ex-withdraw-do'),
     );
     await waitFor(() => expect(calls.some((x) => x.method === 'DELETE')).toBe(true));
+    // the DELETE is recorded when it starts; its dialog closes when it has answered (until then the
+    // dialog covers the card, and its button is busy)
+    await waitFor(() => expect(screen.queryByTestId('ex-withdraw-dialog')).toBeNull());
     fireEvent.click(await within(c).findByTestId('ex-optout'));
     expect(calls.some((x) => x.method === 'PUT')).toBe(false);
     fireEvent.click(
@@ -344,7 +353,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
         return { status: 200, body: { linked: 1, created: 1, bound: 2, skipped: 0 } };
       return undefined;
     });
-    show();
+    await show();
     fireEvent.click(await screen.findByTestId('ex-members-open'));
     const dlg = await screen.findByTestId('ex-members-dialog');
     await within(dlg).findAllByTestId('exchange-server');
@@ -377,9 +386,69 @@ describe('[infra-S6] S6-F3 organisation card', () => {
     ).toBeInTheDocument();
   });
 
+  it("members re-confirm: a created server waits for the organisation device's group (never sent without it)", async () => {
+    const calls = setup({}, (m, url) =>
+      m === 'GET' && url === '/api/infra/exchange/70/members/preview'
+        ? {
+            status: 200,
+            body: {
+              items: [
+                {
+                  name: 'EX03',
+                  dns_name: 'ex03.example.test',
+                  version: null,
+                  roles: [],
+                  dag: null,
+                  device_id: null,
+                  action: 'create',
+                  candidates: [],
+                },
+              ],
+            },
+          }
+        : m === 'POST' && url === '/api/infra/exchange/70/members'
+          ? { status: 200, body: { linked: 0, created: 1, bound: 1, skipped: 0 } }
+          : undefined,
+    );
+    // the organisation device (its group) answers only when the test says so
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/devices/8') await held;
+      return inner(input, init);
+    });
+    await show();
+    fireEvent.click(await screen.findByTestId('ex-members-open'));
+    const dlg = await screen.findByTestId('ex-members-dialog');
+    await within(dlg).findAllByTestId('exchange-server');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    // the rows are there, the group is not: confirm waits
+    expect(within(dlg).getByTestId('ex-members-do')).toBeDisabled();
+    release();
+    await waitFor(() => expect(within(dlg).getByTestId('ex-members-do')).not.toBeDisabled());
+    fireEvent.click(within(dlg).getByTestId('ex-members-do'));
+    await waitFor(() =>
+      expect(calls.some((x) => x.url === '/api/infra/exchange/70/members')).toBe(true),
+    );
+    expect(calls.find((x) => x.url === '/api/infra/exchange/70/members')!.body).toEqual({
+      items: [
+        {
+          server: 'EX03',
+          action: 'create',
+          group_id: 4,
+          bind: ['exchange_server', 'exchange_endpoints'],
+        },
+      ],
+    });
+  });
+
   it('viewer: the card and the states, no actions', async () => {
     setup({ viewer: true });
-    show();
+    await show();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     const card = await screen.findByTestId('ex-card');
     expect(within(card).getByTestId('ex-cmdlets-notopted')).toBeInTheDocument();
     expect(within(card).queryByRole('button')).toBeNull();
@@ -388,7 +457,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
   it('Hebrew at phone width', async () => {
     stubViewport(390);
     setup({ lang: 'he' });
-    show();
+    await show();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('ex-card');
     expect(within(card).getByTestId('ex-notpreferred-row')).toHaveTextContent('DB1 רץ ב-EX02');

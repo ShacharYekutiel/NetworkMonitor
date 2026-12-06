@@ -125,6 +125,10 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
   const [edited, setEdited] = useState<SharePointMembersChoice | null>(null);
   const rows = pv.data?.items ?? [];
   const value = edited ?? initialSharePointMembers(rows);
+  // a created server goes to the farm device's group, read by `dev`: until it has answered the body
+  // would carry no group_id (the server would pick another group), so confirm waits for it
+  const groupPending =
+    !dev.data && sharePointMembersBody(rows, value, null).some((i) => i.action === 'create');
   const confirm = useMutation({
     mutationFn: ({ items, addByName }: { items: SharePointMemberItem[]; addByName: string[] }) =>
       sharePointApi.members(farm.binding_id, items, addByName),
@@ -162,7 +166,11 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
           <Button
             variant="primary"
             disabled={
-              !pv.data || pv.isPlaceholderData || !rows.length || membersInvalid(rows, value)
+              !pv.data ||
+              pv.isPlaceholderData ||
+              !rows.length ||
+              membersInvalid(rows, value) ||
+              groupPending
             }
             busy={confirm.isPending}
             onClick={() =>
@@ -194,6 +202,7 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
         />
         {pv.isLoading && <Loading />}
         <ErrorBox error={pv.error} />
+        <ErrorBox error={dev.error} />
         {pv.data && rows.length === 0 && (
           <p className="m-0 text-[13.5px] text-ink-muted" data-testid="sp-members-none">
             {ti('s7.card.membersNone')}

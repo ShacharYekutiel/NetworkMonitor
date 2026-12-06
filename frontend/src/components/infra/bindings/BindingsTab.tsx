@@ -268,6 +268,15 @@ export function BindDialog({
         }
       : {}),
   });
+  // [infra-S6] [infra-S7] a member created after the binding goes to the organisation / farm
+  // device's group, read by `orgDevice`: until it has answered the members would carry no group_id
+  // (the server would pick another group), so Apply waits for it
+  const membersGroupPending = (p: BindingPreview) =>
+    !orgDevice.data &&
+    ((!!p.exchange?.servers.length &&
+      exchangeMembersBody(p.exchange, ex, null).some((i) => i.action === 'create')) ||
+      (!!p.sharepoint?.servers.length &&
+        sharePointMembersBody(p.sharepoint.servers, spm, null).some((i) => i.action === 'create')));
   const apply = useMutation({
     // [infra-S6] the members confirm goes right after the organisation's binding is created; a
     // refusal there keeps the binding (said in a toast: the organisation card can confirm again)
@@ -366,7 +375,8 @@ export function BindDialog({
                 invalid ||
                 (isCluster && clusterBindInvalid(cl, preview.cluster)) ||
                 exchangeBindInvalid(preview.exchange, ex) ||
-                sharePointMembersInvalid(preview.sharepoint, spm)
+                sharePointMembersInvalid(preview.sharepoint, spm) ||
+                membersGroupPending(preview)
               }
               onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"

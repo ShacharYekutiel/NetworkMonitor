@@ -6,12 +6,13 @@
 // the problem counts, the member-check cap; every limit names its setting; admin actions, viewers
 // none; feature OFF → no request; he / en, phone.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../../i18n';
 import type { SharePointFarm } from '../../../api/infraSharePoint';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
 import { certStatus, FarmCards, monthText } from './FarmCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const FARM_ID = '6f1c2a10-1111-4222-8333-944455556666';
 const farm = (extra: Partial<SharePointFarm> = {}): SharePointFarm => ({
@@ -219,12 +220,17 @@ function routes({
     return undefined;
   });
 }
-const mount = () =>
-  render(
+const mount = async () => {
+  const r = render(
     <DashWrap>
       <FarmCards deviceId={9} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 
 beforeEach(async () => {
   stubViewport(1280);
@@ -252,7 +258,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
     routes({
       settings: { infra_sharepoint_cert_warning_days: 30, infra_sharepoint_cert_down_days: 7 },
     });
-    mount();
+    await mount();
     const card = await screen.findByTestId('sp-card');
     expect(card).toHaveAttribute('data-binding', '77');
     expect(screen.getByText('SharePoint farm: sp-farm')).toBeInTheDocument();
@@ -344,7 +350,8 @@ describe('[infra-S7] S7-F2 farm card', () => {
       role: 'viewer',
       f: farm({ web_apps: [app('a', 6), app('b', 7), app('c', 9), app('d', 10)] }),
     });
-    mount();
+    await mount();
+    await waitForAuth('viewer');
     const card = await screen.findByTestId('sp-card');
     const tones = within(card)
       .getAllByTestId('sp-webapp-health')
@@ -363,7 +370,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
 
   it('admin: confirm servers from the stored rows; remove a membership only', async () => {
     const calls: Call[] = routes();
-    mount();
+    await mount();
     fireEvent.click(await screen.findByTestId('sp-members-open'));
     const dlg = await screen.findByTestId('sp-members-dialog');
     await within(dlg).findByTestId('sp-servers');
@@ -396,7 +403,8 @@ describe('[infra-S7] S7-F2 farm card', () => {
 
   it('viewer: the state, no actions; limits from the defaults', async () => {
     const calls = routes({ role: 'viewer' });
-    mount();
+    await mount();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     const card = await screen.findByTestId('sp-card');
     expect(within(card).queryByTestId('sp-members-open')).toBeNull();
     expect(within(card).queryByTestId('sp-member-remove')).toBeNull();
@@ -420,7 +428,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
         build_older_than_12_months: false,
       }),
     });
-    mount();
+    await mount();
     const card = await screen.findByTestId('sp-card');
     const cap = within(card).getByTestId('sp-capped');
     expect(cap).toHaveTextContent(
@@ -437,7 +445,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
 
   it('feature OFF: no request, no card', async () => {
     const calls = routes({ on: false });
-    mount();
+    await mount();
     await waitFor(() =>
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
@@ -450,7 +458,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
 
   it('farm identity not readable: servers added by name in the confirm (preview and POST carry the names)', async () => {
     const calls: Call[] = routes({ f: farm({ farm_id: null }) });
-    mount();
+    await mount();
     const card = await screen.findByTestId('sp-card');
     expect(within(card).getByTestId('sp-manual')).toHaveTextContent(
       'Add them by name in “Confirm servers…”.',
@@ -476,6 +484,8 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(row).toHaveAttribute('data-action', 'create');
     expect(within(row).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
     expect(calls.some((c) => c.url === `${PREVIEW}?add_by_name=sp-new.example.test`)).toBe(true);
+    // a created server needs the farm device's group (its own request): confirm waits for it
+    await waitFor(() => expect(within(dlg).getByTestId('sp-members-do')).not.toBeDisabled());
     fireEvent.click(within(dlg).getByTestId('sp-members-do'));
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true),
@@ -493,9 +503,44 @@ describe('[infra-S7] S7-F2 farm card', () => {
     });
   });
 
+  it("a created server waits for the farm device's group (never sent without it)", async () => {
+    const calls: Call[] = routes({ f: farm({ farm_id: null }) });
+    // the farm device (its group) answers only when the test says so
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/devices/9') await held;
+      return inner(input, init);
+    });
+    await mount();
+    fireEvent.click(await screen.findByTestId('sp-members-open'));
+    const dlg = await screen.findByTestId('sp-members-dialog');
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), {
+      target: { value: 'SP-NEW.example.test' },
+    });
+    fireEvent.click(within(dlg).getByTestId('sp-name-add'));
+    const row = await within(dlg).findByTestId('sp-server');
+    expect(row).toHaveAttribute('data-action', 'create');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    // the row is there, the group is not: confirm waits
+    expect(within(dlg).getByTestId('sp-members-do')).toBeDisabled();
+    release();
+    await waitFor(() => expect(within(dlg).getByTestId('sp-members-do')).not.toBeDisabled());
+    fireEvent.click(within(dlg).getByTestId('sp-members-do'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true),
+    );
+    expect(calls.find((c) => c.method === 'POST' && c.url === MEMBERS)!.body).toMatchObject({
+      items: [{ server: 'sp-new.example.test', action: 'create', group_id: 6 }],
+    });
+  });
+
   it('a typed name with several matches is offered as skip with candidates; one can be linked', async () => {
     const calls: Call[] = routes();
-    mount();
+    await mount();
     fireEvent.click(await screen.findByTestId('sp-members-open'));
     const dlg = await screen.findByTestId('sp-members-dialog');
     await within(dlg).findByTestId('sp-servers');
@@ -529,7 +574,8 @@ describe('[infra-S7] S7-F2 farm card', () => {
 
   it('viewer, farm identity not readable: the note, no "add by name" hint or action', async () => {
     routes({ role: 'viewer', f: farm({ farm_id: null }) });
-    mount();
+    await mount();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     const card = await screen.findByTestId('sp-card');
     expect(within(card).getByTestId('sp-manual')).toHaveTextContent('servers are added by hand');
     expect(within(card).getByTestId('sp-manual')).not.toHaveTextContent('Confirm servers');
@@ -539,7 +585,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
   it('Hebrew: the unreadable-identity confirm with names', async () => {
     stubViewport(390);
     routes({ lang: 'he', f: farm({ farm_id: null }) });
-    mount();
+    await mount();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('sp-card');
     expect(within(card).getByTestId('sp-manual')).toHaveTextContent('הוסיפו אותם לפי שם');
@@ -561,7 +607,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
   it('Hebrew at phone width: texts in Hebrew, names and builds LTR', async () => {
     stubViewport(390);
     routes({ lang: 'he' });
-    mount();
+    await mount();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('sp-card');
     expect(screen.getByText('חוות SharePoint: sp-farm')).toBeInTheDocument();
@@ -591,7 +637,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
   ] as const)('certs_invalid %s = %i: shown with its word and glyph', async (lang, n, text) => {
     const f = farm();
     routes({ lang, f: { ...f, problems: { ...f.problems, certs_invalid: n } } });
-    mount();
+    await mount();
     await waitFor(() => expect(i18n.language).toBe(lang));
     const card = await screen.findByTestId('sp-card');
     const row = within(card)

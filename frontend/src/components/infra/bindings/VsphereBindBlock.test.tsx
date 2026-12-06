@@ -408,8 +408,12 @@ describe('[infra-S1] S1-F2 bind dialog', () => {
     });
     // read again: the acceptance is cleared and must be given again for the new set
     await within(dlg).findByTestId('vs-bind-priv-changed');
+    // the note comes with the 409; the acceptance is reset when the re-read preview has answered
+    // (the second dry run is recorded when it starts; Apply stays busy until it answers)
     const again = within(dlg).getByTestId('vs-bind-accept');
-    expect((within(again).getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+    await waitFor(() =>
+      expect((within(again).getByRole('checkbox') as HTMLInputElement).checked).toBe(false),
+    );
     expect(within(dlg).queryByText(/changed$/)).toBeNull(); // no raw error box
     fireEvent.click(within(again).getByRole('checkbox'));
     fireEvent.click(within(dlg).getByTestId('bind-apply'));

@@ -10,6 +10,7 @@ import type { SqlSource } from '../../../api/infraSql';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { InstanceCards } from './InstanceCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const src = (extra: Partial<SqlSource> = {}): SqlSource => ({
   binding_id: 5,
@@ -73,12 +74,17 @@ function setup(o: { viewer?: boolean; lang?: 'en' | 'he' } = {}, over?: Over) {
     return undefined;
   });
 }
-const show = () =>
-  render(
+const show = async () => {
+  const r = render(
     <DashWrap>
       <InstanceCards deviceId={8} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 const AG_URL = '/api/infra/sql/5/ag/AG%20Sales/device';
 
 beforeEach(async () => {
@@ -97,7 +103,7 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
         ? { status: 201, body: { device_id: 50, linked_replicas: 2 } }
         : undefined,
     );
-    show();
+    await show();
     const items = await screen.findAllByTestId('sql-ag-item');
     expect(within(items[0]).getByTestId('sql-ag-offer')).toBeInTheDocument();
     expect(within(items[1]).queryByTestId('sql-ag-offer')).toBeNull();
@@ -132,7 +138,7 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
         };
       return undefined;
     });
-    show();
+    await show();
     const items = await screen.findAllByTestId('sql-ag-item');
     fireEvent.click(within(items[0]).getByTestId('sql-ag-offer'));
     const dlg = await screen.findByTestId('sql-ag-dialog');
@@ -146,7 +152,7 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
 
   it('no listener: no host, cannot be created', async () => {
     setup();
-    show();
+    await show();
     const items = await screen.findAllByTestId('sql-ag-item');
     fireEvent.click(within(items[2]).getByTestId('sql-ag-offer'));
     const dlg = await screen.findByTestId('sql-ag-dialog');
@@ -156,7 +162,8 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
 
   it('viewer: the AGs, no offer', async () => {
     setup({ viewer: true });
-    show();
+    await show();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await screen.findAllByTestId('sql-ag-item');
     expect(screen.queryByTestId('sql-ag-offer')).toBeNull();
   });
@@ -164,7 +171,7 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
   it('Hebrew at phone width', async () => {
     stubViewport(390);
     setup({ lang: 'he' });
-    show();
+    await show();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const items = await screen.findAllByTestId('sql-ag-item');
     fireEvent.click(within(items[0]).getByTestId('sql-ag-offer'));

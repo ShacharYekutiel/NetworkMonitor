@@ -11,6 +11,7 @@ import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { FailoverClusterCards } from './ClusterCard';
 import { moveItem, orderedMembers } from './NodeOrder';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const node = (x: Partial<ClusterNodeItem> & { name: string }): ClusterNodeItem => ({
   state: 'up',
@@ -145,12 +146,17 @@ function setup(
     return undefined;
   });
 }
-const show = () =>
-  render(
+const show = async () => {
+  const r = render(
     <DashWrap>
       <FailoverClusterCards deviceId={90} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 const ids = () => screen.getAllByTestId('cluster-order-item').map((x) => Number(x.dataset.id));
 const nodeRow = (n: string) =>
   screen.getAllByTestId('cluster-card-node').find((r) => r.dataset.name === n)!;
@@ -182,7 +188,7 @@ describe('[infra-S4] S4-F2 pure', () => {
 describe('[infra-S4] S4-F2 cluster card', () => {
   it('OFF: no card, no request', async () => {
     const calls = setup({ on: false });
-    show();
+    await show();
     await waitFor(() =>
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
@@ -193,7 +199,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
 
   it('facts, via node, node states / collecting / privilege, failures with time, new nodes', async () => {
     setup();
-    show();
+    await show();
     const card = await screen.findByTestId('cluster-card');
     expect(within(card).getByTestId('cluster-facts')).toHaveTextContent('cl1.example.test');
     expect(within(card).getByTestId('cluster-quorum')).toHaveTextContent(
@@ -232,7 +238,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
         },
       }),
     });
-    show();
+    await show();
     const line = await screen.findByTestId('cluster-collection');
     expect(line).toHaveAttribute('data-state', 'failed');
     expect(line).toHaveTextContent(
@@ -242,7 +248,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
 
   it('order editor: buttons, Alt+arrows and drag build the permutation that is sent', async () => {
     const calls = setup();
-    show();
+    await show();
     await screen.findByTestId('cluster-node-order');
     expect(ids()).toEqual([22, 21, 23]);
     const save = screen.getByTestId('cluster-order-save') as HTMLButtonElement;
@@ -272,7 +278,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
 
   it('unlink asks first; then only the membership goes', async () => {
     const calls = setup();
-    show();
+    await show();
     await screen.findByTestId('cluster-card');
     fireEvent.click(within(nodeRow('NODE3')).getByTestId('cluster-node-unlink'));
     expect(calls.some((c) => c.url.endsWith('/unlink'))).toBe(false);
@@ -290,7 +296,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
 
   it('new nodes: the preview, ambiguous not linkable, the confirm body', async () => {
     const calls = setup();
-    show();
+    await show();
     fireEvent.click(await screen.findByTestId('cluster-nodes-open'));
     const dlg = await screen.findByTestId('cluster-nodes-dialog');
     const rows = await within(dlg).findAllByTestId('cluster-confirm-node');
@@ -319,7 +325,8 @@ describe('[infra-S4] S4-F2 cluster card', () => {
 
   it('viewer: the card, no actions', async () => {
     setup({ viewer: true });
-    show();
+    await show();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await screen.findByTestId('cluster-card');
     await act(async () => {});
     expect(screen.queryByTestId('cluster-node-unlink')).toBeNull();
@@ -331,7 +338,7 @@ describe('[infra-S4] S4-F2 cluster card', () => {
   it('Hebrew at phone width', async () => {
     stubViewport(390);
     setup({ lang: 'he' });
-    show();
+    await show();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('cluster-card');
     expect(within(card).getByTestId('cluster-collection')).toHaveTextContent(

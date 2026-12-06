@@ -16,6 +16,7 @@ import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { ThresholdEditor } from '../../ThresholdEditor';
 import { BindPreview } from '../bindings/BindPreview';
 import { BindingsTab } from '../bindings/BindingsTab';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const ch = (key: string, extra: object = {}) => ({
   key,
@@ -80,12 +81,17 @@ function setup(
     return undefined;
   });
 }
-const showEditor = (s: Sensor, readOnly = false) =>
-  render(
+const showEditor = async (s: Sensor, readOnly = false) => {
+  const r = render(
     <DashWrap>
       <ThresholdEditor sensor={s} readOnly={readOnly} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 const input = (bound: string) =>
   screen.getByLabelText(
     new RegExp(`full_backup_age_h ${i18n.t(`thresholds.${bound}`)}$`),
@@ -107,7 +113,7 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
       stubViewport(390);
       await i18n.changeLanguage(lang);
       setup({ lang });
-      const { container } = showEditor(
+      const { container } = await showEditor(
         sensor([ch('ping_ms', { unit: 'ms', warning_max: 200 }), ch('loss_pct', { unit: '%' })]),
       );
       await waitFor(() => expect(i18n.language).toBe(lang));
@@ -124,7 +130,7 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
 
   it('from a setting: the value in force, the setting named and linked; the field stays empty and editable', async () => {
     setup();
-    showEditor(
+    await showEditor(
       sensor([
         ch('full_backup_age_h', {
           effective_thresholds: {
@@ -155,12 +161,13 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
 
   it('viewer: the setting is named without a link', async () => {
     setup({ viewer: true });
-    showEditor(
+    await showEditor(
       sensor([
         ch('full_backup_age_h', { effective_thresholds: { warning_max: fromSetting(168) } }),
       ]),
       true,
     );
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await waitFor(() =>
       expect(screen.getByTestId('effective-bound')).toHaveTextContent(
         'Full backup age for warning',
@@ -193,7 +200,7 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
           },
         }),
       ]);
-    const v = showEditor(own(336));
+    const v = await showEditor(own(336));
     const w = () =>
       screen.getAllByTestId('effective-bound').find((l) => l.dataset.bound === 'warning_max')!;
     await waitFor(() => expect(w()).toHaveTextContent('In force: 100 h · set on this sensor'));
@@ -224,7 +231,7 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
     stubViewport(390);
     await i18n.changeLanguage('he');
     setup({ lang: 'he' });
-    showEditor(
+    await showEditor(
       sensor([
         ch('full_backup_age_h', { effective_thresholds: { warning_max: fromSetting(168) } }),
       ]),
@@ -248,7 +255,7 @@ describe('[infra-S6] status_from channels (B7 83e1217): effective_thresholds.sta
     async (lang) => {
       await i18n.changeLanguage(lang);
       setup({ lang });
-      const { container } = showEditor(
+      const { container } = await showEditor(
         sensor([
           ch('databases_not_preferred', {
             unit: '',
@@ -277,7 +284,7 @@ describe('[infra-S6] status_from channels (B7 83e1217): effective_thresholds.sta
 
   it('the extra key beside setting-backed bounds: both shown, nothing breaks; an unknown value is ignored', async () => {
     setup();
-    const v = showEditor(
+    const v = await showEditor(
       sensor([
         ch('full_backup_age_h', {
           effective_thresholds: { warning_max: fromSetting(168), status: statusOf('down') },
@@ -289,7 +296,7 @@ describe('[infra-S6] status_from channels (B7 83e1217): effective_thresholds.sta
       'Status: from setting Database not on its preferred server (down)',
     );
     v.unmount();
-    showEditor(
+    await showEditor(
       sensor([ch('full_backup_age_h', { effective_thresholds: { status: { value: 'purple' } } })]),
     );
     await waitFor(() => expect(screen.getAllByRole('textbox').length).toBeGreaterThan(0));
@@ -334,8 +341,10 @@ describe('[infra-S5] caps name their setting', () => {
     render(
       <DashWrap>
         <BindPreview p={p} tpl={undefined} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth(); // the setting link is an admin's
     const s = await screen.findByTestId('preview-max-setting');
     expect(s).toHaveTextContent('Raise: Databases with their own sensor');
     await waitFor(() =>
@@ -421,8 +430,10 @@ describe('[infra-S5] caps name their setting', () => {
     render(
       <DashWrap>
         <BindingsTab deviceId={8} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth(); // the setting link is an admin's
     const line = await screen.findByTestId('set-capped');
     expect(line).toHaveAttribute('data-set', 'databases');
     expect(line).toHaveTextContent(

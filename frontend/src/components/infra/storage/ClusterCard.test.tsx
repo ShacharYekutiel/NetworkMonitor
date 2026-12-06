@@ -12,6 +12,7 @@ import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { ClusterCard, ClusterCards } from './ClusterCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const D1 = 'a'.repeat(64);
 const D2 = 'b'.repeat(64);
@@ -182,12 +183,17 @@ function routes(
 const sent = (calls: Call[], path: string, method = 'POST') =>
   calls.filter((c) => c.method === method && c.url === path);
 
-const renderCard = (s = src()) =>
-  render(
+const renderCard = async (s = src()) => {
+  const r = render(
     <DashWrap>
       <ClusterCard initial={s} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 
 beforeEach(async () => {
   stubViewport(1280);
@@ -204,8 +210,10 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     render(
       <DashWrap>
         <ClusterCards deviceId={80} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth();
     await waitFor(() =>
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
@@ -234,8 +242,10 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     render(
       <DashWrap>
         <ClusterCards deviceId={80} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('sto-card')).toBeNull();
     expect(screen.queryByText('x')).toBeNull();
@@ -246,8 +256,10 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     render(
       <DashWrap>
         <ClusterCards deviceId={80} />
+        <AuthResolved />
       </DashWrap>,
     );
+    await waitForAuth();
     const card = await screen.findByTestId('sto-card');
     expect(screen.getAllByTestId('sto-card')).toHaveLength(1);
     expect(within(card).getByTestId('sto-cluster')).toHaveTextContent('cluster1');
@@ -295,7 +307,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
       stale: true,
       collection: { ...src().collection!, state: 'blocked', error_class: 'excess_privileges' },
     });
-    renderCard(blocked);
+    await renderCard(blocked);
     expect(await screen.findByTestId('sto-blocked')).toHaveTextContent('Collection is blocked');
     expect(screen.queryByTestId('sto-stale')).toBeNull();
     expect(screen.getByTestId('vs-priv-blocking')).toHaveAttribute('data-blocking', 'true');
@@ -304,7 +316,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
 
   it('stale (collection not ok): the stale line', async () => {
     mockFetch(routes({}));
-    renderCard(src({ stale: true, collection: { ...src().collection!, state: 'failed' } }));
+    await renderCard(src({ stale: true, collection: { ...src().collection!, state: 'failed' } }));
     expect(await screen.findByTestId('sto-stale')).toHaveTextContent('may be out of date');
   });
 
@@ -326,7 +338,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
           : undefined,
       ),
     );
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     fireEvent.click(await screen.findByTestId('sto-accept'));
     const dlg = await screen.findByTestId('sto-accept-dialog');
     const go = within(dlg).getByTestId('sto-accept-do') as HTMLButtonElement;
@@ -366,7 +378,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
         return undefined;
       }),
     );
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     fireEvent.click(await screen.findByTestId('sto-accept'));
     const dlg = await screen.findByTestId('sto-accept-dialog');
     fireEvent.click(within(dlg).getByRole('checkbox'));
@@ -410,7 +422,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
           : undefined,
       ),
     );
-    renderCard(accepted);
+    await renderCard(accepted);
     fireEvent.click(await screen.findByTestId('sto-withdraw'));
     let dlg = await screen.findByTestId('sto-withdraw-dialog');
     fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
@@ -428,7 +440,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
 
   it('an old acceptance that does not cover today: said, accept offered again', async () => {
     mockFetch(routes({}));
-    renderCard(
+    await renderCard(
       src({
         privileges: excess(D2),
         risk: {
@@ -453,7 +465,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
           : undefined,
       ),
     );
-    renderCard(src({ privileges: priv({ state: 'unknown', method: 'none', notes: [] }) }));
+    await renderCard(src({ privileges: priv({ state: 'unknown', method: 'none', notes: [] }) }));
     expect(await screen.findByTestId('sto-mark')).toHaveAttribute(
       'data-mark',
       'privileges_unknown',
@@ -473,7 +485,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
           : undefined,
       ),
     );
-    renderCard();
+    await renderCard();
     fireEvent.click(await screen.findByTestId('sto-cap-edit'));
     const dlg = await screen.findByTestId('sto-setmax-dialog');
     const input = within(dlg).getByTestId('sto-setmax-input') as HTMLInputElement;
@@ -491,7 +503,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
 
   it('query_rows: the list is incomplete; the rows setting is named; no per-set edit', async () => {
     mockFetch(routes({}));
-    renderCard(
+    await renderCard(
       src({
         capped: [
           {
@@ -519,7 +531,8 @@ describe('[infra-S2] S2-F3 cluster card', () => {
 
   it('viewers: no check / accept / withdraw', async () => {
     mockFetch(routes({ role: 'viewer' }));
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await screen.findByTestId('sto-card');
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId('sto-check')).toBeNull();
@@ -536,7 +549,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     stubViewport(390);
     await i18n.changeLanguage('he');
     mockFetch(routes({ lang: 'he' }));
-    renderCard(src({ privileges: excess() }));
+    await renderCard(src({ privileges: excess() }));
     const card = await screen.findByTestId('sto-card');
     expect(screen.getByText('ONTAP של NetApp')).toBeInTheDocument();
     expect(within(card).getByTestId('sto-version')).toHaveAttribute('dir', 'ltr');

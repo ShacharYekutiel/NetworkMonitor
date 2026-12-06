@@ -104,6 +104,10 @@ function MembersDialog({ org, onClose }: { org: ExchangeOrg; onClose: () => void
   const [edited, setEdited] = useState<ExchangeBindChoice | null>(null);
   const rows = { servers: pv.data?.items ?? [] };
   const value = edited ?? initialExchangeChoice(rows);
+  // a created server goes to the organisation device's group, read by `dev`: until it has answered
+  // the body would carry no group_id (the server would pick another group), so confirm waits for it
+  const groupPending =
+    !dev.data && exchangeMembersBody(rows, value, null).some((i) => i.action === 'create');
   const confirm = useMutation({
     mutationFn: (items: ExchangeMemberItem[]) => exchangeApi.members(org.binding_id, items),
     onSuccess: (r) => {
@@ -139,7 +143,9 @@ function MembersDialog({ org, onClose }: { org: ExchangeOrg; onClose: () => void
           <Button onClick={onClose}>{ti('dash.set.cancel')}</Button>
           <Button
             variant="primary"
-            disabled={!pv.data || !rows.servers.length || exchangeBindInvalid(rows, value)}
+            disabled={
+              !pv.data || !rows.servers.length || exchangeBindInvalid(rows, value) || groupPending
+            }
             busy={confirm.isPending}
             onClick={() =>
               confirm.mutate(exchangeMembersBody(rows, value, dev.data?.group_id ?? null))
@@ -154,6 +160,7 @@ function MembersDialog({ org, onClose }: { org: ExchangeOrg; onClose: () => void
       <div className="grid gap-3">
         {pv.isLoading && <Loading />}
         <ErrorBox error={pv.error} />
+        <ErrorBox error={dev.error} />
         {pv.data && rows.servers.length === 0 && (
           <p className="m-0 text-[13.5px] text-ink-muted">{ti('s6.card.membersNone')}</p>
         )}

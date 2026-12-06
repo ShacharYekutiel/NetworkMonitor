@@ -14,8 +14,8 @@ import type {
   VsphereSource,
 } from '../../../api/infraVsphere';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
-import { useAuth } from '../../../hooks/auth';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
+import { AuthResolved, waitForAuth } from '../testAuth';
 import { clickWhenReady } from '../../../test/race';
 import { mkSource } from './__fixtures__/vms';
 import { sourceWarning, VcenterCard, VcenterCards } from './VcenterCard';
@@ -175,22 +175,11 @@ function routes(
 const posts = (calls: Call[], path: string, method = 'POST') =>
   calls.filter((c) => c.method === method && c.url === path);
 
-/** Rendered once the session is known (`/api/setup/status`, then `/api/auth/me`). */
-function AuthResolved() {
-  const { state, user } = useAuth();
-  return state === 'authenticated' ? (
-    <span data-testid="auth-resolved" data-role={user?.role} />
-  ) : null;
-}
-
 /**
  * The card renders at once from `initial`, but every admin control (check / accept / withdraw,
- * confirm hosts, conditions, rule actions) waits for `isAdmin`, i.e. for the two auth requests.
- * In the app nothing renders before that (AppRoutes shows Loading while auth is `loading`); here
- * DashWrap renders the card next to a still-loading AuthProvider. So wait until the session is
- * known, both for the admin tests (the controls are there) and the viewer test (their absence
- * means "viewer", not "not loaded yet"). Root cause of a one-off "Unable to find vc-accept"
- * (2026-12-06), see docs/dev/infra-team.md "Open test issues".
+ * confirm hosts, conditions, rule actions) waits for `isAdmin`: wait until the session is known
+ * (../testAuth.tsx). Root cause of a one-off "Unable to find vc-accept" (2026-12-06), see
+ * docs/dev/infra-team.md "Open test issues".
  */
 async function renderCard(source = src()) {
   const r = render(
@@ -199,7 +188,7 @@ async function renderCard(source = src()) {
       <AuthResolved />
     </DashWrap>,
   );
-  await screen.findByTestId('auth-resolved');
+  await waitForAuth();
   return r;
 }
 
@@ -414,8 +403,7 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
   it('viewers: no check / accept / withdraw / confirm hosts / rule actions', async () => {
     mockFetch(routes({ role: 'viewer', rules: [rule()] }));
     await renderCard(src({ privileges: excess() }));
-    // the session is known and it is a viewer: the absences below are the viewer's, not "loading"
-    expect(screen.getByTestId('auth-resolved')).toHaveAttribute('data-role', 'viewer');
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await screen.findByTestId('vc-rule');
     expect(screen.queryByTestId('vc-check')).toBeNull();
     expect(screen.queryByTestId('vc-accept')).toBeNull();

@@ -6,7 +6,14 @@
 // the device, the reason when nothing could be read, the `exchange_endpoints` companion offer on
 // `exchange_server`; he / en, phone.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import i18n from '../../../i18n';
 import type { BindingPreview } from '../../../api/infra';
 import type { ExchangePreview } from '../../../api/infraExchange';
@@ -262,6 +269,35 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
     });
     // members go after the binding
     expect(calls.findIndex((c) => c.url === MEMBERS)).toBeGreaterThan(calls.findIndex(isApply));
+  });
+
+  it("Apply waits for the organisation device's group when a server is created (never sent without it)", async () => {
+    const calls = flow([bindPreview(exPreview())], [{ status: 201, body: { id: 77 } }]);
+    // the organisation device (its group) answers only when the test says so
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/devices/8') await held;
+      return inner(input, init);
+    });
+    render();
+    const dlg = await openPreview();
+    await within(dlg).findByTestId('exchange-bind');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    // EX02 is created: Apply waits for the group
+    expect(within(dlg).getByTestId('bind-apply')).toBeDisabled();
+    release();
+    await waitFor(() => expect(within(dlg).getByTestId('bind-apply')).not.toBeDisabled());
+    fireEvent.click(within(dlg).getByTestId('bind-apply'));
+    await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
+    expect(
+      (calls.find((c) => c.url === MEMBERS)!.body as { items: { server: string }[] }).items.find(
+        (i) => i.server === 'EX02',
+      ),
+    ).toMatchObject({ action: 'create', group_id: 4 });
   });
 
   it('an ambiguous server linked needs a candidate chosen; then it is sent', async () => {

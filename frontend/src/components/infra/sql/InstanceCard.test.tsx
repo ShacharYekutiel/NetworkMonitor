@@ -13,6 +13,7 @@ import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
 import { InstanceCards, sqlSummaryOf } from './InstanceCard';
+import { AuthResolved, waitForAuth } from '../testAuth';
 
 const DIGEST = 'e'.repeat(64);
 const DIGEST2 = '3'.repeat(64);
@@ -173,12 +174,17 @@ function setup(
     return undefined;
   });
 }
-const show = () =>
-  render(
+const show = async () => {
+  const r = render(
     <DashWrap>
       <InstanceCards deviceId={8} />
+      <AuthResolved />
     </DashWrap>,
   );
+  // admin controls appear once the session is known (see ../testAuth.tsx)
+  await waitForAuth();
+  return r;
+};
 
 beforeEach(async () => {
   stubViewport(1280);
@@ -209,7 +215,7 @@ describe('[infra-S5] S5-F3 summary (pure)', () => {
 describe('[infra-S5] S5-F3 instance card', () => {
   it('OFF: no card, no request', async () => {
     const calls = setup({ on: false });
-    show();
+    await show();
     await waitFor(() =>
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
@@ -222,7 +228,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
 
   it('version and support, standalone; the summary linked to its sensors; read-only: no accept', async () => {
     setup();
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     expect(
       screen.getByRole('heading', { name: 'SQL Server (default instance)' }),
@@ -260,7 +266,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
         rollup('blocked_sessions', null, { last_check_at: null }),
       ],
     });
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     for (const id of ['backups', 'jobs', 'blocked']) {
       const r = await within(card).findByTestId(`sql-sum-${id}`);
@@ -280,7 +286,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
         },
       }),
     });
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     expect(
       screen.getByRole('heading', { name: 'SQL Server instance SQLEXPRESS' }),
@@ -295,12 +301,12 @@ describe('[infra-S5] S5-F3 instance card', () => {
 
   it('FCI: owner node from the cluster binding, or unknown without one', async () => {
     setup({ source: src({ topology: 'fci', fci_owner_node: 'NODE2' }) });
-    const v = show();
+    const v = await show();
     expect(await screen.findByTestId('sql-fci-owner')).toHaveTextContent('Owner node: NODE2');
     v.unmount();
     vi.unstubAllGlobals();
     setup({ source: src({ topology: 'fci', fci_owner_node: null }) });
-    show();
+    await show();
     expect(await screen.findByTestId('sql-fci-owner')).toHaveTextContent(
       'Owner node unknown: monitor the Windows cluster',
     );
@@ -313,7 +319,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
         ag: [{ ag: 'AG-Sales', device_id: 41, listener: 'sales-lsn.example.test' }],
       }),
     });
-    show();
+    await show();
     const item = await screen.findByTestId('sql-ag-item');
     expect(within(item).getByRole('link', { name: 'AG-Sales' })).toHaveAttribute(
       'href',
@@ -347,7 +353,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
       }
       return undefined;
     });
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     expect(within(card).getByTestId('sql-blocked')).toHaveTextContent('Collection waits');
     fireEvent.click(within(card).getByTestId('sql-accept'));
@@ -386,7 +392,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
         return { status: 200, body: src({ privileges: excess(DIGEST2) }) };
       return undefined;
     });
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     fireEvent.click(within(card).getByTestId('sql-withdraw'));
     const dlg = await screen.findByTestId('sql-withdraw-dialog');
@@ -401,7 +407,8 @@ describe('[infra-S5] S5-F3 instance card', () => {
 
   it('viewer: the card and the state, no actions', async () => {
     setup({ viewer: true, source: src({ privileges: excess() }) });
-    show();
+    await show();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     const card = await screen.findByTestId('sql-card');
     expect(within(card).getByTestId('sql-blocked')).toBeInTheDocument();
     expect(within(card).queryByRole('button')).toBeNull();
@@ -410,7 +417,7 @@ describe('[infra-S5] S5-F3 instance card', () => {
   it('Hebrew at phone width', async () => {
     stubViewport(390);
     setup({ lang: 'he', source: src({ topology: 'fci', fci_owner_node: 'NODE2' }) });
-    show();
+    await show();
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('sql-card');
     expect(
@@ -432,7 +439,7 @@ describe('[infra-S5] owner item 40: databases skipped by the rights check', () =
 
   it('the count with the setting linked (admin); none without the note', async () => {
     setup({ source: src({ privileges: skipped(12) }) });
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     const line = within(card).getByTestId('sql-dbs-skipped');
     expect(line).toHaveAttribute('data-n', '12');
@@ -447,14 +454,15 @@ describe('[infra-S5] owner item 40: databases skipped by the rights check', () =
 
   it('no note: no line', async () => {
     setup();
-    show();
+    await show();
     const card = await screen.findByTestId('sql-card');
     expect(within(card).queryByTestId('sql-dbs-skipped')).toBeNull();
   });
 
   it('viewer: the count, the setting named without a link; Hebrew', async () => {
     setup({ viewer: true, lang: 'he', source: src({ privileges: skipped(1) }) });
-    show();
+    await show();
+    await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
     await waitFor(() => expect(i18n.language).toBe('he'));
     const line = await screen.findByTestId('sql-dbs-skipped');
     expect(line).toHaveTextContent('מסד נתונים 1 לא נבדק בגלל כלל הדילוג:');
