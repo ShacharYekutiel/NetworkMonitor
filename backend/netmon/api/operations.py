@@ -658,6 +658,9 @@ async def download(op_id: int, request: Request, user: Viewer, rt: RT, session: 
     disposition = f'attachment; filename="{ascii_name}"'
     if ascii_name != name:
         disposition += f"; filename*=UTF-8''{quote(name)}"
+    # a slow GB-scale download must not hold a pooled DB connection ("idle in transaction")
+    # for the whole transfer; like `api/audit.py` export_audit
+    await session.close()
     return FileResponse(
         path,
         media_type=r.file_media_type or "application/octet-stream",
