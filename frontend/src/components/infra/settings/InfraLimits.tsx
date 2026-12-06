@@ -316,7 +316,11 @@ export function InfraLimits({ settings }: { settings: Settings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settings],
   );
-  const [values, setValues] = useState(initial);
+  // Only the user's unsaved edits are state; every other field shows the current settings answer.
+  // (Seeding a full copy once from the first answer left the rows a later area toggle adds without a
+  // value, and `values[key].trim()` below threw: the owner's blank page on a second infra switch.)
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const values = useMemo(() => ({ ...initial, ...edits }), [initial, edits]);
   const save = useSaveSettings();
   // [infra-S2] a link to one limit (`#infra-limit-<key>`) opens the section and scrolls to the row
   const ref = useRef<HTMLDetailsElement>(null);
@@ -331,7 +335,10 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   const errors = limitErrors(values, auto);
   const changed = limits.filter((l) => (values[l.key] ?? '') !== (initial[l.key] ?? ''));
   const body = Object.fromEntries(
-    changed.map((l) => [l.key, values[l.key].trim() === '' ? null : Number(values[l.key])]),
+    changed.map((l) => {
+      const v = (values[l.key] ?? '').trim();
+      return [l.key, v === '' ? null : Number(v)];
+    }),
   );
   const label = (k: string, kind: 'name' | 'why') => {
     const t = ti(`limits.${kind}.${k}`);
@@ -376,7 +383,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
                       step={1}
                       value={values[l.key] ?? ''}
                       placeholder={a ? ti('limits.automaticN', { n: fmt(a.value, lang) }) : undefined}
-                      onChange={(e) => setValues((v) => ({ ...v, [l.key]: e.target.value }))}
+                      onChange={(e) => setEdits((v) => ({ ...v, [l.key]: e.target.value }))}
                       aria-invalid={!!err || undefined}
                       className="max-w-[12rem]"
                     />
@@ -391,7 +398,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
                 {a && !empty && (
                   <p className="m-0 mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted" data-testid="limit-pinned">
                     {ti('limits.automaticIs', { n: fmt(a.value, lang) })}
-                    <Button size="sm" variant="ghost" onClick={() => setValues((v) => ({ ...v, [l.key]: '' }))} data-testid="limit-use-automatic">
+                    <Button size="sm" variant="ghost" onClick={() => setEdits((v) => ({ ...v, [l.key]: '' }))} data-testid="limit-use-automatic">
                       {ti('limits.useAutomatic')}
                     </Button>
                   </p>
@@ -411,12 +418,14 @@ export function InfraLimits({ settings }: { settings: Settings }) {
             variant="primary"
             disabled={!changed.length || Object.keys(errors).length > 0}
             busy={save.isPending}
-            onClick={() => save.mutate(body as unknown as SettingsInput)}
+            onClick={() =>
+              save.mutate(body as unknown as SettingsInput, { onSuccess: () => setEdits({}) })
+            }
             data-testid="limits-save"
           >
             {ti('limits.save')}
           </Button>
-          <Button disabled={!changed.length} onClick={() => setValues(initial)}>
+          <Button disabled={!changed.length} onClick={() => setEdits({})}>
             {ti('limits.reset')}
           </Button>
         </div>
