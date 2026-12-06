@@ -229,7 +229,17 @@ async def lock_for_delete(
     return r.first() is not None
 
 
-UNBIND_MAX_ROUNDS = 3  # device-locking rounds of an unbind whose plan deletes devices
+UNBIND_MAX_ROUNDS = 3  # device-locking rounds per attempt of an unbind whose plan names devices
+UNBIND_MAX_RESTARTS = 3  # whole-loop restarts (after a rollback) before 409 unbind_plan_changed
+UNBIND_BACKOFF_S = (0.05, 0.1, 0.2)  # before restart 1 / 2 / 3 (do not race the writer again)
+
+
+class UnbindRestart(Exception):  # noqa: N818 - a control-flow signal, not an error
+    """The unbind's plan moved (a device after the binding lock, or more device rounds than
+    `UNBIND_MAX_ROUNDS`): every lock was released (rollback); the caller restarts the whole
+    attempt from scratch (`api.bindings.delete_binding`), at most `UNBIND_MAX_RESTARTS` times."""
+
+
 UNBIND_PLAN_CHANGED_L10N = {
     "en": "The devices of this source changed while it was being removed. Try again.",
     "he": "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.",
@@ -237,7 +247,8 @@ UNBIND_PLAN_CHANGED_L10N = {
 
 
 def unbind_plan_changed(binding_id: int) -> Exception:
-    """`409 unbind_plan_changed`: the unbind's device plan kept changing (`lock_unbind`)."""
+    """`409 unbind_plan_changed`: the unbind's device plan kept changing through every restart
+    (`lock_unbind`, `UNBIND_MAX_RESTARTS`)."""
     from netmon.api.errors import ApiError
 
     msg = UNBIND_PLAN_CHANGED_L10N
@@ -262,9 +273,11 @@ async def lock_unbind(
     device locks — still devices before the binding and the leaves, so within the order: the
     rows a concurrent writer waits for are only ever devices we hold, and it holds no binding
     or leaf lock we need before its own device step. More than `max_rounds` device rounds (the
-    plan keeps growing), or a device appearing after the binding lock (devices may not be
-    locked after it): rollback and `409 unbind_plan_changed` (nothing deleted). None when the
-    binding is gone."""
+    plan keeps growing), or a device appearing after the binding lock (e.g. a promotion that
+    held the binding's KEY SHARE commits a new device while we wait for the binding; a device
+    may not be locked after the binding): rollback (every lock released) and `UnbindRestart` —
+    the caller restarts the whole attempt, bounded, and answers `409 unbind_plan_changed` only
+    when the restarts run out. None when the binding is gone."""
     locked: set[int] = set()  # every device locked (either mode)
     locked_gone: set[int] = set()  # the subset locked FOR UPDATE
     rounds = 0
@@ -280,7 +293,7 @@ async def lock_unbind(
         if new_gone or new_keep:
             if rounds >= max_rounds:
                 await session.rollback()
-                raise unbind_plan_changed(binding_id)
+                raise UnbindRestart(binding_id)
             rounds += 1
             await lock_devices_for_delete(session, new_keep, new_gone)
             locked |= new_keep | new_gone
@@ -296,7 +309,7 @@ async def lock_unbind(
         if {int(d) for d in (p.created if deletes_devices else [])} <= locked_gone:
             return p
         await session.rollback()  # a device after the binding lock would invert the order
-        raise unbind_plan_changed(binding_id)
+        raise UnbindRestart(binding_id)
 
 
 # ------------------------------------------------------------------ any binding: its root
