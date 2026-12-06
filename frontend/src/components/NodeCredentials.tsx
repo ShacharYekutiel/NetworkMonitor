@@ -1,5 +1,5 @@
 // [profiles] SNMP and SSH credential state of the group / device forms (modes + manual editors).
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CredentialKind, Device, Group } from '../api/types';
 import type { SshCredentials } from '../api/types3';
@@ -18,14 +18,17 @@ import { snmpFormFrom, snmpFormToInput, type SnmpFormState } from '../lib/snmp';
 import { CredentialModePicker, type PickerNode } from './CredentialModePicker';
 import { SnmpFields } from './SnmpEditor';
 import { SshFields } from './configbackup/SshEditor';
+import { useInitOnOpen } from '../hooks/initOnOpen';
 
 type Node = Group | Device;
 
 export type NodeCredentials = ReturnType<typeof useNodeCredentials>;
 
 /**
- * Form state of both kinds. `saved` follows the node prop and is replaced after a
- * "Copy into manual" (which the server saves at once).
+ * Form state of both kinds. `saved` is the node as it was when the form opened (the base of the
+ * request) and is replaced after a "Copy into manual" (which the server saves at once). Background
+ * updates of the node while the form is open never reset the choices or the typed values; only the
+ * origin line ("In effect: …") follows them, through `live`.
  */
 export function useNodeCredentials(node: Node | undefined, open: boolean) {
   const [saved, setSaved] = useState<Node | undefined>(node);
@@ -46,9 +49,9 @@ export function useNodeCredentials(node: Node | undefined, open: boolean) {
     }
   };
 
-  useEffect(() => {
-    if (open) reset(node, ['snmp', 'ssh']);
-  }, [open, node]);
+  useInitOnOpen(open, node?.id ?? null, () => reset(node, ['snmp', 'ssh']));
+  /** The newest data of the same node (display only). */
+  const live = node && saved && node.id === saved.id ? node : saved;
 
   const sshExisting: SshCredentials | null | undefined = saved?.ssh_credentials;
   const sshManualActive =
@@ -85,6 +88,7 @@ export function useNodeCredentials(node: Node | undefined, open: boolean) {
 
   return {
     saved,
+    live,
     snmpChoice,
     setSnmpChoice,
     sshChoice,
@@ -134,7 +138,7 @@ export function SnmpCredentialsSection({
         node={pickerNode(s, forGroup)}
         initialMode={nodeMode(s, 'snmp')}
         savedManual={hasSavedManual(s, 'snmp')}
-        origin={s?.effective_snmp}
+        origin={state.live?.effective_snmp}
         value={state.snmpChoice}
         onChange={state.setSnmpChoice}
         onCopied={(n) => state.reset(n, ['snmp'])}
@@ -169,7 +173,7 @@ export function SshCredentialsPicker({
       node={pickerNode(s, forGroup)}
       initialMode={nodeMode(s, 'ssh')}
       savedManual={hasSavedManual(s, 'ssh')}
-      origin={s?.effective_ssh}
+      origin={state.live?.effective_ssh}
       value={state.sshChoice}
       onChange={state.setSshChoice}
       onCopied={(n) => state.reset(n, ['ssh'])}
