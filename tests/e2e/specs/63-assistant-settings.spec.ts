@@ -15,7 +15,7 @@ import { setFeatures } from '../lib/lab3';
 import {
   AI_FEATURES, BEDROCK_PKI, CONN_NAME, IL_MODEL, MOCK_ENDPOINT, MODEL, PHASE3B, RA, akSettings, assistantFields, assistantSettings, audit,
   connections, e2eConnectionId, enableAssistant, ensureAdmin2, ensureConnection, mock, mockOverrides, pkiFile, raSettings, shot3b,
-  testConnection, tokenApi, uploadCert,
+  splitSettings, testConnection, tokenApi, uploadCert,
 } from '../lib/lab3b';
 
 // default mode (not serial): one worker runs the tests in order; a failure restarts the worker (beforeAll is
@@ -35,6 +35,29 @@ const GATED: [string, string, unknown?][] = [
 // contract ambiguity: data-model lists /api/assistant/knowledge as gated by `assistant`, api.md calls it a
 // "prepare" endpoint ("allowed while ai_knowledge OFF; needs assistant settings") -> accepted as prepare here
 const PREPARE: [string, string][] = [['GET', '/api/assistant/settings'], ['GET', '/api/assistant/usage'], ['GET', '/api/assistant/knowledge']];
+
+/**
+ * [1.9.0] Switch the E2E connection to Roles Anywhere *before* key material is stored on it. Stored credentials are
+ * bound to the endpoint overrides they were saved with: moving an access-key connection that already holds a
+ * certificate (or a pending CSR key) onto Roles Anywhere while overrides are configured is refused with
+ * `422 credentials_required_for_endpoint_change` (api.md "Endpoint change → stored credentials entered again"). If
+ * that happens (a re-run on a dirty lab), take the documented way: delete the certificate / CSR, save, and the
+ * caller uploads again. Called while the assistant is OFF (beforeAll), so no `test_required`.
+ */
+async function useRolesAnywhere(): Promise<void> {
+  const conn = splitSettings(raSettings()).conn!;
+  const id = await e2eConnectionId(api);
+  let r = await raw(api, 'PATCH', `/api/aws/connections/${id}`, conn);
+  if (r.status === 422 && r.body?.error?.code === 'credentials_required_for_endpoint_change') {
+    for (const part of ['cert', 'cert/csr']) {
+      const d = await raw(api, 'DELETE', `/api/aws/connections/${id}/${part}`);
+      expect(d.status, `delete ${part}: ${d.text}`).toBe(204);
+    }
+    r = await raw(api, 'PATCH', `/api/aws/connections/${id}`, conn);
+  }
+  expect(r.status, `switch the E2E connection to Roles Anywhere: ${r.text}`).toBe(200);
+  expect(r.body.auth_mode).toBe('roles_anywhere');
+}
 
 test.beforeAll(async () => {
   api = await apiAs();
@@ -135,6 +158,8 @@ test('Test with a bad secret -> aws_auth_failed (mock saw InvalidSignatureExcept
 });
 
 test('certificate upload: invalid ones refused (422), .pfx accepted, metadata only (never the key), audited', async () => {
+  // [1.9.0] Roles Anywhere first, then the certificate (the key is stored with the saved overrides)
+  await useRolesAnywhere();
   const m = manifest();
   const cases: [string, Parameters<typeof uploadCert>[2], string][] = [
     ['leaf-catrue', {}, 'invalid_certificate'],
@@ -175,6 +200,7 @@ test('certificate upload: invalid ones refused (422), .pfx accepted, metadata on
 });
 
 test('CSR flow (owner decision): key generated on the server, CSR downloaded, issued certificate uploaded alone', async () => {
+  await useRolesAnywhere(); // [1.9.0] before the server generates the key (no-op after the previous test)
   const id = await e2eConnectionId(api);
   const r = await raw(api, 'POST', `/api/aws/connections/${id}/cert/csr`, { common_name: 'netmonitor.example.net', key_type: 'rsa', key_size: 2048, organization: null, organizational_unit: null });
   expect(r.status, r.text).toBe(200);
@@ -217,6 +243,7 @@ test('CSR flow (owner decision): key generated on the server, CSR downloaded, is
 test('UI: Roles Anywhere Test passes -> switch unlocks -> ON; nav appears; editing the region locks it again', async ({ page }) => {
   test.setTimeout(120_000);
   await setFeatures(api, { audit: true });
+  await useRolesAnywhere(); // [1.9.0] no-op when the previous tests left it on Roles Anywhere
   if (!(await e2eConn())?.certificate) expect((await uploadCert(api, 'leaf-rsa', { pfx: true })).status).toBe(200);
   await api.put('/api/assistant/settings', await assistantFields(api, raSettings()));
   await mock.clearRequests();
