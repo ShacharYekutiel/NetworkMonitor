@@ -486,9 +486,12 @@ async def test_lock_watchdog(databases, tmp_path) -> None:  # type: ignore[no-un
         async def kill_lock_backend() -> None:
             conn = await asyncpg.connect(url)
             try:
+                # this database only: the session runtime `rt` holds the same lock id in the
+                # main test database (tests/test_150_timescale_update.py, _kill_lock_backend)
                 await conn.execute(
                     "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' "
-                    "AND objid = $1",
+                    "AND objid = $1 AND database = "
+                    "(SELECT oid FROM pg_database WHERE datname = current_database())",
                     ADVISORY_LOCK_ID,
                 )
             finally:
