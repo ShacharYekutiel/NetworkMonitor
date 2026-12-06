@@ -4,11 +4,11 @@
 //
 // Ports and URLs come from tests/e2e/run.sh. Senders bind 127.0.0.x source addresses (Linux routes 127/8 to
 // lo), so 127.0.0.81 is "port-aos" of the 2b-2 ports lab.
-import { expect, request as pwRequest, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, BASE_URL, uid } from './helpers';
+import { Api, BASE_URL, uid, newApiContext } from './helpers';
 import { PY, SIM_DIR, raw } from './lab';
 import { LAB_DIR } from './lab2b';
 
@@ -282,7 +282,7 @@ export function ldapConfig(over: Record<string, unknown> = {}): Record<string, u
 
 /** Login with a fresh cookie jar; returns status + body (never throws). */
 export async function tryLogin(username: string, password: string): Promise<{ status: number; body: any; ms: number; api: Api }> {
-  const ctx = await pwRequest.newContext({ baseURL: BASE_URL });
+  const ctx = await newApiContext({ baseURL: BASE_URL });
   const a = new Api(ctx);
   const t0 = Date.now();
   const r = await raw(a, 'POST', '/api/auth/login', { username, password });

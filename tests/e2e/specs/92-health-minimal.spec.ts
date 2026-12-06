@@ -3,8 +3,8 @@
 // receivers, Kerberos, assistant, test mode) are at GET /api/health/details for any signed-in user
 // or API token; the Settings page subtitle still shows them; the login page needs none of them.
 import { randomUUID } from 'node:crypto';
-import { expect, request as pwRequest, test } from '@playwright/test';
-import { Api, BASE_URL, apiAs, loginViaApi, uid } from '../lib/helpers';
+import { expect, test } from '@playwright/test';
+import { Api, BASE_URL, apiAs, loginViaApi, uid, newApiContext } from '../lib/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -40,7 +40,7 @@ test.afterAll(async () => {
 });
 
 test('anonymous /api/health: exactly {"status": "ok"}; /api/health/details: 401', async () => {
-  const anon = await pwRequest.newContext({ baseURL: BASE_URL });
+  const anon = await newApiContext({ baseURL: BASE_URL });
   const r = await anon.get('/api/health');
   expect(r.status()).toBe(200);
   expect(await r.json()).toEqual({ status: 'ok' });
@@ -74,7 +74,7 @@ test('signed-in admin and viewer, and a viewer API token, get the details', asyn
   }
   const tok = await v.post('/api/tokens', { name: uid('health'), role: 'viewer' });
   tokenId = tok.item.id;
-  const bearer = await pwRequest.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${tok.token}` } });
+  const bearer = await newApiContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${tok.token}` } });
   const r = await bearer.get('/api/health/details');
   expect(r.status()).toBe(200);
   expect(Object.keys(await r.json()).sort()).toEqual(DETAIL_KEYS);
