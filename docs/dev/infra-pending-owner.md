@@ -908,3 +908,7 @@ more. NetworkMonitor never creates jobs. Today the product's "login privileges" 
 visible where you check the login, without blocking anything.
 
 **Provisional default:** b. Reversible: one information line in the report; no data and no grants change.
+
+**Decided by the owner: ב** (b), 2026-12-06. The role stays in the read-access setup; the information line
+(`agent_own_jobs`) is shown in the login's privilege report and in the SQL Server connection test, and the setup guide
+(`docs/setup/sqlserver-read-access.*`) says the same.

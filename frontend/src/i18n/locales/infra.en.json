@@ -670,7 +670,8 @@
       "next": "Next",
       "empty": "No rows.",
       "rows_one": "1 row",
-      "rows_other": "{{count}} rows"
+      "rows_other": "{{count}} rows",
+      "backedByAmbiguous": "matches more than one object; the first one is shown"
     },
     "bind": {
       "none": "No service templates are bound to this device.",
@@ -1693,6 +1694,18 @@
         "uac_filtered": {
           "title": "Information: a local administrator whose remote rights are filtered",
           "body": "The account is a member of the local Administrators group, but Windows (UAC) gives remote sign-ins a filtered token. It is reported as an excess right all the same: the filter can be switched off on the server."
+        },
+        "cluster_access_unknown": {
+          "title": "Information: the account's access to the cluster could not be read",
+          "body": "The account's rights on the failover cluster itself (its security settings) could not be read, so whether the account can change the cluster is not known. Collection continues; check the cluster's permissions in Failover Cluster Manager."
+        },
+        "cluster_access_via_group_unknown": {
+          "title": "Information: a group has full access to the cluster",
+          "body": "The cluster gives full access to a group, not to this account by name. Whether the account is a member of that group cannot be told from here; check the group and the cluster's permissions in Failover Cluster Manager."
+        },
+        "agent_own_jobs": {
+          "title": "Information: the login's SQL Agent role also lets it manage its own jobs",
+          "body": "This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs. The role is what lets it read the job history."
         }
       }
     },

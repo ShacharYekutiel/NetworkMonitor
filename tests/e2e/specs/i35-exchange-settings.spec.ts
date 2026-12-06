@@ -327,7 +327,9 @@ test('members entered by a short name: spn_unknown naming HTTP/<short> (not auth
   const f = await shortNameFailure();
   expect(f.status, f.body).toBe(502);
   expect({ step: f.detail.step, reason: f.detail.reason }, f.body).toEqual({ step: 'auth', reason: 'spn_unknown' });
-  expect(f.detail.message_l10n.en, f.body).toMatch(/the KDC does not know the service principal HTTP\/qa-exse-0[12](@EXAMPLE\.TEST)?$/);
+  expect(f.detail.message_l10n.en, f.body).toMatch(/^the KDC does not know the service principal HTTP\/qa-exse-0[12](@EXAMPLE\.TEST)?\. /);
+  // the network lead's hint: enter the device by its FQDN (as the UI's krb.fqdnHint)
+  expect(f.detail.message_l10n.en, f.body).toContain('register the device by its full DNS name (FQDN), e.g. HTTP/<fqdn>');
   expect(f.body).not.toContain(lab!.psrp.password);
   // the organisation's bind preview while they are short: the warning, never a block
   const pv = await withShortNames(() => admin.patch(`/api/bindings/${lab!.binding}`, { params, dry_run: true }));
@@ -335,15 +337,18 @@ test('members entered by a short name: spn_unknown naming HTTP/<short> (not auth
   expect(await psrpTest(psrpCredentials(lab!.psrp)).then((r) => r.status())).toBe(200);
 });
 
-// DEFECT_KRB_SPN_HE (reported, network lead's FQDN check): api.md § [infra-S6] — the PSRP test's `502
-// message_l10n.he` is "the Kerberos reasons' own" Hebrew text (e9ea43f: kerberos.HE). For spn_unknown it is the step's
-// Hebrew with the English detail ("שלב האימות נכשל: the KDC does not know the service principal HTTP/qa-exse-01").
-// Expected to fail until fixed (then remove `test.fail`).
-test('known defect: the short-name error has its own Hebrew text (DEFECT_KRB_SPN_HE)', async () => {
-  test.fail(true, 'DEFECT_KRB_SPN_HE: message_l10n.he of spn_unknown is the step text + the English detail');
+// DEFECT_KRB_SPN_HE (fixed): api.md § [infra-S6] — the PSRP test's `502 message_l10n.he` is the Kerberos reason's own
+// Hebrew text (kerberos.HE, kept through the WS-Man handshake): for spn_unknown it names the principal and adds the
+// FQDN hint, never the step's Hebrew with the English detail ("שלב האימות נכשל: the KDC does not know …").
+test('the short-name error has its own Hebrew text: the principal and the FQDN hint (DEFECT_KRB_SPN_HE)', async () => {
   test.setTimeout(120_000);
   const f = await shortNameFailure();
   expect(f.detail?.reason, f.body).toBe('spn_unknown');
-  expect(f.detail.message_l10n.he).not.toContain('the KDC does not know');
-  expect(f.detail.message_l10n.he).toMatch(/HTTP\/qa-exse-0[12]/);
+  const he: string = f.detail.message_l10n.he;
+  expect(he, f.body).toMatch(/^ה-KDC אינו מכיר את שם השירות \u200eHTTP\/qa-exse-0[12](@EXAMPLE\.TEST)?\u200e\. /);
+  expect(he, f.body).toContain('רשמו את ההתקן לפי שם ה-DNS המלא שלו (FQDN)');
+  expect(he, f.body).toContain('HTTP/<fqdn>');
+  expect(he, f.body).not.toContain('שלב האימות נכשל');
+  expect(he, f.body).not.toContain('the KDC does not know');
+  expect(f.body).not.toContain(lab!.psrp.password);
 });

@@ -7148,6 +7148,15 @@ Read at the connection test, the bind preview, the first connect of a session an
   database since 2016 (`VIEW ANY COLUMN ENCRYPTION KEY DEFINITION`, `VIEW ANY COLUMN MASTER KEY DEFINITION`) and the
   2022 split names (`VIEW DATABASE PERFORMANCE STATE`, `VIEW DATABASE SECURITY STATE`) → excess entry `<db>:
   <permission>`. (A `VIEW` permission reads metadata or state; none can change anything.)
+- **[infra-owner] (owner item 58, decided ב (b); 68b24b14)** in `msdb` only, run after our existing `USE msdb` of the
+  per-database step (statement id **`agent_roles`**): `IS_ROLEMEMBER('SQLAgentUserRole' | 'SQLAgentReaderRole' |
+  'SQLAgentOperatorRole')` (follows nesting) → if any is 1, the **information note `agent_own_jobs`** (the role also lets
+  the login create and run its own Agent jobs, which run with its own rights). Never an excess entry, not in the digest,
+  never blocking. Not sent when `msdb` is skipped by the item-40 rule `infra_sql_privilege_skip_dbs` (no `USE`, no
+  note); a refused or failed read gives no note. Shown in the `db` connection test result and the bind dialog's report.
+Other notes: `database_unreadable: <db>`, `databases_skipped: <count>` (item 40). Each excess entry's en / he text
+(`excess[].privilege_l10n`, api.md [infra-S1] Types) is derived at read time from the stored English entry
+(`infra/privileges/entries.py`, tables in `sql/privileges.py` `ENTRIES`); stored entries and digests unchanged.
 Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_sql_sources`, key
 `binding_id`), protection `infra_sql_block_excess_privileges` (ON). Unreadable → `unknown` (warning only).
 

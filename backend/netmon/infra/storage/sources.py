@@ -97,14 +97,29 @@ async def storage_binding(session: Any, binding_id: int) -> Any:
     return b
 
 
+def entry_texts() -> tuple[Any, ...]:
+    """The en / he texts of the entries of the reports shown through `privileges_out`: ONTAP
+    (S2) and WinRM (S3, with the S4 cluster entry)."""
+    from netmon.infra.rest.ontap_privileges import ENTRIES as ONTAP
+    from netmon.infra.winrm.privileges import ENTRIES as WINRM
+
+    return (ONTAP, WINRM)
+
+
 def message_l10n(rep: Mapping[str, Any]) -> dict[str, str]:
+    from netmon.infra.privileges import entries
+
     state = rep.get("state")
     if state == "excess":
-        ids = [str(e.get("privilege")) for e in rep.get("excess") or []]
-        shown = ", ".join(ids[:5]) + ("…" if len(ids) > 5 else "")
+        ex = list(rep.get("excess") or [])
+
+        def shown(lang: str) -> str:
+            ids = entries.shown(ex[:5], entry_texts(), lang)
+            return ", ".join(ids) + ("…" if len(ex) > 5 else "")
+
         return {
-            "en": f"The account has {len(ids)} rights beyond read: {shown}",
-            "he": f"לחשבון יש {len(ids)} הרשאות מעבר לקריאה: {shown}",
+            "en": f"The account has {len(ex)} rights beyond read: {shown('en')}",
+            "he": f"לחשבון יש {len(ex)} הרשאות מעבר לקריאה: {shown('he')}",
         }
     if state == "unknown":
         return {
@@ -117,11 +132,14 @@ def message_l10n(rep: Mapping[str, Any]) -> dict[str, str]:
 
 
 def privileges_out(rep: Mapping[str, Any], blocking_now: bool, admin: bool) -> dict[str, Any]:
-    """api.md `PrivilegeReport` with `notes` ([infra-S2])."""
+    """api.md `PrivilegeReport` with `notes` ([infra-S2]); each `excess` entry with its
+    `privilege_l10n` (read time, `privileges.entries`)."""
+    from netmon.infra.privileges import entries
+
     return {
         "state": rep.get("state") or "not_checked",
         "method": rep.get("method"),
-        "excess": list(rep.get("excess") or []) if admin else [],
+        "excess": entries.with_l10n(rep.get("excess") or [], entry_texts()) if admin else [],
         "digest": rep.get("digest"),
         "checked_at": rep.get("checked_at"),
         "blocking": bool(blocking_now),

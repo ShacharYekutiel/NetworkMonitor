@@ -261,11 +261,14 @@ export function EventSource({ ev }: { ev: NmEvent }) {
  * [grouping] `notification_held` / `alert_grouped` lines are built from their columns.
  */
 export function useEventMessage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const localize = useLocalizeMessage();
   return (ev: NmEvent): string => {
     const grouping = groupingEventText(t, ev);
     if (grouping !== null) return grouping;
+    // [infra] the server's own text in the viewer's language (`message_l10n`), else `message`
+    const own = ev.message_l10n?.[i18n.language.startsWith('he') ? 'he' : 'en'];
+    if (own) return own;
     if (ev.kind !== 'sensor_flapping') return localize(ev.message);
     const status = ev.new_status ? t(`status.${ev.new_status}`) : '';
     return t(ev.flap_end ? 'noise.flapEnded' : 'noise.flapOngoing', {

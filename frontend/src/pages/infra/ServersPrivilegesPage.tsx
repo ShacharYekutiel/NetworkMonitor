@@ -11,11 +11,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { qkServers, serversApi, type WinrmHost } from '../../api/infraServers';
 import { ServerStackIcon } from '../../components/icons';
 import { EmptyState } from '../../components/kit';
 import { StatusGlyph } from '../../components/Status';
-import { PrivilegeBadge } from '../../components/infra/vsphere/PrivilegeReport';
+import { PrivilegeBadge, privilegeText } from '../../components/infra/vsphere/PrivilegeReport';
 import {
   Button,
   buttonClass,
@@ -101,6 +102,7 @@ function BulkDialog({
   onDone: () => void;
 }) {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   const [sure, setSure] = useState(false);
   const [result, setResult] = useState<{ accepted: number[]; refused: Refused[] } | null>(null);
   const names = new Map(hosts.map((h) => [h.device_id, h.device_name]));
@@ -179,7 +181,7 @@ function BulkDialog({
                   <bdi dir="auto">{h.device_name}</bdi>
                 </span>
                 <span className="text-ink-muted">
-                  {h.privileges.excess.map((x) => x.privilege).join(' · ')}
+                  {h.privileges.excess.map((x) => privilegeText(x, i18n.language)).join(' · ')}
                 </span>
                 <code
                   dir="ltr"
@@ -202,6 +204,7 @@ function BulkDialog({
 
 export function ServersPrivilegesPage() {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
   const [state, setState] = useState<ServerState>('blocked');
@@ -357,7 +360,9 @@ export function ServersPrivilegesPage() {
                         <span
                           className={cx('text-[13px]', blocked ? 'text-status-down' : 'text-ink')}
                         >
-                          {h.privileges.excess.map((x) => x.privilege).join(' · ')}
+                          {h.privileges.excess
+                            .map((x) => privilegeText(x, i18n.language))
+                            .join(' · ')}
                         </span>
                       )}
                     </div>

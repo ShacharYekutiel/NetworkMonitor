@@ -19,9 +19,9 @@ Column names are the shipped statements' result names (snake_case, ``AS product_
   master_files / dm_os_volume_stats + dm_db_log_stats ≥ 13.0.5026 or the perf-counter fallback +
   msdb backupset): state, recovery model, log reuse wait, size, volume free, log used %, and the
   last full / differential / log backup times (NULL when there is none).
-- Per-database tables (``PER_DATABASE``: ``db_roles``, ``db_permissions``) are answered with the
-  rows of the connection's current database only (``DB_NAME()``: LOGIN7's database or the last
-  ``USE [x];``), as the real per-database reads return them.
+- Per-database tables (``PER_DATABASE``: ``db_roles``, ``db_permissions``, ``agent_roles``) are
+  answered with the rows of the connection's current database only (``DB_NAME()``: LOGIN7's
+  database or the last ``USE [x];``), as the real per-database reads return them.
 - ``IS_SRVROLEMEMBER`` / ``IS_ROLEMEMBER`` results are ints 1 / 0, as on the server.
 
 Dynamic columns filled by the stub per connection: ``encrypt_option`` ("TRUE" / "FALSE").
@@ -104,7 +104,7 @@ READ_SERVER_PERMS = (
 READ_DB_PERMS = ("CONNECT", "SELECT", "VIEW DATABASE STATE", "VIEW DEFINITION")
 USER_DBS = ("qa_app", "qa_reports")
 PERMISSION_DENIED = (229, 14, "The SELECT permission was denied on the object.")
-PER_DATABASE = frozenset({"db_roles", "db_permissions"})
+PER_DATABASE = frozenset({"db_roles", "db_permissions", "agent_roles"})
 INVALID_OBJECT = (208, 16, "Invalid object name.")
 
 
@@ -221,6 +221,7 @@ def _privileges(profile: str) -> dict[str, Any]:
                 "privilege_databases",
                 "db_roles",
                 "db_permissions",
+                "agent_roles",
             )
         }
     roles = {r: int(profile == "sysadmin") for r in SERVER_ROLES}
@@ -254,6 +255,16 @@ def _privileges(profile: str) -> dict[str, Any]:
         "privilege_databases": [{"name": n} for n in online_databases()],
         "db_roles": db_roles,
         "db_permissions": db_perms,
+        # owner item 58: msdb's SQL Agent roles, as the setup guide grants them (SQLAgentReaderRole,
+        # which IS_ROLEMEMBER also reports as SQLAgentUserRole); a sysadmin is in every role
+        "agent_roles": [
+            {
+                "database_name": "msdb",
+                "SQLAgentUserRole": 1,
+                "SQLAgentReaderRole": 1,
+                "SQLAgentOperatorRole": int(profile == "sysadmin"),
+            }
+        ],
     }
 
 

@@ -474,8 +474,19 @@ def sensor_out(
     }
 
 
+def _event_message_l10n(e: Any) -> dict[str, str] | None:
+    """[infra] `{en, he}` of an event whose stored (English) message the server can say in both
+    languages, read from the message at read time; None for every other event (the client shows
+    `message`). Today: `infra_attr_change`."""
+    if e.kind == "infra_attr_change":
+        from netmon.infra.sets.attrs import message_l10n_of
+
+        return message_l10n_of(e.message or "")
+    return None
+
+
 def event_out(e: Any) -> dict[str, Any]:
-    return {
+    out = {
         "id": e.id,
         "time": iso(e.time),
         "kind": e.kind,
@@ -500,6 +511,13 @@ def event_out(e: Any) -> dict[str, Any]:
         "hold_until": iso(getattr(e, "hold_until", None)),
         "cause_event_id": getattr(e, "cause_event_id", None),
     }
+    # [infra] the server's own text in en / he, built at read time from the stored English
+    # message; only for the infra kinds that have one, absent otherwise (api.md [infra-F0]: an
+    # infra key is never added to a network object)
+    l10n = _event_message_l10n(e)
+    if l10n is not None:
+        out["message_l10n"] = l10n
+    return out
 
 
 def public_channel_config(type_: str, config: dict[str, Any]) -> dict[str, Any]:
