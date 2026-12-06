@@ -33,6 +33,11 @@ KDC_SH = REPO / "tests" / "sim" / "kdc" / "setup_kdc.sh"
 MIT = "Major (851968): Unspecified GSS failure.  Minor code may provide more information, "
 
 
+def spn(principal: str) -> str:
+    """The `spn_unknown` English text for `principal` (the hint names its service class)."""
+    return k.SPN_UNKNOWN.format(principal=principal, service=principal.split("/", 1)[0])
+
+
 # ---------------------------------------------------------------- pure
 @pytest.mark.parametrize(
     ("text", "principal"),
@@ -49,18 +54,18 @@ def test_spn_unknown_names_the_requested_principal(text: str, principal: str) ->
     for code in (k.KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN, None, 100005):  # by code, or by the text
         err = k.error_of(code, text, "exch01")
         assert err.reason == "spn_unknown"
-        assert err.message == f"the KDC does not know the service principal {principal}"
+        assert err.message == spn(principal)
         assert principal in (err.message_he or "") and HEBREW.search(err.message_he or "")
 
 
 def test_spn_unknown_falls_back_to_the_service_name() -> None:
     err = k.error_of(k.KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN, "", "exch01.corp.example")
-    assert err.message == "the KDC does not know the service principal HTTP/exch01.corp.example"
+    assert err.message == spn("HTTP/exch01.corp.example")
     err = k.error_of(k.KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN, "x", "sql01", "MSSQLSvc/sql01:1433")
-    assert err.message.endswith(" MSSQLSvc/sql01:1433")
+    assert err.message == spn("MSSQLSvc/sql01:1433") and "e.g. MSSQLSvc/<fqdn>" in err.message
     # an unparsable (or hostile) text never reaches the message
     err = k.error_of(None, "Server a b\nc not found in Kerberos database", "srv.example")
-    assert err.reason == "spn_unknown" and err.message.endswith(" HTTP/srv.example")
+    assert err.reason == "spn_unknown" and err.message == spn("HTTP/srv.example")
     # the client is not a server
     err = k.error_of(None, "Client nobody@EXAMPLE.TEST not found in Kerberos database", "x.y")
     assert err.reason == "auth_failed" and "nobody" not in err.message
@@ -69,9 +74,7 @@ def test_spn_unknown_falls_back_to_the_service_name() -> None:
 def test_no_default_realm_with_a_short_name() -> None:
     text = MIT + "Minor (100005): Configuration file does not specify default realm"
     err = k.error_of(100005, text, "exch01")
-    assert (err.reason, err.message) == (
-        "spn_unknown", "the KDC does not know the service principal HTTP/exch01"
-    )  # fmt: skip
+    assert (err.reason, err.message) == ("spn_unknown", spn("HTTP/exch01"))
     # an FQDN (or no host): not this case
     assert k.error_of(100005, text, "exch01.corp.example").reason == "auth_failed"
     assert k.error_of(100005, text, "").reason == "auth_failed"
@@ -95,9 +98,12 @@ def test_every_kerberos_text_has_hebrew() -> None:
     with pytest.raises(k.KerberosError) as ip:
         k.spn_host("10.0.0.5", None)
     assert ip.value.message_he and HEBREW.search(ip.value.message_he)
-    # a text without a Hebrew one: l10n falls back to the English
+    # a text without a Hebrew one: l10n gives the reason's own Hebrew, the English only when the
+    # reason is not a Kerberos one
     e = k.KerberosError("auth_failed", "kerberos failed: GSSError")
-    assert e.message_he is None and e.l10n()["he"] == "kerberos failed: GSSError"
+    assert e.message_he is None and e.l10n()["he"] == k.REASON_TEXTS["auth_failed"]["he"]
+    e = k.KerberosError("odd_reason", "kerberos failed: GSSError")
+    assert e.l10n()["he"] == "kerberos failed: GSSError"
 
 
 def test_psrp_test_error_hebrew() -> None:
@@ -185,15 +191,15 @@ def test_kdc_short_name_with_a_search_domain(kdc: Path, tmp_path: Path) -> None:
     # before: krb5 asked for a name nobody entered, and the error now says which
     want = "HTTP/localhost.example.test@EXAMPLE.TEST"
     assert before["reason"] == "spn_unknown"
-    assert before["en"] == f"the KDC does not know the service principal {want}"
+    assert before["en"] == spn(want)
     assert want in before["he"] and HEBREW.search(before["he"])
     # the product's file (infra realm: qualify_shortname = ""): HTTP/localhost, as entered
     assert _gss(kdc, tmp_path, "product", "localhost") == {"ok": True}
     # a short name the KDC does not know: spn_unknown (not the back-off class auth_failed)
     miss = _gss(kdc, tmp_path, "product", "exch01")
     assert miss["reason"] == "spn_unknown"
-    assert miss["en"] == "the KDC does not know the service principal HTTP/exch01"
+    assert miss["en"] == spn("HTTP/exch01")
     # an FQDN the KDC does not know: MIT names it, realm included
     miss = _gss(kdc, tmp_path, "product", "exch01.example.test")
     assert miss["reason"] == "spn_unknown"
-    assert miss["en"].endswith(" HTTP/exch01.example.test@EXAMPLE.TEST")
+    assert miss["en"] == spn("HTTP/exch01.example.test@EXAMPLE.TEST")

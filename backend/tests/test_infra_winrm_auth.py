@@ -403,8 +403,8 @@ def test_kerberos_reasons_from_spnego_texts(text: str, reason: str) -> None:
     assert err.reason == reason
     if reason == "spn_unknown":
         # [infra-S6] the principal krb5 asked for, as MIT's text names it (realm included)
-        assert err.message == (
-            "the KDC does not know the service principal HTTP/nosuch.example.test@EXAMPLE.TEST"
+        assert err.message.startswith(
+            "the KDC does not know the service principal HTTP/nosuch.example.test@EXAMPLE.TEST. "
         )
 
 

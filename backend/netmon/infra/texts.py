@@ -375,10 +375,12 @@ WINRM_REASONS: dict[str, L10n] = {
         "he": "‏Kerberos של SSO פעיל, ולכן KDC לא מחופש ב-DNS: יש להזין את ה-KDC בפרטי הגישה",
     },
     "spn_unknown": {
-        "en": "The KDC does not know the server's service name (HTTP/<host>): check the host "
-        "name or set the SPN host in the credential",
-        "he": "ה-KDC לא מכיר את שם השירות של השרת (HTTP/<host>): יש לבדוק את שם המארח או "
-        "להגדיר את מארח ה-SPN בפרטי הגישה",
+        "en": "The KDC does not know the server's service name (HTTP/<host>). The KDC knows a "
+        "server's service principal under its full DNS name (FQDN) only: register the device by "
+        "its full DNS name (FQDN), or set the SPN host in the credential",
+        "he": "ה-KDC לא מכיר את שם השירות של השרת (HTTP/<host>). ה-KDC מכיר את שם השירות של "
+        "שרת לפי שם ה-DNS המלא שלו (FQDN) בלבד: רשמו את ההתקן לפי שם ה-DNS המלא שלו (FQDN), "
+        "או הגדירו את מארח ה-SPN בפרטי הגישה",
     },
     "realm_unknown": {
         "en": "No KDC is known for the realm: enter the realm's KDC in the credential",

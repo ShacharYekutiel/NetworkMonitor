@@ -17,11 +17,13 @@ from typing import Any
 from netmon.infra.psrp import privileges
 from netmon.infra.psrp.client import PsrpError
 from netmon.infra.psrp.session import PsrpLimits, PsrpSession, Server, _psrp_error
+from netmon.infra.winrm import kerberos
 
 STEPS = ("resolve", "connect", "tls", "auth", "runspace", "commands")
 
 # [infra-S6] `message_l10n.he` of the 502: a Kerberos failure brings its own Hebrew
-# (`kerberos.HE`); our fixed texts below; else the reason's text; else the step's, with the
+# (`kerberos.HE`, kept through WsmanError / AuthRefused); our fixed texts below; else the reason's
+# text (ours, or the Kerberos reason's own `kerberos.REASON_TEXTS`); else the step's, with the
 # (sanitised) English detail after it
 HE: dict[str, str] = {
     "the PSRP library is not installed": "ספריית PSRP אינה מותקנת",
@@ -61,6 +63,8 @@ def hebrew(step: str, reason: str, message: str) -> str:
         return HE[message]
     if reason in REASON_HE:
         return REASON_HE[reason]
+    if (krb := kerberos.reason_he(reason)) is not None:
+        return krb
     return f"שלב {STEP_HE.get(step, step)} נכשל: \u200e{message}"
 
 

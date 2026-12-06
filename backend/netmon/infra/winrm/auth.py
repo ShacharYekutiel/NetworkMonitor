@@ -55,12 +55,15 @@ class AuthRefused(Exception):
     """A credential this installation / policy refuses: `step`, `error_class` (the collection
     state), `reason` (IT.8.7, for the connection test)."""
 
-    def __init__(self, step: str, error_class: str, reason: str, message: str) -> None:
+    def __init__(
+        self, step: str, error_class: str, reason: str, message: str, message_he: str | None = None
+    ) -> None:
         super().__init__(message)
         self.step = step
         self.error_class = error_class
         self.reason = reason
         self.message = message
+        self.message_he = message_he  # [infra-S6] a Kerberos text's own Hebrew, when it has one
 
 
 # ------------------------------------------------------------------ the thread pool
@@ -261,7 +264,7 @@ def plan(
         try:
             host = kerberos.spn_host(device_host, secret.get("spn_host"))
         except kerberos.KerberosError as exc:
-            raise AuthRefused("auth", "protocol", exc.reason, exc.message) from None
+            raise AuthRefused("auth", "protocol", exc.reason, exc.message, exc.message_he) from None
         p.conn = ConnAuth(ntlm.sspi(host), mechanism="service_identity")
         return p
     # kerberos
@@ -270,7 +273,7 @@ def plan(
     try:
         host = kerberos.spn_host(device_host, secret.get("spn_host"))
     except kerberos.KerberosError as exc:
-        raise AuthRefused("auth", "protocol", exc.reason, exc.message) from None
+        raise AuthRefused("auth", "protocol", exc.reason, exc.message, exc.message_he) from None
     if ntlm.sspi_available():  # native Windows: SSPI, never gssapi
         p.conn = ConnAuth(ntlm.sspi(host, user, secret.get("password")), mechanism="kerberos")
         return p

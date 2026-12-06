@@ -105,18 +105,18 @@ def _psrp_error(exc: Exception) -> PsrpError:
     if isinstance(exc, PsrpError):
         return exc
     if isinstance(exc, wauth.AuthRefused):
-        return PsrpError(exc.step, exc.reason, str(exc))
+        return PsrpError(exc.step, exc.reason, str(exc), exc.message_he)
     if isinstance(exc, kerberos.KerberosError):
         return PsrpError("auth", exc.reason, exc.message, exc.message_he)
     if isinstance(exc, WsmanError):
         if exc.step == "connect" or exc.reason in ("refused", "unreachable"):
             return PsrpError("connect", exc.reason or "unreachable", exc.message)
         if exc.status == "auth_failed" or exc.reason == "auth_failed":
-            return PsrpError("auth", "auth_failed", exc.message)
+            return PsrpError("auth", "auth_failed", exc.message, exc.message_he)
         if exc.reason == "endpoint_not_found":
             return PsrpError("connect", "endpoint_not_found", exc.message)
-        if exc.reason:
-            return PsrpError("auth", exc.reason, exc.message)
+        if exc.reason:  # a Kerberos reason keeps its own Hebrew ([infra-S6])
+            return PsrpError("auth", exc.reason, exc.message, exc.message_he)
         if exc.status == "timeout":
             return PsrpError("connect", "timeout", exc.message)
         if "certificate" in exc.message.lower() or "tls" in exc.message.lower():

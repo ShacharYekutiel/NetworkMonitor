@@ -99,8 +99,12 @@ REASONS: dict[str, L10n] = {
         "he": "השעונים של שרת זה ושל ה-KDC שונים ביותר מ-5 דקות",
     },
     "spn_unknown": {
-        "en": "The KDC does not know the SQL Server's service principal (MSSQLSvc/host:port)",
-        "he": "ה-KDC אינו מכיר את שם השירות של SQL Server (MSSQLSvc/host:port)",
+        "en": "The KDC does not know the SQL Server's service principal (MSSQLSvc/host:port). "
+        "The KDC knows a server's service principal under its full DNS name (FQDN) only: "
+        "register the device by its full DNS name (FQDN)",
+        "he": "ה-KDC אינו מכיר את שם השירות של SQL Server (MSSQLSvc/host:port). ה-KDC מכיר את "
+        "שם השירות של שרת לפי שם ה-DNS המלא שלו (FQDN) בלבד: רשמו את ההתקן לפי שם ה-DNS המלא "
+        "שלו (FQDN)",
     },
     "kdc_unreachable": {
         "en": "No KDC of the realm answered",
