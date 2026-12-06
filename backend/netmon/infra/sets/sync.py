@@ -201,17 +201,27 @@ def plan_sync(
 def _message(
     plan: SyncPlan, device: str, set_name: str, max_instances: int, setting: str | None = None
 ) -> str:
-    parts = []
+    """The `infra_sync` text (en; `infra/event_texts.py` has the en / he templates)."""
+    from netmon.infra import event_texts
+
+    parts: list[str] = []
+    values: dict[str, Any] = {"device": device, "set": set_name}
     if plan.added:
-        parts.append(f"{plan.added} added")
+        parts.append("added")
+        values["added"] = plan.added
     if plan.missing:
-        parts.append(f"{len(plan.missing)} no longer present")
+        parts.append("missing")
+        values["missing"] = len(plan.missing)
     if plan.pause:
-        parts.append(f"{len(plan.pause)} paused (missing for too long)")
-    if plan.capped:
-        named = f", setting {setting}" if setting else ""  # [infra-S5] the cap names its setting
-        parts.append(f"{plan.capped} not monitored (over the limit of {max_instances}{named})")
-    return f"Instance sync on {device} ({set_name}): {', '.join(parts)}"[:4000]
+        parts.append("paused")
+        values["paused"] = len(plan.pause)
+    if plan.capped:  # [infra-S5] the cap names its setting
+        parts.append("capped_setting" if setting else "capped")
+        values.update(capped=plan.capped, max=max_instances)
+        if setting:
+            values["setting"] = setting
+    key = event_texts.set_sync_key(parts)
+    return event_texts.render("infra_sync", key, **values)["en"][:4000]
 
 
 def needs_event(plan: SyncPlan, policy: SyncPolicy) -> bool:

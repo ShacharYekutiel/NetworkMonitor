@@ -707,17 +707,10 @@ def _keys(*names: Any) -> set[str]:
 
 def notice_text(server: str, change: str, org: str) -> dict[str, str]:
     """The `infra_sync` event text of one member change (en + he). Names the server only."""
-    if change == "new":
-        return _l10n(
-            f"New Exchange server in organisation {org}: {server} (add or link it on the "
-            "organisation card)",
-            f"שרת Exchange חדש בארגון {org}: {server} (אפשר להוסיף או לקשר אותו בכרטיס הארגון)",
-        )
-    return _l10n(
-        f"Exchange server {server} is no longer in organisation {org} (the device and its "
-        "membership are kept)",
-        f"שרת Exchange {server} כבר לא בארגון {org} (ההתקן והחברות שלו נשמרים)",
-    )
+    from netmon.infra import event_texts  # the templates of every `infra_sync` text
+
+    key = "exchange_new" if change == "new" else "exchange_removed"
+    return event_texts.render("infra_sync", key, server=server, org=org)
 
 
 def plan_notices(

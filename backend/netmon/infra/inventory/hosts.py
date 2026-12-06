@@ -35,6 +35,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra import event_texts
+
 BATCH = 100
 ORIGIN_KEY = "device_origin"  # "created" | "linked"
 HOST_TEMPLATE = "vmware_esxi_host"
@@ -439,7 +441,12 @@ async def apply(
                         await events_svc.add_event(
                             session,
                             "infra_sync",
-                            f"{n} ESXi host{'s' if n != 1 else ''} added from vCenter {vc.name}",
+                            event_texts.render(
+                                "infra_sync",
+                                "hosts_added_one" if n == 1 else "hosts_added",
+                                count=n,
+                                vc=vc.name,
+                            )["en"],  # fmt: skip
                             device_id=vc.id,
                             device_name=vc.name,
                             group_id=vc.group_id,
@@ -450,9 +457,14 @@ async def apply(
                         await events_svc.add_event(
                             session,
                             "infra_sync",
-                            f"{res.over_cap} ESXi host{'s' if res.over_cap != 1 else ''} of "
-                            f"vCenter {vc.name} not added: limit of {plan.cap} host devices "
-                            "(setting infra_vsphere_host_device_cap)",
+                            event_texts.render(
+                                "infra_sync",
+                                "hosts_capped_one" if res.over_cap == 1 else "hosts_capped",
+                                count=res.over_cap,
+                                vc=vc.name,
+                                cap=plan.cap,
+                                setting="infra_vsphere_host_device_cap",
+                            )["en"],  # fmt: skip
                             device_id=vc.id,
                             device_name=vc.name,
                             group_id=vc.group_id,

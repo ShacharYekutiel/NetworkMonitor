@@ -477,11 +477,11 @@ def sensor_out(
 def _event_message_l10n(e: Any) -> dict[str, str] | None:
     """[infra] `{en, he}` of an event whose stored (English) message the server can say in both
     languages, read from the message at read time; None for every other event (the client shows
-    `message`). Today: `infra_attr_change`."""
-    if e.kind == "infra_attr_change":
-        from netmon.infra.sets.attrs import message_l10n_of
+    `message`). Every infra kind (`netmon/infra/event_texts.py` `KINDS`)."""
+    if str(e.kind or "").startswith("infra_"):
+        from netmon.infra.event_texts import message_l10n
 
-        return message_l10n_of(e.message or "")
+        return message_l10n(e.kind, e.message)
     return None
 
 

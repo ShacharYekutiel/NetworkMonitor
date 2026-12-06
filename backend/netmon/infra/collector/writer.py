@@ -1249,17 +1249,22 @@ async def _collection_state(
     old = row["old_state"]
     if old == row["state"]:
         return None, item
+    from netmon.infra import event_texts  # en / he templates (`Event.message_l10n`)
     from netmon.infra.bindings.service import SOURCE_LABELS
 
     label = SOURCE_LABELS.get(res.source, res.source)
+
+    def text_of(key: str, **v: Any) -> str:
+        return event_texts.render("infra_collection", key, source=label, device=dev.name, **v)["en"]
+
     if row["state"] == "failed" and old in (None, "ok"):
-        msg = f"{label} collection failed on {dev.name}: {params['error'] or 'failed'}"
+        msg = text_of("failed", error=params["error"] or "failed")
     elif row["state"] == "ok" and old is not None:
-        msg = f"{label} collection on {dev.name} works again"
-    elif row["state"] == "backoff":
+        msg = text_of("ok_again")
+    elif row["state"] == "backoff":  # credentials.paused_message (+ everywhere), then the device
         msg = f"{row['error']} ({dev.name})"
     elif row["state"] == "blocked":  # [infra-S1] S1-09
-        msg = f"{label} collection blocked on {dev.name}: {params['error'] or ''}"
+        msg = text_of("blocked", error=params["error"] or "")
     else:
         msg = ""
     if msg:

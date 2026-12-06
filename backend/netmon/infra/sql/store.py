@@ -42,7 +42,12 @@ AG_REPLICAS_QUERY = "ag_replicas"
 AG_LISTENERS_QUERY = "ag_listeners"
 TOPOLOGIES = ("standalone", "fci", "ag_replica", "fci_ag")
 AZURE_EDITIONS = (5, 8)  # Azure SQL Database / Managed Instance: best effort (IT.10.10)
-NOTES = ("broad_read", "view_state_implied")
+# the notes stored with the report (`privilege_notes`, data-model § `infra_sql_sources`): every
+# note the check writes (sql/privileges.py). [infra-owner] the information note `agent_own_jobs`
+# (owner item 58) and the per-database notes, which carry data after ": " (a database name, or
+# the item-40 count), were dropped here, so the instance card never showed them.
+NOTES = ("broad_read", "view_state_implied", "agent_own_jobs", "databases_unreadable")
+NOTE_PREFIXES = ("databases_skipped: ", "database_unreadable: ", "database_not_checked: ")
 SETTINGS_STATES = ("blocked", "excess", "unknown")
 
 
@@ -313,10 +318,15 @@ async def store_offers(session: Any, binding_id: int, offers: list[dict[str, Any
 async def apply_report(
     session: Any, rt: Any, binding_id: int, dev: Any, rep: Mapping[str, Any]
 ) -> dict[str, Any]:
-    notes = [n for n in rep.get("notes") or [] if n in NOTES]
     return await store.apply_report(
-        session, rt, SRC, binding_id, dev, rep, {"privilege_notes": notes}
+        session, rt, SRC, binding_id, dev, rep, {"privilege_notes": stored_notes(rep)}
     )
+
+
+def stored_notes(rep: Mapping[str, Any]) -> list[str]:
+    """The report's notes kept on the source row (`NOTES`, and the notes with data)."""
+    notes = rep.get("notes") or []
+    return [n for n in notes if isinstance(n, str) and (n in NOTES or n.startswith(NOTE_PREFIXES))]
 
 
 def report_for(params: Mapping[str, Any], facts: Mapping[str, Any]) -> dict[str, Any]:

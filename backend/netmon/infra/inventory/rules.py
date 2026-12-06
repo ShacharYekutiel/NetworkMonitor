@@ -28,6 +28,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra import event_texts
 from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
 
 MATCH_KEYS = ("folder", "tag", "name_regex", "power")
@@ -254,8 +255,9 @@ async def disable_orphans(session: Any, rt: Any, bid: int) -> list[Any]:
                 await events_svc.add_event(
                     session,
                     "infra_sync",
-                    f'Promotion rule "{r.name}" of vCenter {vc.name} was disabled: its target '
-                    "group was deleted",
+                    event_texts.render("infra_sync", "rule_disabled", rule=r.name, vc=vc.name)[
+                        "en"
+                    ],
                     device_id=vc.id,
                     device_name=vc.name,
                     group_id=vc.group_id,
@@ -360,8 +362,15 @@ async def _record(rt: Any, r: Any, st: dict[str, Any], cap: int) -> None:
                 await events_svc.add_event(
                     session,
                     "infra_sync",
-                    f'Promotion rule "{r.name}" of vCenter {vc.name}: {st["capped"]} matching VMs '
-                    f"not promoted, limit of {cap} VM devices (setting infra_vm_autopromote_cap)",
+                    event_texts.render(
+                        "infra_sync",
+                        "rule_capped",
+                        rule=r.name,
+                        vc=vc.name,
+                        count=st["capped"],
+                        cap=cap,
+                        setting="infra_vm_autopromote_cap",
+                    )["en"],  # fmt: skip
                     device_id=vc.id,
                     device_name=vc.name,
                     group_id=vc.group_id,
@@ -381,8 +390,13 @@ async def _record(rt: Any, r: Any, st: dict[str, Any], cap: int) -> None:
                 await events_svc.add_event(
                     session,
                     "infra_sync",
-                    f'Promotion rule "{r.name}" promoted {st["promoted"]} VM'
-                    f"{'s' if st['promoted'] != 1 else ''} of vCenter {vc.name}",
+                    event_texts.render(
+                        "infra_sync",
+                        "rule_promoted_one" if st["promoted"] == 1 else "rule_promoted",
+                        rule=r.name,
+                        count=st["promoted"],
+                        vc=vc.name,
+                    )["en"],  # fmt: skip
                     device_id=vc.id,
                     device_name=vc.name,
                     group_id=vc.group_id,

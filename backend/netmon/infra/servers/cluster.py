@@ -35,6 +35,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra import event_texts
+
 BATCH = 100
 NODES_SET = "nodes"
 MAX_TEMPLATES = 10
@@ -564,8 +566,13 @@ async def notices(rt: Any, bid: int) -> tuple[list[str], list[str]]:
                 await events_svc.add_event(
                     session,
                     "infra_sync",
-                    f"{n} new node{'s' if n != 1 else ''} in cluster {row.name}: "
-                    f"{', '.join(added_now)} (add or link them on the cluster card)",
+                    event_texts.render(
+                        "infra_sync",
+                        "nodes_new_one" if n == 1 else "nodes_new",
+                        count=n,
+                        cluster=row.name,
+                        nodes=", ".join(added_now),
+                    )["en"],  # fmt: skip
                     device_id=row.device_id,
                     device_name=row.name,
                     group_id=row.group_id,

@@ -792,9 +792,19 @@ async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any)
     switched = sum(1 for k, v in b.variant_choice.items() if old_choice.get(k) != v)
     device = await device_or_404(session, b.device_id)
     name = resolve.l10n(b.resolved["template"]["name"], "en")
-    msg = f"{name} on {device.name} is now {probe.text or 'unknown'} (was {old_version})"
-    if switched:
-        msg += f"; {switched} {'query' if switched == 1 else 'queries'} switched variant"
+    from netmon.infra import event_texts  # en / he templates (`Event.message_l10n`)
+
+    key = (
+        "version"
+        if not switched
+        else "version_switched_one"
+        if switched == 1
+        else "version_switched"
+    )
+    msg = event_texts.render(
+        "infra_binding_version", key, name=name, device=device.name,
+        version=probe.text or "unknown", old=old_version, switched=switched,
+    )["en"]  # fmt: skip
     ev = await events_svc.add_event(
         session,
         "infra_binding_version",
@@ -864,6 +874,7 @@ async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
     binding with a detected version gets its `version_status` recomputed from its snapshot and
     today's date — no remote call. A change writes one `infra_binding_version` event; variants
     and sensors never change here. Returns the events to publish (caller commits)."""
+    from netmon.infra import event_texts  # en / he templates (`Event.message_l10n`)
     from netmon.infra.bindings import version as ver
     from netmon.models import Device
     from netmon.services import events as events_svc
@@ -903,17 +914,18 @@ async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
                 [],
             )
             last = [p for p in phases if p["phase"] in ver.COUNTED_PHASES]
-            why = (
-                f"{last[-1]['phase'].replace('_', ' ')} ended {last[-1]['ends']}"
-                if last and last[-1]["ends"]
-                else "no vendor support phase"
-            )
-            msg = (
-                f"{name} {b.detected_version} on {where} is now out of vendor support "
-                f"({why}) — best effort"
-            )
+            ended = last[-1] if last and last[-1]["ends"] else None
+            msg = event_texts.render(
+                "infra_binding_version", "support_ended" if ended else "support_none",
+                name=name, version=b.detected_version, device=where,
+                phase=ended["phase"].replace("_", " ") if ended else "",
+                date=ended["ends"] if ended else "",
+            )["en"]  # fmt: skip
         else:
-            msg = f"{name} {b.detected_version} on {where}: support status {old} → {status}"
+            msg = event_texts.render(
+                "infra_binding_version", "support_status", name=name,
+                version=b.detected_version, device=where, old_status=old, status=status,
+            )["en"]  # fmt: skip
         events.append(
             await events_svc.add_event(
                 session,
