@@ -6937,7 +6937,7 @@ Nine **binding-only** types are added, one per source (design § 3.1 (c)): `win_
 | `infra_attr_change` | an attribute with `track: event` changed (debounced, § Instance sets) | `DB03: mounted_on EX1 → EX2` — **[infra-owner] l10n (68b24b14):** stored in English like every message; the API adds `Event.message_l10n` (en / he) parsed from it at read time (api.md § [infra-F0] Type changes); nothing stored |
 | `infra_binding_version` | a binding's detected product version changed, or variants switched | `SQL Server on DB1 is now 16.0.4135; 3 queries switched variant` |
 
-All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to viewers like other events.
+All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to viewers like other events. **[infra-owner] leftovers:** every infra kind (these four, `infra_object_change` and `infra_vendor_event`) is written from the en / he templates of `netmon/infra/event_texts.py` (the stored message is the `en` text, unchanged) and gets `Event.message_l10n` the same way; nothing stored.
 
 ## [infra-F0] `template_bindings`
 
@@ -8774,7 +8774,7 @@ TLS trust → `422 secret_required`, no connection. No credential → `error_ste
 | machine_name | varchar(256) | NULL — the VNN for the FCI `cluster_role` match (`Network Name` resource; architecture § IT.10.9) |
 | topology | text | NULL `CHECK (topology IN ('standalone','fci','ag_replica','fci_ag'))` |
 | encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated (always `mandatory` with pytds 1.17.1; `strict` kept in the CHECK for a later client) |
-| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code); `privilege_notes` may hold `database_unreadable: <db>`, `databases_skipped: <count>`, and **[infra-owner] `agent_own_jobs`** (owner item 58: information only, never in `privileges_excess` or the digest; architecture § IT.10.7). `privileges_excess[].privilege` stays the English entry; its en / he text (`privilege_l10n`) is derived at read time, not stored |
+| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code); `privilege_notes` may hold `database_unreadable: <db>`, `database_not_checked: <db>`, `databases_unreadable`, `databases_skipped: <count>` (**[infra-owner] leftovers:** stored as the check writes them, `infra/sql/store.py` `stored_notes`; before, only `broad_read` / `view_state_implied` were kept), and **[infra-owner] `agent_own_jobs`** (owner item 58: information only, never in `privileges_excess` or the digest; architecture § IT.10.7). `privileges_excess[].privilege` stays the English entry; its en / he text (`privilege_l10n`) is derived at read time, not stored |
 | ag_offers | jsonb | NOT NULL DEFAULT '[]' — AGs found on this replica and not yet a device: `[{"ag": name, "listener": dns name \| null}]` (item 22) |
 
 Created with the binding (bind transaction), deleted with it. Privileges: the shared `infra/privileges` rules
