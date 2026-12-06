@@ -6529,6 +6529,10 @@ netmon/infra/sql/store.py, ag.py  database side (privilege rows, AG devices) —
 netmon/api/infra_sql.py, netmon/schemas/infra_sql.py
 netmon/templates/library/microsoft/mssql_instance.yaml
 tests/sim/tds/                    TDS stub server (S5-Q0)
+docs/setup/sqlserver-read-access.md (+ .he.md)   the login and its grants (S5-AR)
+deploy/sqlserver-read-access/check-netmon-login.sql   read-only check script; static test
+                                  backend/tests/test_sqlserver_read_access_script.py keeps it read-only
+                                  and in step with privileges.py (S5-AR)
 ```
 
 #### IT.10.2 Kind `sql_query` (R2; user-authorable only behind `infra_user_sql_allowed`, OFF)
