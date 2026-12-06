@@ -28,6 +28,13 @@ and catches the first change of a shared path:
 The goldens are regenerated only from a checkout whose behaviour is 1.8.0:
 `INFRA_OFF_WRITE_GOLDEN=1 betest.sh tests/test_infra_off.py -k golden` (never to make a red test
 green: a difference is a finding).
+
+[1.8.1 merge] The baseline is main, now 1.8.1: only 1.8.1's own differences were applied to the
+golden by hand (`problem_count`; the three mellanox templates and `builtin_count` 22; the settings
+`egress_allow_loopback_auto`, `important_port_auto_sensor`, `ingest_dropped_sources_max`,
+`login_user_slowdown_after`, and `ingest_unknown_sources` = `drop` for a new installation). A write
+run on the merged code was compared key by key: nothing else differs (the infra keys the contract
+names are checked apart, as before).
 """
 
 from __future__ import annotations
