@@ -57,6 +57,7 @@ EXPORTS_CONCURRENCY = 2
 PURGE_BATCH = 5000
 _WARN_EVERY_S = 60.0
 _FINISH_ATTEMPTS = 3
+FINISH_RETRY_DELAY_S = 0.5  # a failed finish write waits 0.5 s, then 1 s, before the next attempt
 STOP_WRITE_TIMEOUT_S = 10.0  # one batched write at shutdown (systemd stops after 90 s)
 ACTIVE_MAX_PER_USER = 20  # operations_active_max_per_user (0 = off)
 LIMIT_LOCK_CLASS = 727031  # pg_advisory_xact_lock(class, user id): one start per user at a time
@@ -1426,7 +1427,7 @@ class OperationsService:
                 self._warn("finish", exc)
                 if self.stopping or attempt == _FINISH_ATTEMPTS - 1:
                     break  # stopping: no waiting; the flush (or the next start) retries
-                await asyncio.sleep(0.5 * (attempt + 1))
+                await asyncio.sleep(FINISH_RETRY_DELAY_S * (attempt + 1))
         if not written:
             self._unfinished.append(h)
         await self._announce_finish(h)

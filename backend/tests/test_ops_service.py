@@ -406,7 +406,17 @@ async def test_detached_when_the_database_fails(rt: Runtime, ops: OperationsServ
         await ops.start(user_id=uid, kind="no.such.kind")
 
 
-async def test_finish_retried_by_flush(rt: Runtime, ops: OperationsService) -> None:
+async def test_finish_retried_by_flush(
+    rt: Runtime, ops: OperationsService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finish whose writes all fail stays `running` in the database until a flush retries it.
+
+    The flush loop is the one that retries: it may run as soon as the database is back, so the
+    test holds the service's write lock (every flush takes it) while it reads the row, and makes
+    the loop try a flush at that moment (it then waits for the lock). Before, the loop could
+    win the race and the row already read `succeeded` (failed 1 run in 4)."""
+    import netmon.operations.service as svc_mod
+
     uid = await user_id(rt)
     h = await ops.start(user_id=uid, kind="topology.refresh")
     saved = ops.rt.sessionmaker
@@ -414,18 +424,22 @@ async def test_finish_retried_by_flush(rt: Runtime, ops: OperationsService) -> N
     def broken() -> Any:
         raise OSError("down")
 
+    # no waits between the finish attempts (only this module's delay, not asyncio.sleep itself)
+    monkeypatch.setattr(svc_mod, "FINISH_RETRY_DELAY_S", 0.0)
     ops.rt.sessionmaker = broken  # type: ignore[assignment]
-    import netmon.operations.service as svc_mod
-
-    orig_sleep = asyncio.sleep
-    svc_mod.asyncio.sleep = lambda *_a, **_k: orig_sleep(0)  # type: ignore[assignment]
     try:
         await h.finish("succeeded")
     finally:
-        svc_mod.asyncio.sleep = orig_sleep  # type: ignore[assignment]
-        ops.rt.sessionmaker = saved
-    assert (await row(rt, h.id)).state == "running"
-    await ops.flush()
+        async with ops._lock:  # noqa: SLF001 - before the database is back: no flush can write
+            ops.rt.sessionmaker = saved
+            ops._urgent = True  # noqa: SLF001 - the loop flushes at once ...
+            ops._wake.set()  # noqa: SLF001
+            end = time.monotonic() + 10
+            while ops._urgent:  # noqa: ASYNC110, SLF001 - ... and now waits for the lock
+                assert time.monotonic() < end, "the flush loop did not run"
+                await asyncio.sleep(0.01)
+            assert (await row(rt, h.id)).state == "running"
+    await ops.flush()  # the loop's flush (or this one) writes the kept finish
     assert (await row(rt, h.id)).state == "succeeded"
 
 
