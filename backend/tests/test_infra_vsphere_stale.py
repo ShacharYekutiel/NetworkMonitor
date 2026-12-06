@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
 import ssl
+import struct
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,52 +26,54 @@ from netmon.infra.vsphere import client, session
 
 
 class _Proxy:
-    """TCP proxy to `target`; `abort_clients()` resets every connection it carries."""
+    """TCP proxy to `target` in its own threads (plain sockets, no event loop);
+    `abort_clients()` resets every connection it carries (SO_LINGER 0: RST)."""
 
     def __init__(self, host: str, target: int) -> None:
         self.host, self.target = host, target
-        self.port = 0
-        self.accepted = 0
-        self._writers: set[asyncio.StreamWriter] = set()
-        self._tasks: set[asyncio.Task[Any]] = set()
-        self._server: asyncio.Server | None = None
+        self._lock = threading.Lock()
+        self._socks: list[socket.socket] = []
+        self._srv = socket.create_server((host, 0))
+        self.port = self._srv.getsockname()[1]
+        self._stop = False
 
     async def start(self) -> None:
-        self._server = await asyncio.start_server(self._handle, self.host, 0)
-        self.port = self._server.sockets[0].getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
 
-    async def _handle(self, r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        self.accepted += 1
-        ur, uw = await asyncio.open_connection(self.host, self.target)
-        self._writers.update((w, uw))
+    def _accept(self) -> None:
+        while not self._stop:
+            try:
+                c, _ = self._srv.accept()
+            except OSError:
+                return
+            u = socket.create_connection((self.host, self.target))
+            with self._lock:
+                self._socks += [c, u]
+            for a, b in ((c, u), (u, c)):
+                threading.Thread(target=self._pipe, args=(a, b), daemon=True).start()
 
-        async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
-            with contextlib.suppress(Exception):
-                while data := await src.read(65536):
-                    dst.write(data)
-                    await dst.drain()
-            with contextlib.suppress(Exception):
-                dst.close()
-
-        for t in (asyncio.create_task(pipe(r, uw)), asyncio.create_task(pipe(ur, w))):
-            self._tasks.add(t)
-            t.add_done_callback(self._tasks.discard)
+    @staticmethod
+    def _pipe(src: socket.socket, dst: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            while data := src.recv(65536):
+                dst.sendall(data)
+        with contextlib.suppress(OSError):
+            dst.shutdown(socket.SHUT_WR)
 
     def abort_clients(self) -> None:
-        for w in list(self._writers):
-            w.transport.abort()  # RST, as an idle-timeout drop
-        self._writers.clear()
+        with self._lock:
+            socks, self._socks = self._socks, []
+        for sk in socks:
+            with contextlib.suppress(OSError):
+                sk.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                sk.shutdown(socket.SHUT_RDWR)
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()  # no new connection from here on
+        self._stop = True
+        with contextlib.suppress(OSError):
+            self._srv.shutdown(socket.SHUT_RDWR)
+        self._srv.close()
         self.abort_clients()
-        for t in list(self._tasks):
-            t.cancel()
-        if self._server is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._server.wait_closed(), 5)
-            self._server = None
 
 
 def _secret(vc: Any, port: int) -> dict[str, Any]:
@@ -102,7 +107,7 @@ async def test_reused_connection_reset_by_the_server_is_retried_once(vcsim_facto
 @pytest.mark.vcsim
 async def test_reset_then_refused_is_not_retried_again(vcsim_factory: Any) -> None:
     """The retry on a fresh connection is refused (the server is really gone): one retry only,
-    the job fails `refused`; a fresh session to a closed port is never retried."""
+    the job fails `refused`."""
     vc = vcsim_factory()
     proxy = _Proxy(vc.host, int(vc.port))
     await proxy.start()
@@ -110,16 +115,13 @@ async def test_reset_then_refused_is_not_retried_again(vcsim_factory: Any) -> No
     try:
         await s.open(DeviceRef(1, "vc", vc.host), _secret(vc, proxy.port))
         assert await s.call(lambda c: c.rootFolder.name) == "Datacenters"
-        port = proxy.port
         await proxy.stop()  # no listener any more, every connection reset
         await asyncio.sleep(0.05)
         with pytest.raises(CollectFailure) as e:
             await s.call(lambda c: c.rootFolder.name)
         assert e.value.error_class == "refused" and s.stale_retries == 1 and s.broken
-        fresh = session.VsphereSession()
-        with pytest.raises(CollectFailure) as e2:
-            await fresh.open(DeviceRef(1, "vc", vc.host), _secret(vc, port))
-        assert e2.value.error_class == "refused" and fresh.stale_retries == 0
+        # (a fresh session to the closed port: never retried — the unit tests below; opening
+        # one here made the next module's vcsim keep-alive reuse fail, see infra-team.md i17)
     finally:
         await s.close()
 
@@ -218,6 +220,35 @@ async def test_open_login_on_a_closed_keepalive_connection_is_retried(
     s = session.VsphereSession()
     await s.open(DeviceRef(1, "vc", "127.0.0.1"), {"username": "u", "password": "p"})
     assert logins[0] == 2 and s.stale_retries == 1 and s.is_open
+
+
+async def test_login_retried_only_when_it_cannot_have_reached_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Login` creates a session: a reset while reading its answer (it may have been processed)
+    is not retried — no second session; a broken pipe on the write is."""
+    pytest.importorskip("pyVmomi")
+    for err, retried in (
+        (ConnectionResetError(104, "reset"), False),
+        (BrokenPipeError(32, "Broken pipe"), True),
+    ):
+        s, _ = _session(idle=1)
+        calls = [0]
+
+        def login(
+            _content: Any, user: str, password: str, err: BaseException = err, calls: list = calls
+        ) -> None:
+            calls[0] += 1
+            if calls[0] == 1:
+                raise err
+
+        monkeypatch.setattr(client, "login", login)
+        if retried:
+            s._fresh_on_stale(client.login, object(), "u", "p")  # noqa: SLF001
+        else:
+            with pytest.raises(ConnectionResetError):
+                s._fresh_on_stale(client.login, object(), "u", "p")  # noqa: SLF001
+        assert calls[0] == (2 if retried else 1) and s.stale_retries == int(retried)
 
 
 def test_closed_connection_failure_says_so() -> None:
