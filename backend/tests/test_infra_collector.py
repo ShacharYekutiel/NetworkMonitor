@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import shutil
 import sys
 from collections.abc import AsyncIterator, Iterator
@@ -876,10 +877,12 @@ async def test_bind_while_the_collector_starts_runs_at_once() -> None:
         await c.end()
 
 
-async def test_soon_requests_while_starting_are_deduplicated_and_bounded() -> None:
+async def test_soon_requests_while_starting_are_deduplicated_and_bounded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     plan = _spread_plan(0)
     c, gate, reloads = _starting_collector(plan)
-    c.settings["infra_first_collection_burst"] = 3
+    c.soon_queue_max = 3
     start = asyncio.create_task(c.feature_changed("infra_servers", True))
     await asyncio.sleep(0)
     a, b, d, e = (_late_binding(x) for x in (7, 10, 17, 18))
@@ -890,7 +893,9 @@ async def test_soon_requests_while_starting_are_deduplicated_and_bounded() -> No
     c.run_binding_soon(b, first=False)
     c.run_binding_soon(b)  # "sync now" stays never-spread
     c.run_binding_soon(d)
-    c.run_binding_soon(e)  # over the bound (the burst): left to the start's spread
+    with caplog.at_level(logging.WARNING, "netmon.infra.collector"):
+        c.run_binding_soon(e)  # over the bound: logged, left to the start's spread
+    assert "infra_soon_queue_max = 3 reached" in caplog.text
     assert c._soon_pending == {a: True, b: False, d: True}  # noqa: SLF001
     gate.set()
     await start
@@ -905,7 +910,9 @@ async def test_soon_requests_while_starting_are_deduplicated_and_bounded() -> No
         await c.end()
 
 
-async def test_soon_requests_dropped_when_the_feature_goes_off() -> None:
+async def test_soon_requests_dropped_when_the_feature_goes_off(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     plan = _spread_plan(0)
     c, gate, reloads = _starting_collector(plan)
     gate.set()  # no wait: the collector is simply not running (start timed out, or not yet)
@@ -914,10 +921,14 @@ async def test_soon_requests_dropped_when_the_feature_goes_off() -> None:
     c.run_binding_soon(bid)
     assert c._soon_pending == {bid: True}  # noqa: SLF001
     c.rt.on["infra_servers"] = False  # the last area OFF
-    await c.feature_changed("infra_servers", False)
+    with caplog.at_level(logging.INFO, "netmon.infra.collector"):
+        await c.feature_changed("infra_servers", False)
+        assert c._soon_pending == {}  # noqa: SLF001
+        assert "Dropped the immediate collection of 1 binding(s)" in caplog.text
+        assert f"[{bid}]" in caplog.text
+        c.run_binding_soon(bid)  # everything OFF: nothing to queue for (logged)
     assert c._soon_pending == {}  # noqa: SLF001
-    c.run_binding_soon(bid)  # everything OFF: nothing to queue for
-    assert c._soon_pending == {}  # noqa: SLF001
+    assert "every infrastructure area is OFF" in caplog.text
     # ON again: the binding gets the start's spread, not a stale "at once"
     c.rt.on["infra_servers"] = True
     n = len(reloads)

@@ -8963,6 +8963,7 @@ there.
 | Key | Default (range) | Group | Reason |
 |---|---|---|---|
 | `infra_first_run_concurrency` | 4 (1–1024, the same upper bound as `infra_collect_concurrency`: first runs are collections and run inside that total) | Limits | how many newly bound servers get their first version check and collection at the same time (the bindings a members / nodes confirm, the AD import or a VM promote creates); protects the collector and the monitored servers after a large confirm. The others wait, `Binding.first_run = "waiting"` (api.md) |
+| `infra_soon_queue_max` | 1000 (1–100 000) | Limits | [infra-F0] bindings whose immediate collection (`run_soon`: a bind, a resume, sync now) was asked while the collector is starting (an area just switched ON), kept — one entry per binding — and run as soon as it is up; a request beyond it is logged and its binding gets the start's first-collection spread (within one interval, IT-X27). Every area switched OFF drops the kept requests (logged) |
 
 Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
 `cert_down_days`; integer, **default 0 = follow the setting** — not null: the loader refuses a null `integer`

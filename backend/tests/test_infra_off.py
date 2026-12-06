@@ -217,6 +217,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_exchange_cert_warning_days": 60,
     "infra_exchange_cert_down_days": 14,
     "infra_first_run_concurrency": 4,  # QA8 DEFECT_CONFIRM_BIND
+    "infra_soon_queue_max": 1000,  # run_soon while the collector starts
     "infra_exchange_db_not_preferred_status": "warning",
     "infra_exchange_maintenance_status": "warning",
     # [infra-S7] S7-06 (architecture § IT.12.12; owner items 30-36 as settings)
