@@ -314,7 +314,7 @@ NOTIFY_ON_SUCCESS=0       # 1 = גם הודעה על deploy מוצלח
 |---|---|
 | `/opt/netmon` | ה-clone של ה-repo (מנוהל על ידי `sync.sh`, **לא עורכים בו קבצים**) |
 | `/etc/netmon-gitops/repo-token`, `ghcr-token`, `ghcr-user` | tokens ‏(root, 0600) |
-| `/etc/netmon-gitops/site.env` | `NETMON_FQDN` |
+| `/etc/netmon-gitops/site.env` | `NETMON_FQDN`; אופציונלי: `NETMON_HSTS`, ‏`NETMON_WRITE_IDLE_TIMEOUT` ‏(ברירת מחדל `5m`: Caddy מנתק הורדה שהלקוח לא קרא ממנה כלום זמן כזה) |
 | `/etc/netmon-gitops/tls/` | `cert.pem`, ‏`key.pem` (בשימוש), ‏`netmon.key`, ‏`netmon.csr` |
 | `/etc/netmon-gitops/proxy.env`, `app.env` | proxy (אם הוגדר); הגדרות מקומיות לאפליקציה (`HTTPS_PROXY` / `NO_PROXY` ל-Telegram, ‏Teams, ‏Entra ID) |
 | `/etc/netmon-gitops/ca/` | תעודות CA שהאפליקציה סומכת עליהן (מועתקות מ-`/usr/local/share/ca-certificates`) |

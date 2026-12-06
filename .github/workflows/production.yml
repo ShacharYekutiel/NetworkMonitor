@@ -77,6 +77,11 @@ jobs:
             -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/etc/caddy/tls:ro" \
             "$img" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
+      # [1.9.0] write_idle 5m (Caddy's 1m cut slow HTTP/2 downloads), override from site.env,
+      # and no timeout bounding a whole response (GB background-export files).
+      - name: Caddyfile timeouts for downloads (caddy adapt)
+        run: tests/test-caddy-timeouts.sh
+
       - name: systemd units
         run: |
           d="$RUNNER_TEMP/units"

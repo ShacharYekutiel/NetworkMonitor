@@ -20,6 +20,17 @@
 		# `Authorization: Negotiate` tokens of users in many AD groups are 10-40 KB, so allow
 		# the same 64 KiB as the app itself (H11_MAX_HEADER_BYTES in backend/netmon/cli.py).
 		max_header_size 64KiB
+		# [1.9.0] Downloads (audit CSV, config ZIP, background-export files of any size): Caddy
+		# 2.11 aborts a response when one write to the client makes no progress for
+		# `write_idle` (default 1m). On HTTP/2 a write waits for the browser's flow-control
+		# window (several MB), so a client reading slower than window / write_idle (~100-170
+		# KB/s at 1m: a slow VPN) or pausing a download for over a minute got a cut file
+		# ("i/o timeout" in the proxy log). 5m keeps the slow-reader guard (a client that
+		# reads nothing for 5 minutes is dropped) and lets such downloads finish.
+		# NETMON_WRITE_IDLE_TIMEOUT in site.env overrides it (a Caddy duration, e.g. 10m).
+		timeouts {
+			write_idle {$NETMON_WRITE_IDLE_TIMEOUT:5m}
+		}
 	}
 }
 
