@@ -96,13 +96,9 @@ describe('[ops] operations settings tab', () => {
     fireEvent.change(ret, { target: { value: '60' } });
     fireEvent.click(save);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    // [1.9] useSettingsForm: only the field changed here is sent (decision 8)
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
       operations_retention_days: 60,
-      operations_flush_interval_s: 2,
-      operations_frame_interval_ms: 500,
-      operations_failure_details_max: 1000,
-      operations_result_details_max: 10000,
-      operations_active_max_per_user: 20,
     });
     expect(screen.getByTestId('range-discovery_keep_scans').textContent).toMatch(/default 200$/);
     // export disk use, with the visible "refused" reason

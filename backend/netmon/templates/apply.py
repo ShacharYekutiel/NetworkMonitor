@@ -31,6 +31,7 @@ from netmon.poller.snmp_client import (
     walk_to_index,
 )
 from netmon.poller.types import CheckContext
+from netmon.services import ceilings
 from netmon.services import settings as settings_svc
 from netmon.services.sensors import build_channels, effective_credentials
 from netmon.services.snmp_enum import enumerate_interfaces
@@ -42,6 +43,7 @@ log = logging.getLogger("netmon.templates")
 
 BUDGET_S = 120.0
 PROBES_PER_DEVICE = 4
+# [next] the default of the setting `snmp_template_table_max_rows` (services.ceilings)
 MAX_TABLE_ROWS = 1000
 
 
@@ -110,6 +112,10 @@ class _Ctx:
     renames: list[tuple[int, str, str]] = field(default_factory=list)
     entity: dict[str, str] | None = None  # entPhysicalIndex -> stack unit label (cached)
     selection: Any = None  # [1.3] templates.selection.Selection
+    # [next] rows read per table column (setting snmp_template_table_max_rows) and the
+    # columns that had more (ApplyTemplateResult.truncated_tables)
+    table_max_rows: int = MAX_TABLE_ROWS
+    truncated: list[str] = field(default_factory=list)
 
 
 def _l10n(name: Any, lang: str) -> str:
@@ -152,9 +158,11 @@ def entity_sensor_multiplier(scale: Any, precision: Any) -> float:
 async def _walk_column(rt: Runtime, ctx: _Ctx, oid: str) -> dict[str, Any]:
     async with rt.semaphore:
         rows = await asyncio.wait_for(
-            snmp_walk(ctx.host, ctx.creds, oid, max_rows=MAX_TABLE_ROWS),
+            snmp_walk(ctx.host, ctx.creds, oid, max_rows=ctx.table_max_rows),
             max(1.0, _remaining(ctx)),
         )
+    if getattr(rows, "truncated", False) and oid not in ctx.truncated:
+        ctx.truncated.append(oid)
     return walk_to_index(rows, oid)
 
 
@@ -764,6 +772,7 @@ async def _apply_template(
             "template_id": template["id"],
             "created": first["created"] + second["created"],
             "skipped": first["skipped"] + second["skipped"],
+            "truncated_tables": first["truncated_tables"] + second["truncated_tables"],  # [next]
             "removed": second["removed"],
             "replaced": first["replaced"],
             "kept_important": second["kept_important"],
@@ -787,9 +796,11 @@ async def _apply_template(
         next_sort = max((s.sort_order for s in sensors), default=-1) + 1
         default_interval = int(await settings_svc.get(session, "default_interval_s"))
         host, device_enabled = device.host, device.enabled
+        device_name = device.name
     ctx = _Ctx(
         host, creds, lang if lang in ("en", "he") else "en", existing, loop.time() + budget_s
     )
+    ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
     ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
     ctx.existing_names = existing_names
     ctx.selection = selection
@@ -845,6 +856,25 @@ async def _apply_template(
     new_sensors: list[Sensor] = []
     seen = set(existing)
     async with rt.sessionmaker() as session:
+        # [1.9] root first for the whole write (services.sensors.lock_device_roots): group,
+        # device FOR KEY SHARE, with the groups / devices that depend on a sensor this apply may
+        # delete (ON DELETE SET NULL: the replaced sensors, and with `remove_unselected` the
+        # device's interface sensors), before the inserts and the sensor locks below.
+        from netmon.services.sensors import lock_device_roots
+
+        maybe_deleted = list(replace_ids or [])
+        if remove_unselected:
+            maybe_deleted += [
+                int(x)
+                for x in (
+                    await session.execute(
+                        select(Sensor.id).where(
+                            Sensor.device_id == device_id, Sensor.type == "snmp_interface"
+                        )
+                    )
+                ).scalars()
+            ]
+        await lock_device_roots(session, [device_id], dependents_of=maybe_deleted)
         for slot in slots:
             if slot.skip is not None:
                 skipped.append(slot.skip)
@@ -1015,11 +1045,23 @@ async def _apply_template(
             rt.config_changed("sensor", r["sensor_id"], "deleted")
     if broadcast:
         rt.config_changed("device", device_id, "updated")
+    for oid in ctx.truncated:  # [next] visible: WARNING + one system event per table
+        await ceilings.exceeded(
+            rt,
+            "snmp_template_table_max_rows",
+            ctx.table_max_rows,
+            f"SNMP table {oid}",
+            device_id=device_id,
+            device_name=device_name,
+        )
     return {
         "device_id": device_id,
         "template_id": template["id"],
         "created": created,
         "skipped": skipped,
+        # [next] table columns that had more rows than snmp_template_table_max_rows: the
+        # sensors of the rows past the limit were not considered
+        "truncated_tables": [{"oid": oid, "max_rows": ctx.table_max_rows} for oid in ctx.truncated],
         "removed": removed,  # [1.3]
         "replaced": replaced,  # [template-switch]
         "kept_important": kept_important,  # [1.8.1] not removed: the port is marked important

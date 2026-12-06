@@ -300,8 +300,11 @@ async def test_estimate_boundary_and_direct_truncation(
         await admin.put("/api/settings", json={"config_export_direct_max_devices": limit})
         assert await est() == {"rows": 5, "direct_max": limit, "direct": direct}
         d = await admin.get("/api/config-backups/export.zip")
-        n = len(zipfile.ZipFile(io.BytesIO(d.content)).namelist())
+        entries = zipfile.ZipFile(io.BytesIO(d.content)).namelist()
+        n = len([e for e in entries if e.endswith(".cfg")])
         assert n == min(5, limit)
+        # [1.9.0 merge] a cut archive also carries [next]'s note
+        assert ("NETMON-EXPORT-INCOMPLETE.txt" in entries) == (not direct)
         assert (d.headers.get("x-netmon-truncated") == "true") == (not direct)
     await admin.put("/api/settings", json={"config_export_direct_max_devices": 2000})
     lim = (await admin.get("/api/operations/limits")).json()

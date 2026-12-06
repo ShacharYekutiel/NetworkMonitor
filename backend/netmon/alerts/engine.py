@@ -358,10 +358,15 @@ class AlertEngine:
                     # [next] root first: apply_event locks the sensor's alert_state rows (and
                     # its device's incidents) and then INSERTs events / incidents referencing
                     # the device; a device delete cascades the other way (services.sensors.
-                    # lock_device_roots)
-                    from netmon.services.sensors import lock_device_roots
+                    # lock_device_roots). [1.9] Then the sensor (a sensor delete cascades to
+                    # its alert_state rows; the held events reference it), then the device's
+                    # incidents, then the rows (the order documented in lock_device_roots).
+                    from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
-                    await lock_device_roots(session, [event.get("device_id")])
+                    alive = await lock_device_roots(session, [event.get("device_id")])
+                    if not await lock_sensor_keys(session, [event["sensor_id"]]):
+                        return  # deleted meanwhile: its rows went with it (nothing to apply)
+                    await incidents.lock_incidents(session, alive)
                     min_due = None
                     parent_name = None
                     if event.get("new_status") == "down" and event.get("device_id") is not None:
@@ -581,25 +586,9 @@ class AlertEngine:
         now = self.rt.clock.now()
         async with self._lock:
             async with self.rt.sessionmaker() as session:
-                rows = (
-                    await session.execute(
-                        text(
-                            """
-                            SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at,
-                                   s.escalation_due_at, s.primary_sent_at,
-                                   se.status AS sensor_status, se.ack_at, se.device_id,
-                                   r.enabled, r.on_statuses,
-                                   (r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id))
-                                       AS rule_covers,
-                                   r.escalation_after_s, r.escalation_channel_ids
-                            FROM alert_state s JOIN sensors se ON se.id = s.sensor_id
-                            JOIN alert_rules r ON r.id = s.rule_id
-                            WHERE s.maintenance_suppressed AND s.status IN ('down','warning')
-                            FOR UPDATE OF s
-                            """
-                        )
-                    )
-                ).all()
+                rows = await _lock_suppressed(
+                    session, "s.maintenance_suppressed AND s.status IN ('down','warning')", {}
+                )
                 n = 0
                 for r in rows:
                     if maint is not None and maint.in_maintenance(r.device_id):
@@ -656,23 +645,11 @@ class AlertEngine:
         cond = "" if all_rows else " AND s.sensor_id = ANY(:ids)"
         async with self._lock:
             async with self.rt.sessionmaker() as session:
-                rows = (
-                    await session.execute(
-                        text(
-                            "SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at, "
-                            "s.escalation_due_at, s.primary_sent_at, se.status AS sensor_status, "
-                            "se.ack_at, se.device_id, r.enabled, r.on_statuses, "
-                            "(r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) "
-                            "AS rule_covers, r.escalation_after_s, "
-                            "r.escalation_channel_ids FROM alert_state s "
-                            "JOIN sensors se ON se.id = s.sensor_id "
-                            "JOIN alert_rules r ON r.id = s.rule_id "
-                            "WHERE s.flap_suppressed AND s.status IN ('down','warning')"
-                            f"{cond} FOR UPDATE OF s"
-                        ),
-                        {} if all_rows else {"ids": list(sensor_ids or [])},
-                    )
-                ).all()
+                rows = await _lock_suppressed(
+                    session,
+                    f"s.flap_suppressed AND s.status IN ('down','warning'){cond}",
+                    {} if all_rows else {"ids": list(sensor_ids or [])},
+                )
                 n = 0
                 for r in rows:
                     key = {"r": r.rule_id, "s": r.sensor_id}
@@ -865,11 +842,23 @@ class AlertEngine:
                         # [next] root first, as in the claim: the results UPDATE alert_state /
                         # device_incidents rows and then INSERT events referencing their
                         # devices; a device deleted meanwhile gets no event (its rows are gone)
-                        from netmon.services.sensors import lock_device_roots
+                        from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
                         alive = await lock_device_roots(
                             session,
                             {int(r.device_id) for r in rows} | {int(s.device_id) for s in isends},
+                        )
+                        # [1.9] then the sensors (their rows are updated below, the events
+                        # reference them; a sensor deleted meanwhile gets no event), then the
+                        # incidents, then the rows (services.sensors.lock_device_roots)
+                        alive_sensors = await lock_sensor_keys(
+                            session,
+                            {int(r.sensor_id) for r in rows}
+                            | {int(m) for s in isends for m in s.held_members},
+                            alerting_of_devices=alive,
+                        )
+                        await incidents.lock_incidents(
+                            session, alive, {s.incident_id for s in isends}
                         )
                         try:  # [notif-log] attempts and channel-level skips of this pass
                             entries = sendlog.entries(plans, rows, isends, channels, cfg)
@@ -882,11 +871,17 @@ class AlertEngine:
                             await _apply_results(session, p, now)
                         for s in isends:  # [grouping]
                             sent_events += await incidents.apply_incident_results(
-                                session, s, now, channels, alive=alive
+                                session, s, now, channels, alive=alive, alive_sensors=alive_sensors
                             )
                             inc_ids.add(s.incident_id)
                         sent_events += await _notification_sent_events(
-                            session, plans, rows, channels, now, alive=alive
+                            session,
+                            plans,
+                            rows,
+                            channels,
+                            now,
+                            alive=alive,
+                            alive_sensors=alive_sensors,
                         )
                         await session.commit()
                 if sent_events:
@@ -933,7 +928,7 @@ class AlertEngine:
         stale = now - timedelta(seconds=SENDING_STALE_S)
         params: dict[str, Any] = {"now": now, "lim": BATCH, "ready": ready, "stale": stale}
         async with self.rt.sessionmaker() as session:
-            from netmon.services.sensors import lock_device_roots
+            from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
             # [next] root first (services.sensors.lock_device_roots): this transaction locks
             # alert_state / device_incidents rows and then INSERTs rows with foreign keys to
@@ -978,6 +973,11 @@ class AlertEngine:
                 ]
             locked = await lock_device_roots(session, cand | set(due_devices))
             due_devices = sorted(d for d in due_devices if d in locked)
+            # [1.9] then the sensors whose alert_state rows this claim may lock or update (a
+            # sensor delete cascades to them; the events reference the sensors), then the
+            # devices' incidents, and only then the rows (services.sensors.lock_device_roots)
+            await lock_sensor_keys(session, alerting_of_devices=locked)
+            await incidents.lock_incidents(session, locked)
             raw = (
                 (
                     await session.execute(
@@ -1953,13 +1953,16 @@ async def _notification_sent_events(
     now: datetime,
     *,
     alive: set[int] | None = None,
+    alive_sensors: set[int] | None = None,
 ) -> list[Any]:
     """[2b-3] One `notification_sent` event per successful send stage per rule (the device
-    timeline needs them). `alive`: the devices locked by the caller (None: no filter); a
-    deleted device gets no event."""
+    timeline needs them). `alive` / `alive_sensors`: the devices / sensors locked by the
+    caller (None: no filter); a deleted device or sensor gets no event."""
     out = []
     for p, r in zip(plans, rows, strict=True):
         if alive is not None and int(r.device_id) not in alive:
+            continue
+        if alive_sensors is not None and int(r.sensor_id) not in alive_sensors:
             continue
         for snd in p.sends:
             if not snd.ok:
@@ -2086,6 +2089,55 @@ async def _apply_results(session: Any, p: _Plan, now: datetime) -> None:
     )
 
 
+async def _lock_suppressed(session: Any, where: str, params: dict[str, Any]) -> list[Any]:
+    """[1.9] The suppressed rows a "left maintenance" / "left flapping" pass re-arms (`where`
+    on `alert_state s`), locked in the order of services.sensors.lock_device_roots: their
+    devices (with the groups) FOR KEY SHARE, their sensors FOR KEY SHARE (ascending ids), then
+    the rows FOR UPDATE in ascending (rule_id, sensor_id). Before 1.9 the rows were locked
+    first, in the plan's order, and a `DELETE devices` cascading over the same rows in its own
+    order (sensor by sensor) deadlocked with the pass. The engine's own writers are serialized
+    by its in-process lock, so the candidates cannot change between the two statements; a row
+    of a device / sensor deleted meanwhile is skipped (it is gone)."""
+    from netmon.services.sensors import lock_device_roots, lock_sensor_keys
+
+    cand = (
+        await session.execute(
+            text(
+                "SELECT DISTINCT s.sensor_id, se.device_id FROM alert_state s "  # noqa: S608
+                f"JOIN sensors se ON se.id = s.sensor_id WHERE {where}"
+            ),
+            params,
+        )
+    ).all()
+    if not cand:
+        return []
+    devices = await lock_device_roots(session, {int(c.device_id) for c in cand})
+    sensors = await lock_sensor_keys(
+        session, [int(c.sensor_id) for c in cand if c.device_id in devices]
+    )
+    if not sensors:
+        return []
+    return list(
+        (
+            await session.execute(
+                text(
+                    "SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at, "  # noqa: S608
+                    "s.escalation_due_at, s.primary_sent_at, se.status AS sensor_status, "
+                    "se.ack_at, se.device_id, r.enabled, r.on_statuses, "
+                    "(r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) "
+                    "AS rule_covers, r.escalation_after_s, "
+                    "r.escalation_channel_ids FROM alert_state s "
+                    "JOIN sensors se ON se.id = s.sensor_id "
+                    "JOIN alert_rules r ON r.id = s.rule_id "
+                    f"WHERE {where} AND s.sensor_id = ANY(:locked_sensors) "
+                    "ORDER BY s.rule_id, s.sensor_id FOR UPDATE OF s"
+                ),
+                {**params, "locked_sensors": sorted(sensors)},
+            )
+        ).all()
+    )
+
+
 async def apply_event(
     session: Any,
     event: dict[str, Any],
@@ -2129,7 +2181,7 @@ async def apply_event(
                     "r.enabled, r.on_statuses, r.delay_s, r.escalation_after_s, "
                     "r.escalation_channel_ids FROM alert_state s "
                     "JOIN alert_rules r ON r.id = s.rule_id WHERE s.sensor_id = :s "
-                    "FOR UPDATE OF s"
+                    "ORDER BY s.rule_id FOR UPDATE OF s"  # [1.9] ascending primary key
                 ),
                 {"s": sid},
             )

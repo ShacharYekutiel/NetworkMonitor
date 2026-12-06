@@ -444,6 +444,94 @@ export function connMissing(
   return miss;
 }
 
+/** Stored credential material that must be entered again after an endpoint change. */
+export type ConnReentry = 'secret_access_key' | 'session_token' | 'certificate' | 'csr';
+type ReentrySource = Pick<
+  AssistantSettings,
+  | 'auth_mode'
+  | 'secret_access_key_set'
+  | 'session_token_set'
+  | 'certificate'
+  | 'certificate_host_files'
+  | 'csr'
+  | 'endpoint_url'
+  | 'control_endpoint_url'
+  | 'ra_endpoint_url'
+>;
+
+const ENDPOINT_FIELDS = ['endpoint_url', 'control_endpoint_url', 'ra_endpoint_url'] as const;
+const normUrl = (v: string | null | undefined) =>
+  (v ?? '').trim().replace(/\/+$/, '').toLowerCase();
+
+function endpointUrls(
+  v: Partial<Record<(typeof ENDPOINT_FIELDS)[number], string | null>>,
+  kbEndpoint?: string | null,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const k of ENDPOINT_FIELDS) if (normUrl(v[k])) out.set(k, normUrl(v[k]));
+  if (normUrl(kbEndpoint)) out.set('kb.endpoint_url', normUrl(kbEndpoint));
+  return out;
+}
+
+/** An endpoint URL added or changed (a removed one — back to AWS — is no change here). */
+function endpointsChanged(before: Map<string, string>, after: Map<string, string>): boolean {
+  return [...after].some(([k, url]) => before.get(k) !== url);
+}
+
+function storedFor(mode: AuthMode, s: ReentrySource): ConnReentry[] {
+  const out: ConnReentry[] = [];
+  if (mode === 'access_key') {
+    if (s.secret_access_key_set) out.push('secret_access_key');
+    if (s.session_token_set) out.push('session_token');
+  } else if (mode === 'roles_anywhere' && !s.certificate_host_files) {
+    if (s.certificate && s.certificate.source !== 'files') out.push('certificate');
+    if (s.csr) out.push('csr');
+  }
+  return out;
+}
+
+/**
+ * Owner decision (mirror of the server's `reentry_required`; the server stays authoritative): when
+ * an endpoint URL is added or changed — or the authentication switches to stored material it did not
+ * use while endpoint URLs (the Knowledge Base one included) are configured — the stored credentials
+ * must be entered again in the same save / Test. Returns the ones still to enter.
+ */
+export function connReentry(
+  f: ConnForm,
+  s: ReentrySource,
+  kbEndpoint?: string | null,
+): ConnReentry[] {
+  const after = endpointUrls({
+    endpoint_url: f.endpoint_url,
+    control_endpoint_url: f.control_endpoint_url,
+    ra_endpoint_url: f.ra_endpoint_url,
+  });
+  const changed = endpointsChanged(endpointUrls(s), after);
+  const hasOverrides = after.size > 0 || !!normUrl(kbEndpoint);
+  const before = storedFor(s.auth_mode, s);
+  const entered: Partial<Record<ConnReentry, boolean>> = {
+    secret_access_key: f.clear_secret || !!f.secret_access_key,
+    session_token: f.clear_session_token || !!f.session_token.replace(/\s+/g, ''),
+  };
+  return storedFor(f.auth_mode, s).filter(
+    (k) => !entered[k] && (changed || (hasOverrides && !before.includes(k))),
+  );
+}
+
+/**
+ * The Knowledge Base endpoint receives Retrieve calls signed with the connection's credentials: an
+ * added or changed KB endpoint needs the connection's stored secret (and session token) entered
+ * again — they must equal the stored ones; a certificate key is deleted and uploaded again.
+ */
+export function kbReentry(
+  storedEndpoint: string | null | undefined,
+  endpoint: string,
+  s: ReentrySource | null | undefined,
+): ConnReentry[] {
+  if (!s || !normUrl(endpoint) || normUrl(endpoint) === normUrl(storedEndpoint)) return [];
+  return storedFor(s.auth_mode, s);
+}
+
 /** All ARNs of a Roles Anywhere setup must be in the same AWS account (warning only). */
 export function arnAccountsDiffer(f: ConnForm): boolean {
   const ids = [f.ra_trust_anchor_arn, f.ra_profile_arn, f.ra_role_arn]

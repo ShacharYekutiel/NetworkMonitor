@@ -111,6 +111,13 @@ class MePatch(_In):
         return None if v is None else validate_patch(v)
 
 
+class MePreferencesPatch(_In):
+    """[1.9] `PATCH /api/auth/me/preferences`: a JSON merge patch of the caller's preferences
+    (validated after the merge, services/preferences.py `merge_patch`). null / {} = no change."""
+
+    preferences: dict[str, Any] | None = None
+
+
 class LogoutIn(_In):
     """[1.4.1] `everywhere`: end every session of the user, not only this one. [1.8.1]
     `revoke_api_tokens` (with `everywhere`, default true): also revoke the user's API tokens."""
@@ -764,6 +771,11 @@ class SettingsPut(
     # [notif-log] notification send log
     notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
     notification_log_unmatched: bool | None = None
+    # [next] configurable ceilings (netmon.services.ceilings; bounds: ceilings.MIN/MAX_VALUE)
+    snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    config_export_max_devices: int | None = Field(default=None, ge=1, le=10_000_000)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

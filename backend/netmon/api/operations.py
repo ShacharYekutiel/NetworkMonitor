@@ -350,6 +350,10 @@ async def limits(request: Request, user: Viewer, rt: RT, session: DB) -> dict:
         "exports_retention_hours",
     )
     v = {k: int(await settings_svc.get(session, k)) for k in keys}
+    # [1.9.0 merge] the direct ZIP's effective cap: also [next] config_export_max_devices
+    from netmon.api.configbackup import config_zip_direct_limit
+
+    v["config_export_direct_max_devices"], _ = await config_zip_direct_limit(rt, session)
     usage = None
     if role == "admin":
         usage = await asyncio.to_thread(rt.operations.store.usage)

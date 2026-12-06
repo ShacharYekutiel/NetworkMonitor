@@ -32,6 +32,16 @@ export const FAB_PLACE =
 const FAB_GAP = 10;
 
 /**
+ * [net-next] The bottom safe area of every page (Layout's page column): the button's resting corner
+ * (bottom offset + size, as FAB_PLACE) plus 12px, and the device's safe-area inset. Scrolled to its
+ * end, no page has a primary action (a form's Save at the inline end) under the button, at any width,
+ * LTR or RTL (the padding spans the whole row). Keep the numbers in step with FAB_PLACE and the
+ * button size (h-10 / sm:h-11).
+ */
+export const FAB_CLEARANCE =
+  'pb-[calc(68px+env(safe-area-inset-bottom))] sm:pb-[calc(76px+env(safe-area-inset-bottom))]';
+
+/**
  * How far the button must rise so it does not cover a `[data-fab-avoid]` element (a sticky bottom
  * bar, a progress card, a toast) that reaches into its corner. Re-measured on DOM changes, scroll
  * and resize (one measurement per frame at most).

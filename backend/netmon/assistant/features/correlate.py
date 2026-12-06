@@ -192,7 +192,9 @@ class CorrelationService:
         self._worker: asyncio.Task[None] | None = None
         self._stale_task: asyncio.Task[None] | None = None
         self._graph: Graph | None = None
-        self._graph_at = 0.0
+        # monotonic build time; -inf = never (not 0.0: the monotonic epoch is arbitrary, e.g.
+        # time since boot, so 0.0 can look fresh on a host up for < GRAPH_TTL_S) [next]
+        self._graph_at = float("-inf")
         self._summary_tasks: set[asyncio.Task[Any]] = set()
         self._summary_at: dict[int, float] = {}
         self._summarized_count: dict[int, int] = {}
@@ -234,6 +236,7 @@ class CorrelationService:
 
     def invalidate(self) -> None:
         self._graph = None
+        self._graph_at = float("-inf")
 
     async def idle(self) -> None:
         """Tests: wait until the queue and the summaries are processed."""

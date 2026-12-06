@@ -1,12 +1,13 @@
 // [ops] Settings → "Operations and exports" (architecture § 18.8, api.md § [ops] Settings keys).
 // Three cards; every field shows its range and its reason (data-model § [ops] Settings keys).
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { Settings, SettingsInput } from '../../api/types';
 import { opsApi, qkOps } from '../../api/operations';
 import { cardAnchor } from '../../lib/settingsIndex';
-import { useSaveSettings } from '../features/common';
+import { useSettingsForm } from '../features/common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
 import { Button, Card, ErrorBox, Field, Input } from '../ui';
 
 export type OpsSettingDef = { key: string; min: number; max: number; def: number };
@@ -89,23 +90,30 @@ function OpsCardForm({
 }) {
   const { t } = useTranslation();
   const defs = OPS_SETTINGS[card];
-  const fromSettings = () =>
-    Object.fromEntries(defs.map((d) => [d.key, String(opsValue(settings, d))]));
-  const [form, setForm] = useState<Record<string, string>>(fromSettings);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setForm(fromSettings()), [settings]);
-  const save = useSaveSettings();
+  // [1.9] useSettingsForm: another admin's save never replaces unsaved input (the
+  // <ServerChangeNotice> offers to load it), and Save sends only the fields changed here
+  const {
+    form: sf,
+    save,
+    submit: send,
+  } = useSettingsForm(settings, (s): Record<string, string> =>
+    Object.fromEntries(defs.map((d) => [d.key, String(opsValue(s, d))])),
+  );
+  const form = sf.values;
+  const setForm = sf.setValues;
   const bad = Object.fromEntries(defs.map((d) => [d.key, !opsValid(form[d.key] ?? '', d)]));
   const invalid = Object.values(bad).some(Boolean);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    const body = Object.fromEntries(defs.map((d) => [d.key, Number(form[d.key])]));
-    save.mutate(body as unknown as SettingsInput);
+    send(
+      (v) => Object.fromEntries(defs.map((d) => [d.key, Number(v[d.key])])) as SettingsInput,
+    );
   };
   return (
     <Card title={t(`opsSettings.card.${card}.title`)} anchor={ANCHORS[card]}>
       <form onSubmit={submit} className="space-y-4" data-testid={`ops-settings-${card}`}>
+        <ServerChangeNotice form={sf} />
         <p className="text-xs text-ink-muted">{t(`opsSettings.card.${card}.intro`)}</p>
         {extra}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

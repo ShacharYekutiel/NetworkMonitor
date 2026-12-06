@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import types
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Union, get_args, get_origin
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger("netmon.config")
@@ -70,8 +72,59 @@ def _read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+# names of the fields whose environment value was empty in the Settings being built
+_EMPTY_FIELDS: ContextVar[tuple[str, ...]] = ContextVar("netmon_config_empty_fields", default=())
+
+
+def _is_text(annotation: Any) -> bool:
+    """True for a str field (also `str | None`): there "" may be a meaningful value."""
+    if annotation is str:
+        return True
+    if get_origin(annotation) in (Union, types.UnionType):
+        args = [a for a in get_args(annotation) if a is not type(None)]
+        return len(args) == 1 and _is_text(args[0])
+    return False
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
+
+    # fields whose environment value was empty and fell back to the default (names only)
+    _empty_fields: tuple[str, ...] = PrivateAttr(default=())
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_means_unset(cls, data: Any) -> Any:
+        """An empty (or blank) value of a non-string field (bool, int, float, enum, and their
+        Optional) means unset: the field keeps its default instead of failing to start
+        (`NETMON_DISABLE_TIMESCALE=` used to stop the app with `bool_parsing`). String fields
+        keep "" (it may be meaningful)."""
+        if not isinstance(data, dict):
+            return data
+        names: dict[str, str] = {}
+        for name, f in cls.model_fields.items():
+            if _is_text(f.annotation):
+                continue
+            names[name.lower()] = f.alias or name
+            if f.alias:
+                names[f.alias.lower()] = f.alias
+        out: dict[str, Any] = {}
+        empty: list[str] = []
+        for key, value in data.items():
+            label = names.get(str(key).lower())
+            if label is not None and isinstance(value, str) and not value.strip():
+                if label not in empty:
+                    empty.append(label)
+                continue
+            out[key] = value
+        _EMPTY_FIELDS.set(tuple(empty))
+        return out
+
+    @model_validator(mode="after")
+    def _keep_empty_names(self) -> Settings:
+        self._empty_fields = _EMPTY_FIELDS.get()
+        _EMPTY_FIELDS.set(())
+        return self
 
     database_url: str = Field(
         default="postgresql://netmon:netmon@localhost:5432/netmon", alias="DATABASE_URL"
@@ -182,4 +235,9 @@ def load_settings(**overrides: object) -> Settings:
     merged.update({k: v for k, v in overrides.items()})
     settings = Settings(**merged)  # type: ignore[arg-type]
     settings.data_dir = data_dir
+    if settings._empty_fields:  # names only, never a value
+        log.warning(
+            "Empty configuration value(s) ignored, defaults used: %s",
+            ", ".join(settings._empty_fields),
+        )
     return settings

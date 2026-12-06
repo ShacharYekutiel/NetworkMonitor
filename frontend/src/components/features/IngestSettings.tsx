@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -30,7 +30,9 @@ import {
   Select,
   Textarea,
 } from '../ui';
-import { FeatureSection, useSaveSettings } from './common';
+import { FeatureSection, useSettingsForm } from './common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { IngestStatusCard } from './IngestStatus';
 import { FeatureToggleCard } from './FeatureToggle';
 import { featuresFromSettings, featuresOfTab, ingestOn } from '../../lib/features';
@@ -237,41 +239,45 @@ export function TrunkScopeFields({
   );
 }
 
-export function IngestSettingsCard({ settings }: { settings: Settings }) {
-  const { t } = useTranslation();
-  const [trapDays, setTrapDays] = useState('30');
-  const [syslogDays, setSyslogDays] = useState('30');
-  const [check, setCheck] = useState<'any' | 'known'>('any');
-  const [replaceComm, setReplaceComm] = useState(false);
-  const [communities, setCommunities] = useState('');
-  const [unknown, setUnknown] = useState<'store' | 'drop'>('store');
-  const [droppedMax, setDroppedMax] = useState('1000');
-  const [ignored, setIgnored] = useState('');
-  const [v3, setV3] = useState<V3Row[]>([]);
-  const [linkScope, setLinkScope] = useState<'important' | 'all'>('important');
-  const [includeTrunks, setIncludeTrunks] = useState(true);
-  const [minTagged, setMinTagged] = useState('2');
-  useEffect(() => {
-    setLinkScope(settings.event_linkdown_scope ?? 'important');
-    setIncludeTrunks(settings.event_linkdown_include_trunks ?? true);
-    setMinTagged(String(settings.trunk_min_tagged_vlans ?? 2));
-    setTrapDays(String(settings.trap_retention_days ?? 30));
-    setSyslogDays(String(settings.syslog_retention_days ?? 30));
-    setCheck(settings.trap_community_check ?? 'any');
-    setReplaceComm(false);
-    setCommunities('');
-    setUnknown(settings.ingest_unknown_sources ?? 'store');
-    setDroppedMax(String(settings.ingest_dropped_sources_max ?? 1000));
-    setIgnored((settings.ingest_ignored_sources ?? []).join('\n'));
-    setV3(v3Rows(settings.trap_v3_users));
-  }, [settings]);
-  const save = useSaveSettings();
-  const savedCheck = settings.trap_community_check ?? 'any';
-  const ign = parseSources(ignored);
-  const comm = communities
+const splitList = (text: string) =>
+  text
     .split(/[\s,]+/)
     .map((x) => x.trim())
     .filter(Boolean);
+
+const ingestForm = (settings: Settings) => ({
+  trapDays: String(settings.trap_retention_days ?? 30),
+  syslogDays: String(settings.syslog_retention_days ?? 30),
+  check: (settings.trap_community_check ?? 'any') as 'any' | 'known',
+  replaceComm: false,
+  communities: '',
+  unknown: (settings.ingest_unknown_sources ?? 'store') as 'store' | 'drop',
+  droppedMax: String(settings.ingest_dropped_sources_max ?? 1000),
+  ignored: (settings.ingest_ignored_sources ?? []).join('\n'),
+  v3: v3Rows(settings.trap_v3_users) as V3Row[],
+  linkScope: (settings.event_linkdown_scope ?? 'important') as 'important' | 'all',
+  includeTrunks: settings.event_linkdown_include_trunks ?? true,
+  minTagged: String(settings.trunk_min_tagged_vlans ?? 2),
+});
+
+export function IngestSettingsCard({ settings }: { settings: Settings }) {
+  const { t } = useTranslation();
+  const { form, save, submit: send } = useSettingsForm(settings, ingestForm);
+  const [trapDays, setTrapDays] = form.field('trapDays');
+  const [syslogDays, setSyslogDays] = form.field('syslogDays');
+  const [check, setCheck] = form.field('check');
+  const [replaceComm, setReplaceComm] = form.field('replaceComm');
+  const [communities, setCommunities] = form.field('communities');
+  const [unknown, setUnknown] = form.field('unknown');
+  const [droppedMax, setDroppedMax] = form.field('droppedMax');
+  const [ignored, setIgnored] = form.field('ignored');
+  const [v3, setV3] = form.field('v3');
+  const [linkScope, setLinkScope] = form.field('linkScope');
+  const [includeTrunks, setIncludeTrunks] = form.field('includeTrunks');
+  const [minTagged, setMinTagged] = form.field('minTagged');
+  const savedCheck = settings.trap_community_check ?? 'any';
+  const ign = parseSources(ignored);
+  const comm = splitList(communities);
   const commBad = replaceComm && (comm.length > 32 || comm.some((c) => c.length > 64));
   const errs = {
     trapDays: !intInRange(trapDays, 1, 3650),
@@ -286,28 +292,29 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    const body: SettingsInput = {
-      trap_retention_days: Number(trapDays),
-      syslog_retention_days: Number(syslogDays),
-      trap_community_check: check,
-      ingest_unknown_sources: unknown,
-      ...(settings.ingest_dropped_sources_max !== undefined || droppedMax !== '1000'
-        ? { ingest_dropped_sources_max: Number(droppedMax) }
-        : {}),
-      ingest_ignored_sources: ign.list,
-      trap_v3_users: v3Input(v3),
-      event_linkdown_scope: linkScope,
-      event_linkdown_include_trunks: includeTrunks,
-      trunk_min_tagged_vlans: Number(minTagged),
-    };
-    if (replaceComm) body.trap_communities = comm;
-    save.mutate(body);
+    send((v) => {
+      const body: SettingsInput = {
+        trap_retention_days: Number(v.trapDays),
+        syslog_retention_days: Number(v.syslogDays),
+        trap_community_check: v.check,
+        ingest_unknown_sources: v.unknown,
+        ingest_dropped_sources_max: Number(v.droppedMax),
+        ingest_ignored_sources: parseSources(v.ignored).list,
+        trap_v3_users: v3Input(v.v3),
+        event_linkdown_scope: v.linkScope,
+        event_linkdown_include_trunks: v.includeTrunks,
+        trunk_min_tagged_vlans: Number(v.minTagged),
+      };
+      if (v.replaceComm) body.trap_communities = splitList(v.communities);
+      return body;
+    });
   };
   const bad = (on: boolean, key: string, ok?: string) =>
     on ? <span className="text-status-down">{t(key)}</span> : ok;
   return (
     <Card title={t('ingestSettings.title')} anchor={cardAnchor('ingest')}>
       <form onSubmit={submit} className="space-y-4" data-testid="ingest-settings">
+        <ServerChangeNotice form={form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field
             label={t('ingestSettings.trapRetention')}
@@ -478,15 +485,14 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
 
 export function FlappingCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [threshold, setThreshold] = useState('5');
-  const [windowMin, setWindowMin] = useState('10');
-  const [quiet, setQuiet] = useState('15');
-  useEffect(() => {
-    setThreshold(String(settings.flap_threshold ?? 5));
-    setWindowMin(String(settings.flap_window_min ?? 10));
-    setQuiet(String(settings.flap_quiet_min ?? 15));
-  }, [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, (s) => ({
+    threshold: String(s.flap_threshold ?? 5),
+    windowMin: String(s.flap_window_min ?? 10),
+    quiet: String(s.flap_quiet_min ?? 15),
+  }));
+  const [threshold, setThreshold] = form.field('threshold');
+  const [windowMin, setWindowMin] = form.field('windowMin');
+  const [quiet, setQuiet] = form.field('quiet');
   const e = {
     threshold: !intInRange(threshold, 3, 50),
     window: !intInRange(windowMin, 1, 120),
@@ -501,13 +507,14 @@ export function FlappingCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (!invalid)
-            save.mutate({
-              flap_threshold: Number(threshold),
-              flap_window_min: Number(windowMin),
-              flap_quiet_min: Number(quiet),
-            });
+            submit((v) => ({
+              flap_threshold: Number(v.threshold),
+              flap_window_min: Number(v.windowMin),
+              flap_quiet_min: Number(v.quiet),
+            }));
         }}
       >
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">
           {t('flapping.intro', { n: threshold || '?', w: windowMin || '?', q: quiet || '?' })}
         </p>
@@ -581,9 +588,10 @@ export function FlappingCard({ settings }: { settings: Settings }) {
 
 export function AuditRetentionCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [days, setDays] = useState('365');
-  useEffect(() => setDays(String(settings.audit_retention_days ?? 365)), [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, (s) => ({
+    days: String(s.audit_retention_days ?? 365),
+  }));
+  const [days, setDays] = form.field('days');
   const bad = !intInRange(days, 30, 3650);
   return (
     <Card title={t('audit.settingsTitle')} anchor={cardAnchor('audit')}>
@@ -591,9 +599,10 @@ export function AuditRetentionCard({ settings }: { settings: Settings }) {
         className="flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!bad) save.mutate({ audit_retention_days: Number(days) });
+          if (!bad) submit((v) => ({ audit_retention_days: Number(v.days) }));
         }}
       >
+        <ServerChangeNotice form={form} className="w-full" />
         <Field
           label={t('audit.retention')}
           hint={
@@ -632,19 +641,15 @@ const OID_RE = /^\.?[0-9]+(\.[0-9]+){1,127}$/;
 /** [1.2.1] Repetitive traps (heartbeats, syslog sent as traps): keep only the newest N. */
 export function TrapCollapseCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [on, setOn] = useState(false);
-  const [keep, setKeep] = useState('10');
-  const [oids, setOids] = useState('');
-  useEffect(() => {
-    setOn(settings.trap_collapse_enabled ?? false);
-    setKeep(String(settings.trap_collapse_keep ?? 10));
-    setOids((settings.trap_collapse_oids ?? []).join('\n'));
-  }, [settings]);
-  const save = useSaveSettings();
-  const list = oids
-    .split(/[\s,]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
+  const { form, save, submit } = useSettingsForm(settings, (s) => ({
+    on: s.trap_collapse_enabled ?? false,
+    keep: String(s.trap_collapse_keep ?? 10),
+    oids: (s.trap_collapse_oids ?? []).join('\n'),
+  }));
+  const [on, setOn] = form.field('on');
+  const [keep, setKeep] = form.field('keep');
+  const [oids, setOids] = form.field('oids');
+  const list = splitList(oids);
   const badOids = list.filter((o) => !OID_RE.test(o));
   const e = { keep: !intInRange(keep, 1, 1000), oids: badOids.length > 0 || list.length > 64 };
   const invalid = e.keep || e.oids;
@@ -656,13 +661,14 @@ export function TrapCollapseCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (!invalid)
-            save.mutate({
-              trap_collapse_enabled: on,
-              trap_collapse_keep: Number(keep),
-              trap_collapse_oids: list,
-            });
+            submit((v) => ({
+              trap_collapse_enabled: v.on,
+              trap_collapse_keep: Number(v.keep),
+              trap_collapse_oids: splitList(v.oids),
+            }));
         }}
       >
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('trapCollapse.intro')}</p>
         <Checkbox label={t('trapCollapse.enabled')} checked={on} onChange={setOn} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -738,17 +744,16 @@ export function TrapCollapseCard({ settings }: { settings: Settings }) {
  */
 export function SyslogProtectionCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [dedup, setDedup] = useState(true);
-  const [windowS, setWindowS] = useState('60');
-  const [rate, setRate] = useState(true);
-  const [perMin, setPerMin] = useState('3000');
-  useEffect(() => {
-    setDedup(settings.syslog_dedup_enabled ?? true);
-    setWindowS(String(settings.syslog_dedup_window_s ?? 60));
-    setRate(settings.syslog_rate_limit_enabled ?? true);
-    setPerMin(String(settings.syslog_rate_limit_per_min ?? 3000));
-  }, [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, (s) => ({
+    dedup: s.syslog_dedup_enabled ?? true,
+    windowS: String(s.syslog_dedup_window_s ?? 60),
+    rate: s.syslog_rate_limit_enabled ?? true,
+    perMin: String(s.syslog_rate_limit_per_min ?? 3000),
+  }));
+  const [dedup, setDedup] = form.field('dedup');
+  const [windowS, setWindowS] = form.field('windowS');
+  const [rate, setRate] = form.field('rate');
+  const [perMin, setPerMin] = form.field('perMin');
   const e = { window: !intInRange(windowS, 5, 3600), rate: !intInRange(perMin, 10, 100000) };
   const invalid = e.window || e.rate;
   return (
@@ -759,14 +764,15 @@ export function SyslogProtectionCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (!invalid)
-            save.mutate({
-              syslog_dedup_enabled: dedup,
-              syslog_dedup_window_s: Number(windowS),
-              syslog_rate_limit_enabled: rate,
-              syslog_rate_limit_per_min: Number(perMin),
-            });
+            submit((v) => ({
+              syslog_dedup_enabled: v.dedup,
+              syslog_dedup_window_s: Number(v.windowS),
+              syslog_rate_limit_enabled: v.rate,
+              syslog_rate_limit_per_min: Number(v.perMin),
+            }));
         }}
       >
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('syslogProtection.intro')}</p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-2 rounded-lg border border-line px-4 py-3.5">

@@ -335,6 +335,13 @@ class _Conn:
                 self.conn.unbind()
 
 
+# Public names for other read-only LDAP users (e.g. the infra AD computer import): one LDAP
+# stack, the same targets, TLS and egress checks as the login code.
+LdapConn = _Conn
+LdapTarget = _Target
+LdapUnavailable = _Unavailable
+
+
 def _short(exc: BaseException) -> str:
     text = str(exc) or type(exc).__name__
     return text[:300]
@@ -371,7 +378,9 @@ class _LastGood:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._label: str | None = None
-        self._at = 0.0
+        # monotonic time of `remember`; -inf = never (not 0.0: the monotonic epoch is
+        # arbitrary, e.g. time since boot, so 0.0 can look recent on a fresh host) [next]
+        self._at = float("-inf")
 
     def order(self, targets: list[_Target]) -> list[_Target]:
         with self._lock:

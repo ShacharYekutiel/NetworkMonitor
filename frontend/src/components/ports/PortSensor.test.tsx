@@ -188,7 +188,8 @@ describe('[1.8.1] Settings › Important ports: the switch', () => {
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.length).toBe(1));
-    expect(calls[0].body).toEqual({ ...base, important_port_auto_sensor: false });
+    // [1.9] only the changed key
+    expect(calls[0].body).toEqual({ important_port_auto_sensor: false });
   });
 
   it('a server without the key: no switch, nothing extra sent', () => {

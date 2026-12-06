@@ -79,15 +79,45 @@ export function ContextMenu({
     );
   }, [anchor, entries.length]);
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const focusActive = () => {
+    const i = activeRef.current;
+    if (i >= 0) itemRefs.current[i]?.focus();
+    else ref.current?.focus();
+  };
+
   useEffect(() => {
     if (done.current) return;
-    if (active >= 0) itemRefs.current[active]?.focus();
-    else ref.current?.focus();
+    focusActive();
   }, [active, pos]);
 
   useEffect(() => {
+    const inside = (e: Event) => !!ref.current?.contains(e.target as Node);
+    // Until the user presses a key or a pointer, focus belongs in the menu: the right-clicked row
+    // can take focus after the menu's open-focus effect ran (the press's own focus), which left the
+    // menu open with focus on the row, where Escape and the arrow keys did nothing.
+    let settled = false;
+    const onFocusIn = (e: FocusEvent) => {
+      if (!done.current && !settled && !inside(e)) focusActive();
+    };
+    // While the menu is open it owns Escape (and the arrow keys bring focus in), wherever focus is.
+    const onKey = (e: KeyboardEvent) => {
+      settled = true;
+      if (done.current || inside(e)) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        dismiss('escape');
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusActive();
+      }
+    };
     const onPointer = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) dismiss('outside');
+      settled = true;
+      if (!inside(e)) dismiss('outside');
     };
     // A scroll that happened while the menu was being opened (the right-clicked row, partly
     // hidden in a long list, is scrolled into view when it takes focus) is reported a frame
@@ -103,6 +133,8 @@ export function ContextMenu({
       if (e.type === 'scroll' && (!scrollArmed || ref.current?.contains(e.target as Node))) return;
       dismiss('viewport');
     };
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('keydown', onKey, true);
     document.addEventListener('mousedown', onPointer, true);
     document.addEventListener('touchstart', onPointer, true);
     window.addEventListener('resize', onViewport);
@@ -110,6 +142,8 @@ export function ContextMenu({
     document.addEventListener('scroll', onViewport, true);
     return () => {
       cancelled = true;
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('mousedown', onPointer, true);
       document.removeEventListener('touchstart', onPointer, true);
       window.removeEventListener('resize', onViewport);

@@ -124,6 +124,12 @@ test('Test with a bad secret -> aws_auth_failed (mock saw InvalidSignatureExcept
 
 test('certificate upload: invalid ones refused (422), .pfx accepted, metadata only (never the key), audited', async () => {
   const m = manifest();
+  // the endpoint URLs are saved before the key is uploaded: a stored key is never used against an endpoint URL
+  // saved after it (credentials_required_for_endpoint_change); start without a stored key or pending CSR
+  await raw(api, 'DELETE', '/api/assistant/cert/csr');
+  await raw(api, 'DELETE', '/api/assistant/cert');
+  const saved = await raw(api, 'PUT', '/api/assistant/settings', raSettings());
+  expect(saved.status, saved.text).toBe(200);
   const cases: [string, Parameters<typeof uploadCert>[2], string][] = [
     ['leaf-catrue', {}, 'invalid_certificate'],
     ['leaf-expired', {}, 'invalid_certificate'],
@@ -200,7 +206,14 @@ test('CSR flow (owner decision): key generated on the server, CSR downloaded, is
 test('UI: Roles Anywhere Test passes -> switch unlocks -> ON; nav appears; editing the region locks it again', async ({ page }) => {
   test.setTimeout(120_000);
   await setFeatures(api, { audit: true });
-  if (!(await assistantSettings(api)).certificate) expect((await uploadCert(api, 'leaf-rsa', { pfx: true })).status).toBe(200);
+  // endpoint URLs first, then the certificate (a switch onto a stored key while endpoint URLs are set is refused)
+  const s0 = await assistantSettings(api);
+  if (s0.auth_mode !== 'roles_anywhere' || !s0.certificate) {
+    await raw(api, 'DELETE', '/api/assistant/cert');
+    const saved = await raw(api, 'PUT', '/api/assistant/settings', raSettings());
+    expect(saved.status, saved.text).toBe(200);
+    expect((await uploadCert(api, 'leaf-rsa', { pfx: true })).status).toBe(200);
+  }
   await api.put('/api/assistant/settings', raSettings());
   await mock.clearRequests();
   await loginViaApi(page, undefined, '/settings?tab=assistant');

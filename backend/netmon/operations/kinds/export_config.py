@@ -79,10 +79,11 @@ class ConfigZipHandler:
         )
 
     async def estimate(self, ctx: StartContext, data: ConfigZipIn) -> dict[str, Any]:
-        from netmon.services import settings as settings_svc
+        from netmon.api.configbackup import config_zip_direct_limit
 
         await _checked_group(ctx.session, data.group_id)
-        limit = int(await settings_svc.get(ctx.session, "config_export_direct_max_devices"))
+        # [1.9.0 merge] the same cap as the direct ZIP (the lower of the two settings)
+        limit, _keys = await config_zip_direct_limit(ctx.rt, ctx.session)
         rows = await _count(ctx.session, data.group_id, limit + 1)
         return {"rows": rows, "direct_max": limit, "direct": rows <= limit}
 

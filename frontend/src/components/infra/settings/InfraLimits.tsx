@@ -11,6 +11,7 @@ import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Field, Input } from '../../ui';
+import { ServerChangeNotice } from '../../ServerChangeNotice';
 import { SqlSettings } from './SqlSettings';
 import { ExchangeSettings } from './ExchangeSettings';
 import { SharePointSettings } from './SharePointSettings';
@@ -328,6 +329,22 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   // value, and `values[key].trim()` below threw: the owner's blank page on a second infra switch.)
   const [edits, setEdits] = useState<Record<string, string>>({});
   const values = useMemo(() => ({ ...initial, ...edits }), [initial, edits]);
+  // [1.9] decision 8 (as useServerForm): the server value each edited row had when the edit
+  // started. Another admin's save of such a row keeps the edit and shows <ServerChangeNotice>
+  // ("Load the change" drops the edits); rows not edited here always show the server value and
+  // are never sent.
+  const [editBase, setEditBase] = useState<Record<string, string>>({});
+  const edit = (key: string, v: string) => {
+    setEdits((e) => ({ ...e, [key]: v }));
+    setEditBase((b) => (key in b ? b : { ...b, [key]: initial[key] ?? '' }));
+  };
+  const clearEdits = () => {
+    setEdits({});
+    setEditBase({});
+  };
+  const conflict = Object.keys(edits).some(
+    (k) => k in editBase && (initial[k] ?? '') !== editBase[k] && edits[k] !== (initial[k] ?? ''),
+  );
   const save = useSaveSettings();
   // [infra-S2] a link to one limit (`#infra-limit-<key>`) opens the section and scrolls to the row
   const ref = useRef<HTMLDetailsElement>(null);
@@ -358,6 +375,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
       </summary>
       <div className="grid gap-4 px-4 pb-4">
         <p className="m-0 text-sm text-ink-muted">{ti('limits.intro')}</p>
+        <ServerChangeNotice form={{ conflict, load: clearEdits }} />
         <div className="grid gap-4 md:grid-cols-2">
           {limits.map((l) => {
             const a = auto?.[l.key];
@@ -390,7 +408,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
                       step={1}
                       value={values[l.key] ?? ''}
                       placeholder={a ? ti('limits.automaticN', { n: fmt(a.value, lang) }) : undefined}
-                      onChange={(e) => setEdits((v) => ({ ...v, [l.key]: e.target.value }))}
+                      onChange={(e) => edit(l.key, e.target.value)}
                       aria-invalid={!!err || undefined}
                       className="max-w-[12rem]"
                     />
@@ -405,7 +423,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
                 {a && !empty && (
                   <p className="m-0 mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted" data-testid="limit-pinned">
                     {ti('limits.automaticIs', { n: fmt(a.value, lang) })}
-                    <Button size="sm" variant="ghost" onClick={() => setEdits((v) => ({ ...v, [l.key]: '' }))} data-testid="limit-use-automatic">
+                    <Button size="sm" variant="ghost" onClick={() => edit(l.key, '')} data-testid="limit-use-automatic">
                       {ti('limits.useAutomatic')}
                     </Button>
                   </p>
@@ -426,13 +444,13 @@ export function InfraLimits({ settings }: { settings: Settings }) {
             disabled={!changed.length || Object.keys(errors).length > 0}
             busy={save.isPending}
             onClick={() =>
-              save.mutate(body as unknown as SettingsInput, { onSuccess: () => setEdits({}) })
+              save.mutate(body as unknown as SettingsInput, { onSuccess: clearEdits })
             }
             data-testid="limits-save"
           >
             {ti('limits.save')}
           </Button>
-          <Button disabled={!changed.length} onClick={() => setEdits({})}>
+          <Button disabled={!changed.length} onClick={clearEdits}>
             {ti('limits.reset')}
           </Button>
         </div>

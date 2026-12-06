@@ -286,6 +286,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
 | `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
+| `PATCH /api/auth/me/preferences` | viewer | **[1.9]** `{"preferences": {...}}`: a JSON merge patch of the caller's preferences (object values merge field by field), see [§ Account UI preferences](#prefs-account-ui-preferences) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -598,7 +599,7 @@ The `Settings` shape:
 | `event.created` | `Event` | After an event is written |
 | `device.status` | `{"id":3,"status":"down","status_counts":StatusCounts}` | The device's rollup status or counts changed |
 | `group.status` | `{"id":1,"status":"down","status_counts":StatusCounts}` | Sent for every ancestor group whose rollup changed |
-| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. |
+| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. **[1.9]** adds `{"entity":"settings","id":0,"action":"updated"}` after a `PUT /api/settings` that changed a value (open Settings pages refetch; a form with unsaved edits keeps them and shows "another admin saved"). |
 | **[2a]** `discovery.progress` | see [Discovery WS messages](#discovery-websocket-messages) | **Admins only** |
 | **[2a]** `discovery.result` | see below | **Admins only** |
 | **[2a]** `discovery.finished` | see below | **Admins only** |
@@ -726,6 +727,7 @@ type ApplyTemplateResult = { device_id: number; template_id: string;
   created: { sensor_id: number; name: string; type: SensorType }[];
   skipped: { name: string; type: SensorType;
              reason: "exists" | "probe_failed" | "snmp_error" | "max_reached" | "no_rows"; message: string }[] };
+// [next] + truncated_tables: {oid, max_rows}[] (see "[next] Configurable ceilings")
 
 type TelegramChannelConfig = { bot_token: null; bot_token_set: boolean; chat_id: string;
   parse_mode: "HTML" | null; disable_notification: boolean };
@@ -2035,7 +2037,7 @@ type BackupRunnerStatus = { running: number; queued: number; concurrency: number
 | `GET /api/config-backups/status` | viewer | — | `BackupRunnerStatus` |
 | `POST /api/config-backups/run` | admin | `{"device_ids": [3, 4]}` or `{}` (all eligible) | `202 {"queued": 24}`; audited `config.backup_all` |
 | `GET /api/config-backups/search` | admin | Query `q` (2–200 chars), `regex` (bool), `group_id`, `all_versions` (bool), `since`, `until` | `{"items": [{"device_id": 3, "device_name": "sw1", "version_id": 88, "collected_at": "…", "matches": [{"line": 120, "text": " vlan 20"}], "more": false}], "truncated": false}` (≤ 200 devices, ≤ 20 lines each); `422` invalid regex |
-| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export` |
+| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export`. **[next]** At most `config_export_max_devices` devices (setting, default 2000, by name); when there are more, the export says so: header `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices"), `devices_total` in the audit entry and a `system` event (see "[next] Configurable ceilings") |
 | `GET /api/devices/{id}/config` | viewer | — | `BackupStatus` |
 | `POST /api/devices/{id}/config/backup` | admin | — | `202 {"queued": 1}`; `409 backup_running` (merged); `400` with `details: [{"reason": "no_credentials"}]` when not eligible |
 | `GET /api/devices/{id}/config/versions` | viewer | `page`, `page_size` | page of `ConfigVersion`, newest first |
@@ -2302,6 +2304,7 @@ except the preparation endpoints listed in data-model § [3b] Feature toggles; a
 | HTTP | code | When / `message` (en; he in i18n) |
 |---|---|---|
 | 422 | `assistant_test_required` | Enabling (or changing a connection field while ON) without a valid `test_id`: "Run a successful Test connection first" |
+| 422 | `credentials_required_for_endpoint_change` | An endpoint URL changed while stored credentials are kept (rule under "[3b] Assistant settings, test, certificate"); `details: [{"loc": ["body", "<field>"], "msg"}]`, field names only |
 | 422 | `feature_dependency` | `assistant` ON while `audit` is OFF, or `audit` OFF while `assistant` is ON (`details: [{"feature": "assistant", "requires": "audit"}]`) |
 | 409 | `feature_idle` | AI feature ON but a dependency is missing (see above) |
 | 409 | `assistant_busy` | This user already has a running question (`details: [{"message_id": 340}]`) |
@@ -2412,15 +2415,56 @@ type AssistantTestResult = { ok: boolean; test_id: string | null; expires_at: st
 | Method & path | Request | Response |
 |---|---|---|
 | `GET /api/assistant/settings` | — | `AssistantSettings` (allowed while OFF) |
-| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
-| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
+| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 credentials_required_for_endpoint_change` (rule below; checked before `assistant_test_required`); `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
+| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `422 credentials_required_for_endpoint_change` when `settings` carry an endpoint URL that is not saved (rule below; nothing is sent); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
 | `POST /api/assistant/cert` | `multipart/form-data`: `file` (PEM cert[+chain] or `.pfx`/`.p12`, ≤ 64 KiB), `key` (PEM, optional with PEM), `password` (optional) | `200 CertInfo`; `422 invalid_certificate` / `invalid_private_key` / `key_mismatch`; audited `assistant.cert_upload` (metadata) — refused `409 conflict` when host files are configured |
 | `DELETE /api/assistant/cert` | — | `204`; `409 conflict` while `assistant` is ON with `auth_mode = roles_anywhere`; audited |
 | `POST /api/assistant/cert/csr` | `{"common_name": "netmonitor-bedrock.example.net", "key_type": "rsa" \| "ec", "key_size": 2048 \| 3072 \| 4096 \| 256 \| 384 \| null, "organization": null, "organizational_unit": null}` | `200 {"subject", "created_at", "pem"}` — key generated and kept on the server (encrypted, never returned); replaces a pending CSR; `409 conflict` with host files; audited `assistant.csr_create`. Then `POST /api/assistant/cert` with only `file` (the issued certificate) uses the pending key (`422 key_mismatch` when it does not match) and clears the CSR |
 | `GET /api/assistant/cert/csr` | — | `200 application/pkcs10` (`attachment; filename="netmonitor-bedrock.csr"`); `404` when none |
 | `DELETE /api/assistant/cert/csr` | — | `204` (discard the pending CSR and its key); audited `assistant.csr_delete` |
-| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}` |
+| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}`; `422 credentials_required_for_endpoint_change` as for the test |
 | `GET /api/assistant/status` | — (409 while `assistant` is OFF) | `{"state", "state_error", "tools": [{"name": "search_syslog", "available": false, "reason": "feature_off:syslog"}], "features": [{"name": "ai_correlation", "enabled": true, "idle_reason": null, "status_line": "2 open incidents"}], "me": {"questions_today": 3, "daily_limit": 50, "running_message_id": null}, "month": UsageMonthSummary, "chat_models": ChatModel[] /* = chat_models_effective */, "default_model_id": "us.anthropic…" \| null}` |
+
+**Endpoint change → stored credentials entered again (owner decision, as for AWS connections in 1.9.0).** Stored
+credentials are never used against an endpoint URL that was not saved together with them: the requests signed with
+them (Bedrock calls, Roles Anywhere `CreateSession`, Knowledge Base `Retrieve`) and the session token reach the
+endpoint, and a signed request can be replayed to AWS within its validity window. So an admin without the key must
+not be able to point an endpoint at their own host. `PUT /api/assistant/settings`, `POST /api/assistant/test` and
+`POST /api/assistant/models` answer `422 credentials_required_for_endpoint_change` when
+- `endpoint_url`, `control_endpoint_url` or `ra_endpoint_url` is **added or changed** (compared case-insensitively
+  without a trailing slash), or `auth_mode` changes to one that uses stored material it did not use before while
+  any endpoint URL (the Knowledge Base `endpoint_url` included) is configured, **and**
+- the auth mode uses stored material that the request does not enter again: `access_key` → `secret_access_key`
+  (when stored) and `session_token` (when stored; `""` clears it, which also satisfies the rule);
+  `roles_anywhere` → the uploaded certificate key (`certificate`) and a pending CSR key (`csr`). These cannot travel
+  in a `PUT`: delete the certificate (or the CSR), save the endpoint change, then upload the certificate and its key
+  again (or generate a new CSR).
+
+`PUT /api/assistant/knowledge` and `POST /api/assistant/knowledge/test` apply the same rule to the Knowledge Base
+`endpoint_url` (added or changed) with the material of the assistant connection: they accept the write-only
+`secret_access_key` and `session_token`, which must equal the stored ones (never stored or audited by these
+endpoints); `certificate` / `csr` as above.
+
+`message` names the fields to enter again; `details: [{"loc": ["body", "<field>"], "msg": "<what to do>"}]`, field
+names only, never values. Removing endpoint URLs only (back to the AWS defaults) never needs re-entry.
+`default_chain` has no stored material and is not affected, nor are host certificate files
+(`NETMON_AWS_RA_*_FILE`). A test whose `settings` carry their own `secret_access_key` (and `session_token` when one
+is stored) is not affected.
+
+**[1.9] `default_chain` endpoint overrides are audited, not blocked (owner decision 6).** In `default_chain` the
+server's own credentials (environment / container credentials / EC2 IMDSv2) sign the requests sent to the endpoint
+overrides, so an override change redirects the host's credentials without any re-entry. Every
+`PUT /api/assistant/settings` or `PUT /api/assistant/knowledge` that adds, changes or removes `endpoint_url`,
+`control_endpoint_url`, `ra_endpoint_url` or the Knowledge Base `endpoint_url` (compared as above) while the
+resulting `auth_mode` is `default_chain` — and a switch INTO `default_chain` while any of them is configured —
+writes one extra audit row `assistant.endpoint_override_change` (entity `assistant` / `connection` or
+`knowledge_base`, `reason: "default_chain_endpoint_override"`) in the same transaction:
+`changes: {"<key>": [old_host, new_host], "auth_mode": [old, "default_chain"] /* on a switch only */, "note": [null,
+"<explanation>"]}`, keys `endpoint_url` / `control_endpoint_url` / `ra_endpoint_url` / `kb.endpoint_url`; on a switch
+every configured override is listed. Hosts are `scheme://host[:port]` only (lower case), never a path, query, user
+info, credential or token. No row when no override changed (unrelated saves, the same URL in other case / with a
+slash) or when the resulting mode is not `default_chain`. No block and no extra role check; the other modes keep
+the re-entry rule above. `assistant.settings_update` is written as before.
 
 ### [3b] Ask, stream, conversations
 | Method & path | Request | Response |
@@ -2592,8 +2636,8 @@ Tool errors are sent with `"status": "error"` and the error envelope as `json`. 
 | `POST /api/assistant/template-drafts` | `ai_template_drafts` | `{"walk_id": 5, "template_id": "acme_x100" \| null, "notes": "…" \| null}` | `200 TemplateDraft` (≤ 90 s; `yaml: ""` + `cannot_draft` when no template is possible); audited `assistant.template_draft` |
 | `POST /api/device-templates/user` | **always available** (admin, not an assistant endpoint; API tokens refused) | `{"yaml": "…" (≤ 256 KiB), "overwrite": false}` | `201 {"template": DeviceTemplate, "file": "acme/acme_x100.yaml", "library": TemplateLibraryStatus}`; `422 invalid_template`; `409 template_exists`; registry reloaded, `templates.reloaded` WS; audited `device_template.create_user` |
 | `GET /api/assistant/knowledge` | (prepare: allowed while `ai_knowledge` OFF; needs `assistant` settings) | — | `{"enabled": false, "knowledge_base_id": "…", "region": null, "endpoint_url": null, "results": 5, "min_score": 0, "description": "…", "last_test": {…} \| null}` |
-| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` | same shape; `422 assistant_test_required` for OFF→ON or KB field change while ON |
-| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; audited `assistant.kb_test` |
+| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` (+ write-only `secret_access_key`, `session_token`: see "Endpoint change → stored credentials entered again") | same shape; `422 credentials_required_for_endpoint_change` when `endpoint_url` is added or changed without the connection's stored credentials; `422 assistant_test_required` for OFF→ON or KB field change while ON |
+| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` (+ the same write-only fields) | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; `422 credentials_required_for_endpoint_change` as for the PUT (nothing is sent); audited `assistant.kb_test` |
 | `GET /api/assistant/usage` | (allowed while `assistant` OFF) | Query `month` (`YYYY-MM`, default current) | `UsageReport` |
 
 ```ts
@@ -2693,6 +2737,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
 `assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
+`assistant.endpoint_override_change` [1.9],
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`
@@ -3948,6 +3993,25 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
   flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
 - Response: `200 {"user": User}` with the merged `preferences`.
 
+**`PATCH /api/auth/me/preferences` `{"preferences": {...}}`** — **[1.9]** (owner decision 9) the same
+preferences as a **JSON merge patch** ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)), so a client sends only
+what changed. Any role (viewers too), only the caller's own account. This is what the UI uses; `PATCH /api/auth/me`
+above keeps working unchanged (a value there still replaces the stored one as a whole).
+
+- Keys not in the object keep their value; a key set to `null` is removed. **An object value merges into the stored
+  object field by field** (recursively; a field set to `null` is removed), so two windows changing different
+  fields of one key — e.g. `{"notification_log.view": {"sort": {...}}}` and
+  `{"notification_log.view": {"hidden": [...]}}`, or two entries of `tree.expanded` — both survive. A scalar or an
+  array (e.g. `hidden`, `order`) replaces the stored one as a whole.
+- **Validation after the merge**: every key in the patch must be known, and its *merged* value must be valid (so a
+  partial object is fine when the stored object supplies the rest; `{"ports.columns": {"shown": [...]}}` on an account
+  without `ports.columns` is `422`, since `known` is missing). Then the same family cap and 32 KiB limit as above.
+  Any error → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, nothing changes.
+- The read–merge–write holds a row lock on the user, so concurrent patches (two tabs, two browsers) never lose
+  each other's changes.
+- `"preferences": null`, `{}` or no `preferences` = no change. Not audited. Response: `200 {"user": User}` with the
+  merged `preferences`.
+
 | Key | Type | UI default (absent) | What |
 |---|---|---|---|
 | `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
@@ -3968,7 +4032,11 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
 
-**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH /api/auth/me/preferences` (one request
+in flight at a time) that carries **only what changed** against the account value the window holds: the changed
+keys and, of an object value, only the changed fields (a removed field as `null`; a change that ends where the
+account already is sends nothing). The response becomes the window's account state; keys changed after the request
+was sent keep their local value until their own request answers;
 a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
 `GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
 defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
@@ -7487,3 +7555,35 @@ names the cause and the setting). WebSocket: `sensor.update` as any sensor; `con
 "custom_script_file", "id", "action": "state" | "approve" | "confirm" | "revoke" | "delete"}` and `{"entity":
 "custom_script_grant", "id": <profile_id>, "action"}`; `event.created` for `custom_script_runner`. Settings:
 architecture § IT.13.11, top-level `Settings` keys; QA's OFF golden gains them.
+## [next] Configurable ceilings
+
+Owner rule: any size, no hard-coded ceilings. A limit that can cut user data is a setting whose default is the old
+constant (behaviour unchanged), and reaching it is **visible**: a WARNING log line every time, and one `system` event
+per server process for each (setting, value, device, table), e.g. *"SNMP table 1.3.6.1.2.1.2.2.1.2 on core-sw has
+more than 1000 rows; only the first 1000 were read. Raise the setting snmp_template_table_max_rows to read all of
+them."* (`device_id` / `device_name` set). The full inventory and the limits not yet converted:
+[docs/dev/ceilings-inventory.md](dev/ceilings-inventory.md).
+
+### Settings keys (`GET/PUT /api/settings`, admin)
+
+All of them: int 1–10 000 000 (`422` outside; the upper bound only stops a typo from asking a device for an unbounded
+walk inside one run's time budget). Read at the start of each run: a change applies to the next apply / refresh /
+inventory run / export, no restart.
+
+| Key | Default | Meaning and why it exists |
+|---|---|---|
+| `snmp_template_table_max_rows` | 1000 | Rows read per SNMP table column when a device template is applied (`snmp_table` entries with their label / scale columns, ENTITY-MIB stack units). Bounds the walk within the apply time budget. A column with more rows is listed in `ApplyTemplateResult.truncated_tables`; sensors for its rows past the limit are not considered. |
+| `snmp_topology_max_rows` | 5000 | Rows read per table by a topology refresh (LLDP local ports / remote table / management addresses, CDP cache, ifName, ifDescr). Bounds one device's walks inside the per-device budget. Past the limit, links and port names of the remaining rows are missing for that refresh. |
+| `snmp_port_table_max_rows` | 5000 | Rows read per interface / VLAN / PoE / LAG / ifStack column by the port inventory. Past the limit the remaining ports are missing from that run. (The FDB / ARP walks keep their 20 000 cap; reaching it already marks the source `error` and keeps the previous data.) |
+| `config_export_max_devices` | 2000 | Devices in one configuration export (`GET /api/config-backups/export.zip`, the latest version of each, by name). The archive is built in memory, so this bounds the server's memory for one export (about the sum of the configurations' sizes). Past the limit the remaining devices are not in the archive, and the export says so: `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive, `devices_total` in the `config.export` audit entry and a `system` event *"Configuration export (all groups) has more than 2000 devices; only the first 2000 were included. Raise the setting config_export_max_devices to include all of them."* (`group <id>` for a group export). |
+
+**[1.9.0 integration]** The ops line made the same cap a setting too: `config_export_direct_max_devices` (int 1–10 000,
+default 2000, § [ops] settings). Both apply to `GET /api/config-backups/export.zip`: the direct ZIP holds at most the
+**lower** of the two, and the note / `system` event name the setting(s) that cut it (both when equal). The
+`export.config_zip` estimate (`direct_max`) and `GET /api/operations/limits` (`exports.direct_max_devices`) report
+that same effective value. (Two keys for one cap: an owner decision may fold them into one.)
+
+### Apply template — **changed** (additive)
+
+`ApplyTemplateResult` gains `truncated_tables: {oid: string; max_rows: number}[]` — always present, `[]` unless a
+table column had more rows than `snmp_template_table_max_rows`. Clients should show a warning when it is non-empty.

@@ -274,6 +274,12 @@ NEW_SETTINGS: dict[str, Any] = {
     "exports_max_total_mb": 5120,
     "exports_min_free_mb": 1024,
     "exports_concurrency": 2,
+    # [1.9.0 merge] the network line's configurable ceilings (api.md "[next] Configurable
+    # ceilings"): the former hard-coded values
+    "snmp_template_table_max_rows": 1000,
+    "snmp_topology_max_rows": 5000,
+    "snmp_port_table_max_rows": 5000,
+    "config_export_max_devices": 2000,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],

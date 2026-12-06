@@ -23,6 +23,17 @@ type Opts = {
   sources?: number;
 };
 
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** RFC 7386, as the server applies it */
+function mergePatch(target: unknown, patch: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = isObj(target) ? { ...target } : {};
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>))
+    if (v === null) delete out[k];
+    else out[k] = isObj(v) ? mergePatch(out[k], v) : v;
+  return out;
+}
+
 function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } {
   const prefs: Record<string, unknown> = { ...(o.prefs ?? {}) };
   const user = () => ({
@@ -37,16 +48,19 @@ function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } 
       return { status: 200, body: { user: user() } };
     if (method === 'PATCH' && url.startsWith('/api/auth/me')) {
       const p = (body as { preferences?: Record<string, unknown> }).preferences ?? {};
-      const bad = viewPrefError(p['infra.vms.view']);
+      // [1.9] PATCH /api/auth/me/preferences is a JSON merge patch (decision 9), validated after
+      // the merge (as the server: preferences.validate_stored); /api/auth/me sets a value per key
+      const next: Record<string, unknown> = url.startsWith('/api/auth/me/preferences')
+        ? mergePatch(prefs, p)
+        : { ...prefs, ...p };
+      const bad = 'infra.vms.view' in p ? viewPrefError(next['infra.vms.view']) : null;
       if (bad)
         return {
           status: 422,
           body: { error: { code: 'validation_error', message: bad, details: null } },
         };
-      for (const [k, v] of Object.entries(p)) {
-        if (v === null) delete prefs[k];
-        else prefs[k] = v;
-      }
+      for (const k of Object.keys(prefs)) delete prefs[k];
+      for (const [k, v] of Object.entries(next)) if (v !== null && v !== undefined) prefs[k] = v;
       return { status: 200, body: { user: user() } };
     }
     if (url.startsWith('/api/settings/public'))

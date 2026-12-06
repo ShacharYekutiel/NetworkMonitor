@@ -930,6 +930,7 @@ async def run_notify(
     expected_messages: int | None,
 ) -> dict[str, Any]:
     from netmon.services import dependencies
+    from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
     actor = _actor(user)
     engine = rt.alerts
@@ -943,16 +944,31 @@ async def run_notify(
             if replay is not None:
                 return replay
             assert spec is not None
-            # lock order: the rule (above), its alert_state rows ascending, upserts ascending
+            # [1.9] lock order: the rule (above); then root first (services.sensors.
+            # lock_device_roots): the candidates' groups and devices FOR KEY SHARE, their
+            # sensors FOR KEY SHARE, and only then the rule's alert_state rows of those sensors
+            # (ascending) and the upserts (ascending). The upserts and the held events take FOR
+            # KEY SHARE on the sensors / devices through their foreign keys; with the rows
+            # locked first, a concurrent `DELETE FROM devices` / `DELETE FROM sensors` (row ->
+            # ON DELETE CASCADE -> alert_state) waited for a row this transaction held while
+            # it waited for the delete: 40P01. The candidates are read without a lock first,
+            # then again under the locks, kept to the sensors locked (a sensor that became a
+            # problem in between gets its row from the engine's status change, queued behind
+            # the engine lock this action holds).
+            first = await candidates(session, rt, spec, now)
+            if not first.existing:
+                return _empty_result(spec, request_id, "notify", actor)
+            await lock_device_roots(session, {int(s.device_id) for s in first.existing})
+            locked = await lock_sensor_keys(session, [int(s.id) for s in first.existing])
             await session.execute(
                 text(
                     "SELECT sensor_id FROM alert_state WHERE rule_id = :r "
-                    "ORDER BY sensor_id FOR UPDATE"
+                    "AND sensor_id = ANY(:s) ORDER BY sensor_id FOR UPDATE"
                 ),
-                {"r": rule_id},
+                {"r": rule_id, "s": sorted(locked)},
             )
             found = await candidates(session, rt, spec, now)
-            ex = found.existing
+            ex = [s for s in found.existing if int(s.id) in locked]
             if not ex:
                 return _empty_result(spec, request_id, "notify", actor)
             await check_notify_max(session, len(ex))

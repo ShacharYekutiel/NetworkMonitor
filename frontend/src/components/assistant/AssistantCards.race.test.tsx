@@ -1,5 +1,7 @@
 // Stale-closure races of the assistant settings cards: Save right after the stored values were
-// filled in (load, a refetch, another card's save) must send what the card shows.
+// filled in (load, a refetch, another card's save) must send what the card shows. [1.9] A save
+// sends only the fields the user changed: right after a refill nothing is changed, so the body
+// carries none of the earlier stored values (it would overwrite the newer ones).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -108,12 +110,7 @@ describe('assistant settings cards: Save right after the stored values changed',
         (within(box()).getByLabelText('Send configuration excerpts') as HTMLInputElement).checked,
       () => box().querySelector('button[type="submit"]'),
     );
-    expect(await putBody(calls, '/api/assistant/settings')).toEqual({
-      send_config_excerpts: true,
-      redact_internal_ips: true,
-      internal_cidrs: ['10.0.0.0/8'],
-      chat_redact_ips: false,
-    });
+    expect(await putBody(calls, '/api/assistant/settings')).toEqual({});
   });
 
   it('prices sends the shown prices', async () => {
@@ -128,13 +125,7 @@ describe('assistant settings cards: Save right after the stored values changed',
       () => !!within(box()).queryByDisplayValue('15'),
       () => box().querySelector('button[type="submit"]'),
     );
-    expect((await putBody(calls, '/api/assistant/settings')).prices).toEqual({
-      currency: 'USD',
-      input_per_mtok: 3,
-      output_per_mtok: 15,
-      cache_read_per_mtok: null,
-      cache_write_per_mtok: null,
-    });
+    expect(await putBody(calls, '/api/assistant/settings')).toEqual({ prices: {} });
   });
 
   it('chat models sends the shown list (never an empty one)', async () => {
@@ -149,9 +140,7 @@ describe('assistant settings cards: Save right after the stored values changed',
       () => !!within(box()).queryByDisplayValue('us.anthropic.claude-y-v1:0'),
       () => box().querySelector('button[type="submit"]'),
     );
-    expect((await putBody(calls, '/api/assistant/settings')).chat_models).toEqual([
-      { id: 'us.anthropic.claude-y-v1:0', label: 'Model Y' },
-    ]);
+    expect(await putBody(calls, '/api/assistant/settings')).toEqual({});
   });
 });
 
@@ -196,21 +185,14 @@ function renderKb() {
 }
 
 describe('assistant knowledge base', () => {
-  it('Save straight after load sends the loaded settings', async () => {
+  it('Save straight after load sends nothing stale (only changed fields)', async () => {
     const calls = renderKb();
     const box = () => screen.getByTestId('assistant-kb');
     await clickWhenReady(
       () => !!within(box()).queryByDisplayValue('ABCDEFGHIJ'),
       () => within(box()).getByRole('button', { name: 'Save' }),
     );
-    expect(await putBody(calls, '/api/assistant/knowledge')).toEqual({
-      knowledge_base_id: 'ABCDEFGHIJ',
-      region: 'eu-central-1',
-      endpoint_url: null,
-      results: 7,
-      min_score: 0.4,
-      description: 'Runbooks',
-    });
+    expect(await putBody(calls, '/api/assistant/knowledge')).toEqual({});
   });
 
   it('the switch right after a successful test sends that test id', async () => {

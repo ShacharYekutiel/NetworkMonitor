@@ -618,7 +618,15 @@ function ChannelModal({
 
 const RULE_STATUSES = ['down', 'warning', 'up'] as const;
 
-function RuleModal({
+/** Save of the alert-rule dialog, with what its onSuccess decides on. */
+type SaveRuleRequest = {
+  ruleId?: number;
+  body: AlertRuleInput;
+  choice: ExistingChoice;
+  scopeChanged: boolean;
+};
+
+export function RuleModal({
   open,
   onClose,
   rule,
@@ -706,16 +714,22 @@ function RuleModal({
     setExistingChoice('none');
   }, [open, rule]);
 
+  // The request carries everything onSuccess decides on (the rule edited, the existing-problems
+  // choice, whether the scope changed), as submitted with Save: onSuccess runs when the answer
+  // arrives, and the form's state may have changed by then (another choice clicked, the preview's
+  // reset to "none", the dialog reopened).
   const m = useMutation({
-    mutationFn: (body: AlertRuleInput) =>
-      rule ? endpoints.updateAlertRule(rule.id, body) : endpoints.createAlertRule(body),
-    onSuccess: (saved) => {
+    mutationFn: (v: SaveRuleRequest) =>
+      v.ruleId !== undefined
+        ? endpoints.updateAlertRule(v.ruleId, v.body)
+        : endpoints.createAlertRule(v.body),
+    onSuccess: (saved, v) => {
       void qc.invalidateQueries({ queryKey: ['alertRules'] });
       toast.push('success', t('common.saved'));
       onClose();
-      if (!rule && saved.enabled) onCreated?.(saved, existingChoice);
-      else if (rule && scopeChanged && saved.enabled && existingChoice !== 'none')
-        onScopeChanged?.(saved, existingChoice);
+      if (v.ruleId === undefined && saved.enabled) onCreated?.(saved, v.choice);
+      else if (v.ruleId !== undefined && v.scopeChanged && saved.enabled && v.choice !== 'none')
+        onScopeChanged?.(saved, v.choice);
     },
   });
 
@@ -736,16 +750,21 @@ function RuleModal({
     (scopePreview.currentCount ?? countMatches(scope, scopeData.sensors)) === 0;
   const save = () =>
     m.mutate({
-      name: name.trim(),
-      scope: scopeInput,
-      on_statuses: statuses,
-      delay_s: delayS,
-      enabled,
-      channel_ids: channelIds,
-      ...escResult.body,
-      ...(aiNotes ? { ai_note: aiNote } : {}),
-      ...(severityOn ? { severities } : {}),
-      grouping_mode: groupingMode,
+      ruleId: rule?.id,
+      choice: existingChoice,
+      scopeChanged,
+      body: {
+        name: name.trim(),
+        scope: scopeInput,
+        on_statuses: statuses,
+        delay_s: delayS,
+        enabled,
+        channel_ids: channelIds,
+        ...escResult.body,
+        ...(aiNotes ? { ai_note: aiNote } : {}),
+        ...(severityOn ? { severities } : {}),
+        grouping_mode: groupingMode,
+      },
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();

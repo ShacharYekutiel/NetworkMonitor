@@ -67,6 +67,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
         *settings_svc.REALTIME_KEYS,  # [ws-burst]
         *settings_svc.OPERATIONS_KEYS,  # [ops]
+        *settings_svc.CEILING_KEYS,  # [next] read by each run: no apply step
     ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
@@ -134,6 +135,9 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         "alert_grouping_enabled"
     ):  # [grouping] collecting incidents of devices now off are released at once
         await rt.alerts.grouping_changed(None)
+    if values != current:
+        # [1.9] open Settings pages of other admins refetch (their unsaved edits are kept)
+        rt.config_changed("settings", 0, "updated")
     return settings_svc.settings_out(
         values,
         rt.secret_key,

@@ -69,11 +69,54 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 | RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. **[ws-burst]** One bounded outbox and sender task per socket: state frames of one entity are coalesced (latest wins), an overflow drops the waiting state frames and queues one `resync` instead of closing the socket, a send without progress for `ws_send_timeout_s` closes it (1008). Rules: [api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync). |
 | Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
-| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
+| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
 | Operations | `netmon.operations` | **[ops]** One row per user action ("My operations"): progress, owner-only frames, restart sweep, background bulk actions and exports. Rules: [§ 18](#18-my-operations-ops). |
+
+**[next] / [1.9] Lock order of the alerting writers** (docstring of `services.sensors.lock_device_roots`, the single
+reference). The deletes cascade root first — `DELETE groups` → devices → sensors → `alert_state`, `DELETE devices` →
+sensors → `alert_state`, `device_incidents`, `DELETE sensors` (DELETE /api/sensors/{id}, bulk delete) → its
+`alert_state` rows — and every transaction that touches alerting rows takes its locks in the same order:
+
+1. groups, then devices: `FOR KEY SHARE`, ascending ids (`lock_device_roots` / `lock_roots`). **[1.9]** A
+   sensor delete (single, bulk, port unmark, template replace / remove) also locks, each level right after its
+   roots, the groups / devices that **depend on** the deleted sensors (`dependency_sensor_id`, `ON DELETE SET
+   NULL`: the `DELETE` UPDATEs them) `FOR NO KEY UPDATE`, ascending (`dependents=True` / `dependents_of`), and
+   `DELETE /api/devices/{id}` locks its own row `FOR UPDATE` before `reset_dependents` touches its dependents.
+   Before, a device delete of the sensor's device (dependent row, then the device) or a dependency write
+   (dependent row, then the sensor's foreign key) deadlocked with the sensor delete
+   (`tests/test_next_dependency_sensor_lock_order.py`). A device depends on one sensor, so two deletes of
+   different sensors never share a dependent;
+2. sensors, ascending ids, in one statement: `FOR KEY SHARE` for a transaction that only writes rows referencing them
+   (alert engine, existing problems: `lock_sensor_keys`, the sensors whose `alert_state` rows it may lock),
+   `FOR UPDATE` / `FOR NO KEY UPDATE` for one that changes them (acknowledge, chat acknowledge, poller, sensor delete);
+3. `device_incidents` (and their members), `FOR UPDATE` ascending ids (`alerts.incidents.lock_incidents`);
+4. `alert_state` rows (ascending, or `SKIP LOCKED` in the claim);
+5. the `INSERT`s / `UPDATE`s whose foreign keys take `FOR KEY SHARE` on rows of 1–3 (events, device incidents,
+   `alert_state` upserts), which the transaction already holds.
+
+A transaction never goes back up a level. Applied by: the engine status change (`_handle`: device, the sensor, the
+device's incidents, then `apply_event`), the claim (devices, the sensors with `alert_state` rows, their incidents,
+then the claim), the results (devices, sensors, incidents, then the updates; a device or sensor deleted meanwhile gets
+no event), existing problems "notify as new" (the rule, then the candidates' groups, devices and sensors, then their
+`alert_state` rows; before 1.9 the rows came first and deadlocked with `DELETE devices`), the device incident
+(un)acknowledge (device, **every sensor of the device `FOR UPDATE`**, then the incident: the engine holds its sensors'
+`FOR KEY SHARE` when it locks the incidents, so incident first would close a cycle with it), sensor (un)acknowledge /
+chat acknowledge (device, then the sensor) and the sensor deletes (group, device, the sensors `FOR UPDATE` ascending,
+then the `DELETE`), **[1.9]** the port importance mark (`PUT …/ports/{if}/importance`: group, device first, then the
+`port_importance_overrides` row — a child of the device — and the port's sensors `FOR UPDATE` / `DELETE`; before,
+the unmark held the override row and then the sensor while `DELETE devices` / `groups` cascades sensors → override
+rows, `tests/test_next_port_unmark_lock_order.py`), **[1.9]** the "left maintenance" / "left flapping" passes (the
+candidates' devices, their sensors `FOR KEY SHARE`, then the suppressed `alert_state` rows `ORDER BY rule_id,
+sensor_id FOR UPDATE`; before, the rows came first in the plan's order and deadlocked with `DELETE devices` cascading
+sensor by sensor over the same rows, `tests/test_next_left_suppressed_lock_order.py`; `apply_event` locks a sensor's
+rows `ORDER BY rule_id`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
+`FOR KEY SHARE` (the event's foreign key), the order opposite to `DELETE sensors` (40P01). The engine's own steps are
+also serialized by its in-process lock; the order matters against the API, the poller and the deletes. Reproducers:
+`tests/test_next_delete_alert_lock_order.py`, `test_next_delete_sensor_lock_order.py`,
+`test_next_delete_existing_problems_lock_order.py`.
 
 ### Libraries (fixed)
 FastAPI, uvicorn, SQLAlchemy 2 (async) + asyncpg, Alembic, pydantic v2 + pydantic-settings, PyJWT, argon2-cffi,
@@ -2943,6 +2986,30 @@ listener → alert-note worker → digest scheduler; the Telegram `/ask` handler
   literal `metadata*` hostnames), unspecified or multicast. Ordinary **private** VPC-endpoint IPs (`10.x`/`172.16.x`/
   `192.168.x`) stay allowed, so PrivateLink keeps working. A hostname is best-effort resolved and blocked if any
   address is blocked (validation-time only — a TOCTOU re-resolve is accepted for this admin-gated path).
+- **Endpoint change → stored credentials entered again** (owner decision, the rule of the AWS connections of 1.9.0).
+  *Threat:* an admin without the key points `endpoint_url`, `control_endpoint_url`, `ra_endpoint_url` or the KB
+  `endpoint_url` at their own host and receives requests signed with the stored credentials (a signed Bedrock call,
+  `Retrieve` or Roles Anywhere `CreateSession` can be replayed to AWS within its validity window) and the session
+  token. *Design answer* (`netmon.assistant.config.reentry_required` / `kb_reentry_required`, pure): an endpoint URL
+  added or changed (compared case-insensitively without a trailing slash) — or an `auth_mode` switch onto stored
+  material it did not use while any endpoint URL, the KB one included, is configured — needs the material the mode
+  uses in the same request: `access_key` → `secret_access_key`, `session_token` if stored (`""` clears it);
+  `roles_anywhere` → the uploaded key (delete the certificate, save, upload again) and a pending CSR key (delete the
+  CSR); otherwise `422 credentials_required_for_endpoint_change` naming the fields, never values. Applies to
+  `PUT /api/assistant/settings`, *Test* and *List models* with draft URLs (refused before anything is sent), and to
+  the KB `PUT` / *Test*, which accept the write-only `secret_access_key` / `session_token` and require them to equal
+  the stored ones (the KB has no credentials of its own). Removing URLs only is free. Not covered (host-provided
+  credentials, nothing to re-enter): `default_chain` and the host certificate files. **[1.9] Owner decision 6:**
+  `default_chain` override changes are **audited, not blocked** — the host's own credentials (env / container /
+  IMDSv2) follow an override, so every save that adds, changes or removes an override (KB included) while the
+  resulting mode is `default_chain`, or that switches into it with overrides configured, writes
+  `assistant.endpoint_override_change` (pure `config.default_chain_override_changes`: changed keys, old → new
+  `scheme://host[:port]` only, an explanation note; never a full URL or a secret). No row on unrelated saves; no
+  role check; the other modes are unchanged. The forms (`connReentry` /
+  `kbReentry` in `frontend/src/lib/assistant.ts`, mirror of the server rule) mark the secret field(s) required with a
+  short explanation (en + he) and keep *Save* / *Test* / *List models* disabled until they are entered; for Roles
+  Anywhere they explain the delete-save-upload order. `proxy_url` is not covered: TLS is verified end to end through
+  the proxy, so it never sees the signed request.
 - **Proxy** (`assistant.proxy_mode`): `env` (default) — httpx `trust_env=True`: `HTTPS_PROXY` / `NO_PROXY` from the
   process environment (§ 13.9.1 `app.env`); `direct` — never use a proxy (VPC endpoint over Direct Connect);
   `custom` — `assistant.proxy_url` (`http://host:port`, no credentials in 3b). With `env` and a VPC endpoint, the
@@ -3046,7 +3113,9 @@ call failed with a non-transient code: access/model/auth/network/Roles Anywhere)
 
 #### 14.2.6 Test connection and the bottom switch
 `POST /api/assistant/test` takes the **unsaved form values** merged over the stored settings (secret rules as the
-LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one:
+LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one (a draft endpoint URL that is not saved
+needs the stored credentials in the same request, § 14.2.2, else `422 credentials_required_for_endpoint_change`
+before anything is sent):
 1. `config` — required fields for the auth mode, URL syntax, ARN syntax (`arn:aws[-a-z]*:rolesanywhere:…`).
 2. `credentials` — obtain credentials (Roles Anywhere `CreateSession` / key present / chain source found);
    detail: source, expiration, Roles Anywhere `subjectArn`.
@@ -3362,6 +3431,7 @@ The assistant **requires the `audit` feature** (owner: every question audited in
 | `assistant.feedback` | user | `message_id`, `rating` (comments are not audited) |
 | `assistant.conversation_delete` | user | `conversation_id` (or `all: n`) |
 | `assistant.test` | user | `ok`, `error_code`, `steps` (names + ok) |
+| `assistant.endpoint_override_change` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2 "Endpoint change"): per override key `[old_host, new_host]` (`scheme://host[:port]`), `auth_mode` on a switch into `default_chain`, `note` (explanation); `reason` `default_chain_endpoint_override` |
 | `assistant.settings_update` | user | per field (secrets `***`); `assistant.cert_upload` / `assistant.cert_delete` (metadata only); `assistant.csr_create` / `assistant.csr_delete` (subject, key type) |
 | `assistant.explain_alert`, `assistant.diff_explain`, `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft` | user | ids, purpose, usage, status |
 | `assistant.incident_summary`, `assistant.alert_note`, `assistant.digest`, `assistant.report_summary` | system | ids, model, usage, status, skip reason |
@@ -3589,6 +3659,8 @@ Unless stated otherwise the model is `model_id`; "light" = `model_id_light` when
   URL for a `bedrock-agent-runtime` VPC endpoint, results, min score, a short description the model sees — e.g.
   "IT runbooks and network diagrams") + *Test* (one Retrieve with "test"; shows the number of results and the first
   source) + bottom switch locked until the test succeeded (same `test_id` rule, separate hash of the KB fields).
+  A new or changed KB endpoint URL needs the connection's stored secret (and session token) entered again in the
+  same save or *Test* (§ 14.2.2, `credentials_required_for_endpoint_change`).
 - **What the customer sets up in AWS** (README, § 14.9.5): S3 bucket (or Confluence/SharePoint connector), a
   Knowledge Base with an embeddings model that handles **Hebrew and English** (a multilingual embeddings model), a
   vector store, the data source sync schedule, IAM `bedrock:Retrieve` on the KB for our role, and the

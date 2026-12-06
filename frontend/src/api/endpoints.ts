@@ -442,6 +442,12 @@ export const endpoints = {
     },
     opts?: { keepalive?: boolean },
   ) => api.patch<{ user: User }>('/auth/me', body, opts),
+  /**
+   * [1.9] the caller's preferences as a JSON merge patch (RFC 7386): an object value merges
+   * into the stored object field by field, null removes a key / field (owner decision 9)
+   */
+  patchMyPreferences: (preferences: Record<string, unknown>, opts?: { keepalive?: boolean }) =>
+    api.patch<{ user: User }>('/auth/me/preferences', { preferences }, opts),
   login: (username: string, password: string) =>
     api.post<{ user: User }>('/auth/login', { username, password }, { skipAuthRedirect: true }),
   /** [1.4.1] ends this session server-side; `everywhere` ends every session of the user */

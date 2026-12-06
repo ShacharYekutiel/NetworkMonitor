@@ -24,7 +24,7 @@ REM_MAN_ADDR_TABLE = "1.0.8802.1.1.2.1.4.2.1"  # .3 IfSubtype; address in the in
 CDP_CACHE_TABLE = "1.3.6.1.4.1.9.9.23.1.2.1.1"  # index cdpCacheIfIndex.cdpCacheDeviceIndex
 IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
-MAX_ROWS = 5000
+MAX_ROWS = 5000  # [next] the default of the setting `snmp_topology_max_rows`
 
 # subtypes (LLDP-MIB): chassis 4 = macAddress, 5 = networkAddress; port 3 = macAddress,
 # 4 = networkAddress, 5 = interfaceName, 7 = local
@@ -223,6 +223,7 @@ class DeviceData:
     cdp: list[CdpEntry] = field(default_factory=list)
     if_names: dict[int, str] = field(default_factory=dict)
     if_descrs: dict[int, str] = field(default_factory=dict)
+    truncated: list[str] = field(default_factory=list)  # [next] tables cut at max_rows
 
 
 def parse_local_ports(rows: dict[str, Any]) -> dict[int, LocalPort]:
@@ -412,7 +413,7 @@ def name_keys(name: str | None) -> set[str]:
 
 
 # ------------------------------------------------------------------ I/O
-async def collect_device(host: str, creds: dict[str, Any]) -> DeviceData:
+async def collect_device(host: str, creds: dict[str, Any], max_rows: int = MAX_ROWS) -> DeviceData:
     """Local scalars, lldpLocPortTable, lldpRemTable, lldpRemManAddrTable, cdpCacheTable and
     ifName/ifDescr. Missing tables are no rows; a timeout/auth error marks the device failed."""
     data = DeviceData()
@@ -433,11 +434,13 @@ async def collect_device(host: str, creds: dict[str, Any]) -> DeviceData:
 
     async def walk(oid: str) -> dict[str, Any]:
         try:
-            rows = await snmp_walk(host, creds, oid, max_rows=MAX_ROWS)
+            rows = await snmp_walk(host, creds, oid, max_rows=max_rows)
         except SnmpError as exc:
             errors.append(str(exc))
             return {}
         data.ok = True
+        if getattr(rows, "truncated", False):
+            data.truncated.append(oid)
         return walk_to_index(rows, oid)
 
     loc = await walk(LOC_PORT_TABLE)
@@ -459,8 +462,10 @@ async def collect_device(host: str, creds: dict[str, Any]) -> DeviceData:
     return data
 
 
-async def collect_with_budget(host: str, creds: dict[str, Any], budget_s: float) -> DeviceData:
+async def collect_with_budget(
+    host: str, creds: dict[str, Any], budget_s: float, max_rows: int = MAX_ROWS
+) -> DeviceData:
     try:
-        return await asyncio.wait_for(collect_device(host, creds), budget_s)
+        return await asyncio.wait_for(collect_device(host, creds, max_rows), budget_s)
     except TimeoutError:
         return DeviceData(ok=False, error=f"Timed out after {budget_s:g} s")

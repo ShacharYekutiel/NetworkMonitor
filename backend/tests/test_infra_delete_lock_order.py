@@ -172,7 +172,9 @@ async def test_collector_batch_vs_device_delete(
     batch = asyncio.create_task(_batch(rt, ids)())
     await asyncio.wait_for(gate.reached.wait(), 15)
     delete = asyncio.create_task(storage.delete(f"/api/devices/{ids['device']}"))
-    await _waits(rt, "DELETE FROM devices%")
+    # [1.9.0 merge] the network line's DELETE /api/devices locks its own row first (`SELECT id
+    # FROM devices WHERE id = :d FOR UPDATE`, before reset_dependents): it waits there now
+    await _waits(rt, "DELETE FROM devices%", "SELECT id FROM devices WHERE id = % FOR UPDATE")
     gate.released.set()
     res, r = await asyncio.gather(batch, delete, return_exceptions=True)
     await rt.drain()

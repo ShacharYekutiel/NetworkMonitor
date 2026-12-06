@@ -7,11 +7,21 @@ name: CI
 #   already covered by the push run of its head commit: check runs attach to the commit SHA and the main
 #   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts,
 #   script runner (windows); app GitHub Actions, any event) are satisfied by them. Such a pull request
-#   still starts this workflow (no trigger filter exists for forks) but every job is skipped and named
-#   "... (same-repo PR, see the push run)", so a skipped run can never stand in for a required check of
-#   the push run. (Matrix jobs, e.g. the backend shards, keep their plain name: they never carry a
-#   required name. The required
-#   "backend (...)" checks are the aggregator jobs, which follow the rule like every plain job.)
+#   still starts this workflow (no trigger filter exists for forks), but every job is skipped by its `if:`.
+# - Job names and skipped jobs: GitHub does not evaluate the name of a job skipped by its `if:`; the check
+#   shows the name as written, e.g. "frontend${{ matrix.same-repo-pr }}" or
+#   "backend shard ${{ matrix.shard }}/${{ needs.backend-plan.outputs.count }} (${{ matrix.db.name }})".
+#   That text is never a required check's name, so a skipped job cannot stand in for a failed required
+#   check of the push run. Every job that carries a required check's name therefore keeps an expression in
+#   its name: frontend, docker, scripts, the backend aggregators backend (timescaledb) / backend
+#   (postgres) and the gate script runner (windows) have a one-entry matrix `same-repo-pr`, '' when the
+#   job runs (push, fork PR, dispatch: the name is exactly "frontend" / "docker" / "scripts" /
+#   "backend (timescaledb)" / "backend (postgres)" / "script runner (windows)") and " (same-repo PR)" for
+#   a same-repo pull request, so the name is not a required one even if GitHub ever evaluated it there.
+#   Never give these jobs a plain or constant-only name (a constant expression may be folded when the
+#   workflow is loaded). The backend shard jobs and the shard plan job never carry a required name; the
+#   infra e2e jobs (not required) keep their conditional "... (same-repo PR, see the push run)" names,
+#   shown unevaluated when skipped. docs/conventions.md "CI".
 # No path filters: these jobs are required status checks, and a required check that never runs on the
 # head commit (a docs-only push) blocks the merge.
 on:
@@ -36,20 +46,22 @@ jobs:
   #
   # [infra-S3] Sharded (docs/conventions.md "CI"): the full suite outgrew one runner (cc8a15c's
   # TimescaleDB job: cancelled at 45 min / 87 %, 4 000+ tests; 382a68e raised the timeout to 75 as a
-  # stopgap). backend-plan checks the shard plan (.github/scripts/backend-shards.py: every test file
-  # in exactly one shard, balanced by the measured per-file durations in backend-durations.txt);
+  # stopgap; the network line took the same sharding, a9d01cc). backend-plan checks the shard plan
+  # (.github/scripts/backend-shards.py: every test file in exactly one shard, balanced by the measured
+  # per-file durations in backend-durations.txt);
   # backend-shards-<db> run one pytest process per shard; the aggregators backend-timescaledb and
   # backend-postgres carry the REQUIRED check names "backend (timescaledb)" / "backend (postgres)"
   # and pass only if the plan and every shard of their DB mode succeeded (a skipped, cancelled or
   # failed shard fails them: `if: always()` makes them run whatever happened before them).
   #
-  # Skipped-PR naming rule (top of this file): the aggregators are plain jobs, so on a same-repo PR
-  # their name expression gives "... (same-repo PR, see the push run)" and their `if` skips them
-  # (always() only overrides the needs, not the same-repo-PR condition). The plan and shard jobs never
-  # carry a required name; on a same-repo PR they are skipped too.
+  # Skipped-job names (top of this file): on a same-repo PR every backend job is skipped by its `if`
+  # (for the aggregators, always() only overrides the needs, not the same-repo-PR condition). The
+  # aggregators carry a required name, so they have the one-entry matrix `same-repo-pr` like frontend /
+  # docker / scripts. The plan and shard jobs never carry a required name: plain / matrix names.
   # ---------------------------------------------------------------------------
   backend-plan:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'backend shard plan (same-repo PR, see the push run)' || 'backend shard plan' }}
+    # never a required name: a plain name, shown as is also when skipped
+    name: backend shard plan
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
@@ -178,7 +190,8 @@ jobs:
           python3 ../.github/scripts/backend-shards.py check --collected "$RUNNER_TEMP/collected.txt"
 
       # Same pytest options as the unsharded job (no marker filter: the vcsim-marked tests skip
-      # here and run in the vsphere-sim job), on this shard's files only.
+      # here and run in the vsphere-sim job), plus the slowest tests and the JUnit XML for the
+      # durations file, on this shard's files only.
       - name: Test (pytest, shard ${{ matrix.shard }})
         run: |
           list="$(python3 ../.github/scripts/backend-shards.py list "${{ matrix.shard }}")"
@@ -218,11 +231,16 @@ jobs:
 
   # REQUIRED checks "backend (timescaledb)" and "backend (postgres)" (main ruleset).
   backend-timescaledb:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'backend (timescaledb) (same-repo PR, see the push run)' || 'backend (timescaledb)' }}
+    # skipped (same-repo PR), the check shows "backend (timescaledb)${{ matrix.same-repo-pr }}" (header comment)
+    name: backend (timescaledb)${{ matrix.same-repo-pr }}
     needs: [backend-plan, backend-shards-timescaledb]
     if: &backend-aggregate-if >-
       always() && !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy: &same-repo-pr-strategy
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -241,9 +259,11 @@ jobs:
           EOF
 
   backend-postgres:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'backend (postgres) (same-repo PR, see the push run)' || 'backend (postgres)' }}
+    # skipped (same-repo PR), the check shows "backend (postgres)${{ matrix.same-repo-pr }}" (header comment)
+    name: backend (postgres)${{ matrix.same-repo-pr }}
     needs: [backend-plan, backend-shards-postgres]
     if: *backend-aggregate-if
+    strategy: *same-repo-pr-strategy
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -256,10 +276,15 @@ jobs:
   # Frontend: lint, unit tests, production build
   # ---------------------------------------------------------------------------
   frontend:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'frontend (same-repo PR, see the push run)' || 'frontend' }}
+    # skipped (same-repo PR), the check shows "frontend${{ matrix.same-repo-pr }}" (header comment)
+    name: frontend${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -289,10 +314,15 @@ jobs:
   # Docker: build the image and run the real compose stack end to end
   # ---------------------------------------------------------------------------
   docker:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'docker (same-repo PR, see the push run)' || 'docker' }}
+    # skipped (same-repo PR), the check shows "docker${{ matrix.same-repo-pr }}" (header comment)
+    name: docker${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -658,10 +688,15 @@ jobs:
   # Installer scripts: static checks
   # ---------------------------------------------------------------------------
   scripts:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'scripts (same-repo PR, see the push run)' || 'scripts' }}
+    # skipped (same-repo PR), the check shows "scripts${{ matrix.same-repo-pr }}" (header comment)
+    name: scripts${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -790,14 +825,16 @@ jobs:
   # REQUIRED check "script runner (windows)" (main ruleset; network lead, after two green runs in a
   # row: 266ac85, 41ce0a7). The same pattern as the backend aggregators: `always()` makes it run
   # whatever happened to script-runner-windows, and it passes only if that job succeeded (skipped,
-  # cancelled, timed out or failed -> this check fails). Skipped-PR naming rule (top of this file):
-  # on a same-repo PR it is skipped and named "... (same-repo PR, see the push run)", so that skip
-  # never stands in for the push run's check. No path filters (none in this workflow): the job runs
-  # on every push, docs-only included.
+  # cancelled, timed out or failed -> this check fails). Skipped-job names (top of this file): on a
+  # same-repo PR it is skipped and the check shows "script runner (windows)${{ matrix.same-repo-pr }}"
+  # (one-entry matrix `same-repo-pr`, as the backend aggregators), so that skip never stands in for
+  # the push run's check. No path filters (none in this workflow): the job runs on every push,
+  # docs-only included.
   script-runner-windows-gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'script runner (windows) (same-repo PR, see the push run)' || 'script runner (windows)' }}
+    name: script runner (windows)${{ matrix.same-repo-pr }}
     needs: [script-runner-windows]
     if: *backend-aggregate-if
+    strategy: *same-repo-pr-strategy
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

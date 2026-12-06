@@ -57,7 +57,9 @@ IF_COLUMNS = {
 }
 IFX_COLUMNS = {"name": 1, "hc_in": 6, "hc_out": 10, "high_speed": 15, "alias": 18}
 
-TABLE_CAP = 5000  # ifTable/ifXTable/dot1d/dot1q/PoE columns
+# ifTable/ifXTable/dot1d/dot1q/PoE/LAG columns; [next] the default of the setting
+# `snmp_port_table_max_rows` (a walker made with another value reads that many instead)
+TABLE_CAP = 5000
 FDB_CAP = 20000  # FDB and ARP
 
 # vendor slug -> (pethPsePortTable-indexed power column OID, multiplier to W). Empty in 2b-2:
@@ -548,22 +550,51 @@ class PortWalks:
     # [1.3.1] IRF physical ports (HH3C-STACK-MIB, Comware): entPhysicalIndex -> IRF port (1/2)
     # plus the entity -> ifIndex mapping (ENTITY-MIB alias, else entPhysicalName); `sources.irf`
     irf: IrfWalk | None = None
+    # [next] columns read with the table cap (snmp_port_table_max_rows) that had more rows
+    truncated: list[str] = field(default_factory=list)
+    table_max_rows: int = TABLE_CAP
 
 
 Walker = Callable[[str, int], Awaitable[dict[str, Any]]]
 
 
-def make_walker(host: str, creds: dict[str, Any], sem: asyncio.Semaphore | None) -> Walker:
-    async def walk(oid: str, cap: int) -> dict[str, Any]:
-        if sem is not None:
-            async with sem:
-                rows = await snmp_walk(host, creds, oid, max_rows=cap)
+class TableWalker:
+    """A Walker for one device run. `cap == TABLE_CAP` means "the table cap" and reads
+    `table_max_rows` rows (setting snmp_port_table_max_rows, [next]); such a column that had
+    more rows is listed in `truncated`. Other caps (FDB / ARP) are used as given."""
+
+    def __init__(
+        self,
+        host: str,
+        creds: dict[str, Any],
+        sem: asyncio.Semaphore | None,
+        table_max_rows: int = TABLE_CAP,
+    ) -> None:
+        self.host, self.creds, self.sem = host, creds, sem
+        self.table_max_rows = table_max_rows
+        self.truncated: list[str] = []
+
+    async def __call__(self, oid: str, cap: int) -> dict[str, Any]:
+        table = cap == TABLE_CAP
+        limit = self.table_max_rows if table else cap
+        if self.sem is not None:
+            async with self.sem:
+                rows = await snmp_walk(self.host, self.creds, oid, max_rows=limit)
         else:
-            rows = await snmp_walk(host, creds, oid, max_rows=cap)
+            rows = await snmp_walk(self.host, self.creds, oid, max_rows=limit)
+        if table and getattr(rows, "truncated", False) and oid not in self.truncated:
+            self.truncated.append(oid)
         prefix = oid + "."
         return {o[len(prefix) :]: v for o, v in rows if o.startswith(prefix)}
 
-    return walk
+
+def make_walker(
+    host: str,
+    creds: dict[str, Any],
+    sem: asyncio.Semaphore | None,
+    table_max_rows: int = TABLE_CAP,
+) -> TableWalker:
+    return TableWalker(host, creds, sem, table_max_rows)
 
 
 async def get_uptime(host: str, creds: dict[str, Any], sem: asyncio.Semaphore | None) -> int | None:

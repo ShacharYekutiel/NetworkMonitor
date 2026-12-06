@@ -6,12 +6,14 @@
 // row carries its reason; all are written through PUT /api/settings. Shown inside "Limits and
 // tuning" while `infra_applications` is ON and the server has the key; the numeric S7 keys are rows
 // of InfraLimits.
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { Toggle, useSaveSettings } from '../../features/common';
 import { Button, cx, ErrorBox, Select, Textarea } from '../../ui';
 import { skipNames } from './SqlSettings';
+import { useServerForm } from '../../../hooks/serverForm';
+import { ServerChangeNotice } from '../../ServerChangeNotice';
 
 export const SP_POOLS_KEY = 'infra_sharepoint_app_pools_ignore';
 export const SP_POOL_STATUS_KEY = 'infra_sharepoint_app_pool_stopped_status';
@@ -46,16 +48,19 @@ export function SharePointSettings({ settings }: { settings: Settings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settings],
   );
-  const [pools, setPools] = useState(init.pools);
-  const [status, setStatus] = useState(init.status);
+  // [1.9] useServerForm (decision 8): another admin's save never replaces unsaved input (the
+  // <ServerChangeNotice> offers to load it); Save sends only what was changed here (vs `form.base`)
+  const form = useServerForm(init);
+  const [pools, setPools] = form.field('pools');
+  const [status, setStatus] = form.field('status');
   const save = useSaveSettings();
   const auto = useSaveSettings({ toast: false });
   if (s.feature_infra_applications_enabled !== true || !(hasPools || hasStatus || hasAuto)) return null;
   const names = skipNames(pools);
   const tooMany = names.length > SP_POOLS_MAX;
   const bad = names.filter((n) => n.length > POOL_NAME_MAX);
-  const poolsChanged = hasPools && names.join('\n') !== skipNames(init.pools).join('\n');
-  const statusChanged = hasStatus && status !== init.status;
+  const poolsChanged = hasPools && names.join('\n') !== skipNames(form.base.pools).join('\n');
+  const statusChanged = hasStatus && status !== form.base.status;
   const body = {
     ...(poolsChanged ? { [SP_POOLS_KEY]: names } : {}),
     ...(statusChanged ? { [SP_POOL_STATUS_KEY]: status } : {}),
@@ -64,6 +69,7 @@ export function SharePointSettings({ settings }: { settings: Settings }) {
   return (
     <section className="grid gap-4 border-t border-line pt-4" data-testid="sp-settings">
       <h4 className="m-0 text-[13px] font-semibold text-ink-muted">{ti('s7.settings.title')}</h4>
+      <ServerChangeNotice form={form} />
       {hasPools && (
         <Row k={SP_POOLS_KEY} label={ti(`limits.name.${SP_POOLS_KEY}`)} why={ti(`limits.why.${SP_POOLS_KEY}`)}>
           <Textarea

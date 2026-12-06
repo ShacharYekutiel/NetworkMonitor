@@ -137,6 +137,10 @@ class Effect:
     _raise: list[Sensor] = field(default_factory=list)
     _delete: list[Sensor] = field(default_factory=list)
 
+    def delete_ids(self) -> list[int]:
+        """The sensors this effect deletes (their dependents are locked with the roots)."""
+        return sorted(s.id for s in self._delete)
+
     def out(self) -> dict[str, Any]:
         return {
             "auto_sensor": self.auto_sensor,
@@ -205,7 +209,12 @@ async def apply(
     session: Any, ctx: Any, device: Device, eff: Effect
 ) -> Callable[[Any], Awaitable[None]]:
     """Carry out a planned effect in the caller's transaction (audited with the mark's actor and
-    `reason`). Returns the after-commit step (scheduler, history, WebSocket, severity)."""
+    `reason`). Returns the after-commit step (scheduler, history, WebSocket, severity).
+
+    [1.9] The caller holds the device's roots (`services.sensors.lock_device_roots`, with
+    `dependents_of=eff.delete_ids()`) since before its first write, before any row of the
+    device (lock order groups -> devices -> sensors -> ...); the sensors are then locked
+    FOR UPDATE in ascending id order."""
     from netmon.api.sensors import _locked_sensors, delete_rows, sensor_audit_values, sensor_entity
     from netmon.poller.sensor_types import validate_channel_overrides, validate_config
     from netmon.services import audit

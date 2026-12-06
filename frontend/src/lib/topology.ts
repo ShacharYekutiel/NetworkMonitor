@@ -3,6 +3,7 @@ import type {
   DependencyBulkItem,
   DependencySuggestion,
   DeviceClass,
+  LayoutPosition,
   LinkEnd,
   Status,
   TopologyGraph,
@@ -335,4 +336,22 @@ export function suggestionsToBulk(
       device_id: r.device_id,
       dependency: { mode: 'device', device_id: r.suggested_parent_id, sensor_id: null },
     }));
+}
+
+/** Positions shown on the map that differ from the stored layout (x/y of the API), e.g. the
+ * default arrangement of nodes never placed; `except` is left out. */
+export function unsavedPositions(
+  graph: TopologyGraph,
+  positions: Record<string, [number, number]>,
+  except?: string,
+): LayoutPosition[] {
+  const out: LayoutPosition[] = [];
+  for (const n of graph.nodes) {
+    const p = positions[n.key];
+    if (!p || n.key === except) continue;
+    if (n.x !== null && n.y !== null && Math.abs(n.x - p[0]) < 0.01 && Math.abs(n.y - p[1]) < 0.01)
+      continue;
+    out.push({ node: n.key, x: p[0], y: p[1] });
+  }
+  return out;
 }

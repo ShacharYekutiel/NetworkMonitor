@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints3, qk3 } from '../../api/endpoints3';
@@ -12,7 +12,9 @@ import { flattenGroups } from '../../lib/tree';
 import { learningProgress } from '../../lib/newDevices';
 import { useToast } from '../toast';
 import { Button, Card, Checkbox, ErrorBox, Field, FieldGroup, Input, Textarea } from '../ui';
-import { useSaveSettings } from './common';
+import { useSettingsForm } from './common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { FeatureTab } from './FeatureToggle';
 import { cardAnchor } from '../../lib/settingsIndex';
 
@@ -34,8 +36,12 @@ export function numFieldError(f: NumField, v: string): boolean {
   return n < f.min || n > f.max;
 }
 
-/** A card of numeric / boolean / HH:MM settings saved with one PUT (partial merge). */
-function SettingsForm({
+/**
+ * A card of numeric / boolean / HH:MM settings saved with one PUT (partial merge). `extraFrom`
+ * adds one more field of the form (its value from the settings, its request part, whether it is
+ * valid and how it is drawn); a static `extra` node is just shown.
+ */
+function SettingsForm<X = null>({
   settings,
   title,
   nums,
@@ -43,7 +49,8 @@ function SettingsForm({
   time,
   prefix,
   extra,
-  extraValid = true,
+  extraFrom,
+  extraValid,
   extraInput,
   anchor,
 }: {
@@ -54,38 +61,46 @@ function SettingsForm({
   bools?: BoolKey[];
   time?: 'config_backup_time';
   prefix: string;
-  extra?: React.ReactNode;
-  extraValid?: boolean;
-  extraInput?: () => SettingsInput;
+  extra?: React.ReactNode | ((x: X, set: (x: X) => void) => React.ReactNode);
+  extraFrom?: (s: Settings) => X;
+  extraValid?: (x: X) => boolean;
+  extraInput?: (x: X) => SettingsInput;
 }) {
   const { t, i18n } = useTranslation();
-  const s = settings as unknown as Partial<Settings3>;
-  const init = () => ({
-    n: Object.fromEntries(nums.map((f) => [f.key, String(s[f.key] ?? '')])) as Record<
-      string,
-      string
-    >,
-    b: Object.fromEntries(bools.map((k) => [k, !!s[k]])) as Record<string, boolean>,
-    time: time ? String(s[time] ?? '') : '',
-  });
-  const [form, setForm] = useState(init);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setForm(init()), [settings]);
-  const save = useSaveSettings();
+  const init = (st: Settings) => {
+    const s = st as unknown as Partial<Settings3>;
+    return {
+      n: Object.fromEntries(nums.map((f) => [f.key, String(s[f.key] ?? '')])) as Record<
+        string,
+        string
+      >,
+      b: Object.fromEntries(bools.map((k) => [k, !!s[k]])) as Record<string, boolean>,
+      time: time ? String(s[time] ?? '') : '',
+      x: (extraFrom ? extraFrom(st) : null) as X,
+    };
+  };
+  const sf = useSettingsForm(settings, init);
+  const { save } = sf;
+  const form = sf.form.values;
+  const setForm = sf.form.setValues;
   const bad = nums.filter((f) => numFieldError(f, form.n[f.key] ?? ''));
   const timeBad = !!time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time);
+  const xValid = extraValid ? extraValid(form.x) : true;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (bad.length || timeBad || !extraValid) return;
-    const body: Record<string, unknown> = {};
-    for (const f of nums) body[f.key] = Number(form.n[f.key]);
-    for (const k of bools) body[k] = form.b[k];
-    if (time) body[time] = form.time;
-    save.mutate({ ...(body as SettingsInput), ...(extraInput?.() ?? {}) });
+    if (bad.length || timeBad || !xValid) return;
+    sf.submit((v) => {
+      const body: Record<string, unknown> = {};
+      for (const f of nums) body[f.key] = Number(v.n[f.key]);
+      for (const k of bools) body[k] = v.b[k];
+      if (time) body[time] = v.time;
+      return { ...(body as SettingsInput), ...(extraInput?.(v.x) ?? {}) };
+    });
   };
   return (
     <Card title={title} anchor={cardAnchor(anchor)}>
       <form onSubmit={submit} className="space-y-3">
+        <ServerChangeNotice form={sf.form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {time && (
             <Field
@@ -154,14 +169,14 @@ function SettingsForm({
             ))}
           </div>
         )}
-        {extra}
+        {typeof extra === 'function' ? extra(form.x, (x) => setForm((p) => ({ ...p, x }))) : extra}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button
             type="submit"
             variant="primary"
             busy={save.isPending}
-            disabled={!!bad.length || timeBad || !extraValid}
+            disabled={!!bad.length || timeBad || !xValid}
           >
             {t('common.save')}
           </Button>
@@ -224,9 +239,6 @@ export function parseOverrides(text: string): {
 /** [3] Settings → Flows */
 export function FlowSettingsTab({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [ov, setOv] = useState(overridesText(settings.flow_app_overrides));
-  useEffect(() => setOv(overridesText(settings.flow_app_overrides)), [settings]);
-  const parsed = parseOverrides(ov);
   return (
     <FeatureTab feature="flows" settings={settings}>
       <SettingsForm
@@ -243,13 +255,14 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           { key: 'flow_minute_retention_hours', min: 24, max: 336 },
           { key: 'flow_rollup_retention_days', min: 7, max: 400 },
         ]}
-        extraValid={!parsed.error}
-        extraInput={() => ({ flow_app_overrides: parsed.list })}
-        extra={
+        extraFrom={(s) => overridesText(s.flow_app_overrides)}
+        extraValid={(ov) => !parseOverrides(ov).error}
+        extraInput={(ov) => ({ flow_app_overrides: parseOverrides(ov).list })}
+        extra={(ov, setOv) => (
           <Field
             label={t('settings3.flow_app_overrides')}
             hint={
-              parsed.error ? (
+              parseOverrides(ov).error ? (
                 <span className="text-status-down">{t('settings3.overridesErr')}</span>
               ) : (
                 t('settings3.overridesHint')
@@ -265,7 +278,7 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
               placeholder="6 8443 admin-portal"
             />
           </Field>
-        }
+        )}
       />
     </FeatureTab>
   );
@@ -297,8 +310,6 @@ function ScopeGroups({ value, onChange }: { value: number[]; onChange: (v: numbe
 /** [3] Settings → New devices */
 export function NewDeviceSettingsTab({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [scope, setScope] = useState<number[]>(settings.newdev_scope_group_ids ?? []);
-  useEffect(() => setScope(settings.newdev_scope_group_ids ?? []), [settings]);
   return (
     <FeatureTab feature="new_device_alerts" settings={settings}>
       <SettingsForm
@@ -312,9 +323,10 @@ export function NewDeviceSettingsTab({ settings }: { settings: Settings }) {
           { key: 'newdev_forget_after_days', min: 30, max: 3650, zeroOk: true },
         ]}
         bools={['newdev_ignore_random_macs']}
-        extraValid={scope.length <= 100}
-        extraInput={() => ({ newdev_scope_group_ids: scope })}
-        extra={
+        extraFrom={(s) => s.newdev_scope_group_ids ?? []}
+        extraValid={(scope) => scope.length <= 100}
+        extraInput={(scope) => ({ newdev_scope_group_ids: scope })}
+        extra={(scope, setScope) => (
           <>
             <ScopeGroups value={scope} onChange={setScope} />
             {settings.newdev_learning_until && (
@@ -325,7 +337,7 @@ export function NewDeviceSettingsTab({ settings }: { settings: Settings }) {
               </p>
             )}
           </>
-        }
+        )}
       />
     </FeatureTab>
   );

@@ -1063,7 +1063,7 @@ async def test_topology_and_ports_use_profile(
     assert got is not None and got[1]["community"] == COMM
     seen: dict[str, Any] = {}
 
-    async def fake_collect(host: str, creds: dict[str, Any], budget: float) -> Any:
+    async def fake_collect(host: str, creds: dict[str, Any], budget: float, *_: Any) -> Any:
         seen[host] = creds
         raise RuntimeError("stop")
 

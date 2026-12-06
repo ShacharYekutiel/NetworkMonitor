@@ -8,7 +8,7 @@ import { flatTooltip, initChart } from '../lib/echarts';
 import { useTranslation } from 'react-i18next';
 import { escapeHtml } from '../lib/html';
 import type { LayoutPosition, TopologyGraph } from '../api/types';
-import { buildGraph, isRealDrag, type GraphNodeDatum } from '../lib/topology';
+import { buildGraph, isRealDrag, unsavedPositions, type GraphNodeDatum } from '../lib/topology';
 import {
   canvasLabelMeasurer,
   completeLayout,
@@ -98,7 +98,7 @@ export function TopologyChart({
   graph: TopologyGraph;
   dark: boolean;
   showTraffic: boolean;
-  /** admin: positions are persisted (PUT layout) */
+  /** admin: a drag is persisted (PUT layout). Loading and viewing never save. */
   canSave: boolean;
   /** local positions (drags and the default arrangement) overriding the API x/y */
   positions: Record<string, [number, number]>;
@@ -147,6 +147,7 @@ export function TopologyChart({
     onBackgroundClick,
     canSave,
     positions,
+    graph,
   });
   cb.current = {
     onPositions,
@@ -156,6 +157,7 @@ export function TopologyChart({
     onBackgroundClick,
     canSave,
     positions,
+    graph,
   };
   const { t } = useTranslation();
 
@@ -240,7 +242,14 @@ export function TopologyChart({
       if (!now || !isRealDrag(down.px, [params.event.offsetX, params.event.offsetY], down.pos, now))
         return;
       cb.current.onPositions({ ...cb.current.positions, [id]: now });
-      if (cb.current.canSave) cb.current.onSave([{ node: id, x: now[0], y: now[1] }]);
+      // [net-next] The drag is the user's change: it saves the dropped node and, with it, every
+      // position shown only locally so far (the default arrangement), so the saved layout is the
+      // picture the admin moved the node in.
+      if (cb.current.canSave)
+        cb.current.onSave([
+          ...unsavedPositions(cb.current.graph, cb.current.positions, id),
+          { node: id, x: now[0], y: now[1] },
+        ]);
     });
     window.__nmTopology = () => {
       const ids = idsRef.current;
@@ -287,14 +296,11 @@ export function TopologyChart({
       .map((l) => ({ a: l.a.node, b: l.b.node }));
     const opts = { measure, groups, aspect: quantAspect(c.getWidth() - 48, c.getHeight() - 112) };
     // Nodes without a usable position get one (the default arrangement, or free space near their
-    // neighbours); the admin's arrangement is saved for everybody.
+    // neighbours). [net-next] It is shown, not saved: loading and viewing the map never send
+    // PUT /api/topology/layout; the admin's first drag saves it (above).
     const added = completeLayout(lnodes, llinks, opts);
     const merged = { ...positions, ...added };
-    if (Object.keys(added).length) {
-      cb.current.onPositions({ ...cb.current.positions, ...added });
-      if (cb.current.canSave)
-        cb.current.onSave(Object.entries(added).map(([node, [x, y]]) => ({ node, x, y })));
-    }
+    if (Object.keys(added).length) cb.current.onPositions({ ...cb.current.positions, ...added });
     const built = buildGraph(graph, { dark, showTraffic, positions: merged, selected });
     idsRef.current = built.nodes.map((n) => n.id);
     const all: Record<string, [number, number]> = {};

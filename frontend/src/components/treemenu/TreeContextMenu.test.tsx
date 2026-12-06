@@ -572,3 +572,71 @@ describe('[1.7.0] dialogs opened from the menu sheet close the sheet', () => {
     expect(closeMenu).not.toHaveBeenCalled();
   });
 });
+
+// [1.8.1] Owner report: right-click a tree device, then Escape (mouse not moved): the menu stayed
+// open, focus stayed on the device link, ArrowDown did nothing. The menu handled keys only while
+// focus was inside it, and nothing brought focus in when the link took it after the menu opened.
+describe('right click with a real event order: focus and Escape', () => {
+  async function ready() {
+    render(wrap(<TreeNav />));
+    const link = await deviceLink();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    return link;
+  }
+  const mouse = (el: Element, type: string, buttons: number) =>
+    fireEvent(
+      el,
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        buttons,
+        clientX: 5,
+        clientY: 5,
+      }),
+    );
+  /** keydown at the focused element, as the browser dispatches it */
+  const key = (k: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k });
+
+  it('mousedown (focus on the link), contextmenu, mouseup: the first item has focus, Esc closes', async () => {
+    const link = await ready();
+    mouse(link, 'mousedown', 2);
+    act(() => link.focus());
+    mouse(link, 'contextmenu', 2);
+    mouse(link, 'mouseup', 0);
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(document.activeElement).toBe(items[0]);
+    key('Escape');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('the link takes focus after the menu opened: focus goes back to the menu, Esc closes', async () => {
+    const link = await ready();
+    mouse(link, 'mousedown', 2);
+    mouse(link, 'contextmenu', 2);
+    act(() => link.focus()); // the press's focus lands after the menu's open-focus effect
+    mouse(link, 'mouseup', 0);
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(document.activeElement).toBe(items[0]);
+    key('Escape');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('focus outside the open menu: Esc still closes it; ArrowDown moves focus into it', async () => {
+    const link = await ready();
+    fireEvent.contextMenu(link, { clientX: 5, clientY: 5 });
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    key('Shift'); // the user has acted: the menu no longer pulls focus back by itself
+    act(() => link.focus());
+    key('ArrowDown');
+    expect(document.activeElement).toBe(items[0]);
+    act(() => link.focus());
+    key('Escape');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+});

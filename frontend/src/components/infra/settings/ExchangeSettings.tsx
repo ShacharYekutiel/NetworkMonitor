@@ -2,11 +2,13 @@
 // `infra_exchange_db_not_preferred_status` (owner item 26) and `infra_exchange_maintenance_status`
 // (item 27), each warning / down / off with its reason, written through PUT /api/settings. Shown while
 // `infra_applications` is ON and the server has the key.
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Select } from '../../ui';
+import { useServerForm } from '../../../hooks/serverForm';
+import { ServerChangeNotice } from '../../ServerChangeNotice';
 
 export const EXCHANGE_STATUS_KEYS = [
   'infra_exchange_db_not_preferred_status',
@@ -29,13 +31,18 @@ export function ExchangeSettings({ settings }: { settings: Settings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settings],
   );
-  const [v, setV] = useState(init);
+  // [1.9] useServerForm (decision 8): another admin's save never replaces unsaved input (the
+  // <ServerChangeNotice> offers to load it); Save sends only what was changed here (vs `form.base`)
+  const form = useServerForm(init);
+  const v = form.values;
+  const setV = form.setValues;
   const save = useSaveSettings();
   if (s.feature_infra_applications_enabled !== true || keys.length === 0) return null;
-  const changed = keys.filter((k) => v[k] !== init[k]);
+  const changed = keys.filter((k) => v[k] !== form.base[k]);
   return (
     <section className="grid gap-4 border-t border-line pt-4" data-testid="exchange-settings">
       <h4 className="m-0 text-[13px] font-semibold text-ink-muted">{ti('s6.settings.title')}</h4>
+      <ServerChangeNotice form={form} />
       {keys.map((k) => (
         <div key={k} id={`infra-limit-${k}`} className="grid scroll-mt-24 gap-1.5" data-limit={k}>
           <span className="text-[13.5px] font-medium">{ti(`limits.name.${k}`)}</span>

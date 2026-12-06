@@ -740,6 +740,9 @@ async def bulk_delete(body: BulkDeleteIn, _: Admin, rt: RT, session: DB, ctx: Au
     deleted)."""
     await sync_ceiling(session, len(body.sensor_ids), "sensors.bulk_delete")
     ids = sorted(set(body.sensor_ids))
+    # [1.9] root first (services.sensors.lock_device_roots): groups, devices (each with the
+    # groups / devices that depend on these sensors: their ON DELETE SET NULL), then the sensors
+    await lock_roots(session, ids, dependents=True)
     rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
@@ -896,7 +899,13 @@ async def unacknowledge(sensor_id: int, user: Admin, rt: RT, session: DB, ctx: A
 
 @router.delete("/api/sensors/{sensor_id}", status_code=204)
 async def delete_sensor(sensor_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
-    s = await session.get(Sensor, sensor_id)
+    # [1.9] the lock order of every alerting writer (services.sensors.lock_device_roots):
+    # group, device, then the sensor FOR UPDATE; the DELETE then cascades to its alert_state
+    # rows. Those writers take the sensor's FOR KEY SHARE before its rows, so whichever comes
+    # second waits at the sensor row holding nothing the other one needs. The groups / devices
+    # that depend on the sensor (ON DELETE SET NULL) are locked with the roots.
+    await lock_roots(session, [sensor_id], dependents=True)
+    s = (await session.execute(_locked_sensors([sensor_id]))).scalar_one_or_none()
     if s is None:
         raise not_found("Sensor")
     devices = await delete_rows(session, ctx, [s])

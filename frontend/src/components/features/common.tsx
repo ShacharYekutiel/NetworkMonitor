@@ -5,6 +5,7 @@ import type { FeatureName, Settings, SettingsInput } from '../../api/types';
 import { featuresFromSettings } from '../../lib/features';
 import { useToast } from '../toast';
 import { cx } from '../ui';
+import { useServerForm, type ServerForm } from '../../hooks/serverForm';
 
 /** PUT /api/settings (partial merge) + cache update. */
 export function useSaveSettings(opts: { toast?: boolean; onSaved?: (s: Settings) => void } = {}) {
@@ -20,6 +21,42 @@ export function useSaveSettings(opts: { toast?: boolean; onSaved?: (s: Settings)
       opts.onSaved?.(s);
     },
   });
+}
+
+/**
+ * [1.9] A settings form seeded from `GET /api/settings` (`toForm(settings)`): the user's unsaved
+ * edits are never replaced by a refetch / another admin's save (`form.conflict` + the
+ * <ServerChangeNotice>), and `submit(toBody)` sends only the fields the user changed (compared
+ * with the values the form was filled from). After a save the form is refilled from the answer.
+ */
+export function useSettingsForm<T extends object>(
+  settings: Settings,
+  toForm: (s: Settings) => T,
+  opts: { toast?: boolean; onSaved?: (s: Settings) => void } = {},
+): {
+  form: ServerForm<T>;
+  save: ReturnType<typeof useSaveSettings>;
+  submit: (
+    toBody: (v: T) => SettingsInput,
+    o?: { fieldMerged?: readonly (keyof SettingsInput)[]; onSuccess?: (s: Settings) => void },
+  ) => void;
+} {
+  const form = useServerForm(toForm(settings));
+  const save = useSaveSettings({
+    toast: opts.toast,
+    onSaved: (s) => {
+      form.reset(toForm(s));
+      opts.onSaved?.(s);
+    },
+  });
+  const submit = (
+    toBody: (v: T) => SettingsInput,
+    o: { fieldMerged?: readonly (keyof SettingsInput)[]; onSuccess?: (s: Settings) => void } = {},
+  ) =>
+    save.mutate(form.diff(toBody, o.fieldMerged) as SettingsInput, {
+      onSuccess: (s) => o.onSuccess?.(s),
+    });
+  return { form, save, submit };
 }
 
 /** An accessible on/off switch. */

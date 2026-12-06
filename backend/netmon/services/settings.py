@@ -14,6 +14,7 @@ from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.services import secretbox
 from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
+from netmon.services.ceilings import DEFAULTS as CEILING_DEFAULTS
 from netmon.services.features import FEATURES
 from netmon.services.home_map import DEFAULT as HOME_MAP_DEFAULT
 from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
@@ -652,6 +653,8 @@ DEFAULTS: dict[str, Any] = {
     **SP_FLAGS,  # [infra-S7]
     **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
     **SP_OTHER,  # [infra-S7]
+    # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
+    **CEILING_DEFAULTS,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -667,6 +670,7 @@ GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT
 # [notif-log] plain keys written by PUT /api/settings
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
 REALTIME_KEYS = ("ws_queue_max_frames", "ws_send_timeout_s")  # [ws-burst] plain keys
+CEILING_KEYS = tuple(CEILING_DEFAULTS)  # [next] plain keys written by PUT /api/settings
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -843,6 +847,7 @@ def settings_out(
         **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
+        **{k: values[k] for k in CEILING_KEYS},  # [next]
     }
 
 

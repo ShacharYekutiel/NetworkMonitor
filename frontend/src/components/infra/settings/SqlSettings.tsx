@@ -7,13 +7,15 @@
 // [infra-S5] owner item 40: `infra_sql_privilege_skip_dbs` — an RE2 rule (≤ 200 characters,
 // case-insensitive, searched in the name) of databases the rights check does not enter; "" = every
 // database. The server checks the pattern (lookaround / backreferences → 422, shown at the field).
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { isApiError } from '../../../api/client';
 import { SQL_PRIVILEGE_SKIP_KEY, SQL_PRIVILEGE_SKIP_MAX } from '../../../api/infraSql';
 import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { Toggle, useSaveSettings } from '../../features/common';
 import { Button, cx, ErrorBox, Input, Select, Textarea } from '../../ui';
+import { useServerForm } from '../../../hooks/serverForm';
+import { ServerChangeNotice } from '../../ServerChangeNotice';
 
 export const SQL_SKIP_KEY = 'infra_sql_backup_skip_databases';
 export const SQL_JOB_STATUS_KEY = 'infra_sql_job_failed_status';
@@ -87,18 +89,22 @@ export function SqlSettings({ settings }: { settings: Settings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settings],
   );
-  const [skip, setSkip] = useState(init.skip);
-  const [job, setJob] = useState(init.job);
-  const [rule, setRule] = useState(init.rule);
+  // [1.9] useServerForm (decision 8): another admin's save never replaces unsaved input (the
+  // <ServerChangeNotice> offers to load it); Save sends only what was changed here (vs `form.base`)
+  const form = useServerForm(init);
+  const [skip, setSkip] = form.field('skip');
+  const [job, setJob] = form.field('job');
+  const [rule, setRule] = form.field('rule');
+  const base = form.base;
   const save = useSaveSettings();
   const auto = useSaveSettings({ toast: false });
   if (!sqlSettingsShown(s) || !(hasSkip || hasJob || hasAuto || hasRule)) return null;
   const names = skipNames(skip);
   const tooMany = names.length > SQL_SKIP_MAX;
   const bad = names.filter(skipNameBad);
-  const skipChanged = hasSkip && skipNames(skip).join('\n') !== skipNames(init.skip).join('\n');
-  const jobChanged = hasJob && job !== init.job;
-  const ruleChanged = hasRule && rule.trim() !== init.rule.trim();
+  const skipChanged = hasSkip && skipNames(skip).join('\n') !== skipNames(base.skip).join('\n');
+  const jobChanged = hasJob && job !== base.job;
+  const ruleChanged = hasRule && rule.trim() !== base.rule.trim();
   const ruleTooLong = rule.trim().length > SQL_PRIVILEGE_SKIP_MAX;
   const ruleError = settingError(save.error, SQL_PRIVILEGE_SKIP_KEY);
   const body = {
@@ -110,6 +116,7 @@ export function SqlSettings({ settings }: { settings: Settings }) {
   return (
     <section className="grid gap-4 border-t border-line pt-4" data-testid="sql-settings">
       <h4 className="m-0 text-[13px] font-semibold text-ink-muted">{ti('s5.settings.title')}</h4>
+      <ServerChangeNotice form={form} />
       {hasSkip && (
         <Row
           k={SQL_SKIP_KEY}

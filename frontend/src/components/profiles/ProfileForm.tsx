@@ -48,6 +48,10 @@ export function profileCredentials(
     : (sshFormToInput({ ...ssh, own: true }) ?? { username: '' });
 }
 
+/** Save request: PATCH of an existing profile, or a new one. */
+type SaveRequest =
+  { id: number; patch: ConnectionProfilePatch } | { id?: undefined; input: ConnectionProfileInput };
+
 export function ProfileForm({
   open,
   onClose,
@@ -98,22 +102,28 @@ export function ProfileForm({
       ? (http.input() as unknown as ProfileCredentialsInput)
       : profileCredentials(kind as CredentialKind, snmp, ssh);
 
-  const save = useMutation({
-    mutationFn: () => {
-      if (profile) {
-        const body: ConnectionProfilePatch = { name: name.trim(), description };
-        // secrets are write-only: credentials only when edited (merged over the stored object)
-        if (isHttp ? http.touched : touched) body.credentials = credentials();
-        return profilesApi.update(profile.id, body);
-      }
-      const body: ConnectionProfileInput = {
+  // The request is built when Save is pressed and passed to mutate(): the form is filled in an
+  // effect when the dialog opens, and a mutation gets its new function only after that commit's
+  // effects (credentials must never come from a previous render).
+  const request = (): SaveRequest => {
+    if (profile) {
+      const patch: ConnectionProfilePatch = { name: name.trim(), description };
+      // secrets are write-only: credentials only when edited (merged over the stored object)
+      if (isHttp ? http.touched : touched) patch.credentials = credentials();
+      return { id: profile.id, patch };
+    }
+    return {
+      input: {
         kind: kind as CredentialKind,
         name: name.trim(),
         description,
         credentials: credentials(),
-      };
-      return profilesApi.create(body);
-    },
+      },
+    };
+  };
+  const save = useMutation({
+    mutationFn: (r: SaveRequest) =>
+      r.id !== undefined ? profilesApi.update(r.id, r.patch) : profilesApi.create(r.input),
     onSuccess: (p) => {
       qc.setQueryData(qkp.one(p.id), p);
       void qc.invalidateQueries({ queryKey: qkp.all });
@@ -128,7 +138,7 @@ export function ProfileForm({
   const nameTaken = isApiError(save.error) && save.error.code === 'conflict';
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) save.mutate();
+    if (valid) save.mutate(request());
   };
   const affected = profile?.usage.devices_effective ?? 0;
 

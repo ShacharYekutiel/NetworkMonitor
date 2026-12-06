@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { apiAs, loginViaApi, type Api } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { setFeatures } from '../lib/lab3';
-import { KB_ADMIN, KB_ID, MOCK_ENDPOINT, PHASE3B, ensureAdminUser, askOk, audit, ensureAssistant, expectSafeRendering, lastSeq, mock, modelCalls, shot3b , changes } from '../lib/lab3b';
+import { KB_ADMIN, KB_ID, MOCK_ENDPOINT, PHASE3B, SK, ensureAdminUser, askOk, audit, ensureAssistant, expectSafeRendering, lastSeq, mock, modelCalls, shot3b , changes } from '../lib/lab3b';
 
 // default mode (not serial): one worker runs the tests in order; a failure restarts the worker (beforeAll is
 // idempotent) instead of skipping the remaining tests, so every contract item gets a verdict
@@ -15,7 +15,9 @@ test.skip(!PHASE3B, 'phase-3b Bedrock mock not running');
 
 let api: Api;
 let kbApi: Api; // own Test rate-limit bucket (the suite's admin already ran ~10 tests in spec 63)
-const KB = () => ({ knowledge_base_id: KB_ID, region: null, endpoint_url: MOCK_ENDPOINT, results: 3, min_score: 0.3, description: 'IT runbooks and network diagrams' });
+// the KB endpoint receives Retrieve calls signed with the assistant's stored secret: a new or changed KB endpoint
+// needs that secret entered again (credentials_required_for_endpoint_change); write-only, never stored by the KB
+const KB = () => ({ knowledge_base_id: KB_ID, region: null, endpoint_url: MOCK_ENDPOINT, results: 3, min_score: 0.3, description: 'IT runbooks and network diagrams', secret_access_key: SK });
 
 test.beforeAll(async () => {
   api = await apiAs();

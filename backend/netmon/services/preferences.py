@@ -357,3 +357,41 @@ def clean(stored: Any) -> dict[str, Any]:
     if not isinstance(stored, dict):
         return {}
     return {k: v for k, v in stored.items() if v is not None and _value_error(k, v) is None}
+
+
+# ---------------------------------------------------------------- [1.9] deep merge (decision 9)
+def _merge(target: Any, patch: Any) -> Any:
+    """RFC 7386 JSON merge patch: an object merges into the stored object field by field (a
+    `null` field removes it), anything else (scalar, array) replaces the stored value."""
+    if not isinstance(patch, dict):
+        return patch
+    out = dict(target) if isinstance(target, dict) else {}
+    for k, v in patch.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = _merge(out.get(k), v)
+    return out
+
+
+def merge_patch(stored: Any, patch: Any) -> dict[str, Any]:
+    """[1.9] `PATCH /api/auth/me/preferences`: the stored preferences with `patch` merged in as a
+    JSON merge patch (a key set to null is removed; an object value merges into the stored
+    object, so two windows changing different fields of one preference, e.g. the sort and the
+    hidden columns of `notification_log.view`, keep both). Every key the patch touches must be
+    known and its merged value valid, else ValueError naming every bad key (nothing applies)."""
+    if not isinstance(patch, dict):
+        raise ValueError("must be an object")
+    if len(patch) > len(PREFERENCES) + sum(f.max_keys for f in FAMILIES):
+        raise ValueError("too many keys")
+    base = dict(stored) if isinstance(stored, dict) else {}
+    merged = _merge(base, patch)
+    errors = []
+    for key in patch:
+        if _checker(key) is None:
+            errors.append(f"unknown preference '{key}'")
+        elif key in merged and (err := _value_error(key, merged[key])):
+            errors.append(err)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return merged
