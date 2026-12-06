@@ -407,6 +407,22 @@ async def test_one_tick_burst_keeps_filtered_and_unfiltered_sockets() -> None:
         for ws in (wf, wu):
             assert _types(ws).count("resync") >= 1
             assert len(ws.sent) <= hub.queue_max + 1  # the bound plus one resync
+        # the subscription survives the overflow and the resync, with no new subscribe message:
+        # the filtered socket still gets only its declared sensors (and every status change)
+        assert f.filtered and f.sensor_ids == {1, 2, 3}
+        assert f.subscription_state()["topics"] == ["filtered"]
+        wf.sent.clear()
+        wu.sent.clear()
+        for sid in (2, 500):  # declared / not declared, no status change
+            hub.broadcast("sensor.update", _upd(sid, sid))
+        hub.broadcast("sensor.update", _upd(700, 700, status="down", status_changed=True))
+        await _drain()
+        assert [(m["type"], m["data"]["id"]) for m in wf.sent] == [
+            ("sensor.update", 2),
+            ("sensor.update", 700),  # a status change passes every filter, as before
+        ]
+        assert [m["data"]["id"] for m in wu.sent] == [2, 500, 700]  # unfiltered: everything
+        assert "subscribed" not in _types(wf)
     finally:
         await _close(hub, clients)
 
