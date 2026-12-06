@@ -74,7 +74,12 @@ const profile = (id: number, kind: string, name: string) => ({
   updated_at: '2026-11-01T00:00:00Z',
 });
 
-let server: { device: Device; creds: NodeCredentialState[] };
+let server: {
+  device: Device;
+  creds: NodeCredentialState[];
+  /** how many of the next PUTs of a kind answer 500 */
+  fail: Record<string, number>;
+};
 let calls: Call[];
 
 beforeEach(async () => {
@@ -84,6 +89,7 @@ beforeEach(async () => {
   server = {
     device: mkDevice('vm'),
     creds: [nodeState('http_api'), nodeState('vsphere')],
+    fail: {},
   };
   calls = mockFetch((m, url, body) => {
     if (url.startsWith('/api/setup/status'))
@@ -98,8 +104,8 @@ beforeEach(async () => {
       return {
         status: 200,
         body: {
-          items: [profile(5, 'http_api', 'Appliance API')],
-          total: 1,
+          items: [profile(5, 'http_api', 'Appliance API'), profile(7, 'http_api', 'Backup API')],
+          total: 2,
           page: 1,
           page_size: 1000,
         },
@@ -107,17 +113,30 @@ beforeEach(async () => {
     if (url.startsWith('/api/connection-profiles?') && url.includes('kind=vsphere'))
       return {
         status: 200,
-        body: { items: [profile(6, 'vsphere', 'vCenter RO')], total: 1, page: 1, page_size: 1000 },
+        body: {
+          items: [profile(6, 'vsphere', 'vCenter RO'), profile(8, 'vsphere', 'vCenter 2')],
+          total: 2,
+          page: 1,
+          page_size: 1000,
+        },
       };
     if (url === '/api/devices/7/node-credentials' && m === 'GET')
       return { status: 200, body: { items: server.creds } };
     const put = /^\/api\/devices\/7\/node-credentials\/(\w+)$/.exec(url);
     if (put && m === 'PUT') {
+      const kind = put[1];
+      if ((server.fail[kind] ?? 0) > 0) {
+        server.fail[kind] -= 1;
+        return {
+          status: 500,
+          body: { error: { code: 'internal_error', message: 'boom', details: null } },
+        };
+      }
       const b = body as { profile_id?: number | null };
-      return {
-        status: 200,
-        body: nodeState(put[1], { mode: 'profile', profile_id: b.profile_id ?? null }),
-      };
+      const r = nodeState(kind, { mode: 'profile', profile_id: b.profile_id ?? null });
+      // stored: a later GET (the invalidation after the save) answers it
+      server.creds = [...server.creds.filter((x) => x.kind !== kind), r];
+      return { status: 200, body: r };
     }
     if (url === '/api/devices/7')
       return m === 'GET'
@@ -191,7 +210,7 @@ async function pickProfile(prefix: 'http' | 'vsphere', id: string) {
     within(within(sec).getByTestId(`${prefix}-mode`)).getByRole('radio', { name: 'Profile' }),
   );
   const sel = within(sec).getByTestId(`${prefix}-profile`);
-  await waitFor(() => expect(within(sel).getAllByRole('option')).toHaveLength(2));
+  await waitFor(() => expect(within(sel).getAllByRole('option')).toHaveLength(3));
   fireEvent.change(sel, { target: { value: id } });
 }
 
@@ -328,5 +347,112 @@ describe('device form node credentials: the stored state changes while the form 
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+  });
+});
+
+describe('device form node credentials: one section saves, another fails', () => {
+  // node-credentials GETs answer a little later, so the form renders the "refetching" state too
+  beforeEach(() => {
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/node-credentials') && (init?.method ?? 'GET') === 'GET')
+        await new Promise((r) => setTimeout(r, 15));
+      return inner(input, init);
+    });
+  });
+  const puts = (kind: string) => sent('PUT', `/api/devices/7/node-credentials/${kind}`);
+  const settle = async () => {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  const select = (prefix: 'http' | 'vsphere', id: string) =>
+    fireEvent.change(screen.getByTestId(`${prefix}-profile`), { target: { value: id } });
+  const failed = () => screen.findByText(/infrastructure credentials .* were not saved/);
+
+  it("http_api saves, vsphere fails (twice): only http_api is reset, vsphere keeps the user's edits and is re-sent", async () => {
+    renderPage();
+    const dlg = await screen.findByRole('dialog');
+    await pickProfile('http', '5');
+    await pickProfile('vsphere', '6');
+    // meanwhile another admin stored a different vsphere state: the refetch that http_api's
+    // successful save triggers carries it, and must not refill the vsphere section
+    server.creds = [
+      nodeState('http_api'),
+      nodeState('vsphere', {
+        mode: 'profile',
+        profile_id: 99,
+        profile_name: 'Other',
+        effective: {
+          ...none,
+          source: 'self',
+          mode: 'profile',
+          profile_id: 99,
+          profile_name: 'Other',
+        } as never,
+      }),
+    ];
+    server.fail.vsphere = 2;
+    const getsBefore = gets('/api/devices/7/node-credentials');
+    await save(dlg);
+    await waitFor(() => expect(puts('vsphere')).toHaveLength(1));
+    await failed();
+    // http_api's save invalidated node-credentials: the refetch (http_api now stored as profile 5)
+    // reached the form and refilled neither section
+    await waitFor(() =>
+      expect(gets('/api/devices/7/node-credentials')).toBeGreaterThan(getsBefore),
+    );
+    // the refetched state reached the form (its live "In effect" line)
+    await waitFor(() => expect(screen.getByTestId('vsphere-origin')).toHaveTextContent(/Other/));
+    await settle();
+    expect(puts('http_api')).toEqual([{ profile_id: 5 }]);
+    expectProfileKept('http', '5');
+    expectProfileKept('vsphere', '6');
+    // the user edits the failed section again; it fails again
+    select('vsphere', '8');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts('vsphere')).toHaveLength(2));
+    await settle();
+    expect(puts('vsphere')[1]).toEqual({ profile_id: 8 });
+    expect(puts('http_api')).toHaveLength(1); // saved already: not re-sent
+    expectProfileKept('vsphere', '8');
+    expectProfileKept('http', '5');
+    // third Save: vsphere goes through with the user's latest choice
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts('vsphere')).toHaveLength(3));
+    expect(puts('vsphere')[2]).toEqual({ profile_id: 8 });
+    expect(puts('http_api')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('http_api fails (vsphere, saved after it, is not attempted): both keep the edits; the next Save sends both', async () => {
+    const { credsRefetch } = renderPage();
+    const dlg = await screen.findByRole('dialog');
+    await pickProfile('http', '5');
+    await pickProfile('vsphere', '6');
+    server.fail.http_api = 1;
+    await save(dlg);
+    await waitFor(() => expect(puts('http_api')).toHaveLength(1));
+    await failed();
+    // a refetch with another stored http_api state while the failed edits wait
+    server.creds = [
+      nodeState('http_api', {
+        mode: 'manual',
+        credentials: {} as never,
+        effective: { ...none, source: 'self', mode: 'manual' } as never,
+      }),
+      nodeState('vsphere'),
+    ];
+    await credsRefetch('http', /Manual/);
+    await settle();
+    expect(puts('vsphere')).toHaveLength(0);
+    expectProfileKept('http', '5');
+    expectProfileKept('vsphere', '6');
+    select('http', '7');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts('vsphere')).toHaveLength(1));
+    expect(puts('http_api')).toEqual([{ profile_id: 5 }, { profile_id: 7 }]);
+    expect(puts('vsphere')).toEqual([{ profile_id: 6 }]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
