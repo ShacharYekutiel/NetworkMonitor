@@ -62,6 +62,22 @@ COALESCE_KEYS: dict[str, str] = {
     "operations.summary": "user_id",
 }
 
+# [ws-burst] x [dash-D1] (1.9.0 integration, lead rule) COALESCE_KEYS is an ALLOW-LIST: only the
+# latest-state frame types above are ever merged; every other type (unknown ones included) is
+# queued as it comes. A frame that carries a discrete event — `event.*` (event.created,
+# event.updated, ...), `sensor.ack`, `incident.update`, `config.changed`, `infra.instances`, … —
+# is never merged with another and never replaced by a later one; it can leave the outbox only
+# through an overflow, and then always with a `resync` behind it (the refetch brings it back).
+DISCRETE_TYPE_PREFIXES = ("event.",)  # never in COALESCE_KEYS (checked at import)
+_wrong = [t for t in COALESCE_KEYS if t.startswith(DISCRETE_TYPE_PREFIXES)]
+if _wrong:  # pragma: no cover - a programming error, caught by tests/test_ws_hub_units.py
+    raise RuntimeError(f"discrete event frames must never coalesce: {_wrong}")
+
+
+def coalescible(type_: str) -> bool:
+    """True only for the allow-listed latest-state frame types (COALESCE_KEYS)."""
+    return type_ in COALESCE_KEYS and not type_.startswith(DISCRETE_TYPE_PREFIXES)
+
 
 def make_message(type_: str, data: dict[str, Any]) -> str:
     return json.dumps({"type": type_, "ts": iso(now_utc()), "data": data}, ensure_ascii=False)
@@ -81,7 +97,7 @@ class Frame:
     ) -> None:
         self.type = type_
         self.data = data
-        field = COALESCE_KEYS.get(type_)
+        field = COALESCE_KEYS.get(type_) if coalescible(type_) else None
         ident = data.get(field) if field is not None and data is not None else None
         self.key: tuple[str, Any] | None = (type_, ident) if ident is not None else None
         self.ts = ts if ts is not None else iso(now_utc())

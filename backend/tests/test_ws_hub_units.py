@@ -412,3 +412,80 @@ async def test_overflow_cost_stays_linear_on_a_stalled_socket() -> None:
     assert calls <= 5000 // (hub.queue_max // 2) + 2
     assert c.resyncs == 1
     await hub.unregister(c)
+
+
+# [ws-burst] x [dash-D1] 1.9.0 integration (lead rule): coalescing merges STATE frames only
+COALESCIBLE = {
+    "sensor.update",
+    "device.status",
+    "group.status",
+    "sensor.severity",
+    "sensor.pending",
+    "device_incident.updated",
+    "config_backup.update",
+    "discovery.progress",
+    "operation.update",
+    "operations.summary",
+}
+
+
+def test_the_coalescible_types_are_exactly_the_allow_list() -> None:
+    from netmon.realtime.hub import coalescible
+
+    assert set(COALESCE_KEYS) == COALESCIBLE  # a new entry is a contract change (api.md)
+    assert not any(t.startswith("event.") for t in COALESCE_KEYS)
+    never = ("event.created", "event.updated", "event.new", "sensor.ack", "incident.update")
+    never += ("config.changed", "infra.instances", "infra.collection", "resync", "x.unknown")
+    for t in never:
+        assert not coalescible(t), t
+
+
+async def test_event_frames_are_never_merged_even_with_the_same_id() -> None:
+    """The infra OFF-golden mix (tests/test_infra_off.py): state frames of 40 sensors, a later state
+    of the first one, status frames and an event — then the same event id twice. Every event frame
+    arrives, once each, in order; only the two states of sensor 1001 become one (the latest)."""
+    hub = Hub()
+    plain, filtered = FakeWS(), FakeWS()
+    hub.register(plain)
+    f = hub.register(filtered)
+    f.apply_subscription("subscribe", ["filtered", "sensors:1001"], 5000)
+    for i in range(1, 41):
+        hub.broadcast("sensor.update", upd(1000 + i, "up"))
+    hub.broadcast("sensor.update", upd(1001, "down", changed=True))
+    hub.broadcast("device.status", {"id": 1, "status": "down"})
+    for t in ("event.new", "event.created", "event.created", "event.updated"):
+        hub.broadcast(t, ev(77))
+    await drained(hub)
+    for ws in (plain, filtered):
+        evs = [(m["type"], m["data"]["id"]) for m in ws.sent if m["type"].startswith("event.")]
+        assert evs == [("event.new", 77), ("event.created", 77), ("event.created", 77),
+                       ("event.updated", 77)]  # fmt: skip
+        s1001 = [
+            m["data"] for m in ws.sent if m["type"] == "sensor.update" and m["data"]["id"] == 1001
+        ]
+        assert len(s1001) == 1 and s1001[0]["status"] == "down" and s1001[0]["status_changed"]
+    assert len([m for m in plain.sent if m["type"] == "sensor.update"]) == 40
+    # the filtered socket: its one declared sensor (the status change passes anyway), every event
+    assert [m["data"]["id"] for m in filtered.sent if m["type"] == "sensor.update"] == [1001]
+
+
+async def test_a_filtered_socket_gets_every_event_or_a_resync_through_an_overflow() -> None:
+    hub = Hub()
+    hub.queue_max = 100
+    ws = FakeWS()
+    c = hub.register(ws)
+    c.apply_subscription("subscribe", ["filtered", "sensors:1"], 5000)
+    for i in range(500):  # one tick: overflows several times
+        hub.broadcast("sensor.update", upd(i % 50, changed=True))
+        hub.broadcast("event.new", ev(i))
+    await drained(hub)
+    got = [m["data"]["id"] for m in ws.sent if m["type"] == "event.new"]
+    assert got == sorted(got) and len(set(got)) == len(got)  # never merged, never reordered
+    # every missing event is followed (later in the stream) by a resync: its refetch covers it
+    pos = {m["data"]["id"]: i for i, m in enumerate(ws.sent) if m["type"] == "event.new"}
+    resyncs = [i for i, m in enumerate(ws.sent) if m["type"] == "resync"]
+    for e in set(range(500)) - set(got):
+        before = [pos[x] for x in got if x < e]
+        after = max(before) if before else -1
+        assert any(r > after for r in resyncs), e
+    assert c.filtered and c.sensor_ids == {1}  # the subscription survived

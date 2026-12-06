@@ -19,7 +19,8 @@ and catches the first change of a shared path:
 * `GET /api/kiosk/view` and the `KioskScreen` item: identical except the contract's additive keys
   (`rotation` / `dashboard` null, `dashboards` [] / `rotation_s` 30);
 * the WebSocket: a socket that never subscribes, and one that subscribes only `syslog` / `trap`,
-  receives every frame in order; the `subscribed` reply has today's `topics` plus only the
+  receives every frame in order (latest-state frames of one entity merged by the [ws-burst]
+  outbox, never an event); the `subscribed` reply has today's `topics` plus only the
   contract's additive keys at their neutral values;
 * `GET /api/settings` and the public feature list: today's keys and values, plus only the new keys
   the contract names, each at its default (toggles false);
@@ -242,6 +243,33 @@ NEW_SETTINGS: dict[str, Any] = {
         }
         and all(e["active"] is True and type(e["value"]) is int for e in v.values())
     ),
+    # [ws-burst] / [ops] (1.9.0 integration: the ops line is not in the 1.8.1 baseline): the keys
+    # data-model § [ws-burst] WebSocket outbox settings and § [ops] Settings keys name, at the
+    # defaults those tables state (the former fixed values; `discovery_keep_scans` 200: owner)
+    "ws_queue_max_frames": 10_000,
+    "ws_send_timeout_s": 30,
+    "operations_retention_days": 30,
+    "operations_flush_interval_s": 2,
+    "operations_frame_interval_ms": 500,
+    "operations_failure_details_max": 1000,
+    "operations_result_details_max": 10_000,
+    "operations_active_max_per_user": 20,
+    "operations_sensor_batch_size": 1000,
+    "sensor_bulk_sync_max": 1000,
+    "tree_move_sync_max_devices": 5000,
+    "tree_move_sync_max_groups": 1000,
+    "discovery_import_sync_max_items": 256,
+    "discovery_keep_scans": 200,
+    "existing_problems_notify_max": 10_000,
+    "audit_export_direct_max_rows": 100_000,
+    "config_export_direct_max_devices": 2000,
+    "assistant_export_direct_max_rows": 5000,
+    "exports_assistant_max_rows": 100_000,
+    "exports_assistant_timeout_s": 300,
+    "exports_retention_hours": 72,
+    "exports_max_total_mb": 5120,
+    "exports_min_free_mb": 1024,
+    "exports_concurrency": 2,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],
@@ -1301,9 +1329,18 @@ async def test_ws_unsubscribed_and_syslog_sockets_receive_every_frame(
         for type_, data in sent:
             rt.hub.broadcast(type_, data)
         rt.hub.broadcast("config.changed", {"entity": "qa", "id": 0, "action": "end-marker"})
+        # [ws-burst] (1.9.0 integration, api.md "Outbox, coalescing and `resync`"): the two states
+        # of sensor 1001 are latest-state frames with only state frames between them, so the
+        # outbox merges them in the first one's place (latest wins, `status_changed` kept). That
+        # is the designed coalescing (sensor.update is on the allow-list); every other frame —
+        # the status frames and the event — arrives as sent, in order.
+        expected = [sent[40], *sent[1:40], *sent[41:]]
         for ws in (plain, topics):
             got = await _frames_until(ws, "end-marker")
-            assert [(m["type"], m["data"]) for m in got] == sent
+            assert [(m["type"], m["data"]) for m in got] == expected
+            assert ("event.new", {"id": 77, "kind": "status_change"}) in [
+                (m["type"], m["data"]) for m in got
+            ]
 
 
 # ---------------------------------------------------------------- upgrade from a 1.8.0 database
