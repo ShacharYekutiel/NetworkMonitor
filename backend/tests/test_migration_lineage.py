@@ -10,6 +10,10 @@ databases are rebuilt here from this chain: the same revision id, the old schema
 
 from __future__ import annotations
 
+import contextlib
+import os
+from pathlib import Path
+
 import asyncpg
 import pytest
 
@@ -18,6 +22,18 @@ from tests.conftest import requires_db
 from tests.infra_helpers import alembic_version, down_revision_of, revision_of, scratch_database
 
 pytestmark = requires_db
+
+TIMESCALE_OFF = os.environ.get("NETMON_DISABLE_TIMESCALE", "").lower() in ("1", "true", "yes")
+
+
+async def _extension_version(url: str) -> str | None:
+    conn = await asyncpg.connect(url)
+    try:
+        return await conn.fetchval(
+            "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"
+        )
+    finally:
+        await conn.close()
 
 
 async def _shape(url: str) -> tuple[str | None, int, int]:
@@ -93,3 +109,48 @@ async def test_databases_of_this_chain_pass() -> None:
         assert await alembic_version(url) == main_head
         await run_migrations(engine)
         assert await alembic_version(url) == migration_head()
+
+
+async def test_startup_refuses_before_the_extension_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Runtime.start` refuses an old-numbering database before anything touches it: the
+    TimescaleDB extension update (`ALTER EXTENSION timescaledb UPDATE` when the server has a
+    newer one) is not even attempted, and the extension version is unchanged."""
+    from netmon.db import timescale
+    from netmon.runtime import Runtime
+    from tests.conftest import ingest_ports, make_settings
+
+    async with scratch_database("lineage_start") as (engine, url):
+        await run_migrations(engine)
+        await timescale.bootstrap(engine, 90, disabled=TIMESCALE_OFF)
+        await _sql(
+            url,
+            "ALTER TABLE config_versions DROP COLUMN mask_rev",
+            "DROP TABLE ingest_dropped_sources",
+            f"UPDATE alembic_version SET version_num = '{revision_of('infra_cluster')}'",
+        )
+        before = (await _shape(url), await _extension_version(url))
+        calls: list[object] = []
+        real = timescale.update_extension
+
+        async def recording(*a: object, **k: object) -> str | None:
+            calls.append((a, k))
+            return await real(*a, **k)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(timescale, "update_extension", recording)
+        settings = make_settings(
+            url,
+            tmp_path,
+            NETMON_DISABLE_TIMESCALE="1" if TIMESCALE_OFF else "false",
+            **ingest_ports(),
+        )
+        runtime = Runtime(settings)
+        try:
+            with pytest.raises(SchemaRevisionMismatch, match="Recreate the database"):
+                await runtime.start(run_poller=False, maintenance=False)
+        finally:
+            with contextlib.suppress(Exception):
+                await runtime.stop()
+        assert calls == []  # the extension update was never attempted
+        assert (await _shape(url), await _extension_version(url)) == before

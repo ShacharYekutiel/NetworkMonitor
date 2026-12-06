@@ -138,6 +138,24 @@ def lineage_mismatch(sync_conn, cfg: Config) -> str | None:  # type: ignore[no-u
     )
 
 
+def _refuse_mismatch(sync_conn, cfg: Config) -> None:  # type: ignore[no-untyped-def]
+    mismatch = lineage_mismatch(sync_conn, cfg)
+    if mismatch is not None:
+        log.error("%s", mismatch)
+        raise SchemaRevisionMismatch(mismatch)
+
+
+async def check_lineage(engine: AsyncEngine) -> None:
+    """[infra, 1.8.1 merge] Raise `SchemaRevisionMismatch` when the database was stamped by
+    another numbering of the migrations (`lineage_mismatch`). Read-only (catalog and
+    `alembic_version` reads, rolled back): start-up calls it before any step that may write,
+    the TimescaleDB extension update included, so a refused database is left exactly as it
+    was. Needs no TimescaleDB object, so it can run before the extension update."""
+    cfg = _alembic_config()
+    async with engine.connect() as conn:
+        await conn.run_sync(lambda sc: _refuse_mismatch(sc, cfg))
+
+
 async def db_revision(engine: AsyncEngine) -> str | None:
     async with engine.connect() as conn:
         return await conn.run_sync(current_revision)
@@ -163,10 +181,7 @@ async def run_migrations(
         cfg.attributes["secret_key"] = secret_key
         # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
         # refused before anything runs (never half-migrated, never started on silently)
-        mismatch = lineage_mismatch(sync_conn, cfg)
-        if mismatch is not None:
-            log.error("%s", mismatch)
-            raise SchemaRevisionMismatch(mismatch)
+        _refuse_mismatch(sync_conn, cfg)
         if target is not None:
             script = ScriptDirectory.from_config(cfg)
             current = current_revision(sync_conn)

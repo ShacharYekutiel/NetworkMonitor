@@ -19,7 +19,7 @@ from netmon.clock import Clock
 from netmon.config import Settings
 from netmon.db import timescale
 from netmon.db.engine import make_engine, make_sessionmaker, wait_for_db
-from netmon.db.migrate import run_migrations
+from netmon.db.migrate import check_lineage, run_migrations
 from netmon.poller.scheduler import Scheduler
 from netmon.realtime.hub import Hub
 from netmon.secrets import load_or_create_secret
@@ -170,6 +170,10 @@ class Runtime:
             await self._acquire_lock()
             self._tasks.append(asyncio.create_task(self._lock_watch_loop(), name="netmon-lock"))
         if migrate:
+            # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
+            # refused before anything touches it (read-only check; the extension update below
+            # and run_migrations would otherwise write to it first)
+            await check_lineage(self.engine)
             # [1.5.0] a newer TimescaleDB in the DB image is applied to this database first
             # (needs a fresh session; we hold the single-instance lock here)
             await self._update_timescale_extension()

@@ -7599,7 +7599,8 @@ find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards"
 migrated in place. Start-up refuses it: `netmon.db.migrate.lineage_mismatch` compares the recorded revision with
 schema markers (`config_versions.mask_rev` ↔ `0029_config_mask_rev`, `ingest_dropped_sources` ↔
 `0030_dropped_sources`, `teams` ↔ `*_infra_teams`, found by slug): each must exist exactly when the revision
-reaches its migration. On a mismatch `run_migrations` raises `SchemaRevisionMismatch` before any step ("schema
+reaches its migration. `Runtime.start` runs this check (`check_lineage`, read-only) before the TimescaleDB extension update and
+`run_migrations` repeats it; on a mismatch they raise `SchemaRevisionMismatch` before any step ("schema
 revision N is unknown … Recreate the database"): `netmon migrate` exits 1, `netmon serve` exits 3 (application
 start-up failed); nothing is written. A revision these scripts do not know at all keeps the 1.4.1 rule (newer
 release: start without migrating).
