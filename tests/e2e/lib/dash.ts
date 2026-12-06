@@ -181,15 +181,17 @@ export const OPS_ADDITIONS = [
 // text is compared as is and any other difference still fails.
 export const FIXES_1_9_0 = [
   {
-    id: 'he-relative-time-(1)',
+    id: 'he-relative-time-count',
     reason:
-      'Hebrew relative time drops CLDR\'s literal "(1)" ("לפני דקה (1)" -> "לפני דקה") — commit 3848bc9c (ops line, frontend/src/lib/format.ts formatRelative)',
+      'Hebrew relative time drops CLDR\'s literal count ("לפני דקה (1)" -> "לפני דקה", "לפני שעתיים (2)" -> "לפני שעתיים") — commits 3848bc9c, e9516153 (ops line, frontend/src/lib/format.ts formatRelative)',
   },
 ] as const;
 
-/** FIXES_1_9_0 `he-relative-time-(1)` on one 1.8.0 text line: only a Hebrew one-unit relative time ("לפני / בעוד שנייה|דקה|שעה (1)"). */
+/** FIXES_1_9_0 `he-relative-time-count` on one 1.8.0 text line: only a Hebrew one-unit or two-hour relative time ("לפני / בעוד שנייה|דקה|שעה (1)", "שעתיים (2)"). */
 export function as190(line: string): string {
-  return line.replace(/((?:לפני|בעוד) (?:שנייה|דקה|שעה)) \(1\)/g, '$1');
+  return line
+    .replace(/((?:לפני|בעוד) (?:שנייה|דקה|שעה)) \(1\)/g, '$1')
+    .replace(/((?:לפני|בעוד) שעתיים) \(2\)/g, '$1');
 }
 
 /** The first entry of 1.8.0's ☰ "admin" section for any role (lib/menu.ts at main): the ops link goes before it. */
