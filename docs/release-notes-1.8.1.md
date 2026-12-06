@@ -56,6 +56,14 @@ was reloaded). This happened when more than about 500 sensors changed state at o
 through about 5 000 sensors changing at once. A later release replaces the fixed limit with a setting and keeps
 the screen connected at any size.
 
+## Known issue: Escape in the tree's context menu
+
+After a right-click on an item in the tree, Escape may not close the context menu: in some browsers (seen on
+Chrome 158 on Windows 10) the focus stays on the tree item instead of moving into the menu, and Escape reaches the
+item. Workaround: click anywhere outside the menu, or move the mouse over the menu (the focus moves into it) and
+then press Escape. This existed in 1.8.0 too. It is fixed in 1.9.0: while the menu is open it closes on Escape
+wherever the focus is.
+
 ## Mellanox / NVIDIA Ethernet switches (device templates)
 
 Three new device templates cover the operating systems that run on Mellanox / NVIDIA Spectrum switches. The
