@@ -6465,6 +6465,8 @@ hypertable).
 | `failures_stored` | integer NOT NULL DEFAULT 0 | rows in `operation_failures` (≤ `operations_failure_details_max` at the time) |
 | `results_total` | bigint NOT NULL DEFAULT 0 | exact number of per-item results (`template.apply`, `discovery.import`) |
 | `results_stored` | integer NOT NULL DEFAULT 0 | rows in `operation_results` (≤ `operations_result_details_max` at the time) |
+| `warnings` | jsonb NOT NULL DEFAULT `'[]'` | [ops] x [infra-S7] (1.9.0) `[{code, message, params}]` (api.md `OperationWarning`), ≤ 200 entries; known codes and their params only (`netmon.operations.sanitize.WARNING_PARAMS`), never a secret |
+| `warnings_total` | integer NOT NULL DEFAULT 0 | every warning the kind reported (≥ the entries of `warnings`) |
 | `error_code` | text NULL | api.md `OperationErrorCode`; CHECK on the listed values |
 | `error` | text NULL | sanitized (architecture § 18.9), ≤ 1000 chars |
 | `result_type`, `result_id`, `result_key` | text NULL, bigint NULL, text NULL (≤ 64) | the UI builds the route; a stored type, never a URL |
@@ -6592,7 +6594,7 @@ audit log are complete).
 ## [ops] Settings keys
 
 Rows of `settings`, code defaults until saved (no migration). Validated by `OperationsSettingsMixin`
-(`netmon/schemas/operations.py`), read by `rt.operations` at start and after every `PUT /api/settings`.
+(`netmon/schemas/operations.py`; the ranges in `netmon/services/settings_ops.py`), read by `rt.operations` at start and after every `PUT /api/settings`.
 
 | Key | Type | Default | Notes and reason |
 |---|---|---|---|
@@ -6660,6 +6662,8 @@ file; nothing else (tests, code) refers to it.
 
 `upgrade()` (idempotent; plain SQL, the same in both database modes):
 1. `CREATE TABLE IF NOT EXISTS operations (…)` with the CHECKs, then every index above with `IF NOT EXISTS`.
+   `warnings` / `warnings_total` (1.9.0 integration) are in the CREATE and also `ADD COLUMN IF NOT EXISTS` (a
+   database made by an earlier draft); no lineage marker of their own (the `operations` table marks `0042`).
 2. `CREATE TABLE IF NOT EXISTS operation_failures (…)`, `CREATE TABLE IF NOT EXISTS operation_results (…)` and its
    index (migration 0042 is not released: changed in place).
 3. [ops-sched] a separate statement list `SCHEDULED_UPGRADE`: `ALTER TABLE discovery_profiles ADD COLUMN IF NOT

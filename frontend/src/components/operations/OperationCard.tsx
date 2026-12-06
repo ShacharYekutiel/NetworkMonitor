@@ -20,6 +20,7 @@ import {
   OperationCancelButton,
   OperationCounters,
   OperationError,
+  OperationWarnings,
   OperationFailuresLink,
   OperationProgressLine,
   OperationResultActions,
@@ -189,6 +190,7 @@ export function OperationCard({
           <OperationCounters op={op} />
           {stopped && <p className="m-0 text-[13px] text-ink">{stopped}</p>}
           <OperationError op={op} />
+          <OperationWarnings op={op} />
           <OperationFailuresLink op={op} onNavigate={onNavigate} />
           <OperationActions op={op} onNavigate={onNavigate} />
           {dismiss.isError && (

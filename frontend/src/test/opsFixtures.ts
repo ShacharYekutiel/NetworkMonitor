@@ -15,6 +15,8 @@ export function mkOp(id: number, kind: OperationKind, extra: Partial<Operation> 
     failures_stored: 0,
     results_total: 0,
     results_stored: 0,
+    warnings: [],
+    warnings_total: 0,
     error_code: null,
     error: null,
     result: null,

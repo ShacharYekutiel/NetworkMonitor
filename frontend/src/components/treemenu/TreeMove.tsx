@@ -42,6 +42,7 @@ import {
 } from '../operations/OperationDialog';
 import { operationErrorMessage } from '../../lib/operations';
 import { Button, cx, Input, Modal, Spinner } from '../ui';
+import { useMoveWarnings } from '../../hooks/moveWarnings';
 
 /** The drag in progress (dragged in this window; other drags are ignored). */
 export type TreeDrag = { refs: MoveRef[]; over: string | null; ok: boolean };
@@ -120,6 +121,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
   const tree = useTree();
   const qc = useQueryClient();
+  const moveWarnings = useMoveWarnings(); // [infra-S7] NL-V 5, from the tree.move operation
   const [selection, setSel] = useState<ReadonlySet<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [drag, setDragState] = useState<TreeDrag | null>(null);
@@ -251,6 +253,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
       if (moveTarget.current !== null) revealer.current?.([moveTarget.current]);
       setSel(new Set());
     }
+    moveWarnings(op); // the same notice as a direct move (nothing when it carries none)
   });
 
   const value = useMemo<TreeMoveApi>(

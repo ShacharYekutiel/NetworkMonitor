@@ -95,6 +95,7 @@ import {
 } from '../lib/importSave';
 import { originText } from '../lib/credentials';
 import { SaveCheckbox, SaveHeaderCheckbox } from '../components/discovery/ImportSave';
+import { useMoveWarnings } from '../hooks/moveWarnings';
 
 const POLL_MS = 2000;
 
@@ -652,6 +653,7 @@ export function ScanPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
+  const moveWarnings = useMoveWarnings(); // [infra-S7] NL-V 5
   const navigate = useNavigate();
   const ws = useLiveState();
   const templates = useDeviceTemplates();
@@ -768,6 +770,7 @@ export function ScanPage() {
     void qc.invalidateQueries({ queryKey: qk.tree });
     void qc.invalidateQueries({ queryKey: ['devices'] });
     void qc.invalidateQueries({ queryKey: qk.dashboard });
+    moveWarnings(op); // [infra-S7] NL-V 5, from the discovery.import operation
   });
   const importing = doImport.pending || (!!doImport.op && !doImport.finished);
 

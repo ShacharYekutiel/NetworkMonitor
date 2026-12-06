@@ -54,6 +54,8 @@ OPERATION_KEYS = {
     "failures_stored",
     "results_total",
     "results_stored",
+    "warnings",  # [ops] x [infra-S7] (1.9.0 integration)
+    "warnings_total",
     "error_code",
     "error",
     "result",
@@ -179,6 +181,7 @@ async def test_operation_shape_and_paging(
     r = await admin.get(f"/api/operations/{ids[0]}/results?outcome=nope")
     assert r.status_code == 200 and r.json()["items"] == []  # no outcomes: always empty
     assert op["results_total"] == 0 and op["results_stored"] == 0
+    assert op["warnings"] == [] and op["warnings_total"] == 0  # a kind without warnings
 
 
 async def test_history_filters(rt: Runtime, admin: httpx.AsyncClient, fast: None) -> None:

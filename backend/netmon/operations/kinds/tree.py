@@ -11,6 +11,7 @@ from typing import Any
 from netmon.api.errors import ApiError
 from netmon.operations.kinds.existing import params_loc, result, target
 from netmon.operations.registry import Plan, StartContext
+from netmon.operations.warnings import from_move_warnings
 from netmon.schemas import TreeMoveIn
 from netmon.services.status import load_inventory
 from netmon.services.tree_move import MoveCancelled, MoveConflict, apply_move, plan_move
@@ -73,6 +74,8 @@ class TreeMoveHandler:
                     counters=_none(skipped),
                 )
                 return
+        # [infra-S7] NL-V 5: the move is done, never refused; the notice goes with the operation
+        handle.warn(from_move_warnings(moved.warnings))
         await handle.finish(
             "succeeded",
             counters={

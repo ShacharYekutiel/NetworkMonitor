@@ -41,6 +41,11 @@ class Operation(Base):
     failures_stored: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     results_total: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     results_stored: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # [ops] x [infra-S7] non-blocking notices of a finished operation ({code, message, params})
+    warnings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    warnings_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_type: Mapped[str | None] = mapped_column(Text, nullable=True)

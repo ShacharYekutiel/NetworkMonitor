@@ -15,7 +15,7 @@ import {
 import { useOperation, useOperationFinished, useStartOperation } from '../../hooks/operations';
 import { operationErrorMessage } from '../../lib/operations';
 import { Button } from '../ui';
-import { OperationCounters, OperationProgress } from './OperationProgress';
+import { OperationCounters, OperationProgress, OperationWarnings } from './OperationProgress';
 
 export function useOperationDialog(open: boolean, onFinished?: (op: Operation) => void) {
   const { t } = useTranslation();
@@ -88,24 +88,28 @@ export function DialogProgress({
 }) {
   if (!dialog.op) return null;
   return (
-    <OperationProgress
-      id={dialog.op.id}
-      initial={dialog.op}
-      showTitle={false}
-      onBackground={onClose}
-      onFinished={dialog.finish}
-      onNavigate={onClose}
-      // the old success text only when work was done; otherwise the state and the counters
-      resultText={
-        resultText &&
-        ((op) =>
-          op.state === 'succeeded' || op.state === 'partial' ? (
-            resultText(op)
-          ) : (
-            <OperationCounters op={op} />
-          ))
-      }
-    />
+    <>
+      <OperationProgress
+        id={dialog.op.id}
+        initial={dialog.op}
+        showTitle={false}
+        onBackground={onClose}
+        onFinished={dialog.finish}
+        onNavigate={onClose}
+        // the old success text only when work was done; otherwise the state and the counters
+        resultText={
+          resultText &&
+          ((op) =>
+            op.state === 'succeeded' || op.state === 'partial' ? (
+              resultText(op)
+            ) : (
+              <OperationCounters op={op} />
+            ))
+        }
+      />
+      {/* [ops] x [infra-S7] the warnings of the finished work, in the dialog that started it */}
+      {dialog.finished && <OperationWarnings op={dialog.op} />}
+    </>
   );
 }
 

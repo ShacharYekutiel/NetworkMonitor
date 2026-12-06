@@ -45,6 +45,8 @@ function op(
     failures_stored: 0,
     results_total: 0,
     results_stored: 0,
+    warnings: [],
+    warnings_total: 0,
     error_code: null,
     error: null,
     result: null,
@@ -227,6 +229,35 @@ describe('[ops] panel', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(btn).toHaveFocus();
+  });
+
+  it('[infra-S7] a finished tree.move card shows its move warnings in the notice words', async () => {
+    const vh = (id: number, name: string) => ({
+      code: 'vhost_credential_not_sent',
+      message: `device ${name} has a check with vhost: its http_api credential is not sent`,
+      params: { device_id: id, device: name },
+    });
+    mount(<OperationsButton />, {
+      summary: { ...ZERO, unseen: 1 },
+      finished: [
+        op(
+          7,
+          { warnings: [vh(3, 'sp-farm'), vh(4, 'sp-web'), vh(5, 'sp-app')], warnings_total: 9 },
+          'tree.move',
+        ),
+        op(6),
+      ],
+    });
+    fireEvent.click(await screen.findByTestId('ops-button'));
+    const panel = await screen.findByRole('dialog', { name: 'My operations' });
+    await waitFor(() => expect(within(panel).getAllByTestId('op-card')).toHaveLength(2));
+    const [moved, other] = within(panel).getAllByTestId('op-card');
+    const text = (within(moved).getByTestId('op-warnings').textContent ?? '').replace(/[⁨⁩]/g, '');
+    // two names, then the rest of warnings_total counted
+    expect(text).toBe(
+      "Credentials won't be sent to: sp-farm, sp-web (+7 more): they have a site-name (vhost) check.",
+    );
+    expect(within(other).queryByTestId('op-warnings')).toBeNull();
   });
 
   it('dismiss one and "Clear finished"', async () => {

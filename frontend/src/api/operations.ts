@@ -171,6 +171,14 @@ export interface OperationProgressValue {
   unit: OperationUnit | null;
 }
 
+/** [ops] x [infra-S7] api.md § [ops] Types "Warnings": params are ids and names, never a secret */
+export interface OperationWarning {
+  code: string;
+  /** sanitized English text (dir="auto"); the UI words known codes itself */
+  message: string | null;
+  params: Record<string, string | number | boolean | null>;
+}
+
 export interface Operation {
   id: number;
   kind: OperationKind;
@@ -188,6 +196,12 @@ export interface Operation {
   results_total: number;
   /** how many are stored (GET …/results); <= results_total ("showing N of M") */
   results_stored: number;
+  /**
+   * [ops] x [infra-S7] non-blocking notices of the finished work (tree.move, discovery.import:
+   * `vhost_credential_not_sent`); at most 200 stored, `warnings_total` counts them all
+   */
+  warnings: OperationWarning[];
+  warnings_total: number;
   error_code: OperationErrorCode | null;
   /** sanitized, often English device text: show with dir="auto" */
   error: string | null;

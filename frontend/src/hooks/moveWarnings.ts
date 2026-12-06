@@ -6,14 +6,16 @@
 import { useCallback } from 'react';
 import { useToast } from '../components/toast';
 import { useInfraT } from '../i18n/infra';
-import { moveWarningsOf, moveWarningText } from '../lib/moveWarnings';
+import { moveWarningsOf, moveWarningsTotal, moveWarningText } from '../lib/moveWarnings';
 
 export function useMoveWarnings(): (response: unknown) => void {
   const ti = useInfraT();
   const toast = useToast();
   return useCallback(
     (response: unknown) => {
-      const text = moveWarningText(ti, moveWarningsOf(response));
+      // a move response, or a finished tree.move / discovery.import operation ([ops])
+      const ws = moveWarningsOf(response);
+      const text = moveWarningText(ti, ws, moveWarningsTotal(response, ws.length));
       if (text) toast.push('info', text);
     },
     [ti, toast],

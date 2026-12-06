@@ -38,7 +38,8 @@ router = APIRouter()
 COLS = (
     "id, user_id, kind, origin, params, (input IS NOT NULL) AS has_input, target_type, "
     "target_id, target_name, state, progress_done, progress_total, counters, failures_total, "
-    "failures_stored, results_total, results_stored, error_code, error, result_type, "
+    "failures_stored, results_total, results_stored, warnings, warnings_total, error_code, "
+    "error, result_type, "
     "result_id, result_key, file_name, "
     "file_media_type, file_size, file_state, file_expires_at, cancel_requested_at, created_at, "
     "started_at, updated_at, finished_at, seen_at, dismissed_at"

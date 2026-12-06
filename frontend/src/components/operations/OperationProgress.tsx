@@ -13,6 +13,8 @@ import {
   useOwnScreen,
 } from '../../hooks/operations';
 import { formatDuration, formatNumber, formatValue } from '../../lib/format';
+import { useInfraT } from '../../i18n/infra';
+import { moveWarningsOf, moveWarningsTotal, moveWarningText } from '../../lib/moveWarnings';
 import {
   confirmsCancel,
   counterParts,
@@ -165,6 +167,34 @@ export function OperationCounters({ op, className }: { op: Operation; className?
         </span>
       ))}
     </p>
+  );
+}
+
+/**
+ * [ops] x [infra-S7] The warnings of a finished operation (tree.move, discovery.import: devices
+ * whose site-name (vhost) checks will not send their credential), in the same words as the move
+ * notice (lib/moveWarnings.ts); unknown codes show their sanitized message. Nothing when none.
+ */
+export function OperationWarnings({ op }: { op: Operation }) {
+  const ti = useInfraT();
+  const list = op.warnings ?? [];
+  if (!list.length) return null;
+  const vhost = moveWarningsOf(op);
+  const text = moveWarningText(ti, vhost, moveWarningsTotal(op, vhost.length));
+  const other = list.filter((w) => w.code !== 'vhost_credential_not_sent' && w.message);
+  return (
+    <div className="grid gap-0.5 text-[13px] text-status-warning" data-testid="op-warnings">
+      {text && (
+        <p dir="auto" className="m-0 break-words">
+          {text}
+        </p>
+      )}
+      {other.map((w, i) => (
+        <p key={i} dir="auto" className="m-0 break-words">
+          {w.message}
+        </p>
+      ))}
+    </div>
   );
 }
 

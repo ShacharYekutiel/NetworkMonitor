@@ -27,7 +27,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -157,6 +157,8 @@ class Handle:
         self.results_total = 0
         self.results_stored = 0
         self._pending_results: list[tuple[Any, ...]] = []  # result rows not yet written
+        self.warnings: list[dict[str, Any]] = []  # [ops] x [infra-S7] stored ones (sanitized)
+        self.warnings_total = 0
         self._warned_outcomes: set[str] = set()
         self.error_code: str | None = None
         self.error: str | None = None
@@ -251,6 +253,23 @@ class Handle:
             for k, v in inc.items():
                 if k in keys:
                     c[k] = max(0, c.get(k, 0) + int(v))
+        assert self._svc is not None
+        self._svc._touch(self)
+
+    def warn(self, items: Iterable[Mapping[str, Any]]) -> None:
+        """[ops] x [infra-S7] Non-blocking notices of this operation (`{code, message, params}`,
+        `sanitize.WARNING_PARAMS`): every known one counts in `warnings_total`, the first
+        `sanitize.MAX_WARNINGS` are stored. Written with the next flush / the finish; never a
+        secret (ids and names only)."""
+        if self.id is None or self._finished:
+            return
+        for item in items:
+            w = sanitize.warning(item)
+            if w is None:
+                continue
+            self.warnings_total += 1
+            if len(self.warnings) < sanitize.MAX_WARNINGS:
+                self.warnings.append(w)
         assert self._svc is not None
         self._svc._touch(self)
 
@@ -426,6 +445,8 @@ class Handle:
             "failures_stored": self.failures_stored,
             "results_total": self.results_total,
             "results_stored": self.results_stored,
+            "warnings": list(self.warnings),
+            "warnings_total": self.warnings_total,
             "error_code": self.error_code,
             "error": self.error,
             "result_type": rt_,
@@ -534,6 +555,8 @@ def operation_out(
         "failures_stored": int(row.get("failures_stored") or 0),
         "results_total": int(row.get("results_total") or 0),
         "results_stored": int(row.get("results_stored") or 0),
+        "warnings": list(row.get("warnings") or []),  # [ops] x [infra-S7]
+        "warnings_total": int(row.get("warnings_total") or 0),
         "error_code": row.get("error_code"),
         "error": row.get("error"),
         "result": result,
@@ -649,16 +672,18 @@ _FLUSH_SET = """
         failures_total = v.ft, failures_stored = v.fs, state = v.state,
         started_at = v.started, target_type = v.tt, target_id = v.tid, target_name = v.tn,
         result_type = v.rt, result_id = v.rsid, result_key = v.rk, updated_at = v.upd,
-        results_total = v.rtot, results_stored = v.rst"""
+        results_total = v.rtot, results_stored = v.rst, warnings = v.warn::jsonb,
+        warnings_total = v.wtot"""
 _FLUSH_FROM = """
     FROM unnest(CAST(:ids AS bigint[]), CAST(:done AS bigint[]), CAST(:total AS bigint[]),
                 CAST(:counters AS text[]), CAST(:ft AS bigint[]), CAST(:fs AS integer[]),
                 CAST(:state AS text[]), CAST(:started AS timestamptz[]), CAST(:tt AS text[]),
                 CAST(:tid AS bigint[]), CAST(:tn AS text[]), CAST(:rt AS text[]),
                 CAST(:rsid AS bigint[]), CAST(:rk AS text[]), CAST(:upd AS timestamptz[]),
-                CAST(:rtot AS bigint[]), CAST(:rst AS integer[]))
+                CAST(:rtot AS bigint[]), CAST(:rst AS integer[]), CAST(:warn AS text[]),
+                CAST(:wtot AS integer[]))
          AS v(id, done, total, counters, ft, fs, state, started, tt, tid, tn, rt, rsid, rk, upd,
-              rtot, rst)
+              rtot, rst, warn, wtot)
     WHERE o.id = v.id AND o.finished_at IS NULL
     RETURNING o.id
 """
@@ -705,6 +730,7 @@ _FINISH_SQL = text(
         progress_done = :done, progress_total = :total, counters = CAST(:counters AS jsonb),
         failures_total = :ft, failures_stored = :fs,
         results_total = :rtot, results_stored = :rst,
+        warnings = CAST(:warn AS jsonb), warnings_total = :wtot,
         target_type = :tt, target_id = :tid, target_name = :tn,
         result_type = :rt, result_id = :rsid, result_key = :rk,
         started_at = COALESCE(started_at, :started), finished_at = :fin, updated_at = :fin,
@@ -1325,6 +1351,8 @@ class OperationsService:
                 "upd",
                 "rtot",
                 "rst",
+                "warn",
+                "wtot",
             )
         }
         now = now_ms()
@@ -1349,6 +1377,8 @@ class OperationsService:
             cols["upd"].append(now)
             cols["rtot"].append(h.results_total)
             cols["rst"].append(h.results_stored)
+            cols["warn"].append(json.dumps(h.warnings))
+            cols["wtot"].append(h.warnings_total)
         return cols
 
     async def _write_finish(self, session: Any, h: Handle) -> bool:
@@ -1373,6 +1403,8 @@ class OperationsService:
                 "fs": h.failures_stored,
                 "rtot": h.results_total,
                 "rst": h.results_stored,
+                "warn": json.dumps(h.warnings),
+                "wtot": h.warnings_total,
                 "tt": tt,
                 "tid": tid,
                 "tn": tn,

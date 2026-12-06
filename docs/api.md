@@ -5183,6 +5183,8 @@ interface Operation {
   failures_stored: number;       // how many of them have details (GET …/failures); <= failures_total
   results_total: number;         // exact number of per-item results (kinds with results only, else 0)
   results_stored: number;        // how many are stored (GET …/results); <= results_total ("showing N of M")
+  warnings: OperationWarning[];  // [ops] x [infra-S7] (1.9.0) non-blocking notices of the finished work; [] when none
+  warnings_total: number;        // every warning; at most 200 are listed in `warnings`
   error_code: OperationErrorCode | null;
   error: string | null;          // sanitized, <= 1000 chars, often English device text: show with dir="auto"
   result: OperationResult | null;
@@ -5193,6 +5195,14 @@ interface Operation {
   created_at: string; started_at: string | null; updated_at: string; finished_at: string | null;
   seen: boolean;                 // finished and marked seen (running: always false)
   dismissed: boolean;            // hidden from the panel (still in the history until retention)
+}
+
+// [ops] x [infra-S7] (1.9.0 integration) A notice about work that was DONE (never a failure: the state is not
+// changed by it). Written by the kind before it finishes; empty while queued / running. Never a secret.
+interface OperationWarning {
+  code: "vhost_credential_not_sent";   // the only code today; a client ignores a code it does not know
+  message: string | null;        // sanitized English, <= 500 chars, dir="auto"; the UI words known codes itself
+  params: Record<string, string | number | boolean | null>;   // per code: vhost_credential_not_sent -> {device_id, device}
 }
 
 interface OperationSummary {     // the caller's own operations
@@ -5223,7 +5233,12 @@ interface OperationResultItem {
 ```
 
 `params`, `counters` and `progress.unit` are defined per kind in the registry below; a key not listed there never
-appears. `result.available` is computed per response with **one** batched query per `result.type` (never per row).
+appears. **Warnings** ([infra-S7] NL-V 5, the move warnings of api.md § tree-move "[infra-S7] warnings"): `tree.move`
+writes one `vhost_credential_not_sent` per moved device (or device below a moved group) whose site-name (vhost)
+checks will not send its now-authenticating `http_api` credential, exactly the list `POST /api/tree/move` answers;
+`discovery.import` asks the same rule for the devices it created (a new device has no binding, so today: none). The
+UI shows them with the move notice's words: one toast when the operation started in that screen finishes, a line in
+the dialog that started it, and a line on the panel card and the history detail. `result.available` is computed per response with **one** batched query per `result.type` (never per row).
 
 ### [ops] Endpoints
 

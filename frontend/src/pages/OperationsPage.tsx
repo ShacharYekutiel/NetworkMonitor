@@ -40,6 +40,7 @@ import {
   OperationBar,
   OperationCounters,
   OperationError,
+  OperationWarnings,
   OperationProgressLine,
   OperationStateBadge,
 } from '../components/operations/OperationProgress';
@@ -385,6 +386,7 @@ export function OperationDetail({ id, onNavigate }: { id: number; onNavigate?: (
       <OperationCounters op={op} />
       {stopped && <p className="m-0 text-[13px]">{stopped}</p>}
       <OperationError op={op} />
+      <OperationWarnings op={op} />
       <OperationActions op={op} onNavigate={onNavigate} dismiss />
       <KeyValue
         className="border-t border-line pt-3.5"

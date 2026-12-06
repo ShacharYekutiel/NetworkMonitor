@@ -113,6 +113,31 @@ def counters(allowed: Iterable[str], values: Mapping[str, Any] | None) -> dict[s
 
 
 MAX_DETAIL_LIST = 200  # entries of a list inside a result `detail` (import `sensors_skipped`)
+
+# [ops] x [infra-S7] operation warnings: code -> the params it may carry (scalars, never a
+# secret: ids and names only). Unknown codes are dropped. `warnings_total` counts every warning;
+# at most MAX_WARNINGS are stored (as `results` / `failures` keep a bounded list).
+WARNING_PARAMS: dict[str, tuple[str, ...]] = {
+    "vhost_credential_not_sent": ("device_id", "device"),
+}
+MAX_WARNINGS = 200
+
+
+def warning(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """One `{code, message, params}` warning, or None for an unknown code / a bad value."""
+    if not isinstance(value, Mapping):
+        return None
+    c = value.get("code")
+    if not isinstance(c, str) or c not in WARNING_PARAMS:
+        return None
+    raw = value.get("params")
+    return {
+        "code": c,
+        "message": message_text(value.get("message")),
+        "params": params(WARNING_PARAMS[c], raw if isinstance(raw, Mapping) else None),
+    }
+
+
 MAX_OUTCOME = 32
 
 

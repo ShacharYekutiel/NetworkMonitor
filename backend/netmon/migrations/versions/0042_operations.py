@@ -61,6 +61,8 @@ UPGRADE = [
         failures_stored integer NOT NULL DEFAULT 0,
         results_total bigint NOT NULL DEFAULT 0,
         results_stored integer NOT NULL DEFAULT 0,
+        warnings jsonb NOT NULL DEFAULT '[]'::jsonb,
+        warnings_total integer NOT NULL DEFAULT 0,
         error_code text NULL
             CONSTRAINT operations_error_code_check CHECK (error_code IN ({ERROR_CODES})),
         error text NULL,
@@ -114,6 +116,9 @@ UPGRADE = [
     # discovery.import); a database made by an earlier draft of this migration gets the columns
     "ALTER TABLE operations ADD COLUMN IF NOT EXISTS results_total bigint NOT NULL DEFAULT 0",
     "ALTER TABLE operations ADD COLUMN IF NOT EXISTS results_stored integer NOT NULL DEFAULT 0",
+    # [ops] x [infra-S7] warnings of a finished operation (1.9.0 integration; same reason)
+    "ALTER TABLE operations ADD COLUMN IF NOT EXISTS warnings jsonb NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE operations ADD COLUMN IF NOT EXISTS warnings_total integer NOT NULL DEFAULT 0",
     """
     CREATE TABLE IF NOT EXISTS operation_results (
         operation_id bigint NOT NULL REFERENCES operations(id) ON DELETE CASCADE,

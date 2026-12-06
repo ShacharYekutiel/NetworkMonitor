@@ -14,6 +14,7 @@ import { ToastProvider } from '../components/toast';
 import { TreeNav } from '../components/Tree';
 import type { InfraT } from '../i18n/infra';
 import { moveWarningsOf, moveWarningTarget, moveWarningText, type MoveWarning } from '../lib/moveWarnings';
+import { mkOp } from '../test/opsFixtures';
 
 const ti: InfraT = (k, o) => i18n.t(`infra.${k}`, o ?? {});
 const w = (id: number, name = `dev${id}`): MoveWarning => ({
@@ -100,7 +101,18 @@ const TREE = {
   groups: [group(1, 'Root', null, [group(2, 'Branch', 1, [], [])], [device(3, 'sp-farm'), device(4, 'edge-sw')])],
 };
 
+const emptySummary = { running: 0, queued: 0, unseen: 0, unseen_failed: 0, unseen_partial: 0 };
 function mockFetch(warnings: MoveWarning[]) {
+  const moveOp = (n: number) =>
+    mkOp(91, 'tree.move', {
+      counters: { moved_devices: n },
+      warnings: warnings.map((x) => ({
+        code: x.code,
+        message: `device ${x.device} has a check with vhost: its http_api credential is not sent`,
+        params: { device_id: x.device_id, device: x.device },
+      })),
+      warnings_total: warnings.length,
+    });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -111,15 +123,24 @@ function mockFetch(warnings: MoveWarning[]) {
       if (url.startsWith('/api/auth/me'))
         return json(200, { user: { id: 1, username: 'admin', role: 'admin', language: 'en', is_active: true } });
       if (url.startsWith('/api/settings/public')) return json(200, { default_language: 'en', features: {} });
-      if (url.startsWith('/api/tree/move') && init?.method === 'POST') {
+      if (url.startsWith('/api/tree/move/preview') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body));
-        const base = {
+        return json(200, {
           target_group_id: body.target_group_id,
           moved: { device_ids: body.device_ids, group_ids: body.group_ids },
           skipped: { device_ids: [], group_ids: [] },
-        };
-        return json(200, url.startsWith('/api/tree/move/preview') ? { ...base, devices_affected: 1, effects: [] } : { ...base, warnings });
+          devices_affected: 1,
+          effects: [],
+        });
       }
+      // [ops] the move is one tree.move operation; it finishes with the NL-V 5 warnings
+      // (api.md § [ops] Types "Warnings": {code, message, params})
+      if (url === '/api/operations' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        return json(202, { operation: moveOp(body.params.device_ids.length), replayed: false });
+      }
+      if (url.startsWith('/api/operations/seen')) return json(200, { summary: emptySummary });
+      if (url.startsWith('/api/operations/91')) return json(200, moveOp(1));
       if (url.startsWith('/api/tree')) return json(200, TREE);
       if (url.startsWith('/api/sensor-types')) return json(200, { items: [] });
       return json(404, { error: { code: 'not_found', message: 'nf', details: null } });
@@ -165,27 +186,30 @@ async function dragToBranch() {
   const dlg = await screen.findByTestId('move-confirm');
   await waitFor(() => expect(within(dlg).getByTestId('move-confirm-ok')).toBeEnabled());
   fireEvent.click(within(dlg).getByTestId('move-confirm-ok'));
-  await waitFor(() => expect(screen.queryByTestId('move-confirm')).toBeNull());
+  // [ops] the dialog stays on the finished operation (its result and warnings) until closed
+  await waitFor(() => expect(within(dlg).getByText(/Moved/i)).toBeInTheDocument());
+  return dlg;
 }
 
-// 1.9.0 integration (ops x infra), DECISION PENDING (lead): the tree move is now one ops `tree.move`
-// operation (useOperationDialog), not POST /api/tree/move, and an operation carries no `warnings`; the
-// backend still computes them (services/tree_move.apply_move -> plan.warnings, returned by the sync
-// endpoint). Skipped, not deleted, until the operation contract carries them.
-describe.skip('[infra-S7] move warnings: the tree move shows one notice', () => {
+// [ops] x [infra-S7] (1.9.0): the tree move is one `tree.move` operation; its `warnings` give the same
+// notice as a direct move (one toast), and the dialog that started it shows them under the result.
+describe('[infra-S7] move warnings: the tree move shows one notice', () => {
+  const TEXT = "Credentials won't be sent to: sp-farm: it has a site-name (vhost) check.";
   it('warnings → one notice naming the device, linked; the move itself succeeded', async () => {
     mockFetch([w(3, 'sp-farm')]);
-    await dragToBranch();
-    const n = await screen.findByText(/Credentials won't be sent to:/);
-    expect(strip(n.textContent)).toBe("Credentials won't be sent to: sp-farm: it has a site-name (vhost) check.");
-    expect(screen.getAllByText(/Credentials won't be sent to:/)).toHaveLength(1);
-    expect(screen.getByText(/Moved/i)).toBeInTheDocument();
+    const dlg = await dragToBranch();
+    const toasts = await screen.findAllByRole('status');
+    const notice = toasts.filter((x) => strip(x.textContent).includes("Credentials won't be sent to:"));
+    expect(notice).toHaveLength(1);
+    expect(strip(notice[0].textContent)).toContain(TEXT);
+    expect(strip(within(dlg).getByTestId('op-warnings').textContent)).toBe(TEXT);
   });
 
   it('no warnings → no notice', async () => {
     mockFetch([]);
-    await dragToBranch();
+    const dlg = await dragToBranch();
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/Credentials won't be sent to:/)).toBeNull();
+    expect(within(dlg).queryByTestId('op-warnings')).toBeNull();
   });
 });

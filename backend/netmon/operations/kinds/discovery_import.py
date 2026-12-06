@@ -79,6 +79,20 @@ class DiscoveryImportHandler:
             names=x["hosts"],
         )
         await audit_import(ctx.rt, ctx.audit, int(x["scan"].id), x["group_id"], res)
+        # [infra-S7] NL-V 5, as for the synchronous import: created devices whose vhost checks
+        # will not send a credential (a notice, never a failure)
+        from netmon.infra.bindings import vhost_guard
+        from netmon.operations.warnings import from_move_warnings
+
+        created_ids = [
+            int(c["device_id"])
+            for c in res.get("created", [])
+            if isinstance(c, dict) and c.get("device_id") is not None
+        ]
+        if created_ids:
+            async with ctx.rt.sessionmaker() as session:
+                found = await vhost_guard.vhost_move_warnings(session, device_ids=created_ids)
+            handle.warn(from_move_warnings(found))
         created = len(res["created"])
         failed = len(res["errors"])
         counters = {
