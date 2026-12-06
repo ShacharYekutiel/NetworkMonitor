@@ -100,6 +100,10 @@ INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_lag_critical_s": (120, 10, 86_400),  # and > infra_lag_warning_s
     "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
     "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
+    # the unbind's bounded lock loop (architecture § IT.3.14, infra.inventory.locks.lock_unbind)
+    "infra_unbind_max_rounds": (3, 1, 20),
+    "infra_unbind_max_restarts": (3, 0, 10),
+    "infra_unbind_backoff_ms": (50, 0, 5000),
 }
 # [infra-S1] data-model § [infra-S1] Settings keys (append-only; kept apart from the F0 registry,
 # whose contract test lists exactly the F0 keys): protections (booleans) -> default ...
@@ -469,6 +473,12 @@ INFRA_REASONS: dict[str, str] = {
     "0 = at once",
     "infra_first_collection_burst": "first collections a user's bind or resume may start at once "
     "within the spread window before further ones are spread",
+    "infra_unbind_max_rounds": "device-locking rounds one unbind attempt may take while its "
+    "device plan grows before it starts again",
+    "infra_unbind_max_restarts": "times an unbind whose devices keep changing starts again from "
+    "scratch before it answers 409 (try again)",
+    "infra_unbind_backoff_ms": "wait before an unbind's first restart, doubled for each next one, "
+    "so a restart does not race the same writer again; 0 = at once",
 }
 
 DEFAULTS: dict[str, Any] = {

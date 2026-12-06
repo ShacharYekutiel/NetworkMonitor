@@ -370,8 +370,6 @@ async def test_unbind_plan_that_keeps_growing_is_409(
     device, rolls back (every lock released) and restarts from scratch, with a backoff; after
     the 3 restarts (4 attempts) `409 unbind_plan_changed` (en + he), nothing deleted — never a
     device locked after the binding."""
-    from netmon.infra.inventory import locks
-
     lab = await _vc_with_hosts(rt, virt, "loop-b", linked=1, spare=20)
 
     async def after(n: int) -> None:
@@ -387,13 +385,13 @@ async def test_unbind_plan_that_keeps_growing_is_409(
     assert e["code"] == "unbind_plan_changed"
     l10n = e["details"][0]["message_l10n"]
     assert l10n["en"].endswith("Try again.") and l10n["he"] and e["details"][0]["binding_id"]
-    n_attempts = locks.UNBIND_MAX_RESTARTS + 1
-    assert len(attempts) == n_attempts == 4
-    assert len(rounds) == n_attempts * locks.UNBIND_MAX_ROUNDS == 12, rounds
+    n_attempts, max_rounds = 3 + 1, 3  # infra_unbind_max_restarts / _max_rounds defaults
+    assert len(attempts) == n_attempts
+    assert len(rounds) == n_attempts * max_rounds == 12, rounds
     # nothing deleted (the hook's own committed devices are the only change): one per plan read,
     # 4 reads per attempt (3 locking rounds + the read that found a 4th new device)
     after_n = await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-b-esx%'")
-    assert after_n == before + n_attempts * (locks.UNBIND_MAX_ROUNDS + 1)
+    assert after_n == before + n_attempts * (max_rounds + 1)
     assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) != []
 
 
@@ -454,6 +452,53 @@ async def test_unbind_restarts_when_a_promotion_commits_during_the_binding_wait(
     assert len(attempts) == 2  # one restart
     assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'rs-vm%'") == 0
     assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) == []
-    names = await q(rt, "SELECT entity_name FROM audit_log WHERE action = 'binding.delete' "
-                        "ORDER BY id DESC LIMIT 1")  # fmt: skip
+    names = await q(rt, "SELECT entity_name, actor_type, actor_user_id, actor_name FROM audit_log "
+                        "WHERE action = 'binding.delete' ORDER BY id DESC LIMIT 1")  # fmt: skip
     assert names and "VC-restart-renamed" in str(names[0]["entity_name"]), names
+    # the actor: the request's own (current_user loaded its User row in this request's session,
+    # the session that was rolled back and expunged); the audit row carries its id and name
+    me = (await admin.get("/api/auth/me")).json()["user"]
+    row = names[0]
+    got = (row["actor_type"], row["actor_user_id"], row["actor_name"])
+    assert got == ("user", me["id"], me["username"]), names
+
+
+async def test_unbind_loop_bounds_are_settings(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """`infra_unbind_max_rounds` / `_max_restarts` / `_backoff_ms` drive the loop (no hard-coded
+    ceiling): with 1 round and 1 restart a growing plan gives 2 attempts x 1 round, then 409;
+    the waits follow the backoff setting, doubled per restart."""
+    from netmon.infra.inventory import locks
+
+    lab = await _vc_with_hosts(rt, virt, "loop-c", linked=1, spare=10)
+
+    async def after(n: int) -> None:
+        await _link_one(rt, lab)
+
+    rounds = _hook_plan(monkeypatch, after)
+    attempts = _count_attempts(monkeypatch)
+    waits: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(s: float) -> None:
+        waits.append(s)
+        await real_sleep(0)
+
+    monkeypatch.setattr("netmon.api.bindings.asyncio.sleep", sleep)
+    r = await virt.put("/api/settings", json={"infra_unbind_max_rounds": 1,
+                       "infra_unbind_max_restarts": 1, "infra_unbind_backoff_ms": 120})  # fmt: skip
+    assert r.status_code == 200, r.text
+    try:
+        r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                              params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+        assert r.status_code == 409 and r.json()["error"]["code"] == "unbind_plan_changed", r.text
+        assert len(attempts) == 2 and len(rounds) == 2, (attempts, rounds)
+        assert waits == [0.12]
+        assert [locks.unbind_backoff_s(50, i) for i in (1, 2, 3)] == [0.05, 0.1, 0.2]
+        for key, bad in (("infra_unbind_max_rounds", 0), ("infra_unbind_max_restarts", 11),
+                         ("infra_unbind_backoff_ms", 5001)):  # fmt: skip
+            assert (await virt.put("/api/settings", json={key: bad})).status_code == 422, key
+    finally:
+        await virt.put("/api/settings", json={"infra_unbind_max_rounds": 3,
+                       "infra_unbind_max_restarts": 3, "infra_unbind_backoff_ms": 50})  # fmt: skip

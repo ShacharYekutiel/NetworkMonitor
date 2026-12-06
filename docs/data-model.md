@@ -7571,6 +7571,9 @@ shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a
 | `infra_lag_warning_s` / `infra_lag_critical_s` | 30 (5–3600) / 120 (10–86 400; > warning) | Limits | p95 delay at which monitoring counts as degraded / overloaded |
 | `infra_first_collection_spread_s` | 60 (0–600) | Limits | first collections after a start or a burst of binds are spread over this many seconds (at most one interval), so a burst does not flood the database and every open screen at once; 0 = all at once (IT-X27) |
 | `infra_first_collection_burst` | 10 (1–10 000) | Limits | first collections a user's bind / resume may start at once within the spread window before further ones are spread (IT-X27) |
+| `infra_unbind_max_rounds` | 3 (1–20) | Limits | device-locking rounds one attempt of an unbind (a vCenter / ESXi source, a cluster) may take while its device plan grows, before the attempt starts again (architecture § IT.3.14) |
+| `infra_unbind_max_restarts` | 3 (0–10) | Limits | times such an unbind, whose devices keep changing, rolls back and starts again from scratch before it answers `409 unbind_plan_changed` ("try again", nothing deleted); 0 = no restart |
+| `infra_unbind_backoff_ms` | 50 (0–5000) | Limits | wait before the unbind's first restart, doubled for each next one (50 / 100 / 200 ms by default), so a restart does not race the same writer (e.g. a VM promotion) again; 0 = at once |
 
 ## [infra-F0] Migration (`0033_infra_foundations`)
 

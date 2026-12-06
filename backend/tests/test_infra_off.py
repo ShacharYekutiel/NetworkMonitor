@@ -139,6 +139,9 @@ NEW_SETTINGS: dict[str, Any] = {
     # contract 1acf2e2 (IT-X27): first collections spread over up to 60 s above a burst of 10
     "infra_first_collection_spread_s": 60,
     "infra_first_collection_burst": 10,
+    "infra_unbind_max_rounds": 3,  # IT.3.14 the unbind's lock loop
+    "infra_unbind_max_restarts": 3,
+    "infra_unbind_backoff_ms": 50,
     # [infra-S1] data-model § [infra-S1] Settings keys (S1-07)
     "infra_maintenance_follows_host": True,
     "infra_vsphere_block_excess_privileges": True,
