@@ -248,6 +248,27 @@ async def test_api_device_test_uses_the_stored_secret(
 
 
 @requires_db
+async def test_api_db_test_localises_the_sql_entries(
+    apps: httpx.AsyncClient, tds_sim_factory: Any
+) -> None:
+    """The `db` connection test answers SQL Server's own entry texts (`infra.sql.store`), not the
+    ONTAP / WinRM table: every excess entry has its `privilege_l10n` with Hebrew."""
+    c = apps
+    stub = sql_stub(tds_sim_factory, profile="sysadmin")
+    r = await c.post(
+        "/api/connection-profiles/test",
+        json={"kind": "db", "host": stub.host, "credentials": _cred(stub)},
+    )
+    assert r.status_code == 200, r.text
+    rep = r.json()["privileges"]
+    assert rep["state"] == "excess" and rep["excess"], rep
+    for e in rep["excess"]:
+        l10n = e.get("privilege_l10n")
+        assert l10n and l10n["en"] and l10n["he"] and l10n["he"] != l10n["en"], e
+    assert stub.password not in r.text
+
+
+@requires_db
 async def test_api_failure_is_502_db_error(apps: httpx.AsyncClient, tds_sim_factory: Any) -> None:
     stub = sql_stub(tds_sim_factory)
     stub.set_fault("login_failed")

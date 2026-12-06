@@ -548,7 +548,7 @@ async def _db_test(rt: RT, host: str, plain: Any) -> dict[str, Any]:
     from netmon.infra import credentials as cr
     from netmon.infra.sql import conntest as sql_conntest
     from netmon.infra.sql.session import SqlLimits
-    from netmon.infra.storage.sources import privileges_out
+    from netmon.infra.sql.store import privileges_out  # SQL Server's own entry and note texts
     from netmon.services import settings as settings_svc
 
     plain = dict(plain or {})

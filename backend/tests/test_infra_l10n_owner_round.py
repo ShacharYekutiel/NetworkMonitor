@@ -257,8 +257,10 @@ def test_owner_node_change_event() -> None:
     }
     assert_he(out["message_l10n"]["he"], ["QA-FS01", "NODE-2", "NODE-3"])
     # other kinds, and a message the server cannot read back: null (the client shows `message`)
-    assert (
-        event_out(SimpleNamespace(**{**vars(row), "kind": "status_change"}))["message_l10n"] is None
+    # a network event carries no infra key at all (api.md [infra-F0]: infra keys are absent from
+    # network objects); the client then shows `message`
+    assert "message_l10n" not in event_out(
+        SimpleNamespace(**{**vars(row), "kind": "status_change"})
     )
     assert attrs.message_l10n_of("something else") is None
 
