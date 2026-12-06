@@ -2731,6 +2731,7 @@
       "acknowledge": "acknowledged",
       "unacknowledge": "acknowledgement removed",
       "settings_update": "settings changed",
+      "endpoint_override_change": "endpoint override changed (host credentials)",
       "unlink": "unlinked",
       "rule_draft": "rule draft",
       "template_draft": "template draft",

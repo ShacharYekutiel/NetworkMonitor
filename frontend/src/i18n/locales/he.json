@@ -2777,6 +2777,7 @@
       "acknowledge": "אושר",
       "unacknowledge": "האישור בוטל",
       "settings_update": "ההגדרות שונו",
+      "endpoint_override_change": "כתובת השירות שונתה (פרטי ההתחברות של השרת)",
       "unlink": "הקישור נותק",
       "rule_draft": "טיוטת כלל",
       "template_draft": "טיוטת תבנית",
