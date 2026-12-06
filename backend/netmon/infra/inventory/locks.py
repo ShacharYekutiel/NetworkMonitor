@@ -102,7 +102,9 @@ async def lock_devices_for_delete(
 ) -> set[int]:
     """Steps 1-2 for a delete that removes devices itself (an unbind with `devices=delete`):
     the groups FOR KEY SHARE, then **all** the operation's devices in one ascending pass — FOR
-    UPDATE for those it deletes, FOR KEY SHARE for the rest (never a lock upgraded later)."""
+    UPDATE for those it deletes, FOR KEY SHARE for the rest (no upgrade within one call; a later
+    round of `lock_unbind` may take FOR UPDATE on a device it holds FOR KEY SHARE — an upgrade
+    of a device row, still inside the device step, so within the order)."""
     gone = {int(d) for d in delete}
     ids = sorted(gone | {int(d) for d in keep})
     if not ids:
