@@ -12,6 +12,11 @@ import { STATUS_SOFT, statusClass } from '../../../lib/status';
 import { StatusGlyph } from '../../Status';
 import { cx } from '../../ui';
 
+/** An excess entry in the viewer's language (the server's `privilege_l10n`, else the entry as sent). */
+export function privilegeText(x: PrivilegeReport['excess'][number], lang: string): string {
+  return serverText(x.privilege, x.privilege_l10n, lang);
+}
+
 /** The status a privilege state is shown with: read-only is fine, excess a problem, unknown a warning. */
 export function privilegeStatus(p: PrivilegeReport): 'up' | 'warning' | 'down' | 'unknown' {
   switch (p.state) {
@@ -107,9 +112,15 @@ export function PrivilegeReportView({
           >
             {report.excess.map((x) => (
               <li key={x.privilege} data-testid="vs-priv-item" className="min-w-0">
-                <code dir="ltr" className="break-all font-mono text-[12.5px]">
-                  {x.privilege}
-                </code>
+                {x.privilege_l10n ? (
+                  <bdi dir="auto" className="break-words">
+                    {privilegeText(x, i18n.language)}
+                  </bdi>
+                ) : (
+                  <code dir="ltr" className="break-all font-mono text-[12.5px]">
+                    {x.privilege}
+                  </code>
+                )}
                 {x.entities.length > 0 && (
                   <span className="text-ink-muted">
                     {' '}

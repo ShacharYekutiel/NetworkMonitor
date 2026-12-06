@@ -610,6 +610,11 @@ export type NmEvent = {
   old_status: Status | null;
   new_status: Status | null;
   message: string;
+  /**
+   * [infra] the message in both languages where the server can say it so (today
+   * `infra_attr_change`); null for every other event; absent on an older server
+   */
+  message_l10n?: L10n | null;
   /** [2b-1] */
   in_maintenance: boolean;
   /** [severity] stored when written (null while the feature was OFF, and for most kinds) */
