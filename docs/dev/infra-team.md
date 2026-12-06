@@ -41,11 +41,22 @@ of 2026-12-03; a new session has its own scratchpad — the lead's `ENV.md` ther
 - Frontend (with Node 24 on `PATH`): `cd frontend && npx vitest run <path>`; type-check with
   **`npx tsc -p tsconfig.app.json --noEmit`** (never `tsc -b`: it writes build-info into `node_modules`). A full
   `npm run build` only when the task needs the built SPA for E2E.
+- **Keep the failure text:** every verification run writes `-rf --tb=short` output to a log file; never keep only
+  `| tail -3`. A failure whose text is lost cannot be root-caused (see "Open test issues" below).
 - Tests that need vcsim (S1) are marked `vcsim` and skip with a reason when the binary is missing.
 - No coverage tool is installed: "done" criteria are stated as named test cases / asserted code sets, never as a
   coverage percentage.
 - `backend/.gitignore` ignores `data/`: files under `backend/netmon/dashboards/data/` must be added with
   `git add -f <path>`.
+
+## Open test issues
+
+An intermittent failure stays here until its root cause is found; it is never closed by a green re-run, and nothing
+is pushed on re-runs.
+
+| Test | Seen | What is known | Status |
+|---|---|---|---|
+| `tests/test_infra_vsphere_notinstalled.py::test_app_starts_with_pyvmomi_hidden` | once, 2026-12-04 ~18:55 UTC, local, TimescaleDB mode, worktree at the root-first lock commit, during a full `tests/test_infra_*.py` + `test_next_delete*` + `test_scriptrunner*` run (`-x`) | the error text was lost (output cut with `tail`). Not reproduced: the same full run again (green), 30 runs of the test alone while the runner suite loaded the box (0 failures), CI (all backend shards green at 266ac85). Ruled out: the subprocess imports the worktree's `netmon` (not the shared tree's editable install); the shared venv was unchanged that day after 07:00. The test starts a subprocess that imports every `netmon` module with pyVmomi hidden and builds the app; no timeout | **open** — if it recurs, the kept log decides |
 
 ## Disk
 
