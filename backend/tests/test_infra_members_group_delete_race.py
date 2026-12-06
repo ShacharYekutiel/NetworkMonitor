@@ -247,3 +247,23 @@ async def test_members_create_vs_group_delete(
             assert await q(rt, "SELECT id FROM devices WHERE id = :d", d=side.parent) != []
     await rt.drain()
     assert no_wire == []
+
+
+async def test_lock_device_roots_with_no_devices_locks_the_extra_groups(
+    rt: Runtime,
+    infra: httpx.AsyncClient,  # noqa: F811
+) -> None:
+    """`services.sensors.lock_device_roots(session, [], group_ids)`: no device, but the extra
+    groups are still locked FOR KEY SHARE (the early-return branch); without them nothing is."""
+    from netmon.services.sensors import lock_device_roots
+
+    gid = (await infra.post("/api/groups", json={"name": "grp-noroot"})).json()["id"]
+    async with rt.sessionmaker() as s:
+        assert await lock_device_roots(s, [], [gid]) == set()
+        assert await _key_share_held(rt, gid)  # held while the transaction is open
+        await s.rollback()
+    assert not await _key_share_held(rt, gid)
+    async with rt.sessionmaker() as s:
+        assert await lock_device_roots(s, [], ()) == set()
+        assert not await _key_share_held(rt, gid)  # no extra groups: nothing locked
+        await s.rollback()
