@@ -958,7 +958,8 @@
       "done": "Version re-checked: {{version}} ({{status}}).",
       "doneNone": "Version re-checked: not detected.",
       "failed": "The version could not be re-checked: {{reason}}"
-    }
+    },
+    "applyServiceHint": "Service templates (VMware, NetApp, Windows, SQL Server, …) are not applied here: bind them in the device's “{{tab}}” tab › “{{bind}}”."
   },
   "protect": {
     "title": "Protections",
