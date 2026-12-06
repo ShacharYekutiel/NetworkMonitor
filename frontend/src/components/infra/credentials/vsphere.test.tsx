@@ -386,6 +386,81 @@ describe('[infra-S1] S1-F5 connection test', () => {
     fireEvent.click(screen.getByTestId('vsphere-test-pin'));
     expect(onPin).toHaveBeenCalledWith(PIN);
   });
+
+  // a694d2c: NoPermission at Login → step `auth`, the fix in `details.message_l10n`
+  const NO_PERM = {
+    en: 'The account logged in but has no permission on the vCenter: assign it the Read-only role on the vCenter object (top of Hosts and Clusters, or Global Permissions) with Propagate to children',
+    he: 'החשבון התחבר אבל אין לו הרשאה ב-vCenter: יש לתת לו את התפקיד Read-only על האובייקט של ה-vCenter (בראש העץ Hosts and Clusters, או ב-Global Permissions) עם Propagate to children',
+  };
+  const authFail = (l10n: object | null | undefined, lang: 'en' | 'he' = 'en') =>
+    routes(
+      ON,
+      (m, url) =>
+        m === 'POST' && url === '/api/connection-profiles/test'
+          ? {
+              status: 502,
+              body: {
+                error: {
+                  code: 'vsphere_error',
+                  message: `vSphere test failed at auth: ${NO_PERM.en}`,
+                  details: [
+                    {
+                      step: 'auth',
+                      steps: [
+                        { step: 'connect', ok: true, detail: '', ms: 3 },
+                        { step: 'tls', ok: true, detail: '', ms: 4 },
+                        { step: 'auth', ok: false, detail: NO_PERM.en, ms: 0 },
+                      ],
+                      certificate_sha256: null,
+                      ...(l10n === undefined ? {} : { message_l10n: l10n }),
+                    },
+                  ],
+                },
+              },
+            }
+          : undefined,
+      lang,
+    );
+  const runAuthFail = async () => {
+    wrap(
+      <VsphereTestDialog
+        open
+        onClose={() => undefined}
+        name="vc1"
+        deviceId={7}
+        credentials={vsphereFormToInput({ ...vsphereFormFrom(null), username: 'm', password: 'p' })}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('vsphere-test-run'));
+    await screen.findByTestId('vsphere-test-steps');
+  };
+
+  it.each([
+    ['en', NO_PERM.en],
+    ['he', NO_PERM.he],
+  ] as const)(
+    '502 at auth with message_l10n (%s): the fix in the viewer’s language',
+    async (lang, text) => {
+      await i18n.changeLanguage(lang);
+      mockFetch(authFail(NO_PERM, lang));
+      await runAuthFail();
+      const reason = screen.getByTestId('vsphere-test-reason');
+      expect(reason).toHaveTextContent(text);
+      expect(reason).toHaveAttribute('data-step', 'auth');
+      // the plain English error is not repeated next to it
+      expect(screen.queryByText(`vSphere test failed at auth: ${NO_PERM.en}`)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['null', null],
+    ['absent (older server)', undefined],
+  ])('502 with message_l10n %s: the plain error as before', async (_label, l10n) => {
+    mockFetch(authFail(l10n));
+    await runAuthFail();
+    expect(screen.queryByTestId('vsphere-test-reason')).toBeNull();
+    expect(screen.getByText(`vSphere test failed at auth: ${NO_PERM.en}`)).toBeInTheDocument();
+  });
 });
 
 describe('[infra-S1] S1-F5 profile kind and node section', () => {

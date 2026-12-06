@@ -54,6 +54,9 @@ export const LIMITS: Limit[] = [
   { key: 'infra_unbind_max_rounds', def: 3, min: 1, max: 20, since: 'IT.3.14' },
   { key: 'infra_unbind_max_restarts', def: 3, min: 0, max: 5, since: 'IT.3.14' },
   { key: 'infra_unbind_backoff_ms', def: 50, min: 0, max: 1000, unit: 'ms', since: 'IT.3.14' },
+  // 4fdaade: run-soon requests (a bind, a resume, sync now) kept while the collector is starting;
+  // shown with any area (the collector start is shared), when the server has the key
+  { key: 'infra_soon_queue_max', def: 1000, min: 1, max: 100_000, since: 'F0-soon' },
 ];
 
 export function automaticOf(settings: object): Automatic | null {
