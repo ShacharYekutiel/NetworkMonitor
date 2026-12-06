@@ -2,7 +2,7 @@
 // `PUT /api/{groups|devices}/{id}/node-credentials/winrm`, the [infra-F0] node-credential shape).
 // Shown only to admins while `infra_servers` is ON and the server lists the kind; `save(id)`
 // sends a PUT only when the choice changed, so with the feature OFF the form is exactly as before.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qkp } from '../../../api/profiles';
 import { f0Api, qkF0, type NodeCredentialState, type NodeType } from '../../../api/infra';
@@ -17,6 +17,7 @@ import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { ErrorBox, Loading } from '../../ui';
 import { nodePutBody, type NodeChoice } from './httpApiForm';
 import { NodeCredSection } from './NodeHttpApiSection';
+import { useNodeCredInit } from './nodeCredInit';
 import { isNtlmDisabled, NtlmDisabledNotice } from './NtlmDisabled';
 import { useWinrmProfiles } from './profiles';
 import { useWinrmProtections, WinrmFields } from './WinrmFields';
@@ -60,19 +61,19 @@ export function useWinrmNodeField(
   const [ntlmRefused, setNtlmRefused] = useState(false);
   // b7346f3: a test said the KDC must be entered (SSO Kerberos is on)
   const [kdcRequired, setKdcRequired] = useState(false);
-  const stateKey = state ? JSON.stringify(state) : '';
-  useEffect(() => {
-    if (!open) return;
-    const s = stateKey ? (JSON.parse(stateKey) as NodeCredentialState) : undefined;
+  // filled once per open (and once more when the stored state first arrives), never on a
+  // refetch: see useNodeCredInit
+  const loaded = !node || q.data !== undefined;
+  const { base, reset } = useNodeCredInit(open, node?.id ?? null, state, loaded, (s) => {
     setChoice(choiceFrom(s));
     setForm(winrmFormFrom(credsOf(s)));
     setTouched(false);
     setNtlmRefused(false);
-  }, [open, stateKey]);
+  });
 
-  const initialMode: CredentialMode = state?.mode ?? 'inherit';
-  const savedManual = !!state?.has_saved_manual;
-  const existing = initialMode === 'manual' ? credsOf(state) : null;
+  const initialMode: CredentialMode = base?.mode ?? 'inherit';
+  const savedManual = !!base?.has_saved_manual;
+  const existing = initialMode === 'manual' ? credsOf(base) : null;
   const manualActive =
     choice.mode === 'manual' && !(initialMode === 'profile' && savedManual && choice.restore);
   const errs =
@@ -93,7 +94,7 @@ export function useWinrmNodeField(
     if (!shown || !supported) return;
     const body = nodePutBody<WinrmCredentialsInput>({
       initialMode,
-      initialProfileId: state?.profile_id ?? null,
+      initialProfileId: base?.profile_id ?? null,
       savedManual,
       choice,
       manualTouched: touched,
@@ -111,6 +112,8 @@ export function useWinrmNodeField(
     qc.setQueryData(qkF0.nodeCreds(type, id), (old: { items: NodeCredentialState[] } | undefined) =>
       put(old?.items, r),
     );
+    // the stored state is now the user's: the open form follows it
+    if (node && id === node.id) reset(r);
     void qc.invalidateQueries({ queryKey: qkp.all });
     void qc.invalidateQueries({ queryKey: ['infra', 'nodeCreds'] });
   };
@@ -132,15 +135,18 @@ export function useWinrmNodeField(
       type={type}
       node={node}
       state={state}
+      base={base}
       choice={choice}
       setChoice={setChoice}
       manualActive={manualActive}
-      onCopied={(s) =>
+      onCopied={(s) => {
         qc.setQueryData(
           qkF0.nodeCreds(type, node!.id),
           (old: { items: NodeCredentialState[] } | undefined) => put(old?.items, s),
-        )
-      }
+        );
+        // the user's own copy: the form follows the new stored state
+        reset(s);
+      }}
       fields={
         <>
           {ntlmRefused && <NtlmDisabledNotice />}

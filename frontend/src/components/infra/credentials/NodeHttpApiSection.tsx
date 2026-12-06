@@ -2,7 +2,7 @@
 // node-credentials; the [profiles] mode table applies unchanged). Shown only to admins while an infra
 // area is ON; `save(id)` runs after the form's own save and sends a PUT only when the choice changed,
 // so with every area OFF the form behaves exactly as before.
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -39,6 +39,7 @@ import { useStorageNodeField } from './NodeStorageSection';
 import { useWinrmNodeField } from './NodeWinrmSection';
 import { useDbNodeField } from './NodeDbSection';
 import { useLdapNodeField, usePsrpNodeField } from './NodeExchangeSections';
+import { useNodeCredInit } from './nodeCredInit';
 
 export const HTTP_API = 'http_api';
 
@@ -120,22 +121,20 @@ function useHttpApiOnlyField(
   const [choice, setChoice] = useState<NodeChoice>(choiceFrom(state));
   const [form, setForm] = useState<HttpApiForm>(httpFormFrom(state?.credentials));
   const [touched, setTouched] = useState(false);
-  // reset when the dialog opens or the stored state really changes (a refetch with the same
-  // content keeps what the user is typing)
-  const stateKey = state ? JSON.stringify(state) : '';
-  useEffect(() => {
-    if (!open) return;
-    const s = stateKey ? (JSON.parse(stateKey) as NodeCredentialState) : undefined;
+  // filled once per open (and once more when the stored state first arrives), never on a
+  // refetch: see useNodeCredInit
+  const loaded = !node || q.data !== undefined;
+  const { base, reset } = useNodeCredInit(open, node?.id ?? null, state, loaded, (s) => {
     setChoice(choiceFrom(s));
     setForm(httpFormFrom(s?.credentials));
     setTouched(false);
-  }, [open, stateKey]);
+  });
 
-  const initialMode: CredentialMode = state?.mode ?? 'inherit';
-  const savedManual = !!state?.has_saved_manual;
+  const initialMode: CredentialMode = base?.mode ?? 'inherit';
+  const savedManual = !!base?.has_saved_manual;
   // a manual request merges over the stored manual data only from mode manual
   const existing: HttpApiCredentials | null =
-    initialMode === 'manual' ? (state?.credentials ?? null) : null;
+    initialMode === 'manual' ? (base?.credentials ?? null) : null;
   const manualActive =
     choice.mode === 'manual' && !(initialMode === 'profile' && savedManual && choice.restore);
   const errs =
@@ -151,7 +150,7 @@ function useHttpApiOnlyField(
     if (!shown || !supported) return;
     const body = nodePutBody({
       initialMode,
-      initialProfileId: state?.profile_id ?? null,
+      initialProfileId: base?.profile_id ?? null,
       savedManual,
       choice,
       manualTouched: touched,
@@ -165,6 +164,8 @@ function useHttpApiOnlyField(
         items: [...(old?.items ?? []).filter((x) => x.kind !== HTTP_API), r],
       }),
     );
+    // the stored state is now the user's: the open form follows it
+    if (node && id === node.id) reset(r);
     void qc.invalidateQueries({ queryKey: qkp.all });
     void qc.invalidateQueries({ queryKey: ['infra', 'nodeCreds'] });
   };
@@ -182,6 +183,7 @@ function useHttpApiOnlyField(
       type={type}
       node={node}
       state={state}
+      base={base}
       choice={choice}
       setChoice={setChoice}
       manualActive={manualActive}
@@ -192,6 +194,8 @@ function useHttpApiOnlyField(
             items: [...(old?.items ?? []).filter((x) => x.kind !== HTTP_API), s],
           }),
         );
+        // the user's own copy: the form follows the new stored state
+        reset(s);
       }}
       fields={
         <HttpApiFields
@@ -253,6 +257,7 @@ export function NodeCredSection({
   type,
   node,
   state,
+  base,
   choice,
   setChoice,
   manualActive,
@@ -268,7 +273,10 @@ export function NodeCredSection({
   profiles: UseQueryResult<{ items: NodeProfileItem[] }>;
   type: NodeType;
   node: { id: number; name: string } | undefined;
+  /** the live stored state: the "In effect" line and profile names follow it */
   state: NodeCredentialState | undefined;
+  /** the stored state as the form was filled from it (useNodeCredInit): what "changed" means */
+  base: NodeCredentialState | undefined;
   choice: NodeChoice;
   setChoice: (c: NodeChoice) => void;
   manualActive: boolean;
@@ -283,8 +291,8 @@ export function NodeCredSection({
   const origin = useHttpOriginText();
   const forGroup = type === 'groups';
   const kindName = ti(texts.kindName);
-  const initialMode: CredentialMode = state?.mode ?? 'inherit';
-  const savedManual = !!state?.has_saved_manual;
+  const initialMode: CredentialMode = base?.mode ?? 'inherit';
+  const savedManual = !!base?.has_saved_manual;
   const list = useMemo(() => profiles.data?.items ?? [], [profiles.data]);
   const selected = list.find((p) => p.id === choice.profileId);
   const [confirmInherit, setConfirmInherit] = useState(false);
@@ -365,9 +373,8 @@ export function NodeCredSection({
                 <option value="">{t('credMode.chooseProfile')}</option>
                 {choice.profileId !== null && !selected && (
                   <option value={choice.profileId}>
-                    {state?.profile_id === choice.profileId && state.profile_name
-                      ? state.profile_name
-                      : `#${choice.profileId}`}
+                    {[state, base].find((x) => x?.profile_id === choice.profileId && x.profile_name)
+                      ?.profile_name ?? `#${choice.profileId}`}
                   </option>
                 )}
                 {list.map((p) => (
