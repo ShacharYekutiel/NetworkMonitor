@@ -10,7 +10,13 @@
 // problem counts and the member-check cap. Every limit names its setting. Viewers see no actions.
 // Nothing is requested while `infra_applications` is OFF.
 import { useState } from 'react';
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -56,7 +62,9 @@ export function useSharePointBindingIds(deviceId: number): number[] {
     enabled: on,
   });
   return on
-    ? (b.data?.items ?? []).filter((x) => x.template_id === SHAREPOINT_FARM_TEMPLATE).map((x) => x.id)
+    ? (b.data?.items ?? [])
+        .filter((x) => x.template_id === SHAREPOINT_FARM_TEMPLATE)
+        .map((x) => x.id)
     : [];
 }
 
@@ -77,7 +85,15 @@ export function monthText(ym: string, lang: string): string {
 
 const h3 = 'm-0 text-[15px] font-semibold';
 
-function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+function Section({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="grid min-w-0 gap-1.5" data-testid={`sp-${id}`}>
       <h3 className={h3}>{title}</h3>
@@ -102,7 +118,10 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
     queryFn: () => sharePointApi.membersPreview(farm.binding_id, names),
     placeholderData: keepPreviousData,
   });
-  const dev = useQuery({ queryKey: qk.device(farm.device_id), queryFn: () => endpoints.device(farm.device_id) });
+  const dev = useQuery({
+    queryKey: qk.device(farm.device_id),
+    queryFn: () => endpoints.device(farm.device_id),
+  });
   const [edited, setEdited] = useState<SharePointMembersChoice | null>(null);
   const rows = pv.data?.items ?? [];
   const value = edited ?? initialSharePointMembers(rows);
@@ -142,7 +161,9 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
           <Button onClick={onClose}>{ti('dash.set.cancel')}</Button>
           <Button
             variant="primary"
-            disabled={!pv.data || pv.isPlaceholderData || !rows.length || membersInvalid(rows, value)}
+            disabled={
+              !pv.data || pv.isPlaceholderData || !rows.length || membersInvalid(rows, value)
+            }
             busy={confirm.isPending}
             onClick={() =>
               confirm.mutate({
@@ -178,7 +199,9 @@ function MembersDialog({ farm, onClose }: { farm: SharePointFarm; onClose: () =>
             {ti('s7.card.membersNone')}
           </p>
         )}
-        {rows.length > 0 && <SharePointMembersEditor servers={rows} value={value} onChange={setEdited} />}
+        {rows.length > 0 && (
+          <SharePointMembersEditor servers={rows} value={value} onChange={setEdited} />
+        )}
         <ErrorBox error={confirm.error} />
       </div>
     </Modal>
@@ -213,7 +236,12 @@ function RemoveDialog({
       footer={
         <>
           <Button onClick={onClose}>{ti('dash.set.cancel')}</Button>
-          <Button variant="danger" busy={rm.isPending} onClick={() => rm.mutate()} data-testid="sp-remove-do">
+          <Button
+            variant="danger"
+            busy={rm.isPending}
+            onClick={() => rm.mutate()}
+            data-testid="sp-remove-do"
+          >
             {ti('s7.card.removeDo')}
           </Button>
         </>
@@ -230,7 +258,13 @@ function WebAppRow({ w, settings }: { w: SharePointWebApp; settings: Record<stri
   const hw = settings[SP_SETTING.healthWarning];
   const hd = settings[SP_SETTING.healthDown];
   const healthTone =
-    w.health_score === null ? '' : w.health_score > hd ? 'text-status-down' : w.health_score > hw ? 'text-status-warning' : '';
+    w.health_score === null
+      ? ''
+      : w.health_score > hd
+        ? 'text-status-down'
+        : w.health_score > hw
+          ? 'text-status-warning'
+          : '';
   return (
     <li
       className="grid min-w-0 gap-1 border-b border-line py-2 last:border-b-0"
@@ -260,7 +294,10 @@ function WebAppRow({ w, settings }: { w: SharePointWebApp; settings: Record<stri
           </span>
         )}
         {w.tls_ok === false && (
-          <span className="inline-flex items-center gap-1 text-status-down" data-testid="sp-webapp-tls">
+          <span
+            className="inline-flex items-center gap-1 text-status-down"
+            data-testid="sp-webapp-tls"
+          >
             <StatusGlyph status="down" />
             {ti('s7.card.tlsFailed')}
           </span>
@@ -335,7 +372,10 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
             </Notice>
           )}
           {farm.builds.length > 0 && (
-            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-0.5 p-0 text-[13px]" data-testid="sp-builds">
+            <ul
+              className="m-0 flex list-none flex-wrap gap-x-4 gap-y-0.5 p-0 text-[13px]"
+              data-testid="sp-builds"
+            >
               {farm.builds.map((b) => (
                 <li key={b.build}>
                   <bdi dir="ltr">{b.build}</bdi>{' '}
@@ -354,7 +394,8 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
           {c && (c.state === 'failed' || c.state === 'backoff') && (
             <Notice tone="warning" className="text-[13px]">
               <span data-testid="sp-failed" data-step={c.error_step ?? ''}>
-                {ti('s3.card.failed', { step: c.error_step ?? '—' })} {serverText(c.error, c.error_l10n, lang)}
+                {ti('s3.card.failed', { step: c.error_step ?? '—' })}{' '}
+                {serverText(c.error, c.error_l10n, lang)}
               </span>
             </Notice>
           )}
@@ -371,7 +412,11 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
               key={k}
               className={cx(
                 'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px]',
-                p[k] > 0 ? (tone === 'down' ? 'border-status-down text-status-down' : 'border-status-warning text-status-warning') : 'border-line text-ink-muted',
+                p[k] > 0
+                  ? tone === 'down'
+                    ? 'border-status-down text-status-down'
+                    : 'border-status-warning text-status-warning'
+                  : 'border-line text-ink-muted',
               )}
               data-testid="sp-problem"
               data-problem={k}
@@ -383,13 +428,18 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
           ))}
         </ul>
 
-        <Section id="members" title={ti('s7.card.members', { n: formatNumber(farm.members.length, 0) })}>
+        <Section
+          id="members"
+          title={ti('s7.card.members', { n: formatNumber(farm.members.length, 0) })}
+        >
           {farm.members.length === 0 ? (
             <p className="m-0 text-[13.5px] text-ink-muted">{ti('s7.card.noMembers')}</p>
           ) : (
             <ul className="m-0 grid list-none gap-1 p-0 text-[13.5px]">
               {farm.members.map((m) => {
-                const failed = m.collection && (m.collection.state === 'failed' || m.collection.state === 'backoff');
+                const failed =
+                  m.collection &&
+                  (m.collection.state === 'failed' || m.collection.state === 'backoff');
                 return (
                   <li
                     key={m.device_id}
@@ -397,7 +447,10 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
                     data-testid="sp-member"
                     data-removed={m.removed}
                   >
-                    <Link to={`/devices/${m.device_id}`} className="text-accent-ink underline underline-offset-2">
+                    <Link
+                      to={`/devices/${m.device_id}`}
+                      className="text-accent-ink underline underline-offset-2"
+                    >
                       <bdi dir="ltr">{m.name}</bdi>
                     </Link>
                     {m.server_role && (
@@ -411,12 +464,17 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
                       </bdi>
                     )}
                     {failed && (
-                      <span className="inline-flex items-center gap-1 text-status-warning" data-testid="sp-member-failed">
+                      <span
+                        className="inline-flex items-center gap-1 text-status-warning"
+                        data-testid="sp-member-failed"
+                      >
                         <StatusGlyph status="warning" />
                         {ti('s7.card.memberFailed')}
                       </span>
                     )}
-                    {m.removed && <span className="text-status-warning">· {ti('s7.card.removed')}</span>}
+                    {m.removed && (
+                      <span className="text-status-warning">· {ti('s7.card.removed')}</span>
+                    )}
                     {isAdmin && (
                       <Button
                         size="sm"
@@ -436,7 +494,11 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
           {farm.member_notices.length > 0 && (
             <ul className="m-0 grid list-none gap-0.5 p-0 text-[13px]" data-testid="sp-notices">
               {farm.member_notices.map((n) => (
-                <li key={`${n.server}-${n.at}`} data-change={n.change} className="text-status-warning">
+                <li
+                  key={`${n.server}-${n.at}`}
+                  data-change={n.change}
+                  className="text-status-warning"
+                >
                   {ti(`s7.card.notice.${n.change}`, { server: n.server })}{' '}
                   <span className="text-ink-muted">({formatDateTime(n.at)})</span>
                 </li>
@@ -457,7 +519,9 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
             </div>
           )}
           {members && <MembersDialog farm={farm} onClose={() => setMembers(false)} />}
-          {removing && <RemoveDialog farm={farm} member={removing} onClose={() => setRemoving(null)} />}
+          {removing && (
+            <RemoveDialog farm={farm} member={removing} onClose={() => setRemoving(null)} />
+          )}
         </Section>
 
         <Section id="webapps" title={ti('s7.bind.webAppsTitle')}>
@@ -475,12 +539,14 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
               warning: formatNumber(settings[SP_SETTING.webAppWarningMs], 0),
               down: formatNumber(settings[SP_SETTING.webAppDownMs], 0),
             })}{' '}
-            <SettingName setting={SP_SETTING.webAppWarningMs} /> · <SettingName setting={SP_SETTING.webAppDownMs} />.{' '}
+            <SettingName setting={SP_SETTING.webAppWarningMs} /> ·{' '}
+            <SettingName setting={SP_SETTING.webAppDownMs} />.{' '}
             {ti('s7.card.healthLimits', {
               warning: formatNumber(settings[SP_SETTING.healthWarning], 0),
               down: formatNumber(settings[SP_SETTING.healthDown], 0),
             })}{' '}
-            <SettingName setting={SP_SETTING.healthWarning} /> · <SettingName setting={SP_SETTING.healthDown} />.
+            <SettingName setting={SP_SETTING.healthWarning} /> ·{' '}
+            <SettingName setting={SP_SETTING.healthDown} />.
           </p>
           {farm.member_checks_capped && (
             <Notice tone="warning" className="text-[13px]">
@@ -504,7 +570,12 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
                 const d = w.cert_days_left!;
                 const st = certStatus(d, certW, certD);
                 return (
-                  <li key={w.id} className="flex min-w-0 flex-wrap items-center gap-x-2" data-testid="sp-cert" data-status={st}>
+                  <li
+                    key={w.id}
+                    className="flex min-w-0 flex-wrap items-center gap-x-2"
+                    data-testid="sp-cert"
+                    data-status={st}
+                  >
                     <StatusBadge status={st} />
                     <bdi dir="ltr" className="min-w-0 break-all">
                       {w.host}
@@ -520,8 +591,12 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
             </ul>
           )}
           <p className="m-0 text-xs text-ink-subtle" data-testid="sp-certs-limits">
-            {ti('s7.card.certLimits', { warning: formatNumber(certW, 0), down: formatNumber(certD, 0) })}{' '}
-            <SettingName setting={SP_SETTING.certWarningDays} /> · <SettingName setting={SP_SETTING.certDownDays} />
+            {ti('s7.card.certLimits', {
+              warning: formatNumber(certW, 0),
+              down: formatNumber(certD, 0),
+            })}{' '}
+            <SettingName setting={SP_SETTING.certWarningDays} /> ·{' '}
+            <SettingName setting={SP_SETTING.certDownDays} />
           </p>
         </Section>
 
@@ -533,7 +608,12 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
           ) : (
             <ul className="m-0 grid list-none gap-0.5 p-0 text-[13.5px]">
               {farm.sql_instances.map((s) => (
-                <li key={s.binding_id} data-testid="sp-sql-row" data-missing={s.missing} className="min-w-0">
+                <li
+                  key={s.binding_id}
+                  data-testid="sp-sql-row"
+                  data-missing={s.missing}
+                  className="min-w-0"
+                >
                   {s.missing ? (
                     <span className="inline-flex items-center gap-1 text-status-warning">
                       <StatusGlyph status="warning" />
@@ -574,7 +654,11 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
             data-n={cdb.over_warning}
           >
             {cdb.over_warning > 0 && <StatusGlyph status="warning" className="me-1 inline" />}
-            {ti('s7.card.cdbOver', { count: cdb.over_warning, n: formatNumber(cdb.over_warning, 0), gb: formatNumber(dbW, 0) })}{' '}
+            {ti('s7.card.cdbOver', {
+              count: cdb.over_warning,
+              n: formatNumber(cdb.over_warning, 0),
+              gb: formatNumber(dbW, 0),
+            })}{' '}
             <SettingName setting={SP_SETTING.contentDbWarningGb} />
           </p>
           {dbD > 0 ? (
@@ -584,7 +668,11 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
               data-n={cdb.over_down}
             >
               {cdb.over_down > 0 && <StatusGlyph status="down" className="me-1 inline" />}
-              {ti('s7.card.cdbOverDown', { count: cdb.over_down, n: formatNumber(cdb.over_down, 0), gb: formatNumber(dbD, 0) })}{' '}
+              {ti('s7.card.cdbOverDown', {
+                count: cdb.over_down,
+                n: formatNumber(cdb.over_down, 0),
+                gb: formatNumber(dbD, 0),
+              })}{' '}
               <SettingName setting={SP_SETTING.contentDbDownGb} />
             </p>
           ) : (
