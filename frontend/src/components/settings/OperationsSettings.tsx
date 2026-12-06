@@ -36,7 +36,7 @@ export const OPS_SETTINGS: Record<'operations' | 'large' | 'exports', OpsSetting
   ],
   exports: [
     { key: 'audit_export_direct_max_rows', min: 1000, max: 10000000, def: 100000 },
-    { key: 'config_export_direct_max_devices', min: 1, max: 1000000, def: 2000 },
+    { key: 'config_export_direct_max_devices', min: 1, max: 10000, def: 2000 },
     { key: 'assistant_export_direct_max_rows', min: 100, max: 100000, def: 5000 },
     { key: 'exports_retention_hours', min: 1, max: 8760, def: 72 },
     { key: 'exports_max_total_mb', min: 10, max: 10000000, def: 5120 },
