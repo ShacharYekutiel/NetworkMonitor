@@ -9,7 +9,8 @@ After=netmon-script-runner.socket
 
 [Service]
 Type=simple
-# Becomes `/opt/netmon/venv/bin/netmon script-runner` once that subcommand exists (cli.py).
+# The runner's entry point (there is no `netmon` subcommand for it, by design). -I: no
+# PYTHON* variables, no user site, no current directory on sys.path.
 ExecStart=/opt/netmon/venv/bin/python -I -m netmon.scriptrunner
 # The runner's account: a dynamic UID allocated by systemd under a stable name. The installer
 # marker /etc/netmon/script-runner.identity names it (uid_dedicated, IT.13.5).
