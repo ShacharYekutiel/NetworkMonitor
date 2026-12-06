@@ -5251,6 +5251,24 @@ after): N = 1: 13.5 → 24.8 ms (min 11.4 → 14.3 ms); N = 100 / 1 000 / 5 000:
 `tests/test_infra_delete_lock_order.py` (a collector batch against `DELETE /api/devices`, against a binding delete,
 and against a vCenter unbind with `devices=delete`).
 
+**Dependents of deleted sensors / devices ([1.9], network-line rule of net-next 73bfdd0b).** A group or device can
+depend on a sensor (`dependency_sensor_id`) or a device (`dependency_device_id`), both `ON DELETE SET NULL`. Every
+infra path that deletes sensors or devices therefore locks those dependents FOR NO KEY UPDATE **right after their
+roots** (groups → group dependents, devices → device dependents), the same rule as `services.sensors.lock_roots(...,
+dependents=True)` / `lock_device_roots(..., dependents_of=...)`: an unbind with `sensors=delete` (any binding,
+`lock_for_delete`; vCenter / ESXi / cluster, `lock_unbind(doomed=...)`, re-read each round), with `devices=delete`
+(`lock_devices_for_delete` locks the dependents of the devices it deletes and of their sensors), a host's via-binding
+(`lock_binding_root`), the source's collection-status sensor deleted with its last binding, and `PATCH
+/api/bindings/{id}` with `removed_items=delete` (which also re-takes its root lock after the dry-run probe's
+rollback). After the binding lock, `locks.seal_dependents` locks the sensors to delete FOR UPDATE (no new dependent
+can point at them) and takes a dependent that appeared since the roots step with SKIP LOCKED; one held elsewhere
+rolls back and restarts through the bounded loop above. Paths that only pause sensors, purge sensor-less instances
+or delete `infra_relations` / `infra_objects` / promotion-rule rows need none of this. Reproducer:
+`tests/test_infra_dependency_sensor_lock_order.py` (each case against `POST /api/devices/dependencies`, 40P01 before).
+Known residual, network side: a writer that updates one dependent and then points another device at a device being
+deleted waits FOR KEY SHARE on a row the delete holds FOR UPDATE; the fix belongs in `bulk_dependencies` (lock the
+referenced parent devices FOR KEY SHARE, ascending, before any dependent row).
+
 ### IT.4 Work breakdown
 
 **Roles:** B1 = backend 1, B2 = backend 2, FE = frontend, QA, AR = architect. One task ≈ one developer session

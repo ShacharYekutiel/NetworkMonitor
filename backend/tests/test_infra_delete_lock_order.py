@@ -319,9 +319,9 @@ def _hook_plan(monkeypatch: pytest.MonkeyPatch, after: Callable[[int], Awaitable
 
     real_lock = locks.lock_devices_for_delete
 
-    async def lock(session: Any, keep: Any, delete: Any) -> Any:
+    async def lock(session: Any, keep: Any, delete: Any, **kw: Any) -> Any:
         rounds.append((set(keep), set(delete)))
-        return await real_lock(session, keep, delete)
+        return await real_lock(session, keep, delete, **kw)
 
     monkeypatch.setattr(hosts, "unbind_plan", plan)
     monkeypatch.setattr(locks, "lock_devices_for_delete", lock)

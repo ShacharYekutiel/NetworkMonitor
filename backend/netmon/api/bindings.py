@@ -181,13 +181,22 @@ def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome) -> None:
 
 
 async def _binding(
-    session: Any, rt: Any, binding_id: int, lock: str | None = None
+    session: Any,
+    rt: Any,
+    binding_id: int,
+    lock: str | None = None,
+    *,
+    dependents_of: list[int] | None = None,
 ) -> TemplateBinding:
+    """`dependents_of` ([1.9], with `lock`): the sensors the caller deletes — the groups /
+    devices that depend on them are locked with the roots (`locks.lock_binding_root`)."""
     svc.require_infra(rt)
     if lock is not None:  # [infra-S1] QA D1: the source lock before any write (locks.py)
         from netmon.infra.inventory import locks
 
-        if not await locks.lock_binding_root(session, binding_id, updates_self=lock == "self"):
+        if not await locks.lock_binding_root(
+            session, binding_id, updates_self=lock == "self", dependents_of=dependents_of or ()
+        ):
             raise svc.not_found()
     b = await session.get(TemplateBinding, binding_id, populate_existing=lock is not None)
     if b is None:
@@ -549,7 +558,10 @@ async def patch_binding(
     probe = None
     if new_params is not None and new_params != b.params:
         probe = await _probe(session, device, new_snapshot)  # the params may move the target
-        b = await _binding(session, rt, binding_id)
+        # [1.9] the probe rolled back (no lock held): root first again before any write, with
+        # the groups / devices that depend on the sensors `removed_items=delete` deletes
+        doomed = gone_pk if body.removed_items == "delete" else []
+        b = await _binding(session, rt, binding_id, lock="self", dependents_of=doomed)
     before = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
     old_owner = SimpleNamespace(  # [infra-S3] a kept item sensor is detached from the old one
         resolved=b.resolved, variant_choice=b.variant_choice, params=b.params
@@ -671,15 +683,54 @@ async def _unbind_backoff(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+async def _doomed_sensors(
+    session: Any, b: TemplateBinding, via: Any, sensors: str | None
+) -> list[int]:
+    """[1.9] The sensors an unbind with `sensors=delete` deletes: the binding's and its
+    via-bindings', and the collection-status sensors of its sources that no other binding of the
+    device uses (`delete_binding` deletes those it finds unused after the binding is gone). Their
+    dependents are locked with the roots (`locks`, `dependents_of`)."""
+    if sensors != "delete":
+        return []
+    keys = [str(b.id), *(str(int(v)) for v in via or ())]
+    ids = {
+        int(x)
+        for x in (
+            await session.execute(select(Sensor.id).where(svc._binding_id_expr().in_(keys)))  # noqa: SLF001
+        ).scalars()
+    }
+    for src in resolve.sources(b.resolved):
+        if await svc.source_in_use(session, b.device_id, src, except_binding=b.id):
+            continue
+        st = await svc.status_sensor(session, b.device_id, src)
+        if st is not None:
+            ids.add(int(st.id))
+    return sorted(ids)
+
+
 async def _unbind_locked(
-    session: Any, rt: Any, binding_id: int, devices: str | None, max_rounds: int
+    session: Any,
+    rt: Any,
+    binding_id: int,
+    devices: str | None,
+    max_rounds: int,
+    sensors: str | None = None,
 ) -> tuple[TemplateBinding, str, Device, Any]:
     """One attempt of the unbind's lock step (root first, infra.inventory.locks): the binding,
     its device and its plan read fresh, the devices and the binding locked. Raises
-    `locks.UnbindRestart` (after a rollback) when the plan moved; `delete_binding` restarts."""
+    `locks.UnbindRestart` (after a rollback) when the plan moved; `delete_binding` restarts.
+
+    [1.9] Every branch locks, right after the roots, the groups / devices that depend on the
+    sensors it deletes (`sensors=delete`, `_doomed_sensors`) and on the devices it deletes
+    (`devices=delete`); after the binding lock `locks.seal_dependents` locks those sensors and
+    checks that no dependent appeared meanwhile (else `UnbindRestart`)."""
     b = await _binding(session, rt, binding_id)
     template_id = b.template_id  # [infra-S2] S2-09 the frame after the commit
     device = await svc.device_or_404(session, b.device_id)
+
+    async def doomed(plan: Any = None) -> list[int]:
+        return await _doomed_sensors(session, b, getattr(plan, "via", ()), sensors)
+
     # [infra-S1] S1-10 a vCenter / standalone ESXi binding: its via-bindings and the devices it
     # created (host devices, promoted VMs) or linked
     from netmon.infra.inventory import hosts as inv_hosts
@@ -696,6 +747,7 @@ async def _unbind_locked(
             lambda: inv_hosts.unbind_plan(session, bid),
             devices == "delete",
             max_rounds,
+            doomed=doomed,
         )
         if vs is None:
             raise svc.not_found()
@@ -715,6 +767,7 @@ async def _unbind_locked(
             lambda: cluster_nodes.unbind_plan(session, bid),
             devices == "delete",
             max_rounds,
+            doomed=doomed,
         )
         if cp is None:
             raise svc.not_found()
@@ -727,10 +780,14 @@ async def _unbind_locked(
                 "cluster created)",
             )
     elif b.via_binding_id is not None:  # a host's via-binding: its vCenter's lock first
-        if not await locks.lock_binding_root(session, b.id):
+        if not await locks.lock_binding_root(session, b.id, dependents_of=await doomed()):
             raise svc.not_found()
-    elif not await locks.lock_for_delete(session, b.id):  # any other binding (every template)
+    elif not await locks.lock_for_delete(  # any other binding (every template)
+        session, b.id, dependents_of=await doomed()
+    ):
         raise svc.not_found()
+    gone = [d for d in vs.created if d != device.id] if devices == "delete" else []
+    await locks.seal_dependents(session, b.id, await doomed(vs), gone)
     return b, template_id, device, vs
 
 
@@ -760,7 +817,7 @@ async def delete_binding(
     while True:
         try:
             b, template_id, device, vs = await _unbind_locked(
-                session, rt, binding_id, devices, max_rounds
+                session, rt, binding_id, devices, max_rounds, sensors
             )
             break
         except locks.UnbindRestart:

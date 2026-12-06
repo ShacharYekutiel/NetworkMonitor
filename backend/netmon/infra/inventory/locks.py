@@ -16,6 +16,18 @@ to the leaves, never the reverse:
 One set per level, each in ascending id order, never interleaved. These helpers take steps 1-3
 themselves (`lock_devices_first`); a caller takes nothing before them.
 
+[1.9] The dependents of what a delete removes (`services.sensors.lock_device_roots(dependents_of=)`,
+the network line's rule): `groups.dependency_*` / `devices.dependency_*` reference sensors
+(`dependency_sensor_id`, ON DELETE SET NULL) and devices (`dependency_device_id`, reset by
+`services.dependencies.reset_dependents` before a device delete), so deleting a sensor or a device
+also UPDATEs the OTHER groups / devices that depend on it. Every infra path that deletes sensors or
+devices locks those rows FOR NO KEY UPDATE (ascending ids) right after the roots of their level:
+groups, their dependents; devices, their dependents — before the binding and any leaf
+(`lock_devices_for_delete` / `lock_for_delete` / `lock_unbind` with `dependents_of`, the device
+deletes always; `lock_devices_first` / `lock_binding_root(s)` with `dependents_of`). After the
+binding lock `seal_dependents` locks the sensors to delete FOR UPDATE (no new dependent can point
+at them) and checks, without waiting, that no dependent appeared meanwhile (else `UnbindRestart`).
+
 Why: every leaf cascades from its device (`ON DELETE CASCADE`) and an INSERT of an event takes
 FOR KEY SHARE on the event's device and group. A transaction that locks a leaf (a sensor, an
 `infra_*` row) and then writes an event takes leaf → device; `DELETE FROM devices` takes device
@@ -103,28 +115,69 @@ async def lock_devices_first(
     device_ids: Iterable[int] = (),
     sensor_ids: Iterable[int] = (),
     group_ids: Iterable[int] = (),
+    dependents_of: Iterable[int] = (),
 ) -> set[int]:
     """Steps 1-2 of the order: FOR KEY SHARE on the groups, then the devices (ascending ids) of
     these bindings (their roots included), devices and sensors — `services.sensors.
     lock_device_roots`, before any binding or leaf lock. `group_ids`: more groups for step 1
     (the groups the transaction creates devices in), taken in the same ascending statement.
-    Returns the devices that still exist."""
+    [1.9] `dependents_of`: the sensors the transaction deletes — the groups / devices that depend
+    on them are locked FOR NO KEY UPDATE, each level right after its roots. Returns the devices
+    that still exist."""
     from netmon.services.sensors import lock_device_roots
 
+    deps = sorted({int(s) for s in dependents_of})
     ids = {int(d) for d in device_ids} | await _devices_of(session, binding_ids, sensor_ids)
-    return await lock_device_roots(session, ids, group_ids)
+    return await lock_device_roots(session, ids, group_ids, dependents_of=deps)
+
+
+# [1.9] the groups / devices that depend on sensors `:s` or on devices `:d` (and their sensors):
+# what `DELETE FROM sensors` (ON DELETE SET NULL) and a device delete (`reset_dependents`, then
+# its sensors' SET NULL) update besides the deleted rows
+_DEPENDENT_WHERE = (
+    "dependency_sensor_id = ANY(:s) OR dependency_device_id = ANY(:d) OR dependency_sensor_id IN "
+    "(SELECT id FROM sensors WHERE device_id = ANY(:d))"
+)
+DEPENDENT_TABLES = ("groups", "devices")
+
+
+async def _lock_dependents(
+    session: Any, table: str, sensor_ids: list[int], device_ids: list[int], *, skip: bool = False
+) -> set[int]:
+    """FOR NO KEY UPDATE (ascending ids) on the rows of `table` (groups / devices) that depend on
+    these sensors or devices; `skip`: SKIP LOCKED (never waits). Returns the rows locked."""
+    if table not in DEPENDENT_TABLES:
+        raise ValueError(table)
+    if not sensor_ids and not device_ids:
+        return set()
+    rows = await session.execute(
+        text(
+            f"SELECT id FROM {table} WHERE {_DEPENDENT_WHERE} ORDER BY id FOR NO KEY UPDATE"
+            + (" SKIP LOCKED" if skip else "")
+        ),
+        {"s": sensor_ids, "d": device_ids},
+    )
+    return {int(r[0]) for r in rows}
 
 
 async def lock_devices_for_delete(
-    session: Any, keep: Iterable[int], delete: Iterable[int]
+    session: Any, keep: Iterable[int], delete: Iterable[int], *, dependents_of: Iterable[int] = ()
 ) -> set[int]:
     """Steps 1-2 for a delete that removes devices itself (an unbind with `devices=delete`):
     the groups FOR KEY SHARE, then **all** the operation's devices in one ascending pass — FOR
     UPDATE for those it deletes, FOR KEY SHARE for the rest (no upgrade within one call; a later
     round of `lock_unbind` may take FOR UPDATE on a device it holds FOR KEY SHARE — an upgrade
-    of a device row, still inside the device step, so within the order)."""
+    of a device row, still inside the device step, so within the order).
+
+    [1.9] Each level is followed by its dependents (FOR NO KEY UPDATE, ascending): the groups,
+    then the devices, that depend on the sensors of `dependents_of` (the sensors the operation
+    deletes) or on the devices it deletes (`dependency_device_id`, or one of their sensors) — the
+    rows `reset_dependents` and the ON DELETE SET NULL update. As in the network line's device
+    delete, the deleted device's FOR UPDATE comes before its dependents."""
     gone = {int(d) for d in delete}
     ids = sorted(gone | {int(d) for d in keep})
+    sids = sorted({int(s) for s in dependents_of})
+    dids = sorted(gone)
     if not ids:
         return set()
     groups = (
@@ -138,6 +191,7 @@ async def lock_devices_for_delete(
             text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"),
             {"g": gids},
         )
+    await _lock_dependents(session, "groups", sids, dids)
     locked: set[int] = set()
     run: list[int] = []
     for i, d in enumerate(ids):  # runs of one mode, each statement in id order
@@ -150,6 +204,7 @@ async def lock_devices_for_delete(
             )
             locked |= {int(r[0]) for r in rows}
             run = []
+    await _lock_dependents(session, "devices", sids, dids)
     return locked
 
 
@@ -230,11 +285,16 @@ async def lock_batch(
 
 
 async def lock_for_delete(
-    session: Any, binding_id: int, delete_device_ids: Iterable[int] = ()
+    session: Any,
+    binding_id: int,
+    delete_device_ids: Iterable[int] = (),
+    *,
+    dependents_of: Iterable[int] = (),
 ) -> bool:
     """The binding delete, before it touches anything else: its devices (the binding's, its
     via-bindings', FOR KEY SHARE; the devices the unbind deletes, FOR UPDATE — one ascending
-    pass, `lock_devices_for_delete`), then `FOR UPDATE` on the binding. False when it is
+    pass, `lock_devices_for_delete`, with the dependents of `dependents_of`, the sensors it
+    deletes, and of the deleted devices), then `FOR UPDATE` on the binding. False when it is
     gone."""
     rows = await session.execute(
         text("SELECT device_id FROM template_bindings WHERE id = :b OR via_binding_id = :b"),
@@ -242,7 +302,7 @@ async def lock_for_delete(
     )
     gone = {int(d) for d in delete_device_ids}
     keep = {int(r[0]) for r in rows} - gone
-    await lock_devices_for_delete(session, keep, gone)
+    await lock_devices_for_delete(session, keep, gone, dependents_of=dependents_of)
     r = await session.execute(
         text("SELECT id FROM template_bindings WHERE id = :b FOR UPDATE"), {"b": binding_id}
     )
@@ -294,6 +354,8 @@ async def lock_unbind(
     plan: Callable[[], Awaitable[Any]],
     deletes_devices: bool,
     max_rounds: int = 3,
+    *,
+    doomed: Callable[[Any], Awaitable[Iterable[int]]] | None = None,
 ) -> Any:
     """The delete of a binding whose unbind plan names devices (a vCenter / ESXi source, a
     cluster): a bounded loop, root first, never the old order. Each round reads the plan
@@ -309,7 +371,12 @@ async def lock_unbind(
     held the binding's KEY SHARE commits a new device while we wait for the binding; a device
     may not be locked after the binding): rollback (every lock released) and `UnbindRestart` —
     the caller restarts the whole attempt, bounded, and answers `409 unbind_plan_changed` only
-    when the restarts run out. None when the binding is gone."""
+    when the restarts run out. None when the binding is gone.
+
+    [1.9] `doomed(plan)`: the sensors the unbind deletes (read with each plan): every device round
+    also locks, after its roots, the groups / devices that depend on them and on the devices it
+    deletes (`lock_devices_for_delete`). Dependents that appear after the last round are left to
+    `seal_dependents` (after the binding lock)."""
     locked: set[int] = set()  # every device locked (either mode)
     locked_gone: set[int] = set()  # the subset locked FOR UPDATE
     rounds = 0
@@ -327,7 +394,8 @@ async def lock_unbind(
                 await session.rollback()
                 raise UnbindRestart(binding_id)
             rounds += 1
-            await lock_devices_for_delete(session, new_keep, new_gone)
+            sids = list(await doomed(p)) if doomed is not None else []
+            await lock_devices_for_delete(session, new_keep, new_gone, dependents_of=sids)
             locked |= new_keep | new_gone
             locked_gone |= new_gone
             continue
@@ -342,6 +410,37 @@ async def lock_unbind(
             return p
         await session.rollback()  # a device after the binding lock would invert the order
         raise UnbindRestart(binding_id)
+
+
+async def seal_dependents(
+    session: Any, binding_id: int, sensor_ids: Iterable[int], device_ids: Iterable[int] = ()
+) -> None:
+    """[1.9] The unbind, after its binding lock and before it deletes anything: FOR UPDATE on the
+    sensors it deletes (`sensor_ids`, ascending ids; a leaf, so within the order) — from now on
+    no group / device can be pointed at them (its foreign key check waits) — then every group /
+    device that depends on them or on the deleted devices (`device_ids`, held FOR UPDATE: none
+    can be pointed at them either) must be ours. The ones taken with the roots are; one that
+    appeared since (a dependency written between the plan read and this lock) is taken now
+    with SKIP LOCKED — never waiting, since a level above the binding may not be waited for
+    here. One held by another transaction: rollback (every lock released) and `UnbindRestart`
+    (the caller's bounded restart; the next attempt locks it with the roots)."""
+    sids = sorted({int(s) for s in sensor_ids})
+    dids = sorted({int(d) for d in device_ids})
+    if not sids and not dids:
+        return
+    if sids:
+        await session.execute(
+            text("SELECT id FROM sensors WHERE id = ANY(:s) ORDER BY id FOR UPDATE"), {"s": sids}
+        )
+    for table in DEPENDENT_TABLES:
+        got = await _lock_dependents(session, table, sids, dids, skip=True)
+        busy = await session.execute(
+            text(f"SELECT id FROM {table} WHERE ({_DEPENDENT_WHERE}) AND NOT (id = ANY(:got))"),
+            {"s": sids, "d": dids, "got": sorted(got)},
+        )
+        if busy.first() is not None:
+            await session.rollback()
+            raise UnbindRestart(binding_id)
 
 
 # ------------------------------------------------------------------ any binding: its root
@@ -375,15 +474,17 @@ async def lock_binding_roots(
     mode: str = "key_share",
     *,
     sensor_ids: Iterable[int] = (),
+    dependents_of: Iterable[int] = (),
 ) -> set[int]:
     """Lock the roots of `binding_ids` (their devices and groups first, with the devices of
     `sensor_ids` the caller then locks, in one pass; then the roots in id order), whatever the
-    template. Returns the roots still present."""
+    template. [1.9] `dependents_of`: the sensors the caller deletes (their dependents are locked
+    with the groups / devices, `lock_devices_first`). Returns the roots still present."""
     ids = sorted({int(b) for b in binding_ids})
     sids = sorted({int(s) for s in sensor_ids})
     if not ids and not sids:
         return set()
-    await lock_devices_first(session, binding_ids=ids, sensor_ids=sids)
+    await lock_devices_first(session, binding_ids=ids, sensor_ids=sids, dependents_of=dependents_of)
     roots = await roots_of(session, ids)
     if not roots:
         return set()
@@ -394,15 +495,22 @@ async def lock_binding_roots(
     return {int(r[0]) for r in rows}
 
 
-async def lock_binding_root(session: Any, binding_id: int, *, updates_self: bool = False) -> bool:
+async def lock_binding_root(
+    session: Any,
+    binding_id: int,
+    *,
+    updates_self: bool = False,
+    dependents_of: Iterable[int] = (),
+) -> bool:
     """Lock the root of one binding (its devices and groups first) before writing for it.
     `updates_self`: the caller updates this binding's own row (a root then takes `FOR NO KEY
-    UPDATE`). False when the binding (or its root) is gone — the caller stops."""
+    UPDATE`). [1.9] `dependents_of`: the sensors the caller deletes (`lock_binding_roots`).
+    False when the binding (or its root) is gone — the caller stops."""
     roots = await roots_of(session, [binding_id])
     if not roots:  # gone
         return False
     mode = "no_key_update" if updates_self and roots == [binding_id] else "key_share"
-    if not await lock_binding_roots(session, [binding_id], mode):
+    if not await lock_binding_roots(session, [binding_id], mode, dependents_of=dependents_of):
         return False
     r = await session.execute(
         text("SELECT 1 FROM template_bindings WHERE id = :b"), {"b": binding_id}
