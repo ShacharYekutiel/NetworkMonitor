@@ -1,6 +1,7 @@
 import { useFeatures } from '../hooks/features';
 import { isIp, parseList } from '../lib/logs';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useInitOnOpen } from '../hooks/initOnOpen';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk, type DeviceInput, type GroupInput } from '../api/endpoints';
@@ -110,9 +111,12 @@ export function GroupFormModal({
   const [grouping, setGrouping] = useState(groupingFormFrom(null)); // [grouping]
   const groupingBad = hasGroupingErrors(groupingFormErrors(grouping));
   const deviceName = useDeviceNames();
+  // [1.8.1] the group as the form opened: the base of the "only what changed" keys
+  const [base, setBase] = useState<Group | undefined>(group);
 
-  useEffect(() => {
-    if (!open) return;
+  // Filled once per open: a refetch / WS patch of the group must not replace unsaved edits.
+  useInitOnOpen(open, group?.id ?? `new:${parentId ?? ''}`, () => {
+    setBase(group);
     setNoise(noiseFormFrom(group?.event_noise));
     setGrouping(groupingFormFrom(group?.alert_grouping));
     setDep(dependencyInputFrom(group?.dependency));
@@ -120,7 +124,7 @@ export function GroupFormModal({
     setParent(group ? group.parent_id : (parentId ?? null));
     setDescription(group?.description ?? '');
     setSortOrder(String(group?.sort_order ?? 0));
-  }, [open, group, parentId]);
+  });
 
   const exclude = useMemo(() => {
     if (!group || !tree) return [];
@@ -161,10 +165,10 @@ export function GroupFormModal({
       ...creds.patch(),
     };
     if (noiseErr.polls || noiseErr.minS) return;
-    const eventNoise = noiseFormToInput(noise, group?.event_noise); // [if-noise] only changes
+    const eventNoise = noiseFormToInput(noise, base?.event_noise); // [if-noise] only changes
     if (eventNoise) body.event_noise = eventNoise;
     if (groupingBad) return;
-    const alertGrouping = groupingFormToInput(grouping, group?.alert_grouping); // [grouping]
+    const alertGrouping = groupingFormToInput(grouping, base?.alert_grouping); // [grouping]
     if (alertGrouping) body.alert_grouping = alertGrouping;
     m.mutate(body);
   };
@@ -296,9 +300,13 @@ export function DeviceFormModal({
   const deviceName = useDeviceNames();
   const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
   const httpCreds = useHttpApiNodeField('devices', device, open); // [infra-F0] F0-F3, same rule
+  // [1.8.1] the device as the form opened: the base of the "only what changed" keys
+  const [base, setBase] = useState<Device | undefined>(device);
 
-  useEffect(() => {
-    if (!open) return;
+  // Filled once per open: a refetch / WS patch of the device (status, a profile rename, …) must
+  // not replace unsaved edits.
+  useInitOnOpen(open, device?.id ?? `new:${groupId ?? ''}`, () => {
+    setBase(device);
     setGroup(device?.group_id ?? groupId ?? tree?.groups[0]?.id ?? null);
     setName(device?.name ?? initial?.name ?? '');
     setHost(device?.host ?? initial?.host ?? '');
@@ -314,8 +322,7 @@ export function DeviceFormModal({
     setDriver(device?.config_backup_driver ?? '');
     setNoise(noiseFormFrom(device?.event_noise));
     setGrouping(groupingFormFrom(device?.alert_grouping));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, device, groupId]);
+  });
   // Opened before the tree had loaded, the target group stayed empty and Save stayed disabled:
   // the first group becomes the default as soon as the tree is there (as the discovery profile).
   useEffect(() => {
@@ -359,23 +366,23 @@ export function DeviceFormModal({
       dependency: dependencyToInput(dep),
     };
     // [2b-2] Sent only when changed (a change makes the device due for a port run at once).
-    if (portInv !== (device?.port_inventory ?? 'auto')) body.port_inventory = portInv;
-    if (arp !== (device?.arp_collect ?? 'auto')) body.arp_collect = arp;
+    if (portInv !== (base?.port_inventory ?? 'auto')) body.port_inventory = portInv;
+    if (arp !== (base?.arp_collect ?? 'auto')) body.arp_collect = arp;
     if (!device) body.auto_sensors = auto;
     // [3] SSH credentials / backup mode / driver: sent only when set or changed
     // [profiles] SNMP / SSH: a kind is sent only when the user changed it
     if (!creds.valid || !httpCreds.valid) return;
     Object.assign(body, creds.patch(), infraKind.patch());
-    if (backupMode !== (device?.config_backup ?? 'auto')) body.config_backup = backupMode;
-    if ((driver || null) !== (device?.config_backup_driver ?? null))
+    if (backupMode !== (base?.config_backup ?? 'auto')) body.config_backup = backupMode;
+    if ((driver || null) !== (base?.config_backup_driver ?? null))
       body.config_backup_driver = driver || null;
     // [if-noise] event-log noise protection: only the keys that changed
     if (noiseErr.polls || noiseErr.minS) return;
-    const eventNoise = noiseFormToInput(noise, device?.event_noise);
+    const eventNoise = noiseFormToInput(noise, base?.event_noise);
     if (eventNoise) body.event_noise = eventNoise;
     // [grouping] alert grouping override: only the keys that changed
     if (groupingBad) return;
-    const alertGrouping = groupingFormToInput(grouping, device?.alert_grouping);
+    const alertGrouping = groupingFormToInput(grouping, base?.alert_grouping);
     if (alertGrouping) body.alert_grouping = alertGrouping;
     // [2b-3] sent only while traps/syslog are on (the field is hidden otherwise)
     if (showSources) {
