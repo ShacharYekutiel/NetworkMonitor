@@ -107,16 +107,28 @@ test.beforeAll(async () => {
   const b = await admin.post(`/api/devices/${vc.id}/bindings`, { template_id: 'vmware_vcenter', dry_run: false });
   lab.binding = b.id;
   // the first collection reads the inventory (run at once on bind)
+  let seen: unknown = null;
   await expect
     .poll(
       async () => {
         // the source exists with the binding: an empty stale page until the first collection (30674cd, e623eb1)
         const r = await admin.get(`/api/infra/objects?type=host&binding_id=${lab.binding}&limit=10`);
+        seen = {
+          hosts: r.items.length,
+          stale: r.stale,
+          collection: (await admin.get(`/api/devices/${vc.id}/infra/collection`)).items,
+          binding: ((await admin.get(`/api/devices/${vc.id}/bindings`)).items ?? []).find((x: any) => x.id === lab.binding),
+          load: await admin.get('/api/infra/load').catch((e) => String(e)),
+          vcenters: await admin.get('/api/infra/vsphere').catch((e) => String(e)),
+        };
         return r.items.length;
       },
       { timeout: 120_000, intervals: [2000] },
     )
-    .toBe(4);
+    .toBe(4)
+    .catch((e) => {
+      throw new Error(`${e.message}\nthe vCenter's first collection: ${JSON.stringify(seen)}`);
+    });
   await admin.post(`/api/infra/vsphere/${lab.binding}/hosts/confirm`, { group_id: lab.hostGroup });
   const vms = (await admin.get(`/api/infra/objects?binding_id=${lab.binding}&limit=25`)).items.filter((o: any) => o.name.startsWith('DC0_C0_'));
   expect(vms).toHaveLength(2);
