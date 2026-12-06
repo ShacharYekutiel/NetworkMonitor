@@ -6,7 +6,11 @@
 # Both live in /etc/netmon-gitops/tls/ on the host, mounted read-only at /etc/caddy/tls.
 {
 	# Certificates are managed by hand (internal CA): never try ACME / an internal CA.
-	auto_https disable_redirects
+	# [1.9.0] disable_certs is needed for that: a name sharing a site block with the
+	# hostless `https://` (netmonitor, below) is automated by Caddy even with a `tls`
+	# cert/key, so Caddy asked Let's Encrypt for "netmonitor" at every start.
+	# Redirects are explicit (the http:// block), so Caddy adds none either.
+	auto_https disable_redirects disable_certs
 	# Clients that send no SNI (or an unknown name, e.g. the server's IP) get our cert.
 	default_sni {$NETMON_FQDN}
 	# [1.4.2] No admin API (it could reconfigure the proxy from inside the container). A
