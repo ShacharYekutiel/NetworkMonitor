@@ -2,6 +2,52 @@
 
 Security changes of this release: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
 
+## Fixes added before the release
+
+### No event-log flood after a restart
+
+After a restart that followed a few minutes of downtime, every sensor that was up wrote two status changes into
+the event log (*up → unknown* at the start, *unknown → up* at its first check), a few hundred rows per restart on
+a typical installation. A restart now writes no status change for a sensor whose state did not change. A sensor
+that really changed while the server was down (for example, now down) is recorded as before. A sensor the poller
+cannot reach for three of its intervals after the start still shows *unknown*.
+
+### Deleting a device while it is being checked
+
+Deleting a device or a group at the moment one of its sensors changed status could fail with a database deadlock
+(the delete answered with an error, or the check result was lost). The check now takes its database locks in the
+same order as the delete, so both complete. The same applies when the alert engine is sending or recording a
+notification for the device, and when a problem is acknowledged at that moment (incident, sensor or chat button).
+
+### Deleting a group on a restored database
+
+Deleting a group that held devices with sensors failed with an internal error (nothing was deleted) on a database
+that had been restored from a backup (`pg_restore`, the documented restore procedure): a restore recreates the
+database's foreign keys in a different order, and the cascade then checked an event against a sensor it had just
+deleted. This existed before 1.8.1. The group's devices are now deleted first, in a step of their own, so the delete
+works whatever order the database has. Workaround on earlier versions: delete the group's devices, then the group.
+
+### Outgoing HTTPS connections
+
+Requests that go through the outbound address filter (webhooks, HTTP sensors, integrations) no longer reuse one
+TLS connection for a different server name on the same address, keep a server name the caller set, and report a
+certificate error on one address instead of hiding it behind a later address's refusal. The shared client TLS
+context sets TLS 1.2 as an explicit minimum.
+
+### Screens
+
+*Start scan* in a new discovery scan waits until its target group is chosen; closing a context menu no longer pulls
+the focus back into it; a preference changed just before leaving a screen is still saved.
+An open device or group form keeps the changes you typed when the device's status or data updates in the
+background (before, they were replaced by the saved values and *Save* did not send them). The SSO, Active Directory
+and assistant settings, SIEM *Test*, connection profile *Test*, template apply, the home map, syslog cleanup,
+topology suggestions and reports send exactly what the screen shows.
+
+### Installation: a dependency upper bound
+
+`opentelemetry-api` 1.46 changed a function that FastAPI 0.165 calls, so every request failed on a fresh install.
+The package is limited to versions below 1.46 until FastAPI follows.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at
@@ -9,6 +55,14 @@ that very moment (it showed *Offline*, reconnected and reloaded; the event log s
 was reloaded). This happened when more than about 500 sensors changed state at once. In 1.8.1 a screen holds
 through about 5 000 sensors changing at once. A later release replaces the fixed limit with a setting and keeps
 the screen connected at any size.
+
+## Known issue: Escape in the tree's context menu
+
+After a right-click on an item in the tree, Escape may not close the context menu: in some browsers (seen on
+Chrome 158 on Windows 10) the focus stays on the tree item instead of moving into the menu, and Escape reaches the
+item. Workaround: click anywhere outside the menu, or move the mouse over the menu (the focus moves into it) and
+then press Escape. This existed in 1.8.0 too. It is fixed in 1.9.0: while the menu is open it closes on Escape
+wherever the focus is.
 
 ## Mellanox / NVIDIA Ethernet switches (device templates)
 

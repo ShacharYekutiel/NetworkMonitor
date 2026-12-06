@@ -504,13 +504,13 @@ def stored_secrets_used(kind: str, stored: Any, profile_id: int | None, given: A
 
 
 async def device_may_use(session: AsyncSession, kind: str, device: Any, profile_id: int) -> bool:
-    """[1.8.1] True when the device or one of its groups (up the chain) references the
-    profile for this kind: the device uses it, or would use it when its lower nodes inherit."""
-    col = KINDS[kind].column
-    chain, _ = await db_chain(
-        session, kind, device.group_id, (int(device.id), getattr(device, col, None))
-    )
-    return any(n.profile_id == profile_id for n in chain)
+    """[1.8.1] True only when the device's effective resolution for this kind is this
+    profile: assigned to the device itself, or reached through its groups with every lower
+    node inheriting. A device whose own manual credentials, own other profile, or a lower
+    group's manual data / other profile take precedence does not use the profile, even when
+    a higher group references it."""
+    res = await resolve_device(session, kind, device)
+    return res.mode == "profile" and res.profile_id == profile_id
 
 
 async def resolve_device(session: AsyncSession, kind: str, device: Any) -> Resolution:

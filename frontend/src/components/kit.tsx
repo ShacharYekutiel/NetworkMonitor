@@ -1,6 +1,14 @@
 // Premium v2 shared components (docs/design-system/premium/prototype.html <style> "v2"): built in slice 1
 // so that later slices only assemble pages. Tokens only; no inline style attributes.
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertIcon,
@@ -563,9 +571,30 @@ export function ToggleChip({
   );
 }
 
+/** Room kept between a popover card and the viewport edge (px). */
+const POP_EDGE = 8;
+
+/**
+ * Where a popover card of width `w` goes, relative to its anchor's left edge: aligned to the
+ * anchor's end edge (right in LTR, left in RTL), then moved back inside the viewport
+ * [edge, vw - edge] when that edge would push it off screen (a button near the start of the top
+ * bar at phone width: QA 1.8.1, the Ingest status card opened at left -166px).
+ */
+export function popoverLeft(
+  anchor: { left: number; right: number },
+  w: number,
+  vw: number,
+  rtl: boolean,
+): number {
+  const want = rtl ? anchor.left : anchor.right - w;
+  const left = Math.max(POP_EDGE, Math.min(want, vw - w - POP_EDGE));
+  return left - anchor.left;
+}
+
 /**
  * A small popover (prototype .pop): a button that opens a floating card under it; closes on
- * Escape and on a click outside.
+ * Escape and on a click outside. The card is never wider than the viewport (less a small margin)
+ * and is shifted to stay fully on screen, in LTR and RTL, at any width.
  */
 export function Popover({
   button,
@@ -586,7 +615,28 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // the card's inline-start offset from the anchor, in px (null: not measured yet)
+  const [left, setLeft] = useState<number | null>(null);
   const id = useId();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const anchor = ref.current;
+      const el = card.current;
+      if (!anchor || !el) return;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const rtl = getComputedStyle(anchor).direction === 'rtl';
+      setLeft(popoverLeft(anchor.getBoundingClientRect(), el.offsetWidth, vw, rtl));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -619,8 +669,15 @@ export function Popover({
       </button>
       {open && (
         <div
+          ref={card}
           id={id}
           data-testid={testId}
+          // physical left once measured (the end-0 fallback is the first, unmeasured frame);
+          // never wider than the viewport less the edge margins
+          style={{
+            maxWidth: `calc(100vw - ${2 * POP_EDGE}px)`,
+            ...(left === null ? {} : { left, right: 'auto' }),
+          }}
           className={cx(
             'absolute end-0 top-full z-40 mt-2 rounded-[20px] bg-surface p-4 text-sm text-ink shadow-[0_18px_60px_rgba(0,0,0,0.18),0_0_0_1px_var(--border)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]',
             panelClassName ?? 'w-[min(360px,90vw)]',

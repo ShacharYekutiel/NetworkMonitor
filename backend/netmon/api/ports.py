@@ -109,14 +109,23 @@ async def device_ports(
             "Invalid kind",
             [{"loc": ["query", "kind"], "msg": f"must be one of {list(KINDS)}"}],
         )
-    ctx, rows, ports = await _port_rows(rt, session, device_id, kind)
-    flags = ctx.flags[device_id]
-    interval = int(await settings_svc.get(session, "port_inventory_min"))
+    # The run state and the status row are read BEFORE the ports and MACs. Each statement
+    # sees the latest commit (READ COMMITTED) and a run writes ports, MACs and its status in
+    # one transaction, then clears `running` only after it returned: read in this order,
+    # the status is never newer than the ports in the same response. Read the other way
+    # round, a run that committed between the two reads produced "not running, last_run_at
+    # = the new run" next to the previous run's MACs, and a client that waits for a newer
+    # last_run_at (an API client polling after POST .../ports/refresh, the E2E suite) took
+    # that stale snapshot as the new run's result.
+    running = _running(rt, device_id)
     status_row = (
         await session.execute(
             text("SELECT * FROM port_inventory_status WHERE device_id = :d"), {"d": device_id}
         )
     ).first()
+    ctx, rows, ports = await _port_rows(rt, session, device_id, kind)
+    flags = ctx.flags[device_id]
+    interval = int(await settings_svc.get(session, "port_inventory_min"))
     ports = [read.strip_private(p) for p in ports]
     arp_sources = sum(1 for f in ctx.flags.values() if f.arp)
     return {
@@ -129,7 +138,7 @@ async def device_ports(
         "status": read.status_out(
             status_row,
             flags,
-            _running(rt, device_id),
+            running,
             rt.clock.now(),
             interval,
             arp_sources,

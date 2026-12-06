@@ -4,11 +4,11 @@
 //
 // Ports and URLs come from tests/e2e/run.sh. Senders bind 127.0.0.x source addresses (Linux routes 127/8 to
 // lo), so 127.0.0.81 is "port-aos" of the 2b-2 ports lab.
-import { expect, request as pwRequest, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, BASE_URL, uid } from './helpers';
+import { Api, BASE_URL, uid, newApiContext } from './helpers';
 import { PY, SIM_DIR, raw } from './lab';
 import { LAB_DIR } from './lab2b';
 
@@ -214,10 +214,14 @@ export async function sensorsOf(api: Api, deviceId: number): Promise<any[]> {
 export async function eventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap'): Promise<any | null> {
   return (await sensorsOf(api, deviceId)).find((s) => s.type === type) ?? null;
 }
-export async function waitEventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap', pred: (s: any) => boolean = () => true, timeout = 20_000): Promise<any> {
+/** Polls until the device's passive sensor of `type` exists (and matches `pred`). `send`, if given,
+ * runs before every check while there is no such sensor yet (e.g. the trap that creates it, for a
+ * device whose address the ingest may not know yet). */
+export async function waitEventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap', pred: (s: any) => boolean = () => true, timeout = 20_000, send?: () => void): Promise<any> {
   let s: any = null;
   await expect
     .poll(async () => {
+      if (send && !s) send();
       s = await eventSensor(api, deviceId, type);
       return !!s && pred(s);
     }, { timeout, intervals: [300, 500, 1000], message: `device ${deviceId}: ${type} event sensor` })
@@ -278,7 +282,7 @@ export function ldapConfig(over: Record<string, unknown> = {}): Record<string, u
 
 /** Login with a fresh cookie jar; returns status + body (never throws). */
 export async function tryLogin(username: string, password: string): Promise<{ status: number; body: any; ms: number; api: Api }> {
-  const ctx = await pwRequest.newContext({ baseURL: BASE_URL });
+  const ctx = await newApiContext({ baseURL: BASE_URL });
   const a = new Api(ctx);
   const t0 = Date.now();
   const r = await raw(a, 'POST', '/api/auth/login', { username, password });

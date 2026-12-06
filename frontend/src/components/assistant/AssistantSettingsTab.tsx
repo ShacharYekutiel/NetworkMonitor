@@ -189,7 +189,10 @@ function ScalarForm({
 // ---------------------------------------------------------------------------
 // Data sharing (PUT /api/assistant/settings, non-connection fields: no test needed)
 
-function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Settings }) {
+type AssistantSettingsBody = Parameters<typeof endpoints3b.updateSettings>[0];
+type KnowledgeBody = Parameters<typeof endpoints3b.updateKnowledge>[0];
+
+export function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -205,14 +208,10 @@ function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Sett
   }, [s]);
   const parsed = parseCidrs(cidrs);
   const tooMany = parsed.items.length > 64;
+  // the body comes from the submit handler: a mutationFn reading the fields would run the previous
+  // render's closure for a click right after the stored values refilled them
   const save = useMutation({
-    mutationFn: () =>
-      endpoints3b.updateSettings({
-        send_config_excerpts: excerpts,
-        redact_internal_ips: redact,
-        internal_cidrs: parsed.items,
-        chat_redact_ips: chatRedact,
-      }),
+    mutationFn: (body: AssistantSettingsBody) => endpoints3b.updateSettings(body),
     onSuccess: (r) => {
       qc.setQueryData(qk3b.settings, r);
       void qc.invalidateQueries({ queryKey: qk3b.status });
@@ -226,7 +225,13 @@ function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Sett
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!parsed.bad.length && !tooMany) save.mutate();
+          if (!parsed.bad.length && !tooMany)
+            save.mutate({
+              send_config_excerpts: excerpts,
+              redact_internal_ips: redact,
+              internal_cidrs: parsed.items,
+              chat_redact_ips: chatRedact,
+            });
         }}
         data-testid="assistant-privacy"
       >
@@ -330,7 +335,7 @@ function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Sett
 // ---------------------------------------------------------------------------
 // Limits & cost (scalar keys + prices)
 
-function PricesForm({ s }: { s: AssistantSettings }) {
+export function PricesForm({ s }: { s: AssistantSettings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -356,17 +361,9 @@ function PricesForm({ s }: { s: AssistantSettings }) {
   const bad = (x: string) => x.trim() !== '' && !(Number(x) >= 0 && Number(x) <= 1000);
   const invalid =
     [v.input, v.output, v.cacheRead, v.cacheWrite].some(bad) || !/^[A-Za-z]{3}$/.test(v.currency);
+  // the prices come from the submit handler (see DataSharingCard)
   const save = useMutation({
-    mutationFn: () => {
-      const prices: AssistantPrices = {
-        currency: v.currency.toUpperCase(),
-        input_per_mtok: num(v.input),
-        output_per_mtok: num(v.output),
-        cache_read_per_mtok: num(v.cacheRead),
-        cache_write_per_mtok: num(v.cacheWrite),
-      };
-      return endpoints3b.updateSettings({ prices });
-    },
+    mutationFn: (prices: AssistantPrices) => endpoints3b.updateSettings({ prices }),
     onSuccess: (r) => {
       qc.setQueryData(qk3b.settings, r);
       toast.push('success', t('common.saved'));
@@ -398,7 +395,14 @@ function PricesForm({ s }: { s: AssistantSettings }) {
       className="space-y-3 border-t border-line pt-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!invalid) save.mutate();
+        if (!invalid)
+          save.mutate({
+            currency: v.currency.toUpperCase(),
+            input_per_mtok: num(v.input),
+            output_per_mtok: num(v.output),
+            cache_read_per_mtok: num(v.cacheRead),
+            cache_write_per_mtok: num(v.cacheWrite),
+          });
       }}
       data-testid="assistant-prices"
     >
@@ -916,7 +920,7 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
 
 let kbSessionTest: { key: string; id: string; expires: number } | null = null;
 
-function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
+export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -978,22 +982,24 @@ function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
     void qc.invalidateQueries({ queryKey: qk.publicSettings });
     void qc.invalidateQueries({ queryKey: qk.settings });
   };
+  // Request bodies (and the tested key) come from the click handlers: a mutationFn reading `f` or
+  // `testId` would run the previous render's closure for a click right after the stored settings
+  // were filled in (an empty ID) or right after a test unlocked the switch (no test id).
   const save = useMutation({
-    mutationFn: () =>
-      endpoints3b.updateKnowledge({ ...input(), ...(testId ? { test_id: testId } : {}) }),
+    mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
     onSuccess: () => {
       onSaved();
       toast.push('success', t('common.saved'));
     },
   });
   const test = useMutation({
-    mutationFn: () => endpoints3b.testKnowledge(input()),
+    mutationFn: (v: { input: KnowledgeInput; key: string }) => endpoints3b.testKnowledge(v.input),
     onMutate: () => setResult(null),
-    onSuccess: (r) => {
+    onSuccess: (r, v) => {
       setResult(r);
       if (r.ok && r.test_id) {
         kbSessionTest = {
-          key,
+          key: v.key,
           id: r.test_id,
           expires: r.expires_at ? Date.parse(r.expires_at) : Date.now() + 30 * 60_000,
         };
@@ -1002,10 +1008,7 @@ function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
     },
   });
   const toggle = useMutation({
-    mutationFn: (on: boolean) =>
-      endpoints3b.updateKnowledge(
-        on ? { ...input(), enabled: true, test_id: testId ?? undefined } : { enabled: false },
-      ),
+    mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
     onSuccess: onSaved,
   });
   const enabled = !!q.data?.enabled;
@@ -1083,13 +1086,17 @@ function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
         </div>
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
-          <Button onClick={() => save.mutate()} busy={save.isPending} disabled={invalid}>
+          <Button
+            onClick={() => save.mutate({ ...input(), ...(testId ? { test_id: testId } : {}) })}
+            busy={save.isPending}
+            disabled={invalid}
+          >
             {t('common.save')}
           </Button>
         </div>
         <div className="space-y-2 border-t border-line pt-3">
           <Button
-            onClick={() => test.mutate()}
+            onClick={() => test.mutate({ input: input(), key })}
             busy={test.isPending}
             disabled={invalid}
             data-testid="kb-test"
@@ -1132,7 +1139,13 @@ function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
           <div className="flex flex-wrap items-center gap-2" data-feature="ai_knowledge">
             <Toggle
               checked={enabled}
-              onChange={(v) => toggle.mutate(v)}
+              onChange={(v) =>
+                toggle.mutate(
+                  v
+                    ? { ...input(), enabled: true, test_id: testId ?? undefined }
+                    : { enabled: false },
+                )
+              }
               label={t('features.name.ai_knowledge')}
               busy={toggle.isPending}
               disabled={!enabled && (!testId || invalid)}

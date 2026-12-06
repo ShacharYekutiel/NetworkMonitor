@@ -111,17 +111,15 @@ export function TemplateDraftWizard({
       qc.setQueryData<SnmpWalk>(qk3b.walk(m.data.walk.id), (old) => ({ ...old, ...m.data.walk }));
     else void qc.invalidateQueries({ queryKey: qk3b.walk(m.data.walk.id) });
   });
+  // [race] Requests are built in the click handlers and passed to mutate(): walkId and yaml are set
+  // in a mutation's onSuccess, and a mutation gets its new function only after that commit's effects.
   const cancel = useMutation({
-    mutationFn: () => endpoints3b.cancelWalk(walkId!),
+    mutationFn: (id: number) => endpoints3b.cancelWalk(id),
     onSuccess: (w) => qc.setQueryData(qk3b.walk(w.id), w),
   });
   const makeDraft = useMutation({
-    mutationFn: () =>
-      endpoints3b.templateDraft({
-        walk_id: walkId!,
-        template_id: templateId.trim() || null,
-        notes: notes.trim() || null,
-      }),
+    mutationFn: (body: Parameters<typeof endpoints3b.templateDraft>[0]) =>
+      endpoints3b.templateDraft(body),
     onMutate: () => setCannot(null),
     onSuccess: (d) => {
       // no template possible: stay on the walk step with the reason, no editor
@@ -135,7 +133,8 @@ export function TemplateDraftWizard({
     },
   });
   const save = useMutation({
-    mutationFn: () => endpoints3b.saveUserTemplate(yaml, overwrite),
+    mutationFn: (v: { yaml: string; overwrite: boolean }) =>
+      endpoints3b.saveUserTemplate(v.yaml, v.overwrite),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: qk.deviceTemplates });
       toast.push('success', t('tdraft.saved', { file: r.file }));
@@ -261,7 +260,13 @@ export function TemplateDraftWizard({
             <div className="flex flex-wrap gap-2.5">
               <Button
                 variant="primary"
-                onClick={() => makeDraft.mutate()}
+                onClick={() =>
+                  makeDraft.mutate({
+                    walk_id: walkId!,
+                    template_id: templateId.trim() || null,
+                    notes: notes.trim() || null,
+                  })
+                }
                 busy={makeDraft.isPending}
                 disabled={!finished || !w?.total}
                 data-testid="draft-template"
@@ -269,7 +274,7 @@ export function TemplateDraftWizard({
                 <SparkIcon size={14} /> {t('tdraft.makeDraft')}
               </Button>
               {w?.status === 'running' && (
-                <Button onClick={() => cancel.mutate()} busy={cancel.isPending}>
+                <Button onClick={() => cancel.mutate(walkId!)} busy={cancel.isPending}>
                   {t('tdraft.cancelWalk')}
                 </Button>
               )}
@@ -348,7 +353,7 @@ export function TemplateDraftWizard({
             <div className="flex flex-wrap gap-2.5">
               <Button
                 variant="primary"
-                onClick={() => save.mutate()}
+                onClick={() => save.mutate({ yaml, overwrite })}
                 busy={save.isPending}
                 disabled={!yaml.trim()}
                 data-testid="save-user-template"

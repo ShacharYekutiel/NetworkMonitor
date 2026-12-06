@@ -105,7 +105,8 @@ async def acknowledge(
     except svc.IncidentError as exc:
         raise _raise(exc) from None
     out = await svc.detail(session, incident_id)
-    assert out is not None
+    if out is None:  # its device was deleted right after the (committed) change
+        raise not_found("Device incident")
     return out
 
 
@@ -116,5 +117,6 @@ async def unacknowledge(incident_id: int, user: Admin, rt: RT, session: DB, ctx:
     except svc.IncidentError as exc:
         raise _raise(exc) from None
     out = await svc.detail(session, incident_id)
-    assert out is not None
+    if out is None:  # its device was deleted right after the (committed) change
+        raise not_found("Device incident")
     return out

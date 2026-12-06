@@ -8,6 +8,8 @@ import {
   profilesApi,
   qkp,
   type ProfileCredentialsInput,
+  type ProfileTestInput,
+  type ProfileTestNewInput,
   type ProfileTestTarget,
 } from '../../api/profiles';
 import type { ConnectionProfile, CredentialKind, ProfileTestResult } from '../../api/types';
@@ -184,6 +186,10 @@ export function ProfileTestResultView({ r }: { r: ProfileTestResult }) {
   );
 }
 
+type TestRequest =
+  | { profileId: number; body: ProfileTestInput }
+  | { profileId?: undefined; body: ProfileTestNewInput };
+
 export function ProfileTestDialog({
   open,
   onClose,
@@ -233,19 +239,29 @@ export function ProfileTestDialog({
   const entered = Object.fromEntries(
     secretFields.filter((f) => secrets[f]).map((f) => [f, secrets[f]]),
   );
-  const test = useMutation({
-    mutationFn: (target: ProfileTestTarget) => {
-      const extra = kind === 'ssh' ? { driver: driver || null } : {};
-      if (profileId !== undefined) {
-        const merged = { ...(credentials ?? {}), ...entered } as ProfileCredentialsInput;
-        return profilesApi.test(profileId, {
+  // The request (target, entered secrets, driver) is built in the click handler: a mutationFn
+  // reading `entered` would run the previous render's closure for a click right after the target
+  // changed, and send a secret typed for the previous target (cleared in an effect) to the new one.
+  const request = (target: ProfileTestTarget): TestRequest => {
+    const extra = kind === 'ssh' ? { driver: driver || null } : {};
+    if (profileId !== undefined) {
+      const merged = { ...(credentials ?? {}), ...entered } as ProfileCredentialsInput;
+      return {
+        profileId,
+        body: {
           ...target,
           ...(Object.keys(merged).length ? { credentials: merged } : {}),
           ...extra,
-        });
-      }
-      return profilesApi.testNew({ ...target, kind, credentials: credentials ?? {}, ...extra });
-    },
+        },
+      };
+    }
+    return { body: { ...target, kind, credentials: credentials ?? {}, ...extra } };
+  };
+  const test = useMutation({
+    mutationFn: (r: TestRequest) =>
+      r.profileId !== undefined
+        ? profilesApi.test(r.profileId, r.body)
+        : profilesApi.testNew(r.body),
     onError: (e) => {
       const f = secretRequiredFields(e);
       if (f) setNamed(f);
@@ -281,7 +297,7 @@ export function ProfileTestDialog({
             variant="primary"
             busy={test.isPending}
             disabled={!target}
-            onClick={() => target && test.mutate(target)}
+            onClick={() => target && test.mutate(request(target))}
           >
             {t('profiles.runTest')}
           </Button>

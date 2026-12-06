@@ -467,7 +467,7 @@ function FilterRuleModal({
 }
 
 // ---------------------------------------------------------------- cleanup offer
-function CleanupDialog({
+export function CleanupDialog({
   rule,
   preview,
   onClose,
@@ -480,7 +480,10 @@ function CleanupDialog({
 }) {
   const { t } = useTranslation();
   const run = useMutation({
-    mutationFn: () => endpoints.syslogCleanup(rule!.id, preview!.until, preview!.count),
+    // [race] the offer appears from the preview mutation's onSuccess; the confirm click passes it,
+    // since a mutation gets its new function only after that commit's effects
+    mutationFn: (v: { id: number; until: string; expected: number }) =>
+      endpoints.syslogCleanup(v.id, v.until, v.expected),
     onSuccess: onStarted,
   });
   const n = preview?.count ?? 0;
@@ -495,7 +498,11 @@ function CleanupDialog({
           <Button
             variant="danger"
             busy={run.isPending}
-            onClick={() => run.mutate()}
+            onClick={() =>
+              rule &&
+              preview &&
+              run.mutate({ id: rule.id, until: preview.until, expected: preview.count })
+            }
             data-testid="cleanup-confirm"
           >
             {t('syslogFilters.cleanup.confirm')}

@@ -49,6 +49,20 @@ export function ContextMenu({
   const [active, setActive] = useState(() => nextMenuIndex(items, -1, 'Home'));
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // Set once an item is chosen or the menu is dismissed: the parent then moves focus (back to the
+  // opener, or to the ☰ button when a dialog closes the sheet), and nothing here may take it back.
+  // A hover's focus effect can still be pending at that moment (a continuous event's effects run in
+  // a later scheduler task; React flushes them before rendering the click's update), and it focused
+  // the hovered item just before that render removed the menu, leaving focus on <body>.
+  const done = useRef(false);
+  const select = (key: string) => {
+    done.current = true;
+    onSelect(key);
+  };
+  const dismiss = (reason: CloseReason) => {
+    done.current = true;
+    onCloseRef.current(reason);
+  };
 
   // Measure, then place inside the viewport (mirrored in RTL).
   useLayoutEffect(() => {
@@ -66,13 +80,14 @@ export function ContextMenu({
   }, [anchor, entries.length]);
 
   useEffect(() => {
+    if (done.current) return;
     if (active >= 0) itemRefs.current[active]?.focus();
     else ref.current?.focus();
   }, [active, pos]);
 
   useEffect(() => {
     const onPointer = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) onCloseRef.current('outside');
+      if (!ref.current?.contains(e.target as Node)) dismiss('outside');
     };
     // A scroll that happened while the menu was being opened (the right-clicked row, partly
     // hidden in a long list, is scrolled into view when it takes focus) is reported a frame
@@ -86,7 +101,7 @@ export function ContextMenu({
     later(() => later(() => !cancelled && (scrollArmed = true)));
     const onViewport = (e: Event) => {
       if (e.type === 'scroll' && (!scrollArmed || ref.current?.contains(e.target as Node))) return;
-      onCloseRef.current('viewport');
+      dismiss('viewport');
     };
     document.addEventListener('mousedown', onPointer, true);
     document.addEventListener('touchstart', onPointer, true);
@@ -107,18 +122,18 @@ export function ContextMenu({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      onClose('escape');
+      dismiss('escape');
       return;
     }
     if (e.key === 'Tab') {
       e.preventDefault();
-      onClose('tab');
+      dismiss('tab');
       return;
     }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       const it = items[active];
-      if (it && !it.disabled) onSelect(it.key);
+      if (it && !it.disabled) select(it.key);
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -166,7 +181,7 @@ export function ContextMenu({
             title={e.title}
             data-danger={e.danger || undefined}
             onMouseMove={() => !e.disabled && i !== active && setActive(i)}
-            onClick={() => !e.disabled && onSelect(e.key)}
+            onClick={() => !e.disabled && select(e.key)}
             className={cx(
               'flex h-[34px] w-full items-center gap-2.5 rounded-[8px] px-2.5 text-start text-sm focus:outline-none',
               e.disabled

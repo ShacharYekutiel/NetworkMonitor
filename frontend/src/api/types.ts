@@ -850,8 +850,10 @@ export type Dashboard = {
   device_counts: StatusCounts;
   group_count: number;
   recent_events: NmEvent[];
-  /** down/warning, not acknowledged */
+  /** down/warning, not acknowledged (the first 20 only: use problem_count for the number) */
   problem_sensors: Sensor[];
+  /** [1.8.1] exact number of down/warning sensors not acknowledged; older servers omit it */
+  problem_count?: number;
   /** [2b-1] */
   acknowledged_sensors: Sensor[];
   acknowledged_count: number;

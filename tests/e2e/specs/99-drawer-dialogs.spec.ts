@@ -155,6 +155,19 @@ const focused = (page: Page) =>
     return a && a !== document.body ? a.getAttribute('data-testid') ?? a.getAttribute('href') ?? a.tagName : 'BODY';
   });
 
+// Where focus is and how it got there (focusin / focusout since the page loaded), for the failure
+// message: the CI failure "menu-button: inactive" has not been reproduced locally.
+async function focusReport(page: Page): Promise<string> {
+  return page
+    .evaluate(() => {
+      const d = (el: Element | null) =>
+        !el ? 'null' : `${el.tagName}${el.getAttribute('data-testid') ? `[data-testid=${el.getAttribute('data-testid')}]` : ''}${el.getAttribute('href') ? `[href=${el.getAttribute('href')}]` : ''}${el.closest('#nm-menu') ? ' (in the sheet)' : ''}`;
+      const log = ((window as any).__qaFocusLog ?? []) as string[];
+      return `activeElement ${d(document.activeElement)}, document.hasFocus() ${document.hasFocus()}, focus events:\n  ${log.slice(-40).join('\n  ')}`;
+    })
+    .catch((e) => `(no focus report: ${e})`);
+}
+
 for (const [key, lang, close] of [
   ['edit', 'he', 'escape'],
   ['applyTemplate', 'en', 'escape'],
@@ -162,6 +175,14 @@ for (const [key, lang, close] of [
   ['delete', 'en', 'cancel'],
 ] as const) {
   test(`${lang}: closing the ${key} dialog from the sheet tree puts focus on the ☰ button`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const log: string[] = ((window as any).__qaFocusLog = []);
+      const d = (el: EventTarget | null) =>
+        el instanceof Element ? `${el.tagName}${el.getAttribute('data-testid') ? `[data-testid=${el.getAttribute('data-testid')}]` : ''}${el.getAttribute('href') ? `[href=${el.getAttribute('href')}]` : ''}${el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : ''}` : String(el);
+      for (const type of ['focusin', 'focusout'])
+        document.addEventListener(type, (e) => log.push(`${Math.round(performance.now())} ${type} ${d(e.target)}`), true);
+      for (const type of ['focus', 'blur']) window.addEventListener(type, (e) => e.target === window && log.push(`${Math.round(performance.now())} window ${type}`));
+    });
     const sheet = await sheetTree(page, lang);
     await pick(page, key, lang);
     const dlg = key === 'moveTo' ? page.getByTestId('move-picker') : page.getByRole('dialog');
@@ -170,7 +191,11 @@ for (const [key, lang, close] of [
     if (close === 'cancel') await dlg.getByRole('button', { name: T('common.cancel', {}, lang), exact: true }).click();
     else await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByTestId('menu-button')).toBeFocused();
+    await expect(page.getByTestId('menu-button'))
+      .toBeFocused()
+      .catch(async (e) => {
+        throw new Error(`${e.message}\n${await focusReport(page)}`);
+      });
     // the button is visible and works from the keyboard: Enter opens the sheet again
     await expect(page.getByTestId('menu-button')).toBeVisible();
     await page.keyboard.press('Enter');

@@ -81,6 +81,8 @@ export function PrefsProvider({
   const seq = useRef(0);
   const uidRef = useRef(userId);
   const flushRef = useRef<(unloading?: boolean) => void>(() => undefined);
+  // false once the provider is gone: a request settling later sends nothing back into React
+  const mounted = useRef(true);
 
   const putOverlay = (next: Overlay) => {
     overlayRef.current = next;
@@ -125,13 +127,13 @@ export function PrefsProvider({
       // keepalive: a change made just before a navigation / reload still reaches the account
       .updateMe({ preferences: batch }, { keepalive: true })
       .then((r) => {
-        if (uidRef.current !== uid) return;
+        if (!mounted.current || uidRef.current !== uid) return;
         setUser(r.user);
         settle();
         report(true);
       })
       .catch(() => {
-        if (uidRef.current !== uid) return;
+        if (!mounted.current || uidRef.current !== uid) return;
         settle(); // back to the account value
         report(false);
         if (failureShown.current) return;
@@ -140,9 +142,20 @@ export function PrefsProvider({
       })
       .finally(() => {
         inflight.current = false;
-        if (Object.keys(queue.current).length) schedule();
+        if (mounted.current && Object.keys(queue.current).length) schedule();
       });
   };
+
+  // the provider goes away (sign-out screen, app teardown): what is pending is still sent, never
+  // dropped, but nothing that settles afterwards touches state
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+      flushRef.current(true);
+    };
+  }, []);
 
   // send what is pending when the page goes away (best effort)
   useEffect(() => {

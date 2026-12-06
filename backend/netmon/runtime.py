@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import time
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -25,12 +26,16 @@ from netmon.secrets import load_or_create_secret
 from netmon.services import events as events_svc
 from netmon.services import retention
 from netmon.services import settings as settings_svc
+from netmon.services.serialize import now_utc
 from netmon.services.status import load_inventory
 
 log = logging.getLogger("netmon.runtime")
 
 ADVISORY_LOCK_ID = 727001
 OPERATIONS_STOP_TIMEOUT_S = 30.0  # [ops]
+# [next] how often the deferred startup stale pass looks at the sensors the poller has not
+# checked since the start (Runtime._stale_watch)
+STALE_WATCH_EVERY_S = 30.0
 
 
 def raise_nofile_limit(target: int = 65536) -> tuple[int, int] | None:
@@ -212,7 +217,13 @@ class Runtime:
         n = await self.topology.mark_interrupted()
         if n:
             log.warning("Marked %d interrupted topology refresh(es) as failed", n)
-        await self._mark_stale_sensors()
+        if not run_poller:
+            # nothing will check the sensors: an `up` older than 3 intervals is not current
+            await self._mark_stale_sensors()
+        # [next] with the poller running, the stale pass is deferred (_stale_watch, started
+        # with the poller below): the first round of checks replaces every status within
+        # moments, so marking `up` sensors `unknown` here only wrote an up -> unknown -> up
+        # pair of status_change events per sensor on every restart after a downtime.
         # [2b-2] template library (built-in + ${NETMON_DATA_DIR}/templates), before discovery
         from netmon.templates import registry as template_registry
 
@@ -312,7 +323,11 @@ class Runtime:
             self._tasks.append(asyncio.create_task(retention.loop(self), name="netmon-retention"))
         if run_poller:
             self.scheduler = Scheduler(self)
+            poller_since = now_utc()
             await self.scheduler.start()
+            self._tasks.append(
+                asyncio.create_task(self._stale_watch(poller_since), name="netmon-stale")
+            )
         await events_svc.write_system_event(self, "NetworkMonitor started")
         # [1.4.1] existing targets the egress filter now refuses: one WARNING (off the start path)
         self.spawn(self._report_blocked_targets())
@@ -602,30 +617,58 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.exception("Lock check failed")
 
-    async def _mark_stale_sensors(self) -> None:
+    async def _mark_stale_sensors(self, since: datetime | None = None) -> int:
+        """Set `up` sensors that have not been checked for 3 intervals to `unknown`.
+
+        `since` (the moment the poller started; [next]): only sensors the poller has not
+        checked since then, and only once the poller has had 3 of their intervals to do it.
+        A sensor checked since the start already shows its real status, so a restart writes
+        no up -> unknown -> up events. Returns the number of sensors marked."""
         from sqlalchemy import select
 
         from netmon.models import Device, Sensor
         from netmon.poller.sensor_types import PASSIVE_TYPES
         from netmon.services.sensors import set_sensor_status
 
+        stale = text(
+            "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
+            "now() - make_interval(secs => sensors.interval_s * 3))"
+        )
+        conds = [
+            Sensor.enabled.is_(True),
+            Device.enabled.is_(True),
+            # down/warning keep their status so alerting stays consistent
+            # (no repeated DOWN, and a later recovery still sends UP)
+            Sensor.status == "up",
+            Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
+            stale,
+        ]
+        if since is not None:
+            conds.append(
+                text(
+                    "(sensors.last_check_at IS NULL OR sensors.last_check_at < :since) "
+                    "AND :since < now() - make_interval(secs => sensors.interval_s * 3)"
+                ).bindparams(since=since)
+            )
+        from netmon.services.sensors import lock_roots
+
         async with self.sessionmaker() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(Sensor.id).join(Device, Device.id == Sensor.device_id).where(*conds)
+                    )
+                ).scalars()
+            )
+            # [next] group -> device -> sensor (no deadlock with a device / group delete)
+            await lock_roots(session, ids)
             rows = (
                 await session.execute(
                     select(Sensor, Device)
                     .join(Device, Device.id == Sensor.device_id)
-                    .where(
-                        Sensor.enabled.is_(True),
-                        Device.enabled.is_(True),
-                        # down/warning keep their status so alerting stays consistent
-                        # (no repeated DOWN, and a later recovery still sends UP)
-                        Sensor.status == "up",
-                        Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
-                        text(
-                            "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
-                            "now() - make_interval(secs => sensors.interval_s * 3))"
-                        ),
-                    )
+                    .where(Sensor.id.in_(ids), *conds)
+                    .order_by(Sensor.id)
+                    .with_for_update(of=Sensor)
                 )
             ).all()
             evs = []
@@ -636,6 +679,49 @@ class Runtime:
             await session.commit()
         if evs:
             events_svc.published(self, evs)
+        return len(rows)
+
+    async def _unchecked_since(self, since: datetime) -> int:
+        """[next] `up` polled sensors the poller has not checked since `since`."""
+        from sqlalchemy import func, select
+
+        from netmon.models import Device, Sensor
+        from netmon.poller.sensor_types import PASSIVE_TYPES
+
+        async with self.sessionmaker() as session:
+            return int(
+                (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(Sensor)
+                        .join(Device, Device.id == Sensor.device_id)
+                        .where(
+                            Sensor.enabled.is_(True),
+                            Device.enabled.is_(True),
+                            Sensor.status == "up",
+                            Sensor.type.not_in(PASSIVE_TYPES),
+                            text(
+                                "(sensors.last_check_at IS NULL OR sensors.last_check_at < :since)"
+                            ).bindparams(since=since),
+                        )
+                    )
+                ).scalar_one()
+            )
+
+    async def _stale_watch(self, since: datetime, every_s: float = STALE_WATCH_EVERY_S) -> None:
+        """[next] The deferred startup stale pass: every `every_s` until each `up` sensor was
+        either checked by the poller since `since` or marked `unknown` because the poller did
+        not reach it within 3 of its intervals."""
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await self._mark_stale_sensors(since)
+                if await self._unchecked_since(since) == 0:
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - retried on the next pass
+                log.exception("Marking stale sensors failed")
 
     # ------------------------------------------------------------------ helpers
     async def _backfill_trap_names(self) -> None:

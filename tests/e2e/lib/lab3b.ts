@@ -1,10 +1,10 @@
 // Phase 3b helpers: Bedrock mock control, assistant settings/test/enable, SSE parsing, AI feature toggles,
 // injection checks (docs/architecture.md §14, §14.11; docs/api.md "[3b] Phase 3b contract").
 // The mock (tests/sim/bedrock/mock_bedrock.py) is started by tests/e2e/run.sh (E2E_PHASE3B=1): $BEDROCK_URL.
-import { expect, request as pwRequest, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADMIN, Api, BASE_URL, apiAs, uid } from './helpers';
+import { ADMIN, Api, BASE_URL, apiAs, uid, newApiContext } from './helpers';
 import { raw } from './lab';
 import { problemDevice, setFeatures } from './lab3';
 
@@ -347,7 +347,7 @@ export async function waitAssistantIdle(api: Api, timeout = 30_000): Promise<voi
 /** A browser-less API client logged in with an API token (Bearer). */
 export async function tokenApi(admin: Api, role: 'admin' | 'viewer' = 'admin'): Promise<Api> {
   const { token } = await admin.post('/api/tokens', { name: uid('qa3b-token'), role, expires_days: 1 });
-  const ctx = await pwRequest.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  const ctx = await newApiContext({ baseURL: BASE_URL, extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
   return new Api(ctx);
 }
 /** problemDevice + re-enable: after a failed test the worker restarts, afterAll paused the device, and the next

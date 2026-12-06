@@ -919,7 +919,10 @@ export function ListRow({
   testId,
   rowProps,
   lead,
+  wrap,
 }: {
+  /** the title and subtitle wrap onto more lines instead of an ellipsis (a sentence, not a name) */
+  wrap?: boolean;
   /** extra attributes / handlers of the row (e.g. the group / device context menu) */
   rowProps?: React.HTMLAttributes<HTMLLIElement>;
   /** [tree-move] a control before the row's link (a selection checkbox), outside the link */
@@ -949,8 +952,14 @@ export function ListRow({
         )
       )}
       <span className="grid min-w-0 flex-1">
-        <b className="truncate text-[15.5px] font-medium">{title}</b>
-        {subtitle && <span className="truncate text-[13.5px] text-ink-muted">{subtitle}</span>}
+        <b className={cx('text-[15.5px] font-medium', wrap ? 'break-words' : 'truncate')}>
+          {title}
+        </b>
+        {subtitle && (
+          <span className={cx('text-[13.5px] text-ink-muted', wrap ? 'break-words' : 'truncate')}>
+            {subtitle}
+          </span>
+        )}
       </span>
       {value !== undefined && value !== null && (
         <span className="num shrink-0 text-sm font-medium text-ink-muted [unicode-bidi:plaintext]">

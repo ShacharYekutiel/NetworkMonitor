@@ -216,6 +216,27 @@ describe('[severity] mapping card', () => {
       'Information',
     ]);
   });
+
+  // [1.8.1] QA at 390px: in the Events popover the 460px table scrolled sideways in a 327px card
+  it('stacked (popover): below sm the rows are blocks with a caption per cell; from sm a table', () => {
+    render(<SeverityMappingTable value={DEFAULTS} defaults={DEFAULTS} readOnly stacked />);
+    const table = screen.getByTestId('severity-mapping');
+    // no fixed minimum width below sm (only from sm up, as before)
+    expect(table.className).toContain('sm:min-w-[460px]');
+    expect(table.className.split(' ')).not.toContain('min-w-[460px]');
+    expect(table.querySelector('thead')!.className).toContain('max-sm:hidden');
+    const row = screen.getAllByTestId('severity-mapping-row')[0];
+    expect(row.className).toContain('max-sm:grid');
+    // the column names travel with the values (hidden from sm, where the header row shows them)
+    const captions = Array.from(row.querySelectorAll('span.sm\\:hidden')).map((x) => x.textContent);
+    expect(captions).toEqual(['Status', 'Impact', 'Severity', 'Default']);
+  });
+
+  it('not stacked (Settings): the table as before, no captions', () => {
+    render(<SeverityMappingTable value={DEFAULTS} defaults={DEFAULTS} readOnly />);
+    expect(screen.getByTestId('severity-mapping').className.split(' ')).toContain('min-w-[460px]');
+    expect(document.querySelectorAll('span.sm\\:hidden')).toHaveLength(0);
+  });
 });
 
 const PING_TYPES: Route = (_m, url) =>

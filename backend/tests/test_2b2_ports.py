@@ -623,3 +623,53 @@ async def test_link_port_names_resolved_at_read_time(rt, admin, agents) -> None:
     finally:
         await conn.close()
     assert {stored["a_port"], stored["b_port"]} == {"49", "10"}  # stored value kept
+
+
+async def test_ports_view_status_never_ahead_of_macs(rt, admin, agents, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A run that commits while GET .../ports is reading must not yield "not running,
+    last_run_at = the new run" next to the previous run's MACs (E2E 32-mac-presence flake,
+    infra run 47176797858: the poller took the stale MAC table as the new run's result)."""
+    from netmon.ports import read
+
+    dev = await _device(admin, agents, "aruba")
+    did = dev["id"]
+    await _refresh(rt, admin, did)
+    conn = await asyncpg.connect(_plain(rt.settings.database_url))
+    try:  # timestamps are serialised in whole seconds: make the next run visibly newer
+        await conn.execute(
+            "UPDATE port_inventory_status SET last_run_at = last_run_at - interval '1 hour' "
+            "WHERE device_id = $1",
+            did,
+        )
+    finally:
+        await conn.close()
+    before = (await admin.get(f"/api/devices/{did}/ports")).json()
+    assert _ports(before)[7]["mac_count"] == 1
+    await asyncio.to_thread(restart, agents, "aruba", sims.arubaos_records(drop_port7_mac=True))
+    try:
+        real = read.present_macs
+        fired = False
+
+        async def racing_present_macs(*a: Any, **kw: Any) -> Any:
+            nonlocal fired
+            out = await real(*a, **kw)  # the MACs as they were before the run
+            if not fired:
+                fired = True  # the whole run commits and finishes during this request
+                await rt.ports.refresh(did)
+                await rt.ports.idle()
+            return out
+
+        monkeypatch.setattr(read, "present_macs", racing_present_macs)
+        mid = (await admin.get(f"/api/devices/{did}/ports")).json()
+        assert fired
+        monkeypatch.setattr(read, "present_macs", real)
+        # the response holds the old MACs, so its status must still be the old run's
+        assert _ports(mid)[7]["mac_count"] == 1
+        assert mid["status"]["last_run_at"] == before["status"]["last_run_at"]
+        after = (await admin.get(f"/api/devices/{did}/ports")).json()
+        assert after["status"]["running"] is False
+        assert after["status"]["last_run_at"] > before["status"]["last_run_at"]
+        p7 = _ports(after)[7]
+        assert (p7["mac_count"], p7["macs"], p7["first_mac"]) == (0, [], None)
+    finally:
+        await asyncio.to_thread(restart, agents, "aruba", sims.arubaos_records())

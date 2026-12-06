@@ -595,9 +595,14 @@ export function applyAckToDashboard(
   const problems = d.problem_sensors.filter((x) => x.id !== sensorId);
   const acked = d.acknowledged_sensors.filter((x) => x.id !== sensorId);
   const wasAcked = d.acknowledged_sensors.some((x) => x.id === sensorId);
+  const wasProblem = problems.length !== d.problem_sensors.length;
+  // [1.8.1] the exact count (the list holds 20 at most) follows the move
+  const count = (delta: number) =>
+    d.problem_count === undefined ? {} : { problem_count: Math.max(0, d.problem_count + delta) };
   if (ack) {
     return {
       ...d,
+      ...count(wasProblem ? -1 : 0),
       problem_sensors: problems,
       acknowledged_sensors: [...acked, next],
       acknowledged_count: d.acknowledged_count + (wasAcked ? 0 : 1),
@@ -606,6 +611,7 @@ export function applyAckToDashboard(
   const stillProblem = next.status === 'down' || next.status === 'warning';
   return {
     ...d,
+    ...count((stillProblem ? 1 : 0) - (wasProblem ? 1 : 0)),
     problem_sensors: stillProblem ? [...problems, next] : problems,
     acknowledged_sensors: acked,
     acknowledged_count: Math.max(0, d.acknowledged_count - (wasAcked ? 1 : 0)),

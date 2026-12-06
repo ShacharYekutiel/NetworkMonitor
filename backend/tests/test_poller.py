@@ -22,13 +22,19 @@ async def _persist(rt, sid: int, raw: CheckResult, at: datetime | None = None): 
 
 
 async def test_processor_status_events_and_rollup(rt, admin: httpx.AsyncClient) -> None:  # type: ignore[no-untyped-def]
-    q: asyncio.Queue = asyncio.Queue()
-    rt.hub.listeners.append(q)
     root = await default_group_id(admin)
     dev = await make_device(admin, name="core-sw")
     s = await make_sensor(admin, dev["id"], "ping", name="Ping")
     sid = s["id"]
     await rt.publish_rollup_changes()  # baseline snapshot
+    # Listen only from here on. The background rollup loop (Runtime._rollup_loop) also
+    # publishes: woken by the setup above it diffs against the snapshot the previous test left
+    # behind (ids restart after TRUNCATE) and can broadcast this device as `unknown`; a run of
+    # it that loaded the inventory before the check below can also finish while this test's
+    # own publish_rollup_changes is loading. Every rollup broadcast carries the state of the
+    # inventory it loaded, so the newest state of the device / group is the LAST message.
+    q: asyncio.Queue = asyncio.Queue()
+    rt.hub.listeners.append(q)
 
     ev = await _persist(rt, sid, CheckResult(True, "", {"latency_ms": 1.8, "packet_loss_pct": 0}))
     assert ev.status == "up"
@@ -55,10 +61,12 @@ async def test_processor_status_events_and_rollup(rt, admin: httpx.AsyncClient) 
             {"key": "packet_loss_pct", "value": 0, "status": "up"},
         ],
     }
-    dstat = next(m for m in msgs if m["type"] == "device.status")["data"]
-    assert dstat["id"] == dev["id"] and dstat["status"] == "up"
-    gstat = next(m for m in msgs if m["type"] == "group.status")["data"]
-    assert gstat["id"] == root and gstat["status_counts"]["up"] == 1
+    dstat = [
+        m["data"] for m in msgs if m["type"] == "device.status" and m["data"]["id"] == dev["id"]
+    ][-1]
+    assert dstat["status"] == "up"
+    gstat = [m["data"] for m in msgs if m["type"] == "group.status" and m["data"]["id"] == root][-1]
+    assert gstat["status_counts"]["up"] == 1
 
     # threshold breach -> warning; then a failure -> down without measurements
     await _persist(rt, sid, CheckResult(True, "", {"latency_ms": 150, "packet_loss_pct": 0}))

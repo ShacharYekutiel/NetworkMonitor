@@ -40,10 +40,14 @@ function TestButton({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const m = useMutation({ mutationFn: () => endpoints.testForwarder(body()) });
+  // [race] body() is read in the click: the dialog fills its form in an effect, and a mutation gets
+  // its new function only after that commit's effects (the test went to the previous host)
+  const m = useMutation({
+    mutationFn: (b: Parameters<typeof endpoints.testForwarder>[0]) => endpoints.testForwarder(b),
+  });
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <Button size="sm" busy={m.isPending} disabled={disabled} onClick={() => m.mutate()}>
+      <Button size="sm" busy={m.isPending} disabled={disabled} onClick={() => m.mutate(body())}>
         {t('siem.test')}
       </Button>
       {m.data && <span className="text-xs text-status-up">{t('siem.testOk')}</span>}
@@ -52,7 +56,7 @@ function TestButton({
   );
 }
 
-function TargetModal({
+export function TargetModal({
   target,
   onClose,
   onSave,
