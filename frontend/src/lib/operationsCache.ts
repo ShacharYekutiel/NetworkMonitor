@@ -80,6 +80,33 @@ function wasActive(qc: QueryClient, op: Operation): boolean {
 /** A finish frame of an operation never seen running counts as live only this close to now. */
 export const RECENT_FINISH_MS = 10 * 60_000;
 
+// --- writes over an in-flight fetch ------------------------------------------------------------
+
+/**
+ * Applies `write` (a frame, or a seen / dismiss response) to the queries `filters` names. A fetch
+ * of those queries already in flight was answered from an older server state (its request may
+ * have left before the change), so its late result would silently undo the write, and no further
+ * frame comes to correct it (e.g. the unseen dot of another browser stays up). Such a fetch is
+ * cancelled first (its result is dropped) and the queries are refetched after the write.
+ */
+function writeOverFetch(
+  qc: QueryClient,
+  filters: { queryKey: readonly unknown[]; exact?: boolean },
+  write: () => void,
+): void {
+  const inFlight = qc.isFetching(filters) > 0;
+  if (inFlight) void qc.cancelQueries(filters);
+  write();
+  if (inFlight) void qc.invalidateQueries(filters);
+}
+
+/** Sets the caller's summary (badge, dot): the `operations.summary` frame and API responses. */
+export function setOperationSummary(qc: QueryClient, summary: OperationSummary): void {
+  writeOverFetch(qc, { queryKey: qkOps.summary, exact: true }, () =>
+    qc.setQueryData<OperationSummary>(qkOps.summary, summary),
+  );
+}
+
 // --- list patches -------------------------------------------------------------------------------
 
 function upsert(page: OperationsPage, op: Operation, sort: (a: Operation, b: Operation) => number) {
@@ -172,11 +199,13 @@ export function applyOperationMessage(qc: QueryClient, msg: OpsMessage, batch: B
       applyUpdate(qc, msg.data.operation, batch);
       break;
     case 'operations.summary':
-      qc.setQueryData<OperationSummary>(qkOps.summary, msg.data.summary);
+      setOperationSummary(qc, msg.data.summary);
       break;
     case 'operation.removed': {
       const match = matchSelection(msg.data);
-      patchFinishedPages(qc, (p) => remove(p, match));
+      writeOverFetch(qc, { queryKey: qkOps.finishedAll }, () =>
+        patchFinishedPages(qc, (p) => remove(p, match)),
+      );
       for (const [key, op] of qc.getQueriesData<Operation>({ queryKey: ['operations', 'detail'] }))
         if (op && match(op))
           qc.setQueryData<Operation>(key, { ...op, dismissed: true, seen: true });
@@ -200,8 +229,10 @@ export function applyOperationMessage(qc: QueryClient, msg: OpsMessage, batch: B
     case 'operations.seen': {
       const match = matchSelection(msg.data);
       const see = (op: Operation) => (match(op) && !op.seen ? { ...op, seen: true } : op);
-      patchFinishedPages(qc, (p) =>
-        p.items.some((x) => match(x) && !x.seen) ? { ...p, items: p.items.map(see) } : p,
+      writeOverFetch(qc, { queryKey: qkOps.finishedAll }, () =>
+        patchFinishedPages(qc, (p) =>
+          p.items.some((x) => match(x) && !x.seen) ? { ...p, items: p.items.map(see) } : p,
+        ),
       );
       for (const [key, op] of qc.getQueriesData<Operation>({ queryKey: ['operations', 'detail'] }))
         if (op && match(op) && !op.seen) qc.setQueryData<Operation>(key, see(op));

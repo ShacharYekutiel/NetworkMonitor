@@ -17,12 +17,11 @@ import {
   type Operation,
   type OperationSelection,
   type OperationStart,
-  type OperationSummary,
   type OperationsPage,
 } from '../api/operations';
 import { asBool, asEnum } from '../lib/prefs';
 import { EXPORTS_MODES, TOAST_PREFS, type ExportsMode, type ToastPref } from '../lib/operations';
-import { onOperationFinished, rememberActive } from '../lib/operationsCache';
+import { onOperationFinished, rememberActive, setOperationSummary } from '../lib/operationsCache';
 import { useAuth } from './auth';
 import { useAccountPref } from './prefs';
 
@@ -196,7 +195,7 @@ export function useDismissOperations() {
     mutationFn: (sel: OperationSelection) => opsApi.dismiss(sel),
     onMutate: (sel) => removeFromFinished(qc, sel),
     onSuccess: (r) => {
-      qc.setQueryData<OperationSummary>(qkOps.summary, r.summary);
+      setOperationSummary(qc, r.summary);
       void qc.invalidateQueries({ queryKey: qkOps.historyAll });
     },
     // the panel shows the server's list again
@@ -209,7 +208,7 @@ export function useMarkSeen() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (sel: OperationSelection) => opsApi.seen(sel),
-    onSuccess: (r) => qc.setQueryData<OperationSummary>(qkOps.summary, r.summary),
+    onSuccess: (r) => setOperationSummary(qc, r.summary),
   });
 }
 
