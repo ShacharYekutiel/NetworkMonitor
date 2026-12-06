@@ -358,10 +358,15 @@ class AlertEngine:
                     # [next] root first: apply_event locks the sensor's alert_state rows (and
                     # its device's incidents) and then INSERTs events / incidents referencing
                     # the device; a device delete cascades the other way (services.sensors.
-                    # lock_device_roots)
-                    from netmon.services.sensors import lock_device_roots
+                    # lock_device_roots). [1.9] Then the sensor (a sensor delete cascades to
+                    # its alert_state rows; the held events reference it), then the device's
+                    # incidents, then the rows (the order documented in lock_device_roots).
+                    from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
-                    await lock_device_roots(session, [event.get("device_id")])
+                    alive = await lock_device_roots(session, [event.get("device_id")])
+                    if not await lock_sensor_keys(session, [event["sensor_id"]]):
+                        return  # deleted meanwhile: its rows went with it (nothing to apply)
+                    await incidents.lock_incidents(session, alive)
                     min_due = None
                     parent_name = None
                     if event.get("new_status") == "down" and event.get("device_id") is not None:
@@ -865,11 +870,23 @@ class AlertEngine:
                         # [next] root first, as in the claim: the results UPDATE alert_state /
                         # device_incidents rows and then INSERT events referencing their
                         # devices; a device deleted meanwhile gets no event (its rows are gone)
-                        from netmon.services.sensors import lock_device_roots
+                        from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
                         alive = await lock_device_roots(
                             session,
                             {int(r.device_id) for r in rows} | {int(s.device_id) for s in isends},
+                        )
+                        # [1.9] then the sensors (their rows are updated below, the events
+                        # reference them; a sensor deleted meanwhile gets no event), then the
+                        # incidents, then the rows (services.sensors.lock_device_roots)
+                        alive_sensors = await lock_sensor_keys(
+                            session,
+                            {int(r.sensor_id) for r in rows}
+                            | {int(m) for s in isends for m in s.held_members},
+                            alerting_of_devices=alive,
+                        )
+                        await incidents.lock_incidents(
+                            session, alive, {s.incident_id for s in isends}
                         )
                         try:  # [notif-log] attempts and channel-level skips of this pass
                             entries = sendlog.entries(plans, rows, isends, channels, cfg)
@@ -882,11 +899,17 @@ class AlertEngine:
                             await _apply_results(session, p, now)
                         for s in isends:  # [grouping]
                             sent_events += await incidents.apply_incident_results(
-                                session, s, now, channels, alive=alive
+                                session, s, now, channels, alive=alive, alive_sensors=alive_sensors
                             )
                             inc_ids.add(s.incident_id)
                         sent_events += await _notification_sent_events(
-                            session, plans, rows, channels, now, alive=alive
+                            session,
+                            plans,
+                            rows,
+                            channels,
+                            now,
+                            alive=alive,
+                            alive_sensors=alive_sensors,
                         )
                         await session.commit()
                 if sent_events:
@@ -933,7 +956,7 @@ class AlertEngine:
         stale = now - timedelta(seconds=SENDING_STALE_S)
         params: dict[str, Any] = {"now": now, "lim": BATCH, "ready": ready, "stale": stale}
         async with self.rt.sessionmaker() as session:
-            from netmon.services.sensors import lock_device_roots
+            from netmon.services.sensors import lock_device_roots, lock_sensor_keys
 
             # [next] root first (services.sensors.lock_device_roots): this transaction locks
             # alert_state / device_incidents rows and then INSERTs rows with foreign keys to
@@ -978,6 +1001,11 @@ class AlertEngine:
                 ]
             locked = await lock_device_roots(session, cand | set(due_devices))
             due_devices = sorted(d for d in due_devices if d in locked)
+            # [1.9] then the sensors whose alert_state rows this claim may lock or update (a
+            # sensor delete cascades to them; the events reference the sensors), then the
+            # devices' incidents, and only then the rows (services.sensors.lock_device_roots)
+            await lock_sensor_keys(session, alerting_of_devices=locked)
+            await incidents.lock_incidents(session, locked)
             raw = (
                 (
                     await session.execute(
@@ -1953,13 +1981,16 @@ async def _notification_sent_events(
     now: datetime,
     *,
     alive: set[int] | None = None,
+    alive_sensors: set[int] | None = None,
 ) -> list[Any]:
     """[2b-3] One `notification_sent` event per successful send stage per rule (the device
-    timeline needs them). `alive`: the devices locked by the caller (None: no filter); a
-    deleted device gets no event."""
+    timeline needs them). `alive` / `alive_sensors`: the devices / sensors locked by the
+    caller (None: no filter); a deleted device or sensor gets no event."""
     out = []
     for p, r in zip(plans, rows, strict=True):
         if alive is not None and int(r.device_id) not in alive:
+            continue
+        if alive_sensors is not None and int(r.sensor_id) not in alive_sensors:
             continue
         for snd in p.sends:
             if not snd.ok:

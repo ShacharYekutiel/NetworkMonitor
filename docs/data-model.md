@@ -5944,8 +5944,11 @@ Index `ix_alert_rule_existing_actions_rule (rule_id, created_at DESC)`. Retentio
 
 ## [existing] Option (c): rows written
 
-Under the engine lock, one transaction; lock order: the rule row `FOR UPDATE`, the rule's `alert_state` rows
-ascending `sensor_id` `FOR UPDATE`, upserts ascending `sensor_id`. Per existing problem S:
+Under the engine lock, one transaction; lock order: the rule row `FOR UPDATE`, then **[1.9]** root first (architecture
+§1 "Lock order of the alerting writers"): the candidates' groups and devices `FOR KEY SHARE`, their sensors
+`FOR KEY SHARE` (ascending), then the rule's `alert_state` rows of those sensors ascending `sensor_id` `FOR UPDATE`,
+upserts ascending `sensor_id`. The candidates are read once without a lock (to know what to lock) and again under the
+locks, kept to the sensors locked. Per existing problem S:
 
 ```sql
 INSERT INTO alert_state (rule_id, sensor_id, status, event_id, problem_since, due_at,

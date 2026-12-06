@@ -66,10 +66,38 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 | RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. |
 | Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
-| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
+| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
+
+**[next] / [1.9] Lock order of the alerting writers** (docstring of `services.sensors.lock_device_roots`, the single
+reference). The deletes cascade root first — `DELETE groups` → devices → sensors → `alert_state`, `DELETE devices` →
+sensors → `alert_state`, `device_incidents`, `DELETE sensors` (DELETE /api/sensors/{id}, bulk delete) → its
+`alert_state` rows — and every transaction that touches alerting rows takes its locks in the same order:
+
+1. groups, then devices: `FOR KEY SHARE`, ascending ids (`lock_device_roots` / `lock_roots`);
+2. sensors, ascending ids, in one statement: `FOR KEY SHARE` for a transaction that only writes rows referencing them
+   (alert engine, existing problems: `lock_sensor_keys`, the sensors whose `alert_state` rows it may lock),
+   `FOR UPDATE` / `FOR NO KEY UPDATE` for one that changes them (acknowledge, chat acknowledge, poller, sensor delete);
+3. `device_incidents` (and their members), `FOR UPDATE` ascending ids (`alerts.incidents.lock_incidents`);
+4. `alert_state` rows (ascending, or `SKIP LOCKED` in the claim);
+5. the `INSERT`s / `UPDATE`s whose foreign keys take `FOR KEY SHARE` on rows of 1–3 (events, device incidents,
+   `alert_state` upserts), which the transaction already holds.
+
+A transaction never goes back up a level. Applied by: the engine status change (`_handle`: device, the sensor, the
+device's incidents, then `apply_event`), the claim (devices, the sensors with `alert_state` rows, their incidents,
+then the claim), the results (devices, sensors, incidents, then the updates; a device or sensor deleted meanwhile gets
+no event), existing problems "notify as new" (the rule, then the candidates' groups, devices and sensors, then their
+`alert_state` rows; before 1.9 the rows came first and deadlocked with `DELETE devices`), the device incident
+(un)acknowledge (device, **every sensor of the device `FOR UPDATE`**, then the incident: the engine holds its sensors'
+`FOR KEY SHARE` when it locks the incidents, so incident first would close a cycle with it), sensor (un)acknowledge /
+chat acknowledge (device, then the sensor) and the sensor deletes (group, device, the sensors `FOR UPDATE` ascending,
+then the `DELETE`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
+`FOR KEY SHARE` (the event's foreign key), the order opposite to `DELETE sensors` (40P01). The engine's own steps are
+also serialized by its in-process lock; the order matters against the API, the poller and the deletes. Reproducers:
+`tests/test_next_delete_alert_lock_order.py`, `test_next_delete_sensor_lock_order.py`,
+`test_next_delete_existing_problems_lock_order.py`.
 
 ### Libraries (fixed)
 FastAPI, uvicorn, SQLAlchemy 2 (async) + asyncpg, Alembic, pydantic v2 + pydantic-settings, PyJWT, argon2-cffi,

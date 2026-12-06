@@ -165,7 +165,33 @@ async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) ->
     Without it such a transaction holds a child row and waits for the device's FOR KEY SHARE
     while `DELETE FROM devices` holds the device row and waits for that child (its ON DELETE
     CASCADE): a deadlock (40P01). Returns the ids of the devices that still exist (a device
-    deleted meanwhile is not locked: the caller writes no row that references it)."""
+    deleted meanwhile is not locked: the caller writes no row that references it).
+
+    [1.9] The one lock order of every transaction that touches alerting rows (the order in
+    which the deletes cascade, root first):
+
+        groups -> devices -> sensors -> device_incidents -> alert_state -> events / inserts
+
+    1. groups, then devices: FOR KEY SHARE, ascending ids (this function, `lock_roots`);
+    2. sensors, ascending ids, in ONE statement per transaction: FOR KEY SHARE when the
+       transaction only writes rows that reference them (`lock_sensor_keys`: the alert engine,
+       existing problems), FOR UPDATE / FOR NO KEY UPDATE when it changes them (acknowledge,
+       poller, delete). Taken before any alert_state row of the sensor: `DELETE FROM sensors`
+       locks the sensor and then its alert_state rows (ON DELETE CASCADE), so a writer holding
+       such a row and only then taking the sensor's FOR KEY SHARE (an event's foreign key)
+       deadlocks with it;
+    3. device_incidents (and their members), FOR UPDATE ascending ids
+       (`alerts.incidents.lock_incidents`). After the sensors: the engine holds its sensors'
+       FOR KEY SHARE when it locks an incident, so the incident acknowledge locks the
+       device's sensors FOR UPDATE first and only then the incident (incident first, it
+       would hold the incident while waiting for a sensor the engine holds, and the engine
+       would wait for that incident);
+    4. alert_state rows, ascending (rule_id, sensor_id) or SKIP LOCKED;
+    5. then the INSERTs / UPDATEs whose foreign keys take FOR KEY SHARE on rows of 1-3,
+       which the transaction already holds.
+
+    A transaction may skip levels but never goes back up: once it holds a row of one level it
+    takes no new lock of a level above it."""
     ids = sorted({int(d) for d in device_ids if d is not None})
     if not ids:
         return set()
@@ -175,6 +201,39 @@ async def lock_device_roots(session: AsyncSession, device_ids: Iterable[int]) ->
         )
     ).scalars()
     return await _lock_groups_devices(session, {g for g in groups if g is not None}, set(ids))
+
+
+async def lock_sensor_keys(
+    session: AsyncSession,
+    sensor_ids: Iterable[int] = (),
+    *,
+    alerting_of_devices: Iterable[int] = (),
+) -> set[int]:
+    """[1.9] Level 2 of the lock order (`lock_device_roots`): FOR KEY SHARE on `sensor_ids`
+    and on every sensor of `alerting_of_devices` that has an alert_state row, ascending ids,
+    in one statement. Call it after `lock_device_roots` and before locking any alert_state
+    row (or device incident) of these sensors. FOR KEY SHARE conflicts only with a delete (or
+    a FOR UPDATE lock), not with a status / acknowledge update (FOR NO KEY UPDATE).
+
+    Returns the ids of the sensors that still exist (a sensor deleted meanwhile is not locked;
+    its alert_state rows went with it: the caller writes no row that references it)."""
+    ids = sorted({int(s) for s in sensor_ids if s is not None})
+    devs = sorted({int(d) for d in alerting_of_devices if d is not None})
+    if not ids and not devs:
+        return set()
+    return {
+        int(x)
+        for x in (
+            await session.execute(
+                text(
+                    "SELECT s.id FROM sensors s WHERE s.id = ANY(:s) OR (s.device_id = ANY(:d) "
+                    "AND EXISTS (SELECT 1 FROM alert_state a WHERE a.sensor_id = s.id)) "
+                    "ORDER BY s.id FOR KEY SHARE OF s"
+                ),
+                {"s": ids, "d": devs},
+            )
+        ).scalars()
+    }
 
 
 async def _lock_groups_devices(

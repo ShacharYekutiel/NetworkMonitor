@@ -80,11 +80,17 @@ async def persist(
     recheck_self = False
     async with rt.sessionmaker() as session:
         # [next] group -> device -> sensor, the order of a device / group delete (no deadlock
-        # with a delete running while this check is written; services.sensors.lock_roots)
+        # with a delete running while this check is written; services.sensors.lock_roots).
+        # [1.9] The sensor FOR NO KEY UPDATE (a check changes no key): it still excludes other
+        # writers of the sensor and a delete, but not the FOR KEY SHARE the alert engine /
+        # existing-problems action take on the sensors whose alert rows they write (lock
+        # order: services.sensors.lock_device_roots), so a check never waits for them.
         if not await lock_roots(session, [sensor_id]):
             return None
         sensor = (
-            await session.execute(select(Sensor).where(Sensor.id == sensor_id).with_for_update())
+            await session.execute(
+                select(Sensor).where(Sensor.id == sensor_id).with_for_update(key_share=True)
+            )
         ).scalar_one_or_none()
         if sensor is None:
             return None
