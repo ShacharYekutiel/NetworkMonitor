@@ -14,7 +14,7 @@ import {
   type Settings,
   type Settings3b,
 } from '../../api/types';
-import { compactTokens, formatCost, parseCidrs, pctTone } from '../../lib/assistant';
+import { compactTokens, formatCost, kbReentry, parseCidrs, pctTone } from '../../lib/assistant';
 import { featureHints, featuresFromSettings } from '../../lib/features';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
@@ -46,6 +46,7 @@ import {
   FieldGroup,
   Input,
   Loading,
+  Notice,
   Select,
   TAG,
   TAG_TONE,
@@ -920,7 +921,14 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
 
 let kbSessionTest: { key: string; id: string; expires: number } | null = null;
 
-export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
+export function KnowledgeCard({
+  assistantKey,
+  conn,
+}: {
+  assistantKey: string;
+  /** the assistant connection (its stored credentials sign the KB calls) */
+  conn?: AssistantSettings;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -935,9 +943,14 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
     description: '',
   });
   const [result, setResult] = useState<KnowledgeTestResult | null>(null);
+  // owner decision: a new or changed KB endpoint needs the connection's stored secret again
+  const [secret, setSecret] = useState('');
+  const [token, setToken] = useState('');
   const [, force] = useState(0);
   useEffect(() => {
     if (!q.data) return;
+    setSecret('');
+    setToken('');
     setF({
       id: q.data.knowledge_base_id ?? '',
       region: q.data.region ?? '',
@@ -947,6 +960,13 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
       description: q.data.description ?? '',
     });
   }, [q.data]);
+  const reentry = kbReentry(q.data?.endpoint_url, f.endpoint, conn);
+  const tokenValue = token.replace(/\s+/g, '');
+  const reentryBlocked =
+    reentry.includes('certificate') ||
+    reentry.includes('csr') ||
+    (reentry.includes('secret_access_key') && !secret) ||
+    (reentry.includes('session_token') && !tokenValue);
   const input = (): KnowledgeInput => ({
     knowledge_base_id: f.id.trim(),
     region: f.region.trim() || null,
@@ -954,6 +974,8 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
     results: Number(f.results),
     min_score: Number(f.minScore),
     description: f.description.trim(),
+    ...(reentry.includes('secret_access_key') && secret ? { secret_access_key: secret } : {}),
+    ...(reentry.includes('session_token') && tokenValue ? { session_token: tokenValue } : {}),
   });
   const errs = {
     id: !/^[0-9A-Z]{10}$/.test(f.id.trim()),
@@ -1051,6 +1073,44 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
               placeholder="https://bedrock-agent-runtime.us-east-1.amazonaws.com"
             />
           </Field>
+          {reentry.includes('secret_access_key') && (
+            <Field
+              label={t('assistant.settings.secretKey')}
+              required
+              hint={<span className="text-status-warning">{t('assistant.kb.reentry.secret')}</span>}
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                aria-required
+                dir="ltr"
+                data-testid="kb-secret-access-key"
+              />
+            </Field>
+          )}
+          {reentry.includes('session_token') && (
+            <Field
+              label={t('assistant.settings.sessionToken')}
+              required
+              hint={
+                <span className="text-status-warning">
+                  {t('assistant.kb.reentry.sessionToken')}
+                </span>
+              }
+            >
+              <Input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                aria-required
+                dir="ltr"
+                data-testid="kb-session-token"
+              />
+            </Field>
+          )}
           <Field label={t('assistant.kb.results')} hint={err(errs.results, '1–10')}>
             <Input
               type="number"
@@ -1084,12 +1144,23 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
             />
           </Field>
         </div>
+        {(reentry.includes('certificate') || reentry.includes('csr')) && (
+          <Notice tone="warning" className="text-[13.5px]">
+            <span data-testid="kb-reentry-certificate">
+              {t(
+                reentry.includes('certificate')
+                  ? 'assistant.kb.reentry.certificate'
+                  : 'assistant.kb.reentry.csr',
+              )}
+            </span>
+          </Notice>
+        )}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button
             onClick={() => save.mutate({ ...input(), ...(testId ? { test_id: testId } : {}) })}
             busy={save.isPending}
-            disabled={invalid}
+            disabled={invalid || reentryBlocked}
           >
             {t('common.save')}
           </Button>
@@ -1098,7 +1169,7 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
           <Button
             onClick={() => test.mutate({ input: input(), key })}
             busy={test.isPending}
-            disabled={invalid}
+            disabled={invalid || reentryBlocked}
             data-testid="kb-test"
           >
             {t('assistant.kb.test')}
@@ -1148,7 +1219,7 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
               }
               label={t('features.name.ai_knowledge')}
               busy={toggle.isPending}
-              disabled={!enabled && (!testId || invalid)}
+              disabled={!enabled && (!testId || invalid || reentryBlocked)}
             />
             <span className="text-sm font-medium">{t('features.name.ai_knowledge')}</span>
             <span className={cx('text-xs', enabled ? 'text-status-up' : 'text-ink-muted')}>
@@ -1221,6 +1292,7 @@ export function AssistantSettingsTab({ settings }: { settings: Settings }) {
       <div id="as-kb">
         <KnowledgeCard
           assistantKey={`${s.auth_mode}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
+          conn={s}
         />
       </div>
     </div>

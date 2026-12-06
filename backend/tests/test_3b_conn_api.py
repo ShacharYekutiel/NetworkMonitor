@@ -370,6 +370,8 @@ async def test_roles_anywhere_upload_and_session_cache(
 ) -> None:
     c = env
     await feats(c, audit=True)
+    # endpoint URLs are saved before the key is uploaded (credentials_required_for_endpoint_change)
+    assert (await c.put("/api/assistant/settings", json=conn(mock, "roles_anywhere"))).is_success
     r = await upload(
         c,
         {
@@ -446,6 +448,7 @@ async def test_roles_anywhere_upload_and_session_cache(
 async def test_csr_generate_and_upload(env: httpx.AsyncClient, mock: Any) -> None:
     c = env
     await feats(c, audit=True)
+    assert (await c.put("/api/assistant/settings", json=conn(mock, "roles_anywhere"))).is_success
     r = await c.post(
         "/api/assistant/cert/csr",
         json={"common_name": "netmonitor-bedrock.example.net", "key_type": "ec"},
@@ -583,7 +586,13 @@ async def test_knowledge_base_and_models(rt: Runtime, env: httpx.AsyncClient, mo
     assert r.status_code == 422 and r.json()["error"]["code"] == "assistant_test_required"
     assert (await c.post("/api/assistant/knowledge/test", json={})).status_code == 409
     await enable(c, conn(mock, endpoint_url=mock.url))
-    await c.put("/api/assistant/knowledge", json={"endpoint_url": mock.url})
+    # the KB endpoint receives Retrieve calls signed with the stored secret: entered again
+    r = await c.put("/api/assistant/knowledge", json={"endpoint_url": mock.url})
+    assert r.json()["error"]["code"] == "credentials_required_for_endpoint_change"
+    r = await c.put(
+        "/api/assistant/knowledge", json={"endpoint_url": mock.url, "secret_access_key": SECRET}
+    )
+    assert r.status_code == 200, r.text
     res = (await c.post("/api/assistant/knowledge/test", json={})).json()
     assert res["ok"] and res["results"] >= 1 and res["test_id"], res
     r = await c.put("/api/assistant/knowledge", json={"enabled": True, "test_id": res["test_id"]})

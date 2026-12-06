@@ -2245,6 +2245,7 @@ except the preparation endpoints listed in data-model § [3b] Feature toggles; a
 | HTTP | code | When / `message` (en; he in i18n) |
 |---|---|---|
 | 422 | `assistant_test_required` | Enabling (or changing a connection field while ON) without a valid `test_id`: "Run a successful Test connection first" |
+| 422 | `credentials_required_for_endpoint_change` | An endpoint URL changed while stored credentials are kept (rule under "[3b] Assistant settings, test, certificate"); `details: [{"loc": ["body", "<field>"], "msg"}]`, field names only |
 | 422 | `feature_dependency` | `assistant` ON while `audit` is OFF, or `audit` OFF while `assistant` is ON (`details: [{"feature": "assistant", "requires": "audit"}]`) |
 | 409 | `feature_idle` | AI feature ON but a dependency is missing (see above) |
 | 409 | `assistant_busy` | This user already has a running question (`details: [{"message_id": 340}]`) |
@@ -2355,15 +2356,41 @@ type AssistantTestResult = { ok: boolean; test_id: string | null; expires_at: st
 | Method & path | Request | Response |
 |---|---|---|
 | `GET /api/assistant/settings` | — | `AssistantSettings` (allowed while OFF) |
-| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
-| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
+| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 credentials_required_for_endpoint_change` (rule below; checked before `assistant_test_required`); `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
+| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `422 credentials_required_for_endpoint_change` when `settings` carry an endpoint URL that is not saved (rule below; nothing is sent); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
 | `POST /api/assistant/cert` | `multipart/form-data`: `file` (PEM cert[+chain] or `.pfx`/`.p12`, ≤ 64 KiB), `key` (PEM, optional with PEM), `password` (optional) | `200 CertInfo`; `422 invalid_certificate` / `invalid_private_key` / `key_mismatch`; audited `assistant.cert_upload` (metadata) — refused `409 conflict` when host files are configured |
 | `DELETE /api/assistant/cert` | — | `204`; `409 conflict` while `assistant` is ON with `auth_mode = roles_anywhere`; audited |
 | `POST /api/assistant/cert/csr` | `{"common_name": "netmonitor-bedrock.example.net", "key_type": "rsa" \| "ec", "key_size": 2048 \| 3072 \| 4096 \| 256 \| 384 \| null, "organization": null, "organizational_unit": null}` | `200 {"subject", "created_at", "pem"}` — key generated and kept on the server (encrypted, never returned); replaces a pending CSR; `409 conflict` with host files; audited `assistant.csr_create`. Then `POST /api/assistant/cert` with only `file` (the issued certificate) uses the pending key (`422 key_mismatch` when it does not match) and clears the CSR |
 | `GET /api/assistant/cert/csr` | — | `200 application/pkcs10` (`attachment; filename="netmonitor-bedrock.csr"`); `404` when none |
 | `DELETE /api/assistant/cert/csr` | — | `204` (discard the pending CSR and its key); audited `assistant.csr_delete` |
-| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}` |
+| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}`; `422 credentials_required_for_endpoint_change` as for the test |
 | `GET /api/assistant/status` | — (409 while `assistant` is OFF) | `{"state", "state_error", "tools": [{"name": "search_syslog", "available": false, "reason": "feature_off:syslog"}], "features": [{"name": "ai_correlation", "enabled": true, "idle_reason": null, "status_line": "2 open incidents"}], "me": {"questions_today": 3, "daily_limit": 50, "running_message_id": null}, "month": UsageMonthSummary, "chat_models": ChatModel[] /* = chat_models_effective */, "default_model_id": "us.anthropic…" \| null}` |
+
+**Endpoint change → stored credentials entered again (owner decision, as for AWS connections in 1.9.0).** Stored
+credentials are never used against an endpoint URL that was not saved together with them: the requests signed with
+them (Bedrock calls, Roles Anywhere `CreateSession`, Knowledge Base `Retrieve`) and the session token reach the
+endpoint, and a signed request can be replayed to AWS within its validity window. So an admin without the key must
+not be able to point an endpoint at their own host. `PUT /api/assistant/settings`, `POST /api/assistant/test` and
+`POST /api/assistant/models` answer `422 credentials_required_for_endpoint_change` when
+- `endpoint_url`, `control_endpoint_url` or `ra_endpoint_url` is **added or changed** (compared case-insensitively
+  without a trailing slash), or `auth_mode` changes to one that uses stored material it did not use before while
+  any endpoint URL (the Knowledge Base `endpoint_url` included) is configured, **and**
+- the auth mode uses stored material that the request does not enter again: `access_key` → `secret_access_key`
+  (when stored) and `session_token` (when stored; `""` clears it, which also satisfies the rule);
+  `roles_anywhere` → the uploaded certificate key (`certificate`) and a pending CSR key (`csr`). These cannot travel
+  in a `PUT`: delete the certificate (or the CSR), save the endpoint change, then upload the certificate and its key
+  again (or generate a new CSR).
+
+`PUT /api/assistant/knowledge` and `POST /api/assistant/knowledge/test` apply the same rule to the Knowledge Base
+`endpoint_url` (added or changed) with the material of the assistant connection: they accept the write-only
+`secret_access_key` and `session_token`, which must equal the stored ones (never stored or audited by these
+endpoints); `certificate` / `csr` as above.
+
+`message` names the fields to enter again; `details: [{"loc": ["body", "<field>"], "msg": "<what to do>"}]`, field
+names only, never values. Removing endpoint URLs only (back to the AWS defaults) never needs re-entry.
+`default_chain` has no stored material and is not affected, nor are host certificate files
+(`NETMON_AWS_RA_*_FILE`). A test whose `settings` carry their own `secret_access_key` (and `session_token` when one
+is stored) is not affected.
 
 ### [3b] Ask, stream, conversations
 | Method & path | Request | Response |
@@ -2535,8 +2562,8 @@ Tool errors are sent with `"status": "error"` and the error envelope as `json`. 
 | `POST /api/assistant/template-drafts` | `ai_template_drafts` | `{"walk_id": 5, "template_id": "acme_x100" \| null, "notes": "…" \| null}` | `200 TemplateDraft` (≤ 90 s; `yaml: ""` + `cannot_draft` when no template is possible); audited `assistant.template_draft` |
 | `POST /api/device-templates/user` | **always available** (admin, not an assistant endpoint; API tokens refused) | `{"yaml": "…" (≤ 256 KiB), "overwrite": false}` | `201 {"template": DeviceTemplate, "file": "acme/acme_x100.yaml", "library": TemplateLibraryStatus}`; `422 invalid_template`; `409 template_exists`; registry reloaded, `templates.reloaded` WS; audited `device_template.create_user` |
 | `GET /api/assistant/knowledge` | (prepare: allowed while `ai_knowledge` OFF; needs `assistant` settings) | — | `{"enabled": false, "knowledge_base_id": "…", "region": null, "endpoint_url": null, "results": 5, "min_score": 0, "description": "…", "last_test": {…} \| null}` |
-| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` | same shape; `422 assistant_test_required` for OFF→ON or KB field change while ON |
-| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; audited `assistant.kb_test` |
+| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` (+ write-only `secret_access_key`, `session_token`: see "Endpoint change → stored credentials entered again") | same shape; `422 credentials_required_for_endpoint_change` when `endpoint_url` is added or changed without the connection's stored credentials; `422 assistant_test_required` for OFF→ON or KB field change while ON |
+| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` (+ the same write-only fields) | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; `422 credentials_required_for_endpoint_change` as for the PUT (nothing is sent); audited `assistant.kb_test` |
 | `GET /api/assistant/usage` | (allowed while `assistant` OFF) | Query `month` (`YYYY-MM`, default current) | `UsageReport` |
 
 ```ts

@@ -299,6 +299,10 @@ class KnowledgeFields(_Strict):
     results: int | None = Field(default=None, ge=1, le=10)
     min_score: float | None = Field(default=None, ge=0, le=1)
     description: str | None = Field(default=None, max_length=300)
+    # write-only, never stored here: the assistant connection's stored secret / session token,
+    # entered again when the KB endpoint changes (`credentials_required_for_endpoint_change`)
+    secret_access_key: str | None = Field(default=None, max_length=256)
+    session_token: str | None = Field(default=None, max_length=SESSION_TOKEN_MAX)
 
     _kb = field_validator("knowledge_base_id")(_opt(KB_ID_RE, "Knowledge Base id"))
     _region = field_validator("region")(_opt(REGION_RE, "AWS region"))
@@ -309,6 +313,11 @@ class KnowledgeFields(_Strict):
         if v is None:
             return v
         return v.strip().rstrip("/") or None
+
+    @field_validator("session_token")
+    @classmethod
+    def _token(cls, v: str | None) -> str | None:
+        return v if v is None else "".join(v.split())
 
 
 class KnowledgeSettingsIn(KnowledgeFields):

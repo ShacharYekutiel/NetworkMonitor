@@ -535,6 +535,10 @@ export type KnowledgeInput = {
   results: number;
   min_score: number;
   description: string;
+  /** write-only: the connection's stored secret / session token, entered again when the KB
+   *  endpoint changes (`credentials_required_for_endpoint_change`); never stored by the KB */
+  secret_access_key?: string;
+  session_token?: string;
 };
 export type KnowledgeTestResult = {
   ok: boolean;

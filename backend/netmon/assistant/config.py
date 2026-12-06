@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -538,6 +539,118 @@ def kb_field_errors(kb: dict[str, Any], *, test_mode: bool) -> list[dict[str, An
     if e:
         errs.append({"loc": ["body", "endpoint_url"], "msg": e})
     return errs
+
+
+# ---------------------------------------------------------------- endpoint change re-entry (pure)
+REENTRY_CODE = "credentials_required_for_endpoint_change"
+ENDPOINT_FIELDS = ("endpoint_url", "control_endpoint_url", "ra_endpoint_url")
+# Stored credential material per auth mode, and the input that re-enters it. Requests signed
+# with it (Bedrock calls, Roles Anywhere `CreateSession`, KB `Retrieve`) and the session token
+# reach the endpoint, and a signed request can be replayed to AWS within its validity window.
+# `certificate` / `csr` cannot travel in a PUT: delete, save the endpoint change, upload again.
+REENTRY_MATERIAL: dict[str, tuple[tuple[str, str], ...]] = {
+    "access_key": (
+        ("secret_access_key_enc", "secret_access_key"),
+        ("session_token_enc", "session_token"),
+    ),
+    "roles_anywhere": (("ra_key_enc", "certificate"), ("ra_csr_key_enc", "csr")),
+}
+REENTRY_MSG = {
+    "secret_access_key": "enter the secret access key again",
+    "session_token": "enter the session token again (or clear it)",
+    "certificate": "delete the stored certificate, save the endpoint change, then upload the "
+    "certificate and its key again",
+    "csr": "delete the pending CSR, save the endpoint change, then generate a new CSR",
+}
+
+
+def endpoint_urls(cfg: dict[str, Any], kb: dict[str, Any] | None = None) -> dict[str, str]:
+    """Configured endpoint overrides (`field -> URL`, lower case, no trailing slash); the KB
+    endpoint as `kb.endpoint_url`."""
+    out = {f: str(cfg[f]).strip().rstrip("/").lower() for f in ENDPOINT_FIELDS if cfg.get(f)}
+    if kb and kb.get("endpoint_url"):
+        out["kb.endpoint_url"] = str(kb["endpoint_url"]).strip().rstrip("/").lower()
+    return out
+
+
+def endpoints_changed(before: dict[str, str], after: dict[str, str]) -> bool:
+    """An override was added or its URL changed (a removed one, back to AWS, is no change)."""
+    return any(before.get(k) != url for k, url in after.items())
+
+
+def stored_credentials(cfg: dict[str, Any], *, host_files: bool = False) -> list[str]:
+    """Input names of the stored material the auth mode of `cfg` uses (host certificate files
+    take precedence over the upload and are not stored material)."""
+    if cfg.get("auth_mode") == "roles_anywhere" and host_files:
+        return []
+    pairs = REENTRY_MATERIAL.get(str(cfg.get("auth_mode")), ())
+    return [name for stored, name in pairs if cfg.get(stored)]
+
+
+def reentry_required(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    fields: dict[str, Any],
+    *,
+    kb: dict[str, Any] | None = None,
+    host_files: bool = False,
+) -> list[str]:
+    """Owner decision: stored credentials are never used against an endpoint URL that was not
+    saved with them. `before` = stored settings, `after` = with this request's `fields`
+    merged, `kb` = the stored Knowledge Base settings. Returns the inputs to enter again in
+    the same request (empty = allowed):
+
+    - an endpoint URL is added or changed and stored material the new auth mode uses is not
+      entered in this request; or
+    - the auth mode changes so that stored material it did not use before is now used while
+      any endpoint override (KB included) is configured (switching away and back).
+
+    Removing overrides only, and `default_chain`, never need re-entry."""
+    changed = endpoints_changed(endpoint_urls(before), endpoint_urls(after))
+    has_overrides = bool(endpoint_urls(after, kb))
+    used_before = set(stored_credentials(before, host_files=host_files))
+    out: list[str] = []
+    for name in stored_credentials(after, host_files=host_files):
+        if fields.get(name) is not None:  # entered (or cleared) in this request
+            continue
+        if changed or (name not in used_before and has_overrides):
+            out.append(name)
+    return out
+
+
+def kb_reentry_required(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    cfg: dict[str, Any],
+    fields: dict[str, Any],
+    secret_key: str,
+    *,
+    host_files: bool = False,
+) -> list[str]:
+    """The Knowledge Base `endpoint_url` receives `Retrieve` calls signed with the assistant
+    connection's credentials. An added or changed KB endpoint needs that material entered
+    again in the same request; the KB has no credentials of its own, so an entered secret /
+    session token must equal the stored one (compared in constant time)."""
+    if not endpoints_changed(endpoint_urls({}, before), endpoint_urls({}, after)):
+        return []
+    out: list[str] = []
+    for name in stored_credentials(cfg, host_files=host_files):
+        given = fields.get(name)
+        if name not in SECRET_INPUTS or not given:
+            out.append(name)
+            continue
+        stored_field, aad = SECRET_INPUTS[name]
+        try:
+            plain = decrypt_opt(secret_key, cfg.get(stored_field), aad) or ""
+        except Unreadable:
+            plain = ""
+        if not plain or not hmac.compare_digest(plain.encode(), str(given).encode()):
+            out.append(name)
+    return out
+
+
+def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
+    return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
 
 
 # ---------------------------------------------------------------- endpoints (pure)
