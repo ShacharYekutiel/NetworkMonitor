@@ -5,11 +5,12 @@ name: CI
 # - push to ANY branch (not tags: release.yml handles v* tags; branch deletions run nothing).
 # - pull_request ONLY for pull requests from forks. A pull request from a branch of this repository is
 #   already covered by the push run of its head commit: check runs attach to the commit SHA and the main
-#   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts;
-#   app GitHub Actions, any event) are satisfied by them. Such a pull request still starts this workflow
-#   (no trigger filter exists for forks) but every job is skipped and named "... (same-repo PR, see the
-#   push run)", so a skipped run can never stand in for a required check of the push run. (Matrix jobs,
-#   e.g. the backend shards, keep their plain name: they never carry a required name. The required
+#   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts,
+#   script runner (windows); app GitHub Actions, any event) are satisfied by them. Such a pull request
+#   still starts this workflow (no trigger filter exists for forks) but every job is skipped and named
+#   "... (same-repo PR, see the push run)", so a skipped run can never stand in for a required check of
+#   the push run. (Matrix jobs, e.g. the backend shards, keep their plain name: they never carry a
+#   required name. The required
 #   "backend (...)" checks are the aggregator jobs, which follow the rule like every plain job.)
 # No path filters: these jobs are required status checks, and a required check that never runs on the
 # head commit (a docs-only push) blocks the merge.
@@ -660,10 +661,11 @@ jobs:
   # stdlib-only, so netmon is installed without its dependencies and pytest runs with
   # --noconftest (tests/conftest.py needs PostgreSQL and the Linux stack): Windows tests must
   # not use its fixtures and their modules must import on Windows.
-  # Independent of the backend shards and their aggregators (not a required check), so its
-  # duration never holds up the main gate. No secrets. The hosted VM is disposable and runs
-  # elevated, hence NETMON_SPIKE_WINDOWS_SERVICE=1 (the tests create and delete throwaway
-  # services and a SYSTEM scheduled task). What a hosted runner cannot cover is owner item 57;
+  # Independent of the backend shards and their aggregators, so its duration never holds up the
+  # backend checks. It is gated through the aggregator `script-runner-windows-gate` below
+  # (REQUIRED check "script runner (windows)"), not by its own name. No secrets. The hosted VM
+  # is disposable and runs elevated, hence NETMON_SPIKE_WINDOWS_SERVICE=1 (the tests create and
+  # delete throwaway services and a SYSTEM scheduled task). What a hosted runner cannot cover is owner item 57;
   # the job summary lists it with every skipped test.
   # ---------------------------------------------------------------------------
   script-runner-windows:
@@ -750,6 +752,30 @@ jobs:
           path: ${{ runner.temp }}/windows-junit.xml
           retention-days: 7
           if-no-files-found: ignore
+
+  # REQUIRED check "script runner (windows)" (main ruleset; network lead, after two green runs in a
+  # row: 266ac85, 41ce0a7). The same pattern as the backend aggregators: `always()` makes it run
+  # whatever happened to script-runner-windows, and it passes only if that job succeeded (skipped,
+  # cancelled, timed out or failed -> this check fails). Skipped-PR naming rule (top of this file):
+  # on a same-repo PR it is skipped and named "... (same-repo PR, see the push run)", so that skip
+  # never stands in for the push run's check. No path filters (none in this workflow): the job runs
+  # on every push, docs-only included.
+  script-runner-windows-gate:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'script runner (windows) (same-repo PR, see the push run)' || 'script runner (windows)' }}
+    needs: [script-runner-windows]
+    if: *backend-aggregate-if
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: script-runner-windows succeeded
+        env:
+          RESULT: ${{ needs.script-runner-windows.result }}
+        run: |
+          echo "script-runner-windows: $RESULT"
+          if [ "$RESULT" != success ]; then
+            echo "::error::script-runner-windows did not succeed: $RESULT"
+            exit 1
+          fi
 
   # ---------------------------------------------------------------------------
   # [infra-F0] Infrastructure-line Playwright specs (tests/e2e/specs/iNN-*) through the
