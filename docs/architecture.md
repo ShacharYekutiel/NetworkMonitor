@@ -93,7 +93,10 @@ no event), existing problems "notify as new" (the rule, then the candidates' gro
 (un)acknowledge (device, **every sensor of the device `FOR UPDATE`**, then the incident: the engine holds its sensors'
 `FOR KEY SHARE` when it locks the incidents, so incident first would close a cycle with it), sensor (un)acknowledge /
 chat acknowledge (device, then the sensor) and the sensor deletes (group, device, the sensors `FOR UPDATE` ascending,
-then the `DELETE`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
+then the `DELETE`), **[1.9]** the port importance mark (`PUT …/ports/{if}/importance`: group, device first, then the
+`port_importance_overrides` row — a child of the device — and the port's sensors `FOR UPDATE` / `DELETE`; before,
+the unmark held the override row and then the sensor while `DELETE devices` / `groups` cascades sensors → override
+rows, `tests/test_next_port_unmark_lock_order.py`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
 `FOR KEY SHARE` (the event's foreign key), the order opposite to `DELETE sensors` (40P01). The engine's own steps are
 also serialized by its in-process lock; the order matters against the API, the poller and the deletes. Reproducers:
 `tests/test_next_delete_alert_lock_order.py`, `test_next_delete_sensor_lock_order.py`,

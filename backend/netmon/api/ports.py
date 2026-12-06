@@ -30,6 +30,7 @@ from netmon.schemas.ports import (
 )
 from netmon.services import audit
 from netmon.services import settings as settings_svc
+from netmon.services.sensors import lock_device_roots
 from netmon.services.serialize import sensor_out
 from netmon.services.status import load_inventory
 
@@ -382,7 +383,9 @@ async def put_connected_kind(
         )
     await session.commit()
     _, _, ports = await _port_rows(rt, session, device_id)
-    out = next(p for p in ports if p["if_index"] == if_index)
+    out = next((p for p in ports if p["if_index"] == if_index), None)
+    if out is None:  # [1.9] committed, then the device was deleted before this read
+        raise not_found("Port")
     if old != body.kind:  # open ports views / port modals refetch
         rt.hub.broadcast(
             "ports.updated",
@@ -472,6 +475,12 @@ async def put_port_importance(
     from netmon.templates.apply import device_lock
 
     async with device_lock(device_id):  # no duplicate with a concurrent apply / mark
+        # [1.9] root first for the whole transaction (services.sensors.lock_device_roots):
+        # group, device FOR KEY SHARE before the override row (a child of the device) and the
+        # port's sensors (FOR UPDATE / DELETE in mark_sensor.apply). Without it the unmark held
+        # the override row, then the sensor, while DELETE devices / groups cascades sensors ->
+        # override rows: a deadlock (tests/test_next_port_unmark_lock_order.py).
+        await lock_device_roots(session, [device_id])
         d, port, old = await _importance_target(session, device_id, if_index)
         eff = await mark_sensor.plan(session, device_id, port, old, body.important, dry_run=False)
         if body.important is None:
@@ -512,7 +521,9 @@ async def put_port_importance(
     if ingest is not None:
         ingest.ports.pop(device_id, None)  # the cached link-down port set
     _, _, ports = await _port_rows(rt, session, device_id)
-    out = next(p for p in ports if p["if_index"] == if_index)
+    out = next((p for p in ports if p["if_index"] == if_index), None)
+    if out is None:  # [1.9] committed, then the device was deleted before this read
+        raise not_found("Port")
     changed = eff.sensor_created or eff.impact_raised or eff.sensor_deleted
     if old != body.important or changed:
         rt.hub.broadcast(
