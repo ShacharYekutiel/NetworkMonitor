@@ -4,8 +4,8 @@
 // reports, account, the NOC kiosk page, the /ack page, the login page in Hebrew); the security
 // headers are present; a logout kills the cookie server-side; the Security settings card saves.
 import { randomUUID } from 'node:crypto';
-import { expect, request as pwRequest, test, type BrowserContext, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, HTTP_TARGET_URL, apiAs, defaultGroupId, loginViaApi, uid, waitForSensor } from '../lib/helpers';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { ADMIN, Api, BASE_URL, HTTP_TARGET_URL, apiAs, defaultGroupId, loginViaApi, uid, waitForSensor, newApiContext } from '../lib/helpers';
 
 type Violation = { page: string; text: string };
 
@@ -58,7 +58,7 @@ test.afterAll(async () => {
 });
 
 test('security headers on the SPA, the API and error answers', async () => {
-  const anon = await pwRequest.newContext({ baseURL: BASE_URL });
+  const anon = await newApiContext({ baseURL: BASE_URL });
   for (const path of ['/', '/login', '/noc', '/ack', '/api/health', '/api/health/details', '/api/setup/status', '/api/devices', '/api/nope']) {
     const r = await anon.get(path);
     const h = r.headers();
@@ -228,7 +228,7 @@ test('pentest reproduction: the cookie is dead after logout; the other browser s
   await pa.getByRole('button', { name: new RegExp(ADMIN.username) }).click();
   await pa.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(pa).toHaveURL(/\/login$/, { timeout: 15_000 });
-  const thief = await pwRequest.newContext({
+  const thief = await newApiContext({
     baseURL: BASE_URL,
     extraHTTPHeaders: { Cookie: `netmon_session=${stolen}` },
   });

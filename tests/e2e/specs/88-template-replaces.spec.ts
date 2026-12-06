@@ -1,7 +1,7 @@
-import { expect, request, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid } from '../lib/helpers';
+import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid, newApiContext } from '../lib/helpers';
 import { ensureGroup, raw, snmpCreds } from '../lib/lab';
 import { T } from '../lib/lab2b2';
 import { features, setFeatures } from '../lib/lab3';
@@ -77,7 +77,7 @@ async function shotPage(browser: Browser, lang: 'en' | 'he'): Promise<Page> {
  * (screenshots, the run): a request on its pooled keep-alive socket can race the server closing it
  * (uvicorn's 5 s keep-alive timeout) and fail with ECONNRESET before it reaches the server. */
 async function languageEn(page: Page): Promise<void> {
-  const ctx = await request.newContext({ baseURL: BASE_URL, storageState: await page.context().storageState() });
+  const ctx = await newApiContext({ baseURL: BASE_URL, storageState: await page.context().storageState() });
   try {
     const r = await ctx.patch('/api/auth/me', { data: { language: 'en' } });
     expect(r.status(), await r.text()).toBe(200);
