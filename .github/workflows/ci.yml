@@ -37,7 +37,7 @@ jobs:
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # ~27.5 min of pytest on a typical runner; 30 timed out on a slow one (as [infra-S1])
     strategy:
       fail-fast: false
       matrix:
