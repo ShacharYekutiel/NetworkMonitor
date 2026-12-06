@@ -570,8 +570,11 @@ async def confirm(
     lang: str,
 ) -> dict[str, int]:
     """Apply the admin's choices for the servers of the current preview (the S6 rules; lead's
-    decisions 2 and 3). `422 unknown_server` for a name not in it; nothing written then."""
+    decisions 2 and 3). `422 unknown_server` for a name not in it, `422 validation_error` at
+    `items[i].group_id` for a group that does not exist (a created device goes to the item's
+    `group_id`, else the farm device's group, never any other); nothing written then."""
     from netmon.api.errors import ApiError, validation_error
+    from netmon.infra.exchange.org import check_create_groups
     from netmon.infra.inventory.hosts import bind_defaults
     from netmon.infra.servers import hosts
     from netmon.models import Device
@@ -586,6 +589,7 @@ async def confirm(
                 "A server is not in the farm's current preview",
                 [{"loc": ["body", "items", i, "server"], "msg": "not in the current preview"}],
             )
+    await check_create_groups(session, items, int(farm_device.group_id))
     counts = {"linked": 0, "created": 0, "bound": 0, "skipped": 0}
     created: list[int] = []
     for i, it in enumerate(items):

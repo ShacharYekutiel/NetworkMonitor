@@ -426,6 +426,66 @@ async def test_members_preview_and_confirm(rt: Any, apps: httpx.AsyncClient) -> 
     assert again == []  # members are no longer offered
 
 
+@requires_db
+async def test_members_create_group_default_is_the_farm_devices_group(
+    rt: Any, apps: httpx.AsyncClient
+) -> None:
+    """`POST …/members` (HTTP): a `create` item without `group_id` goes to the farm device's
+    group (api.md S7 lead's decision 2), never to another group the server picks; with
+    `group_id` → that group."""
+    from tests.conftest import default_group_id
+
+    farm, bid = await _bound_farm(rt, apps, "g1", F1)
+    farm_grp = (await apps.post("/api/groups", json={"name": "sp-farm-grp-g1"})).json()["id"]
+    other = (await apps.post("/api/groups", json={"name": "sp-other-grp-g1"})).json()["id"]
+    r = await apps.patch(f"/api/devices/{farm['id']}", json={"group_id": farm_grp})
+    assert r.status_code == 200, r.text
+    assert farm_grp != await default_group_id(apps)
+    url = f"/api/infra/sharepoint/{bid}/members"
+    names = ["new-g1a.corp.example", "new-g1b.corp.example"]
+
+    async def members() -> dict[str, int]:
+        async with rt.sessionmaker() as s:
+            rows = await s.execute(
+                text(
+                    "SELECT d.name, d.group_id FROM infra_relations r JOIN devices d "
+                    "ON d.id = r.from_device_id WHERE r.to_device_id = :o"
+                ),
+                {"o": farm["id"]},
+            )
+            return {str(n): int(g) for n, g in rows.all()}
+
+    # no group_id → the farm device's group; an explicit group_id is kept
+    r = await apps.post(url, json={
+        "items": [{"server": names[0], "action": "create"},
+                  {"server": names[1], "action": "create", "group_id": other}],
+        "add_by_name": names})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] == 2
+    assert await members() == {names[0]: farm_grp, names[1]: other}
+
+
+@requires_db
+async def test_members_create_unknown_group_is_422(rt: Any, apps: httpx.AsyncClient) -> None:
+    """An unknown `group_id` on a `create` item → `422` at that item (was a 500 from the
+    foreign key), nothing written."""
+    farm, bid = await _bound_farm(rt, apps, "u1", F1)
+    names = ["new-u1a.corp.example", "new-u1b.corp.example"]
+    r = await apps.post(f"/api/infra/sharepoint/{bid}/members", json={
+        "items": [{"server": names[0], "action": "create"},
+                  {"server": names[1], "action": "create", "group_id": 999_999_999}],
+        "add_by_name": names})  # fmt: skip
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert err["details"][0]["loc"] == ["body", "items", 1, "group_id"]
+    async with rt.sessionmaker() as s:
+        n = (
+            await s.execute(text("SELECT count(*) FROM devices WHERE name = ANY(:n)"), {"n": names})
+        ).scalar_one()
+    assert n == 0
+
+
 # ---------------------------------------------------------------- notices after a collection
 async def _collect(rt: Any, dev: dict[str, Any], row: dict[str, Any] | None, status: str = "ok"):  # noqa: ANN202
     from netmon.infra.collector import writer as fw

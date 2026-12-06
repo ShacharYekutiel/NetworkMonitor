@@ -19,7 +19,7 @@ from sqlalchemy import text
 
 from netmon.infra.exchange import conntest
 from netmon.infra.exchange import org as xorg
-from tests.conftest import make_device, requires_db
+from tests.conftest import default_group_id, make_device, requires_db
 
 PW = "psrp-pw-for-tests-only"  # test credential, never a real one
 PSRP = {"username": "svc@CORP.EXAMPLE", "password": PW, "realm": "CORP.EXAMPLE"}
@@ -257,6 +257,83 @@ async def test_members_preview_and_confirm(
     assert {m["name"] for m in org["members"]} == {o["ex1"]["name"], "EX2-m1"}
     rows = (await infra.get("/api/audit", params={"page_size": 50})).json()
     assert "infra_exchange.members" in {i["action"] for i in rows["items"]}
+    assert no_wire == []
+
+
+async def _group_of(rt: Any, device_id: int) -> int:
+    async with rt.sessionmaker() as s:
+        return int(
+            (
+                await s.execute(
+                    text("SELECT group_id FROM devices WHERE id = :d"), {"d": device_id}
+                )
+            ).scalar_one()
+        )
+
+
+async def _member_ids(rt: Any, org_id: int) -> list[int]:
+    async with rt.sessionmaker() as s:
+        rows = await s.execute(
+            text(
+                "SELECT from_device_id FROM infra_relations WHERE to_device_id = :o "
+                "AND kind = 'member_of' ORDER BY from_device_id"
+            ),
+            {"o": org_id},
+        )
+        return [int(x) for x in rows.scalars().all()]
+
+
+@requires_db
+async def test_members_create_group_default_is_the_org_devices_group(
+    rt: Any, infra: httpx.AsyncClient, no_wire: list[Any]
+) -> None:
+    """A `create` item without `group_id` goes to the organisation device's group (api.md S6
+    members row), never to another group the server picks; with `group_id` → that group."""
+    o = await _org(rt, infra, "g1")
+    url = f"/api/infra/exchange/{o['binding']}/members"
+    org_grp = (await infra.post("/api/groups", json={"name": "ex-org-grp-g1"})).json()["id"]
+    other = (await infra.post("/api/groups", json={"name": "ex-other-grp-g1"})).json()["id"]
+    r = await infra.patch(f"/api/devices/{o['org']['id']}", json={"group_id": org_grp})
+    assert r.status_code == 200, r.text
+    assert org_grp != await default_group_id(infra)
+    # no group_id: the organisation device's group
+    r = await infra.post(url, json={"items": [{"server": "EX2-g1", "action": "create"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] == 1
+    (new,) = await _member_ids(rt, o["org"]["id"])
+    assert await _group_of(rt, new) == org_grp
+    # an explicit group_id is kept (a second organisation, same read)
+    o2 = await _org(rt, infra, "g2")
+    r = await infra.patch(f"/api/devices/{o2['org']['id']}", json={"group_id": org_grp})
+    assert r.status_code == 200, r.text
+    url2 = f"/api/infra/exchange/{o2['binding']}/members"
+    r = await infra.post(
+        url2, json={"items": [{"server": "EX2-g2", "action": "create", "group_id": other}]}
+    )
+    assert r.status_code == 200, r.text
+    (new2,) = await _member_ids(rt, o2["org"]["id"])
+    assert await _group_of(rt, new2) == other
+    assert no_wire == []
+
+
+@requires_db
+async def test_members_create_unknown_group_is_422(
+    rt: Any, infra: httpx.AsyncClient, no_wire: list[Any]
+) -> None:
+    """An unknown `group_id` on a `create` item → `422` at that item (was a 500 from the
+    foreign key), nothing written."""
+    o = await _org(rt, infra, "u1")
+    url = f"/api/infra/exchange/{o['binding']}/members"
+    r = await infra.post(
+        url,
+        json={"items": [{"server": "EX1-u1", "action": "link"},
+                        {"server": "EX2-u1", "action": "create", "group_id": 999_999_999}]},
+    )  # fmt: skip
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert err["details"][0]["loc"] == ["body", "items", 1, "group_id"]
+    assert await _member_ids(rt, o["org"]["id"]) == []
     assert no_wire == []
 
 

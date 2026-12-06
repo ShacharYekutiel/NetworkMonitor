@@ -81,6 +81,19 @@ async def _devices_of(
     return {int(r[0]) for r in rows if r[0] is not None}
 
 
+async def share_groups(session: Any, group_ids: Iterable[int]) -> set[int]:
+    """Step 1 alone: FOR KEY SHARE on these groups (ascending ids), for a transaction that
+    creates devices in them (a deleted group would otherwise fail the device INSERT on its
+    foreign key). The caller takes nothing before it. Returns the groups that exist."""
+    ids = sorted({int(g) for g in group_ids})
+    if not ids:
+        return set()
+    rows = await session.execute(
+        text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"), {"g": ids}
+    )
+    return {int(r[0]) for r in rows}
+
+
 async def lock_devices_first(
     session: Any,
     *,
