@@ -121,3 +121,16 @@ remove the interface sensor with the mark* (on by default; off = the 1.8.0 behav
 
 Requests that change data and carry no `Origin` header (non-browser clients) are not subject to an additional CSRF
 check; browsers always send `Origin` on such requests, and the session cookie is `SameSite=Strict`.
+
+## Known issue: assistant endpoint URLs and the stored AWS credentials
+
+An administrator can change the assistant's Bedrock endpoint URLs (*Endpoint URL*, *Control endpoint URL*, the Roles
+Anywhere endpoint and the Knowledge Base endpoint) without entering the stored AWS credentials again. The next
+connection test or assistant call then sends requests signed with those credentials, and a stored session token
+itself, to the new address. The secret access key and the certificate key never leave the server, but a signed
+request can be replayed to AWS for a short time. Only an administrator can do this, and the change is written to
+the audit log.
+
+Until the fix: give the administrator role only to people who may hold the assistant's AWS credentials, and review
+the audit log for changes to the assistant settings. 1.9.0 requires the stored credentials to be entered again
+whenever one of these URLs is added or changed (clearing a URL back to the AWS default needs nothing).
