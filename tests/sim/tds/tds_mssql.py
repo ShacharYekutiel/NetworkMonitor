@@ -43,6 +43,7 @@ def statements(template: str = "mssql_instance") -> list[tuple[str, str, list[st
         "privilege_databases": ["name"],
         "db_roles": ["database_name", *privileges.DB_ROLES],
         "db_permissions": ["database_name", "permission_name"],
+        "agent_roles": ["database_name", *privileges.AGENT_ROLES],
     }
     out += [(qid, text, cols[qid], qid) for qid, text in privileges.STATEMENTS.items()]
     about = next(s for s in out if s[0] == "about")

@@ -29,6 +29,7 @@ COLUMNS = {
     "privilege_databases": ["name"],
     "db_roles": ["database_name", *P.DB_ROLES],
     "db_permissions": ["database_name", "permission_name"],
+    "agent_roles": ["database_name", *P.AGENT_ROLES],
 }  # fmt: skip
 
 

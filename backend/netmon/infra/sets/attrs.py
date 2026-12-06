@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -94,6 +95,85 @@ class RowUpdate:
     changed: bool = True  # label / attributes / present changed (else only last_seen)
 
 
+# `infra_attr_change` messages, en / he. The stored `message` is the English one (every event
+# message is English, data-model § Events); the API adds `message_l10n` read from it at read
+# time (`message_l10n_of`). The label and the values are data; a tracked attribute's name is
+# shown in Hebrew where `FIELD_NAMES_HE` has it (every `track:` attribute of a shipped template).
+MESSAGES: dict[str, dict[str, str]] = {
+    "opening": {
+        "en": "{label}: {field} changing often: {count} changes in the last hour, now {new}; "
+        "further changes are summarised",
+        "he": "{label}: {field} משתנה לעתים קרובות: {count} שינויים בשעה האחרונה, כעת {new}; "
+        "שינויים נוספים יסוכמו",
+    },
+    "repeated": {
+        "en": "{label}: {field} changed {count} times in the last hour, now {new}",
+        "he": "{label}: {field}: {count} שינויים בשעה האחרונה, כעת {new}",
+    },
+    "change": {
+        "en": "{label}: {field} {old} → {new}",
+        "he": "{label}: {field}: היה {old}, כעת {new}",
+    },
+}
+# a field's own sentence (the cluster role's owner node: "the role moved")
+FIELD_MESSAGES_HE: dict[tuple[str, str], str] = {
+    ("OwnerNode", "change"): "{label}: התפקיד עבר מהצומת {old} לצומת {new}",
+}
+FIELD_NAMES_HE: dict[str, str] = {
+    "OwnerNode": "הצומת המחזיק",
+    "State": "המצב",
+    "state": "המצב",
+    "mounted_on": "השרת המחבר",
+    "role_desc": "תפקיד הרפליקה",
+    "version": "הגרסה",
+    "farm_id": "מזהה החווה",
+    "is_home": "ביציאת הבית",
+}
+_SLOTS = {
+    "label": r"(?P<label>.*)",
+    "field": r"(?P<field>[A-Za-z_][A-Za-z0-9_]*)",
+    "count": r"(?P<count>\d+)",
+    "old": r"(?P<old>.*?)",
+    "new": r"(?P<new>.*)",
+}
+
+
+def _pattern(en: str) -> re.Pattern[str]:
+    parts = re.split(r"\{(\w+)\}", en)
+    out = "".join(_SLOTS[p] if i % 2 else re.escape(p) for i, p in enumerate(parts))
+    return re.compile(f"^{out}$", re.DOTALL)
+
+
+_PATTERNS = {kind: _pattern(t["en"]) for kind, t in MESSAGES.items()}
+
+
+def message_texts(
+    kind: str, label: str, field: str, old: Any, new: Any, count: int
+) -> dict[str, str]:
+    """`{en, he}` of one `infra_attr_change` message (`kind`: change / repeated / opening)."""
+    values = {"label": label, "old": old, "new": new, "count": count}
+    he = FIELD_MESSAGES_HE.get((field, kind), MESSAGES[kind]["he"])
+    return {
+        "en": MESSAGES[kind]["en"].format(field=field, **values)[:4000],
+        "he": he.format(field=FIELD_NAMES_HE.get(field, field), **values)[:4000],
+    }
+
+
+def message_l10n_of(message: str) -> dict[str, str] | None:
+    """`{en, he}` of a stored `infra_attr_change` message (None: not one of `MESSAGES`, e.g. cut
+    at 4000 characters — the client shows `message`). `en` is the stored message itself."""
+    for kind, rx in _PATTERNS.items():
+        m = rx.match(message)
+        if m is None:
+            continue
+        g = m.groupdict()
+        out = message_texts(
+            kind, g["label"], g["field"], g.get("old"), g["new"], int(g.get("count") or 1)
+        )
+        return {**out, "en": message}
+    return None
+
+
 @dataclass
 class AttrEvent:
     instance_id: int
@@ -106,18 +186,12 @@ class AttrEvent:
     sensor_id: int | None = None
     opening: bool = False  # IT-X15: the event written when the collapsing starts
 
+    def message_l10n(self) -> dict[str, str]:
+        kind = "opening" if self.opening else "repeated" if self.count > 1 else "change"
+        return message_texts(kind, self.label, self.field, self.old, self.new, self.count)
+
     def message(self) -> str:
-        if self.opening:
-            return (
-                f"{self.label}: {self.field} changing often: {self.count} changes in the last "
-                f"hour, now {self.new}; further changes are summarised"
-            )[:4000]
-        if self.count > 1:
-            return (
-                f"{self.label}: {self.field} changed {self.count} times in the last hour, "
-                f"now {self.new}"
-            )[:4000]
-        return f"{self.label}: {self.field} {self.old} → {self.new}"[:4000]
+        return self.message_l10n()["en"]
 
 
 @dataclass

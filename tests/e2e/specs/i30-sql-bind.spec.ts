@@ -18,7 +18,7 @@ import { deleteSqlDevice, expectSqlReadOnly, sqlDevice, startTdsStub, stubLog, t
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const PRIVILEGE_READS = new Set(['server_roles', 'server_permissions', 'privilege_databases', 'db_roles', 'db_permissions', 'about', 'about#conntest', 'host#conntest']);
+const PRIVILEGE_READS = new Set(['server_roles', 'server_permissions', 'privilege_databases', 'db_roles', 'db_permissions', 'agent_roles', 'about', 'about#conntest', 'host#conntest']);
 let admin: Api;
 let was: boolean | undefined;
 let root = 0;

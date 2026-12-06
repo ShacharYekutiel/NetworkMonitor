@@ -171,14 +171,33 @@ def _age_days(iso: Any, now: datetime) -> float | None:
     return (now - t).total_seconds() / 86400.0
 
 
+# The detail of each condition in both languages (`detail` = the English one; `detail_l10n` beside
+# it, api.md `InfraObject.conditions`). Values (a count, a tools state, a percentage) are data.
+DETAILS: dict[str, dict[str, str]] = {
+    "snapshot_age": {
+        "en": "oldest snapshot {days} days",
+        "he": "תמונת המצב הישנה ביותר בת {days} ימים",
+    },
+    "heartbeat_lost": {"en": "heartbeat red", "he": "הדופק במצב אדום"},
+    "tools_not_running": {"en": "VMware Tools {tools}", "he": "VMware Tools במצב {tools}"},
+    "guest_disk_full": {"en": "guest disk {pct} %", "he": "דיסק האורח מלא ב-{pct} %"},
+}
+
+
+def detail_l10n(cond: str, **values: Any) -> dict[str, str]:
+    return {lang: t.format(**values) for lang, t in DETAILS[cond].items()}
+
+
 def _state(
-    prev: Mapping[str, Any] | None, state: str, detail: str, now: datetime
+    prev: Mapping[str, Any] | None, state: str, detail: Mapping[str, str], now: datetime
 ) -> dict[str, Any]:
+    """`detail`: `{en, he}` (stored as `detail` = en, and `detail_l10n`)."""
     since = prev.get("since") if prev and prev.get("state") == state else None
     return {
         "state": state,
         "since": since or now.isoformat().replace("+00:00", "Z"),
-        "detail": detail[:DETAIL_MAX],
+        "detail": detail["en"][:DETAIL_MAX],
+        "detail_l10n": {k: v[:DETAIL_MAX] for k, v in detail.items()},
     }
 
 
@@ -215,12 +234,12 @@ def evaluate(
     if enabled.get("power_off_unexpected"):
         cond = "power_off_unexpected"
         if facts.powered_off_now:
-            down, detail = poweroff.condition(
-                facts.poweroff or PowerOff("unknown"),
-                alert_every_power_off=bool(p(cond)["alert_every_power_off"]),
+            po = facts.poweroff or PowerOff("unknown")
+            down, _detail = poweroff.condition(
+                po, alert_every_power_off=bool(p(cond)["alert_every_power_off"])
             )
             if down:
-                out[cond] = _state(None, "down", detail, now)
+                out[cond] = _state(None, "down", poweroff.detail_l10n(po), now)
         elif power == "off" and prev.get(cond):
             out[cond] = dict(prev[cond])  # sticky until powered on / removed
     if enabled.get("snapshot_age"):
@@ -236,17 +255,19 @@ def evaluate(
                 else None
             )
             if state:
-                out[cond] = _state(prev.get(cond), state, f"oldest snapshot {int(age)} days", now)
+                out[cond] = _state(prev.get(cond), state, detail_l10n(cond, days=int(age)), now)
     if enabled.get("heartbeat_lost") and on:
         if attrs.get("tools") not in (None, "not_installed") and attrs.get("heartbeat") == "red":
-            out["heartbeat_lost"] = _state(prev.get("heartbeat_lost"), "down", "heartbeat red", now)
+            out["heartbeat_lost"] = _state(
+                prev.get("heartbeat_lost"), "down", detail_l10n("heartbeat_lost"), now
+            )
     if enabled.get("tools_not_running") and on:
         cond = "tools_not_running"
         tools = attrs.get("tools")
         installed = attrs.get("tools_version_status") not in (None, "guestToolsNotInstalled")
         counted = installed or not bool(p(cond)["only_installed"])
         if tools is not None and tools != "running" and counted:
-            out[cond] = _state(prev.get(cond), "warning", f"VMware Tools {tools}", now)
+            out[cond] = _state(prev.get(cond), "warning", detail_l10n(cond, tools=tools), now)
     if enabled.get("guest_disk_full"):
         cond = "guest_disk_full"
         pct = attrs.get("guest_disk_max_pct")
@@ -256,7 +277,7 @@ def evaluate(
                 "down" if pct >= pp["down_pct"] else "warning" if pct >= pp["warning_pct"] else None
             )
             if state:
-                out[cond] = _state(prev.get(cond), state, f"guest disk {pct:g} %", now)
+                out[cond] = _state(prev.get(cond), state, detail_l10n(cond, pct=f"{pct:g}"), now)
     return out
 
 

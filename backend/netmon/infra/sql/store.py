@@ -209,13 +209,20 @@ def about_from_row(src: Any) -> dict[str, Any] | None:
 
 
 def message_l10n(rep: Mapping[str, Any]) -> dict[str, str]:
+    from netmon.infra.privileges import entries
+    from netmon.infra.sql.privileges import ENTRIES
+
     state = rep.get("state")
     if state == "excess":
-        ids = [str(e.get("privilege")) for e in rep.get("excess") or []]
-        shown = ", ".join(ids[:5]) + ("…" if len(ids) > 5 else "")
+        ex = list(rep.get("excess") or [])
+
+        def shown(lang: str) -> str:
+            ids = entries.shown(ex[:5], (ENTRIES,), lang)
+            return ", ".join(ids) + ("…" if len(ex) > 5 else "")
+
         return {
-            "en": f"The SQL login has {len(ids)} rights beyond read: {shown}",
-            "he": f"לחשבון ה-SQL יש {len(ids)} הרשאות מעבר לקריאה: {shown}",
+            "en": f"The SQL login has {len(ex)} rights beyond read: {shown('en')}",
+            "he": f"לחשבון ה-SQL יש {len(ex)} הרשאות מעבר לקריאה: {shown('he')}",
         }
     if state == "unknown":
         return {
@@ -228,11 +235,15 @@ def message_l10n(rep: Mapping[str, Any]) -> dict[str, str]:
 
 
 def privileges_out(rep: Mapping[str, Any], blocking_now: bool, admin: bool) -> dict[str, Any]:
-    """api.md `PrivilegeReport` (method `sql_permissions` | `none`; `notes`)."""
+    """api.md `PrivilegeReport` (method `sql_permissions` | `none`; `notes`); each `excess`
+    entry with its `privilege_l10n`."""
+    from netmon.infra.privileges import entries
+    from netmon.infra.sql.privileges import ENTRIES
+
     return {
         "state": rep.get("state") or "not_checked",
         "method": rep.get("method"),
-        "excess": list(rep.get("excess") or []) if admin else [],
+        "excess": entries.with_l10n(rep.get("excess") or [], (ENTRIES,)) if admin else [],
         "digest": rep.get("digest"),
         "checked_at": rep.get("checked_at"),
         "blocking": bool(blocking_now),

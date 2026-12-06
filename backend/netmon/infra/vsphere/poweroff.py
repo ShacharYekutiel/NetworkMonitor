@@ -4,7 +4,8 @@ Pure: how an `on → off` change of a VM is explained, from the tasks / events f
 `infra_vsphere_poweroff_lookback_s` before the change and the guest state seen before it:
 
 (a) a power-off / shutdown / reset task or event of that VM with a non-empty user name →
-    `user` ("powered off by <user>");
+    `user` ("powered off by <user>" / "כובה על ידי <user>": every detail has en and he,
+    `DETAIL_L10N`, the user name kept as it is);
 (c) a guest shutdown event, or the guest state `shuttingDown` seen before `off` → `guest`
     ("shut down from the guest");
 otherwise `unknown` ("power-off source unknown").
@@ -55,20 +56,36 @@ def classify(evidence: Iterable[Evidence], guest_state_before: str | None = None
     return PowerOff("unknown")
 
 
-DETAIL = {
-    "user": "powered off by {user}",
-    "guest": "shut down from the guest",
-    "unknown": "power-off source unknown",
-    "maintenance": "powered off during maintenance",
+# The detail of each source in both languages (the condition's `detail` / `detail_l10n`, the
+# `infra_object_change` power event). The user name is data: inserted as it is, never translated.
+DETAIL_L10N: dict[str, dict[str, str]] = {
+    "user": {"en": "powered off by {user}", "he": "כובה על ידי {user}"},
+    "user_unnamed": {"en": "powered off by a user", "he": "כובה על ידי משתמש"},
+    "guest": {"en": "shut down from the guest", "he": "כובה מתוך מערכת ההפעלה של המכונה"},
+    "unknown": {"en": "power-off source unknown", "he": "מקור הכיבוי לא ידוע"},
+    "maintenance": {"en": "powered off during maintenance", "he": "כובה במהלך תחזוקה"},
 }
+DETAIL = {k: v["en"] for k, v in DETAIL_L10N.items()}  # the English texts (older callers)
+DETAIL_MAX = 200
 
 
-def detail(p: PowerOff, in_maintenance: bool = False) -> str:
+def _kind(p: PowerOff, in_maintenance: bool) -> str:
     if p.source == "user":
-        return DETAIL["user"].format(user=p.user or "?")[:200]
+        return "user" if p.user else "user_unnamed"
     if p.source == "unknown" and in_maintenance:
-        return DETAIL["maintenance"]
-    return DETAIL[p.source]
+        return "maintenance"
+    return p.source if p.source in DETAIL_L10N else "unknown"
+
+
+def detail_l10n(p: PowerOff | None, in_maintenance: bool = False) -> dict[str, str]:
+    """`{en, he}` of the power-off detail (the user name kept as it is)."""
+    p = p or PowerOff("unknown")
+    texts = DETAIL_L10N[_kind(p, in_maintenance)]
+    return {lang: t.format(user=p.user or "")[:DETAIL_MAX] for lang, t in texts.items()}
+
+
+def detail(p: PowerOff | None, in_maintenance: bool = False) -> str:
+    return detail_l10n(p, in_maintenance)["en"]
 
 
 def condition(

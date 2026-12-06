@@ -404,13 +404,9 @@ def _changes(rows: dict[str, _Row], delta: InventoryDelta, bid: int, vc_id: int)
                 continue
             detail = ""
             if f == "power" and new == "off":
-                po = delta.poweroff.get(r.ref)
-                if po is not None and po.source == "user":
-                    detail = f"powered off by {po.user}" if po.user else "powered off by a user"
-                elif po is not None and po.source == "guest":
-                    detail = "shut down from the guest"
-                else:
-                    detail = "power-off source unknown"
+                from netmon.infra.vsphere import poweroff  # the one table of these texts
+
+                detail = poweroff.detail(delta.poweroff.get(r.ref))
             if f == "host_ref" and isinstance(new, str):
                 detail = names.get(new, new)
             obj = ObjectRef(r.id or 0, bid, r.ref, r.type, r.name, vc_id, r.device_id)

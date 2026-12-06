@@ -9,7 +9,10 @@ statement):
 3. the online databases the login can open (`HAS_DBACCESS`), then per database, in batches of
    `infra_sql_privilege_db_batch` (one connection per batch, our `USE [db]` between databases):
    `IS_ROLEMEMBER` of the writing database roles → `<db>: role <role>`, and
-   `fn_my_permissions(NULL, 'DATABASE')` outside the read set → `<db>: <permission>`.
+   `fn_my_permissions(NULL, 'DATABASE')` outside the read set → `<db>: <permission>`; in
+   `msdb`, `IS_ROLEMEMBER` of the SQL Agent roles → the information note `agent_own_jobs` (owner
+   item 58, provisional default b: such a login can also create its own Agent jobs, which run
+   with its own rights; never an excess, never a block; msdb skipped by item 40 → no note).
 Server reads refused → `unknown` (method `none`; a warning, never a block). A database whose
 reads are refused (or whose name cannot be quoted by our `USE`) gets a note, never an excess.
 Databases matched by the owner item 40 rule `infra_sql_privilege_skip_dbs` (RE2, "" = none) are
@@ -33,6 +36,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netmon.infra.kinds import sql_query
+from netmon.infra.privileges.entries import EntryTexts
 from netmon.infra.sql.client import SqlError
 
 METHOD = "sql_permissions"
@@ -50,6 +54,27 @@ SERVER_READ_SET = frozenset(
 DB_ROLES = ("db_owner", "db_ddladmin", "db_datawriter", "db_securityadmin", "db_accessadmin")
 DB_READ_SET = frozenset({"CONNECT", "SELECT", "VIEW DATABASE STATE", "VIEW DEFINITION", "SHOWPLAN"})
 DEFAULT_DB_BATCH = 100
+# owner item 58: msdb's SQL Agent roles. Each includes SQLAgentUserRole, which lets the login
+# create and run its own Agent jobs (they run with the login's own rights). Never an excess
+# entry, never blocking: the information note `NOTE_AGENT_JOBS`.
+AGENT_ROLES = ("SQLAgentUserRole", "SQLAgentReaderRole", "SQLAgentOperatorRole")
+AGENT_DB = "msdb"
+NOTE_AGENT_JOBS = "agent_own_jobs"
+# every excess entry this check writes, en / he (role, permission and database names are data).
+# Role / permission slots are SQL Server identifiers in upper / lower case words: a database
+# whose name looks like "server role x" still reads as a database entry.
+ENTRIES = EntryTexts(
+    {
+        "server_role": {"en": "server role {role}", "he": "תפקיד שרת {role}"},
+        "server_permission": {
+            "en": "server permission {permission}",
+            "he": "הרשאת שרת {permission}",
+        },
+        "db_role": {"en": "{db}: role {role}", "he": "{db}: תפקיד מסד נתונים {role}"},
+        "db_permission": {"en": "{db}: {permission}", "he": "{db}: הרשאה {permission}"},
+    },
+    slots={"role": r"\w+", "permission": r"[A-Z][A-Z0-9_ ]*", "db": r".+"},
+)
 DEFAULT_INTERVAL_S = 86_400.0  # infra_sql_privilege_check_interval_s
 
 # the statements (fixed in code; the stub's catalog keys them by these ids)
@@ -71,6 +96,12 @@ STATEMENTS: dict[str, str] = {
     "db_permissions": (
         "SELECT DB_NAME() AS database_name, permission_name "
         "FROM fn_my_permissions(NULL, 'DATABASE')"
+    ),
+    # owner item 58 (provisional default b): in msdb only, the SQL Agent roles (IS_ROLEMEMBER
+    # follows nesting: SQLAgentOperatorRole ⊃ SQLAgentReaderRole ⊃ SQLAgentUserRole)
+    "agent_roles": (
+        "SELECT DB_NAME() AS database_name, "
+        + ", ".join(f"IS_ROLEMEMBER('{r}') AS {r}" for r in AGENT_ROLES)
     ),
 }
 # error numbers that mean "not allowed to read this"
@@ -98,9 +129,15 @@ def _true(v: Any) -> bool:
 def server_entries(
     roles: Iterable[Mapping[str, Any]], permissions: Iterable[Mapping[str, Any]]
 ) -> list[str]:
-    out = [f"server role {r.get('role')}" for r in roles if _true(r.get("is_member"))]
+    out = [
+        ENTRIES.make("server_role", role=str(r.get("role")))
+        for r in roles
+        if _true(r.get("is_member"))
+    ]
     out += [
-        f"server permission {' '.join(str(p.get('permission_name')).upper().split())}"
+        ENTRIES.make(
+            "server_permission", permission=" ".join(str(p.get("permission_name")).upper().split())
+        )
         for p in permissions
         if not is_read_permission(str(p.get("permission_name") or ""), SERVER_READ_SET)
     ]
@@ -110,9 +147,17 @@ def server_entries(
 def database_entries(
     db: str, roles: Mapping[str, Any] | None, permissions: Iterable[Mapping[str, Any]]
 ) -> list[str]:
-    out = [f"{db}: role {r}" for r in DB_ROLES if roles is not None and _true(roles.get(r))]
+    out = [
+        ENTRIES.make("db_role", db=db, role=r)
+        for r in DB_ROLES
+        if roles is not None and _true(roles.get(r))
+    ]
     out += [
-        f"{db}: {' '.join(str(p.get('permission_name')).upper().split())}"
+        ENTRIES.make(
+            "db_permission",
+            db=db,
+            permission=" ".join(str(p.get("permission_name")).upper().split()),
+        )
         for p in permissions
         if not is_read_permission(str(p.get("permission_name") or ""), DB_READ_SET)
     ]
@@ -228,7 +273,23 @@ def _read_databases(
             notes.append(f"database_unreadable: {db}")
             continue
         entries += database_entries(db, roles[0] if roles else None, perms)
+        if db.lower() == AGENT_DB and _agent_member(conn, login):
+            notes.append(NOTE_AGENT_JOBS)
     return entries, notes
+
+
+def agent_note(rows: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether the `agent_roles` answer shows a SQL Agent role (any of `AGENT_ROLES`)."""
+    return any(_true(r.get(role)) for r in rows for role in AGENT_ROLES)
+
+
+def _agent_member(conn: Any, login: str | None) -> bool:
+    """Owner item 58 (in msdb, after our `USE`): the login is in a SQL Agent role. A refused or
+    failed read says nothing (no note): it is information only."""
+    try:
+        return agent_note(_rows(conn, "agent_roles", login))
+    except SqlError:
+        return False
 
 
 async def check(sess: Any, key: Any = None) -> dict[str, Any]:

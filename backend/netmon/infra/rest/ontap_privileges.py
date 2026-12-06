@@ -31,6 +31,8 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from netmon.infra.privileges.entries import EntryTexts
+
 READ_SET = frozenset({"readonly", "vsadmin-readonly", "none"})
 PREDEFINED = frozenset(
     {
@@ -50,6 +52,19 @@ PREDEFINED = frozenset(
 )
 READ_ACCESS = frozenset({"readonly", "none"})
 METHOD = "ontap_role"
+# every excess entry this check writes, en / he (role names, REST paths / commands, access levels
+# and the query are data). The query kind first: it is the custom kind with a suffix.
+ENTRIES = EntryTexts(
+    {
+        "custom_query": {
+            "en": "role {role}: {grant} (query {query})",
+            "he": "תפקיד {role}: {grant} (שאילתה {query})",
+        },
+        "custom": {"en": "role {role}: {grant}", "he": "תפקיד {role}: {grant}"},
+        "predefined": {"en": "role {role} (predefined)", "he": "תפקיד {role} (מובנה)"},
+    },
+    slots={"role": r"[^:]+?"},
+)
 ACCOUNT_FIELDS = "owner,role,applications,locked,scope"
 
 
@@ -131,7 +146,7 @@ def report(
             if name == "readonly":
                 notes.append("broad_read")
             if name not in READ_SET:
-                entries.setdefault(f"role {name} (predefined)", []).extend(apps)
+                entries.setdefault(ENTRIES.make("predefined", role=name), []).extend(apps)
             continue
         privs = role_docs.get(name)
         if privs is None:
@@ -140,8 +155,13 @@ def report(
             access = str(p.get("access") or "")
             if access in READ_ACCESS:
                 continue
-            q = f" (query {p['query']})" if p.get("query") else ""
-            entries.setdefault(f"role {name}: {p.get('path')} {access}{q}", []).extend(apps)
+            grant = f"{p.get('path')} {access}"
+            e = (
+                ENTRIES.make("custom_query", role=name, grant=grant, query=str(p["query"]))
+                if p.get("query")
+                else ENTRIES.make("custom", role=name, grant=grant)
+            )
+            entries.setdefault(e, []).extend(apps)
     excess = [
         {"privilege": e, "entities": sorted(set(apps))[:5], "more": max(0, len(set(apps)) - 5)}
         for e, apps in sorted(entries.items())

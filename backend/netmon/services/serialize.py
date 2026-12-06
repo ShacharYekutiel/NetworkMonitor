@@ -474,6 +474,17 @@ def sensor_out(
     }
 
 
+def _event_message_l10n(e: Any) -> dict[str, str] | None:
+    """[infra] `{en, he}` of an event whose stored (English) message the server can say in both
+    languages, read from the message at read time; None for every other event (the client shows
+    `message`). Today: `infra_attr_change`."""
+    if e.kind == "infra_attr_change":
+        from netmon.infra.sets.attrs import message_l10n_of
+
+        return message_l10n_of(e.message or "")
+    return None
+
+
 def event_out(e: Any) -> dict[str, Any]:
     return {
         "id": e.id,
@@ -487,6 +498,7 @@ def event_out(e: Any) -> dict[str, Any]:
         "old_status": e.old_status,
         "new_status": e.new_status,
         "message": e.message,
+        "message_l10n": _event_message_l10n(e),  # [infra] additive; null for most kinds
         "in_maintenance": bool(getattr(e, "in_maintenance", False)),
         "severity": getattr(e, "severity", None),  # [severity]
         # [if-noise] null = shown in the event log; pending / debounced / flapping = hidden

@@ -24,7 +24,8 @@ from typing import Any
 
 from netmon.infra.winrm import wql, wsman
 
-EXCESS = "cluster full access"
+EXCESS_L10N = {"en": "cluster full access", "he": "גישה מלאה לאשכול"}
+EXCESS = EXCESS_L10N["en"]
 NOTE_VIA_GROUP = "cluster_access_via_group_unknown"
 NOTE_UNKNOWN = "cluster_access_unknown"
 NAMESPACE = "root/MSCluster"

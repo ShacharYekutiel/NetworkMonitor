@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from netmon.infra.privileges.entries import EntryTexts
 from netmon.infra.winrm import catalog, cluster_access, wql, wsman
 
 METHOD = "check_access"
@@ -47,6 +48,19 @@ GROUPS: dict[str, str] = {
     "S-1-5-32-578": "Hyper-V Administrators",
 }
 ADMINISTRATORS = "S-1-5-32-544"
+# every excess entry this check writes, en / he (the group name and the key are data)
+ENTRIES = EntryTexts(
+    {
+        "registry_write": {
+            "en": "registry write: HKLM\\{key}",
+            "he": "הרשאת כתיבה ברישום: HKLM\\{key}",
+        },
+        "member_of": {"en": "member of {group}", "he": "חבר בקבוצה {group}"},
+        "cluster_full_access": cluster_access.EXCESS_L10N,
+    }
+)
+# every note this check writes (texts: the UI's `infra.s2.priv.note.<note>`)
+NOTES = ("uac_filtered", cluster_access.NOTE_UNKNOWN, cluster_access.NOTE_VIA_GROUP)
 WMI_ACCESS_DENIED = 0x80041003
 _PART = re.compile(r'Domain="((?:[^"\\]|\\.)*)",Name="((?:[^"\\]|\\.)*)"')
 
@@ -130,8 +144,8 @@ def report(
                "checked_at": _now(), "notes": [],
                "detail": detail or "the account's rights could not be read"}  # fmt: skip
     else:
-        entries = [f"registry write: HKLM\\{k}" for k, ok in (write or {}).items() if ok]
-        entries += [f"member of {g}" for g in memberships or []]
+        entries = [ENTRIES.make("registry_write", key=k) for k, ok in (write or {}).items() if ok]
+        entries += [ENTRIES.make("member_of", group=g) for g in memberships or []]
         entries += c_excess
         notes = []
         if (

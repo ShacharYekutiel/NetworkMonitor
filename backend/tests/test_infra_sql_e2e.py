@@ -453,6 +453,7 @@ PRIVILEGE_READS = {
     "privilege_databases",
     "db_roles",
     "db_permissions",
+    "agent_roles",
 }
 
 
