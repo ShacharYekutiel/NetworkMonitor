@@ -251,6 +251,59 @@ export function awsMissing(f: AwsForm, c: AwsConnection | null): string[] {
   return miss;
 }
 
+/** Stored credential material that must be entered again after an endpoint change. */
+export type AwsReentry = 'secret_access_key' | 'session_token' | 'certificate' | 'csr';
+
+function overrideUrls(list: AwsEndpointOverride[] | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const o of list ?? []) {
+    if (o.url) out.set(`${o.service}|${o.region}`, o.url.trim().replace(/\/+$/, '').toLowerCase());
+  }
+  return out;
+}
+
+/** An override URL added or changed (a removed override — back to AWS — is no change here). */
+export function overridesChanged(
+  before: AwsEndpointOverride[] | undefined,
+  after: AwsEndpointOverride[] | undefined,
+): boolean {
+  const b = overrideUrls(before);
+  return [...overrideUrls(after)].some(([k, url]) => b.get(k) !== url);
+}
+
+function storedFor(mode: AwsAuthMode, c: AwsConnection): AwsReentry[] {
+  const out: AwsReentry[] = [];
+  if (mode === 'access_key') {
+    if (c.secret_access_key_set) out.push('secret_access_key');
+    if (c.session_token_set) out.push('session_token');
+  } else if (mode === 'roles_anywhere') {
+    if (c.certificate && !c.certificate_host_files) out.push('certificate');
+    if (c.csr) out.push('csr');
+  }
+  return out;
+}
+
+/**
+ * [1.9.0] Owner decision (mirror of the server's `reentry_required`; the server stays
+ * authoritative): when an endpoint override URL is added or changed — or the authentication
+ * switches to stored material it did not use while overrides are configured — the stored
+ * credentials must be entered again in the same save / Test.
+ */
+export function awsReentry(f: AwsForm, c: AwsConnection | null): AwsReentry[] {
+  if (!c) return [];
+  const after = awsInput(f).endpoint_overrides ?? [];
+  const changed = overridesChanged(c.endpoint_overrides, after);
+  const hasOverrides = overrideUrls(after).size > 0;
+  const before = storedFor(c.auth_mode, c);
+  const entered: Partial<Record<AwsReentry, boolean>> = {
+    secret_access_key: f.clear_secret || !!f.secret_access_key,
+    session_token: f.clear_session_token || !!f.session_token.replace(/\s+/g, ''),
+  };
+  return storedFor(f.auth_mode, c).filter(
+    (k) => !entered[k] && (changed || (!before.includes(k) && hasOverrides)),
+  );
+}
+
 /** Trust anchor, profile and role of one Roles Anywhere setup in different accounts (warning). */
 export function arnAccountsDiffer(
   f: Pick<AwsForm, 'ra_trust_anchor_arn' | 'ra_profile_arn' | 'ra_role_arn'>,

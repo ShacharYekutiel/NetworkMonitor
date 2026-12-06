@@ -166,6 +166,8 @@ export function SecretField({
   emptyHint,
   error,
   testId,
+  required,
+  requiredHint,
 }: {
   label: string;
   value: string;
@@ -179,15 +181,24 @@ export function SecretField({
   /** [1.8.1] shown instead of the hint, the field highlighted (e.g. 422 secret_required) */
   error?: string;
   testId?: string;
+  /** [1.9.0] the stored value must be entered again (e.g. after an endpoint change) */
+  required?: boolean;
+  /** shown instead of the "keep" hint while `required` */
+  requiredHint?: string;
 }) {
   const { t } = useTranslation();
   return (
     <div className={className}>
       <Field
         label={label}
+        required={required}
         hint={
           error ? (
             <span className="text-status-down">{error}</span>
+          ) : required && requiredHint ? (
+            <span className="text-status-warning" data-reentry="">
+              {requiredHint}
+            </span>
           ) : isSet ? (
             t('secret.keepHint')
           ) : (
@@ -199,6 +210,7 @@ export function SecretField({
           type="password"
           autoComplete="new-password"
           aria-invalid={!!error}
+          aria-required={required || undefined}
           data-testid={testId}
           value={value}
           disabled={clear}

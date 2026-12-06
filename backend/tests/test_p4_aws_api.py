@@ -431,7 +431,20 @@ async def test_roles_anywhere_failures_and_sts_unreachable(
         {"service": "sts", "region": "us-east-1", "url": "http://127.0.0.1:9"},
         {"service": "rolesanywhere", "region": "us-east-1", "url": mock.url},
     ]
+    # 1.9.0: a changed override needs the stored key entered again (delete, save, upload)
     r = await c.patch(f"/api/aws/connections/{a['id']}", json={"endpoint_overrides": dead})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "credentials_required_for_endpoint_change"
+    assert (await c.delete(f"/api/aws/connections/{a['id']}/cert")).status_code == 204
+    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"endpoint_overrides": dead})
+    assert r.status_code == 200, r.text
+    r = await c.post(
+        f"/api/aws/connections/{a['id']}/cert",
+        files={
+            "file": ("c.pem", pki_file(mock, "leaf-rsa.pem")),
+            "key": ("c.key", pki_file(mock, "leaf-rsa.key")),
+        },
+    )
     assert r.status_code == 200, r.text
     res = await ctest(c, {"connection_id": a["id"]})
     assert res["ok"] and "sts_unreachable" in res["warnings"], res

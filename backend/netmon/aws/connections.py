@@ -564,6 +564,87 @@ def access_errors(access: dict[str, Any], v: dict[str, Any] | None) -> list[dict
     return errs
 
 
+# ---------------------------------------------------------------- endpoint change re-entry (pure)
+REENTRY_CODE = "credentials_required_for_endpoint_change"
+# Stored credential material per auth mode that signs what the connection sends, and the
+# input that re-enters it. The secret itself never leaves the server, but requests signed with
+# it (STS `AssumeRole`, Roles Anywhere `CreateSession`) and the session token do reach the
+# endpoint, and a signed request can be replayed to AWS within its validity window.
+# `certificate` / `csr` cannot travel in a PATCH: they are re-entered by deleting the stored
+# certificate (or pending CSR) and uploading again after the endpoint change.
+REENTRY_MATERIAL: dict[str, tuple[tuple[str, str], ...]] = {
+    "access_key": (
+        ("secret_access_key_enc", "secret_access_key"),
+        ("session_token_enc", "session_token"),
+    ),
+    "roles_anywhere": (("ra_key_enc", "certificate"), ("ra_csr_key_enc", "csr")),
+}
+REENTRY_MSG = {
+    "secret_access_key": "enter the secret access key again",
+    "session_token": "enter the session token again (or clear it)",
+    "certificate": "delete the stored certificate, save the endpoint change, then upload the "
+    "certificate and its key again",
+    "csr": "delete the pending CSR, save the endpoint change, then generate a new CSR",
+}
+
+
+def override_urls(overrides: Any) -> dict[tuple[str, str], str]:
+    """`(service, region) -> url` of an override list (URL compared case-insensitively,
+    without a trailing slash)."""
+    out: dict[tuple[str, str], str] = {}
+    for r in overrides or ():
+        if isinstance(r, dict) and r.get("url"):
+            url = str(r["url"]).strip().rstrip("/").lower()
+            out[(str(r.get("service")), str(r.get("region")))] = url
+    return out
+
+
+def changed_overrides(before: Any, after: Any) -> list[tuple[str, str]]:
+    """`(service, region)` of every override URL in `after` that `before` does not have with
+    the same URL (added, or URL changed). A removed override (back to the AWS default) is
+    not a change here."""
+    b, a = override_urls(before), override_urls(after)
+    return [k for k, url in a.items() if b.get(k) != url]
+
+
+def stored_credentials(v: dict[str, Any]) -> list[str]:
+    """Input names of the stored credential material the view's auth mode uses."""
+    pairs = REENTRY_MATERIAL.get(str(v.get("auth_mode")), ())
+    return [name for stored, name in pairs if v.get(stored)]
+
+
+def reentry_required(
+    before: dict[str, Any], after: dict[str, Any], fields: dict[str, Any]
+) -> list[str]:
+    """Owner decision (1.9.0): stored credentials are never used against an endpoint override
+    URL that was not saved with them. `before` = the stored row, `after` = the row with this
+    request's `fields` merged. Returns the inputs that must be entered again in the same
+    request (empty = allowed):
+
+    - an override URL is added or changed, and stored material the new auth mode uses is
+      carried over without being entered in this request; or
+    - the auth mode changes so that stored material it did not use before is now used, while
+      any override is configured (switching away and back must not dodge the rule).
+
+    Removing overrides only, and modes without stored material (`default_chain`), never
+    need re-entry."""
+    bv, av = view(before), view(after)
+    changed = bool(changed_overrides(bv["endpoint_overrides"], av["endpoint_overrides"]))
+    has_overrides = bool(override_urls(av["endpoint_overrides"]))
+    used_before = set(stored_credentials(bv))
+    out: list[str] = []
+    for name in stored_credentials(av):
+        if fields.get(name) is not None:  # entered (or cleared) in this request
+            continue
+        if changed or (name not in used_before and has_overrides):
+            out.append(name)
+    return out
+
+
+def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
+    return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
+
+
 def arn_account_warning(v: dict[str, Any]) -> bool:
     accounts = set()
     for f in ("ra_trust_anchor_arn", "ra_profile_arn", "ra_role_arn"):

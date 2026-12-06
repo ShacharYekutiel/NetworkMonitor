@@ -20,6 +20,7 @@ import {
   awsInput,
   awsKey,
   awsMissing,
+  awsReentry,
   awsTestFor,
   certVersion,
   normalizeAccess,
@@ -64,7 +65,7 @@ export function AwsErr({ k }: { k?: AwsErrKey | string }) {
   );
 }
 
-function hint(err: string | undefined, text?: string) {
+function hint(err: string | undefined, text?: ReactNode) {
   return err ? <AwsErr k={err} /> : text;
 }
 
@@ -130,6 +131,9 @@ export function AwsConnectionForm({
   const usedByOn = assistantOn && (c?.used_by.length ?? 0) > 0;
   const needsTest = !!c && usedByOn && credDirty && !testId;
   const missing = awsMissing(f, c);
+  // [1.9.0] a new or changed endpoint override: stored credentials must be entered again
+  const reentry = awsReentry(f, c);
+  const reentryBlocked = reentry.length > 0;
   const hopAccess: AwsAccess | null =
     hop.mode === 'none'
       ? null
@@ -178,7 +182,7 @@ export function AwsConnectionForm({
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!invalid && !needsTest) save.mutate();
+    if (!invalid && !needsTest && !reentryBlocked) save.mutate();
   };
   const usedList = (c?.used_by ?? [])
     .map((u) => t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name }))
@@ -335,6 +339,17 @@ export function AwsConnectionForm({
                   {t('aws.form.arnAccounts')}
                 </p>
               )}
+              {(reentry.includes('certificate') || reentry.includes('csr')) && (
+                <Notice tone="warning" className="text-[13.5px]">
+                  <span data-testid="aws-reentry-certificate">
+                    {t(
+                      reentry.includes('certificate')
+                        ? 'aws.form.reentry.certificate'
+                        : 'aws.form.reentry.csr',
+                    )}
+                  </span>
+                </Notice>
+              )}
               {c ? (
                 <RolesAnywhereCertificateCard c={c} connections={connections} locked={usedByOn} />
               ) : (
@@ -366,6 +381,9 @@ export function AwsConnectionForm({
                   clear={f.clear_secret}
                   onValue={(v) => set('secret_access_key', v)}
                   onClear={(v) => set('clear_secret', v)}
+                  required={reentry.includes('secret_access_key')}
+                  requiredHint={t('aws.form.reentry.secret')}
+                  testId="aws-secret_access_key"
                 />
                 <Field label={t('aws.form.keyCreated')} hint={t('aws.form.keyCreatedHint')}>
                   <Input
@@ -381,11 +399,18 @@ export function AwsConnectionForm({
               )}
               <Field
                 label={t('aws.form.sessionToken')}
+                required={reentry.includes('session_token')}
                 hint={hint(
                   errs.session_token,
-                  c?.session_token_set
-                    ? t('aws.form.sessionTokenStored')
-                    : t('aws.form.sessionTokenHint'),
+                  reentry.includes('session_token') ? (
+                    <span className="text-status-warning" data-reentry="">
+                      {t('aws.form.reentry.sessionToken')}
+                    </span>
+                  ) : c?.session_token_set ? (
+                    t('aws.form.sessionTokenStored')
+                  ) : (
+                    t('aws.form.sessionTokenHint')
+                  ),
                 )}
               >
                 <Textarea
@@ -394,6 +419,8 @@ export function AwsConnectionForm({
                   disabled={f.clear_session_token}
                   placeholder={c?.session_token_set ? t('secret.stored') : ''}
                   onChange={(e) => set('session_token', e.target.value)}
+                  aria-required={reentry.includes('session_token') || undefined}
+                  data-testid="aws-session_token"
                   dir="ltr"
                   autoComplete="off"
                   spellCheck={false}
@@ -531,7 +558,7 @@ export function AwsConnectionForm({
               type="submit"
               variant="primary"
               busy={save.isPending}
-              disabled={invalid || !dirty || needsTest}
+              disabled={invalid || !dirty || needsTest || reentryBlocked}
               data-testid="aws-save"
             >
               {c ? t('common.save') : t('aws.form.create')}
@@ -589,7 +616,7 @@ export function AwsConnectionForm({
               <Button
                 onClick={() => test.mutate()}
                 busy={test.isPending}
-                disabled={invalid || hopInvalid}
+                disabled={invalid || hopInvalid || reentryBlocked}
                 data-testid="aws-test"
               >
                 {t('aws.form.test')}

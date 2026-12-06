@@ -201,6 +201,20 @@ async def _validate_row(rt: Any, row: dict[str, Any]) -> dict[str, Any]:
     return v
 
 
+def _require_reentry(missing: list[str]) -> None:
+    """Owner decision (1.9.0): a new or changed endpoint override never receives requests
+    signed with stored credentials that were not entered again in the same request."""
+    if missing:
+        raise ApiError(
+            422,
+            conns.REENTRY_CODE,
+            "The endpoint overrides changed: enter the stored credentials again ("
+            + ", ".join(missing)
+            + ")",
+            conns.reentry_details(missing),
+        )
+
+
 async def _in_use_by_on_consumer(rt: Any, session: Any, row: dict[str, Any]) -> list[str]:
     """Configure-first consumers that are ON and use the connection (4-0a: the assistant)."""
     if not _assistant_on(rt):
@@ -254,6 +268,7 @@ async def patch_connection(
     fields.pop("test_id", None)
     merged = conns.merge(row, fields, rt.secret_key)
     v_new = await _validate_row(rt, merged)
+    _require_reentry(conns.reentry_required(row, merged, fields))
     if merged["name"] != row["name"] and await conns.name_taken(session, merged["name"], conn_id):
         raise ApiError(409, "conflict", "A connection with this name exists", [{"field": "name"}])
     sk = rt.secret_key
@@ -373,6 +388,8 @@ async def test_connection(
     if body.connection_id is not None:
         row = await _row_or_404(session, body.connection_id)
         test_row = conns.merge(row, fields, rt.secret_key)
+        # stored secrets never go to a draft override URL the connection has not saved
+        _require_reentry(conns.reentry_required(row, test_row, fields))
     elif body.connection is not None:
         test_row = conns.new_row(fields, rt.secret_key)
         if not fields.get("name"):
@@ -659,6 +676,15 @@ async def copy_cert(
         )  # fmt: skip
     src = await _row_or_404(session, body.from_connection_id)
     sv = conns.view(src)
+    # the copied key may only reach override URLs it already reaches on the source
+    if conns.changed_overrides(sv["endpoint_overrides"], row["endpoint_overrides"]):
+        raise ApiError(
+            422,
+            conns.REENTRY_CODE,
+            "This connection has endpoint overrides the source connection does not have: "
+            "upload the certificate and its key instead of copying them (certificate)",
+            [{"loc": ["body", "certificate"], "msg": "upload the certificate and its key"}],
+        )
     sk = rt.secret_key
     try:
         key_pem = conns.decrypt_field(sv, "ra_key_enc", sk)

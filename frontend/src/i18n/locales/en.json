@@ -777,6 +777,7 @@
     "aws_assume_role_invalid": "AWS STS rejected the role request (role ARN, session duration or STS region).",
     "aws_connection_unconfigured": "The AWS connection is missing or incomplete.",
     "test_required": "Run a successful Test of these values first.",
+    "credentials_required_for_endpoint_change": "The endpoint overrides changed: enter the stored credentials again in the same save or Test.",
     "assistant_unconfigured": "The assistant is not configured yet."
   },
   "sensorType": {
@@ -5895,6 +5896,12 @@
       "create": "Create connection",
       "saveFirst": "Save the connection first; then upload its certificate or generate a CSR.",
       "needsTest": "The assistant uses this connection and is on: run a successful Test of the changed values before saving.",
+      "reentry": {
+        "secret": "The endpoint overrides changed: enter the secret access key again to save or test.",
+        "sessionToken": "The endpoint overrides changed: paste the session token again (or clear it) to save or test.",
+        "certificate": "The endpoint overrides changed: the stored certificate key is only used with the endpoints it was saved with. Delete the certificate, save the endpoint change, then upload the certificate and its key again.",
+        "csr": "The endpoint overrides changed: the pending CSR's key is only used with the endpoints it was created with. Delete the CSR, save the endpoint change, then generate a new CSR."
+      },
       "missing": {
         "certificate": "Upload a certificate (or generate a CSR) first.",
         "secret": "Enter the secret access key.",

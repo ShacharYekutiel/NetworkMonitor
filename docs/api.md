@@ -5125,18 +5125,38 @@ architecture § 15.1.7; implementation notes § 15.1.16). `TestResult` of these 
 | `GET /api/aws/connections` | — | `AwsConnection[]` (default first, then by name) |
 | `POST /api/aws/connections` | `AwsConnectionIn` with `name`, `auth_mode`, `region` required | `201 AwsConnection` (the first connection gets `is_default: true`); `422 validation_error` with `loc` per field (netguard message for URLs — a host resolving to a blocked address; a host that does not resolve now is accepted with the warning `endpoint_unresolved`; "the ARN appears twice — paste it once"); `409 conflict` duplicate name; audited `aws_connection.create` |
 | `GET /api/aws/connections/{id}` | — | `AwsConnection`; `404` |
-| `PATCH /api/aws/connections/{id}` | `AwsConnectionIn` + optional `test_id` | `AwsConnection`; `422 test_required` (`details: [{"connection_id", "used_by": ["assistant"]}]`) when a credential field (anything but `name`) changes while an ON configure-first consumer uses the connection and `test_id` is not a valid `aws_connection` test of the new values; audited `aws_connection.update` (changed field names; secrets as `*_set`) |
+| `PATCH /api/aws/connections/{id}` | `AwsConnectionIn` + optional `test_id` | `AwsConnection`; `422 test_required` (`details: [{"connection_id", "used_by": ["assistant"]}]`) when a credential field (anything but `name`) changes while an ON configure-first consumer uses the connection and `test_id` is not a valid `aws_connection` test of the new values; `422 credentials_required_for_endpoint_change` (1.9.0, rule below; checked before `test_required`); audited `aws_connection.update` (changed field names; secrets as `*_set`) |
 | `DELETE /api/aws/connections/{id}` | — | `204`; `409 conflict` with `details: [{"used_by": [...]}]` while used, or `[{"reason": "default"}]` while it is the default and another connection exists; audited |
 | `POST /api/aws/connections/{id}/default` | optional `{"test_id"}` | `AwsConnection[]`; `422 test_required` (`details: [{"connection_id", "used_by": ["assistant"]}]`) while an ON consumer uses the default implicitly (`connection_id: null`) and `test_id` is not a valid `aws_connection` test of this connection's values; audited `aws_connection.set_default` |
-| `POST /api/aws/connections/test` | `{"connection_id": 3 \| null, "connection": AwsConnectionIn \| null, "access": AwsAccess \| null}` — `connection_id: null` + `connection` = an unsaved form; both = a saved connection with unsaved edits; `access` adds the hop | `200 TestResult` (also when `ok` is false): steps `config`, `credentials`, `identity`, [`hop`, `hop_identity`]; without `access`, one hop per distinct access of the connection's current consumers. `test_id` (kind `aws_connection`) on success; `429 rate_limited` (10 per admin per 10 min, shared with the 3b tests); audited `aws_connection.test` |
+| `POST /api/aws/connections/test` | `{"connection_id": 3 \| null, "connection": AwsConnectionIn \| null, "access": AwsAccess \| null}` — `connection_id: null` + `connection` = an unsaved form; both = a saved connection with unsaved edits; `access` adds the hop | `200 TestResult` (also when `ok` is false): steps `config`, `credentials`, `identity`, [`hop`, `hop_identity`]; without `access`, one hop per distinct access of the connection's current consumers. `test_id` (kind `aws_connection`) on success; `429 rate_limited` (10 per admin per 10 min, shared with the 3b tests); `422 credentials_required_for_endpoint_change` when `connection_id` + `connection` carry overrides the saved connection does not have (rule below; nothing is sent); audited `aws_connection.test` |
 | `GET /api/aws/connections/{id}/policies` | `?role_arn=&external_id=` (optional: the hop to render) | `{"base_trust_policy": object \| null, "hop_caller_policy": object \| null, "hop_trust_policy": object \| null, "notes": string[]}` — JSON rendered from the stored values: `aws:SourceArn` = the trust anchor ARN (once), `aws:PrincipalTag/x509Subject/CN` = the certificate's CN, `aws:PrincipalTag/x509Issuer/CN` = its issuer CN, hop trust policy with principal = `ra_role_arn` (or the key's user ARN from the last test), `sts:ExternalId`, `aws:SourceIdentity` = the certificate's source identity; null parts when values are missing (`notes` says which) |
 | `POST /api/aws/connections/{id}/cert` | `multipart`: `file` (PEM, DER, PKCS#12, PKCS#7 `.p7b`; ≤ 64 KiB), optional `key`, `password` | `AwsCertInfo`; while a CSR is pending and no key is uploaded, the CSR's key is used; `422 invalid_certificate`, `invalid_private_key`, `key_mismatch` (`details: [{"csr_subject", "csr_created_at", "cert_subject"}]` in CSR mode); `409 conflict` with host files; audited `aws_connection.cert_upload` |
 | `DELETE /api/aws/connections/{id}/cert` | — | `204`; `409 conflict` while an ON consumer uses this `roles_anywhere` connection; audited |
 | `POST /api/aws/connections/{id}/cert/csr` | `{"common_name", "key_type": "rsa" \| "ec", "key_size": null, "organization": null, "organizational_unit": null}` | `AwsCsrInfo` + `warnings` (`cn_not_source_identity_safe`); audited `aws_connection.csr_create` |
 | `GET /api/aws/connections/{id}/cert/csr` | — | `application/pkcs10` download (`netmonitor-<connection name slug>.csr`); `404` |
 | `DELETE /api/aws/connections/{id}/cert/csr` | — | `204`; audited |
-| `POST /api/aws/connections/{id}/cert/copy` | `{"from_connection_id": 1}` | `AwsConnection` (certificate, chain and key decrypted with the source AAD, encrypted with the target's); `422` when the source has no certificate or an unreadable key; audited `aws_connection.cert_copy` |
+| `POST /api/aws/connections/{id}/cert/copy` | `{"from_connection_id": 1}` | `AwsConnection` (certificate, chain and key decrypted with the source AAD, encrypted with the target's); `422` when the source has no certificate or an unreadable key; `422 credentials_required_for_endpoint_change` (`loc ["body", "certificate"]`) when the target has an override URL the source does not have (upload the certificate and key instead); audited `aws_connection.cert_copy` |
 | `POST /api/aws/external-id` | — | `{"external_id": "<32 characters [A-Za-z0-9]>"}` (nothing stored) |
+
+**Endpoint change → stored credentials entered again (1.9.0, owner decision).** Stored credentials are never used
+against an endpoint override URL that was not saved together with them: the secret itself never leaves the server,
+but the requests signed with it (`AssumeRole`, Roles Anywhere `CreateSession`) and the session token do, and a
+signed request can be replayed to AWS within its validity window. So an admin without the key must not be able to
+point an override at their own host. `PATCH /api/aws/connections/{id}` and `POST /api/aws/connections/test` with
+`connection_id` + `connection` answer `422 credentials_required_for_endpoint_change` when
+- an override URL is **added or changed** for a `(service, region)` (URLs compared case-insensitively without a
+  trailing slash; order does not matter), or the `auth_mode` changes to one that uses stored material it did not use
+  before while any override is configured, **and**
+- the connection's auth mode uses stored material that the request does not enter again:
+  `access_key` → `secret_access_key` (when stored) and `session_token` (when stored; `""` clears it, which also
+  satisfies the rule); `roles_anywhere` → the uploaded certificate key (`certificate`) and a pending CSR key (`csr`).
+  `certificate` / `csr` cannot travel in a `PATCH`: delete the certificate (or the CSR), save the endpoint change,
+  then upload the certificate and its key again (or generate a new CSR).
+
+`message` names the fields to enter again; `details: [{"loc": ["body", "<field>"], "msg": "<what to do>"}]`, field
+names only, never values. Removing overrides only (back to the AWS endpoints) never needs re-entry. `default_chain`
+has no stored material and is not affected (nor are host certificate files, `NETMON_AWS_RA_*_FILE`). An unsaved
+form (`connection_id: null`) carries its own secrets and is not affected.
 
 **Assistant endpoints (changed by 4-0a):**
 - `GET /api/assistant/settings` — the authentication fields of 1.4.x are **removed** (`auth_mode`, `access_key_id`,
