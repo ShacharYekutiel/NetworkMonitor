@@ -205,6 +205,33 @@ RUN groupadd --system --gid "${NETMON_GID}" netmon \
  && chown netmon:netmon /data \
  && chmod 0750 /data
 
+# [infra-S8] The custom-script runner's own account (compose service `script-runner`, profile
+# `scripts`, runs as NETMON_RUNNER_UID:NETMON_RUNNER_UID; architecture § IT.13.2 / IT.13.5).
+# No login shell; the root-owned marker /etc/netmon/script-runner.identity names it, which the
+# runner's uid_dedicated check requires before it sweeps leftover processes of its UID.
+# /run/netmon-runner is the runner's socket directory (named volume `netmon-runner`; compose's
+# init service also sets its owner): the runner creates the socket, the app (read-only mount)
+# connects.
+# The build fails when the runner UID equals the app's UID, postgres's UID in the DB image (70),
+# or any other account's UID in this image.
+ARG NETMON_RUNNER_UID=10002
+RUN test "${NETMON_RUNNER_UID}" != "${NETMON_UID}" \
+ && test "${NETMON_RUNNER_UID}" != 70 \
+ && test "${NETMON_RUNNER_UID}" != 0 \
+ && ! getent passwd "${NETMON_RUNNER_UID}" >/dev/null \
+ && ! getent group "${NETMON_RUNNER_UID}" >/dev/null \
+ && groupadd --system --gid "${NETMON_RUNNER_UID}" netmon-runner \
+ && useradd --system --uid "${NETMON_RUNNER_UID}" --gid netmon-runner --home-dir /nonexistent \
+            --no-create-home --shell /usr/sbin/nologin \
+            --comment "NetworkMonitor script runner" netmon-runner \
+ && test "$(getent passwd | awk -F: -v u="${NETMON_RUNNER_UID}" '$3 == u' | wc -l)" -eq 1 \
+ && test "$(id -u netmon)" != "$(id -u netmon-runner)" \
+ && install -d -m 0755 -o root -g root /etc/netmon \
+ && printf 'netmon-runner\n' > /etc/netmon/script-runner.identity \
+ && chown root:root /etc/netmon/script-runner.identity \
+ && chmod 0644 /etc/netmon/script-runner.identity \
+ && install -d -m 0755 -o netmon-runner -g netmon-runner /run/netmon-runner
+
 COPY --from=backend /opt/netmon/venv /opt/netmon/venv
 # The compiled gssapi extension must load against the runtime's shared libraries (a
 # missing libgssapi-krb5-2 would otherwise only show up when Kerberos SSO is turned on).
