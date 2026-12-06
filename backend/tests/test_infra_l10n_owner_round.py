@@ -129,9 +129,7 @@ SAMPLE = {
 }
 
 
-@pytest.mark.parametrize(
-    ("table", "kind"), [(n, k) for n, t in TABLES.items() for k in t.kinds]
-)
+@pytest.mark.parametrize(("table", "kind"), [(n, k) for n, t in TABLES.items() for k in t.kinds])
 def test_every_entry_kind_has_en_and_he_and_reads_back(table: str, kind: str) -> None:
     t = TABLES[table]
     assert_pair(dict(t.kinds[kind]))
@@ -234,7 +232,9 @@ def test_every_attr_message_kind_has_en_and_he(kind: str) -> None:
     assert_pair(attrs.MESSAGES[kind])
     for field in sorted(_tracked_fields()):
         count = {"change": 1, "repeated": 5, "opening": 4}[kind]
-        ev = attrs.AttrEvent(1, "k", "Role A: B", field, "N1", "N2", count, opening=kind == "opening")
+        ev = attrs.AttrEvent(
+            1, "k", "Role A: B", field, "N1", "N2", count, opening=kind == "opening"
+        )
         msg = ev.message()
         t = attrs.message_l10n_of(msg)  # read back from the stored English message
         assert t == ev.message_l10n(), (kind, field, msg)
@@ -257,7 +257,9 @@ def test_owner_node_change_event() -> None:
     }
     assert_he(out["message_l10n"]["he"], ["QA-FS01", "NODE-2", "NODE-3"])
     # other kinds, and a message the server cannot read back: null (the client shows `message`)
-    assert event_out(SimpleNamespace(**{**vars(row), "kind": "status_change"}))["message_l10n"] is None
+    assert (
+        event_out(SimpleNamespace(**{**vars(row), "kind": "status_change"}))["message_l10n"] is None
+    )
     assert attrs.message_l10n_of("something else") is None
 
 
