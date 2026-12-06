@@ -19,6 +19,14 @@ Deleting a device or a group at the moment one of its sensors changed status cou
 same order as the delete, so both complete. The same applies when the alert engine is sending or recording a
 notification for the device, and when a problem is acknowledged at that moment (incident, sensor or chat button).
 
+### Deleting a group on a restored database
+
+Deleting a group that held devices with sensors failed with an internal error (nothing was deleted) on a database
+that had been restored from a backup (`pg_restore`, the documented restore procedure): a restore recreates the
+database's foreign keys in a different order, and the cascade then checked an event against a sensor it had just
+deleted. This existed before 1.8.1. The group's devices are now deleted first, in a step of their own, so the delete
+works whatever order the database has. Workaround on earlier versions: delete the group's devices, then the group.
+
 ### Outgoing HTTPS connections
 
 Requests that go through the outbound address filter (webhooks, HTTP sensors, integrations) no longer reuse one
