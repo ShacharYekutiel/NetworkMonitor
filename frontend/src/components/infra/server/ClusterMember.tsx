@@ -184,7 +184,6 @@ function SetupDialog({ host, onClose }: { host: WinrmHost; onClose: () => void }
             { value: 'existing', label: ti('s4.member.deviceExisting') },
           ]}
           testId="cluster-setup-mode"
-          wrap
         />
         {mode === 'existing' ? (
           <Field label={ti('s4.member.device')}>

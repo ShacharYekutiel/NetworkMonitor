@@ -437,7 +437,6 @@ export function NodeCredSection({
                   { value: 'new', label: t('credMode.enterNew') },
                 ]}
                 testId={`${prefix}-restore`}
-                wrap
               />
             )}
             {manualActive ? (

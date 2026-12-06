@@ -829,7 +829,6 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
                         },
                       ]}
                       testId="ad-tls"
-                      wrap
                     />
                     <span className="text-xs text-ink-subtle">{ti('s3.ad.noPlain')}</span>
                   </div>
@@ -843,7 +842,6 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
                         { value: 'device', label: ti('s3.ad.credDevice') },
                       ]}
                       testId="ad-cred-kind"
-                      wrap
                     />
                     {f.credKind === 'profile' ? (
                       <Field label={ti('s3.ad.profile')} hint={ti('s3.ad.credHint')}>

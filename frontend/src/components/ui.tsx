@@ -678,6 +678,17 @@ export function tabClass(on: boolean): string {
 export const SEG_TRACK =
   'inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-[11px] bg-chip p-[3px] [scrollbar-width:none]';
 
+/**
+ * The track of a segmented choice whose options can outnumber its width (e.g. kinds that grow with
+ * the infra switches): the options wrap onto more lines instead of scrolling behind a hidden
+ * scrollbar, so none is ever clipped. Use with `SEG_WRAP_OPTION`.
+ */
+export const SEG_WRAP_TRACK =
+  'inline-flex max-w-full flex-wrap gap-0.5 self-start rounded-[11px] bg-chip p-[3px]';
+/** An option of `SEG_WRAP_TRACK`: moves to the next line whole; only a label wider than the
+ * track breaks inside its own button. */
+export const SEG_WRAP_OPTION = 'h-auto min-h-7 max-w-full whitespace-normal py-1 text-start';
+
 /** A tab of a wrapping tablist (many tabs, e.g. Settings): a chip; the selected one is ink. */
 export function wrapTabClass(on: boolean): string {
   return cx(
