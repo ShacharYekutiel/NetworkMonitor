@@ -28,7 +28,14 @@ const farm = (extra: Partial<SharePointFarm> = {}): SharePointFarm => ({
   ],
   mixed_builds: true,
   members: [
-    { device_id: 21, name: 'SP-APP1', server_role: 'Application', version: '16.0.17928.20238', removed: false, collection: null },
+    {
+      device_id: 21,
+      name: 'SP-APP1',
+      server_role: 'Application',
+      version: '16.0.17928.20238',
+      removed: false,
+      collection: null,
+    },
     {
       device_id: 22,
       name: 'SP-WFE1',
@@ -48,7 +55,14 @@ const farm = (extra: Partial<SharePointFarm> = {}): SharePointFarm => ({
         credential: null,
       },
     },
-    { device_id: 23, name: 'SP-OLD', server_role: null, version: null, removed: true, collection: null },
+    {
+      device_id: 23,
+      name: 'SP-OLD',
+      server_role: null,
+      version: null,
+      removed: true,
+      collection: null,
+    },
   ],
   member_notices: [
     { server: 'SP-WFE3', device_id: 24, change: 'new', at: '2026-12-01T10:00:00Z' },
@@ -125,19 +139,32 @@ function routes({
   on = true,
   f = farm(),
   settings = {},
-}: { role?: string; lang?: 'en' | 'he'; on?: boolean; f?: SharePointFarm; settings?: object } = {}) {
+}: {
+  role?: string;
+  lang?: 'en' | 'he';
+  on?: boolean;
+  f?: SharePointFarm;
+  settings?: object;
+} = {}) {
   return mockFetch((m: string, url: string) => {
-    if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
+    if (url.startsWith('/api/setup/status'))
+      return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
       return { status: 200, body: { user: { ...adminUser, role, language: lang } } };
     if (url.startsWith('/api/settings/public'))
-      return { status: 200, body: { default_language: lang, features: { infra_applications: on } } };
+      return {
+        status: 200,
+        body: { default_language: lang, features: { infra_applications: on } },
+      };
     if (url === '/api/settings') return { status: 200, body: settings };
-    if (url === '/api/devices/9') return { status: 200, body: { id: 9, group_id: 6, name: 'sp-farm' } };
+    if (url === '/api/devices/9')
+      return { status: 200, body: { id: 9, group_id: 6, name: 'sp-farm' } };
     if (url === '/api/devices/9/bindings')
       return {
         status: 200,
-        body: { items: [{ id: 77, device_id: 9, template_id: 'sharepoint_farm', state: 'active' }] },
+        body: {
+          items: [{ id: 77, device_id: 9, template_id: 'sharepoint_farm', state: 'active' }],
+        },
       };
     if (url === '/api/infra/sharepoint/77') return { status: 200, body: f };
     if (url.startsWith(PREVIEW)) {
@@ -159,8 +186,29 @@ function routes({
         : [];
       const typed = names.map((n) =>
         n === 'sp-dup.example.test'
-          ? { device_id: null, name: n, farm_id: null, version: null, server_role: null, action: 'skip', source: 'by_name', candidates: [{ device_id: 31, name: 'sp-dup-a' }, { device_id: 32, name: 'sp-dup-b' }] }
-          : { device_id: null, name: n, farm_id: null, version: null, server_role: null, action: 'create', source: 'by_name', candidates: [] },
+          ? {
+              device_id: null,
+              name: n,
+              farm_id: null,
+              version: null,
+              server_role: null,
+              action: 'skip',
+              source: 'by_name',
+              candidates: [
+                { device_id: 31, name: 'sp-dup-a' },
+                { device_id: 32, name: 'sp-dup-b' },
+              ],
+            }
+          : {
+              device_id: null,
+              name: n,
+              farm_id: null,
+              version: null,
+              server_role: null,
+              action: 'create',
+              source: 'by_name',
+              candidates: [],
+            },
       );
       return { status: 200, body: { items: [...stored, ...typed] } };
     }
@@ -201,15 +249,23 @@ describe('[infra-S7] S7-F2 pure', () => {
 
 describe('[infra-S7] S7-F2 farm card', () => {
   it('version, build month and notes, problems, members, web apps, certificates, SQL, content databases', async () => {
-    routes({ settings: { infra_sharepoint_cert_warning_days: 30, infra_sharepoint_cert_down_days: 7 } });
+    routes({
+      settings: { infra_sharepoint_cert_warning_days: 30, infra_sharepoint_cert_down_days: 7 },
+    });
     mount();
     const card = await screen.findByTestId('sp-card');
     expect(card).toHaveAttribute('data-binding', '77');
     expect(screen.getByText('SharePoint farm: sp-farm')).toBeInTheDocument();
-    expect(within(card).getByTestId('sp-version')).toHaveTextContent('SharePoint Server Subscription Edition16.0.17928.20238');
-    expect(within(card).getByTestId('sp-build-month')).toHaveTextContent('This build was released in September 2024.');
+    expect(within(card).getByTestId('sp-version')).toHaveTextContent(
+      'SharePoint Server Subscription Edition16.0.17928.20238',
+    );
+    expect(within(card).getByTestId('sp-build-month')).toHaveTextContent(
+      'This build was released in September 2024.',
+    );
     expect(within(card).getByTestId('sp-build-old')).toHaveTextContent('it changes no status');
-    expect(within(card).getByTestId('sp-mixed')).toHaveTextContent('The servers run different builds');
+    expect(within(card).getByTestId('sp-mixed')).toHaveTextContent(
+      'The servers run different builds',
+    );
     // problem counts: word + glyph, the zero ones muted
     const probs = within(card).getAllByTestId('sp-problem');
     expect(probs.map((p) => [p.getAttribute('data-problem'), p.textContent])).toEqual([
@@ -234,10 +290,14 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(apps[0]).toHaveAttribute('data-status', 'down');
     expect(apps[0]).toHaveTextContent('Down');
     expect(within(apps[0]).getByTestId('sp-webapp-tls')).toHaveTextContent('TLS failed');
-    expect(within(apps[0]).getByTestId('sp-webapp-failing')).toHaveTextContent('Failing on: SP-WFE1');
+    expect(within(apps[0]).getByTestId('sp-webapp-failing')).toHaveTextContent(
+      'Failing on: SP-WFE1',
+    );
     expect(apps[1]).toHaveTextContent('hr.example.test/sites/hr');
     expect(within(apps[1]).getByTestId('sp-webapp-ms')).toHaveTextContent('340 ms');
-    expect(within(apps[1]).getByTestId('sp-webapp-health')).toHaveTextContent('health score 8 / 10');
+    expect(within(apps[1]).getByTestId('sp-webapp-health')).toHaveTextContent(
+      'health score 8 / 10',
+    );
     expect(within(apps[1]).getByTestId('sp-webapp-health')).toHaveClass('text-status-warning');
     const lim = within(card).getByTestId('sp-webapps-limits');
     expect(lim).toHaveTextContent('Slow: yellow above 2,000 ms, red above 10,000 ms');
@@ -245,13 +305,15 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(lim).toHaveTextContent('SharePoint health score (red)');
     // certificates, soonest first, coloured by the settings (30 / 7 days)
     await waitFor(() =>
-      expect(within(card).getByTestId('sp-certs-limits')).toHaveTextContent('Yellow within 30 days, red within 7 days'),
+      expect(within(card).getByTestId('sp-certs-limits')).toHaveTextContent(
+        'Yellow within 30 days, red within 7 days',
+      ),
     );
-    expect(within(card).getAllByTestId('sp-cert').map((c) => c.getAttribute('data-status'))).toEqual([
-      'down',
-      'warning',
-      'up',
-    ]);
+    expect(
+      within(card)
+        .getAllByTestId('sp-cert')
+        .map((c) => c.getAttribute('data-status')),
+    ).toEqual(['down', 'warning', 'up']);
     // SQL instances: the missing binding said
     const sql = within(card).getAllByTestId('sp-sql-row');
     expect(sql[0]).toHaveTextContent('SQL1 / SQL Server (MSSQLSERVER)');
@@ -261,7 +323,9 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(card).getByTestId('sp-cdb-count')).toHaveTextContent(
       '12 content databases · 3 more hidden: on servers you cannot see',
     );
-    expect(within(card).getByTestId('sp-cdb-largest')).toHaveTextContent('Largest: WSS_Content_Intranet (250 GB)');
+    expect(within(card).getByTestId('sp-cdb-largest')).toHaveTextContent(
+      'Largest: WSS_Content_Intranet (250 GB)',
+    );
     expect(within(card).getByTestId('sp-cdb-over')).toHaveTextContent(
       '2 larger than 200 GB, set by SharePoint content database size (yellow)',
     );
@@ -270,15 +334,31 @@ describe('[infra-S7] S7-F2 farm card', () => {
   });
 
   it('health score crossed by ">" (defaults 6 / 9): 6 plain, 7 and 9 yellow, 10 red', async () => {
-    const app = (id: string, h: number) => ({ ...farm().web_apps[2], id, host: `${id}.example.test`, health_score: h });
-    routes({ role: 'viewer', f: farm({ web_apps: [app('a', 6), app('b', 7), app('c', 9), app('d', 10)] }) });
+    const app = (id: string, h: number) => ({
+      ...farm().web_apps[2],
+      id,
+      host: `${id}.example.test`,
+      health_score: h,
+    });
+    routes({
+      role: 'viewer',
+      f: farm({ web_apps: [app('a', 6), app('b', 7), app('c', 9), app('d', 10)] }),
+    });
     mount();
     const card = await screen.findByTestId('sp-card');
     const tones = within(card)
       .getAllByTestId('sp-webapp-health')
-      .map((h) => (h.className.includes('status-down') ? 'down' : h.className.includes('status-warning') ? 'warning' : ''));
+      .map((h) =>
+        h.className.includes('status-down')
+          ? 'down'
+          : h.className.includes('status-warning')
+            ? 'warning'
+            : '',
+      );
     expect(tones).toEqual(['', 'warning', 'warning', 'down']);
-    expect(within(card).getByTestId('sp-webapps-limits')).toHaveTextContent('Health score: yellow above 6, red above 9');
+    expect(within(card).getByTestId('sp-webapps-limits')).toHaveTextContent(
+      'Health score: yellow above 6, red above 9',
+    );
   });
 
   it('admin: confirm servers from the stored rows; remove a membership only', async () => {
@@ -288,9 +368,18 @@ describe('[infra-S7] S7-F2 farm card', () => {
     const dlg = await screen.findByTestId('sp-members-dialog');
     await within(dlg).findByTestId('sp-servers');
     fireEvent.click(within(dlg).getByTestId('sp-members-do'));
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true),
+    );
     expect(calls.find((c) => c.url === MEMBERS)!.body).toEqual({
-      items: [{ server: 'SP-WFE3', action: 'link', device_id: 24, bind: ['windows_server', 'sharepoint_server'] }],
+      items: [
+        {
+          server: 'SP-WFE3',
+          action: 'link',
+          device_id: 24,
+          bind: ['windows_server', 'sharepoint_server'],
+        },
+      ],
     });
     // the preview is the stored rows: no remote call parameters
     expect(calls.find((c) => c.url.startsWith(PREVIEW))!.url).toBe(PREVIEW);
@@ -312,20 +401,31 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(card).queryByTestId('sp-members-open')).toBeNull();
     expect(within(card).queryByTestId('sp-member-remove')).toBeNull();
     expect(within(card).queryAllByRole('button')).toHaveLength(0);
-    expect(within(card).getByTestId('sp-certs-limits')).toHaveTextContent('Yellow within 60 days, red within 14 days');
+    expect(within(card).getByTestId('sp-certs-limits')).toHaveTextContent(
+      'Yellow within 60 days, red within 14 days',
+    );
     // settings are named, not linked, for viewers
-    expect(within(card).queryAllByRole('link', { name: /SharePoint health score/ })).toHaveLength(0);
+    expect(within(card).queryAllByRole('link', { name: /SharePoint health score/ })).toHaveLength(
+      0,
+    );
     expect(calls.some((c) => c.url === '/api/settings')).toBe(false);
   });
 
   it('member checks capped: said with the setting; farm identity not readable: manual only', async () => {
     routes({
-      f: farm({ member_checks_capped: { checked: 400, skipped: 50 }, farm_id: null, mixed_builds: false, build_older_than_12_months: false }),
+      f: farm({
+        member_checks_capped: { checked: 400, skipped: 50 },
+        farm_id: null,
+        mixed_builds: false,
+        build_older_than_12_months: false,
+      }),
     });
     mount();
     const card = await screen.findByTestId('sp-card');
     const cap = within(card).getByTestId('sp-capped');
-    expect(cap).toHaveTextContent('Only 400 member checks ran in the last pass; 50 were not checked.');
+    expect(cap).toHaveTextContent(
+      'Only 400 member checks ran in the last pass; 50 were not checked.',
+    );
     expect(within(cap).getByTestId('sp-capped-setting')).toHaveAttribute(
       'href',
       '/settings?tab=features#infra-limit-infra_each_member_requests_max',
@@ -338,23 +438,33 @@ describe('[infra-S7] S7-F2 farm card', () => {
   it('feature OFF: no request, no card', async () => {
     const calls = routes({ on: false });
     mount();
-    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
+    );
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId('sp-card')).toBeNull();
-    expect(calls.filter((c) => c.url.startsWith('/api/devices/9') || c.url.startsWith('/api/infra/'))).toEqual([]);
+    expect(
+      calls.filter((c) => c.url.startsWith('/api/devices/9') || c.url.startsWith('/api/infra/')),
+    ).toEqual([]);
   });
 
   it('farm identity not readable: servers added by name in the confirm (preview and POST carry the names)', async () => {
     const calls: Call[] = routes({ f: farm({ farm_id: null }) });
     mount();
     const card = await screen.findByTestId('sp-card');
-    expect(within(card).getByTestId('sp-manual')).toHaveTextContent('Add them by name in “Confirm servers…”.');
+    expect(within(card).getByTestId('sp-manual')).toHaveTextContent(
+      'Add them by name in “Confirm servers…”.',
+    );
     fireEvent.click(within(card).getByTestId('sp-members-open'));
     const dlg = await screen.findByTestId('sp-members-dialog');
-    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent('add them by name below');
+    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent(
+      'add them by name below',
+    );
     expect(await within(dlg).findByTestId('sp-members-none')).toBeInTheDocument();
     expect(within(dlg).getByTestId('sp-members-do')).toBeDisabled();
-    expect(within(dlg).getByTestId('sp-name-limit')).toHaveTextContent('0 of at most 50 per request');
+    expect(within(dlg).getByTestId('sp-name-limit')).toHaveTextContent(
+      '0 of at most 50 per request',
+    );
     // DNS names only: the IP is refused, the name is added
     fireEvent.change(within(dlg).getByTestId('sp-name-input'), {
       target: { value: 'SP-NEW.example.test 10.0.0.7' },
@@ -367,7 +477,9 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(row).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
     expect(calls.some((c) => c.url === `${PREVIEW}?add_by_name=sp-new.example.test`)).toBe(true);
     fireEvent.click(within(dlg).getByTestId('sp-members-do'));
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true),
+    );
     expect(calls.find((c) => c.method === 'POST' && c.url === MEMBERS)!.body).toEqual({
       items: [
         {
@@ -387,7 +499,9 @@ describe('[infra-S7] S7-F2 farm card', () => {
     fireEvent.click(await screen.findByTestId('sp-members-open'));
     const dlg = await screen.findByTestId('sp-members-dialog');
     await within(dlg).findByTestId('sp-servers');
-    fireEvent.change(within(dlg).getByTestId('sp-name-input'), { target: { value: 'sp-dup.example.test' } });
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), {
+      target: { value: 'sp-dup.example.test' },
+    });
     fireEvent.click(within(dlg).getByTestId('sp-name-add'));
     await waitFor(() => expect(within(dlg).getAllByTestId('sp-server')).toHaveLength(2));
     const dup = within(dlg).getAllByTestId('sp-server')[1];
@@ -397,7 +511,9 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(dlg).getByTestId('sp-members-do')).toBeDisabled();
     fireEvent.change(within(dup).getByTestId('sp-candidate'), { target: { value: '32' } });
     fireEvent.click(within(dlg).getByTestId('sp-members-do'));
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === MEMBERS)).toBe(true),
+    );
     const body = calls.find((c) => c.method === 'POST' && c.url === MEMBERS)!.body as {
       items: unknown[];
       add_by_name: string[];
@@ -429,9 +545,13 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(card).getByTestId('sp-manual')).toHaveTextContent('הוסיפו אותם לפי שם');
     fireEvent.click(within(card).getByTestId('sp-members-open'));
     const dlg = await screen.findByTestId('sp-members-dialog');
-    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent('הוסיפו אותם לפי שם למטה');
+    expect(within(dlg).getByTestId('sp-members-manual')).toHaveTextContent(
+      'הוסיפו אותם לפי שם למטה',
+    );
     expect(within(dlg).getByTestId('sp-add-by-name')).toHaveTextContent('הוספת שרתים לפי שם');
-    fireEvent.change(within(dlg).getByTestId('sp-name-input'), { target: { value: 'sp-new.example.test' } });
+    fireEvent.change(within(dlg).getByTestId('sp-name-input'), {
+      target: { value: 'sp-new.example.test' },
+    });
     fireEvent.click(within(dlg).getByTestId('sp-name-add'));
     const row = await within(dlg).findByTestId('sp-server');
     expect(within(row).getByTestId('sp-source')).toHaveTextContent('נוסף לפי שם');
@@ -452,8 +572,14 @@ describe('[infra-S7] S7-F2 farm card', () => {
       .find((x) => x.getAttribute('data-problem') === 'certs_invalid')!;
     expect(invalid).toHaveTextContent('תעודה 1 פסולה (שם שגוי, לא מהימנה או שפג תוקפה)');
     expect(invalid).toHaveClass('text-status-down');
-    expect(within(card).getAllByTestId('sp-member')[0].querySelector('bdi')).toHaveAttribute('dir', 'ltr');
-    expect(within(card).getByTestId('sp-version').querySelector('bdi')).toHaveAttribute('dir', 'ltr');
+    expect(within(card).getAllByTestId('sp-member')[0].querySelector('bdi')).toHaveAttribute(
+      'dir',
+      'ltr',
+    );
+    expect(within(card).getByTestId('sp-version').querySelector('bdi')).toHaveAttribute(
+      'dir',
+      'ltr',
+    );
   });
 
   // 47f919a: certs_invalid (wrong name, untrusted chain or expired) is always shown — muted at 0, red above

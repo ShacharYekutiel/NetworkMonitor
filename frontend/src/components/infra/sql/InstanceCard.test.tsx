@@ -436,7 +436,9 @@ describe('[infra-S5] owner item 40: databases skipped by the rights check', () =
     const card = await screen.findByTestId('sql-card');
     const line = within(card).getByTestId('sql-dbs-skipped');
     expect(line).toHaveAttribute('data-n', '12');
-    expect(line).toHaveTextContent('12 databases not checked by the skip rule: Databases the SQL rights check skips');
+    expect(line).toHaveTextContent(
+      '12 databases not checked by the skip rule: Databases the SQL rights check skips',
+    );
     expect(within(line).getByTestId('sql-dbs-skipped-setting')).toHaveAttribute(
       'href',
       '/settings?tab=features#infra-limit-infra_sql_privilege_skip_dbs',
