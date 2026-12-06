@@ -1,4 +1,4 @@
-// i40 — Settings › Features › "Infrastructure and dashboards": several infra switches turned ON one after
+// i42 — Settings › Features › "Infrastructure and dashboards": several infra switches turned ON one after
 // another, with no reload, keep the page rendered (owner defect on release-infra bef8545: with one infra
 // area ON, turning on a second one, e.g. virtualization, blanked the whole page until a reload —
 // "TypeError: Cannot read properties of undefined (reading 'trim')" in InfraLimits, whose fields were
