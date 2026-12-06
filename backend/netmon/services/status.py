@@ -338,7 +338,7 @@ AVAILABILITY_SQL = """
 
 async def load_runs_on(session: AsyncSession, inv: Inventory) -> None:
     """[infra-S1] `Inventory.runs_on` / `availability` in one statement (nothing while the
-    feature is OFF or before migration `0032`)."""
+    feature is OFF or before migration `0035`)."""
     rows = await session.execute(
         text(
             "WITH ro AS (SELECT from_device_id, to_device_id FROM infra_relations "

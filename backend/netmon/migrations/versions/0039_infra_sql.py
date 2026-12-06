@@ -6,7 +6,7 @@
   data-model § [infra-S5]).
 - `infra_relations.source` CHECK gains `db` (`member_of` replica device → AG service device).
 
-No sensor type (`db_query` exists since `0030`), no event kind, no credential DDL. Plain DDL,
+No sensor type (`db_query` exists since `0033`), no event kind, no credential DDL. Plain DDL,
 identical in both DB modes, idempotent. The upgrade changes no existing row (the new table is
 empty, the wider CHECK accepts every old value).
 
@@ -17,8 +17,8 @@ credentials are kept (as the other kinds).
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0036
-Revises: 0035 (infra_cluster)
+Revision ID: 0039
+Revises: 0038 (infra_cluster)
 Create Date: 2026-12-04
 """
 
@@ -31,8 +31,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0036"
-down_revision = "0035"
+revision = "0039"
+down_revision = "0038"
 branch_labels = None
 depends_on = None
 
@@ -110,7 +110,7 @@ def downgrade() -> None:
     rel = bind.execute(sa.text(DELETE_RELATIONS)).rowcount
     blk = bind.execute(sa.text(UNBLOCK)).rowcount
     log.warning(
-        "0036_infra_sql downgrade: %d db relation(s) deleted, %d blocked db collection state(s) "
+        "0039_infra_sql downgrade: %d db relation(s) deleted, %d blocked db collection state(s) "
         "-> failed",
         rel or 0,
         blk or 0,

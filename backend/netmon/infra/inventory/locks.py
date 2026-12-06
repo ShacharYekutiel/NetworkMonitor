@@ -21,7 +21,7 @@ FOR KEY SHARE on the event's device and group. A transaction that locks a leaf (
 `infra_*` row) and then writes an event takes leaf → device; `DELETE FROM devices` takes device
 → (cascade) template_bindings → leaves. Root first, both wait in the same order: no 40P01.
 
-The foreign keys (migrations 0026–0038; models/infra*.py) that fix the order:
+The foreign keys (migrations 0026–0041; models/infra*.py) that fix the order:
 - `devices.group_id` → groups (CASCADE); `sensors.device_id` → devices (CASCADE);
 - `template_bindings.device_id` → devices (CASCADE); `template_bindings.via_binding_id` →
   template_bindings (the root);

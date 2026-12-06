@@ -14,8 +14,8 @@ upgrade changes no existing value (every screen reads `fit`, viewport unknown).
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0031
-Revises: 0030 (infra foundations)
+Revision ID: 0034
+Revises: 0033 (infra foundations)
 Create Date: 2026-12-03
 """
 
@@ -23,8 +23,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0031"
-down_revision = "0030"
+revision = "0034"
+down_revision = "0033"
 branch_labels = None
 depends_on = None
 

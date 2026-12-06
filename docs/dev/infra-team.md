@@ -87,15 +87,18 @@ outside the scratchpad, delete your own temporary files, and do not keep Playwri
   vSphere / http_api test paths (S1-F5, S1-09) must follow the same rule after the merge; expect small conflicts in
   `frontend/src/components/profiles/*`.
 
-- Provisional numbers (main's head is `0027`): `0028_infra_teams` (T), `0029_infra_dashboards` (D1),
-  `0030_infra_foundations` (F0), `0031_infra_kiosk_display` (D1), `0032_infra_vmware` (S1), `0033_infra_netapp` (S2), `0034_infra_windows` (S3), chained in that order. Never hard-code a number in a test: use
+- Provisional numbers (main's head is `0030_dropped_sources` since the 1.8.1 merge, which renumbered ours +3):
+  `0031_infra_teams` (T), `0032_infra_dashboards` (D1), `0033_infra_foundations` (F0), `0034_infra_kiosk_display` (D1),
+  `0035_infra_vmware` (S1), `0036_infra_netapp` (S2), `0037_infra_windows` (S3), `0038_infra_cluster` (S4),
+  `0039_infra_sql` (S5), `0040_infra_exchange` (S6), `0041_infra_sharepoint` (S7); S8 takes `0042`. Chained in that order. Never hard-code a number in a test: use
   `tests/infra_helpers.py` `revision_of("infra_teams")` (reads the script directory by slug).
 - When `rel-1.8.1` (or any network release) reaches `main`, the architect merges `main` into `infra` and renumbers
   our unreleased migrations to follow main's new head (file name, `revision`, `down_revision`), in one commit, then
   runs `be-both.sh`. Developers do not renumber on their own.
 - An infra build given to the owner for testing runs **on a throw-away database** until the infra slice is merged
   into a release: a DB that ran our provisional `0028` cannot be upgraded by a network release whose own `0028` is
-  different.
+  different. The same holds after each renumbering: a database stamped with a retired provisional number (e.g. the old
+  `0038_infra_sharepoint`) is recreated (`down -v`), never migrated in place.
 
 ## Owner rules (binding on every task)
 

@@ -1,5 +1,5 @@
 """[infra-S4] Windows Server Failover Clustering: the cluster source of a
-`windows_failover_cluster` binding (data-model § [infra-S4]; migration `0035_infra_cluster`).
+`windows_failover_cluster` binding (data-model § [infra-S4]; migration `0038_infra_cluster`).
 The `winrm` relation source and the wider cursor id are in `infra_vmware` / `infra_netapp`."""
 
 from __future__ import annotations

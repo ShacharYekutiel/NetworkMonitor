@@ -40,7 +40,7 @@ def _field_values(values: list[str] | None, loc: str) -> list[str]:
 
 def _vendor_out(r: Any) -> dict[str, Any] | None:
     """[infra-S3] `Event.vendor` of an `infra_vendor_event` row (null for rows written before
-    0034); values cleaned again on the way out (control characters, secret patterns)."""
+    0037); values cleaned again on the way out (control characters, secret patterns)."""
     if r.v_level is None:
         return None
     from netmon.infra.vendor_events import clean

@@ -62,7 +62,7 @@ async def member_counts(session: AsyncSession, team_ids: list[int]) -> dict[int,
 
 
 async def dashboard_counts(session: AsyncSession, team_ids: list[int]) -> dict[int, int]:
-    """[dash-D1] team dashboards (the table exists from `0029`)."""
+    """[dash-D1] team dashboards (the table exists from `0032`)."""
     if not team_ids:
         return {}
     rows = await session.execute(

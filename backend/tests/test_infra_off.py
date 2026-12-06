@@ -63,12 +63,15 @@ from tests.conftest import (
     make_settings,
     requires_db,
 )
+from tests.infra_helpers import down_revision_of
 
 pytestmark = requires_db
 
 GOLDEN = Path(__file__).parent / "fixtures" / "infra_off_golden.json"
 WRITE_GOLDEN = os.environ.get("INFRA_OFF_WRITE_GOLDEN") == "1"
-BASE_1_8_0 = "0027"  # main's head = release 1.8.0 (data-model § [infra-F0] Migration numbering)
+# main's head below the infra chain (1.8.0: `0027`; since the 1.8.1 merge `0030`): never a
+# hard-coded number (data-model § [infra-F0] Migration numbering)
+BASE_1_8_0 = down_revision_of("infra_teams")
 
 # ---------------------------------------------------------- what the contract adds (OFF values)
 # Feature registry names (data-model § [teams-T] Settings keys, § [dash-D1] Feature toggle,

@@ -5,21 +5,21 @@
 - Table `infra_query_cursors` (the F0 `cursor` of a query, stored).
 - `events_kind_check` + `infra_vendor_event` (append-only).
 
-No sensor type (`storage_api` exists since `0030`), no node-credential DDL (`kind` is a pattern
+No sensor type (`storage_api` exists since `0033`), no node-credential DDL (`kind` is a pattern
 CHECK). No settings rows (the keys are code defaults). Plain DDL, identical in both DB modes (no
 hypertable), idempotent. The upgrade changes no existing row: new tables empty, the widened CHECK
 accepts every old value.
 
 `downgrade()`: deletes the events of kind `infra_vendor_event` (explicitly, the count logged
 at warning level on `netmon.migrations` — network-lead condition), drops both tables and restores
-`events_kind_check` to its `0032` list. Credentials of kind `storage_api` are kept (as `0032`
+`events_kind_check` to its `0035` list. Credentials of kind `storage_api` are kept (as `0035`
 keeps `vsphere` ones); sensors of `netapp_ontap` bindings are ordinary F0 rows and stay.
 
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0033
-Revises: 0032 (infra_vmware)
+Revision ID: 0036
+Revises: 0035 (infra_vmware)
 Create Date: 2026-12-04
 """
 
@@ -32,8 +32,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0033"
-down_revision = "0032"
+revision = "0036"
+down_revision = "0035"
 branch_labels = None
 depends_on = None
 
@@ -42,7 +42,7 @@ def _q(items: tuple[str, ...]) -> str:
     return ",".join(f"'{i}'" for i in items)
 
 
-# the list of `0032_infra_vmware`
+# the list of `0035_infra_vmware`
 EVENT_KINDS_0032 = (
     "status_change",
     "notification",
@@ -130,7 +130,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     n = op.get_bind().execute(sa.text(DELETE_VENDOR_EVENTS)).rowcount
     log.warning(
-        "0033_infra_netapp downgrade: deleted %d event(s) of kind infra_vendor_event", n or 0
+        "0036_infra_netapp downgrade: deleted %d event(s) of kind infra_vendor_event", n or 0
     )
     for stmt in DOWNGRADE[1:]:
         op.execute(stmt)

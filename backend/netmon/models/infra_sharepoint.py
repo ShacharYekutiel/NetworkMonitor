@@ -1,5 +1,5 @@
 """[infra-S7] SharePoint Server: the farm row of a `sharepoint_farm` binding (data-model
-§ [infra-S7]; migration `0038_infra_sharepoint`). Farm members are `member_of` relations of
+§ [infra-S7]; migration `0041_infra_sharepoint`). Farm members are `member_of` relations of
 source `winrm` (no relation-source change)."""
 
 from __future__ import annotations

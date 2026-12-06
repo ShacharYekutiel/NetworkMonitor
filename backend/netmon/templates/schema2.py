@@ -1111,7 +1111,7 @@ EACH_MEMBER_FIELD = "member"  # [infra-S7] the field each_member rows gain (the 
 ITEM_FIELD = "item"  # [infra-S7] the field a set over a for_each query adds (the item id)
 EACH_MEMBER_NEEDS = "each_member needs a service template over http"
 EACH_MEMBER_FEEDS_SETS = "each_member queries feed sets"
-NODE_CURSOR_MAX = 64  # infra_query_cursors.query_id (widened by 0035)
+NODE_CURSOR_MAX = 64  # infra_query_cursors.query_id (widened by 0038)
 
 
 def node_cursor_id(query_id: str, node_device_id: int) -> str:

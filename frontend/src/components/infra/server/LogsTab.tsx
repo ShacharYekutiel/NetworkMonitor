@@ -23,7 +23,7 @@ export const LOGS_PAGE_SIZE = 200;
 /** The classic logs every Windows binding reads; others appear when rows name them. */
 const BASE_LOGS = ['System', 'Application'];
 
-/** `Event.vendor` (0cb673a): only on `infra_vendor_event` rows; null for rows written before 0034. */
+/** `Event.vendor` (0cb673a): only on `infra_vendor_event` rows; null for rows written before 0037. */
 export type VendorFields = {
   channel: string | null;
   source: string | null;

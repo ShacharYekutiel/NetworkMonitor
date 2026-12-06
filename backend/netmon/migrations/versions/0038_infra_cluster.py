@@ -19,8 +19,8 @@ is longer than 32 (both counts logged), restores the CHECK and the column, drops
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0035
-Revises: 0034 (infra_windows)
+Revision ID: 0038
+Revises: 0037 (infra_windows)
 Create Date: 2026-12-04
 """
 
@@ -33,8 +33,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0035"
-down_revision = "0034"
+revision = "0038"
+down_revision = "0037"
 branch_labels = None
 depends_on = None
 
@@ -105,7 +105,7 @@ def downgrade() -> None:
     rel = bind.execute(sa.text(DELETE_RELATIONS)).rowcount
     cur = bind.execute(sa.text(DELETE_CURSORS)).rowcount
     log.warning(
-        "0035_infra_cluster downgrade: %d winrm relation(s) and %d per-node cursor(s) deleted",
+        "0038_infra_cluster downgrade: %d winrm relation(s) and %d per-node cursor(s) deleted",
         rel or 0,
         cur or 0,
     )

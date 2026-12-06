@@ -1,5 +1,5 @@
 """[infra-S6] Exchange Server: the organisation row of an `exchange_org` binding (data-model
-§ [infra-S6]; migration `0037_infra_exchange`). The `ldap` relation source is in
+§ [infra-S6]; migration `0040_infra_exchange`). The `ldap` relation source is in
 `infra_vmware.RELATION_SOURCES`."""
 
 from __future__ import annotations

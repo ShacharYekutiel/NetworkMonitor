@@ -117,7 +117,7 @@ class Device(TimestampMixin, Base):
     alert_grouping_min_sensors: Mapped[int | None] = mapped_column(Integer)
     alert_grouping_window_s: Mapped[int | None] = mapped_column(Integer)
     alert_grouping_join_max_age_h: Mapped[int | None] = mapped_column(Integer)
-    infra_kind: Mapped[str | None] = mapped_column(Text)  # [infra-F0] NULL = network device (0030)
+    infra_kind: Mapped[str | None] = mapped_column(Text)  # [infra-F0] NULL = network device (0033)
 
 
 class Sensor(TimestampMixin, Base):

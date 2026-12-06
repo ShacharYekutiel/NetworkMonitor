@@ -10,14 +10,15 @@ No settings rows (`feature_teams_enabled` and `teams_ldap_max_groups_per_login` 
 defaults). Plain DDL, identical in both DB modes (none of the tables is a hypertable).
 Idempotent.
 
-`downgrade()`: drops `team_members`, then `teams` (`0029_infra_dashboards`, which references
+`downgrade()`: drops `team_members`, then `teams` (`0032_infra_dashboards`, which references
 `teams`, is already downgraded: Alembic order guarantees it).
 
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect
-to follow main's head when a network release reaches main.
+to follow main's head when a network release reaches main (0028 -> 0031 at the 1.8.1
+merge, after main's 0028_security_181 / 0029_config_mask_rev / 0030_dropped_sources).
 
-Revision ID: 0028
-Revises: 0027 (configuration backup run report)
+Revision ID: 0031
+Revises: 0030 (dropped unknown senders, 1.8.1)
 Create Date: 2026-12-02
 """
 
@@ -25,8 +26,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0028"
-down_revision = "0027"
+revision = "0031"
+down_revision = "0030"
 branch_labels = None
 depends_on = None
 

@@ -194,7 +194,9 @@ def test_models_match_the_migration() -> None:
 
     assert InfraSharepointFarm is m.InfraSharepointFarm
     module = migration_module(SLUG)
-    assert module.revision == "0038" and module.down_revision == "0037"
+    # never a hard-coded number (renumbered at each main merge): the chain, by slug
+    assert module.revision == revision_of(SLUG)
+    assert module.down_revision == revision_of("infra_exchange")
     t = m.InfraSharepointFarm.__table__
     assert t.name == NEW_TABLE
     ddl = "\n".join(str(s) for s in module.UPGRADE)

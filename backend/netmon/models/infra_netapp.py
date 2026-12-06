@@ -1,5 +1,5 @@
 """[infra-S2] NetApp ONTAP: storage sources and stored query cursors (data-model § [infra-S2];
-migration `0033_infra_netapp`)."""
+migration `0036_infra_netapp`)."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class InfraQueryCursor(Base):
     binding_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("template_bindings.id", ondelete="CASCADE"), primary_key=True
     )
-    # [infra-S4] 0035: 64 (per-node cursors `<query id>@<device id>`)
+    # [infra-S4] 0038: 64 (per-node cursors `<query id>@<device id>`)
     query_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     cursor: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

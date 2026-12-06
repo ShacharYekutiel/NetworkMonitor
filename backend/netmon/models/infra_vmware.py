@@ -1,5 +1,5 @@
 """[infra-S1] VMware vCenter / ESXi: inventory objects, relations, vSphere sources, inventory
-conditions and promotion rules (data-model § [infra-S1]; migration `0032_infra_vmware`).
+conditions and promotion rules (data-model § [infra-S1]; migration `0035_infra_vmware`).
 
 The S1 columns of shared tables are mapped where those tables are: `TemplateBinding.via_binding_id`
 / `object_ref` (models/infra.py), `MaintenanceWindow.infra_follow` (models/phase2b.py)."""
@@ -31,8 +31,8 @@ from netmon.models.base import Base, TimestampMixin
 
 OBJECT_TYPES = ("datacenter", "cluster", "host", "vm", "datastore", "resource_pool", "folder")
 RELATION_KINDS = ("runs_on", "member_of", "uses_storage", "managed_by", "hosts_app", "backed_by")
-# [infra-S4] 0035: + winrm (member_of); [infra-S5] 0036: + db (AG member_of);
-# [infra-S6] 0037: + ldap (Exchange server member_of the organisation)
+# [infra-S4] 0038: + winrm (member_of); [infra-S5] 0039: + db (AG member_of);
+# [infra-S6] 0040: + ldap (Exchange server member_of the organisation)
 RELATION_SOURCES = ("vsphere", "manual", "winrm", "db", "ldap")
 PRIVILEGE_STATES = ("not_checked", "read_only", "excess", "unknown")
 CONDITIONS = (

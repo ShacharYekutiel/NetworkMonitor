@@ -3,7 +3,7 @@
 Our migrations carry provisional numbers that are renumbered when a network release reaches
 main (docs/dev/infra-team.md § Migrations): tests never hard-code a revision; they find it by
 the migration file's slug (the file name without its number, e.g. `infra_teams` for
-`0028_infra_teams.py`).
+`0031_infra_teams.py`).
 """
 
 from __future__ import annotations

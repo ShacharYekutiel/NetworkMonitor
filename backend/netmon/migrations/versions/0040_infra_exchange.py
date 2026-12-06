@@ -9,7 +9,7 @@
 - `infra_relations.source` CHECK gains `ldap` (`member_of` Exchange server device → the
   organisation service device).
 
-No sensor type (`app_probe` / `win_query` exist since `0030`), no event kind (vendor events use
+No sensor type (`app_probe` / `win_query` exist since `0033`), no event kind (vendor events use
 `infra_vendor_event`), no credential DDL. Plain DDL, identical in both DB modes, idempotent. The
 upgrade changes no existing row (the new table is empty, the wider CHECK accepts every old value;
 `cmdlets_opt_in` defaults to false).
@@ -21,8 +21,8 @@ and `psrp` credentials are kept (as the other kinds).
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0037
-Revises: 0036 (infra_sql)
+Revision ID: 0040
+Revises: 0039 (infra_sql)
 Create Date: 2026-12-04
 """
 
@@ -35,8 +35,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0037"
-down_revision = "0036"
+revision = "0040"
+down_revision = "0039"
 branch_labels = None
 depends_on = None
 
@@ -112,7 +112,7 @@ def downgrade() -> None:
     rel = bind.execute(sa.text(DELETE_RELATIONS)).rowcount
     blk = bind.execute(sa.text(UNBLOCK)).rowcount
     log.warning(
-        "0037_infra_exchange downgrade: %d ldap relation(s) deleted, %d blocked psrp collection "
+        "0040_infra_exchange downgrade: %d ldap relation(s) deleted, %d blocked psrp collection "
         "state(s) -> failed",
         rel or 0,
         blk or 0,

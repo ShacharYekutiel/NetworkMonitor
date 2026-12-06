@@ -13,13 +13,13 @@ No settings rows (toggles and limits are code defaults). Plain DDL, identical in
 
 `downgrade()`: deletes the sensors of the nine binding-only types (their channel rows cascade;
 measurements age out with the retention) and the events of the four new kinds — the CHECKs of
-`0029` could not be restored otherwise —, drops the tables and the column, restores both CHECKs.
+`0032` could not be restored otherwise —, drops the tables and the column, restores both CHECKs.
 
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0030
-Revises: 0029 (dashboards)
+Revision ID: 0033
+Revises: 0032 (dashboards)
 Create Date: 2026-12-02
 """
 
@@ -27,8 +27,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0030"
-down_revision = "0029"
+revision = "0033"
+down_revision = "0032"
 branch_labels = None
 depends_on = None
 
@@ -227,7 +227,7 @@ UPGRADE = [
 ]
 
 DOWNGRADE = [
-    # rows the 0029 CHECKs would refuse (the binding sensors' channels cascade)
+    # rows the 0032 CHECKs would refuse (the binding sensors' channels cascade)
     f"DELETE FROM sensors WHERE type IN ({_q(BINDING_ONLY_TYPES)})",
     f"DELETE FROM events WHERE kind IN ({_q(INFRA_EVENT_KINDS)})",
     "DROP TABLE IF EXISTS infra_credential_backoff",

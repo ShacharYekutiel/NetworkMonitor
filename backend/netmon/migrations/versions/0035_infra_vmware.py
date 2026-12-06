@@ -8,7 +8,7 @@
 - `infra_collection_state_state_check` + `blocked`.
 - `events_kind_check` + `infra_object_change` (append-only).
 
-No sensor type is added (`vsphere` exists since `0030`): `sensors_type_check` is untouched. No
+No sensor type is added (`vsphere` exists since `0033`): `sensors_type_check` is untouched. No
 settings rows (the keys are code defaults). Plain DDL, identical in both DB modes (none of the
 tables is a hypertable), idempotent. The upgrade changes no existing row: new tables empty, new
 columns NULL, the widened CHECKs accept every old value.
@@ -24,14 +24,14 @@ where not null` and the listed `ix_infra_objects_device` are one partial unique 
 'inventory.condition'`; their channel rows cascade), the events of kind `infra_object_change` and
 the host-maintenance follow windows; sets `dependency_mode = 'none'` where it is `infra` — no
 suppression after the downgrade, the safe reading — and `state = 'failed'` where it is `blocked`;
-then drops the tables and columns and restores the four CHECKs to their `0031` lists. Via-bindings
+then drops the tables and columns and restores the four CHECKs to their `0034` lists. Via-bindings
 stay as bindings (their `via_binding_id` / `object_ref` are dropped with the columns).
 
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0032
-Revises: 0031 (kiosk display)
+Revision ID: 0035
+Revises: 0034 (kiosk display)
 Create Date: 2026-12-03
 """
 
@@ -39,8 +39,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0032"
-down_revision = "0031"
+revision = "0035"
+down_revision = "0034"
 branch_labels = None
 depends_on = None
 
@@ -49,7 +49,7 @@ def _q(items: tuple[str, ...]) -> str:
     return ",".join(f"'{i}'" for i in items)
 
 
-# the list of `0030_infra_foundations` (unchanged by `0031`)
+# the list of `0033_infra_foundations` (unchanged by `0034`)
 EVENT_KINDS_0031 = (
     "status_change",
     "notification",
@@ -76,7 +76,7 @@ EVENT_KINDS_0032 = EVENT_KINDS_0031 + S1_EVENT_KINDS
 DEPENDENCY_MODES_0031 = ("inherit", "none", "device")
 DEPENDENCY_MODES_0032 = DEPENDENCY_MODES_0031 + ("infra",)
 
-# `0030_infra_foundations`
+# `0033_infra_foundations`
 COLLECTION_STATES_0031 = ("ok", "failed", "backoff", "disabled")
 COLLECTION_STATES_0032 = COLLECTION_STATES_0031 + ("blocked",)
 
@@ -244,7 +244,7 @@ UPGRADE = [
 ]
 
 DOWNGRADE = [
-    # rows the 0031 CHECKs would refuse, and rows that mean nothing without the dropped columns
+    # rows the 0034 CHECKs would refuse, and rows that mean nothing without the dropped columns
     "DELETE FROM sensors WHERE config->>'query' = 'inventory.condition'",
     f"DELETE FROM events WHERE kind IN ({_q(S1_EVENT_KINDS)})",
     # follow windows (guarded: an idempotent re-run finds the column gone)

@@ -42,8 +42,8 @@ Sections marked **[backup-report]** (one report per configuration backup run, re
 [§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
 **Cross-reference (infrastructure line, branch `infra`; not yet released):** sections marked **[teams-T]** (teams,
 membership only), **[dash-D1]** (dashboard builder) and **[infra-F0]** (infrastructure foundations) are at the end of
-this file, provisional migrations `0028_infra_teams`, `0029_infra_dashboards`, `0030_infra_foundations`,
-`0031_infra_kiosk_display` (renumbered
+this file, provisional migrations `0031_infra_teams`, `0032_infra_dashboards`, `0033_infra_foundations`,
+`0034_infra_kiosk_display` (renumbered
 after each network release, § [infra-F0] Migration numbering).
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
@@ -6424,7 +6424,7 @@ No schema change, no migration (the setting's code default applies to new and up
 
 Design: infra-monitoring.md § 5.3 (owner decision D12) and scoped-permissions.md § 2.2, § 5, § 9.1. API:
 [api.md § [teams-T]](api.md#teams-t-teams). Architecture and work breakdown: architecture.md § IT.1, § IT.4.2.
-Migration `0028_infra_teams` (provisional number, data-model § [infra-F0] Migration numbering).
+Migration `0031_infra_teams` (provisional number, data-model § [infra-F0] Migration numbering).
 
 A **team** is a named set of users: members picked in NetworkMonitor (`local`), the members of one directory group
 (`ldap`), or the users whose OIDC token carries one claim value (`oidc`). In this slice a team grants **nothing**:
@@ -6534,12 +6534,12 @@ audit actions (`team.*`) and the `config.changed` entity `team` keep their names
 (membership is frozen as stored); the Teams tab is hidden. Stored teams and members are kept, and team dashboards
 stay visible to their stored members ([dash-D1] Visibility). Turning it ON changes nothing until a team is created.
 
-## [teams-T] Migration (`0028_infra_teams`)
+## [teams-T] Migration (`0031_infra_teams`)
 
-`revision = "0028"`, `down_revision = "0027"` (renumbered with main, data-model § [infra-F0] Migration numbering).
+`revision = "0031"`, `down_revision = "0030"` (main's `0030_dropped_sources`, 1.8.1; renumbered with main, data-model § [infra-F0] Migration numbering).
 Plain DDL, identical in both DB modes, idempotent (`CREATE TABLE IF NOT EXISTS`, `CREATE … INDEX IF NOT EXISTS`).
 No settings rows (code defaults). `downgrade()`: drops `team_members`, then `teams` (only if `dashboards` does not
-exist, i.e. `0029` is already downgraded — Alembic order guarantees it).
+exist, i.e. `0032` is already downgraded — Alembic order guarantees it).
 
 ---
 
@@ -6547,7 +6547,7 @@ exist, i.e. `0029` is already downgraded — Alembic order guarantees it).
 
 Design: infra-monitoring.md § 5 (decisions D7, D13, D14, D16, D19). API:
 [api.md § [dash-D1]](api.md#dash-d1-dashboard-builder). Architecture, frontend contract and work breakdown:
-architecture.md § IT.2, § IT.4.1. Migration `0029_infra_dashboards`.
+architecture.md § IT.2, § IT.4.1. Migration `0032_infra_dashboards`.
 
 D1 works on today's (network) sensors, devices and groups and needs nothing from [infra-F0]; the binding kinds
 `view` and `template_sensor` and the variable type `binding` are **reserved** in D1 (accepted by the validator only
@@ -6615,7 +6615,7 @@ rotation; readers order by `position` and never rely on contiguity. At most `kio
 `kiosk_screens` gains `rotation_s integer NOT NULL DEFAULT 30 CHECK (rotation_s BETWEEN 10 AND 3600)`. **No rows for a
 screen = today's fixed widgets** (`widgets`, unchanged). With rows, `widgets` is kept but not shown.
 
-**[dash-D1] Owner decision 2026-12-03 — a dashboard taller than the screen** (migration `0031_infra_kiosk_display`,
+**[dash-D1] Owner decision 2026-12-03 — a dashboard taller than the screen** (migration `0034_infra_kiosk_display`,
 provisional; `kiosk_screens` has no JSON options column, so these are plain columns):
 
 | Column | Type | Constraints |
@@ -6623,7 +6623,7 @@ provisional; `kiosk_screens` has no JSON options column, so these are plain colu
 | display | text | NOT NULL DEFAULT `'fit'`, `CHECK (display IN ('fit','scroll'))` — `fit`: the kiosk scales the dashboard to fit the screen (never clipped); `scroll`: slow scroll down and back |
 | viewport_w, viewport_h | integer | NULL — the CSS-pixel size the kiosk page last reported (`GET /api/kiosk/view?viewport=`); `CHECK` both NULL or both 100–20000. Written only while `dashboards` is ON and the screen has rotation rows |
 
-`0031`: `revision = "0031"`, `down_revision = "0030"`; plain DDL, identical in both modes, idempotent (`ADD COLUMN IF
+`0034`: `revision = "0034"`, `down_revision = "0033"`; plain DDL, identical in both modes, idempotent (`ADD COLUMN IF
 NOT EXISTS`, the viewport CHECK dropped and re-added); the upgrade changes no value (every screen `fit`, size
 unknown). `downgrade()` drops the three columns.
 
@@ -6864,9 +6864,9 @@ server page's last chosen tab; an unknown id → the first tab).
 
 How OFF = today is tested: api.md § [dash-D1] "OFF is today" and architecture § IT.4.1 (D1-Q1).
 
-## [dash-D1] Migration (`0029_infra_dashboards`)
+## [dash-D1] Migration (`0032_infra_dashboards`)
 
-`revision = "0029"`, `down_revision = "0028"`. Plain DDL, identical in both modes, idempotent. Creates the three
+`revision = "0032"`, `down_revision = "0031"`. Plain DDL, identical in both modes, idempotent. Creates the three
 tables, the column, the indexes and constraints, inserts the Overview row if absent (definition from the code
 constant at migration time; re-synced at start). `downgrade()` drops `kiosk_screen_dashboards`,
 `kiosk_screens.rotation_s`, `dashboard_revisions`, `dashboards` (user-built dashboards are lost; the downgrade note in
@@ -6879,7 +6879,7 @@ release (its whitelist drops unknown keys on read).
 
 Design: infra-monitoring.md § 2.1, § 3, § 4, § 7.5, § 8, § 9 (owner decisions D2, D6, D10, D15, D18, D20). API:
 [api.md § [infra-F0]](api.md#infra-f0-infrastructure-foundations). Architecture and work breakdown: architecture.md
-§ IT.3, § IT.4.3. Migration `0030_infra_foundations`.
+§ IT.3, § IT.4.3. Migration `0033_infra_foundations`.
 
 F0 ships the machinery and **one** real query kind (`http_get`, R1) so the machinery is exercised end to end on any
 web server; the protocol kinds arrive with their slices (S1 `vsphere`, S2 `rest_get`, S3 `wmi_class` …). Every
@@ -7572,14 +7572,14 @@ shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a
 | `infra_first_collection_spread_s` | 60 (0–600) | Limits | first collections after a start or a burst of binds are spread over this many seconds (at most one interval), so a burst does not flood the database and every open screen at once; 0 = all at once (IT-X27) |
 | `infra_first_collection_burst` | 10 (1–10 000) | Limits | first collections a user's bind / resume may start at once within the spread window before further ones are spread (IT-X27) |
 
-## [infra-F0] Migration (`0030_infra_foundations`)
+## [infra-F0] Migration (`0033_infra_foundations`)
 
-`revision = "0030"`, `down_revision = "0029"`. Plain DDL, both modes, idempotent:
+`revision = "0033"`, `down_revision = "0032"`. Plain DDL, both modes, idempotent:
 `devices.infra_kind`; `sensors_type_check` rewritten with the nine types (and `ux_sensors_event_type` untouched: they
 are not passive); `events_kind_check` + the four kinds; tables `template_bindings`, `infra_instance_sets`,
 `infra_instances`, `node_credentials`, `infra_collection_state`, `infra_credential_backoff`. Upgrade changes nothing
 for existing data (all toggles OFF, columns NULL). `downgrade()`: deletes sensors of the nine types (their
-measurements age out; channel rows cascade), drops the tables and the column, restores both CHECKs to the `0029`
+measurements age out; channel rows cascade), drops the tables and the column, restores both CHECKs to the `0032`
 lists (an `events` row of a new kind is deleted first: the CHECK could not be restored otherwise; the downgrade note
 says so).
 
@@ -7587,17 +7587,23 @@ says so).
 
 Main = 1.8.0, head `0027_backup_run_report`; `rel-1.8.1` had no migration on 2026-12-02 (`git ls-tree
 origin/rel-1.8.1 backend/netmon/migrations/versions/`) but may add `0028` and more. The infra line uses the
-**provisional** chain `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` →
-`0031_infra_kiosk_display` → `0032_infra_vmware` ([infra-S1]) (infra-monitoring.md § 10.4). When a network release reaches main with N new migrations,
+**provisional** chain `0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` →
+`0034_infra_kiosk_display` → `0035_infra_vmware` ([infra-S1]) (infra-monitoring.md § 10.4). When a network release reaches main with N new migrations,
 the merge of main into `infra` renumbers them to `0027+N+1` … in order (file name, `revision`, `down_revision`, the docs' headings), in one commit. Tests
 find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards")`), never by number.
+
+**Renumbered at the 1.8.1 merge** (main's head `0030_dropped_sources`, after `0028_security_181` and
+`0029_config_mask_rev`): every infra migration +3, `0031_infra_teams` revises `0030`. Chain now:
+`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (S8 adds `0042_infra_custom_scripts`, `down_revision = "0041"`). Infra databases are throw-away
+(docs/dev/infra-team.md § Migrations): a database stamped with an old provisional number is recreated, never
+migrated in place.
 
 # **[infra-S1]** VMware vCenter / ESXi (infrastructure line, slice S1)
 
 Design: infra-monitoring.md § 2.4, § 3.3–3.7, § 4.2–4.9, § 4.7 (S1 row), § 4.7.1, § 6.1–6.2, § 7.3, § 8, § 9, § 10.1,
 § 11, and the owner decisions of **2026-12-03** (S1 decisions 2–5, D20) — quoted where they apply, never reinterpreted.
 API: [api.md § [infra-S1]](api.md#infra-s1-vmware-vcenter--esxi). Architecture and work breakdown: architecture.md
-§ IT.6. Migration `0032_infra_vmware` (provisional, below). Builds on [infra-F0]: bindings, instance sets, rollups,
+§ IT.6. Migration `0035_infra_vmware` (provisional, below). Builds on [infra-F0]: bindings, instance sets, rollups,
 views, node credentials, collection state, back-off, load accounting; nothing of F0 changes meaning.
 
 **OFF is today.** Everything here is gated by the existing toggle **`feature_infra_virtualization_enabled`** (OFF by
@@ -8218,9 +8224,9 @@ F0 kind `infra_sync` also covers host additions / removals and promotion-rule ru
   **order and widths** stay in `table.infra-vms`; `hidden` here is the chooser's visibility. Validator: task
   **S1-07b** (B2).
 
-## [infra-S1] Migration (`0032_infra_vmware`, provisional)
+## [infra-S1] Migration (`0035_infra_vmware`, provisional)
 
-`revision = "0032"`, `down_revision = "0031"` (the branch's head on 2026-12-03 is `0031_infra_kiosk_display`;
+`revision = "0035"`, `down_revision = "0034"` (the branch's head on 2026-12-03 is `0034_infra_kiosk_display`;
 renumbered with the chain, § [infra-F0] Migration numbering; tests find it with `revision_of("infra_vmware")`). Plain
 DDL, identical in both DB modes (no hypertable involved), idempotent:
 tables `infra_objects`, `infra_relations`, `infra_vsphere_sources`, `infra_inventory_conditions`,
@@ -8235,13 +8241,13 @@ tables `infra_objects`, `infra_relations`, `infra_vsphere_sources`, `infra_inven
 `downgrade()`: deletes sensors whose `config->>'query' = 'inventory.condition'`, `events` of kind
 `infra_object_change`, follow windows (`infra_follow IS NOT NULL`); sets `dependency_mode = 'none'` where it is
 `infra` (no suppression — the safe reading; the downgrade note says so) and `state = 'failed'` where it is `blocked`;
-then drops the tables / columns and restores the four CHECKs to their `0031` lists.
+then drops the tables / columns and restores the four CHECKs to their `0034` lists.
 
 # **[infra-S2]** NetApp ONTAP (infrastructure line, slice S2)
 
 Design: infra-monitoring.md § 2.5, § 3.4–3.7, § 4.4 (`rest_get`), § 4.7 (NetApp row), § 4.7.2, § 7.1, § 8, § 9.4,
 § 10.1 (S2), § 11 / § 12, with S1 decisions 4, 6 and 7 applied to ONTAP. API: [api.md § [infra-S2]](api.md#infra-s2-netapp-ontap).
-Architecture and work breakdown: architecture.md § IT.7, `docs/dev/infra-s2-plan.md`. Migration `0033_infra_netapp`
+Architecture and work breakdown: architecture.md § IT.7, `docs/dev/infra-s2-plan.md`. Migration `0036_infra_netapp`
 (provisional, below). Builds on [infra-F0] and [infra-S1]; nothing of either changes meaning, except the two
 additive, opt-in keys named below (`purge_missing`, phase `full`). Product defaults that wait for the owner are
 listed in `docs/dev/infra-pending-owner.md` (each reversible, no migration).
@@ -8415,24 +8421,24 @@ Existing keys S2 uses unchanged: `infra_query_max_rows`, `infra_response_max_byt
 "how long an object deleted at the source stays visible as 'no longer exists'"), the forecast keys of [infra-S1],
 `infra_support_end_notice_days`.
 
-## [infra-S2] Migration (`0033_infra_netapp`, provisional)
+## [infra-S2] Migration (`0036_infra_netapp`, provisional)
 
-`revision = "0033"`, `down_revision = "0032"` (head on 2026-12-03: `0032_infra_vmware`; renumbered with the chain,
+`revision = "0036"`, `down_revision = "0035"` (head on 2026-12-03: `0035_infra_vmware`; renumbered with the chain,
 § [infra-F0] Migration numbering; tests use `revision_of("infra_netapp")`). Plain DDL, identical in both DB modes,
 idempotent: tables `infra_storage_sources`, `infra_query_cursors`; `events_kind_check` + `infra_vendor_event`. No
 sensor type (`storage_api` exists since F0), no node-credential DDL (`kind` is a pattern CHECK). Upgrade changes no
 existing row. ORM: both tables in `models/infra_netapp.py`.
 
 `downgrade()`: deletes `events` of kind `infra_vendor_event`, drops both tables, restores `events_kind_check` to its
-`0032` list. Credentials of kind `storage_api` (`node_credentials`, `connection_profiles`) are **kept**, exactly as
-`0032`'s downgrade keeps `vsphere` ones (no DDL names the kind; the code registry decides what is listed). Sensors of `netapp_ontap` bindings are
+`0035` list. Credentials of kind `storage_api` (`node_credentials`, `connection_profiles`) are **kept**, exactly as
+`0035`'s downgrade keeps `vsphere` ones (no DDL names the kind; the code registry decides what is listed). Sensors of `netapp_ontap` bindings are
 ordinary F0 rows and stay (their type exists below).
 
 # **[infra-S3]** Windows servers over WinRM (infrastructure line, slice S3)
 
 Design: infra-monitoring.md § 2.2, § 3.1–3.4, § 4.4, § 4.4.2, § 4.7.3, § 6.1, § 6.5, § 8, § 10.1 (S3); S1 decisions 4,
 6, 7. API: [api.md § [infra-S3]](api.md#infra-s3-windows-servers-over-winrm). Architecture and tasks: architecture.md
-§ IT.8, `docs/dev/infra-s3-plan.md`. Migration `0034_infra_windows` (provisional). Owner items: `infra-pending-owner.md`
+§ IT.8, `docs/dev/infra-s3-plan.md`. Migration `0037_infra_windows` (provisional). Owner items: `infra-pending-owner.md`
 9–13 (reversible provisional defaults).
 
 **OFF is today.** Gated by the existing **`feature_infra_servers_enabled`** (OFF by default, also after an upgrade).
@@ -8565,7 +8571,7 @@ S1-08: `events.details` is future); the fields go into an infra-owned side table
 Indexes: `ix_ivef_device_channel_time (device_id, lower(channel), time DESC, event_id DESC)`,
 `ix_ivef_device_source_time (device_id, lower(source), time DESC, event_id DESC)`. Written by the vendor-events
 writer **in the same statement batch** as the `events` rows (one multi-row `INSERT` per batch; no per-row statement).
-Rows written before `0034` have no field row (they never match a field filter; said in the API). Values are clipped
+Rows written before `0037` have no field row (they never match a field filter; said in the API). Values are clipped
 to the column sizes; control characters stripped; never a secret (they are names, not free text). The F0 `events`
 declaration gains optional **`source: <row field>`**; `channel` is taken from the query's `log` field when the kind
 has one (else NULL).
@@ -8608,9 +8614,9 @@ domain; b1df793); the preview shows it, so the admin can choose `skip`.
 
 None new: Windows event-log entries are `infra_vendor_event` rows (S2); AD imports and acceptances are audit actions.
 
-## [infra-S3] Migration (`0034_infra_windows`, provisional)
+## [infra-S3] Migration (`0037_infra_windows`, provisional)
 
-`revision = "0034"`, `down_revision = "0033"` (tests: `revision_of("infra_windows")`). Plain DDL, both DB modes,
+`revision = "0037"`, `down_revision = "0036"` (tests: `revision_of("infra_windows")`). Plain DDL, both DB modes,
 idempotent: tables `infra_winrm_hosts`, `infra_vendor_event_fields` (+ its two indexes). No sensor type (`win_query` since F0), no event kind, no credential DDL.
 Upgrade changes no row. `downgrade()`: drops both tables (vendor events keep their message text); `infra_collection_state` rows of source `winrm` with `state =
 'blocked'` become `failed` (as S1's downgrade does); `winrm` credentials kept (as `vsphere` / `storage_api`). ORM:
@@ -8619,7 +8625,7 @@ Upgrade changes no row. `downgrade()`: drops both tables (vendor events keep the
 # **[infra-S4]** Windows Server Failover Clustering (infrastructure line, slice S4)
 
 Design: infra-monitoring.md § 2.4, § 3.5, § 4.2, § 4.7.4, § 10.1 (S4). API: [api.md § [infra-S4]](api.md#infra-s4-windows-server-failover-clustering).
-Architecture: § IT.9; tasks `docs/dev/infra-s4-plan.md`. Migration `0035_infra_cluster` (provisional). Owner items
+Architecture: § IT.9; tasks `docs/dev/infra-s4-plan.md`. Migration `0038_infra_cluster` (provisional). Owner items
 14–17 (reversible provisional defaults).
 
 **OFF is today.** Gated by **`feature_infra_servers_enabled`** (OFF by default). OFF: no cluster read, no node
@@ -8661,8 +8667,8 @@ match devices **by name only**.
 - `infra_query_cursors.query_id` widened to **varchar(64)** (per-node cursors `<query id>@<device id>`).
 - **Owner item 17 (paused / drained node):** provisional default = the paused node reads `warning`, **no maintenance
   window**. If the owner chooses "pause = maintenance", `maintenance_windows.infra_follow` gains `cluster_node`
-  (a network-line table: cleared with the network lead first, as S1's `host` value was) in a follow-up to `0035` before
-  release — not in `0035` now.
+  (a network-line table: cleared with the network lead first, as S1's `host` value was) in a follow-up to `0038` before
+  release — not in `0038` now.
 
 ## [infra-S4] Schema-2 additions
 
@@ -8709,9 +8715,9 @@ IT.8.4), so every S3 / S4 template keys, labels, attributes, rules, rollups and 
 |---|---|---|---|
 | `infra_cluster_node_retry_s` | 300 (60–86 400) | Limits | a node that failed to serve the cluster's queries is tried again after this time; meanwhile the next node in the order collects |
 
-## [infra-S4] Migration (`0035_infra_cluster`, provisional)
+## [infra-S4] Migration (`0038_infra_cluster`, provisional)
 
-`revision = "0035"`, `down_revision = "0034"` (`revision_of("infra_cluster")`). Plain DDL, both modes, idempotent:
+`revision = "0038"`, `down_revision = "0037"` (`revision_of("infra_cluster")`). Plain DDL, both modes, idempotent:
 table `infra_cluster_sources`; `infra_relations_source_check` + `winrm`; `infra_query_cursors.query_id` →
 `varchar(64)`. `downgrade()`: deletes `infra_relations` rows with `source = 'winrm'`, deletes cursors whose
 `query_id` is longer than 32, restores the CHECK and the column, drops the table. ORM: `models/infra_cluster.py`.
@@ -8719,7 +8725,7 @@ table `infra_cluster_sources`; `infra_relations_source_check` + `winrm`; `infra_
 # **[infra-S5]** SQL Server (infrastructure line, slice S5)
 
 Design: infra-monitoring.md § 2.7, § 4.4, § 4.7.5, § 8.3, § 10.1 (S5). API: [api.md § [infra-S5]](api.md#infra-s5-sql-server).
-Architecture: § IT.10 (normative NL-1…NL-4); tasks `docs/dev/infra-s5-plan.md`. Migration `0036_infra_sql`
+Architecture: § IT.10 (normative NL-1…NL-4); tasks `docs/dev/infra-s5-plan.md`. Migration `0039_infra_sql`
 (provisional). Owner items 19–23: provisional defaults are the settings below.
 
 **OFF is today.** Gated by **`feature_infra_applications_enabled`** (OFF by default). OFF: no SQL connection, no
@@ -8807,9 +8813,9 @@ binding that did not set its own value without a rebind. The `databases` set use
 infra_sql_backup_skip_databases}`, and the rollup `jobs_failed` `status_from: {setting: infra_sql_job_failed_status}`
 (item 21). `critical_jobs` (a `string_list`) is not a bound; empty = none.
 
-## [infra-S5] Migration (`0036_infra_sql`, provisional)
+## [infra-S5] Migration (`0039_infra_sql`, provisional)
 
-`revision = "0036"`, `down_revision = "0035"` (`revision_of("infra_sql")`). Plain DDL, both modes, idempotent: table
+`revision = "0039"`, `down_revision = "0038"` (`revision_of("infra_sql")`). Plain DDL, both modes, idempotent: table
 `infra_sql_sources`; `infra_relations_source_check` + `db`. No sensor type (`db_query` since F0), no event kind.
 `downgrade()`: deletes `infra_relations` rows with `source = 'db'`, turns `blocked` collection states of source `db`
 into `failed`, restores the CHECK, drops the table; `db` credentials kept (as other kinds). ORM: `models/infra_sql.py`.
@@ -8818,7 +8824,7 @@ into `failed`, restores the CHECK, drops the table; `db` credentials kept (as ot
 
 Design: infra-monitoring.md § 2.7, § 4.4, § 4.6, § 4.7.6, § 8.3, § 9.1, § 10.1 (S6 / S6b). API: [api.md
 § [infra-S6]](api.md#infra-s6-exchange-server). Architecture: § IT.11 (normative NL-1…NL-4 and the allow-list);
-tasks `docs/dev/infra-s6-plan.md`. Migration `0037_infra_exchange` (provisional). Owner items 24–28: provisional
+tasks `docs/dev/infra-s6-plan.md`. Migration `0040_infra_exchange` (provisional). Owner items 24–28: provisional
 defaults are the settings below (item 29 is documentation).
 
 **OFF is today.** Option A is gated by **`feature_infra_applications_enabled`**, option B additionally by
@@ -8953,9 +8959,9 @@ Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_war
 default) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
 null / 0 = follow the setting, read at evaluation; the per-sensor override wins.
 
-## [infra-S6] Migration (`0037_infra_exchange`, provisional)
+## [infra-S6] Migration (`0040_infra_exchange`, provisional)
 
-`revision = "0037"`, `down_revision = "0036"` (`revision_of("infra_exchange")`). Plain DDL, both modes, idempotent:
+`revision = "0040"`, `down_revision = "0039"` (`revision_of("infra_exchange")`). Plain DDL, both modes, idempotent:
 table `infra_exchange_orgs`; `infra_relations_source_check` + `ldap`. No sensor type (`app_probe` / `win_query`
 since F0), no event kind (vendor events use `infra_vendor_event`). `downgrade()`: deletes `infra_relations` rows with
 `source = 'ldap'`, turns `blocked` collection states of source `psrp` into `failed`, restores the CHECK, drops the
@@ -8965,7 +8971,7 @@ table; `ldap` / `psrp` credentials kept (as other kinds). ORM: `models/infra_exc
 
 Design: infra-monitoring.md § 2.7, § 4.5, § 4.6 (no SharePoint cmdlets), § 4.7.7, § 8.3, § 10.1 (S7). API: [api.md
 § [infra-S7]](api.md#infra-s7-sharepoint-server). Architecture: § IT.12 (normative NL-1…NL-4); tasks
-`docs/dev/infra-s7-plan.md`. Migration `0038_infra_sharepoint` (provisional). Owner items 30–39: provisional defaults
+`docs/dev/infra-s7-plan.md`. Migration `0041_infra_sharepoint` (provisional). Owner items 30–39: provisional defaults
 are the settings and param defaults below.
 
 **OFF is today.** Gated by **`feature_infra_applications_enabled`** (OFF by default; no new toggle). OFF: no WinRM
@@ -9062,9 +9068,9 @@ The table of architecture § IT.12.12 (normative there): `infra_sharepoint_web_a
 `infra_sharepoint_content_db_warning_gb` / `_down_gb`, `infra_sharepoint_member_auto` (Limits). No protection key.
 Item fields `warning_ms` / `down_ms` of `web_apps` are the `item` halves of setting-backed bounds (null / 0 = follow).
 
-## [infra-S7] Migration (`0038_infra_sharepoint`, provisional)
+## [infra-S7] Migration (`0041_infra_sharepoint`, provisional)
 
-`revision = "0038"`, `down_revision = "0037"` (`revision_of("infra_sharepoint")`). Plain DDL, both modes,
+`revision = "0041"`, `down_revision = "0040"` (`revision_of("infra_sharepoint")`). Plain DDL, both modes,
 idempotent: table `infra_sharepoint_farms` + the partial unique index on `farm_id`. No sensor type (`win_query` /
 `app_probe` since F0), no event kind, no relation-source change (`winrm` since S4). `downgrade()`: deletes the
 `infra_relations` rows whose `binding_id` is a `sharepoint_farm` binding, drops the index and the table. ORM:
@@ -9199,9 +9205,9 @@ As architecture § IT.13.10: entity types `custom_script_file` (id, path) and `s
 never hold a secret value: secret `args` items appear as `{"name", "type": "secret", "pass", "value": "***"}`, and
 `redact()` runs on top. Content of a script is never audited (only `path` + `sha256` of a view).
 
-## [infra-S8] Migration (`0039_infra_custom_scripts`, provisional)
+## [infra-S8] Migration (`0042_infra_custom_scripts`, provisional)
 
-`revision = "0039"`, `down_revision = "0038"` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
+`revision = "0042"`, `down_revision = "0041"` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
 
 **Upgrade:**
 1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
@@ -9212,13 +9218,13 @@ never hold a secret value: secret `args` items appear as `{"name", "type": "secr
 3. `events_kind_check` + `custom_script_runner` the same way (`NOT VALID`, then `VALIDATE`) (approved 2026-12-04).
 4. No data change; feature stays OFF (no settings row written).
 
-**Downgrade — split, following the `0033` precedent** (network lead, 2026-12-04):
+**Downgrade — split, following the `0036` precedent** (network lead, 2026-12-04):
 1. **`custom_script` sensors (user configuration) → refuse.** `SELECT count(*) FROM sensors WHERE type =
-   'custom_script'`; > 0 → raise `RuntimeError("0039 downgrade refused: N custom_script sensor(s) exist; delete them
+   'custom_script'`; > 0 → raise `RuntimeError("0042 downgrade refused: N custom_script sensor(s) exist; delete them
    in Settings › Custom scripts first")` **before anything is changed**. Never deleted by the migration.
-2. **`custom_script_runner` events (history) → deleted**, explicitly, as `0033` does for `infra_vendor_event`:
+2. **`custom_script_runner` events (history) → deleted**, explicitly, as `0036` does for `infra_vendor_event`:
    `DELETE FROM events WHERE kind = 'custom_script_runner'`; the exact row count is **printed and logged**
-   (`log.warning("0039_infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
+   (`log.warning("0042_infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
 3. Drop the three tables; re-add both CHECKs without the new values (`NOT VALID`, then `VALIDATE`).
 Test `tests/test_infra_migration_scripts.py`: up / down / up in both modes; downgrade with one sensor → refused, the
 message carries the count, sensor and events untouched; downgrade with no sensor and 3 runner events → succeeds, the

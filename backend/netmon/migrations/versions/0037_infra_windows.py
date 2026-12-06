@@ -5,7 +5,7 @@
 - Table `infra_vendor_event_fields` (structured fields of vendor events: one row per
   `infra_vendor_event`, cascaded with it; reading S3-F3) and its two indexes.
 
-No sensor type (`win_query` exists since `0030`), no event kind, no credential DDL. Plain DDL,
+No sensor type (`win_query` exists since `0033`), no event kind, no credential DDL. Plain DDL,
 identical in both DB modes (`events` is not a hypertable), idempotent. The upgrade changes no
 existing row.
 
@@ -16,8 +16,8 @@ keep their message text). `winrm` credentials are kept (as `vsphere` / `storage_
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0034
-Revises: 0033 (infra_netapp)
+Revision ID: 0037
+Revises: 0036 (infra_netapp)
 Create Date: 2026-12-04
 """
 
@@ -30,8 +30,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0034"
-down_revision = "0033"
+revision = "0037"
+down_revision = "0036"
 branch_labels = None
 depends_on = None
 
@@ -106,7 +106,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     n = op.get_bind().execute(sa.text(UNBLOCK)).rowcount
     log.warning(
-        "0034_infra_windows downgrade: %d blocked winrm collection state(s) -> failed", n or 0
+        "0037_infra_windows downgrade: %d blocked winrm collection state(s) -> failed", n or 0
     )
     for stmt in DOWNGRADE[1:]:
         op.execute(stmt)

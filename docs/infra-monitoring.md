@@ -2110,7 +2110,7 @@ hosts (no `422 feature_dependency`, consistent with phase 4).
    Builder slice: `dashboards`, `dashboard_revisions` (+ `kiosk_screen_dashboards`, `kiosk_screens.rotation_s`). Teams
    slice: `teams`, `team_members` exactly per scoped-permissions § 9.1.
    **[2.1] As contracted** (data-model § [teams-T], § [dash-D1], § [infra-F0]): three migrations chained
-   `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` (provisional numbers, § 10.4). Teams come
+   `0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` (provisional numbers, § 10.4). Teams come
    first because `dashboards.team_id` references `teams`. F0 holds bindings, instance sets / instances, node
    credentials, collection state, `devices.infra_kind`, the per-source sensor types and the new event kinds;
    `infra_relations` and `infra_objects` move to the S1 migration (no F0 code uses them), and the method-override
@@ -2197,6 +2197,8 @@ smaller S2 scope); D1 and T run beside all of them. The critical path is F0 → 
   When 1.8.1 reaches main with N migrations, the merge of main into `infra` renumbers them to `0028+N` …, keeping
   their order, in one commit by the architect. Tests never hard-code the numbers (they look revisions up by slug).
   An infra build given to the owner before its slice is released runs on a throw-away database.
+- **[1.8.1 merge]** 1.8.1 added 3 (`0028_security_181`, `0029_config_mask_rev`, `0030_dropped_sources`): the
+  infra chain is now `0031_infra_teams` … `0041_infra_sharepoint` (+3, same order); S8 takes `0042`.
 
 ### 10.5 Branch strategy and version numbers
 

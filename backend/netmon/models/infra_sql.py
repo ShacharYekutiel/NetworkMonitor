@@ -1,5 +1,5 @@
 """[infra-S5] SQL Server: the source row of an `mssql_instance` binding (data-model § [infra-S5];
-migration `0036_infra_sql`). The `db` relation source is in `infra_vmware.RELATION_SOURCES`."""
+migration `0039_infra_sql`). The `db` relation source is in `infra_vmware.RELATION_SOURCES`."""
 
 from __future__ import annotations
 

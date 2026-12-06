@@ -5,8 +5,8 @@
   farm's confirm created, the member notices, the builds seen; data-model § [infra-S7]). One
   binding per farm (`ux_infra_sharepoint_farms_farm_id`, partial: `WHERE farm_id IS NOT NULL`).
 
-No sensor type (`win_query` / `app_probe` exist since `0030`), no event kind, no relation-source
-change (`member_of` farm members use source `winrm`, in the CHECK since `0035`), no privilege
+No sensor type (`win_query` / `app_probe` exist since `0033`), no event kind, no relation-source
+change (`member_of` farm members use source `winrm`, in the CHECK since `0038`), no privilege
 columns (the farm uses no account). Plain DDL, identical in both DB modes, idempotent. The
 upgrade changes no existing row (the new table is empty).
 
@@ -17,8 +17,8 @@ devices and `winrm` relations of other slices stay).
 Provisional number (data-model § [infra-F0] Migration numbering): renumbered by the architect to
 follow main's head when a network release reaches main.
 
-Revision ID: 0038
-Revises: 0037 (infra_exchange)
+Revision ID: 0041
+Revises: 0040 (infra_exchange)
 Create Date: 2026-12-04
 """
 
@@ -31,8 +31,8 @@ from alembic import op
 
 log = logging.getLogger("netmon.migrations")
 
-revision = "0038"
-down_revision = "0037"
+revision = "0041"
+down_revision = "0040"
 branch_labels = None
 depends_on = None
 
@@ -73,6 +73,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     rel = bind.execute(sa.text(DELETE_RELATIONS)).rowcount
-    log.warning("0038_infra_sharepoint downgrade: %d sharepoint_farm relation(s) deleted", rel or 0)
+    log.warning("0041_infra_sharepoint downgrade: %d sharepoint_farm relation(s) deleted", rel or 0)
     for stmt in DOWNGRADE[1:]:
         op.execute(stmt)

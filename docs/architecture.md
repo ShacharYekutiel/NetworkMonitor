@@ -4680,7 +4680,7 @@ set per level, each set in ascending id order, never interleaved:
 Why: every leaf cascades from its device (`ON DELETE CASCADE`), so `DELETE FROM devices` locks device →
 template_bindings → leaves. A writer that locks a leaf and then inserts an event takes leaf → device: a cycle (40P01).
 Root first, the delete waits at the device (or binding) row while holding nothing else. The foreign keys that fix the
-order (migrations 0026–0038): `devices.group_id` → groups; `sensors.device_id`, `template_bindings.device_id`,
+order (migrations 0026–0041): `devices.group_id` → groups; `sensors.device_id`, `template_bindings.device_id`,
 `infra_collection_state`, `infra_instance_sets`, `infra_relations` (both device ends), `infra_objects.source_device_id`,
 `infra_winrm_hosts` → devices; `template_bindings.via_binding_id` → the root binding; `infra_instance_sets`,
 `infra_query_cursors`, `infra_relations`, `infra_objects`, `infra_inventory_conditions`, `infra_promotion_rules` and
@@ -4721,7 +4721,7 @@ message listing contract readings / deviations; AR (contract) and QA (tests) rev
 
 | ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
 |---|---|---|---|---|---|---|
-| D1-B1 | B2 | Migration `0029_infra_dashboards`, ORM models, Overview constant (first version), start-up re-sync | T-B1 | `migrations/versions/0029_infra_dashboards.py`, `models/dashboards.py`, `models/__init__.py` (one import line, shared), `dashboards/builtin.py`, `dashboards/store.py` (re-sync only), `runtime.py` (one call at start, shared) | `tests/test_infra_migration_dashboards.py`: up / down / up in both modes, constraints (owner CHECK, builtin flags), Overview row inserted once, re-sync bumps revision only on change; upgrade from a 0027 DB with data changes nothing else | tables exist as data-model; downgrade clean |
+| D1-B1 | B2 | Migration `0032_infra_dashboards`, ORM models, Overview constant (first version), start-up re-sync | T-B1 | `migrations/versions/0032_infra_dashboards.py`, `models/dashboards.py`, `models/__init__.py` (one import line, shared), `dashboards/builtin.py`, `dashboards/store.py` (re-sync only), `runtime.py` (one call at start, shared) | `tests/test_infra_migration_dashboards.py`: up / down / up in both modes, constraints (owner CHECK, builtin flags), Overview row inserted once, re-sync bumps revision only on change; upgrade from a 0027 DB with data changes nothing else | tables exist as data-model; downgrade clean |
 | D1-B2 | B2 | Definition validator / normaliser (pure) | — | `dashboards/definition.py`, `tests/test_dash_definition.py` | table-driven: every error code of data-model § Definition at least once, every default filled, overlap detection, mobile order rules, size / nesting caps, `view` / `template_sensor` refused before F0 | every reason code of data-model § Definition is produced by at least one test case — asserted by a test that compares the set of codes produced across the case table with the module's code constant (no coverage tool is installed here) |
 | D1-B3 | B2 | CRUD API: list, create, get, PUT with `If-Match` / 409, PATCH flags / owner, delete (kiosk confirm), duplicate, revisions + restore, limits, audit, `config.changed` to the right users | D1-B1, D1-B2, T-B2 (team owner checks; until merged, team paths return `409 feature_disabled`) | `api/dashboards.py`, `schemas/dashboards.py`, `dashboards/access.py`, `dashboards/store.py`, `services/features.py` (`dashboards`, shared one line), `services/settings.py` (limit keys, shared) | `tests/test_dash_api.py`: the permission table of api.md row by row (viewer, admin, team member, non-member, team_can_edit), 404 for invisible, concurrent PUT → 409 with details, revisions pruning at the setting, limits → 409 with setting name, audit rows, `config.changed` recipients; feature OFF → 409 everywhere | api.md § [dash-D1] Endpoints implemented exactly |
 | D1-B4 | B2 | Batch data engine part 1: principal, budget / pending, cache, size cap; widgets `value`, `gauge`, `status_grid`, `status_list`, `text`, `builtin` (session: `client_source`) | D1-B2 (B3 for the route; can be built on the service layer first) | `dashboards/data/engine.py`, `principal.py`, `value.py`, `gauge.py`, `selector.py`, `builtin.py`, route in `api/dashboards.py` (coordinate with D1-B3) | `tests/test_dash_data.py`: payload shapes per type, `not_found` for deleted targets, `misconfigured` reasons, variables (set, unset, invalid), selector truncation, budget → pending (slow widget injected), size cap → too_large, cache hit / revision change / variables change | api.md § Batch data for these types |
@@ -4778,7 +4778,7 @@ D1-Q0 (QA). D1-B1 starts as soon as T-B1 is merged (both small, B2).
 
 | ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
 |---|---|---|---|---|---|---|
-| T-B1 | B2 | Migration `0028_infra_teams` + models + `tests/infra_helpers.py` (`revision_of(slug)`) | — (**start now**; first task: it fixes the chain) | `migrations/versions/0028_infra_teams.py`, `models/teams.py`, `models/__init__.py` (one line, shared), `tests/infra_helpers.py`, `tests/test_infra_migration_teams.py` | up / down / up both modes; columns, defaults and CHECKs exactly per scoped-permissions § 9.1 (a test compares the column list with that section's SQL); unique `lower(name)` | merged before D1-B1 / F0-M |
+| T-B1 | B2 | Migration `0031_infra_teams` + models + `tests/infra_helpers.py` (`revision_of(slug)`) | — (**start now**; first task: it fixes the chain) | `migrations/versions/0031_infra_teams.py`, `models/teams.py`, `models/__init__.py` (one line, shared), `tests/infra_helpers.py`, `tests/test_infra_migration_teams.py` | up / down / up both modes; columns, defaults and CHECKs exactly per scoped-permissions § 9.1 (a test compares the column list with that section's SQL); unique `lower(name)` | merged before D1-B1 / F0-M |
 | T-B2 | B1 | Teams API, feature `user_teams`, settings key, audit, `config.changed` `team`, `/api/teams/mine` | T-B1 | `api/teams.py`, `schemas/teams.py`, `services/teams.py`, `services/features.py` (shared, one line), `services/settings.py` (shared: `TEAMS_SETTINGS` key list), `app.py` (shared: one `include_router`), `tests/test_teams_api.py` | endpoint table row by row; permissions; `team_directory_managed`; delete with / without dashboards (after D1-B3: `team_has_dashboards`); OFF → 409 and `/mine` empty | api.md § [teams-T] |
 | T-B3 | B1 | Membership refresh at login: LDAP (nested, same connection and deadline, rotation over `teams_ldap_max_groups_per_login`), Kerberos, OIDC (groups / roles, overage); `directory_missing` on DN / SID mismatch; directory test endpoint | T-B2 | `services/team_sync.py`, `auth/ldap.py` (shared: one call each in `authenticate_sync` / `lookup_sync`), `auth/oidc.py`, `api/auth.py` and `api/sso.py` (shared: pass the teams in, write the result in the sign-in transaction; one call each), `tests/test_team_sync.py`, LDAP / OIDC sim fixtures | pure `plan_sync` cases; LDAP sim: nested member added, removed member dropped, unresolvable DN, SID change; OIDC: claim match via `role_source` (overage path: unit test of the pure function — unreachable with `role_source = groups`, data-model § Membership refresh); feature OFF → no LDAP search issued (asserted on the sim's log); a refresh error never fails a login | data-model § Membership refresh |
 | T-F1 | FE | Settings → Users → **Teams** tab: list, create / edit (source, directory reference with "test with a user name"), members (local: user picker; directory: read-only list with origin and last sync), `directory_missing` badge, delete with the dashboards choice | T-B2 (contract-mocked earlier) | `components/teams/*`, `pages/UsersPage.tsx` (shared: the tab), `api/teams.ts` | Vitest for forms and the delete dialog | he / en, phone |
@@ -4793,7 +4793,7 @@ files.
 |---|---|---|---|---|---|---|
 | F0-01 | B1 | Golden fixture of every schema-1 template's normalised form, generated from the **current** loader and committed; test comparing it | — (**start now**; must merge before any loader change) | `tests/fixtures/templates_schema1_golden.json`, `tests/test_templates_schema1_golden.py` | the comparison itself; the 2b-1 identity test still green | fixture merged |
 | F0-02 | B1 | Kind registry, collector interface dataclasses (JSON round-trip), `http_get` and `synthetic` executors, deny-lists, SQL statement tokeniser, import-rule test | — (**start now**) | `infra/kinds/*`, `infra/collector/interface.py`, `infra/denylist.py`, `infra/sqlcheck.py`, `tests/test_infra_kinds.py`, `tests/test_infra_import_rules.py`, `tests/test_infra_sqlcheck.py` | `http_get` against a local aiohttp server: extraction by pointer / regex, rows, status expectations, no redirects, size cap, egress guard refusal; synthetic determinism; deny-list cases; tokeniser: every forbidden token inside / outside strings and comments; interface round-trip | data-model § Safety; architecture § IT.3.2 |
-| F0-M | B1 | Migration `0030_infra_foundations`, models, sensor types registration (`binding_only`, `source`), event kinds, `devices.infra_kind`, `Device` / `SensorType` / `Sensor` API additions, `422 binding_only_sensor_type` | D1-B1 (chain), F0-02 | `migrations/versions/0030_infra_foundations.py`, `models/infra.py`, `poller/sensor_types.py` (shared, append), `api/devices.py` + `schemas` for `infra_kind` (shared, additive), `api/sensors.py` guard (shared), `tests/test_infra_migration_foundations.py`, `tests/test_sensor_types_check.py` | up / down / up both modes (downgrade deletes binding sensors and new-kind events); CHECK equals `SENSOR_TYPES_ORDER`; existing sensor tests green; `infra_kind` validation | data-model § [infra-F0] tables exist |
+| F0-M | B1 | Migration `0033_infra_foundations`, models, sensor types registration (`binding_only`, `source`), event kinds, `devices.infra_kind`, `Device` / `SensorType` / `Sensor` API additions, `422 binding_only_sensor_type` | D1-B1 (chain), F0-02 | `migrations/versions/0033_infra_foundations.py`, `models/infra.py`, `poller/sensor_types.py` (shared, append), `api/devices.py` + `schemas` for `infra_kind` (shared, additive), `api/sensors.py` guard (shared), `tests/test_infra_migration_foundations.py`, `tests/test_sensor_types_check.py` | up / down / up both modes (downgrade deletes binding sensors and new-kind events); CHECK equals `SENSOR_TYPES_ORDER`; existing sensor tests green; `infra_kind` validation | data-model § [infra-F0] tables exist |
 | F0-04a | B1 | Schema-2 loader part 1: dispatch, top-level keys, `requires`, `applies_to`, versions / ranges, `version_probe`, `params`, `queries` + variants + kind field validation, safety-class rules per file source, deny-lists | F0-01, F0-02 | `templates/schema2.py`, `templates/library.py` (shared: dispatch + accept 2; **already contains B1's F0-M condition that a schema-1 template still refuses binding-only sensor types with the unchanged schema-1 message — keep it**), `tests/test_template_schema2_part1.py` | **every error message** of data-model § Service template file format for these keys (table-driven, one case each); golden schema-1 test still green | — |
 | F0-04b | B1 | Loader part 2: `sensors` / `compute`, `instance_sets`, `rollups`, `views`, `dashboards` (via D1's validator), cross-references; template list items; import (dry run + digest + apply) / export with the safety summary | F0-04a, D1-B2 | `templates/schema2.py` (continues), `infra/safety.py`, `schemas/infra_templates.py` (SafetySummary / import shapes — not `schemas/infra.py`, which F0-07a owns), `api/templates.py` (shared: list item keys, import / export routes), `tests/test_template_schema2_part2.py`, `tests/test_template_import.py` | every remaining error message; safety summary contents for a fixture per kind class; import refuses R2 / X in user files and user SQL while the switch is OFF; digest mismatch; override of a built-in needs `replace` | a fixture schema-2 template loads; a broken one reports path + message |
 | F0-03 | B1 | Collector runtime: job building per (device, source), sessions and single-flight cache, concurrency limits, result queue + batch writer with back-pressure, status / threshold / alert-engine integration (channels, units and thresholds of binding sensors come from the binding's snapshot; channel rows were created by F0-07a from it, history writes use those channel keys), `sensor.update` frames | F0-M, F0-02, F0-04a | `infra/collector/runtime.py`, `sessions.py`, `cache.py`, `writer.py`, `runtime.py` (shared: start / stop of the component), `tests/test_infra_collector.py` | synthetic source: one job serves many sensors (call counter); queue full → producers wait, no result lost (counter equality); batch failure retry then `write_failures`; a down channel alerts through the engine (rule fires once); grouping applies | IT.3.2–3.3 |
@@ -5348,7 +5348,7 @@ without it, and nothing under `netmon/infra/vsphere/` imports the database layer
 
 | ID | Owner | Task | Depends on | Files (owned) | Tests / done | Size |
 |---|---|---|---|---|---|---|
-| S1-M | B2 | Migration `0032_infra_vmware` + ORM models (all data-model § [infra-S1] tables / columns / CHECKs) | — (**start now**) | `migrations/versions/0032_infra_vmware.py`, `models/infra_vmware.py`, `models/__init__.py` (one line, shared), `tests/test_infra_migration_vmware.py` | up / down / up in both modes (revision by slug); every CHECK and unique index (a `runs_on` duplicate refused, `via_binding_id` without `object_ref` refused, `dependency_mode = 'infra'` accepted, old values still accepted); downgrade turns `infra` into `none`, `blocked` into `failed`, deletes condition sensors / follow windows / new-kind events; upgrade of a populated `0031` DB changes no row | M |
+| S1-M | B2 | Migration `0035_infra_vmware` + ORM models (all data-model § [infra-S1] tables / columns / CHECKs) | — (**start now**) | `migrations/versions/0035_infra_vmware.py`, `models/infra_vmware.py`, `models/__init__.py` (one line, shared), `tests/test_infra_migration_vmware.py` | up / down / up in both modes (revision by slug); every CHECK and unique index (a `runs_on` duplicate refused, `via_binding_id` without `object_ref` refused, `dependency_mode = 'infra'` accepted, old values still accepted); downgrade turns `infra` into `none`, `blocked` into `failed`, deletes condition sensors / follow windows / new-kind events; upgrade of a populated `0034` DB changes no row | M |
 | S1-01 | B1 | Kind `vsphere`: registry entry, field schema for the four modes, deny-list, describe / grant text, `installed` via `find_spec`; interface additions (`CollectResult.inventory: InventoryDelta \| None`, dataclasses with JSON round-trip); `client.import_pyvmomi()` + `NotInstalled` path; `error_class` `not_installed` | — (**start now**) | `infra/kinds/vsphere.py`, `infra/kinds/__init__.py` (one entry), `infra/denylist.py` (the vSphere list), `infra/collector/interface.py` (additive), `infra/vsphere/__init__.py`, `client.py` (import part), `attrs.py`, `tests/test_infra_vsphere_kind.py`, `tests/test_infra_vsphere_notinstalled.py` | every field error message once (table-driven); deny-listed paths refused at load and dropped at run time; round-trip of `InventoryDelta`; with pyVmomi hidden: the app starts, `GET /api/infra/kinds` → `installed: false`, a job fails `not_installed` without back-off, no `ImportError` anywhere; import-rule test covers `infra/vsphere/` | M |
 | S1-Q0 | QA | vcsim harness: `tests/sim/vcsim/` (`VERSION` with tag + SHA-256, `fetch.sh` (release tarball + checksum; module-proxy build fallback with pinned toolchain), `run.sh` (free port, test CA, model flags), per-version models 7.0.3 / 8.0.3 / 9.1.0, `privshim.py`), pytest fixture `vcsim` (skip with reason when missing) | — (**start now**) | `tests/sim/vcsim/*`, `backend/tests/conftest_vcsim.py` (fixture module, imported from conftest by one line, shared) | the fixture starts / stops vcsim in < 5 s, a login works with the test CA (verify ON) and with a pin; the shim answers read-only / excess / method-missing fixtures; skip text names the missing binary and `fetch.sh` | M |
 | S1-D1 | DevOps | `pyvmomi>=9.1.2.0` as a main dependency (IT.6.11) + third-party licence list; CI job `vsphere-sim` (fetch pinned vcsim, verify SHA-256, run the `vcsim`-marked tests in both DB modes); confirm the image and both native installers contain pyvmomi (an import check in the image smoke test) | — (**start now**) | `backend/pyproject.toml`, `.github/workflows/ci.yml` (new job), licence notice file, image smoke test | CI green with the job; `docker run … python -c "import pyVmomi"` passes; Windows / Linux installer dry runs list pyvmomi | S |
@@ -5883,7 +5883,7 @@ like F0's `lookup`, but across bindings of **another** template.
 #### IT.7.14 Work breakdown
 
 The task list with owners, files and done criteria is `docs/dev/infra-s2-plan.md` (S2-M, S2-01 … S2-15, S2-F1 … F4,
-S2-Q0 … Q4, S2-AR). The migration is **`0033_infra_netapp`** (provisional, after `0032_infra_vmware`; renumbered with
+S2-Q0 … Q4, S2-AR). The migration is **`0036_infra_netapp`** (provisional, after `0035_infra_vmware`; renumbered with
 the chain at the next main merge). "Done (every task)" of IT.4 and the S1 additions apply: feature `infra_storage` OFF
 → nothing new happens; backend tests in both DB modes; nothing under `netmon/infra/rest/` imports the database layer.
 
@@ -6337,8 +6337,8 @@ dependency).
 
 #### IT.8.14 Work breakdown
 
-`docs/dev/infra-s3-plan.md` (S3-M, S3-01 … S3-12, S3-F1 … F5, S3-Q0 … Q4, S3-D1, S3-AR). Migration **`0034_infra_windows`**
-(provisional, after `0033_infra_netapp`). Done criteria: IT.4 + S1 / S2 additions; nothing under `netmon/infra/winrm/`
+`docs/dev/infra-s3-plan.md` (S3-M, S3-01 … S3-12, S3-F1 … F5, S3-Q0 … Q4, S3-D1, S3-AR). Migration **`0037_infra_windows`**
+(provisional, after `0036_infra_netapp`). Done criteria: IT.4 + S1 / S2 additions; nothing under `netmon/infra/winrm/`
 imports the database layer; the WS-Man request log of every test shows only the allowed actions.
 
 ### IT.9 [infra-S4] Windows Server Failover Clustering
@@ -6511,8 +6511,8 @@ the preview creates only what the admin confirms; the existing set ceilings appl
 
 #### IT.9.10 Work breakdown
 
-`docs/dev/infra-s4-plan.md` (S4-M, S4-01 … S4-08, S4-F1 … F4, S4-Q0 … Q4, S4-AR). Migration **`0035_infra_cluster`**
-(provisional, after `0034_infra_windows`).
+`docs/dev/infra-s4-plan.md` (S4-M, S4-01 … S4-08, S4-F1 … F4, S4-Q0 … Q4, S4-AR). Migration **`0038_infra_cluster`**
+(provisional, after `0037_infra_windows`).
 
 ### IT.10 [infra-S5] SQL Server
 
@@ -6780,7 +6780,7 @@ Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linu
 #### IT.10.14 Work breakdown
 
 `docs/dev/infra-s5-plan.md` (NL-1…4 table; S5-01…06, S5-M, S5-07…09, S5-D1, S5-F1…F4, S5-Q0…Q4, S5-AR). Migration
-**`0036_infra_sql`** (provisional, after `0035_infra_cluster`).
+**`0039_infra_sql`** (provisional, after `0038_infra_cluster`).
 
 ### IT.11 [infra-S6] Exchange Server (option A) and management cmdlets (S6b)
 
@@ -7187,7 +7187,7 @@ above `_warning_days` → `422` at the down key. Owner item 29 (role script vs s
 #### IT.11.17 Work breakdown
 
 `docs/dev/infra-s6-plan.md` (NL-1…4 table; S6-01…10, S6-M, S6-D1, S6-F1…F4, S6-Q0…Q5, S6-AR). Migration
-**`0037_infra_exchange`** (provisional, after `0036_infra_sql`).
+**`0040_infra_exchange`** (provisional, after `0039_infra_sql`).
 
 ### IT.12 [infra-S7] SharePoint Server
 
@@ -7682,7 +7682,7 @@ S5's own check on the `mssql_instance` binding.
 #### IT.12.16 Work breakdown
 
 `docs/dev/infra-s7-plan.md` (NL-1…4 table; S7-01…08, S7-M, S7-D1, S7-F1…F4, S7-Q0…Q6, S7-AR). Migration
-**`0038_infra_sharepoint`** (provisional, after `0037_infra_exchange`).
+**`0041_infra_sharepoint`** (provisional, after `0040_infra_exchange`).
 
 
 ### IT.13 [infra-S8] Custom script sensor
@@ -8244,7 +8244,7 @@ item 43).
 | NL-6 | `util.egress` cannot cover a script: the docs say "a script can reach any host the runner's network allows"; the UI never claims egress protection for scripts; Docker runner on its own documented network the admin can tighten (owner item 56) | lead's condition 2 |
 | NL-7 | Secrets by env / stdin only (`422 secret_in_argv`); every secret value of a run redacted from stdout, stderr and perf data before anything is stored, logged, evented or shown (test); the script's environment an allow-list; the runner's own environment free of app secrets (IT.13.5, IT.13.6) | lead's condition 3 |
 | NL-8 | Limits are settings with reasons, no hard-coded ceilings (timeout, output bytes cut visibly, concurrency, …); timeout kills the whole process group / Job Object, with a grandchild test (IT.13.5, IT.13.11) | lead's condition 4 |
-| NL-9 | Migration `0039`: `sensors_type_check` and `events_kind_check` re-added `NOT VALID` then `VALIDATE CONSTRAINT`; downgrade split as `0033`: refused with a clear count while `custom_script` **sensors** exist (never deleted); `custom_script_runner` **events** (history) deleted with the exact count printed and logged (data-model § [infra-S8] Migration) | lead's condition 5; split approved 2026-12-04 |
+| NL-9 | Migration `0042`: `sensors_type_check` and `events_kind_check` re-added `NOT VALID` then `VALIDATE CONSTRAINT`; downgrade split as `0036`: refused with a clear count while `custom_script` **sensors** exist (never deleted); `custom_script_runner` **events** (history) deleted with the exact count printed and logged (data-model § [infra-S8] Migration) | lead's condition 5; split approved 2026-12-04 |
 | NL-11 | Audit dependency with the `infra_mgmt_cmdlets` pattern: "Inactive — requires the audit log" label, the audit-OFF confirm text, audit `inactive` / `reactivated`, sensors `unknown` naming the cause, round-trip test | approved 2026-12-04 |
 | NL-10 | Shared files: the FE badge is one small shared component and each shared FE file changes only by its usage line — that diff goes to the network lead **before committing**; each shared backend hunk (`sensor_types`, `scheduler`, `api/sensors`, `serialize`, `features`, `cli`, `settings`) goes to the lead for review **before pushing**; the CI job has no secrets, `permissions: contents: read`, and runs the runner as a distinct non-root UID (IT.13.12) | lead's conditions 6, 7 |
 
@@ -8306,7 +8306,7 @@ the changed-file stop and the isolation verdict. Owner item 49 (who sees output)
 | `poller/scheduler.py` | `UNSCHEDULED_TYPES` += `SCRIPT_TYPES` [needs NL approval] |
 | `api/sensors.py` | `POST /api/sensors`, `POST /api/sensors/test` with `custom_script`, and `PATCH` of its `type` / `config` → `422 custom_script_sensor_type`; `GET /api/sensor-types` lists it only while `custom_scripts` is ON; `PATCH` of name, interval (floor applies), paused, enabled, thresholds, impact, noise as any sensor [needs NL approval] |
 | `services/serialize.py` | `custom_script` key on script sensors only (other sensors' objects byte-identical) [needs NL approval] |
-| migration `0039` | rewrites `sensors_type_check` with the full list (§ 10.3 merge rule) and appends `custom_script_runner` to `events_kind_check`, both `ADD CONSTRAINT … NOT VALID` + `VALIDATE CONSTRAINT`; downgrade refuses on sensors, deletes runner events with the count logged (NL-9) [approved 2026-12-04] |
+| migration `0042` | rewrites `sensors_type_check` with the full list (§ 10.3 merge rule) and appends `custom_script_runner` to `events_kind_check`, both `ADD CONSTRAINT … NOT VALID` + `VALIDATE CONSTRAINT`; downgrade refuses on sensors, deletes runner events with the count logged (NL-9) [approved 2026-12-04] |
 | event kind `custom_script_runner` | runner isolation / reachability changes, no device (NL-5); listed in the event log like other system events [approved 2026-12-04] |
 | notification texts (alert engine message builder) | "[custom script] " prefix on script sensors' alert texts while `custom_scripts_badge_in_notifications` is ON [needs NL approval] |
 | reports / CSV exports | a `custom_script` column (`yes` / empty) in sensor tables; PDF: the badge text next to the sensor name [needs NL approval] |
@@ -8366,4 +8366,4 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 #### IT.13.14 Work breakdown
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
-**`0039_infra_custom_scripts`** (provisional, after `0038_infra_sharepoint`).
+**`0042_infra_custom_scripts`** (provisional, after `0041_infra_sharepoint`).

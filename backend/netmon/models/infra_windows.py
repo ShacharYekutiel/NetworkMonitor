@@ -1,5 +1,5 @@
 """[infra-S3] Windows servers: WinRM host facts / privilege state and the structured fields of
-vendor events (data-model § [infra-S3]; migration `0034_infra_windows`)."""
+vendor events (data-model § [infra-S3]; migration `0037_infra_windows`)."""
 
 from __future__ import annotations
 
