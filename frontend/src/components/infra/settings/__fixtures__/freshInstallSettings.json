@@ -65,9 +65,7 @@
   "infra_set_max_instances": 500,
   "infra_sharepoint_app_pool_sensor_max": 100,
   "infra_sharepoint_app_pool_stopped_status": "down",
-  "infra_sharepoint_app_pools_ignore": [
-    "SharePoint Web Services Root"
-  ],
+  "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],
   "infra_sharepoint_cert_down_days": 14,
   "infra_sharepoint_cert_warning_days": 60,
   "infra_sharepoint_content_db_down_gb": 0,
@@ -82,10 +80,7 @@
   "infra_sql_backup_full_warning_h": 168,
   "infra_sql_backup_log_down_h": 24,
   "infra_sql_backup_log_warning_h": 4,
-  "infra_sql_backup_skip_databases": [
-    "model",
-    "tempdb"
-  ],
+  "infra_sql_backup_skip_databases": ["model", "tempdb"],
   "infra_sql_block_excess_privileges": true,
   "infra_sql_browser_timeout_ms": 2000,
   "infra_sql_database_sensor_max": 500,
