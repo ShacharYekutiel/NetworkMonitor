@@ -84,9 +84,10 @@ async def sharepoint_members(
 ) -> dict[str, Any]:
     """The admin's choices for the servers of the current preview (the stored rows and the
     typed `add_by_name`); `422 unknown_server` otherwise, nothing written."""
+    from netmon.infra.exchange.org import create_group_ids
     from netmon.services import audit
 
-    b = await card.farm_binding(session, binding_id)
+    b = await card.farm_binding(session, binding_id, create_group_ids(body.items))
     bid, did = b.id, b.device_id
     dev = await _device(session, did)
     current = await spfarm.members_preview(session, bid, did, body.add_by_name)

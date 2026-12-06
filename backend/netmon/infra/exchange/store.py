@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import text
@@ -131,12 +131,14 @@ def privileges_out(rep: Mapping[str, Any], blocking_now: bool, admin: bool) -> d
 
 
 # ------------------------------------------------------------------ API side
-async def org_binding(session: Any, binding_id: int) -> Any:
+async def org_binding(session: Any, binding_id: int, group_ids: Iterable[int] = ()) -> Any:
+    """The `exchange_org` binding (FOR KEY SHARE; its device and group, and `group_ids` — the
+    groups a members confirm creates devices in — first); `404`, `422 not_exchange_binding`."""
     from netmon.api.errors import ApiError, not_found
     from netmon.infra.inventory import locks
     from netmon.models.infra import TemplateBinding
 
-    await locks.share_binding(session, binding_id)  # a binding delete waits (S1 QA D1)
+    await locks.share_binding(session, binding_id, group_ids)  # a binding delete waits (S1 QA D1)
     b = await session.get(TemplateBinding, binding_id, populate_existing=True)
     if b is None:
         raise not_found("Binding")

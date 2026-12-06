@@ -522,12 +522,21 @@ def rows_of(results: Mapping[str, Any], qid: str) -> list[Mapping[str, Any]] | N
 
 
 # ------------------------------------------------------------------ members confirm
+def create_group_ids(items: Sequence[Any]) -> list[int]:
+    """The explicit `group_id`s of the `create` items: the members confirm passes them to its
+    binding lookup (`org_binding` / `farm_binding` → `share_binding`), which locks them in step
+    1 with the parent device's group (the default), before the device and the binding."""
+    return sorted({int(it.group_id) for it in items if it.action == "create" and it.group_id})
+
+
 async def check_create_groups(session: Any, items: Sequence[Any], default_group: int) -> None:
     """The groups the `create` items go to: the item's `group_id`, else `default_group` (the
     organisation's / farm's device group; S6 and S7 members confirm), never any other group.
-    Locked FOR KEY SHARE first (lock order step 1, `locks.share_groups`; the caller holds no row
-    lock yet), so a concurrent group delete cannot fail the device INSERT; a group that does not
-    exist → `422 validation_error` at `["body", "items", i, "group_id"]`, nothing written."""
+    FOR KEY SHARE (lock order step 1, `locks.share_groups`): the caller's binding lookup took
+    them already, in its own step 1 (`create_group_ids`; the default is the parent device's
+    group), so this re-reads them; a concurrent group delete cannot fail the device INSERT nor
+    deadlock with it. A group that does not exist → `422 validation_error` at
+    `["body", "items", i, "group_id"]`, nothing written."""
     from netmon.api.errors import validation_error
     from netmon.infra.inventory.locks import share_groups
 

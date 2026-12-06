@@ -84,7 +84,9 @@ async def _devices_of(
 async def share_groups(session: Any, group_ids: Iterable[int]) -> set[int]:
     """Step 1 alone: FOR KEY SHARE on these groups (ascending ids), for a transaction that
     creates devices in them (a deleted group would otherwise fail the device INSERT on its
-    foreign key). The caller takes nothing before it. Returns the groups that exist."""
+    foreign key). The caller takes no lock below step 1 before it (a caller that locks a
+    binding first passes these groups to `share_binding(group_ids=…)`, which takes them in its
+    own step 1; this call then only re-reads them). Returns the groups that exist."""
     ids = sorted({int(g) for g in group_ids})
     if not ids:
         return set()
@@ -100,14 +102,17 @@ async def lock_devices_first(
     binding_ids: Iterable[int] = (),
     device_ids: Iterable[int] = (),
     sensor_ids: Iterable[int] = (),
+    group_ids: Iterable[int] = (),
 ) -> set[int]:
     """Steps 1-2 of the order: FOR KEY SHARE on the groups, then the devices (ascending ids) of
     these bindings (their roots included), devices and sensors — `services.sensors.
-    lock_device_roots`, before any binding or leaf lock. Returns the devices that still exist."""
+    lock_device_roots`, before any binding or leaf lock. `group_ids`: more groups for step 1
+    (the groups the transaction creates devices in), taken in the same ascending statement.
+    Returns the devices that still exist."""
     from netmon.services.sensors import lock_device_roots
 
     ids = {int(d) for d in device_ids} | await _devices_of(session, binding_ids, sensor_ids)
-    return await lock_device_roots(session, ids)
+    return await lock_device_roots(session, ids, group_ids)
 
 
 async def lock_devices_for_delete(
@@ -165,10 +170,12 @@ async def share_sources(session: Any, device_ids: Iterable[int]) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
-async def share_binding(session: Any, binding_id: int) -> bool:
+async def share_binding(session: Any, binding_id: int, group_ids: Iterable[int] = ()) -> bool:
     """`FOR KEY SHARE` on one source binding (its device and group first); False when it is
-    gone."""
-    await lock_devices_first(session, binding_ids=[binding_id])
+    gone. `group_ids`: the groups the caller will create devices in, locked in step 1 with the
+    device's group (never after the binding: a group delete holds the group and waits for the
+    device's group below it, the caller would hold that one and wait for the group — 40P01)."""
+    await lock_devices_first(session, binding_ids=[binding_id], group_ids=group_ids)
     r = await session.execute(
         text("SELECT id FROM template_bindings WHERE id = :b FOR KEY SHARE"), {"b": binding_id}
     )
