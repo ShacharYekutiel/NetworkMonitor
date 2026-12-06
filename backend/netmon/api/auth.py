@@ -32,6 +32,7 @@ from netmon.schemas import (
     LoginIn,
     LogoutIn,
     MePatch,
+    MePreferencesPatch,
     SetupIn,
     UserCreate,
     UserPatch,
@@ -566,6 +567,35 @@ async def patch_me(body: MePatch, user: Viewer, session: DB, ctx: Audit) -> dict
         if err := preferences_svc.validate_stored(merged or {}):
             await session.rollback()
             raise validation_error(["body", "preferences"], err)
+    await session.commit()
+    await session.refresh(user)
+    return {"user": me_out(user)}
+
+
+@router.patch("/api/auth/me/preferences")
+async def patch_my_preferences(body: MePreferencesPatch, user: Viewer, session: DB) -> dict:
+    """[1.9] decision 9: the caller's preferences with a JSON merge patch applied (an object value
+    merges field by field into the stored one, null removes). The row is locked while merging, so
+    two windows changing different keys or different fields of one key both land. Not audited
+    (as `PATCH /api/auth/me` preferences)."""
+    if body.preferences:
+        stored = await session.scalar(
+            select(User.preferences).where(User.id == user.id).with_for_update()
+        )
+        try:
+            merged = preferences_svc.merge_patch(stored or {}, body.preferences)
+        except ValueError as e:
+            await session.rollback()
+            raise validation_error(["body", "preferences"], str(e)) from None
+        if err := preferences_svc.validate_stored(merged):
+            await session.rollback()
+            raise validation_error(["body", "preferences"], err)
+        await session.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(preferences=merged)
+            .execution_options(synchronize_session=False)
+        )
     await session.commit()
     await session.refresh(user)
     return {"user": me_out(user)}

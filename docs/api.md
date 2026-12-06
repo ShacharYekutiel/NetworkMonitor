@@ -278,6 +278,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
 | `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
+| `PATCH /api/auth/me/preferences` | viewer | **[1.9]** `{"preferences": {...}}`: a JSON merge patch of the caller's preferences (object values merge field by field), see [§ Account UI preferences](#prefs-account-ui-preferences) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -3908,6 +3909,25 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
   flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
 - Response: `200 {"user": User}` with the merged `preferences`.
 
+**`PATCH /api/auth/me/preferences` `{"preferences": {...}}`** — **[1.9]** (owner decision 9) the same
+preferences as a **JSON merge patch** ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)), so a client sends only
+what changed. Any role (viewers too), only the caller's own account. This is what the UI uses; `PATCH /api/auth/me`
+above keeps working unchanged (a value there still replaces the stored one as a whole).
+
+- Keys not in the object keep their value; a key set to `null` is removed. **An object value merges into the stored
+  object field by field** (recursively; a field set to `null` is removed), so two windows changing different
+  fields of one key — e.g. `{"notification_log.view": {"sort": {...}}}` and
+  `{"notification_log.view": {"hidden": [...]}}`, or two entries of `tree.expanded` — both survive. A scalar or an
+  array (e.g. `hidden`, `order`) replaces the stored one as a whole.
+- **Validation after the merge**: every key in the patch must be known, and its *merged* value must be valid (so a
+  partial object is fine when the stored object supplies the rest; `{"ports.columns": {"shown": [...]}}` on an account
+  without `ports.columns` is `422`, since `known` is missing). Then the same family cap and 32 KiB limit as above.
+  Any error → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, nothing changes.
+- The read–merge–write holds a row lock on the user, so concurrent patches (two tabs, two browsers) never lose
+  each other's changes.
+- `"preferences": null`, `{}` or no `preferences` = no change. Not audited. Response: `200 {"user": User}` with the
+  merged `preferences`.
+
 | Key | Type | UI default (absent) | What |
 |---|---|---|---|
 | `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
@@ -3928,7 +3948,11 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
 
-**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH /api/auth/me/preferences` (one request
+in flight at a time) that carries **only what changed** against the account value the window holds: the changed
+keys and, of an object value, only the changed fields (a removed field as `null`; a change that ends where the
+account already is sends nothing). The response becomes the window's account state; keys changed after the request
+was sent keep their local value until their own request answers;
 a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
 `GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
 defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a

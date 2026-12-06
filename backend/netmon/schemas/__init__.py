@@ -108,6 +108,13 @@ class MePatch(_In):
         return None if v is None else validate_patch(v)
 
 
+class MePreferencesPatch(_In):
+    """[1.9] `PATCH /api/auth/me/preferences`: a JSON merge patch of the caller's preferences
+    (validated after the merge, services/preferences.py `merge_patch`). null / {} = no change."""
+
+    preferences: dict[str, Any] | None = None
+
+
 class LogoutIn(_In):
     """[1.4.1] `everywhere`: end every session of the user, not only this one. [1.8.1]
     `revoke_api_tokens` (with `everywhere`, default true): also revoke the user's API tokens."""

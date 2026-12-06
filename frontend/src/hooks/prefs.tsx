@@ -2,10 +2,17 @@
 //
 // The account (`user.preferences` of the auth context, from GET /api/auth/me) is the source of
 // truth. A change shows at once (optimistic overlay), quick changes are coalesced into one
-// PATCH /api/auth/me (one request in flight at a time, so they never race), the response becomes
-// the new account state, and a failed request rolls the keys back with a toast. Other tabs and
-// browsers converge when the window regains focus (GET /api/auth/me) or on their next PATCH
-// response; the server merges key by key, so the last write wins per key.
+// PATCH /api/auth/me/preferences (one request in flight at a time, so they never race), the
+// response becomes the new account state, and a failed request rolls the keys back with a toast.
+// Other tabs and browsers converge when the window regains focus (GET /api/auth/me) or on their
+// next PATCH response.
+//
+// [1.9] Owner decision 9: the request carries only what changed, as a JSON merge patch against
+// the account value this window holds (`mergeDiff`): the changed keys, and of an object value
+// only its changed fields (a removed field is null). The server merges it into the stored
+// preferences, so another window's change to another key, or to another field of the same key
+// (the sort vs the hidden columns of a list), is kept. A change that ends where the account
+// already is sends nothing.
 //
 // Signed out (or without the provider, e.g. in a unit test) the hook keeps the value in memory,
 // read from / written to its old localStorage key when it has one: the pre-login hint.
@@ -23,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import { endpoints } from '../api/endpoints';
 import type { User } from '../api/types';
 import { useToast } from '../components/toast';
+import { sameJson } from './serverForm';
 import {
   asBool,
   claimAdoption,
@@ -37,6 +45,31 @@ import {
 } from '../lib/prefs';
 
 type Overlay = Record<string, { v: unknown; seq: number }>;
+
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * [1.9] The JSON merge patch (RFC 7386) that turns `base` into `next`, or undefined when they are
+ * equal. Objects are compared field by field (recursively; a field missing from `next` is null);
+ * anything else (a scalar, an array, an object replacing a non-object) is sent whole. `next`
+ * null / undefined removes the key.
+ */
+export function mergeDiff(base: unknown, next: unknown): unknown {
+  if (next === undefined || next === null)
+    return base === undefined || base === null ? undefined : null;
+  if (!isPlain(base) || !isPlain(next)) return sameJson(base, next) ? undefined : next;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(next)) {
+    if (v === undefined) continue;
+    const d = base[k] === undefined || base[k] === null ? v : mergeDiff(base[k], v);
+    if (d !== undefined) out[k] = d;
+  }
+  for (const k of Object.keys(base))
+    if (base[k] !== undefined && base[k] !== null && (next[k] === undefined || next[k] === null))
+      out[k] = null;
+  return Object.keys(out).length ? out : undefined;
+}
 
 type PrefsCtx = {
   userId: number | null;
@@ -83,6 +116,9 @@ export function PrefsProvider({
   const flushRef = useRef<(unloading?: boolean) => void>(() => undefined);
   // false once the provider is gone: a request settling later sends nothing back into React
   const mounted = useRef(true);
+  // the account values this window holds: what a change is diffed against
+  const prefsRef = useRef<Record<string, unknown> | undefined>(user?.preferences);
+  prefsRef.current = user?.preferences;
 
   const putOverlay = (next: Overlay) => {
     overlayRef.current = next;
@@ -114,6 +150,12 @@ export function PrefsProvider({
     const done = callbacks.current;
     callbacks.current = [];
     const report = (ok: boolean) => done.forEach((cb) => cb(ok));
+    // [1.9] only what differs from the account value this window holds
+    const patch: Record<string, unknown> = {};
+    for (const k of keys) {
+      const d = mergeDiff(prefsRef.current?.[k], batch[k]);
+      if (d !== undefined) patch[k] = d;
+    }
     const sent = Object.fromEntries(keys.map((k) => [k, overlayRef.current[k]?.seq]));
     const uid = uidRef.current;
     // drop the overlay of the keys this request settled (unless changed again since)
@@ -122,10 +164,16 @@ export function PrefsProvider({
       for (const k of keys) if (next[k]?.seq === sent[k]) delete next[k];
       putOverlay(next);
     };
+    if (!Object.keys(patch).length) {
+      // every change ended where the account already is: nothing to send
+      settle();
+      report(true);
+      return;
+    }
     inflight.current = true;
     endpoints
       // keepalive: a change made just before a navigation / reload still reaches the account
-      .updateMe({ preferences: batch }, { keepalive: true })
+      .patchMyPreferences(patch, { keepalive: true })
       .then((r) => {
         if (!mounted.current || uidRef.current !== uid) return;
         setUser(r.user);
