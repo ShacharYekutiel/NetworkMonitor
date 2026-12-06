@@ -2,23 +2,29 @@
 status-changing `sensor.update` frames broadcast in one event-loop tick closes every WebSocket.
 
 This test PINS TODAY'S BEHAVIOUR of the shared hub (`netmon/realtime/hub.py`, network-line
-code, unchanged): each socket has a queue of 1 000 frames (`_Client.queue`, a constant, not a
-setting) and the hub closes a socket with code 1008 ("Dropping slow WebSocket client") on the
-first frame that does not fit. A frame broadcast synchronously cannot be drained in between,
-so frame 1 001 in one tick drops every socket — filtered ones too, because status changes pass
+code): each socket has a queue of `QUEUE_MAX_FRAMES` frames (`_Client.queue`, a constant, not
+a setting; 1 000 up to 1.8.0, 10 000 since 1.8.1) and the hub closes a socket with code 1008
+("Dropping slow WebSocket client") on the first frame that does not fit. A frame broadcast
+synchronously cannot be drained in between, so one frame over the bound in one tick drops every
+socket — filtered ones too, because status changes pass
 every filter (dash-D1). Producers that broadcast many status changes in one tick exist on the
 network line too (the dependency cascade in `services/dependencies.py` broadcasts every
 converted child sensor in one loop after its commit), so this is not infra-only. When the
-proposed change (coalescing + a resync frame instead of closing) is decided, this test flips."""
+proposed change (coalescing + a resync frame instead of closing) is decided, this test flips.
+
+[1.8.1 merge] The bound is read from the hub (`QUEUE_MAX_FRAMES`), never copied: this file pinned
+1 000, and 1.8.1 raised the hub's bound to 10 000 (tests/test_ws_queue_bound.py), so a burst of
+1 001 frames fit and no socket was dropped (`hub.count` 3 / 1 instead of 0), in every run.
+"""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
-from netmon.realtime.hub import Hub
+from netmon.realtime.hub import QUEUE_MAX_FRAMES, Hub
 
-QUEUE = 1000  # _Client.queue maxsize
+QUEUE = QUEUE_MAX_FRAMES  # _Client.queue maxsize
 
 
 class FakeWs:
@@ -96,7 +102,7 @@ async def test_the_same_frames_spread_over_ticks_are_delivered() -> None:
 
 
 async def test_a_slow_client_is_dropped_by_a_sustained_rate() -> None:
-    """A client slower than the frame rate is dropped once 1 000 frames are waiting, even when
+    """A client slower than the frame rate is dropped once QUEUE frames are waiting, even when
     the producer yields between frames (the policy is per socket, whatever the cause)."""
     hub = Hub()
     socks = await _sockets(hub, 1, delay=0.01)  # ~100 frames / s
