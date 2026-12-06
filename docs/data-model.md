@@ -6935,7 +6935,7 @@ Nine **binding-only** types are added, one per source (design § 3.1 (c)): `win_
 | `infra_sync` | an instance-set sync added ≥ 6 or removed / paused any instances, or hit its cap | `Instance sync on SRV1 (Windows services): 12 added, 1 no longer present` |
 | `infra_collection` | a (device, source) collection changed state ok ↔ failed, or entered / left back-off | `WinRM collection failed on SRV1: authentication failed (paused 1 h to avoid locking the account)` |
 | `infra_attr_change` | an attribute with `track: event` changed (debounced, § Instance sets) | `DB03: mounted_on EX1 → EX2` — **[infra-owner] l10n (68b24b14):** stored in English like every message; the API adds `Event.message_l10n` (en / he) parsed from it at read time (api.md § [infra-F0] Type changes); nothing stored |
-| `infra_binding_version` | a binding's detected product version changed, or variants switched | `SQL Server on DB1 is now 16.0.4135; 3 queries switched variant` |
+| `infra_binding_version` | a binding's detected product version changed, or variants switched | `SQL Server on DB1 is now 16.0.4135 (was 16.0.4125); 3 queries switched variant` |
 
 All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to viewers like other events. **[infra-owner] leftovers:** every infra kind (these four, `infra_object_change` and `infra_vendor_event`) is written from the en / he templates of `netmon/infra/event_texts.py` (the stored message is the `en` text, unchanged) and gets `Event.message_l10n` the same way; nothing stored.
 
