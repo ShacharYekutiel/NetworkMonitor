@@ -64,7 +64,13 @@ test('second concurrent scan -> 409 scan_running (shown in the UI)', async ({ pa
     await loginViaApi(page, undefined, '/discovery');
     const form = page.locator('form').filter({ has: page.getByLabel(/^Targets/) });
     await form.getByLabel(/^Targets/).fill('127.0.0.21');
+    // Preconditions made explicit, so a failure names its cause instead of "text not found":
+    // the first scan is still running right before the click, and the click really POSTs (CI run on
+    // bef8545 lacked 6b7950e5: Start scan before /api/tree loaded returned without a request).
+    expect((await api.get(`/api/discovery/scans/${running.id}`)).status).toBe('running');
+    const post = page.waitForResponse((res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/discovery/scans');
     await form.getByRole('button', { name: /^Start scan/ }).click();
+    expect((await post).status()).toBe(409);
     await expect(page.getByText(/already running/i).first()).toBeVisible();
     await expect(page).toHaveURL(/\/discovery$/);
     // The running scan is visible in the scans list.
