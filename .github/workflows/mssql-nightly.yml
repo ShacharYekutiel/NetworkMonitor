@@ -197,14 +197,31 @@ jobs:
         working-directory: backend
         run: |
           python - <<'EOF'
-          import os, pathlib, pytds
+          import os, pathlib, time, pytds
           pw = pathlib.Path(os.environ["NETMON_TEST_MSSQL_ADMIN_PASSWORD_FILE"]).read_text()
-          with pytds.connect(
-              server=os.environ["NETMON_TEST_MSSQL_HOST"], port=int(os.environ["NETMON_TEST_MSSQL_PORT"]),
-              user=os.environ["NETMON_TEST_MSSQL_ADMIN_USER"], password=pw,
-              cafile=os.environ["NETMON_TEST_MSSQL_CA_FILE"], validate_host=True,
-              disable_connect_retry=True, login_timeout=20, autocommit=True,
-          ) as conn, conn.cursor() as cur:
+          # "ready for client connections" is logged while the first start still upgrades the
+          # system databases and before the admin login is usable: a login in that window fails
+          # with 18456 state 7 (2025-CU11, run 47701829587: ready 21:08:36.86, login 21:08:37.21).
+          # So the first admin login waits for the login itself, bounded (60 s), only on 18456;
+          # any other error fails at once, and every wait is printed.
+          def connect():
+              return pytds.connect(
+                  server=os.environ["NETMON_TEST_MSSQL_HOST"], port=int(os.environ["NETMON_TEST_MSSQL_PORT"]),
+                  user=os.environ["NETMON_TEST_MSSQL_ADMIN_USER"], password=pw,
+                  cafile=os.environ["NETMON_TEST_MSSQL_CA_FILE"], validate_host=True,
+                  disable_connect_retry=True, login_timeout=20, autocommit=True,
+              )
+          deadline = time.monotonic() + 60
+          while True:
+              try:
+                  conn = connect()
+                  break
+              except pytds.tds_base.OperationalError as e:
+                  if "Login failed" not in str(e) or time.monotonic() > deadline:
+                      raise
+                  print("admin login not ready yet (18456), waiting 2 s")
+                  time.sleep(2)
+          with conn, conn.cursor() as cur:
               cur.execute(
                   "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(64)),"
                   " CAST(SERVERPROPERTY('Edition') AS nvarchar(128)),"

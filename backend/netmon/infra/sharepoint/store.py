@@ -28,23 +28,10 @@ from netmon.infra.sharepoint import farm as spfarm
 
 
 def notice_text(server: str, change: str, farm: str) -> dict[str, str]:
-    if change == "new":
-        return {
-            "en": f"New SharePoint server in farm {farm}: {server} (add or link it on the farm "
-            "card)",
-            "he": f"שרת SharePoint חדש בחווה {farm}: {server} (אפשר להוסיף או לקשר אותו בכרטיס "
-            "החווה)",
-        }
-    if change == "auto":
-        return {
-            "en": f"SharePoint server {server} was linked to farm {farm} automatically",
-            "he": f"שרת SharePoint {server} קושר לחווה {farm} באופן אוטומטי",
-        }
-    return {
-        "en": f"SharePoint server {server} is no longer in farm {farm} (the device and its "
-        "membership are kept)",
-        "he": f"שרת SharePoint {server} כבר לא בחווה {farm} (ההתקן והחברות שלו נשמרים)",
-    }
+    from netmon.infra import event_texts  # the templates of every `infra_sync` text
+
+    key = {"new": "sharepoint_new", "auto": "sharepoint_auto"}.get(change, "sharepoint_removed")
+    return event_texts.render("infra_sync", key, server=server, farm=farm)
 
 
 def plan_notices(

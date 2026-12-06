@@ -14,21 +14,65 @@ export const STORAGE_API = 'storage_api';
 /** [infra-S4] the cluster access notes (IT.9.5): the cluster's security settings unreadable, or a */
 /** group (not the account by name) with full cluster access. */
 /** [infra-S5] owner item 58: the login's SQL Agent role also lets it create its own jobs. */
+/** [infra-owner] SQL Server's per-database notes (`sql/privileges.py`), shown since this round: */
+/** `databases_skipped: <count>` (owner item 40), `database_unreadable: <db>`, */
+/** `database_not_checked: <db>` and `databases_unreadable` (the database list refused). */
 export const PRIVILEGE_NOTES = [
   'broad_read',
   'uac_filtered',
   'cluster_access_unknown',
   'cluster_access_via_group_unknown',
   'agent_own_jobs',
+  'databases_skipped',
+  'database_unreadable',
+  'database_not_checked',
+  'databases_unreadable',
 ] as const;
 export type PrivilegeNote = (typeof PRIVILEGE_NOTES)[number];
 
-/** The notes of a report this build knows (absent on a vSphere report of an older server). */
-export function privilegeNotesOf(p: PrivilegeReport): PrivilegeNote[] {
+/**
+ * How a note is shown. Information: nothing is unknown that the admin did not choose (a wider
+ * read role, the item-40 skip rule, the Agent role). Warning: the check could not see part of
+ * the account's rights (a database it could not read or enter, the database list refused), so
+ * an excess right may be missing from the report, as with the `unknown` state. Never a block.
+ */
+export const PRIVILEGE_NOTE_TONE: Record<PrivilegeNote, 'info' | 'warning'> = {
+  broad_read: 'info',
+  uac_filtered: 'info',
+  cluster_access_unknown: 'info',
+  cluster_access_via_group_unknown: 'info',
+  agent_own_jobs: 'info',
+  databases_skipped: 'info',
+  database_unreadable: 'warning',
+  database_not_checked: 'warning',
+  databases_unreadable: 'warning',
+};
+
+/** Names shown per note (the report's entity limit, `excess[].entities` ≤ 5); the rest counted. */
+export const PRIVILEGE_NOTE_NAMES_MAX = 5;
+
+/** One note this build knows, with the data its entries carry (`<code>: <value>`), in order. */
+export type PrivilegeNoteItem = { note: PrivilegeNote; values: string[] };
+
+/** The notes of a report this build knows, one item per code (absent on a vSphere report of an older server). */
+export function privilegeNoteItemsOf(p: PrivilegeReport): PrivilegeNoteItem[] {
   const n = (p as { notes?: unknown }).notes;
-  return Array.isArray(n)
-    ? n.filter((x): x is PrivilegeNote => (PRIVILEGE_NOTES as readonly unknown[]).includes(x))
-    : [];
+  const out = new Map<PrivilegeNote, string[]>();
+  for (const x of Array.isArray(n) ? n : []) {
+    if (typeof x !== 'string') continue;
+    const i = x.indexOf(': ');
+    const code = i < 0 ? x : x.slice(0, i);
+    if (!(PRIVILEGE_NOTES as readonly string[]).includes(code)) continue;
+    const values = out.get(code as PrivilegeNote) ?? [];
+    if (i >= 0) values.push(x.slice(i + 2));
+    out.set(code as PrivilegeNote, values);
+  }
+  return [...out].map(([note, values]) => ({ note, values }));
+}
+
+/** The note codes of a report this build knows. */
+export function privilegeNotesOf(p: PrivilegeReport): PrivilegeNote[] {
+  return privilegeNoteItemsOf(p).map((x) => x.note);
 }
 
 // ---------------------------------------------------------------------------------------------

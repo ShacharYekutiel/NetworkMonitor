@@ -62,43 +62,37 @@ class Change:
     def label(self) -> str:
         return f"{TYPE_LABEL.get(self.obj.type, self.obj.type)} {self.obj.name}"
 
-    def message(self) -> str:
-        lb = self.label()
-        if self.opening:
-            text = (
-                f"{lb}: changing often: {self.count} changes in the last hour, now "
-                f"{self._what()}; further changes are summarised"
-            )
-        elif self.count > 1:
-            text = f"{lb}: changed {self.count} times in the last hour, now {self._what()}"
-        elif self.field == "host_ref":
-            text = f"{lb} moved to host {self.detail or self.new}"
-        else:
-            text = f"{lb}: {self._what()}"
-        return text[:4000]
+    def message_l10n(self) -> dict[str, str]:
+        """`{en, he}` of this change (`infra/event_texts.py`; the stored message is `en`)."""
+        from netmon.infra import event_texts
 
-    def _what(self) -> str:
         f, new = self.field, self.new
+        values: dict[str, Any] = {
+            "type": TYPE_LABEL.get(self.obj.type, self.obj.type),
+            "name": self.obj.name,
+        }
+        key = event_texts.object_change_key(f, new, self.detail, self.count, self.opening)
+        if self.opening or self.count > 1:
+            values["count"] = self.count
         if f == "power":
-            word = {"on": "powered on", "off": "powered off", "suspended": "suspended"}.get(
-                str(new), f"power {new}"
-            )
-            return f"{word} ({self.detail})" if self.detail else word
-        if f == "maintenance":
-            return "in maintenance mode" if new is True else "out of maintenance mode"
-        if f == "host_ref":
-            return f"on host {self.detail or new}"
-        if f == "connection":
-            return str(new).replace("_", " ")
-        if f.startswith("condition:"):  # [S1-11]
+            word = {"on": "powered on", "off": "powered off", "suspended": "suspended"}
+            values.update(power=word.get(str(new), ""), pstate=new, pdetail=self.detail)
+        elif f == "host_ref":
+            values["host"] = self.detail or new
+        elif f == "connection":
+            values["conn"] = str(new).replace("_", " ")
+        elif f.startswith("condition:"):  # [S1-11]
             from netmon.infra.vsphere.conditions import NAMES
 
             cond = f.split(":", 1)[1]
-            label = NAMES.get(cond, {}).get("en", cond)
-            if new is None:
-                return f"{label} cleared"
-            return f"{label} {new}" + (f" ({self.detail})" if self.detail else "")
-        return f"{f} {self.old} → {new}"
+            values.update(cond=NAMES.get(cond, {}).get("en", cond), cstate=new, cdetail=self.detail)
+        else:
+            values.update(field=f, old=self.old, new=new)
+        texts = event_texts.render("infra_object_change", key, **values)  # extra values unused
+        return {k: v[:4000] for k, v in texts.items()}
+
+    def message(self) -> str:
+        return self.message_l10n()["en"]
 
     def details(self) -> dict[str, Any]:
         out: dict[str, Any] = {

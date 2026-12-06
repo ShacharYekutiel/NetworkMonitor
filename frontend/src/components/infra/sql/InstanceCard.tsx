@@ -231,7 +231,13 @@ function SqlPrivileges({ s }: { s: SqlSource }) {
           </span>
         </Banner>
       )}
-      <PrivilegeReportView report={p} title={false} source="db" />
+      {/* the skip-rule count is the card's own line below (with the setting's link) */}
+      <PrivilegeReportView
+        report={p}
+        title={false}
+        source="db"
+        omitNotes={['databases_skipped']}
+      />
       {/* [infra-S5] owner item 40: databases the skip rule kept the check out of (a count only) */}
       {databasesSkippedOf(p) !== null && (
         <p className="m-0 text-[13px] text-ink-muted" data-testid="sql-dbs-skipped" data-n={databasesSkippedOf(p)}>

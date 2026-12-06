@@ -1686,6 +1686,7 @@
     "priv": {
       "warnOnly": "The account can change the cluster. NetworkMonitor never does; the warning stays until the account is read-only.",
       "unknownHint": "The account's role could not be read with this account. Collection continues; check the role in ONTAP System Manager.",
+      "noteData": "Databases: {{list}}",
       "note": {
         "broad_read": {
           "title": "Information: the built-in readonly role reads more than needed",
@@ -1706,6 +1707,22 @@
         "agent_own_jobs": {
           "title": "Information: the login's SQL Agent role also lets it manage its own jobs",
           "body": "This role also lets the login create and manage its own SQL Agent jobs (they run with its own rights only). NetworkMonitor only reads: it never creates or changes jobs. The role is what lets it read the job history."
+        },
+        "databases_skipped": {
+          "title": "Information: databases left out by the skip rule",
+          "body": "Databases the setting “Databases the SQL rights check skips” kept out of this check: {{n}}. Excess rights inside them are not found."
+        },
+        "database_unreadable": {
+          "title": "Warning: some databases could not be checked",
+          "body": "The login's roles and permissions in these databases could not be read (the reads were refused), so whether it can change anything inside them is not known. Collection continues."
+        },
+        "database_not_checked": {
+          "title": "Warning: some databases were not checked",
+          "body": "Their names contain characters the check cannot use to enter a database, so the login's rights inside them were not checked. Collection continues."
+        },
+        "databases_unreadable": {
+          "title": "Warning: the list of databases could not be read",
+          "body": "The login could not list the server's databases, so only its server-level rights were checked. Collection continues."
         }
       }
     },

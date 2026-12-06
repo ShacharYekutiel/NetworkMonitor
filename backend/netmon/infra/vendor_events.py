@@ -145,7 +145,9 @@ def pick(
 
 
 def summary_text(decl: Declaration, n: int) -> str:
-    return f"{decl.prefix}: {n} more events in this collection, not stored individually"
+    from netmon.infra import event_texts  # en / he templates (`Event.message_l10n`)
+
+    return event_texts.render("infra_vendor_event", "summary", prefix=decl.prefix, count=n)["en"]
 
 
 def cursor_ok(cursor: Any) -> str | None:

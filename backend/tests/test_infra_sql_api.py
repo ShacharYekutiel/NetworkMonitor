@@ -252,6 +252,27 @@ async def test_off_is_409_before_validation(rt: Any, admin: httpx.AsyncClient) -
 
 
 @requires_db
+async def test_database_notes_are_stored_and_shown(rt: Any, apps: httpx.AsyncClient) -> None:
+    """[infra-owner] the check's notes reach the instance card: the SQL Agent note (owner item
+    58) and the per-database notes with their data were dropped when the report was stored
+    (only `broad_read` / `view_state_implied` were kept), so the card never showed them."""
+    ids = await _bind(rt, apps, "sql1")
+    notes = [
+        "agent_own_jobs",
+        "database_not_checked: we]ird",
+        "database_unreadable: qa_hr",
+        "databases_skipped: 3",
+        "databases_unreadable",
+    ]
+    rep = {**_report("read_only"), "notes": ["broad_read", "not_a_note", *notes]}
+    await _feed(rt, ids, rep, None)
+    src = await _src(apps, ids["binding"])
+    assert src["privileges"]["notes"] == ["broad_read", *notes]
+    assert src["privileges"]["state"] == "read_only" and src["privileges"]["blocking"] is False
+    assert sql.stored_notes(rep) == ["broad_read", *notes]
+
+
+@requires_db
 async def test_facts_block_accept_withdraw(
     rt: Any, apps: httpx.AsyncClient, viewer: httpx.AsyncClient
 ) -> None:

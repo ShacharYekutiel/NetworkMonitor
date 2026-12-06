@@ -31,6 +31,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra import event_texts
+
 log = logging.getLogger("netmon.infra.sql")
 MARKER = "mssql_ag"
 AG_NAME_MAX = 128
@@ -179,7 +181,7 @@ async def _unlink(session: Any, rt: Any, binding_id: int, m: Mapping[str, Any]) 
     ev = await events_svc.add_event(
         session,
         "infra_sync",
-        f"Availability group {m['ag']} is no longer reported by any replica (the device is kept)",
+        event_texts.render("infra_sync", "ag_gone", ag=m["ag"])["en"],
         device_id=int(d.id),
         device_name=d.name,
         group_id=d.group_id,
@@ -342,8 +344,9 @@ async def _create(
         ev = await events_svc.add_event(
             session,
             "infra_sync",
-            f"Availability group {ag} added as a device ({linked} replica"
-            f"{'s' if linked != 1 else ''})",
+            event_texts.render(
+                "infra_sync", "ag_added_one" if linked == 1 else "ag_added", ag=ag, count=linked
+            )["en"],
             device_id=int(dev.id),
             device_name=dev.name,
             group_id=group_id,
