@@ -152,7 +152,11 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       if (s.version) await expect(row(s.name)).toContainText(s.version);
       if (s.dag) await expect(row(s.name)).toContainText(s.dag);
     }
-    await expect(row('QA-EX19-02').getByTestId('exchange-ambiguous')).toHaveText(tr('infra.s6.bind.ambiguous', {}, lang));
+    // the ambiguous row's own en / he reason (owner finding, duplicate members), else the generic text
+    const ambRow = ex.servers.find((s: any) => s.name === 'QA-EX19-02');
+    expect(ambRow.warning_l10n?.[lang]).toContain('QA-EX19-02');
+    expect(ex.servers.every((s: any) => s.self === false)).toBe(true);
+    await expect(row('QA-EX19-02').getByTestId('exchange-ambiguous')).toHaveText(ambRow.warning_l10n[lang]);
     await expect(block.getByTestId('exchange-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '1', create: '3', skip: '1' }, lang));
     // nothing is stored by the preview
     expect(await bindings(org)).toEqual([]);

@@ -37,6 +37,7 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
   title,
   hint,
   testPrefix,
+  warning,
 }: {
   rows: R[];
   value: Record<string, M>;
@@ -53,6 +54,8 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
   hint: ReactNode;
   /** test ids: `<p>-servers`, `<p>-server`, `<p>-action`, `<p>-candidate`, `<p>-ambiguous`, `<p>-counts` */
   testPrefix: string;
+  /** the server's own reason the match was not linked (replaces the generic ambiguous text) */
+  warning?: (row: R) => string;
 }) {
   const ti = useInfraT();
   const counts = { link: 0, create: 0, skip: 0 };
@@ -73,6 +76,7 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
           const m = value[s.name] ?? initial[s.name];
           const set = (x: M) => onChange({ ...initial, ...value, [s.name]: x });
           const ambiguous = s.candidates.length > 0;
+          const why = warning?.(s) ?? '';
           const linkable = s.device_id !== null || ambiguous;
           return (
             <li
@@ -82,10 +86,15 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
               data-server={s.name}
               data-action={m.action}
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{details(s)}</div>
-              {ambiguous && (
-                <p className="m-0 text-xs text-status-warning" data-testid={`${testPrefix}-ambiguous`}>
-                  {ti('s6.bind.ambiguous')}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                {details(s)}
+              </div>
+              {(ambiguous || why) && (
+                <p
+                  className="m-0 text-xs text-status-warning"
+                  data-testid={`${testPrefix}-ambiguous`}
+                >
+                  {why || ti('s6.bind.ambiguous')}
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2">
