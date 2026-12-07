@@ -197,6 +197,22 @@ def check_body(template: Mapping[str, Any], body: Any) -> None:
         raise validation_error(["body", "winrm"], "only for templates of source winrm")
 
 
+def privilege_check_error(exc: Any) -> Any:
+    """`502 winrm_error` of a privilege check on its own session (the bind's, "check now"):
+    `details[0] = {step, reason, message_l10n}` — `reason` the session's error class (as before),
+    `message_l10n` the step and the cause in words, en / he (never a raw key)."""
+    from netmon.api.errors import ApiError
+    from netmon.infra import texts
+
+    l10n = texts.winrm_privilege_check_failed(exc.step, texts.winrm_check_reason(exc), str(exc))
+    return ApiError(
+        502,
+        "winrm_error",
+        f"Privilege check failed at {exc.step}",
+        [{"step": exc.step, "reason": exc.error_class, "message_l10n": l10n}],
+    )
+
+
 async def before_bind(session: Any, device: Any, body: Any) -> dict[str, Any] | None:
     """With `accept_risk_digest`: a fresh privilege check (own short session) — another digest
     → `409 privileges_changed` (nothing created). Returns the report to store."""
@@ -224,12 +240,7 @@ async def before_bind(session: Any, device: Any, body: Any) -> dict[str, Any] | 
         await sess.open(ref, secret)
         rep, _ran = await check.maybe_check(sess, True, 0.0, check.winrm_checker())
     except CollectFailure as exc:
-        raise ApiError(
-            502,
-            "winrm_error",
-            f"Privilege check failed at {exc.step}",
-            [{"step": exc.step, "reason": exc.error_class}],
-        ) from None
+        raise privilege_check_error(exc) from None
     finally:
         await sess.close()
     rep = rep or {}

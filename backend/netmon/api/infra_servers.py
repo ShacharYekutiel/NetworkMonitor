@@ -159,12 +159,9 @@ async def servers_check(device_id: int, _: Admin, rt: RT, session: DB) -> dict[s
         await sess.open(ref, secret)
         rep, _ran = await check.maybe_check(sess, True, 0.0, check.winrm_checker())
     except CollectFailure as exc:
-        raise ApiError(
-            502,
-            "winrm_error",
-            f"Privilege check failed at {exc.step}",
-            [{"step": exc.step, "reason": exc.error_class}],
-        ) from None
+        from netmon.infra.servers.bind import privilege_check_error
+
+        raise privilege_check_error(exc) from None
     finally:
         await sess.close()
     out = await hosts.apply_report(session, rt, who, rep or {})

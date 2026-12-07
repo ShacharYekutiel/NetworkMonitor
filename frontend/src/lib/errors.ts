@@ -6,6 +6,19 @@ export type ErrorContext = {
   deviceName?: (id: number) => string | undefined;
 };
 
+/**
+ * A remote system's failure (`502 <source>_error`, e.g. `winrm_error` "Privilege check failed at
+ * connect") whose first detail carries `message_l10n: {en, he}`: that text in the viewer's
+ * language (owner, Server 2025: the bind showed the English message only). '' when none.
+ */
+export function remoteErrorL10n(e: unknown, lang: string): string {
+  if (!isApiError(e) || e.status !== 502 || !e.code.endsWith('_error')) return '';
+  const l = (e.details?.[0] as { message_l10n?: unknown } | undefined)?.message_l10n;
+  if (!l || typeof l !== 'object') return '';
+  const v = (l as Record<string, unknown>)[lang.startsWith('he') ? 'he' : 'en'];
+  return typeof v === 'string' ? v : '';
+}
+
 /** Translates an error by its API code; falls back to the server message. */
 export function errorMessage(t: TFunction, e: unknown, ctx: ErrorContext = {}): string {
   if (isApiError(e)) {

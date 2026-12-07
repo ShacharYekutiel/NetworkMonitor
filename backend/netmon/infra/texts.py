@@ -434,3 +434,37 @@ WINRM_REASONS: dict[str, L10n] = {
 def winrm_reason(reason: str | None) -> L10n | None:
     """`message_l10n` of a `winrm` test reason (None: no reason applies)."""
     return dict(WINRM_REASONS[reason]) if reason in WINRM_REASONS else None
+
+
+# owner BLOCKER follow-up (Server 2025): the 502 of the bind's / "check now"'s own privilege check
+# says the step and the cause in words, en / he (the step names as the UI's f0.test.step.*)
+WINRM_STEP_NAMES: dict[str, L10n] = {
+    "resolve": {"en": "name lookup", "he": "איתור השם"},
+    "connect": {"en": "connection", "he": "חיבור"},
+    "tls": {"en": "certificate (TLS)", "he": "אישור (TLS)"},
+    "auth": {"en": "sign-in", "he": "כניסה"},
+    "identify": {"en": "WS-Management identify", "he": "זיהוי WS-Management"},
+    "query": {"en": "request", "he": "בקשה"},
+    "privileges": {"en": "privileges", "he": "הרשאות"},
+}
+
+
+def winrm_privilege_check_failed(step: str, reason: str | None, message: str) -> L10n:
+    """`message_l10n` of `502 winrm_error` "Privilege check failed at {step}": the step in words
+    and the IT.8.7 reason's text (else the session's own sanitised message)."""
+    st = WINRM_STEP_NAMES.get(step, {"en": step, "he": step})
+    why = WINRM_REASONS.get(reason or "")
+    en_why = why["en"] if why else message
+    he_why = why["he"] if why else message
+    return {
+        "en": f"The privilege check failed at the step “{st['en']}”: {en_why}"[:500],
+        "he": f"בדיקת ההרשאות נכשלה בשלב „{st['he']}”: {he_why}"[:500],
+    }
+
+
+def winrm_check_reason(exc: Any) -> str | None:
+    """The IT.8.7 reason of a WinRM session's `CollectFailure` (its own, else its class)."""
+    for r in (getattr(exc, "reason", None), getattr(exc, "error_class", None)):
+        if r in WINRM_REASONS:
+            return str(r)
+    return None
