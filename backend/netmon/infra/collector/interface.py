@@ -18,6 +18,10 @@ from typing import Any, Literal, Protocol
 
 Cell = str | int | float | bool | None
 Row = dict[str, Cell]
+# A row cell `<field>__why`: why the value of `<field>` is what it is, in words (e.g. the alarms
+# triggered on a vSphere object next to its `overallStatus`). A value-mapped channel reading
+# `<field>` that sets a warning / down status names it in the sensor's message (ESXi finding 3).
+WHY_SUFFIX = "__why"
 
 QueryStatus = Literal["ok", "denied", "not_present", "unsupported_version", "timeout", "error"]
 QUERY_STATUSES: tuple[str, ...] = (

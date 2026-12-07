@@ -52,6 +52,32 @@ def states(objects: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+NAMES_SHOWN = 3  # names in a "why" text, then "+N more"
+
+
+def names_on(
+    found: Mapping[str, Mapping[str, Any]],
+    definitions: Mapping[str, Mapping[str, Any]],
+    entity: str,
+) -> str | None:
+    """The alarms triggered on `entity` itself, red first then by name: "Host storage
+    connectivity, Host CPU usage" (None: none). A definition not read: its system name, else
+    the alarm's moref."""
+    named: dict[str, tuple[int, str]] = {}
+    for s in found.values():
+        if s["entity"] != entity:
+            continue
+        d = definitions.get(s["alarm"]) or {}
+        name = str(d.get("name") or d.get("system_name") or s["alarm"])
+        rank = 0 if s["status"] == "red" else 1
+        named[name] = min(named.get(name, (rank, name)), (rank, name))
+    if not named:
+        return None
+    ordered = [n for _r, n in sorted(named.values())]
+    more = len(ordered) - NAMES_SHOWN
+    return ", ".join(ordered[:NAMES_SHOWN]) + (f", +{more} more" if more > 0 else "")
+
+
 def missing(found: Mapping[str, Mapping[str, Any]], cache: Mapping[str, Any]) -> list[str]:
     return sorted({s["alarm"] for s in found.values()} - set(cache))
 
