@@ -239,6 +239,9 @@ class Plan:
     probes: set[int] = field(default_factory=set)  # bindings whose template has a version probe
     # [infra-S4] S4-05 cluster device id -> its binding's collection through the member nodes
     clusters: dict[int, ClusterPlan] = field(default_factory=dict)
+    # [infra-S1] via-binding id -> its host device: its units run in the vCenter's job, so the
+    # host's own collection-status sensor is fed from that job (ESXi finding 2)
+    via_devices: dict[int, int] = field(default_factory=dict)
 
 
 def spread_fraction(device_id: int, source: str) -> float:
@@ -813,7 +816,12 @@ class InfraCollector:
 
                         msg = texts.HOST_REMOVED["en"]
                         feature_off_sensors += [(s.id, msg) for s in live]
+                        for src in resolve.sources(b.resolved):
+                            hs = plan.status_sensors.get((b.device_id, src))
+                            if hs is not None:
+                                feature_off_sensors.append((hs, msg))
                         continue
+                    plan.via_devices[b.id] = b.device_id
                     if b.detected_at is None and b.id in plan.probes:
                         probe_now.append(b.id)  # its variants are chosen by the first probe
                     units = plan_binding(b, live, plan.devices[vc.id], b.object_ref)
@@ -2008,6 +2016,17 @@ class InfraCollector:
         sid = self.plan.status_sensors.get(gk)
         if sid is not None:
             targets.append(Target(sid, "status", None))
+        # [infra-S1] the hosts collected in this job through their vCenter (via-bindings): each
+        # host's own collection-status sensor reports this job, restricted to its binding
+        seen: set[int] = set()
+        for u in units:
+            host = self.plan.via_devices.get(u.binding_id)
+            if host is None or host == gk[0] or u.binding_id in seen:
+                continue
+            seen.add(u.binding_id)
+            hsid = self.plan.status_sensors.get((host, gk[1]))
+            if hsid is not None and hsid != sid:
+                targets.append(Target(hsid, "status", None, u.binding_id))
         version_text = next((u.version_text for u in units if u.version_text), None)
         # the credential of the (device, source)'s latest job (a reload may have cleared
         # `_creds` while it ran); a result served from the cache alone ran no job and keeps
