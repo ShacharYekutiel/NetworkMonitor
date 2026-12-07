@@ -10,9 +10,10 @@ api.md § [infra-S7] `SharePointPreview`, bind `sharepoint` body, members endpoi
 - **Preview** (`preview_hook`): the `sharepoint` block — seed, farm id and note, the servers
   (candidates = devices whose stored `setup` row has the seed's `farm_id`, proposed `link`;
   plus `add_by_name` (≤ 50 DNS names) matched to devices by DNS / short name, ambiguous → `skip`
-  with candidates, none → `skip` unless the admin chooses `create`), the version of the lowest build, the linked SQL instances
-  with their content-database count (RE2 `content_db_pattern` over the stored S5 `databases`
-  rows; authoritative), the web applications with `checks` (every request per pass) and
+  with candidates, none → `skip` unless the admin chooses `create`), the version of the lowest
+  build, the linked SQL instances with their content-database count (RE2 `content_db_pattern`
+  over the stored S5 `databases` rows; authoritative), the web applications with `checks` (every
+  request per pass) and
   `member_checks` (the member part, what `infra_each_member_requests_max` limits). A dry run sends
   no web-application request unless `"probe": true` (`preview_runner`). Nothing is stored.
 - **Apply** (`before_bind` / `after_bind`): one `sharepoint_farm` binding per `farm_id` (`409
