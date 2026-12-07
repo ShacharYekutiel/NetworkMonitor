@@ -241,6 +241,39 @@ def _node_host(name: str, cluster_fqdn: str | None) -> str:
     return name[:255]
 
 
+def _is_dns_name(host: str | None) -> bool:
+    import ipaddress
+
+    if not host or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return True
+    return False
+
+
+async def suffix_source(session: Any, row: Any) -> str | None:
+    """The name whose DNS suffix created nodes get: the cluster's FQDN when it was read, else
+    (MSCluster_Cluster is not readable with read-only cluster access, owner's cluster
+    2026-12-07) the DNS name of the first member in the node order (the seed), else of the
+    cluster device itself. None when none is a DNS name."""
+    if row.cluster_fqdn:
+        return str(row.cluster_fqdn)
+    ids = [int(i) for i in (row.node_order or [])]
+    hosts = {
+        int(r.id): r.host
+        for r in await session.execute(
+            text("SELECT id, host FROM devices WHERE id = ANY(:ids)"),
+            {"ids": [*ids, int(row.device_id)]},
+        )
+    }
+    for did in [*ids, int(row.device_id)]:
+        if _is_dns_name(hosts.get(did)):
+            return str(hosts[did])
+    return None
+
+
 async def confirm(
     session_factory: Any,
     rt: Any,
@@ -262,6 +295,7 @@ async def confirm(
     async with session_factory() as session:
         row = await cluster_row(session, bid)
         items = await preview(session, bid)
+        suffix = await suffix_source(session, row) if row is not None and row.is_cluster else None
     if row is None or not row.is_cluster:
         return Result()
     check_overrides(items, overrides)
@@ -297,7 +331,7 @@ async def confirm(
                     dev = Device(
                         group_id=group_id,
                         name=it.name[:255],
-                        host=_node_host(it.name, row.cluster_fqdn),
+                        host=_node_host(it.name, suffix),
                         infra_kind="server",
                         enabled=True,
                     )

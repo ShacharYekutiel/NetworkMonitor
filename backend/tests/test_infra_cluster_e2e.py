@@ -164,6 +164,12 @@ async def setup(
     block = dry["cluster"]
     assert block["seed_device_id"] == n1 and block["about_error"] is None, block
     assert block["about"]["name"] == cl.name and block["about"]["node_count"] == 3, block
+    # MSCluster_Cluster is denied to the read-only account (owner finding 1): the name is the
+    # cluster device's, the quorum type comes from the witness resource, no FQDN / level
+    assert (block["about"]["fqdn"], block["about"]["functional_level"]) == (None, None), block
+    assert block["about"]["quorum_type"] == "File Share Witness", block
+    assert {qq["id"]: qq["status"] for qq in dry["queries"]}["cluster"] == "denied"
+    assert any("MSCluster_Cluster" in w for w in dry["warnings"]), dry["warnings"]
     props = {
         i["name"]: (i["proposed"], (i["match"] or {}).get("device_id")) for i in block["nodes"]
     }
@@ -189,7 +195,9 @@ async def setup(
         "the bind-time choice creates the missing node after the first collection"
     )
     n3 = int(rows[0].id)
-    assert rows[0].group_id == group and rows[0].host == "QA-CL-N3.example.test", rows[0]
+    # no cluster FQDN (MSCluster_Cluster denied) and the seed and the cluster device were added by
+    # address: no DNS suffix to give the created node
+    assert rows[0].group_id == group and rows[0].host == "QA-CL-N3", rows[0]
     r = await admin.patch(f"/api/devices/{n3}", json={"host": cl.node("QA-CL-N3").host})
     assert r.status_code == 200, r.text
     c.nodes["QA-CL-N3"] = n3
@@ -257,7 +265,11 @@ async def test_bind_nodes_sets_rollups_forecast_failover(
     await lab.cycle()
     src = await source(admin, c.bid)
     assert src["collection_device"] == {"id": n1, "name": "QA-CL-N1"}, src
-    assert src["cluster"]["name"] == cl.name and src["node_failures"] == [], src
+    # MSCluster_Cluster denied to the read-only account: no cluster name / FQDN / level read; the
+    # quorum type from the witness resource; the card names the cluster by its device
+    assert src["cluster"] == {"name": None, "fqdn": None, "functional_level": None,
+                              "quorum_type": "File Share Witness"}, src  # fmt: skip
+    assert src["device_name"] == cl.name and src["node_failures"] == [], src
     assert {i["name"]: (i["device_id"], i["state"]) for i in src["nodes"]} == {
         "QA-CL-N1": (n1, "up"), "QA-CL-N2": (n2, "up"), "QA-CL-N3": (n3, "up")}, src["nodes"]  # fmt: skip
     # every node was asked its own each_node queries; only the collection node the cluster's
@@ -288,7 +300,9 @@ async def test_bind_nodes_sets_rollups_forecast_failover(
     )  # the down network has Role 0 (not used by the cluster)
     assert ch(sens, "Cluster network interfaces failed") == 0 and ch(sens, "Resources failed") == 0
     assert ch(sens, "Quorum witness not online") == 0 and ch(sens, "Cluster service stopped") == 0
-    assert ch(sens, "Cluster quorum", "readable") == 1 and sens["Cluster quorum"].status == "up"
+    assert ch(sens, "Cluster quorum", "readable") == 3 and sens["Cluster quorum"].status == "up"
+    assert ch(sens, "Cluster quorum", "node_votes") == 3
+    assert ch(sens, "Cluster quorum", "configured_votes") == 3
     assert sens["Cluster disk C:\\ClusterStorage\\Volume2"].status == "warning"  # 91 % used
     svc = await q(
         rt,
@@ -346,7 +360,7 @@ async def test_bind_nodes_sets_rollups_forecast_failover(
         and sens["Quorum witness not online"].status == "down"
     )
     assert ch(sens, "Roles failed") == 1 and sens["Role QA-FS01"].status == "down"
-    assert ch(sens, "Cluster quorum", "witness_weight") == 0
+    assert sens["Cluster quorum"].status == "up"  # the witness is its own rollup
     c.ok()
     await assert_no_secret(rt, guard, cl.password)
 

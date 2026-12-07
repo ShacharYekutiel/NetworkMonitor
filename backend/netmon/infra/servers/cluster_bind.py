@@ -11,7 +11,9 @@ bind body's `cluster`, `BindingPreview.cluster`).
   `MSCluster_Cluster` (else `about_error` with S3's reasons), the nodes of `MSCluster_Node`
   matched to devices by the S1 rules (`servers.cluster.plan_nodes`), the per-set counts. A seed
   whose `cluster` query answers but is not a member (no row, or the namespace not present) →
-  `422 seed_not_cluster_node`, in the dry run and on apply.
+  `422 seed_not_cluster_node`, in the dry run and on apply. `MSCluster_Cluster` is denied to a
+  read-only cluster account (owner's cluster, 2026-12-07): then membership and `about` come from
+  the readable `nodes` / `resources` (`about_of`), with one line in the warnings.
 - **Apply** (`after_bind`, in the bind's transaction): the `infra_cluster_sources` row (cluster
   facts, the node order starting with the seed, the bind-time node choice as `pending_nodes`
   with its actor; applied after the first collection — `servers.cluster.after_write`).
@@ -83,26 +85,70 @@ def not_member_error() -> Exception:
     )
 
 
-def about_of(cluster_res: Any, os_res: Any, node_count: int) -> tuple[Any, Any]:
+NODES_QUERY = "nodes"
+RESOURCES_QUERY = "resources"
+# the witness resource types (a core resource of one of them is the quorum witness)
+WITNESS_TYPES = {"File Share Witness": "File Share Witness", "Cloud Witness": "Cloud Witness",
+                 "Physical Disk": "Disk Witness"}  # fmt: skip
+NO_WITNESS = "No witness (node majority)"
+CLASS_DENIED_WARNING = (
+    "The cluster's own properties (MSCluster_Cluster) are not readable with read-only cluster "
+    "access, as expected: the cluster's FQDN and functional level are not shown and the quorum "
+    "type is derived from the witness resource. Monitoring does not need them."
+)
+
+
+def _ok_rows(res: Any) -> list[dict[str, Any]] | None:
+    return list(res.rows) if res is not None and res.status == "ok" else None
+
+
+def witness_of(resources_res: Any) -> str | None:
+    """The quorum witness derived from MSCluster_Resource (readable with read-only cluster
+    access): the type of the core witness resource, `NO_WITNESS` when the cluster has none,
+    None when the resources were not read."""
+    rows = _ok_rows(resources_res)
+    if rows is None:
+        return None
+    for r in rows:
+        core = r.get("CoreResource")
+        if (core is True or str(core).lower() == "true") and str(r.get("Type")) in WITNESS_TYPES:
+            return WITNESS_TYPES[str(r.get("Type"))]
+    return NO_WITNESS
+
+
+def about_of(
+    cluster_res: Any,
+    os_res: Any,
+    node_count: int,
+    *,
+    nodes_res: Any = None,
+    resources_res: Any = None,
+    fallback_name: str | None = None,
+) -> tuple[Any, Any]:
     """(`about`, `about_error`) of the `cluster` query's result; raises seed_not_cluster_node
-    when the seed answered but is not a member."""
+    when the seed answered but is not a member.
+
+    MSCluster_Cluster is denied to a read-only cluster account (owner's cluster, 2026-12-07).
+    Then the seed is a member when it lists the nodes (`nodes_res`), and `about` is what the
+    readable classes give: the name `fallback_name` (the cluster device's), no FQDN, no
+    functional level, the quorum type from the witness resource (`witness_of`)."""
+
+    def num(v: Any) -> int | None:
+        try:
+            return int(v) if v is not None and str(v) != "" else None
+        except (TypeError, ValueError):
+            return None
+
+    os_row = os_res.rows[0] if os_res is not None and os_res.status == "ok" and os_res.rows else {}
     if cluster_res is not None and cluster_res.status == "ok" and cluster_res.rows:
         row = cluster_res.rows[0]
-
-        def num(v: Any) -> int | None:
-            try:
-                return int(v) if v is not None and str(v) != "" else None
-            except (TypeError, ValueError):
-                return None
-
-        os_row = (
-            os_res.rows[0] if os_res is not None and os_res.status == "ok" and os_res.rows else {}
-        )
         return {
             "name": str(row.get("Name") or "")[:256],
             "fqdn": (str(row["Fqdn"])[:256] if row.get("Fqdn") else None),
             "functional_level": num(row.get("ClusterFunctionalLevel")),
-            "quorum_type": (str(row["QuorumType"])[:64] if row.get("QuorumType") else None),
+            "quorum_type": (
+                str(row["QuorumType"])[:64] if row.get("QuorumType") else witness_of(resources_res)
+            ),
             "os_version": str(os_row.get("Version") or "")[:64],
             "node_count": node_count,
         }, None
@@ -110,6 +156,18 @@ def about_of(cluster_res: Any, os_res: Any, node_count: int) -> tuple[Any, Any]:
         cluster_res.status in NOT_MEMBER or (cluster_res.status == "ok" and not cluster_res.rows)
     ):
         raise not_member_error()
+    if cluster_res is not None and cluster_res.status == "denied" and nodes_res is not None:
+        if nodes_res.status in NOT_MEMBER or (nodes_res.status == "ok" and not nodes_res.rows):
+            raise not_member_error()
+        if nodes_res.status == "ok":
+            return {
+                "name": str(fallback_name or "")[:256],
+                "fqdn": None,
+                "functional_level": None,
+                "quorum_type": witness_of(resources_res),
+                "os_version": str(os_row.get("Version") or "")[:64],
+                "node_count": node_count,
+            }, None
     msg = (cluster_res.message if cluster_res is not None else None) or "The seed did not answer"
     return None, {
         "step": "query" if cluster_res is not None else "connect",
@@ -125,9 +183,12 @@ async def preview_hook(
     if not is_cluster(snapshot):
         return None
     from netmon.infra.servers import cluster as nodes_svc
+    from netmon.models import Device
     from netmon.services import settings as settings_svc
 
     devices = await nodes_svc._candidates(session, cluster_device_id, [])  # noqa: SLF001
+    cdev = await session.get(Device, int(cluster_device_id))
+    cluster_name = str(cdev.name) if cdev is not None else None
     hosts = {
         int(r.device_id): r
         for r in await session.execute(
@@ -151,8 +212,10 @@ async def preview_hook(
             if r.get(key)
         ]
         about, about_error = about_of(
-            results.get(CLUSTER_QUERY), results.get(ABOUT_QUERY), len(nodes)
-        )
+            results.get(CLUSTER_QUERY), results.get(ABOUT_QUERY), len(nodes),
+            nodes_res=nres, resources_res=results.get(RESOURCES_QUERY),
+            fallback_name=cluster_name,
+        )  # fmt: skip
         items = nodes_svc.plan_nodes(sorted(nodes, key=lambda n: n[0].lower()), {}, devices)
         for it in items:
             did = (it.match or {}).get("device_id")
@@ -172,6 +235,9 @@ async def preview_hook(
             "nodes": [it.out() for it in items],
             "counts": counts_of(sets, results, set_max, int(runner.ctx.query_max_rows)),
         }
+        cres = results.get(CLUSTER_QUERY)
+        if about is not None and cres is not None and cres.status == "denied":
+            out["warnings"] = [CLASS_DENIED_WARNING]
         if about_error is not None:
             out["warnings"] = [
                 f"The cluster could not be read through the seed: "
@@ -209,14 +275,33 @@ async def read_about(session: Any, seed: Any, snapshot: Mapping[str, Any], probe
         open_credential=cr.opener(rt) if rt is not None else None,
         blocked=blocked,
     )
+    others = {}
+    for qid in (NODES_QUERY, RESOURCES_QUERY):  # read when MSCluster_Cluster is denied
+        oq = resolve.query_of(snapshot, qid)
+        if oq is not None:
+            ov = probe.variant_choice.get(qid) if oq.get("variants") else None
+            others[qid] = pv._resolved(oq, ov, 0)  # noqa: SLF001
     await session.rollback()
+
+    async def run(one: Any) -> Any:
+        if one is None:
+            return None
+        try:
+            return await asyncio.wait_for(runner.run(one, one.timeout_s), one.timeout_s + 5)
+        except TimeoutError:
+            return None
+
     try:
-        res = await asyncio.wait_for(runner.run(rq, rq.timeout_s), rq.timeout_s + 5)
-    except TimeoutError:
-        return None
+        res = await run(rq)
+        if res is None:
+            return None
+        nres = rres = None
+        if res.status == "denied":
+            nres = await run(others.get(NODES_QUERY))
+            rres = await run(others.get(RESOURCES_QUERY))
     finally:
         await runner.close()
-    about, _err = about_of(res, None, 0)
+    about, _err = about_of(res, None, 0, nodes_res=nres, resources_res=rres)
     return about
 
 

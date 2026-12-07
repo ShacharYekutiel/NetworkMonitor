@@ -6293,6 +6293,10 @@ type ClusterPreview = {
   about: { name: string; fqdn: string | null; functional_level: number | null; quorum_type: string | null;
            os_version: string; node_count: number } | null;
   about_error: { step: string; reason: string | null; message_l10n: L10n } | null;   // S3 reasons + "not_cluster_node"
+  // MSCluster_Cluster is denied to a read-only cluster account: then `about` comes from the readable classes —
+  // name = the cluster device's, fqdn / functional_level null, quorum_type = the core witness resource's type
+  // ("File Share Witness" | "Cloud Witness" | "Disk Witness" | "No witness (node majority)") — the seed is a
+  // member when it lists the nodes, and one line in BindingPreview.warnings says so
   seed_device_id: number;
   nodes: ClusterNodeItem[];
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };

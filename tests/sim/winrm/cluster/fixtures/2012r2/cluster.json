@@ -1,4 +1,7 @@
 {
+ "class_access": {
+  "MSCluster_Cluster": "full"
+ },
  "classes": {
   "MSCluster_Cluster": {
    "instances": [

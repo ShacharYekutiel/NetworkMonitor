@@ -237,19 +237,28 @@ async def test_sets_rollups_and_sensors() -> None:
     disk = rows["MSCluster_DiskPartition"][0]
     assert compute_channel(chans["used_pct"], [disk], {}, 0.0).value == 90.0
     assert "days_to_full" in chans and chans["days_to_full"]["compute"]["op"] == "forecast_days"
-    # quorum sensor
+    # quorum sensor: from MSCluster_Node (MSCluster_Cluster is denied to read-only access)
     q = next(s for s in t["sensors"] if s["id"] == "quorum")
-    assert q["availability"] is True
-    vals = {
-        c["key"]: compute_channel(c, rows["MSCluster_Cluster"], {}, 0.0).value
-        for c in q["channels"]
-    }
-    assert vals == {
-        "readable": 1.0,
-        "dynamic_quorum": 1.0,
-        "witness_weight": 1.0,
-        "functional_level": 11.0,
-    }
+    assert q["availability"] is True and q["query"] == "nodes"
+    node_rows = [dict(r) for r in rows["MSCluster_Node"]]
+    node_rows[1]["DynamicWeight"] = 0  # dynamic quorum took the paused node's vote
+    vals = {c["key"]: compute_channel(c, node_rows, {}, 0.0).value for c in q["channels"]}
+    assert vals == {"readable": 2.0, "node_votes": 1.0, "configured_votes": 2.0}
+
+
+def test_nothing_monitored_reads_the_cluster_class() -> None:
+    """Owner finding 1: MSCluster_Cluster is denied as a whole to a read-only cluster account.
+    No sensor, set or rollup reads the `cluster` query (so it is never collected: the planner
+    schedules only queries something reads; the bind reads it when it can), and it carries the
+    right to grant in its own words."""
+    t = _tpl()
+    used = {s["query"] for s in t["sensors"]} | {s["query"] for s in t["instance_sets"]}
+    assert "cluster" not in used
+    sets = {s["id"]: s["query"] for s in t["instance_sets"]}
+    assert all(sets[r["set"]] != "cluster" for r in t["rollups"])
+    cl = next(q for q in t["queries"] if q["id"] == "cluster")
+    assert "Grant-ClusterAccess -Full" in cl["grant"]["en"] and cl["grant"]["he"]
+    assert all("QuorumPath" not in v["fields"]["properties"] for v in cl["variants"])
 
 
 def test_role_owner_change_is_one_event_at_confirmation() -> None:

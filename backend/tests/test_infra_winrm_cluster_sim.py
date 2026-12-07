@@ -261,7 +261,10 @@ async def test_paused_failed_resource_lost_witness_clussvc(winrm_cluster_sim: An
         int(res["File Share Witness"]["State"]) == 4
         and res["File Share Witness"]["CoreResource"] == "true"
     )
-    c = (await _rows(cl, n1, "MSCluster_Cluster", ["Name", "WitnessDynamicWeight"]))[0]
+    # MSCluster_Cluster: full cluster access only (an administrator here)
+    c = (
+        await _rows(cl, n1, "MSCluster_Cluster", ["Name", "WitnessDynamicWeight"], "domain_admin")
+    )[0]
     assert int(c["WitnessDynamicWeight"]) == 0
     assert any(e["event_id"] == 1564 for e in await _cluster_events(cl, cl.node(w["node"])))
     cl.scenario("clussvc", node="QA-CL-N3", svc_state="Stopped")
@@ -360,7 +363,11 @@ async def test_mixed_os_versions(winrm_cluster_sim_factory: Any) -> None:
         finally:
             await s.close()
     assert got == ["10.0.17763", "10.0.20348"]
-    level = (await _rows(cl, cl.nodes[1], "MSCluster_Cluster", ["ClusterFunctionalLevel"]))[0]
+    level = (
+        await _rows(
+            cl, cl.nodes[1], "MSCluster_Cluster", ["ClusterFunctionalLevel"], "domain_admin"
+        )
+    )[0]
     assert int(level["ClusterFunctionalLevel"]) == 10  # the cluster's level, not the node's OS
 
 
@@ -379,12 +386,12 @@ async def test_every_template_query_on_every_version(
     finally:
         await s.close()
     bad = {q: (r.status, r.message) for q, r in out.items() if r.status != "ok"}
-    # a variant asking a property the version lacks fails its whole query (an invalid query):
-    # exactly those, and only as `error` (synthetic 2012 R2: no ClusterFunctionalLevel)
-    assert set(bad) == set(_missing(version)), bad
+    # MSCluster_Cluster is denied to the read-only account (owner's cluster, finding 1): the
+    # `cluster` query is `denied`, nothing else; a variant asking a property the version lacks
+    # would fail its whole query as an invalid query (`error`)
+    assert set(bad) == set(_missing(version)) | {"cluster"}, bad
+    assert bad.pop("cluster")[0] == "denied"
     assert all(st == "error" for st, _m in bad.values()), bad
-    if "cluster" not in bad:
-        assert out["cluster"].rows[0]["Name"] == "QA-CL-01"
     assert len(out["nodes"].rows) == 2 and len(out["groups"].rows) == 5
     assert {r["Path"] for r in out["disks"].rows} >= {"C:\\ClusterStorage\\Volume1", "Q:"}
     assert out["cluster_service"].rows[0]["Name"] == "ClusSvc"
@@ -432,9 +439,14 @@ def test_resource_class_is_the_real_one() -> None:
     template asked `IsCoreResource`, which the class does not have (it is `CoreResource`). The
     simulator's class is the real one now, and the template asks only real properties."""
     for v in model.VERSIONS:
-        assert set(model.build(v, 3)["classes"]["MSCluster_Resource"]["properties"]) == REAL_RESOURCE_PROPERTIES
+        assert (
+            set(model.build(v, 3)["classes"]["MSCluster_Resource"]["properties"])
+            == REAL_RESOURCE_PROPERTIES
+        )
         _kind, f = _template_queries(v)["resources"]
-        assert set(f["properties"]) <= REAL_RESOURCE_PROPERTIES, set(f["properties"]) - REAL_RESOURCE_PROPERTIES
+        assert set(f["properties"]) <= REAL_RESOURCE_PROPERTIES, (
+            set(f["properties"]) - REAL_RESOURCE_PROPERTIES
+        )
 
 
 async def test_an_unknown_property_is_the_invalid_query_fault(winrm_cluster_sim: Any) -> None:
@@ -454,6 +466,40 @@ async def test_an_unknown_property_is_the_invalid_query_fault(winrm_cluster_sim:
     assert res.status == "ok", res.message
     core = {r["Name"] for r in res.rows if r["CoreResource"] is True}
     assert core == {"Cluster Name", "Cluster IP Address", "File Share Witness"}
+
+
+# ------------------------------------------------------------------ MSCluster_Cluster vs read-only (finding 1)
+async def test_the_cluster_class_is_denied_to_read_only_access(
+    winrm_cluster_sim_factory: Any,
+) -> None:
+    """Owner finding 1 (real 3-node cluster, `Grant-ClusterAccess -ReadOnly`): the `cluster`
+    query answered "The WMI provider returned an 'access denied' error"; `Get-CimInstance
+    MSCluster_Cluster -Property Name` is denied too — the CLASS is denied, not a property. Every
+    other root/MSCluster class answers that account. The template's `cluster` query is
+    `denied` (not a generic error); full access (an own full ACE, an administrator) reads it."""
+    cl = winrm_cluster_sim_factory(n=2, full_ace=True)
+    n1, n2 = cl.nodes
+    for props in (["Name"], ["Name", "Fqdn", "QuorumType", "ClusterFunctionalLevel"]):
+        with pytest.raises(wsman.WsmanError) as exc:
+            await _rows(cl, n1, "MSCluster_Cluster", props)
+        assert "access denied" in exc.value.message.lower(), exc.value
+    assert any(e.get("fault") == "wmi:0x80070005" for e in n1.log())
+    s = await _session(cl, n1)
+    try:
+        out = {q: await _run(s, k, f, {"log": "System", "record": 0} if k == "event_log" else None)
+               for q, (k, f) in _template_queries().items()}  # fmt: skip
+    finally:
+        await s.close()
+    assert out["cluster"].status == "denied", (out["cluster"].status, out["cluster"].message)
+    assert {q for q, r in out.items() if r.status != "ok"} == {"cluster"}
+    assert (await _rows(cl, n2, "MSCluster_Cluster", ["Name"], "cluster_full"))[0][
+        "Name"
+    ] == "QA-CL-01"
+    assert (await _rows(cl, n2, "MSCluster_Cluster", ["Name"], "domain_admin"))[0][
+        "Name"
+    ] == "QA-CL-01"
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
+    assert (await _rows(cl, n1, "MSCluster_Cluster", ["Name"]))[0]["Name"] == "QA-CL-01"
 
 
 # ------------------------------------------------------------------ cluster access (IT.9.5, IT.9.9-4)
@@ -477,6 +523,12 @@ async def test_profiles_through_the_privilege_check(winrm_cluster_sim: Any) -> N
     # the default descriptor: Administrators, SYSTEM and NT SERVICE\ClusSvc full (a service SID:
     # no note, becb950), read ACEs. The read-only account is clean
     assert model.CLUSSVC_SID in {a["sid"] for a in cl.state()["sd"]["aces"]}
+    # the expected setup (read-only cluster access) cannot read the descriptor at all: the
+    # MSCluster_Cluster class is denied to it (owner's cluster, finding 1) → the note only
+    read = await _privileges(cl, "cluster_read")
+    assert _cluster_part(read) == ([], [ca.NOTE_UNKNOWN]), read
+    # the rest of this test reads the descriptor as a read-only account (synthetic: the class open)
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     read = await _privileges(cl, "cluster_read")
     assert _cluster_part(read) == ([], []), read
     cl.scenario("grant", sid=model.account_sid("qa-cl-full"), mask=model.FULL_MASK)
@@ -505,6 +557,8 @@ async def test_full_ace_option_and_a_group_full_ace_are_notes(
     winrm_cluster_sim_factory: Any,
 ) -> None:
     cl = winrm_cluster_sim_factory(n=2, full_ace=True)  # qa-cl-full's ACE: another user's SID
+    # the descriptor's logic read by a read-only account (synthetic: MSCluster_Cluster open to it)
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     assert _cluster_part(await _privileges(cl, "cluster_read")) == ([], [ca.NOTE_VIA_GROUP])
     assert _cluster_part(await _privileges(cl, "cluster_full", node=1))[0] == [ca.EXCESS]
     cl.scenario("set_aces", aces=_without_full(cl))
@@ -575,7 +629,9 @@ async def test_descriptor_absent_or_not_readable_by_a_read_only_user(
     cl.scenario("set_sd", readable_by="full")  # IT.9.9-4: a read-only user may not read it
     assert _cluster_part(await _privileges(cl, "cluster_read")) == ([], [ca.NOTE_UNKNOWN])
     assert _cluster_part(await _privileges(cl, "cluster_full", node=1))[0] == [ca.EXCESS]
-    # the template's own MSCluster_Cluster query (no descriptor) still works for the read user
+    # the template's own MSCluster_Cluster query (no descriptor) works for an account that may
+    # read the class (synthetic here: the class opened to every account)
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     kind, fields = _template_queries()["cluster"]
     s = await _session(cl, cl.nodes[2])
     try:

@@ -107,6 +107,10 @@ PROPERTIES: dict[str, list[str]] = {
     "MSCluster_ClusterSharedVolume": ["Name", "Caption"],
 }  # fmt: skip
 
+# class → "full": only an account with full cluster access (its own full ACE, or an administrator) may
+# enumerate it; any other class answers every account that may read root/MSCluster ("all")
+CLASS_ACCESS: dict[str, str] = {"MSCluster_Cluster": "full"}
+
 NODE_UP, NODE_DOWN, NODE_PAUSED = 0, 1, 2
 GROUP_ONLINE, GROUP_OFFLINE, GROUP_FAILED, GROUP_PARTIAL = 0, 1, 2, 3
 RES_ONLINE, RES_OFFLINE, RES_FAILED = 2, 3, 4
@@ -256,6 +260,11 @@ def build(version: str, n: int = 3, full_ace: bool = False, prefix: str = PREFIX
         "dns_suffix": DNS_SUFFIX,
         "classes": classes,
         "sd": {"property": sd_prop, "readable_by": "all", "aces": aces},
+        # which root/MSCluster classes an account without full cluster access may enumerate: the owner's
+        # real cluster (2026-12-07) denies MSCluster_Cluster as a whole to a `Grant-ClusterAccess -ReadOnly`
+        # account (`-Property Name` alone is denied too), while nodes, groups, resources, networks,
+        # interfaces, disks and CSVs answer
+        "class_access": dict(CLASS_ACCESS),
         "nodes": nodes,
         "seq": 0,
     }
@@ -289,7 +298,7 @@ def from_capture(doc: dict[str, Any]) -> dict[str, Any]:
         "format": FORMAT, "synthetic": False, "captured": True, "version": "capture", "cluster": cluster,
         "dns_suffix": None, "classes": classes,
         "sd": {"property": prop, "readable_by": "all" if sd.get("readable") else "none", "aces": aces},
-        "nodes": nodes, "seq": 0,
+        "class_access": {}, "nodes": nodes, "seq": 0,
     }  # fmt: skip
 
 
@@ -602,6 +611,27 @@ def set_sd(state: dict[str, Any], prop: str | None = "", readable_by: str | None
     return {"property": state["sd"]["property"], "readable_by": state["sd"]["readable_by"]}
 
 
+def set_class_access(state: dict[str, Any], cls: str, readable_by: str = "all") -> dict[str, Any]:
+    """`readable_by`: `all` (every account that may read root/MSCluster) | `full` (only full cluster access;
+    others get the WMI provider's access denied — the real MSCluster_Cluster)."""
+    if readable_by not in ("all", "full"):
+        raise ValueError("readable_by: all | full")
+    access = state.setdefault("class_access", {})
+    if readable_by == "all":
+        access.pop(cls, None)
+    else:
+        access[cls] = "full"
+    return {"class_access": access}
+
+
+def has_full_access(state: dict[str, Any], account: str | None, admin: bool = False) -> bool:
+    """Full cluster access as the simulator decides it: an administrator (BUILTIN\\Administrators has a full
+    ACE) or the account's own full ACE."""
+    if admin:
+        return True
+    return account is not None and account in RIDS and full_access(state, account_sid(account))
+
+
 def set_instances(state: dict[str, Any], cls: str, match: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
     hits = [r for r in _instances(state, cls) if all(r.get(k) == v for k, v in match.items())]
     for r in hits:
@@ -613,7 +643,7 @@ SCENARIOS: dict[str, Callable[..., Any]] = {
     "failover": failover, "node_down": node_down, "node_up": node_up, "pause": pause, "resume": resume,
     "fail_resource": fail_resource, "restore_resource": restore_resource, "lose_witness": lose_witness,
     "evict": evict, "add_node": add_node, "clussvc": clussvc, "add_event": add_event, "set_aces": set_aces,
-    "grant": grant, "set_sd": set_sd, "set_instances": set_instances,
+    "grant": grant, "set_sd": set_sd, "set_instances": set_instances, "set_class_access": set_class_access,
 }  # fmt: skip
 
 
