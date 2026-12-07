@@ -32,12 +32,16 @@ export function SupportText({ support }: { support: BindingSupport | null | unde
     ? ti('s1.support.endedSince', { date: support.support_ends ? date(support.support_ends) : '' })
     : !support.phase
       ? ti('s1.support.supportedPlain')
-      : support.phase_ends
-        ? ti('s1.support.supportedUntil', {
-            phase: phaseName(ti, support.phase),
-            date: date(support.phase_ends),
-          })
-        : ti('s1.support.supportedOpen', { phase: phaseName(ti, support.phase) });
+      : support.phase === 'technical_guidance' // ESXi finding 5: general support has ended
+        ? support.phase_ends
+          ? ti('s1.support.guidanceUntil', { date: date(support.phase_ends) })
+          : ti('s1.support.guidanceOpen')
+        : support.phase_ends
+          ? ti('s1.support.supportedUntil', {
+              phase: phaseName(ti, support.phase),
+              date: date(support.phase_ends),
+            })
+          : ti('s1.support.supportedOpen', { phase: phaseName(ti, support.phase) });
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span

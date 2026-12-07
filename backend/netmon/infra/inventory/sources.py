@@ -323,6 +323,14 @@ async def vsphere_source_out(
     from netmon.infra.inventory import hosts
 
     host_plan = await hosts.preview(session, b.id)
+    from netmon.infra.bindings import version as ver
+
+    # ESXi finding 5: `support` as on every other source (api.md `Binding.support`), and the
+    # version status computed at read time with it (a stored status goes stale with the date)
+    sctx = await ver.support_ctx(session, rt.clock.now())
+    status, support = ver.support_view(
+        b.resolved or {}, b.detected_version, b.version_status, sctx, facts=b.detected_facts
+    )
     return {
         "binding_id": b.id,
         "device_id": b.device_id,
@@ -330,7 +338,8 @@ async def vsphere_source_out(
         "api_type": src.api_type if src is not None else None,
         "version": b.detected_version,
         "build": facts.get("build") if isinstance(facts, dict) else None,
-        "version_status": b.version_status,
+        "version_status": status,
+        "support": support,
         "privileges": privileges_out(rep, blocking_now, admin),
         "risk": {
             "accepted": accepted is not None,

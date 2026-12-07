@@ -2,6 +2,8 @@
 // the support text for each phase, "out of vendor support since", the "ends in N days" notice, an
 // older server without `support` (today's badge alone), and the Templates page phase list with paid
 // ESU / self-service marked as not counted and the coverage note; he / en, phone.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import i18n from '../../../i18n';
@@ -35,7 +37,8 @@ describe('[infra-S1] S1-F7 support text', () => {
     ['general', 'vendor-supported — general support until 11 Oct 2027'],
     ['mainstream', 'vendor-supported — mainstream support until 11 Oct 2027'],
     ['extended', 'vendor-supported — extended support until 11 Oct 2027'],
-    ['technical_guidance', 'vendor-supported — technical guidance until 11 Oct 2027'],
+    // ESXi finding 5: general support has ended; the line must not read "vendor-supported"
+    ['technical_guidance', 'technical guidance only (general support ended) — until 11 Oct 2027'],
     ['limited', 'vendor-supported — limited support until 11 Oct 2027'],
   ])('%s', (phase, text) => {
     render(<SupportText support={sup({ phase, phase_ends: '2027-10-11' })} />);
@@ -101,10 +104,68 @@ describe('[infra-S1] S1-F7 support text', () => {
   it('Hebrew', async () => {
     await i18n.changeLanguage('he');
     render(<SupportText support={sup({ notice: true, days_left: 30 })} />);
-    expect(screen.getByTestId('support-text')).toHaveTextContent('בתמיכת היצרן — הנחיה טכנית עד');
+    expect(screen.getByTestId('support-text')).toHaveTextContent(
+      'הנחיה טכנית בלבד (התמיכה הכללית הסתיימה) — עד',
+    );
+    expect(screen.getByTestId('support-text')).not.toHaveTextContent('בתמיכת היצרן');
     expect(screen.getByTestId('support-notice')).toHaveTextContent(
       'תמיכת היצרן מסתיימת בעוד 30 ימים',
     );
+  });
+});
+
+describe('ESXi finding 5: technical guidance is not "vendor-supported"', () => {
+  it('the support text: technical guidance only, with or without an end date', () => {
+    const { rerender } = render(<SupportText support={sup()} />);
+    const t = () => screen.getByTestId('support-text');
+    expect(t()).toHaveTextContent(
+      /^technical guidance only \(general support ended\) — until 2 Apr 2027$/,
+    );
+    rerender(<SupportText support={sup({ phase_ends: null, support_ends: null })} />);
+    expect(t()).toHaveTextContent(
+      'technical guidance only (general support ended), no end date announced',
+    );
+  });
+
+  it('the badge: its own label and a warning tone, en / he', async () => {
+    const { rerender } = render(<VersionBadge status="supported" phase="technical_guidance" />);
+    const b = () => screen.getByTestId('version-badge');
+    expect(b()).toHaveTextContent('Technical guidance only (general support ended)');
+    expect(b()).toHaveAttribute('data-status', 'supported');
+    expect(b()).toHaveAttribute('data-phase', 'technical_guidance');
+    expect(b().parentElement?.className).toMatch(/status-warning/);
+    await i18n.changeLanguage('he');
+    rerender(<VersionBadge status="supported" phase="technical_guidance" />);
+    expect(b()).toHaveTextContent('הנחיה טכנית בלבד (התמיכה הכללית הסתיימה)');
+    await i18n.changeLanguage('en');
+    // every other counted phase keeps "Vendor-supported"; an ended range stays best effort
+    for (const phase of ['general', 'mainstream', 'extended', 'limited', 'full', null]) {
+      rerender(<VersionBadge status="supported" phase={phase} />);
+      expect(b()).toHaveTextContent(/^Vendor-supported$/);
+    }
+    rerender(<VersionBadge status="best_effort" phase="technical_guidance" />);
+    expect(b()).toHaveTextContent('Out of vendor support — best effort');
+  });
+
+  it('every badge next to a support text gets its phase (vSphere, ONTAP, Windows, SQL, Exchange, SharePoint, clusters)', () => {
+    const root = join(__dirname, '..');
+    const files: string[] = [];
+    const walk = (d: string) => {
+      for (const n of readdirSync(d)) {
+        const p = join(d, n);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (p.endsWith('.tsx') && !p.includes('.test.')) files.push(p);
+      }
+    };
+    walk(root);
+    const bad: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, 'utf8');
+      if (!text.includes('<SupportText')) continue;
+      for (const m of text.matchAll(/<VersionBadge\b[^>]*\/>/g))
+        if (!m[0].includes('phase=')) bad.push(`${f}: ${m[0]}`);
+    }
+    expect(bad).toEqual([]);
   });
 });
 

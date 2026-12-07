@@ -922,7 +922,7 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                     {x.instance_key}
                   </bdi>
                 )}
-                <VersionBadge status={x.version_status} />
+                <VersionBadge status={x.version_status} phase={x.support?.phase} />
                 <SupportText support={x.support} />
                 <Chip>{ti(`f0.bind.state.${x.state}`)}</Chip>
                 {/* [infra-S6] f6edc6b: a new binding queued for, or in, its first version check and collection */}

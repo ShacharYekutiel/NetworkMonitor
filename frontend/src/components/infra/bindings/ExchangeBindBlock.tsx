@@ -217,7 +217,7 @@ export function ExchangeBindBlock({
                 <span className="text-ink-muted">
                   {ti('s6.bind.servers', { count: v.servers, n: formatNumber(v.servers, 0) })}
                 </span>
-                <VersionBadge status={v.version_status} />
+                <VersionBadge status={v.version_status} phase={v.support?.phase} />
                 <SupportText support={v.support} />
               </li>
             ))}

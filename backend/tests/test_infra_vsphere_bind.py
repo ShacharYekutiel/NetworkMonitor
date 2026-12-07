@@ -227,6 +227,11 @@ async def test_dry_run_and_apply(rt: Runtime, virt: httpx.AsyncClient, vcsim_fac
     # the list; a non-vSphere binding is 404 on the GET
     items = (await admin.get("/api/infra/vsphere")).json()["items"]
     assert [i["binding_id"] for i in items] == [bid]
+    # ESXi finding 5: the vCenter card's support phase (as every other source's `support`), so a
+    # 7.0 vCenter in technical guidance does not read "Vendor-supported"
+    sup = items[0]["support"]
+    assert sup is not None and sup["range"] == ">=8.0,<9.0" and sup["phase"] == "general", sup
+    assert (await admin.get(f"/api/infra/vsphere/{bid}")).json()["support"] == sup
     via = await _q(rt, "SELECT id FROM template_bindings WHERE via_binding_id = :b", b=bid)
     assert via and (await admin.get(f"/api/infra/vsphere/{via[0]['id']}")).status_code == 404
     assert (await admin.get("/api/infra/vsphere/999999")).status_code == 404

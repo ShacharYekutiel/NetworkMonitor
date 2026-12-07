@@ -11,13 +11,26 @@ const TONE: Record<VersionStatus, string> = {
   unknown: '',
 };
 
-export function VersionBadge({ status }: { status: VersionStatus | null }) {
+/** ESXi finding 5: a counted phase that is not real vendor support any more — general support
+ * has ended (VMware "technical guidance": no new patches). Its own label, a warning tone. */
+const REDUCED_PHASES = new Set(['technical_guidance']);
+
+export function VersionBadge({
+  status,
+  phase,
+}: {
+  status: VersionStatus | null;
+  /** `support.phase` of the same binding (api.md `Binding.support`); none: today's badge. */
+  phase?: string | null;
+}) {
   const ti = useInfraT();
   const s = status ?? 'unknown';
+  const reduced = s === 'supported' && !!phase && REDUCED_PHASES.has(phase);
+  const label = reduced ? ti(`f0.version.${phase}`) : ti(`f0.version.${s}`);
   return (
-    <Chip className={TONE[s]} title={ti(`f0.version.${s}`)}>
-      <span data-testid="version-badge" data-status={s}>
-        {ti(`f0.version.${s}`)}
+    <Chip className={reduced ? TONE.best_effort : TONE[s]} title={label}>
+      <span data-testid="version-badge" data-status={s} data-phase={phase ?? undefined}>
+        {label}
       </span>
     </Chip>
   );

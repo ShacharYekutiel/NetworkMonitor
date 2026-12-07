@@ -305,7 +305,7 @@ export function FailoverClusterCard({ initial }: { initial: ClusterSource }) {
             <bdi dir="ltr" className="font-medium">
               {c.fqdn ?? c.name ?? s.device_name}
             </bdi>
-            <VersionBadge status={s.version_status} />
+            <VersionBadge status={s.version_status} phase={s.support?.phase} />
             <SupportText support={s.support} />
           </div>
           <p className="m-0 text-[13px] text-ink-muted">
