@@ -7301,7 +7301,8 @@ type ExchangeOrg = {
   org: { name: string; guid: string } | null;
   version_status: Binding["version_status"]; support: Binding["support"];
   versions: ExchangePreview["versions"];
-  members: { device_id: number; name: string; removed: boolean; version: string | null }[];  // removed: see below
+  members: { device_id: number; name: string; removed: boolean; version: string | null;
+             self: boolean }[];  // removed: see below; self (additive): the organisation device itself, see "matching"
   member_notices: { server: string; change: "new" | "removed"; at: string }[];               // the open notices
   dags: { name: string; servers: number; cluster_binding_id: number | null }[];
   databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];   // item 26
@@ -7317,9 +7318,20 @@ to the server's DNS name), else by short name (the server's DNS short name or it
 name's part before the first dot), always case-insensitive with a trailing dot ignored; an IP literal has no short name.
 No name is resolved (no DNS lookup in the preview): a device known only by an IP address and another name is not found.
 One device → `link`; the organisation device itself (bound on one of its own servers) → `link` with `self: true`, and the
-members confirm then binds the asked templates on it but writes **no `member_of` to itself**, keeps its `infra_kind` and
-creates nothing; it is never accepted as another server's device, and the collection never announces it as a `new`
-server. Several devices → `skip` + `candidates` + `warning_l10n`; a single device found by short name only whose own DNS
+members confirm then binds `exchange_server` on it (always, asked or not) and the other asked templates, keeps its
+`infra_kind` and creates nothing; it is never accepted as another server's device. **The organisation device is a
+member of its own organisation without a `member_of` to itself, derived and not stored** (no column, no migration):
+it is one when it carries an `exchange_server` binding **and** matches a server of the organisation's stored `servers`
+set (full or short name / DNS name of its host or name, case-insensitive; a row kept as no longer present still counts,
+so its server gone shows as `removed` like any member) — so an `exchange_server` bound on it by hand before or without
+the confirm counts too, and one on a device that is not a server of this organisation does not. Unbinding its
+`exchange_server` or the organisation ends it. As a member it counts everywhere the members do, exactly once:
+`ExchangeOrg.members` (with `self: true`), `queues` / `certificates_expiring` (its own `exchange_server` /
+`exchange_endpoints` sensors), `PUT …/server-order`, the `psrp` member list of the collection and of
+`POST /api/connection-profiles/test` (NL-1; `server_device_id` may then be the organisation device), the Kerberos
+short-host warning, and the member notices (a server matching the organisation device is never `new`; its server gone
+→ `removed` as for any member). No relation row points from a device to itself, so the tree / groups gain no
+self-reference. A new binding of the organisation makes it a member again as soon as its `servers` set holds it. Several devices → `skip` + `candidates` + `warning_l10n`; a single device found by short name only whose own DNS
 name is in another domain (`ex1.lab.example` for `ex1.corp.example`; a partial name such as `ex1.corp` agrees) → `skip`
 with it as the only candidate + `warning_l10n` — never guessed. No device → the unmatched default `create` (pending an
 owner decision; `UNMATCHED_ACTION` in `backend/netmon/infra/exchange/org.py`, also used by the SharePoint farm's typed

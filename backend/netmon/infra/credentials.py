@@ -1229,8 +1229,11 @@ def psrp_merge_gate(
 
 async def psrp_members(session: Any, org_device_id: int) -> list[Any]:
     """[infra-S6] The organisation's member servers (`member_of`, source `ldap`), in the
-    organisation's server order (then device id): rows `(id, name, host)`."""
+    organisation's server order (then device id): rows `(id, name, host)`. The organisation
+    device itself is one when it is one of its own servers (`org.MEMBERS_SQL`)."""
     from sqlalchemy import text
+
+    from netmon.infra.exchange.org import MEMBERS_SQL
 
     order = (
         await session.execute(
@@ -1244,9 +1247,8 @@ async def psrp_members(session: Any, org_device_id: int) -> list[Any]:
     rows = (
         await session.execute(
             text(
-                "SELECT d.id, d.name, d.host FROM infra_relations r JOIN devices d "
-                "ON d.id = r.from_device_id WHERE r.to_device_id = :o AND r.kind = 'member_of' "
-                "AND r.source = 'ldap' ORDER BY d.id"
+                f"SELECT d.id, d.name, d.host FROM {MEMBERS_SQL} m JOIN devices d "
+                "ON d.id = m.member_id WHERE m.org_id = :o ORDER BY d.id"
             ),
             {"o": org_device_id},
         )
@@ -1258,15 +1260,15 @@ async def psrp_members(session: Any, org_device_id: int) -> list[Any]:
 async def psrp_server_allowed(session: Any, org_device: Any, server_device_id: int) -> bool:
     """NL-1: a stored `psrp` secret goes only to an Exchange server device that is `member_of`
     (source `ldap`) the organisation device whose effective `psrp` credential it is (the
-    caller resolved that credential on `org_device`)."""
+    caller resolved that credential on `org_device`); the organisation device itself when it is
+    one of its own servers (`org.MEMBERS_SQL`)."""
     from sqlalchemy import text
+
+    from netmon.infra.exchange.org import MEMBERS_SQL
 
     row = (
         await session.execute(
-            text(
-                "SELECT 1 FROM infra_relations WHERE from_device_id = :s AND to_device_id = :o "
-                "AND kind = 'member_of' AND source = 'ldap'"
-            ),
+            text(f"SELECT 1 FROM {MEMBERS_SQL} m WHERE m.member_id = :s AND m.org_id = :o"),
             {"s": server_device_id, "o": int(org_device.id)},
         )
     ).first()
