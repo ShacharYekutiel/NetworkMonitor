@@ -352,6 +352,10 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
     await act(async () => {
       await i18n.changeLanguage('en');
     });
+    // exchange_server is what makes the organisation device a member: locked on
+    const own = within(rows[0]).getByLabelText('Monitor this server (Exchange server template)');
+    expect(own).toBeChecked();
+    expect(own).toBeDisabled();
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
     expect((calls.find((c) => c.url === MEMBERS)!.body as { items: unknown[] }).items).toEqual([

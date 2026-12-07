@@ -424,6 +424,67 @@ async def test_nl1_psrp_connection_test(
 
 
 @requires_db
+async def test_psrp_connection_test_self_member(
+    rt: Any, infra: httpx.AsyncClient, runners: list[tuple[str, Any]]
+) -> None:
+    """Owner finding (duplicate members): the organisation device that is one of its own servers
+    (an `exchange_server` binding, in the organisation's `servers` set: `org.MEMBERS_SQL`) is a
+    member for the PSRP test (NL-1) like any other; before that, `server_device_id` = the
+    organisation stays refused, nothing sent."""
+    org = await make_device(infra, name="org-self", host="ex1-self.corp.example")
+    r = await infra.put(
+        f"/api/devices/{org['id']}/node-credentials/psrp", json={"credentials": BASE_PSRP}
+    )
+    assert r.status_code == 200, r.text
+
+    async def bind(tid: str) -> int:
+        async with rt.sessionmaker() as s:
+            bid = (
+                await s.execute(
+                    text(
+                        "INSERT INTO template_bindings (device_id, template_id, "
+                        "template_version, template_source, resolved, resolved_digest) VALUES "
+                        "(:d, :t, 1, 'builtin', '{}'::jsonb, repeat('a', 64)) RETURNING id"
+                    ),
+                    {"d": org["id"], "t": tid},
+                )
+            ).scalar_one()
+            await s.commit()
+            return int(bid)
+
+    bid = await bind("exchange_org")
+    async with rt.sessionmaker() as s:
+        sid = (
+            await s.execute(
+                text(
+                    "INSERT INTO infra_instance_sets (binding_id, device_id, set_key, "
+                    "max_instances, missing_policy) VALUES (:b, :d, 'servers', 100, 'warning') "
+                    "RETURNING id"
+                ),
+                {"b": bid, "d": org["id"]},
+            )
+        ).scalar_one()
+        await s.execute(
+            text(
+                "INSERT INTO infra_instances (set_id, key, label, attributes, first_seen, "
+                "last_seen) VALUES (:s, 'g1', 'EX1-SELF', CAST(:a AS jsonb), now(), now())"
+            ),
+            {"s": sid, "a": json.dumps({"dns_name": "ex1-self.corp.example"})},
+        )
+        await s.commit()
+    url = "/api/connection-profiles/test"
+    pick = {"kind": "psrp", "device_id": org["id"], "server_device_id": org["id"]}
+    r = await infra.post(url, json=pick)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error", r.text
+    assert runners == []
+    await bind("exchange_server")
+    for body in ({"kind": "psrp", "device_id": org["id"]}, pick):
+        r = await infra.post(url, json=body)
+        assert r.status_code == 200, r.text
+    assert [c[1]["server"]["device_id"] for c in runners] == [org["id"], org["id"]]
+
+
+@requires_db
 async def test_psrp_not_installed_without_the_library(
     rt: Any, infra: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

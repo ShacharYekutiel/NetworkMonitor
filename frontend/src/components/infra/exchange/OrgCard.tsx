@@ -585,7 +585,12 @@ export function OrgCard({ org }: { org: ExchangeOrg }) {
         >
           <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13.5px]">
             {org.members.map((m) => (
-              <li key={m.device_id} data-testid="ex-member" data-removed={m.removed}>
+              <li
+                key={m.device_id}
+                data-testid="ex-member"
+                data-removed={m.removed}
+                data-self={m.self ? 'true' : undefined}
+              >
                 <Link
                   to={`/devices/${m.device_id}`}
                   className="text-accent-ink underline underline-offset-2"
@@ -600,6 +605,12 @@ export function OrgCard({ org }: { org: ExchangeOrg }) {
                 )}
                 {m.removed && (
                   <span className="text-status-warning"> · {ti('s6.card.removed')}</span>
+                )}
+                {m.self && (
+                  <span className="text-ink-muted" data-testid="ex-member-self">
+                    {' '}
+                    · {ti('s6.card.selfMember')}
+                  </span>
                 )}
               </li>
             ))}

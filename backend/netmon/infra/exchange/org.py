@@ -54,6 +54,41 @@ ROLE_BITS = ((2, "Mailbox"), (4, "ClientAccess"), (16, "UnifiedMessaging"),
              (32, "HubTransport"), (64, "EdgeTransport"))  # fmt: skip
 
 
+# The organisation's members, one row per (organisation device, member device): the `member_of`
+# relations (source `ldap`), plus the organisation device itself when it is one of its own
+# servers — derived, nothing stored (no relation from a device to itself): the organisation
+# device carries an `exchange_server` binding (what the members confirm's self link binds) and
+# matches a server of this organisation's `servers` set (full or short name / DNS name,
+# case-insensitive, as `plan_notices`; a row kept with `present = false` still counts, so a
+# server gone stays a member with its `removed` notice, as any member). Every reader of "the
+# members" uses this derived table.
+_KEYS_SQL = (
+    "ARRAY[lower(rtrim({x}, '.')), CASE WHEN {x} ~ '^[0-9]{{1,3}}(\\.[0-9]{{1,3}}){{3}}$' "
+    "OR {x} LIKE '%:%' THEN NULL ELSE split_part(lower(rtrim({x}, '.')), '.', 1) END]"
+)
+
+
+def _keys_sql(*cols: str) -> str:
+    """SQL: the lower-case full and short names (no IP literal's first octet) of `cols`."""
+    return "(" + " || ".join(_KEYS_SQL.format(x=c) for c in cols) + ")"
+
+
+MEMBERS_SQL = (
+    "(SELECT r.to_device_id AS org_id, r.from_device_id AS member_id, false AS self "
+    "FROM infra_relations r WHERE r.kind = 'member_of' AND r.source = 'ldap' "
+    "UNION SELECT b.device_id, b.device_id, true FROM template_bindings b "
+    "JOIN devices sd ON sd.id = b.device_id WHERE b.template_id = 'exchange_org' "
+    "AND EXISTS (SELECT 1 FROM template_bindings xb WHERE xb.device_id = b.device_id "
+    "AND xb.template_id = 'exchange_server') "
+    "AND EXISTS (SELECT 1 FROM infra_instance_sets ss JOIN infra_instances si "
+    "ON si.set_id = ss.id WHERE ss.binding_id = b.id AND ss.set_key = 'servers' AND "
+    + _keys_sql("sd.host", "sd.name")
+    + " && "
+    + _keys_sql("si.label", "NULLIF(si.attributes->>'dns_name', '')")
+    + "))"
+)
+
+
 def applies(template_id: str) -> bool:
     return template_id == TEMPLATE
 
@@ -651,8 +686,9 @@ async def confirm(
     other group). Each linked / created server: `infra_kind = server`, `member_of` → the
     organisation (source `ldap`), the asked templates bound with their defaults. The
     organisation device itself, when it is one of its servers (its own row or a candidate):
-    linked with the asked templates only — no `member_of` to itself, its `infra_kind` kept,
-    nothing created; never another server's device. `422
+    linked with `exchange_server` (always: that binding is what makes it a member, `MEMBERS_SQL`)
+    and the other asked templates — no `member_of` to itself, its `infra_kind` kept, nothing
+    created; never another server's device. `422
     unknown_server` for a name not in the read, `422 validation_error` at `items[i].group_id`
     for a group that does not exist; nothing is written then."""
     from netmon.api.errors import ApiError, validation_error
@@ -703,7 +739,13 @@ async def confirm(
             await session.flush()
             created.append(int(dev.id))
             counts["created"] += 1
-        if int(dev.id) != int(org_device.id):  # a self link: no member_of to itself
+        it_bind = list(it.bind or [])
+        if int(dev.id) == int(org_device.id):
+            # a self link: a member through its `exchange_server` binding (`MEMBERS_SQL`), never a
+            # `member_of` to itself — so that binding is always made, asked or not
+            if SERVER_TEMPLATE not in it_bind:
+                it_bind.insert(0, SERVER_TEMPLATE)
+        else:
             dev.infra_kind = "server"
             await session.execute(
                 text(
@@ -712,7 +754,7 @@ async def confirm(
                 ),
                 {"s": int(dev.id), "o": int(org_device.id), "b": int(b.id)},
             )
-        for tid in it.bind or []:
+        for tid in it_bind:
             if await bind_defaults(session, dev, tid, lang) is not None:
                 continue
             await session.flush()
@@ -826,12 +868,10 @@ def plan_notices(
     The returned notices have no `at` yet for the new changes (the caller stamps them)."""
     srv = [(s, _keys(s.get("name"), s.get("dns_name"))) for s in servers]
     mem = [(m, _keys(m.name, m.host)) for m in members]
-    if org is not None:
-        own = _keys(org.name, org.host)
-        srv = [(s, k) for s, k in srv if not k & own]
+    own = _keys(org.name, org.host) if org is not None else set()
     current: dict[tuple[str, str], str] = {}
     for s, k in srv:
-        if not any(k & mk for _m, mk in mem):
+        if not k & own and not any(k & mk for _m, mk in mem):
             name = _shown(s["name"])
             current.setdefault((name.lower(), "new"), name)
     for m, mk in mem:
@@ -880,9 +920,8 @@ async def after_collection(
     members = (
         await session.execute(
             text(
-                "SELECT d.id, d.name, d.host FROM infra_relations r "
-                "JOIN devices d ON d.id = r.from_device_id WHERE r.to_device_id = :o "
-                "AND r.kind = 'member_of' AND r.source = 'ldap' ORDER BY d.name, d.id"
+                f"SELECT d.id, d.name, d.host FROM {MEMBERS_SQL} m "
+                "JOIN devices d ON d.id = m.member_id WHERE m.org_id = :o ORDER BY d.name, d.id"
             ),
             {"o": int(org_dev.id)},
         )

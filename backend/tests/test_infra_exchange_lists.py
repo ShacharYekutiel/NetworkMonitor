@@ -171,8 +171,11 @@ async def _get(rt: Any, admin: httpx.AsyncClient, bid: int) -> tuple[dict[str, A
     }
     assert len(mine) == 1, "the page statement runs once, on the request's connection"
     own = [st for c, st in seen if c in mine]
-    # the CN sets are read in the page's one set-rows statement, never on their own
-    assert sum(1 for st in own if "FROM infra_instance_sets" in st) == 1, own
+    # the CN sets are read in the page's one set-rows statement, never on their own (the members
+    # statement, `org.MEMBERS_SQL`, also looks at the `servers` set for the self member: once,
+    # for every organisation of the page)
+    sets_read = [st for st in own if "FROM infra_instance_sets" in st and "member_of" not in st]
+    assert len(sets_read) == 1, own
     return r.json(), len(own)
 
 

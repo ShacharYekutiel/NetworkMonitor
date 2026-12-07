@@ -846,7 +846,16 @@ async def _exchange_test_input(
 
     if body.device_id is None:
         raise validation_error(["body", "device_id"], "Field required")
-    if body.server_device_id is not None and body.server_device_id == body.device_id:
+    if (
+        body.server_device_id is not None
+        and body.server_device_id == body.device_id
+        and not (  # the organisation device that is itself one of its servers is a member
+            kind == "psrp"
+            and any(
+                int(m.id) == body.device_id for m in await cr.psrp_members(session, body.device_id)
+            )
+        )
+    ):
         raise validation_error(
             ["body", "server_device_id"], "a member server, not the organisation"
         )
