@@ -168,11 +168,11 @@ describe('[infra-F0] F0-F2b preview lines', () => {
     );
     expect(heads()).toEqual([
       'Volumes: 4 rows → 3 items: 1 excluded by the template’s rules — each gets a sensor',
-      'Services: 9 rows → 7 items: 1 has no name or key; 1 repeats an earlier row — 2 get a sensor each (web)',
+      'Services: 9 rows → 7 items: 1 has no name or key; 1 repeats an earlier row — 2 get a sensor each (web, and 1 more)',
       'Disks: nothing found',
     ]);
     expect(screen.getByTestId('preview-rows-only').textContent).toBe(
-      '3 only appear in the table: they do not match the template’s rules for monitoring (ftp)',
+      '3 only appear in the table: they do not match the template’s rules for monitoring (ftp, and 2 more)',
     );
     expect(screen.getByTestId('preview-capped').textContent).toBe(
       '2 more are not monitored: over the limit of 2 The template allows 100; this installation’s limit is 2.',

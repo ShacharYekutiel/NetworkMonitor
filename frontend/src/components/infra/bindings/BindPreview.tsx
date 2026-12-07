@@ -122,6 +122,11 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
             {p.sets.map((s) => {
               const yes = s.sample.filter((x) => x.will_monitor).map((x) => x.label);
               const no = s.sample.filter((x) => !x.will_monitor).map((x) => x.label);
+              // the sample holds ≤ 20 instances (api.md `PreviewSet.sample`): say how many more
+              // (owner's 9.12.1P5 round, finding 6: 17 of 22 volumes were named, nothing more said);
+              // the unmonitored names may include capped ones: never more than the line's count
+              const moreYes = Math.max(0, s.with_sensor - yes.length);
+              const moreNo = Math.max(0, s.rows_only - no.length);
               const drops = [
                 s.dropped.excluded > 0 && ti('f0.bind.dropExcluded', { count: s.dropped.excluded }),
                 s.dropped.missing_key > 0 && ti('f0.bind.dropMissing', { count: s.dropped.missing_key }),
@@ -155,7 +160,8 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                     {yes.length > 0 && s.with_sensor > 0 && (
                       <span className="text-ink-muted">
                         {' '}
-                        (<bdi dir="auto">{list(yes)}</bdi>)
+                        (<bdi dir="auto">{list(yes)}</bdi>
+                        <More n={moreYes} testId="preview-more-sensor" />)
                       </span>
                     )}
                   </span>
@@ -165,7 +171,8 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                       {no.length > 0 && (
                         <>
                           {' '}
-                          (<bdi dir="auto">{list(no)}</bdi>)
+                          (<bdi dir="auto">{list(no)}</bdi>
+                          <More n={moreNo} testId="preview-more-rows" />)
                         </>
                       )}
                     </span>
@@ -204,6 +211,17 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
         </Notice>
       )}
     </div>
+  );
+}
+
+/** ", and N more" after a sampled name list (nothing when the list is complete). */
+function More({ n, testId }: { n: number; testId: string }) {
+  const ti = useInfraT();
+  if (n <= 0) return null;
+  return (
+    <span data-testid={testId} data-count={n}>
+      , {ti('f0.bind.andMore', { count: n })}
+    </span>
   );
 }
 

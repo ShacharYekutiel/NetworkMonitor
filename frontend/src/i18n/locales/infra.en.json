@@ -721,6 +721,8 @@
       "dropMissing_other": "{{count}} have no name or key",
       "dropDuplicate_one": "1 repeats an earlier row",
       "dropDuplicate_other": "{{count}} repeat earlier rows",
+      "andMore_one": "and {{count}} more",
+      "andMore_other": "and {{count}} more",
       "eachSensor": "each gets a sensor",
       "someSensor_one": "1 gets a sensor",
       "someSensor_other": "{{count}} get a sensor each",
