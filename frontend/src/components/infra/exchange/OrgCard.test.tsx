@@ -367,7 +367,8 @@ describe('[infra-S6] S6-F3 organisation card', () => {
                 roles: [],
                 dag: null,
                 device_id: null,
-                action: 'create',
+                // a server with no device (e.g. one that appeared later): proposed skip
+                action: 'skip',
                 candidates: [],
               },
             ],
@@ -380,7 +381,18 @@ describe('[infra-S6] S6-F3 organisation card', () => {
     await show();
     fireEvent.click(await screen.findByTestId('ex-members-open'));
     const dlg = await screen.findByTestId('ex-members-dialog');
-    await within(dlg).findAllByTestId('exchange-server');
+    const rows = await within(dlg).findAllByTestId('exchange-server');
+    // offered, not added: skip with its line until the admin chooses create
+    expect(within(dlg).getByTestId('exchange-counts')).toHaveTextContent(
+      'Link 1 · create 0 · skip 1',
+    );
+    expect(within(rows[1]).getByTestId('exchange-skipped')).toBeInTheDocument();
+    fireEvent.change(within(rows[1]).getByTestId('exchange-action'), {
+      target: { value: 'create' },
+    });
+    expect(within(dlg).getByTestId('exchange-counts')).toHaveTextContent(
+      'Link 1 · create 1 · skip 0',
+    );
     await waitFor(() => expect(within(dlg).getByTestId('ex-members-do')).not.toBeDisabled());
     fireEvent.click(within(dlg).getByTestId('ex-members-do'));
     await waitFor(() =>
@@ -424,7 +436,7 @@ describe('[infra-S6] S6-F3 organisation card', () => {
                   roles: [],
                   dag: null,
                   device_id: null,
-                  action: 'create',
+                  action: 'skip',
                   candidates: [],
                 },
               ],
@@ -445,7 +457,9 @@ describe('[infra-S6] S6-F3 organisation card', () => {
     await show();
     fireEvent.click(await screen.findByTestId('ex-members-open'));
     const dlg = await screen.findByTestId('ex-members-dialog');
-    await within(dlg).findAllByTestId('exchange-server');
+    const [row] = await within(dlg).findAllByTestId('exchange-server');
+    // proposed skip (no device); the admin chooses create
+    fireEvent.change(within(row).getByTestId('exchange-action'), { target: { value: 'create' } });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });

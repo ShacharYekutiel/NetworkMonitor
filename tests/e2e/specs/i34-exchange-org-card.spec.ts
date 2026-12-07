@@ -206,9 +206,10 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     test.setTimeout(180_000);
     const prev = await admin.get(`/api/infra/exchange/${lab!.binding}/members/preview`);
     expect(Object.fromEntries(prev.items.map((s: any) => [s.name, s.action]))).toEqual({
-      'QA-EX16-01': 'create',
-      'QA-EX19-01': 'create',
-      'QA-EX19-02': 'create',
+      // not members, no device: offered as skip (owner decision), created only when chosen
+      'QA-EX16-01': 'skip',
+      'QA-EX19-01': 'skip',
+      'QA-EX19-02': 'skip',
       'QA-EXSE-01': 'link',
       'QA-EXSE-02': 'link',
     });
@@ -225,12 +226,13 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       await expect(row).toHaveAttribute('data-action', s.action);
       await expect(row).toContainText(s.dns_name);
     }
-    await expect(dlg.getByTestId('exchange-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '2', create: '3', skip: '0' }, lang));
-    // the three servers that are not members: skipped (nothing created)
-    for (const n of ['QA-EX16-01', 'QA-EX19-01', 'QA-EX19-02']) {
-      await dlg.locator(`[data-testid="exchange-server"][data-server="${n}"]`).getByTestId('exchange-action').selectOption('skip');
-    }
+    // the three servers that are not members: skipped by default (nothing created), each saying so
     await expect(dlg.getByTestId('exchange-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '2', create: '0', skip: '3' }, lang));
+    for (const n of ['QA-EX16-01', 'QA-EX19-01', 'QA-EX19-02']) {
+      await expect(
+        dlg.locator(`[data-testid="exchange-server"][data-server="${n}"]`).getByTestId('exchange-skipped'),
+      ).toHaveText(tr('infra.s6.bind.skippedUnmatched', {}, lang));
+    }
     const sent = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/api/infra/exchange/${lab!.binding}/members`);
     await dlg.getByTestId('ex-members-do').click();
     const body = (await sent).postDataJSON();

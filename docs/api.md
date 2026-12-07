@@ -6672,7 +6672,7 @@ allow-list ref and parameter count; searches by query id).
 ```ts
 type ExchangeServerRow = { name: string; dns_name: string | null; version: string | null; roles: string[];
   dag: string | null; device_id: number | null;
-  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[];  // ambiguous → skip + candidates
+  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[];  // ambiguous → skip + candidates; no device → skip (create only when the admin chooses it)
   self: boolean;                    // additive (owner finding, duplicate members): device_id is the organisation device itself
   warning_l10n: L10n | null };      // additive: why a `skip` + candidates row was not linked (several devices / another DNS domain)
 type ExchangePreview = {
@@ -6729,9 +6729,12 @@ short-host warning, and the member notices (a server matching the organisation d
 → `removed` as for any member). No relation row points from a device to itself, so the tree / groups gain no
 self-reference. A new binding of the organisation makes it a member again as soon as its `servers` set holds it. Several devices → `skip` + `candidates` + `warning_l10n`; a single device found by short name only whose own DNS
 name is in another domain (`ex1.lab.example` for `ex1.corp.example`; a partial name such as `ex1.corp` agrees) → `skip`
-with it as the only candidate + `warning_l10n` — never guessed. No device → the unmatched default `create` (pending an
-owner decision; `UNMATCHED_ACTION` in `backend/netmon/infra/exchange/org.py`, also used by the SharePoint farm's typed
-names). The bind dialog shows `warning_l10n` on the row in place of the generic "more than one device" text.
+with it as the only candidate + `warning_l10n` — never guessed. **No device → `skip`** (owner decision 2026-12-07,
+was `create`: nothing is added unless the admin chooses `create` on that row; `candidates: []`, `warning_l10n: null`;
+`UNMATCHED_ACTION` in `backend/netmon/infra/exchange/org.py`, also used by the SharePoint farm's typed names, so an
+unmatched `add_by_name` row is `skip` too). The bind dialog / members dialog says so on such a row ("No matching device:
+not added unless you choose “Create a device”." / "אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”."); its counts
+("Link X · create Y · skip Z") follow the proposal, so an untouched preview shows `create 0`. The bind dialog shows `warning_l10n` on the row in place of the generic "more than one device" text.
 
 **`ExchangeOrg.members` / `member_notices`** (architecture § IT.11.10). After each `exchange_org` collection whose
 `servers` read is `ok`, complete and non-empty, once the organisation has members: a server that matches no member
@@ -6769,8 +6772,10 @@ certificate has no CN, or on a v1 binding. Nothing else of the certificate is re
 | `POST /api/devices/{id}/bindings` (`exchange_server`) | admin | F0 body (`queue_warning`, `queue_down`, `poison_warning` params; default **0 = follow the setting**, not null: the loader refuses a null integer default) | F0; companion offer `exchange_endpoints` (params `cert_warning_days`, `cert_down_days`) as S3 companions |
 | `GET /api/infra/exchange` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": ExchangeOrg[], "next_cursor"}` |
 | `GET /api/infra/exchange/{binding_id}` | viewer | — | `ExchangeOrg`; `422 not_exchange_binding` |
-| `GET /api/infra/exchange/{binding_id}/members/preview` | admin | — | `200 {"items": ExchangeServerRow[]}` from the organisation's **stored** `servers` set (the last collection; **[QA8 fix]** before the first collection, the rows the apply read — the apply stores them in the set in its own transaction, so the bind dialog's confirm right after it works), matched to today's devices (DNS name, then short name; ambiguous → `skip` + `candidates`); **no remote call** (an already bound organisation cannot dry-run again: `409 exchange_org_bound`). This is "the current preview" of `…/members`. `404`; `422 not_exchange_binding` |
-| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100); a `create` item's device goes to its `group_id`, **omitted = the organisation device's group** (never any other group) | `200 {"linked", "created", "bound", "skipped"}`; `422` an item not in the current preview (`GET …/members/preview`: the stored set) (`unknown_server`); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_exchange.members` (counts). **[QA8 fix]** each binding it creates gets its instance sets (as `POST …/bindings`) and, after the commit, its version probe at once and then its first collection (`run_soon`), at most `infra_first_run_concurrency` at a time (the others show `Binding.first_run: "waiting"`) — the same for the S3 AD import, the S4 nodes confirm and the S7 members confirm |
+| `GET /api/infra/exchange/{binding_id}/members/preview` | admin | — | `200 {"items": ExchangeServerRow[]}` from the organisation's **stored** `servers` set (the last collection; **[QA8 fix]** before the first collection, the rows the apply read — the apply stores them in the set in its own transaction, so the bind dialog's confirm right after it works), matched to today's devices (DNS name, then short name; ambiguous → `skip` + `candidates`; no device → `skip`, the
+unmatched default — a server that appeared after a `new` notice is offered here, never created by the collection);
+**no remote call** (an already bound organisation cannot dry-run again: `409 exchange_org_bound`). This is "the current preview" of `…/members`. `404`; `422 not_exchange_binding` |
+| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100); `action` is required per item (no server-side default: a device is created only for an explicit `create`, which is never the preview's proposal for an unmatched server); a `create` item's device goes to its `group_id`, **omitted = the organisation device's group** (never any other group) | `200 {"linked", "created", "bound", "skipped"}` (sending the preview's own proposal back: `created: 0`); `422` an item not in the current preview (`GET …/members/preview`: the stored set) (`unknown_server`); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_exchange.members` (counts). **[QA8 fix]** each binding it creates gets its instance sets (as `POST …/bindings`) and, after the commit, its version probe at once and then its first collection (`run_soon`), at most `infra_first_run_concurrency` at a time (the others show `Binding.first_run: "waiting"`) — the same for the S3 AD import, the S4 nodes confirm and the S7 members confirm |
 | `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg`; audit `infra_exchange.server_order` (`server_order` before / after: device ids) |
 | `PUT /api/infra/exchange/{binding_id}/cmdlets` | admin | `{"enabled": true, "confirm": "enable_cmdlets"}` \| `{"enabled": false}` | `ExchangeCmdlets`; enabling: `409 feature_disabled` (`infra_mgmt_cmdlets`), `422 no_psrp_credential`, `422 confirm_required`; runs the privilege check first (an excess with the protection ON → enabled but `privileges.state = "blocked"`); audit `infra_exchange.cmdlets_on` / `.cmdlets_off` |
 | `POST /api/infra/exchange/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `ExchangeCmdlets`; `409 privileges_changed`; audit `infra_exchange.risk_accept` / `.risk_withdraw` |
@@ -6832,7 +6837,7 @@ path.
 type SharePointServerRow = { device_id: number | null; name: string; farm_id: string | null;
   version: string | null; server_role: string | null;
   action: "link" | "create" | "skip"; source: "farm_id" | "by_name";
-  candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates
+  candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates; a typed name with no device → skip (the Exchange unmatched default; create only when chosen)
 type SharePointPreview = {
   seed: { device_id: number; name: string } | null;
   farm_id: string | null;                       // null: not readable → membership by hand only
@@ -6843,7 +6848,7 @@ type SharePointPreview = {
              version_status: Binding["version_status"]; support: Binding["support"] };
   sql_instances: { binding_id: number; label: string; content_dbs: number }[];   // with the pattern applied
   web_apps: { id: string; host: string; checks: number;                        // requests per pass
-              member_checks: number }[];   // the member part (what infra_each_member_requests_max limits)
+              member_checks: number }[];   // the member part (what infra_each_member_requests_max limits); members = the rows proposed link / create, so an unmatched typed name (skip by default) is not counted
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
 type SharePointWebApp = { id: string; host: string; path: string; status: SensorStatus | null; ms: number | null;
   health_score: number | null; sp_version: string | null; tls_ok: boolean | null;
@@ -6885,7 +6890,7 @@ of devices the reader may not see, never names.
 | `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
 | `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
 | `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
-| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices; **no remote call**; `404`; `422 not_sharepoint_binding` |
+| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **no remote call**; `404`; `422 not_sharepoint_binding` |
 | `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}], "add_by_name"?: string[] (≤ 50, the typed names of the preview)}` (≤ 100 items); a `create` item's device goes to its `group_id`, **omitted = the farm device's group** (never any other group; lead's decision 2 below) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_sharepoint.members` (counts) |
 | `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
 

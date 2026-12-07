@@ -84,6 +84,30 @@ def test_match_ip_only_device_is_not_resolved() -> None:
     assert row["action"] == xorg.UNMATCHED_ACTION and row["device_id"] is None
 
 
+def test_unmatched_default_is_skip() -> None:
+    """Owner decision: a server that matches no device is proposed `skip` (added only when the
+    admin chooses `create`), with no candidate and no warning; the counts of a mixed read are
+    link 1 · create 0 · skip 2 (one unmatched, one ambiguous)."""
+    assert xorg.UNMATCHED_ACTION == "skip"
+    rows = xorg.match(
+        [
+            {"name": "EX1", "dns_name": "ex1.corp.example"},
+            {"name": "EX2", "dns_name": "ex2.corp.example"},
+            {"name": "EX3", "dns_name": "ex3.corp.example"},
+        ],
+        [
+            dev(id=7, name="ex1", host="ex1.corp.example"),
+            dev(id=8, name="ex3", host="10.0.0.8"),
+            dev(id=9, name="EX3", host="10.0.0.9"),
+        ],
+    )
+    by = {r["name"]: r for r in rows}
+    assert (by["EX2"]["action"], by["EX2"]["device_id"]) == ("skip", None)
+    assert by["EX2"]["candidates"] == [] and by["EX2"]["warning_l10n"] is None
+    counts = {a: [r["action"] for r in rows].count(a) for a in ("link", "create", "skip")}
+    assert counts == {"link": 1, "create": 0, "skip": 2}
+
+
 def test_match_ip_host_has_no_short_name() -> None:
     """An IP literal is not cut at its first dot: a server named `10` never matches 10.0.0.5."""
     [row] = xorg.match([{"name": "10", "dns_name": None}], [dev(id=7, name="x", host="10.0.0.5")])

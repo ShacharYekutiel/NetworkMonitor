@@ -10,7 +10,7 @@ api.md § [infra-S7] `SharePointPreview`, bind `sharepoint` body, members endpoi
 - **Preview** (`preview_hook`): the `sharepoint` block — seed, farm id and note, the servers
   (candidates = devices whose stored `setup` row has the seed's `farm_id`, proposed `link`;
   plus `add_by_name` (≤ 50 DNS names) matched to devices by DNS / short name, ambiguous → `skip`
-  with candidates, none → `create`), the version of the lowest build, the linked SQL instances
+  with candidates, none → `skip` unless the admin chooses `create`), the version of the lowest build, the linked SQL instances
   with their content-database count (RE2 `content_db_pattern` over the stored S5 `databases`
   rows; authoritative), the web applications with `checks` (every request per pass) and
   `member_checks` (the member part, what `infra_each_member_requests_max` limits). A dry run sends
@@ -124,7 +124,8 @@ def builds_seen(builds: Sequence[Any]) -> list[dict[str, Any]]:
 
 def match_names(names: Sequence[str], devices: Sequence[Any]) -> list[dict[str, Any]]:
     """Typed DNS names → `link` (one device by host / name, then short name), `skip` with
-    candidates (ambiguous; never linked), `create` (none). The S6 rules."""
+    candidates (ambiguous; never linked), `skip` (none: `UNMATCHED_ACTION`, created only when the
+    admin chooses `create`). The S6 rules."""
     from netmon.infra.exchange import org as xorg
 
     rows = xorg.match([{"name": n, "dns_name": n} for n in names], devices)
