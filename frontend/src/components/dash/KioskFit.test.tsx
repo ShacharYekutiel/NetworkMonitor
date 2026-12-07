@@ -190,6 +190,148 @@ describe('[dash-D1] kiosk: the space above the frame changes while the wall runs
   });
 });
 
+describe('[dash-D1] kiosk: the observers of the space above the frame', () => {
+  /** A ResizeObserver the test can see (jsdom has none): what each one observes right now. */
+  function trackResize() {
+    const all: { cb: ResizeObserverCallback; els: Set<Element>; disconnects: number }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        els = new Set<Element>();
+        disconnects = 0;
+        constructor(public cb: ResizeObserverCallback) {
+          all.push(this);
+        }
+        observe(e: Element) {
+          this.els.add(e);
+        }
+        unobserve(e: Element) {
+          this.els.delete(e);
+        }
+        disconnect() {
+          this.disconnects++;
+          this.els.clear();
+        }
+      },
+    );
+    const fire = (el: Element) =>
+      act(() => {
+        for (const o of all) if (o.els.has(el)) o.cb([], o as unknown as ResizeObserver);
+      });
+    return { all, fire, live: () => all.filter((o) => o.els.size > 0).length };
+  }
+  /** jsdom's MutationObserver, counting the ones not disconnected. */
+  function trackMutation() {
+    const live = new Set<MutationObserver>();
+    const Real = MutationObserver;
+    vi.stubGlobal(
+      'MutationObserver',
+      class extends Real {
+        constructor(cb: MutationCallback) {
+          super(cb);
+          live.add(this);
+        }
+        disconnect() {
+          live.delete(this);
+          super.disconnect();
+        }
+      },
+    );
+    return live;
+  }
+  /** Counts the frame's measurements (each reads its top once). */
+  function countMeasures(top = 200) {
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    let n = 0;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.testid !== 'kiosk-fit') return rect.call(this);
+      n++;
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top } as DOMRect;
+    });
+    return () => n;
+  }
+  const Page = ({ frame = true }: { frame?: boolean }) => (
+    <div data-testid="kiosk">
+      <header data-testid="hdr">
+        <span data-testid="clock">3:08:50 PM</span>
+      </header>
+      <section>
+        <h2>name</h2>
+        {frame && <KioskFitFrame display="scroll">x</KioskFitFrame>}
+      </section>
+    </div>
+  );
+
+  it('unmounted: every observer and the resize listener are gone, nothing measures any more', async () => {
+    layout(2000, 800);
+    const ro = trackResize();
+    const mo = trackMutation();
+    const measures = countMeasures();
+    const { rerender } = render(<Page />);
+    expect(ro.live()).toBe(1);
+    expect(mo.size).toBe(1);
+    const hdr = screen.getByTestId('hdr');
+    rerender(<Page frame={false} />); // the page stays, the frame goes (a new rotation step)
+    expect(screen.queryByTestId('kiosk-fit')).toBeNull();
+    expect(ro.live()).toBe(0);
+    expect(ro.all.every((o) => o.disconnects > 0)).toBe(true);
+    expect(mo.size).toBe(0);
+    const n = measures();
+    ro.fire(hdr);
+    window.dispatchEvent(new Event('resize'));
+    await act(async () => {
+      screen.getByTestId('kiosk').prepend(document.createElement('div'));
+      await Promise.resolve();
+    });
+    expect(measures()).toBe(n);
+    // mounted again and again: still one of each, not one more per mount
+    for (let i = 0; i < 3; i++) {
+      rerender(<Page />);
+      rerender(<Page frame={false} />);
+    }
+    rerender(<Page />);
+    expect(ro.live()).toBe(1);
+    expect(mo.size).toBe(1);
+  });
+
+  it('nothing above changes: the frame keeps its height and pages as before, no extra measuring', async () => {
+    vi.useFakeTimers({ toFake: FAKE });
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q.includes('reduced-motion'),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    layout(2000, 1000); // 1000 − 200 above = 800 px, as the paging test without a page around it
+    const ro = trackResize();
+    trackMutation();
+    const measures = countMeasures(200);
+    render(<Page />);
+    const f = screen.getByTestId('kiosk-fit');
+    expect(f.style.height).toBe('800px');
+    const n = measures();
+    // the clock ticks (text inside the header: not a change of the space above)
+    await act(async () => {
+      screen.getByTestId('clock').textContent = '3:08:51 PM';
+      await Promise.resolve();
+    });
+    expect(measures()).toBe(n);
+    // a resize notification with the same layout: measured, nothing changes
+    ro.fire(screen.getByTestId('hdr'));
+    expect(f.style.height).toBe('800px');
+    const seen = new Set<string>();
+    for (let i = 0; i < 25; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      seen.add(f.dataset.offset!);
+    }
+    expect([...seen].map(Number).sort((a, b) => a - b)).toEqual([0, 736, 1200]);
+    expect(f.style.height).toBe('800px');
+  });
+});
+
 describe('[dash-D1] kiosk rotation and slow scroll', () => {
   const def = mkDefinition([mkWidget('v', 'value', 0, 0, 3, 2)]);
   const view = (n: number): KioskViewD1 & Record<string, unknown> => ({
