@@ -14,6 +14,7 @@ through `bindings.preview.run_preview` and the real kinds over a WS-Man fake:
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -117,3 +118,70 @@ def test_resolved_timeout_is_the_templates() -> None:
     for q in snap["queries"]:
         rq = pv._resolved(q, 0 if q.get("variants") else None, 0)
         assert rq is not None and rq.timeout_s == float(q["timeout_s"]), q["id"]
+
+
+# ------------------------------------------------------------------ finding 2: System 0 rows
+def _ntlog(seen: list[str], logs: dict[str, list[dict[str, Any]]]) -> Any:
+    """Win32_NTLogEvent answered per `Logfile = "…"`; every other class as the recorded rows."""
+    from tests.test_infra_winrm_kinds import _items
+
+    inner = _handler(seen)
+
+    def handle(action: str, text: str, body: bytes) -> bytes:
+        if "FROM Win32_NTLogEvent" not in text:
+            return inner(action, text, body)
+        seen.append(text)
+        log = text.split('Logfile = "', 1)[1].split('"', 1)[0]
+        return _items(*logs.get(log, []))
+
+    return handle
+
+
+def _event(rec: int, code: int, source: str) -> dict[str, Any]:
+    return {
+        "RecordNumber": str(rec),
+        "TimeWritten": "20261207090000.000000+000",
+        "EventCode": str(code),
+        "EventType": "1",
+        "SourceName": source,
+        "Message": "x",
+    }
+
+
+async def test_system_and_application_event_queries_differ_only_by_log() -> None:
+    """The two queries read the same class with the same filter — error type only, the same
+    look-back (`infra_eventlog_lookback_s`, 900 s), no source / event-id filter — and differ
+    only by `Logfile`; the WMI log name `System` is the right one. A System log with errors in
+    the window gives its rows: 0 rows on the owner's server is a System log without an error
+    in the last 15 minutes, not a filter that can never match."""
+    seen: list[str] = []
+    logs = {"Application": [_event(i, 2002, "MSExchangeRepl") for i in range(1, 18)]}
+    p = await _preview(Endpoint(_ntlog(seen, logs)))
+    q = {x["id"]: x for x in p["queries"]}
+    assert (q["eventlog_system"]["status"], q["eventlog_system"]["rows"]) == ("ok", 0)
+    assert (q["eventlog_application"]["status"], q["eventlog_application"]["rows"]) == ("ok", 17)
+    sys_wql = next(x for x in seen if 'Logfile = "System"' in x)
+    app_wql = next(x for x in seen if 'Logfile = "Application"' in x)
+
+    # the look-back start is taken per query (now − 900 s): equal but for the microseconds
+    def same(x: str) -> str:
+        return re.sub(r'TimeWritten >= "[0-9.+]+"', 'TimeWritten >= "T"', x)
+
+    assert same(sys_wql.replace('"System"', '"Application"')) == same(app_wql)
+    assert "EventType = 1" in sys_wql and "TimeWritten >= " in sys_wql
+    assert "SourceName" not in sys_wql.split(" WHERE ", 1)[1]  # no provider filter
+    assert "EventCode" not in sys_wql.split(" WHERE ", 1)[1]
+    # the template declarations agree too: same types, same events mapping but the prefix
+    t = _tpl()
+    qs = {x["id"]: x for x in t["queries"]}
+    s_f = qs["eventlog_system"]["variants"][0]["fields"]
+    a_f = qs["eventlog_application"]["variants"][0]["fields"]
+    assert {**s_f, "log": "-", "cursor": None} == {**a_f, "log": "-", "cursor": None}
+    s_ev = dict(qs["eventlog_system"]["events"], prefix="-")
+    assert s_ev == dict(qs["eventlog_application"]["events"], prefix="-")
+    # a System error (a service crash, Service Control Manager 7031) is read as one row
+    seen.clear()
+    logs["System"] = [_event(9, 7031, "Service Control Manager")]
+    p = await _preview(Endpoint(_ntlog(seen, logs)))
+    q = {x["id"]: x for x in p["queries"]}
+    assert (q["eventlog_system"]["status"], q["eventlog_system"]["rows"]) == ("ok", 1)
