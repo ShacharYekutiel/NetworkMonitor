@@ -35,7 +35,8 @@ export function KioskTallWarnings({
   const items = screens
     .map((s) => {
       const vp = s.viewport ?? ASSUMED_VIEWPORT;
-      const fit = kioskFit(definition, vp);
+      // a long name wraps the wall's header: the estimate reserves that row
+      const fit = kioskFit(definition, vp, false, s.name);
       const display = displayOf(s.display);
       const kind = display === 'scroll' ? 'scroll' : fit.illegible ? 'illegible' : 'fit';
       return { s, vp, fit, kind };

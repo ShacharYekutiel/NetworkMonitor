@@ -30,6 +30,40 @@ export const ASSUMED_VIEWPORT: KioskViewport = { w: 1920, h: 1080 };
  * line) and its 16 px margin, 34 px padding at the bottom.
  */
 export const KIOSK_CHROME_PX = 34 + 64 + 26 + 39 + 16 + 34;
+/**
+ * The kiosk header is one flex row that wraps (pages/KioskPage.tsx): the 32 px logo, the screen
+ * name (34 px semibold), a spacer, "updated <time>" and the 64 px clock (40 px below 640 px), 16 px
+ * apart. When they do not fit the width the clock goes to a row of its own: one more line of the
+ * name's row (34 px text, 49.3 px line, rounded up) and the 16 px row gap. Measured on a 1280 px
+ * wall (CI 2026-12-07): the page grew by 65.3 px.
+ */
+export const KIOSK_HEADER_WRAP_PX = 50 + 16;
+
+/** East Asian wide characters (and astral ones, e.g. emoji): about 1 em each. */
+const WIDE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u;
+
+/**
+ * The header's extra height on a screen `w` px wide showing `name` (0: one row). An estimate on
+ * the safe side: the name at 0.62 em a character (Inter semibold measures about 0.57 em; wide
+ * East Asian characters 1 em), "updated <time>" 180 px (151–155 px measured), the clock 380 px at
+ * 64 px ("12:59:59 PM"; 339 px measured for "3:45:06 PM"). A name wider than the row wraps itself:
+ * one name line per row of width it needs.
+ */
+export function kioskHeaderExtraPx(name: string | undefined, w: number): number {
+  const phone = w < 640;
+  if (name === undefined && !phone) return 0; // the name is not known: one row, as before
+  const row = w - (phone ? 2 * 20 : 2 * 44); // the page's side padding (p-5 / px-11)
+  const clock = phone ? 240 : 380;
+  const updated = 180;
+  const logoAndGaps = 32 + 4 * 16;
+  let em = 0;
+  for (const ch of name ?? '') em += WIDE.test(ch) || ch.codePointAt(0)! > 0xffff ? 1 : 0.62;
+  const nameW = em * 34;
+  if (logoAndGaps + nameW + updated + clock <= row) return 0;
+  const nameLines = Math.max(1, Math.ceil(nameW / Math.max(1, row - 32 - 16)));
+  return nameLines * (KIOSK_HEADER_WRAP_PX - 16) + 16;
+}
 
 const rowsPx = (h: number) => (h > 0 ? h * ROW_PX + (h - 1) * GAP_PX : 0);
 
@@ -59,14 +93,21 @@ export type KioskFit = {
   pass_s: number;
 };
 
-/** The editor's view of one kiosk screen showing `def`. */
+/**
+ * The editor's view of one kiosk screen showing `def`; `screenName`: the name in its header (a long
+ * one wraps the header, see kioskHeaderExtraPx).
+ */
 export function kioskFit(
   def: DashboardDefinition,
   viewport: KioskViewport,
   reducedMotion = false,
+  screenName?: string,
 ): KioskFit {
   const height = gridHeight(def, viewport.w);
-  const available = Math.max(1, viewport.h - KIOSK_CHROME_PX);
+  const available = Math.max(
+    1,
+    viewport.h - KIOSK_CHROME_PX - kioskHeaderExtraPx(screenName, viewport.w),
+  );
   const tall = height > available;
   const scale = tall ? available / height : 1;
   return {

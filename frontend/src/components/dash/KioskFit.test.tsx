@@ -7,7 +7,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import i18n from '../../i18n';
 import type { KioskViewD1 } from '../../api/dashboards';
 import { mkData, mkDefinition, mkWidget, ok, valuePayload } from '../../test/dashFixtures';
-import { KIOSK_CHROME_PX, SCROLL_PAUSE_S, SCROLL_PX_S } from '../../lib/kioskFit';
+import {
+  KIOSK_CHROME_PX,
+  KIOSK_HEADER_WRAP_PX,
+  SCROLL_PAUSE_S,
+  SCROLL_PX_S,
+} from '../../lib/kioskFit';
 import { KioskFitFrame, KioskRotation, PREFETCH_S } from './KioskDashboard';
 import { KioskTallWarnings } from './KioskTallWarning';
 
@@ -409,6 +414,26 @@ describe('[dash-D1] editor: taller than a wall screen', () => {
     expect(w).toHaveTextContent('Too tall to fit legibly on “NOC left”');
     expect(w).toHaveTextContent('below the 75% needed for legible text');
     expect(w).toHaveTextContent('slow scroll, or split the dashboard');
+  });
+
+  it("a long screen name wraps the wall's header: the estimate does not promise that row", () => {
+    // 1280×1250: 1037 px for the grid with a one-row header (1008 px fit), 971 px with two
+    const vp = { w: 1280, h: 1250 };
+    render(
+      <KioskTallWarnings
+        definition={tall}
+        screens={[
+          { id: 1, name: 'NOC', display: 'fit', viewport: vp },
+          { id: 2, name: 'qa-i13 reduced many-mxdemo7d312', display: 'fit', viewport: vp },
+        ]}
+      />,
+    );
+    const items = screen.getAllByTestId('kiosk-tall');
+    expect(items.map((x) => x.dataset.screenId)).toEqual(['2']);
+    const pct = Math.floor(((1250 - KIOSK_CHROME_PX - KIOSK_HEADER_WRAP_PX) / 1008) * 100);
+    expect(items[0]).toHaveTextContent(
+      `1280×1250 the screen scales this dashboard down to ${pct}%`,
+    );
   });
 
   it('nothing when it fits or no wall screen shows it; Hebrew', async () => {
