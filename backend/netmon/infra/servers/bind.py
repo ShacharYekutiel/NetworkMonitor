@@ -202,9 +202,11 @@ async def before_bind(session: Any, device: Any, body: Any) -> dict[str, Any] | 
     → `409 privileges_changed` (nothing created). Returns the report to store."""
     if body is None or not getattr(body, "accept_risk_digest", None):
         return None
+    from netmon.api.bindings import _exec_ctx
     from netmon.api.errors import ApiError
     from netmon.infra import credentials as cr
     from netmon.infra import kinds
+    from netmon.infra.bindings.preview import apply_ctx
     from netmon.infra.collector.interface import CollectFailure, DeviceRef
     from netmon.infra.privileges import check
 
@@ -214,8 +216,10 @@ async def before_bind(session: Any, device: Any, body: Any) -> dict[str, Any] | 
     res = await cr.resolve_device(session, device, cr.WINRM)
     secret = await cr.open_handle(session, res.handle) if res.handle is not None else None
     ref = DeviceRef(device.id, device.name, device.host, device.infra_kind)
+    ctx = await _exec_ctx(session)  # the installation's protections, as the preview
     await session.rollback()  # no transaction open while the server answers
     sess = spec.session_factory()
+    apply_ctx(sess, ctx)
     try:
         await sess.open(ref, secret)
         rep, _ran = await check.maybe_check(sess, True, 0.0, check.winrm_checker())

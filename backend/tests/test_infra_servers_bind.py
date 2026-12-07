@@ -168,3 +168,62 @@ async def test_apply_body(
             )
         ).scalar_one()
     assert n == 1
+
+
+# ------------------------------------------------------------------ owner BLOCKER (Server 2025)
+# HTTPS-only protection OFF, a credential over HTTP 5985 (message encryption): the preview worked
+# but "Bind" with the accepted digest (and "check now") answered `502 Privilege check failed at
+# connect` — their own short session was opened without the installation's settings
+# (`apply_ctx`), so the default policy (HTTPS only) refused HTTP at connect.
+@requires_db
+async def test_https_only_off_reaches_bind_and_check_now(
+    rt: Any, servers: httpx.AsyncClient, winrm_sim: Any
+) -> None:
+    from urllib.parse import urlsplit
+
+    admin = servers
+    r = await admin.put(
+        "/api/settings", json={"infra_winrm_https_only": False, "infra_ntlm_allowed": True}
+    )
+    assert r.status_code == 200, r.text
+    try:
+        d = await make_device(admin, name="srv-2025", host=winrm_sim.host, infra_kind="server")
+        cred = {"auth": "ntlm", "username": winrm_sim.username("domain_admin"),
+                "password": winrm_sim.password, "transport": "http",
+                "port": urlsplit(winrm_sim.http_url).port}  # fmt: skip
+        r = await admin.put(
+            f"/api/devices/{d['id']}/node-credentials/winrm", json={"credentials": cred}
+        )
+        assert r.status_code == 200, r.text
+        url = f"/api/devices/{d['id']}/bindings"
+        r = await admin.post(url, json={"template_id": "windows_server", "dry_run": True})
+        assert r.status_code == 200, r.text
+        pv = r.json()["winrm"]["privileges"]
+        assert pv["state"] == "excess" and pv["digest"], pv
+        # the bind's fresh check connects over HTTP: created, the acceptance stored
+        body = {"template_id": "windows_server", "winrm": {"accept_risk_digest": pv["digest"]}}
+        r = await admin.post(url, json=body)
+        assert r.status_code == 201, r.text
+        async with rt.sessionmaker() as s:
+            got = (
+                await s.execute(
+                    text("SELECT risk_accepted_digest FROM infra_winrm_hosts WHERE device_id = :d"),
+                    {"d": d["id"]},
+                )
+            ).scalar_one()
+        assert got == pv["digest"]
+        # "check now" too
+        r = await admin.post(f"/api/infra/servers/{d['id']}/privileges/check")
+        assert r.status_code == 200, r.text
+        assert r.json()["privileges"]["state"] == "excess"
+        # HTTPS only back ON: still refused at connect, with the step said in en / he
+        r = await admin.put("/api/settings", json={"infra_winrm_https_only": True})
+        assert r.status_code == 200, r.text
+        r = await admin.post(f"/api/infra/servers/{d['id']}/privileges/check")
+        assert r.status_code == 502, r.text
+        err = r.json()["error"]
+        assert err["code"] == "winrm_error" and err["details"][0]["step"] == "connect", err
+    finally:
+        await admin.put(
+            "/api/settings", json={"infra_winrm_https_only": True, "infra_ntlm_allowed": False}
+        )

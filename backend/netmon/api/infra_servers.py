@@ -133,8 +133,10 @@ async def servers_get(device_id: int, user: Viewer, rt: RT, session: DB) -> dict
 async def servers_check(device_id: int, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
     """A fresh check now (its own short session: connect, the privilege reads, close); the
     acceptance is not changed; the result may block or unblock per the rules."""
+    from netmon.api.bindings import _exec_ctx
     from netmon.infra import credentials as cr
     from netmon.infra import kinds
+    from netmon.infra.bindings.preview import apply_ctx
     from netmon.infra.collector.interface import CollectFailure, DeviceRef
     from netmon.infra.privileges import check
     from netmon.models import Device
@@ -149,8 +151,10 @@ async def servers_check(device_id: int, _: Admin, rt: RT, session: DB) -> dict[s
     secret = await cr.open_handle(session, res.handle) if res.handle is not None else None
     ref = DeviceRef(dev.id, dev.name, dev.host, dev.infra_kind)
     who = SimpleNamespace(id=dev.id, name=dev.name)
+    ctx = await _exec_ctx(session)  # the installation's protections, as the preview
     await session.rollback()  # no transaction open while the server answers
     sess = spec.session_factory()
+    apply_ctx(sess, ctx)
     try:
         await sess.open(ref, secret)
         rep, _ran = await check.maybe_check(sess, True, 0.0, check.winrm_checker())
