@@ -516,6 +516,56 @@ test('slow scroll with prefers-reduced-motion, ≥ 3.5 screens tall: every page 
   await page.context().close();
 });
 
+// The space above the frame changes while the wall runs: the header wraps (a long screen name next to the clock and
+// the "updated" time, whose widths change every second — CI 2026-12-07: the clock wrapped under the name at 1280 px,
+// the frame kept the height measured before and the page grew by that row: scrollHeight 785 in a 720 px window),
+// a banner appears above the dashboard (the stale-data warning) and goes again. The frame follows each change: the
+// page never scrolls, the frame ends at the kiosk page's bottom padding, and gets its height back afterwards.
+for (const display of ['scroll', 'fit'] as const) {
+  test(`the frame follows the space above it (header wraps, a banner comes and goes): the page never scrolls — ${display}, reduced motion, 1280×720`, async ({ browser }) => {
+    const sc = await makeScreen(uid(`qa-i13 above ${display}`), { dashboards: [{ dashboard_id: HUGE }], display });
+    const { page, errors } = await wall(browser, sc.token, 1280, 720, true);
+    const fit = page.getByTestId('kiosk-fit');
+    await expect(fit).toHaveAttribute('data-display', display);
+    await expect(fit).toHaveAttribute('data-tall', 'true');
+    const fits = async (what: string) => {
+      await expect(async () => {
+        const g = await geometry(page);
+        const pad = await page.getByTestId('kiosk').evaluate((k) => parseFloat(getComputedStyle(k).paddingBottom) || 0);
+        await expectAtMost(page, g.docScroll, g.vh + 1, `${what}: the page itself does not scroll`);
+        // the frame reaches down to the page's bottom padding: neither past it nor short of it
+        await expectAtMost(page, Math.abs(g.frameBottom - (g.vh - pad)), 1, `${what}: frame bottom ${g.frameBottom} vs ${g.vh} − ${pad} px padding`);
+      }).toPass({ timeout: 10_000 });
+      return geometry(page);
+    };
+    const before = await fits('at the start');
+    const frameH = before.frameBottom - before.frameTop;
+    // the header wraps (as a long name does): the clock goes to a row of its own
+    await page.locator('[data-testid=kiosk] > header h1').evaluate((h) => ((h as HTMLElement).style.flexBasis = '100%'));
+    const wrapped = await fits('the header wrapped');
+    expect(wrapped.frameTop, 'the header really is taller now').toBeGreaterThan(before.frameTop + 20);
+    // (its bottom stays at the page's bottom padding: checked in fits)
+    expect(wrapped.frameBottom - wrapped.frameTop, 'the frame gave up the space the header took').toBeLessThan(frameH - 20);
+    await page.locator('[data-testid=kiosk] > header h1').evaluate((h) => ((h as HTMLElement).style.flexBasis = ''));
+    const unwrapped = await fits('the header one row again');
+    expect(Math.round(unwrapped.frameBottom - unwrapped.frameTop), 'the frame has its height back').toBe(Math.round(frameH));
+    // a banner above the dashboard (like the stale-data warning), then gone again
+    await page.getByTestId('kiosk').evaluate((k) => {
+      const b = document.createElement('div');
+      b.setAttribute('data-testid', 'qa-banner');
+      b.style.height = '80px';
+      k.insertBefore(b, k.querySelector('[data-testid=kiosk-dashboard]'));
+    });
+    const banner = await fits('a banner above');
+    expect(Math.round(banner.frameTop - before.frameTop)).toBe(80);
+    await page.getByTestId('qa-banner').evaluate((b) => b.remove());
+    const gone = await fits('the banner gone');
+    expect(Math.round(gone.frameBottom - gone.frameTop), 'the frame has its height back').toBe(Math.round(frameH));
+    expect(errors, 'browser console').toEqual([]);
+    await page.context().close();
+  });
+}
+
 // ---------------------------------------------------------------- the reported size follows a resize
 // open item 6.2: api.md "The kiosk page sends GET /api/kiosk/view?viewport=<w>x<h> … after a resize (debounced 2 s)";
 // the editor's warning follows the stored size (fits ↔ does not fit). TALL is 16 rows ≈ 1008 px: it fits in
