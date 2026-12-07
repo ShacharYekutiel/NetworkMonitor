@@ -28,6 +28,7 @@ from sqlalchemy import (
     false,
     func,
     literal,
+    not_,
     or_,
     select,
     true,
@@ -55,6 +56,7 @@ CONDITIONS = (
 )
 STATUSES = ("up", "warning", "down")
 REMOVED = ("hide", "include", "only")
+VM_KINDS = ("vm", "template", "all")  # owner's round: templates listed apart from VMs
 SORTS = (
     "name",
     "power",
@@ -98,6 +100,7 @@ class ObjectQuery:
     status: str | None = None
     promoted: bool | None = None
     removed: str = "hide"
+    vm_kind: str = "vm"  # `type=vm` only: VMs (default), templates, or both
     sort: str = "name"
     dir: str = "asc"
     cursor: str | None = None
@@ -122,6 +125,10 @@ def validate(q: ObjectQuery, picker_max: int) -> ObjectQuery:
         raise ObjectRequestError("status", f"must be one of {', '.join(STATUSES)}")
     if q.removed not in REMOVED:
         raise ObjectRequestError("removed", f"must be one of {', '.join(REMOVED)}")
+    if q.vm_kind not in VM_KINDS:
+        raise ObjectRequestError("vm_kind", f"must be one of {', '.join(VM_KINDS)}")
+    if q.type != "vm" and q.vm_kind not in ("vm", "all"):
+        raise ObjectRequestError("vm_kind", "only for type vm")
     if q.sort not in SORTS:
         raise ObjectRequestError("sort", f"must be one of {', '.join(SORTS)}")
     if q.dir not in ("asc", "desc"):
@@ -235,11 +242,18 @@ def _filters(q: ObjectQuery, binding_ids: Sequence[int]) -> dict[str, ColumnElem
         f["status"] = status_rank() == STATUSES.index(q.status)
     if q.promoted is not None:
         f["promoted"] = O.device_id.is_not(None) if q.promoted else O.device_id.is_(None)
+    if q.type == "vm" and q.vm_kind != "all":
+        tpl = _is_template()
+        f["vm_kind"] = tpl if q.vm_kind == "template" else not_(tpl)
     if q.removed == "hide":
         f["removed"] = O.deleted_at.is_(None)
     elif q.removed == "only":
         f["removed"] = O.deleted_at.is_not(None)
     return f
+
+
+def _is_template() -> ColumnElement[Any]:
+    return O.attributes.op("@>")(cast(literal('{"template": true}'), JSONB))
 
 
 def _where(f: Mapping[str, ColumnElement[Any]], skip: Iterable[str] = ()) -> ColumnElement[Any]:
@@ -386,20 +400,26 @@ async def page(
 
 async def _facets(session: Any, f: Mapping[str, ColumnElement[Any]]) -> dict[str, Any]:
     """Each facet counted under every filter except its own — one statement."""
-    base = _where(f, ("power", "condition", "promoted"))
-    p, c, pr = (f.get(k, true()) for k in ("power", "condition", "promoted"))
-    cols = [func.count().filter(and_(c, pr, _attr("power") == v)).label(f"p_{v}") for v in POWER]
+    base = _where(f, ("power", "condition", "promoted", "vm_kind"))
+    p, c, pr, vk = (f.get(k, true()) for k in ("power", "condition", "promoted", "vm_kind"))
+    cols = [
+        func.count().filter(and_(c, pr, vk, _attr("power") == v)).label(f"p_{v}") for v in POWER
+    ]
     cols += [
-        func.count().filter(and_(p, pr, O.conditions.op("?")(k))).label(f"c_{k}")
+        func.count().filter(and_(p, pr, vk, O.conditions.op("?")(k))).label(f"c_{k}")
         for k in CONDITIONS
     ]
-    cols.append(func.count().filter(and_(p, c, O.device_id.is_not(None))).label("promoted"))
+    cols.append(func.count().filter(and_(p, c, vk, O.device_id.is_not(None))).label("promoted"))
+    tpl = _is_template()
+    cols.append(func.count().filter(and_(p, c, pr, not_(tpl))).label("k_vm"))
+    cols.append(func.count().filter(and_(p, c, pr, tpl)).label("k_template"))
     r = (await session.execute(select(*cols).select_from(O).where(base))).one()
     m = r._mapping  # noqa: SLF001
     return {
         "power": {v: int(m[f"p_{v}"]) for v in POWER},
         "condition": {k: int(m[f"c_{k}"]) for k in CONDITIONS},
         "promoted": int(m["promoted"]),
+        "vm_kind": {"vm": int(m["k_vm"]), "template": int(m["k_template"])},
     }
 
 

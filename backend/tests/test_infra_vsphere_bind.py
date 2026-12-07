@@ -434,8 +434,8 @@ async def test_no_host_and_no_vm_visible_adds_the_propagate_hint(
     }
     assert "Propagate to children" in p["message_l10n"]["en"]
     assert "Propagate to children" in p["message_l10n"]["he"]
-    assert "warnings" not in out and out["inventory"] == {"vm": 0, "host": 0, "cluster": 0,
-                                                           "datastore": 0}  # fmt: skip
+    assert "warnings" not in out
+    assert out["inventory"] == {"vm": 0, "template": 0, "host": 0, "cluster": 0, "datastore": 0}
 
 
 @pytest.mark.parametrize(
