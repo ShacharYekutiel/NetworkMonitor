@@ -87,12 +87,14 @@ class WinrmSession:
         from netmon import kerberos_conf
 
         if kerberos_conf.kdc_required_with_sso(s):  # [S3-04] DNS KDC lookup is off under SSO
-            raise CollectFailure(
+            cf = CollectFailure(
                 "SSO Kerberos is on, so no KDC is looked up in DNS: enter the KDC in the "
                 "credential (kdc_required_with_sso)",
                 step="auth",
                 cls="protocol",
             )
+            cf.reason = "kdc_required_with_sso"  # type: ignore[attr-defined]
+            raise cf
         self.device = device
         self._secret = s
         self.auth_failed = False
@@ -103,9 +105,13 @@ class WinrmSession:
         try:
             p = auth.plan(self._secret, self.device.host, policy, ident=str(self.device.id))
         except auth.AuthRefused as exc:
-            raise CollectFailure(exc.message, step=exc.step, cls=exc.error_class) from None
+            cf = CollectFailure(exc.message, step=exc.step, cls=exc.error_class)
+            cf.reason = exc.reason  # type: ignore[attr-defined]  # IT.8.7, for the API's text
+            raise cf from None
         except kerberos.KerberosError as exc:
-            raise CollectFailure(exc.message, step="auth", cls="protocol") from None
+            cf = CollectFailure(exc.message, step="auth", cls="protocol")
+            cf.reason = exc.reason  # type: ignore[attr-defined]
+            raise cf from None
         await self._close_http()
         kw: dict[str, Any] = {}
         if p.conn is not None:  # connection-bound authentication: keep exactly one connection
