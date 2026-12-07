@@ -76,6 +76,9 @@ class ClusterClasses(dict):
             table["Win32_NTLogEvent"] = ev
         if "Win32_Service" in table:
             svc = copy.deepcopy(table["Win32_Service"])
+            if st.get("clussvc_hidden") and not getattr(REQUEST, "admin", False):
+                # the service's own descriptor hides it: no fault, the row is simply not there
+                svc["instances"] = [r for r in svc["instances"] if str(r.get("Name")).lower() != "clussvc"]
             for r in svc["instances"]:
                 if str(r.get("Name")).lower() == "clussvc":
                     r["State"] = me.get("clussvc", "Running")
@@ -130,6 +133,7 @@ class NodeState(base.State):
 
 
 _enumerate = base._enumerate
+REQUEST = threading.local()  # the enumerating account: administrator or not (ClusSvc's own descriptor)
 
 # WS-Man's code for "The WMI provider returned an 'access denied' error" (ERROR_WSMAN_WMI_PROVIDER_ACCESS_DENIED;
 # the value is from memory, **unverified**) with the provider's own HRESULT E_ACCESSDENIED (0x80070005, what the
@@ -150,6 +154,7 @@ def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: st
                       max_env: int) -> str:  # fmt: skip
     """The S3 enumeration, with the cluster profiles and the evicted node in front of it."""
     ns, _ = base._ns_of(ruri)
+    REQUEST.admin = profile == "domain_admin"
     if ns.lower() == model.NAMESPACE.lower() and profile != "no_wmi_acl" and profile != "no_rmu":
         shared = st.shared()
         if st.me(shared).get("evicted"):

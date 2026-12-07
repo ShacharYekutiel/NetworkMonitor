@@ -135,6 +135,7 @@ pytest. The product never changes the monitored system; these are the simulator'
 | `set_aces` / `grant` | `aces` / `sid`, `mask`, `kind`?, `who`? | the cluster's security descriptor |
 | `set_sd` | `prop`?, `readable_by`? | rename / remove (`null`) the descriptor property; `readable_by: "full"` → accounts without a full ACE get `0x80041003` when they select it (IT.9.9-4); `"none"` → nobody may |
 | `set_instances` | `cls`, `match`, `values` | any other change of a `root/MSCluster` class |
+| `clussvc_hidden` | `hidden`? | ClusSvc's own service descriptor gives the account no read ACE: `Win32_Service` leaves ClusSvc out for every account but `domain_admin`, on every node (0 rows, no fault; owner finding 3) |
 | `set_class_access` | `cls`, `readable_by` (`all` \| `full`) | who may enumerate that class (`full`: full cluster access only) |
 
 ## Control APIs

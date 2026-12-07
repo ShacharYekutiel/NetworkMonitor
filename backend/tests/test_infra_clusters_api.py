@@ -141,6 +141,33 @@ def test_about_when_the_cluster_class_is_denied() -> None:
     )
 
 
+def test_preview_warns_when_clussvc_is_not_visible() -> None:
+    """Owner finding 3: cluster_service answered ok with 0 rows on a cluster node — ClusSvc's
+    own service descriptor hides it from the account. The preview says so (the fix in words)
+    instead of a silent 0; nothing when it is listed or the query did not answer."""
+    nodes = QueryResult("nodes", 0, "ok", rows=[{"Name": "N1"}])
+    hidden = {"nodes": nodes, "cluster_service": QueryResult("cluster_service", 0, "ok", rows=[])}
+    (w,) = cluster_bind.extra_warnings(hidden)
+    assert "ClusSvc" in w and "sc.exe sdshow ClusSvc" in w
+    seen = {
+        "nodes": nodes,
+        "cluster_service": QueryResult("cluster_service", 0, "ok", rows=[{"Name": "ClusSvc"}]),
+    }
+    assert cluster_bind.extra_warnings(seen) == []
+    assert (
+        cluster_bind.extra_warnings(
+            {"nodes": nodes, "cluster_service": QueryResult("cluster_service", 0, "denied")}
+        )
+        == []
+    )
+    assert (
+        cluster_bind.extra_warnings(
+            {"cluster_service": QueryResult("cluster_service", 0, "ok", rows=[])}
+        )
+        == []
+    )
+
+
 def test_created_nodes_dns_suffix() -> None:
     from netmon.infra.servers import cluster as cs
 
