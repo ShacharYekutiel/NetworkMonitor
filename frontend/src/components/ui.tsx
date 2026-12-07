@@ -617,8 +617,13 @@ export const th =
   'whitespace-nowrap border-b border-line px-3.5 pb-2.5 pt-3 text-start text-[12.5px] font-medium text-ink-muted first:ps-5 last:pe-5';
 export const td =
   'border-b border-line px-3.5 py-3 align-middle transition-colors first:ps-5 last:pe-5';
-/** A selected table row (prototype .tbl tr.sel) and a row with an error (tr.bad). */
-export const TR_SELECTED = '[&>td]:bg-chip';
+/**
+ * A selected table row (prototype .tbl tr.sel) and a row with an error (tr.bad). The selection tint
+ * (the translucent --chip) is laid over each cell's own background as an image, never in place of
+ * it: a pinned (sticky, opaque) actions cell stays opaque, so the columns scrolling under it do not
+ * show through its buttons (owner test round, release-infra f4763057: the VM list's Promote).
+ */
+export const TR_SELECTED = '[&>td]:bg-[image:linear-gradient(var(--chip),var(--chip))]';
 export const TR_BAD = '[&>td]:bg-status-down-soft';
 
 /** Left-to-right isolate for numbers, IPs, hostnames and URLs inside RTL text. */
