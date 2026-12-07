@@ -1656,6 +1656,40 @@ def _sc(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return r
 
 
+# `sc.exe start` returns when StartService does: the SCM waits for the service process to
+# connect its dispatcher for up to ServicesPipeTimeout (30 s by default), then fails it with
+# 1053. Our command bound was the same 30 s, so a slow start (an interpreter's cold start plus a
+# virtual account's first logon on a loaded runner) was killed by us before the SCM could say
+# why. The bound is set above the SCM's own wait so the SCM reports the outcome itself.
+SC_START_TIMEOUT_S = 45.0
+SCM_EVENT_IDS = (7000, 7009, 7011, 7022, 7023, 7031, 7038, 7041)
+
+
+def _scm_diag(name: str, res: Path) -> str:
+    """What the SCM and the service left behind, for a failure message: `sc query` / `sc qc`,
+    the System log's Service Control Manager events (7000 / 7009 / 7011 …, newest 10), and the
+    service script's own markers. Read-only and bounded; a part that fails says so."""
+    out: list[str] = []
+
+    def part(title: str, args: list[str]) -> None:
+        try:
+            r = _win_cmd(args)
+            out.append(f"--- {title} (rc {r.returncode})\n{r.stdout}{r.stderr}")
+        except pytest.fail.Exception as e:  # its own bound: say so, keep the rest
+            out.append(f"--- {title}: {e}")
+
+    part("sc query", ["sc.exe", "query", name])
+    part("sc qc", ["sc.exe", "qc", name])
+    ids = " or ".join(f"EventID={i}" for i in SCM_EVENT_IDS)
+    xpath = f"*[System[Provider[@Name='Service Control Manager'] and ({ids})]]"
+    part("System log, SCM events", ["wevtutil", "qe", "System", f"/q:{xpath}", "/c:10",
+                                     "/rd:true", "/f:text"])  # fmt: skip
+    for marker in ("started", "dispatcher_error", "error", "whoami"):
+        f = res / f"{marker}.json"
+        out.append(f"--- {marker}.json: {f.read_text() if f.exists() else '(absent)'}")
+    return "\n".join(out)
+
+
 def _q(path: str) -> str:
     return f'"{path}"' if " " in path else path
 
@@ -1784,6 +1818,10 @@ SERVICE_PY = textwrap.dedent(
     from ctypes import wintypes as w
 
     NAME, RES, DATA, PIPE = sys.argv[1:5]
+    # first thing: when the interpreter got here (diagnoses a start that outlives the SCM's
+    # wait: a slow first logon / interpreter start, or never started at all)
+    with open(os.path.join(RES, "started.json"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(__import__("time").time()))
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -1952,13 +1990,19 @@ def test_spike5_virtual_account_service_runs_isolated(record_property) -> None: 
             for line in (base / "rights.inf").read_text(encoding="utf-16").splitlines():
                 if line.startswith("SeServiceLogonRight"):
                     record_property("SeServiceLogonRight", line)
-        _sc("start", name)
+        try:
+            r = _win_cmd(["sc.exe", "start", name], timeout=SC_START_TIMEOUT_S)
+        except pytest.fail.Exception as e:
+            pytest.fail(f"{e}\n{_scm_diag(name, res)}")
+        assert r.returncode == 0, (
+            f"sc.exe start {name}: {r.stdout}{r.stderr}\n{_scm_diag(name, res)}"
+        )
         for _ in range(150):
             if "RUNNING" in _sc("query", name).stdout:
                 break
             time.sleep(0.2)
         else:
-            raise AssertionError(_sc("query", name, check=False).stdout)
+            raise AssertionError(_scm_diag(name, res))
         assert json.loads(_wait_file(res / "whoami.json")) == f"nt service\\{name.lower()}"
         assert json.loads(_wait_file(res / "data_read.json")) == "denied"
         assert json.loads(_wait_file(res / "pipe.json")) == "listening"
