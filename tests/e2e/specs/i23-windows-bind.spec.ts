@@ -231,9 +231,12 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     const sent = (await simLog(sim!)).filter((e) => e.op === 'enumerate' || e.op === 'invoke');
     // the privilege plan (infra/winrm/privileges.py): CheckAccess, the local groups, the OS line of the report, and
     // (S4-02, § IT.9.5) the cluster's security descriptor — on a server that is not a cluster node one read of
-    // root/MSCluster MSCluster_Cluster that answers "not a cluster"
+    // root/MSCluster MSCluster_Cluster that answers "not a cluster"; and (owner 2026-12-07) the service-list probe,
+    // Win32_Service Name and StartMode only — never the collection's service query (DisplayName, State, …)
     const PRIVILEGE_CLASSES = ['Win32_Group', 'Win32_GroupUser', 'Win32_OperatingSystem', 'MSCluster_Cluster'];
-    const other = sent.filter((e) => !(e.op === 'invoke' && e.wmi_method === 'CheckAccess') && !PRIVILEGE_CLASSES.includes(e.class));
+    const probe = (e: any) => e.class === 'Win32_Service' && /^SELECT Name,\s*StartMode FROM Win32_Service$/i.test((e.wql ?? '').trim());
+    const other = sent.filter((e) => !(e.op === 'invoke' && e.wmi_method === 'CheckAccess') && !PRIVILEGE_CLASSES.includes(e.class) && !probe(e));
+    expect(sent.filter(probe).length, 'one service-list probe').toBe(1);
     expect(other.map((e) => `${e.op} ${e.class ?? e.wmi_method}`), 'only the privilege calls (no collection query)').toEqual([]);
     const sd = sent.filter((e) => e.class === 'MSCluster_Cluster');
     expect(sd.every((e) => /Security_?Descriptor/.test(e.wql ?? '')), 'the cluster read is the descriptor read only').toBe(true);
