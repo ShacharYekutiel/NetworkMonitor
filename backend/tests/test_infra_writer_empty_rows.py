@@ -103,6 +103,9 @@ def test_which_shipped_sensors_change() -> None:
         "windows_app_generic.eventlog",
         "windows_app_generic.processes",
         "windows_failover_cluster.cluster_events",  # S4: error / warning counts, 0 events is data
+        # owner's DAG preview (v2): quorum counts the nodes (MSCluster_Node) — a node query that
+        # answers no node is down (down_min 1); a failed query still says "no data"
+        "windows_failover_cluster.quorum",
         "windows_server.eventlog_application",
         "windows_server.eventlog_system",
     ], changed
