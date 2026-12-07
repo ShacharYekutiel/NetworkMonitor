@@ -310,7 +310,7 @@ export function DbTestDialog({
                 <SqlAboutText about={r.about} />
               </p>
             )}
-            <TestSteps steps={r.steps} testId="db-test-steps" />
+            <TestSteps steps={r.steps} testId="db-test-steps" privileges={r.privileges} />
             <PrivilegeReportView report={r.privileges} source="db" />
           </div>
         )}
