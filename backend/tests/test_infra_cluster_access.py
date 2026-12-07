@@ -160,6 +160,8 @@ def _handler(profile: str, seen: list[str]) -> Any:
             )
         if "FROM Win32_Group " in what or what.endswith("FROM Win32_Group"):
             return _items()
+        if "FROM Win32_Service" in what:  # the services probe of every WinRM check (§ 3.1)
+            return _items({"Name": "ClusSvc", "StartMode": "Auto"})
         if "FROM Win32_UserAccount" in what:
             return _items({"Domain": "CORP", "Name": "svc-cluster", "SID": ACCOUNT})
         if "FROM MSCluster_Cluster" in what:
