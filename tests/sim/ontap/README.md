@@ -49,8 +49,8 @@ unhealthy with a 3-day lag) and 12 EMS events (9 of severity emergency / alert /
 | Release | Differences (synthetic choices for the tests, **not** facts about ONTAP) |
 |---|---|
 | 9.8 | no `metric.*` (cluster, nodes, aggregates, volumes) and no `ha.takeover_check`: asking for them → `400` |
-| 9.12.1 | everything above; the account's role at the top level (`role.name`) |
-| 9.19.1 | as 9.12.1, but the account's role per application (`applications[].role.name`); `role.name` is a known field with no value |
+| 9.12.1 | everything above except `ha.takeover_check` (→ `400`, as the owner's 9.12.1P5 answered on 2026-12-07); the account's role at the top level (`role.name`) |
+| 9.19.1 | as 9.12.1 with `ha.takeover_check`, but the account's role per application (`applications[].role.name`); `role.name` is a known field with no value |
 
 ### Serving a capture (S2-Q4)
 

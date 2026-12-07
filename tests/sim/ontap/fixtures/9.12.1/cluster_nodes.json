@@ -31,10 +31,6 @@
     ],
     "takeover": {
      "state": "not_attempted"
-    },
-    "takeover_check": {
-     "reasons": [],
-     "takeover_possible": true
     }
    },
    "location": "qa-rack-1",
@@ -106,12 +102,6 @@
     ],
     "takeover": {
      "state": "not_attempted"
-    },
-    "takeover_check": {
-     "reasons": [
-      "partner_waiting"
-     ],
-     "takeover_possible": false
     }
    },
    "location": "qa-rack-1",

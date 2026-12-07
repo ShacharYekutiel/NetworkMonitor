@@ -7,7 +7,7 @@
 # query "not supported on this version" (HTTP 400 on `fields` → not_present).
 schema: 2
 id: netapp_ontap
-version: 2
+version: 3
 vendor: netapp
 verified: false
 verified_note: "Checked against the ONTAP REST mock (synthetic fixtures) only; not yet against a real cluster"
@@ -168,21 +168,41 @@ queries:
       - {field: ha_partner, json_pointer: /ha/partners/0/name}
       - {field: takeover_state, json_pointer: /ha/takeover/state}
       - {field: giveback_state, json_pointer: /ha/giveback/state}
-  # a separate small query: `ha.takeover_check` is not known to every release (9.8 refuses it)
+  # a separate small query: `ha.takeover_check` is not known to every release — the owner's
+  # 9.12.1P5 answers 400 to it (2026-12-07). Its appearance release is not verified (9.13.1 or
+  # 9.14.1 as the team remembers the reference), so it is asked from 9.14.1 only; older releases
+  # derive the answer from `ha.takeover.state` (documented 9.6+, read fine on 9.12.1P5):
+  # not_possible → false, not_attempted → true, a takeover under way / done / failed → null
+  # (the nodes set's Takeover channel reports those).
   - id: takeover_check
     name: {en: "Takeover check", he: "בדיקת השתלטות"}
     interval_s: 60
     timeout_s: 60
-    kind: rest_get
-    login: basic
-    path: /api/cluster/nodes
-    select: [name, uuid, ha.takeover_check.takeover_possible]
-    rows: /records
-    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
-    extract:
-      - {field: uuid, json_pointer: /uuid}
-      - {field: name, json_pointer: /name}
-      - {field: takeover_possible, json_pointer: /ha/takeover_check/takeover_possible}
+    variants:
+      - when: {version: ">=9.14.1"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/cluster/nodes
+        select: [name, uuid, ha.takeover_check.takeover_possible]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: takeover_possible, json_pointer: /ha/takeover_check/takeover_possible}
+      - when: {version: ">=9.6"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/cluster/nodes
+        select: [name, uuid, ha.takeover.state]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: takeover_possible, json_pointer: /ha/takeover/state, convert: {map: {not_possible: false, not_attempted: true}}}
   - id: node_health
     name: {en: "Node hardware", he: "חומרת הצמתים"}
     interval_s: 60

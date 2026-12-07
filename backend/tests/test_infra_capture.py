@@ -241,7 +241,7 @@ QUERIES: list[tuple[str, str, list[str], bool, dict[str, Any]]] = [
     (
         "takeover_check",
         "/api/cluster/nodes",
-        [*NODE, "ha.takeover_check.takeover_possible"],
+        [*NODE, "ha.takeover.state"],  # the 9.12.1 variant (9.12.1P5 refuses takeover_check)
         True,
         {},
     ),
@@ -367,9 +367,7 @@ async def test_capture_of_the_mock_is_sanitised_and_round_trips(
     )
     # the two node queries are merged into one record per node
     nodes = eps["/api/cluster/nodes"]["records"]
-    assert len(nodes) == 2 and all(
-        "takeover_check" in n["ha"] and "serial_number" in n for n in nodes
-    )
+    assert len(nodes) == 2 and all("takeover" in n["ha"] and "serial_number" in n for n in nodes)
     assert {n["serial_number"] for n in nodes} == {"SERIAL-0001", "SERIAL-0002"}
     assert len(eps["/api/support/ems/events"]["records"]) == 9
 

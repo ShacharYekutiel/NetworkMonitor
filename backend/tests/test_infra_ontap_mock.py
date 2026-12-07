@@ -177,7 +177,11 @@ def test_fields_reduction_default_keys_and_unknown_field_400(ontap_mock: OntapMo
     ("release", "path", "fields", "status"),
     [
         ("9.8", "/api/cluster/nodes", "name,ha.takeover_check.takeover_possible", 400),
-        ("9.12.1", "/api/cluster/nodes", "name,ha.takeover_check.takeover_possible", 200),
+        # the owner's 9.12.1P5 refuses it (2026-12-07): the mock's 9.12.1 does too
+        ("9.12.1", "/api/cluster/nodes", "name,ha.takeover_check.takeover_possible", 400),
+        ("9.19.1", "/api/cluster/nodes", "name,ha.takeover_check.takeover_possible", 200),
+        ("9.8", "/api/cluster/nodes", "name,ha.enabled,ha.takeover.state", 200),
+        ("9.12.1", "/api/cluster/nodes", "name,ha.enabled,ha.takeover.state", 200),
         ("9.8", "/api/storage/aggregates", "name,metric.iops.total", 400),
         ("9.8", "/api/cluster", "metric.latency.total", 400),
         ("9.19.1", "/api/cluster", "metric.latency.total", 200),
