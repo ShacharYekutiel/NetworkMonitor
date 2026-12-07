@@ -77,6 +77,12 @@ WARNINGS: dict[str, dict[str, str]] = {
         "en": "The list of services could not be read.",
         "he": "לא ניתן לקרוא את רשימת השירותים.",
     },
+    "services_denied": {
+        "en": "The list of services could not be read: access denied (the Service Control "
+        "Manager; read-access guide, section 3.1).",
+        "he": "לא ניתן לקרוא את רשימת השירותים: הגישה נדחתה (מנהל השירותים, Service Control "
+        "Manager; מדריך הרשאות הקריאה, סעיף 3.1).",
+    },
     "cluster_failed": {
         "en": "The cluster could not be read through the seed: {detail}",
         "he": "לא ניתן לקרוא את האשכול דרך צומת ההתחלה: {detail}",
