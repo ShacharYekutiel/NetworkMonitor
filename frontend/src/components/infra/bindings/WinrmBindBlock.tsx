@@ -14,10 +14,11 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { BindingSupport, VersionStatus } from '../../../api/infra';
+import type { L10n } from '../../../api/dashboards';
 import type { WinrmBindBody, WinrmPreview, WinrmService } from '../../../api/infraServers';
 import type { SetCap } from '../../../api/infraStorage';
 import { useAuth } from '../../../hooks/auth';
-import { useInfraT } from '../../../i18n/infra';
+import { serverText, useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { Banner } from '../../kit';
 import { StatusGlyph } from '../../Status';
@@ -195,6 +196,7 @@ export function WinrmBindBlock({
   privilegesChanged,
   services,
   onServices,
+  setNames,
 }: {
   preview: WinrmPreview;
   /** the preview's version status and vendor support (BindingPreview top level) */
@@ -207,6 +209,11 @@ export function WinrmBindBlock({
   /** the `services` parameter's names (the picker is shown when the preview lists services) */
   services?: string[];
   onServices?: (names: string[]) => void;
+  /**
+   * the template's own en / he set names (`BindingPreview.sets[].name`): a set this build has no
+   * `s3.set.<id>` text for is named by them, never by its raw id (owner, Server 2025: `adapters`)
+   */
+  setNames?: Record<string, L10n | null | undefined>;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -298,7 +305,10 @@ export function WinrmBindBlock({
           <ul className="m-0 grid list-none gap-1.5 p-0 text-[14px]">
             {sets.map((s) => {
               const c = p.counts[s];
-              const name = ti(`s3.set.${s}`, { defaultValue: s });
+              const name =
+                ti(`s3.set.${s}`, { defaultValue: '' }) ||
+                serverText('', setNames?.[s], i18n.language) ||
+                s;
               return (
                 <li
                   key={s}
