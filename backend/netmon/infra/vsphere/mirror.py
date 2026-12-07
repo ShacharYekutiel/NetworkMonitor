@@ -7,8 +7,10 @@
   `WaitForUpdatesEx(version, maxWaitSeconds=0)` — each call returns at once with only what
   changed — looping while the update set is `truncated` (vcsim truncates at about 100 objects
   per call). A grown path union rebuilds the filter (a full read); `InvalidCollectorVersion`
-  too. A path the server refuses (`InvalidProperty`) is dropped from the union and reported to
-  the queries that asked for it.
+  too. A path going into a subtype of its declared type is asked for through its declared root
+  (`spec_paths`; a real server refuses the subtype path, vcsim does not). A path the server
+  refuses (`InvalidProperty`) is dropped from the union and reported to the queries that asked
+  for it; the rest of the filter is created without it.
 - `Mirror` is pure: it applies `enter` / `modify` / `leave` entries (`Entry`, built from the
   update set in the waiter's thread) to `ref → {wsdl type, props}`, flattens each touched
   object into its `InventoryObject` (attributes of data-model § `infra_objects`, derived ones
@@ -37,7 +39,7 @@ from netmon.infra.collector.interface import (
     Row,
     clip_cell,
 )
-from netmon.infra.vsphere import attrs
+from netmon.infra.vsphere import attrs, schema
 
 VIEW_TYPES = (
     "VirtualMachine",
@@ -49,7 +51,6 @@ VIEW_TYPES = (
     "ResourcePool",  # vApps included (subtype)
 )
 WAIT_MAX_OBJECT_UPDATES = 1000
-MAX_FILTER_RETRIES = 16  # InvalidProperty: drop the refused path and retry
 # ComputeResource (a standalone host's) has no cluster configuration: only these paths
 _COMPUTE_PATHS = ("summary.numHosts", "summary.numEffectiveHosts", "overallStatus")
 
@@ -99,6 +100,20 @@ def query_paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
     if fields.get("list"):
         paths.append(str(fields["list"]))
     return {str(fields.get("type")): paths}
+
+
+def spec_paths(pv: Any, paths: Mapping[str, Iterable[str]]) -> dict[str, dict[str, list[str]]]:
+    """Per type, the paths a `PropertySpec` carries → the logical paths read through each.
+    A path going into a subtype of its declared type (`configurationEx.dasConfig.enabled`,
+    `info.nas.remoteHost`) is asked for through its declared root (`configurationEx`, `info`),
+    which a real PropertyCollector accepts; the rest is read client-side (`_prop`,
+    `attrs.read_path`). See `schema.collector_path`."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for w, ps_ in paths.items():
+        m = out.setdefault(w, {})
+        for p in ps_:
+            m.setdefault(schema.collector_path(pv, w, p), []).append(p)
+    return out
 
 
 # ------------------------------------------------------------------ the mirror (pure)
@@ -474,7 +489,10 @@ class Waiter:
         )
         self.pc = content.propertyCollector.CreatePropertyCollector()
         want = {w: [p for p in ps_ if (w, p) not in self.refused] for w, ps_ in paths.items()}
-        for _ in range(MAX_FILTER_RETRIES):
+        asked = spec_paths(pv, want)
+        # each refusal drops at least one asked path: this always ends (no fixed budget, which
+        # used to leave the collector without a filter - an empty inventory - when exhausted)
+        for _ in range(sum(len(m) for m in asked.values()) + 1):
             spec = ps.FilterSpec(
                 objectSet=[
                     ps.ObjectSpec(
@@ -488,22 +506,27 @@ class Waiter:
                     )
                 ],
                 propSet=[
-                    ps.PropertySpec(type=getattr(vim, w), pathSet=list(p))
-                    for w, p in want.items()
-                    if p
+                    ps.PropertySpec(type=getattr(vim, w), pathSet=list(m))
+                    for w, m in asked.items()
+                    if m
                 ],
             )
             try:
                 self.pc.CreateFilter(spec, partialUpdates=False)
                 break
             except vmodl.query.InvalidProperty as exc:
+                # one refused path is dropped (with the logical paths read through it) and
+                # reported to the queries that asked for it; the other paths, types and
+                # queries keep their data
                 bad = str(getattr(exc, "name", "") or "")
-                hit = [(w, p) for w, ps_ in want.items() for p in ps_ if p == bad]
+                hit = [w for w, m in asked.items() if bad in m]
                 if not hit or bad in attrs.COMMON_PATHS:
                     raise
-                for w, p in hit:
-                    self.refused.add((w, p))
-                    want[w] = [x for x in want[w] if x != p]
+                for w in hit:
+                    for p in asked[w].pop(bad):
+                        self.refused.add((w, p))
+        else:  # unreachable: every try drops a path
+            raise CollectFailure("the inventory filter could not be created", step="query")
         self.paths = dict(paths)
         self.version = ""
 
