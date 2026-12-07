@@ -118,6 +118,78 @@ describe('[dash-D1] kiosk: slow scroll', () => {
   });
 });
 
+describe('[dash-D1] kiosk: the space above the frame changes while the wall runs', () => {
+  // CI 2026-12-07 (i13, 1280×720): the header wrapped (the clock on a row of its own) after the frame
+  // had measured its height; the frame kept it and the page itself grew by that row (785 px tall).
+  it('re-measured when the header above wraps and unwraps, or a banner comes and goes', async () => {
+    layout(2000, 800);
+    let top = 200; // the frame's top in the window
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.testid === 'kiosk-fit'
+        ? ({ top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top } as DOMRect)
+        : rect.call(this);
+    });
+    // jsdom has no ResizeObserver: one that the test triggers for an element
+    const observers: { cb: ResizeObserverCallback; els: Set<Element> }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        els = new Set<Element>();
+        constructor(public cb: ResizeObserverCallback) {
+          observers.push(this);
+        }
+        observe(e: Element) {
+          this.els.add(e);
+        }
+        unobserve(e: Element) {
+          this.els.delete(e);
+        }
+        disconnect() {
+          this.els.clear();
+        }
+      },
+    );
+    const resized = (el: Element) =>
+      act(() => {
+        for (const o of observers) if (o.els.has(el)) o.cb([], o as unknown as ResizeObserver);
+      });
+    render(
+      <div data-testid="kiosk">
+        <header data-testid="hdr">clock</header>
+        <section>
+          <h2>name</h2>
+          <KioskFitFrame display="scroll">x</KioskFitFrame>
+        </section>
+      </div>,
+    );
+    const f = screen.getByTestId('kiosk-fit');
+    expect(f.style.height).toBe('600px');
+    top = 265; // the header wrapped
+    resized(screen.getByTestId('hdr'));
+    expect(f.style.height).toBe('535px');
+    top = 200; // one row again
+    resized(screen.getByTestId('hdr'));
+    expect(f.style.height).toBe('600px');
+    // a banner above the dashboard (the stale-data warning), then gone
+    const banner = document.createElement('div');
+    top = 280;
+    await act(async () => {
+      screen.getByTestId('kiosk').insertBefore(banner, f.parentElement);
+      await Promise.resolve();
+    });
+    expect(f.style.height).toBe('520px');
+    top = 200;
+    await act(async () => {
+      banner.remove();
+      await Promise.resolve();
+    });
+    expect(f.style.height).toBe('600px');
+  });
+});
+
 describe('[dash-D1] kiosk rotation and slow scroll', () => {
   const def = mkDefinition([mkWidget('v', 'value', 0, 0, 3, 2)]);
   const view = (n: number): KioskViewD1 & Record<string, unknown> => ({
