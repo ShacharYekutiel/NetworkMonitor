@@ -94,6 +94,9 @@ MAX_VARIANTS = 10
 MAX_CHANNELS = 64
 MAX_ATTRIBUTES = 16
 MAX_RULES = 20
+# a query's `timeout_s` when the template gives none (1-120); the collector, the bind preview
+# and the capture harness read the snapshot's value and fall back to this one
+QUERY_TIMEOUT_DEFAULT_S = 30
 MAX_RULE_LISTS = 10
 MAX_RULE_LIST_VALUES = 500
 MAX_REGEX = 200
@@ -1204,7 +1207,9 @@ def _queries(
             # IT-X8: what the target's administrator grants when the query is denied
             "grant": _opt_text(d.get("grant"), join(path, "grant"), 1, 300),
             "interval_s": lib._int(d["interval_s"], join(path, "interval_s"), 10, 86400),
-            "timeout_s": lib._int(d.get("timeout_s", 30), join(path, "timeout_s"), 1, 120),
+            "timeout_s": lib._int(
+                d.get("timeout_s", QUERY_TIMEOUT_DEFAULT_S), join(path, "timeout_s"), 1, 120
+            ),
         }
         if "variants" in d:
             lib._keys(d, path, QUERY_VARIANT_KEYS, ())

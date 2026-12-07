@@ -66,6 +66,7 @@ from netmon.infra.collector.interface import (
 from netmon.infra.collector.sessions import SessionPool, utc_iso
 from netmon.infra.collector.writer import ResultWriter, Target, WriteItem, apply_batch
 from netmon.infra.kinds import synthetic
+from netmon.templates.schema2 import QUERY_TIMEOUT_DEFAULT_S
 
 log = logging.getLogger("netmon.infra.collector")
 
@@ -344,7 +345,7 @@ def plan_binding(
             kind=eff["kind"],
             fields=fields,
             variant=variant if q.get("variants") else None,
-            timeout_s=float(q.get("timeout_s") or 30),
+            timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
         )
         units.append(
             Unit(
@@ -429,7 +430,7 @@ def plan_detached(s: Any, device: DeviceRef) -> Unit | None:
         kind=str(q["kind"]),
         fields=dict(q.get("fields") or {}),
         variant=q.get("variant"),
-        timeout_s=float(q.get("timeout_s") or 30),
+        timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
     )
     return Unit(
         key=("d", s.id),

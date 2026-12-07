@@ -32,6 +32,7 @@ from netmon.infra.collector.interface import (
     clip_message,
 )
 from netmon.infra.sets.plan import preview_counts
+from netmon.templates.schema2 import QUERY_TIMEOUT_DEFAULT_S
 
 PREVIEW_DEADLINE_S = 60.0  # api.md: "at most 60 s" (a contract value)
 
@@ -171,7 +172,7 @@ def _resolved(q: Mapping[str, Any], variant: int | None, binding_id: int) -> Res
         kind=eff["kind"],
         fields=dict(eff["fields"] or {}),
         variant=variant if q.get("variants") else None,
-        timeout_s=float(q.get("timeout_s") or 30),
+        timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
     )
 
 
