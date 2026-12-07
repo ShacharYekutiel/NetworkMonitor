@@ -402,6 +402,24 @@ def _forecast(s: Any, tdef: Any) -> dict[str, Any]:
     return {} if out is None else {"forecast": out}
 
 
+def _message_l10n(s: Any) -> dict[str, Any]:
+    from netmon.infra import sensor_texts
+
+    if not sensor_texts.is_infra_sensor(getattr(s, "config", None)):
+        return {}
+    return {"status_message_l10n": status_message_l10n_of(s)}
+
+
+def status_message_l10n_of(s: Any) -> dict[str, str] | None:
+    """`Sensor.status_message_l10n` (api.md): `{en, he}` of an infra sensor's stored message,
+    read back at read time (netmon.infra.sensor_texts); None for other sensors / messages."""
+    from netmon.infra import sensor_texts
+
+    if not sensor_texts.is_infra_sensor(getattr(s, "config", None)):
+        return None
+    return sensor_texts.status_message_l10n(getattr(s, "status_message", None))
+
+
 def sensor_out(
     s: Any,
     device_name: str,
@@ -438,6 +456,9 @@ def sensor_out(
         "enabled": s.enabled,
         "status": s.status,
         "status_message": s.status_message,
+        # ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (read time);
+        # the key only on an infra sensor (a network sensor's object is unchanged)
+        **_message_l10n(s),
         "last_check_at": iso(s.last_check_at),
         "last_status_change_at": iso(s.last_status_change_at),
         "primary_channel": _primary_channel(s, tdef),

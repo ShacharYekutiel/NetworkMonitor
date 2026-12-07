@@ -532,6 +532,8 @@ export type Sensor = {
   enabled: boolean;
   status: Status;
   status_message: string;
+  /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
+  status_message_l10n?: L10n | null;
   last_check_at: string | null;
   last_status_change_at: string | null;
   primary_channel: string;
@@ -701,6 +703,7 @@ export type TreeSensor = {
   enabled: boolean;
   status: Status;
   status_message: string;
+  status_message_l10n?: L10n | null; // finding 8 (infra sensors)
   primary_channel: string;
   primary_value: number | null;
   primary_unit: string;
@@ -1177,6 +1180,7 @@ export type WsMessage =
         device_id: number;
         status: Status;
         status_message: string;
+        status_message_l10n?: L10n | null; // finding 8 (infra sensors)
         last_check_at: string | null;
         status_changed: boolean;
         channels: { key: string; value: number | null; status: ChannelStatus }[];

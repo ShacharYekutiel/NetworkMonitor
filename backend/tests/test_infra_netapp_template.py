@@ -589,6 +589,15 @@ async def test_ems_failing_does_not_put_the_cluster_sensor_in_error(
         assert "503" not in (got["Cluster"]["status_message"] or ""), got["Cluster"]
         assert got["EMS events"]["status"] == "down", got["EMS events"]
         assert "503" in got["EMS events"]["status_message"], got["EMS events"]
+        # finding 8: the message in both languages (the server's detail verbatim)
+        r = await storage.get(f"/api/sensors?device_id={dev}")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        items = body["items"] if isinstance(body, dict) else body
+        ems = next(x for x in items if x["name"] == "EMS events")
+        assert ems["status_message_l10n"]["en"] == ems["status_message"]
+        assert ems["status_message_l10n"]["he"].startswith("השאילתה נכשלה ("), ems
+        assert "503" in ems["status_message_l10n"]["he"]
     finally:
         ontap_mock.clear_faults()
         rt.infra_collector = old
