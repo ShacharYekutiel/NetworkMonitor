@@ -81,7 +81,7 @@ test('apply "Generic SNMP device" from the device page -> created/skipped summar
   await expect(result).not.toContainText('Gi1/0/3'); // oper down
   await expect(result).not.toContainText('probe_failed'); // translated reason
   await result.getByRole('button', { name: 'Close' }).last().click();
-  await expect(page.getByRole('link', { name: 'Gi1/0/1' })).toBeVisible(); // device sensor list refreshed
+  await expect(page.getByTestId('sensor-table').getByRole('link', { name: 'Gi1/0/1' })).toBeVisible(); // device sensor list refreshed (the same sensor may also be listed as a problem)
 
   const sensors = (await api.get(`/api/sensors?device_id=${switchId}&page_size=1000`)).items;
   expect(sensors.map((s: any) => s.name).sort()).toEqual(['Gi1/0/1', 'Gi1/0/2', 'Ping', 'System']);
