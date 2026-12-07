@@ -5539,6 +5539,8 @@ type ViewPage = { binding_id: number | null; template: string; view: string; tit
   rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
           status: Status | null; since: string | null;
           cell_status: Record<string, "up" | "warning" | "down" | "unknown">;      // IT-X12, additive (below)
+          cell_forecast: Record<string, { state: "not_enough_data" | "not_growing" | "too_noisy" | "no_capacity";
+                                          days_of_data: number; min_days: number }>; // ontap-views, additive (below)
           present: boolean }[];              // ratified 3f1b0b2, additive (below)
   total: number; capped: boolean;            // capped: more than infra_view_max_rows matched
   next_cursor: string | null; prev_cursor: string | null };
@@ -5556,6 +5558,14 @@ type ViewPage = { binding_id: number | null; template: string; view: string; tit
 // sensor (`instance_sets[].sensor.channels[].unit`); every other column, and an empty declared unit, → null. Read in
 // the view-definition statement (no extra statement). Lets kiosks (which have no template-detail endpoint) show
 // "87.5%" like signed-in users; dashboard view tables pass it through, column choice included.
+// cell_forecast (additive, ontap-views): why a `forecast_days` cell (e.g. `channel.days_to_full`) has no value. Always
+// present ({} when nothing applies; absent on an older server). A key is present only for a `channel.<k>` column of the
+// page whose cell is null, whose row has an instance sensor, and whose channel's last forecast evaluation
+// (`sensors.state.infra_forecast_state.<k>`, the same source as `Sensor.forecast`) has a state other than "ok":
+// `not_enough_data` (fewer than `min_days` daily points so far: `infra_forecast_min_days`, default 3, of the
+// `infra_forecast_window_days` window), `not_growing`, `too_noisy` or `no_capacity`. `days_of_data` / `min_days` as in
+// `Sensor.forecast`. A blanked address cell has no key. Read in the page statement (no extra statement). Object views
+// send {}; dashboard view tables pass it through, column choice included.
 // present (ratified, 3f1b0b2): `infra_instances.present`; false = the instance no longer exists in the monitored
 // system and is kept by its set's missing policy — so a row without a sensor can say "no longer exists" (a row with a
 // sensor already says it through its status). Read in the page statement.

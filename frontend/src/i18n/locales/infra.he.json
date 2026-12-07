@@ -687,7 +687,15 @@
       "empty": "אין שורות.",
       "rows_one": "שורה אחת",
       "rows_two": "שתי שורות",
-      "rows_other": "{{count}} שורות"
+      "rows_other": "{{count}} שורות",
+      "backedByAmbiguous": "תואם ליותר מאובייקט אחד; מוצג הראשון",
+      "forecast": {
+        "not_enough_data": "אין עדיין מספיק היסטוריה",
+        "not_enough_data_detail": "התחזית צריכה {{min}} ימים של היסטוריה; עד כה {{days}}",
+        "not_growing": "השימוש אינו גדל",
+        "too_noisy": "לא סדיר מכדי לחזות",
+        "no_capacity": "הקיבולת אינה ידועה"
+      }
     },
     "bind": {
       "none": "אין תבניות שירות ששויכו להתקן הזה.",

@@ -8,6 +8,7 @@ import { qkClusters } from '../api/infraClusters';
 import { qkSql } from '../api/infraSql';
 import { qkExchange } from '../api/infraExchange';
 import { qkVsphere } from '../api/infraVsphere';
+import type { Binding, ViewPage } from '../api/infra';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -202,6 +203,8 @@ export function applyLiveMessage(
       });
       batch.add(['history', d.id]);
       if (d.status_changed) batch.add(qk.dashboard);
+      // ontap-views: the Views tab's rows carry the instance sensors' status and channel values
+      scheduleViewRefetch(qc, d.device_id);
       break;
     }
     case 'event.created': {
@@ -715,6 +718,68 @@ export function applyPortsUpdated(
     void qc.invalidateQueries({ queryKey: ['port-detail'], refetchType: 'none' });
     scheduleArpRefetch(qc);
   }
+}
+
+/**
+ * ontap-views: delay of the refetch of a device's view tables after a `sensor.update` of that
+ * device. One collection writes its instance sensors in a few batches within about a second
+ * (e.g. 40 volume sensors at their first evaluation after a bind), so a burst ends in one request
+ * per open table instead of one per frame.
+ */
+export const VIEW_REFETCH_MS = 2_000;
+const viewTimers = new WeakMap<
+  QueryClient,
+  { timer: ReturnType<typeof setTimeout>; devices: Set<number> }
+>();
+
+/**
+ * The cached view pages (`['infra', 'view', bindingId, …]`) of a device: its bindings from the
+ * cached binding list (`['infra', 'bindings', deviceId]`, the Views tab's own source), plus any
+ * page whose rows belong to the device (a page fetched without that list, e.g. a card's table).
+ */
+export function deviceViewKeys(qc: QueryClient, deviceIds: Set<number>): QueryKey[] {
+  const bindingIds = new Set<number>();
+  for (const id of deviceIds)
+    for (const b of qc.getQueryData<{ items: Binding[] }>(['infra', 'bindings', id])?.items ?? [])
+      bindingIds.add(b.id);
+  const keys: QueryKey[] = [];
+  for (const [key, page] of qc.getQueriesData<ViewPage>({ queryKey: ['infra', 'view'] })) {
+    const bid = key[2];
+    if (
+      (typeof bid === 'number' && bindingIds.has(bid)) ||
+      page?.rows?.some((r) => deviceIds.has(r.device_id))
+    )
+      keys.push(key);
+  }
+  return keys;
+}
+
+/**
+ * ontap-views: a `sensor.update` of a device marks its view tables stale, VIEW_REFETCH_MS after
+ * the first frame of a burst (later frames of any device join it). Only open tables (active
+ * observers) refetch; closed ones refetch when they mount. Without it a table stayed on the
+ * page read at bind time — instance sensors still "unknown", channel cells empty — until a reload.
+ */
+export function scheduleViewRefetch(qc: QueryClient, deviceId: number): void {
+  const pending = viewTimers.get(qc);
+  if (pending) {
+    pending.devices.add(deviceId);
+    return;
+  }
+  const devices = new Set([deviceId]);
+  const timer = setTimeout(() => {
+    viewTimers.delete(qc);
+    for (const key of deviceViewKeys(qc, devices))
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+  }, VIEW_REFETCH_MS);
+  viewTimers.set(qc, { timer, devices });
+}
+
+/** Cancels a pending view refetch (socket stopped / tests). */
+export function cancelViewRefetch(qc: QueryClient): void {
+  const p = viewTimers.get(qc);
+  if (p) clearTimeout(p.timer);
+  viewTimers.delete(qc);
 }
 
 /** [2b-2] Delay of the refetch of open ports views after an ARP source's run. */

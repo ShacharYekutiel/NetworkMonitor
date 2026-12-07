@@ -226,6 +226,12 @@ export type UpgradePreview = {
 };
 
 export type CellStatus = 'up' | 'warning' | 'down' | 'unknown';
+/** ontap-views: a forecast cell's last evaluation when it gave no value (api.md `cell_forecast`). */
+export type CellForecast = {
+  state: 'not_enough_data' | 'not_growing' | 'too_noisy' | 'no_capacity';
+  days_of_data: number;
+  min_days: number;
+};
 export type ViewColumn = {
   field: string;
   title: L10n;
@@ -247,6 +253,11 @@ export type ViewPage = {
     since: string | null;
     /** IT-X12 (additive): the stored status of single `channel.<k>` cells; absent on an older server */
     cell_status?: Record<string, CellStatus>;
+    /**
+     * ontap-views (additive): why a forecast cell (`forecast_days`, e.g. `channel.days_to_full`) has
+     * no value yet; absent on an older server
+     */
+    cell_forecast?: Record<string, CellForecast>;
     /** ratified 3f1b0b2 (additive): false = the instance no longer exists; absent on an older server */
     present?: boolean;
   }[];

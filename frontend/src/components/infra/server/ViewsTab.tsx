@@ -9,6 +9,7 @@ import {
   infraApi,
   qkInfra,
   type Binding,
+  type CellForecast,
   type CellStatus,
   type ServiceTemplateDetail,
   type ViewPage,
@@ -91,19 +92,51 @@ function GoneMark() {
   );
 }
 
+const FORECAST_STATES = new Set(['not_enough_data', 'not_growing', 'too_noisy', 'no_capacity']);
+
+/**
+ * ontap-views: an empty forecast cell (`days_to_full`) says why in muted text — "Not enough history
+ * yet" while fewer than `min_days` daily points exist (the tooltip says how many so far) — instead
+ * of "—". An unknown state (a newer server) keeps "—".
+ */
+function ForecastHint({ f }: { f: CellForecast }) {
+  const ti = useInfraT();
+  if (!FORECAST_STATES.has(f.state)) return <span className="text-ink-subtle">—</span>;
+  const detail =
+    f.state === 'not_enough_data'
+      ? ti('f0.views.forecast.not_enough_data_detail', {
+          min: formatNumber(f.min_days, 0),
+          days: formatNumber(f.days_of_data, 0),
+        })
+      : undefined;
+  return (
+    <span
+      data-testid="view-forecast-hint"
+      data-state={f.state}
+      title={detail}
+      className="text-[12px] text-ink-subtle"
+    >
+      {ti(`f0.views.forecast.${f.state}`)}
+    </span>
+  );
+}
+
 function Cell({
   field,
   v,
   address,
   unit,
   now,
+  forecast,
 }: {
   field: string;
   v: string | number | boolean | null;
   address: boolean;
   unit: string | undefined;
   now: number;
+  forecast?: CellForecast;
 }) {
+  if ((v === null || v === undefined) && forecast) return <ForecastHint f={forecast} />;
   if (v === null || v === undefined) return <span className="text-ink-subtle">—</span>;
   // the row's sensor status as the product's badge (glyph + localised word), never the raw word
   if (field === 'status' && typeof v === 'string' && ROW_STATUSES.has(v))
@@ -192,6 +225,7 @@ export function ViewPageRows({
                   address={c.address}
                   unit={units[c.field]}
                   now={now}
+                  forecast={r.cell_forecast?.[c.field]}
                 />
               </CellMark>
               {i === 0 && r.present === false && <GoneMark />}
@@ -226,6 +260,7 @@ export function ViewPageRows({
                       address={c.address}
                       unit={units[c.field]}
                       now={now}
+                      forecast={r.cell_forecast?.[c.field]}
                     />
                   </CellMark>
                   {i === 0 && r.present === false && (

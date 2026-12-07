@@ -386,3 +386,69 @@ describe('[infra-F0] server units (d0cbf51) and rows that no longer exist (3f1b0
     expect(screen.getByTestId('view-row-gone').textContent).toBe('כבר לא קיים');
   });
 });
+
+describe('ontap-views: why a forecast cell is empty (cell_forecast)', () => {
+  const nd = { state: 'not_enough_data', days_of_data: 1, min_days: 3 } as const;
+  const page = () => {
+    const p = viewPage({
+      columns: viewPage().columns.map((c) => ({
+        ...c,
+        unit: c.field === 'channel.used_pct' ? '%' : null,
+      })),
+    });
+    // row 2 has no value in channel.used_pct: the forecast state says why
+    p.rows[1] = { ...p.rows[1], cell_forecast: { 'channel.used_pct': nd } };
+    return p;
+  };
+
+  it('not_enough_data: muted "Not enough history yet" with the days in the tooltip; no key → "—"', () => {
+    routes();
+    const p = page();
+    p.rows.push({ ...p.rows[1], instance_id: 3, cell_forecast: {} });
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone={false} />
+      </DashWrap>,
+    );
+    const rows = screen.getAllByTestId('view-row');
+    const hint = within(rows[1]).getByTestId('view-forecast-hint');
+    expect(hint.textContent).toBe('Not enough history yet');
+    expect(hint.getAttribute('title')).toBe('The forecast needs 3 days of history; 1 so far');
+    expect(hint.className).toContain('text-ink-subtle');
+    expect(within(rows[0]).queryByTestId('view-forecast-hint')).toBeNull(); // a value wins
+    expect(within(rows[2]).queryByTestId('view-forecast-hint')).toBeNull();
+    expect(within(rows[2]).getAllByRole('cell')[3].textContent).toBe('—');
+  });
+
+  it('Hebrew, phone card, other states; an unknown state (newer server) stays "—"', async () => {
+    routes();
+    await i18n.changeLanguage('he');
+    const p = page();
+    p.rows.push({
+      ...p.rows[1],
+      instance_id: 3,
+      cell_forecast: { 'channel.used_pct': { ...nd, state: 'not_growing' } },
+    });
+    p.rows.push({
+      ...p.rows[1],
+      instance_id: 4,
+      cell_forecast: {
+        'channel.used_pct': { ...nd, state: 'later' as unknown as typeof nd.state },
+      },
+    });
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone />
+      </DashWrap>,
+    );
+    const cards = screen.getAllByTestId('view-card');
+    expect(within(cards[1]).getByTestId('view-forecast-hint').textContent).toBe(
+      'אין עדיין מספיק היסטוריה',
+    );
+    const ng = within(cards[2]).getByTestId('view-forecast-hint');
+    expect(ng.textContent).toBe('השימוש אינו גדל');
+    expect(ng.getAttribute('title')).toBeNull();
+    expect(within(cards[3]).queryByTestId('view-forecast-hint')).toBeNull();
+    expect(cards[3].textContent).toContain('—');
+  });
+});
