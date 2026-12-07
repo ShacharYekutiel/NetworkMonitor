@@ -909,6 +909,13 @@
       "ok": "Connection works ({{ms}} ms)",
       "passed": "passed",
       "failed": "failed",
+      "passedWarn": "passed, with a warning",
+      "privState": {
+        "read_only": "Read-only (as recommended)",
+        "excess": "More permissions than needed",
+        "unknown": "The permissions could not be read",
+        "not_checked": "The permissions were not checked"
+      },
       "step": {
         "resolve": "Name lookup",
         "connect": "Connection",

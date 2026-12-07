@@ -222,7 +222,7 @@ export function VsphereTestDialog({
                 </bdi>
               </p>
             )}
-            <TestSteps steps={r.steps} testId="vsphere-test-steps" />
+            <TestSteps steps={r.steps} testId="vsphere-test-steps" privileges={r.privileges} />
             <PrivilegeReportView report={r.privileges} />
           </div>
         )}
