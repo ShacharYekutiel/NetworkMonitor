@@ -120,6 +120,8 @@ async def create_group(body: GroupCreate, _: Admin, rt: RT, session: DB, ctx: Au
     if body.parent_id is not None and await session.get(Group, body.parent_id) is None:
         raise validation_error(["body", "parent_id"], "parent group does not exist")
     await _check_unique(session, body.parent_id, body.name, None)
+    # [1.9] root first: the parent device(s) FOR KEY SHARE before the new row
+    await deps.lock_dependency_roots(session, [body.dependency], groups=[body.parent_id])
     dep = ("inherit", None, None)
     if body.dependency is not None:
         dep = await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -166,11 +168,19 @@ async def get_group(group_id: int, _: Viewer, rt: RT, session: DB) -> dict:
 async def patch_group(
     group_id: int, body: GroupPatch, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    fields = body.model_fields_set
+    # [1.9] root first: the group, its new parent and the dependency parents (current and new)
+    # FOR KEY SHARE before the row is written (a move flushes it first, and every later write
+    # of the row re-checks its foreign keys, the parent device's included)
+    await deps.lock_dependency_roots(
+        session,
+        [body.dependency if "dependency" in fields else None],
+        groups=[group_id, body.parent_id if "parent_id" in fields else None],
+    )
     g = await session.get(Group, group_id)
     if g is None:
         raise not_found("Group")
     before = await _audit_values(session, g)
-    fields = body.model_fields_set
     new_parent = body.parent_id if "parent_id" in fields else g.parent_id
     new_name = body.name.strip() if "name" in fields and body.name else g.name
     if "parent_id" in fields and new_parent is not None:

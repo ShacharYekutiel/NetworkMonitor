@@ -88,7 +88,14 @@ sensors → `alert_state`, `device_incidents`, `DELETE sensors` (DELETE /api/sen
    Before, a device delete of the sensor's device (dependent row, then the device) or a dependency write
    (dependent row, then the sensor's foreign key) deadlocked with the sensor delete
    (`tests/test_next_dependency_sensor_lock_order.py`). A device depends on one sensor, so two deletes of
-   different sensors never share a dependent;
+   different sensors never share a dependent. **[1.9] Dependency writers** (`POST /api/devices/dependencies`,
+   `POST` / `PATCH /api/devices`, `POST` / `PATCH /api/groups`) lock, in this roots step and before they write
+   any row, the parent devices the written rows reference now and will reference (a sensor dependency: the
+   sensor's device), the written devices and the written / target groups `FOR KEY SHARE`, ascending
+   (`services.dependencies.lock_dependency_roots` → `lock_device_roots`). Before, a writer that had updated a
+   dependent of P and then took P's `FOR KEY SHARE` (another row pointed at P, or the same row written a second
+   time: PostgreSQL re-checks every foreign key of a row version the transaction wrote) deadlocked with
+   `DELETE /api/devices/{P}` (P `FOR UPDATE`, then its dependents; `tests/test_next_dependency_parent_lock_order.py`);
 2. sensors, ascending ids, in one statement: `FOR KEY SHARE` for a transaction that only writes rows referencing them
    (alert engine, existing problems: `lock_sensor_keys`, the sensors whose `alert_state` rows it may lock),
    `FOR UPDATE` / `FOR NO KEY UPDATE` for one that changes them (acknowledge, chat acknowledge, poller, sensor delete);

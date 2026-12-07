@@ -5,6 +5,7 @@ See docs/data-model.md "Device dependencies"."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -568,6 +569,69 @@ async def validated_dependency(
         if owner != dep.device_id:
             raise validation_error([*loc, "sensor_id"], "sensor does not belong to the device")
     return "device", dep.device_id, dep.sensor_id
+
+
+async def lock_dependency_roots(
+    session: AsyncSession,
+    dependencies: Iterable[Any],
+    *,
+    devices: Iterable[int] = (),
+    groups: Iterable[int] = (),
+) -> None:
+    """[1.9] Roots step of every dependency writer, BEFORE it touches a dependent row: FOR KEY
+    SHARE (ascending, `sensors.lock_device_roots`: groups, then devices) on the parent devices
+    the written rows reference now and will reference (`dependencies`: DependencyIn; a
+    sensor dependency's sensor device too), the written devices (`devices`) and the written /
+    target groups (`groups`).
+
+    `DELETE /api/devices/{P}` locks P FOR UPDATE and then UPDATEs P's dependents
+    (`reset_dependents`). A writer that UPDATEd such a dependent row and only then took P's
+    FOR KEY SHARE (the foreign key check of another row pointed at P, or of the same row
+    updated a second time in the transaction: PostgreSQL re-checks every foreign key of a row
+    version the transaction wrote itself) deadlocked with it (40P01,
+    tests/test_next_dependency_parent_lock_order.py). With the parents locked first the delete
+    waits at P, before its dependents, or the writer waits at P before it writes anything."""
+    from netmon.services.sensors import lock_device_roots
+
+    own = sorted({int(d) for d in devices if d is not None})
+    gids = {int(g) for g in groups if g is not None}
+    parents: set[int] = set()
+    sensors: set[int] = set()
+    for dep in dependencies:
+        if dep is None or dep.mode != "device":
+            continue
+        if dep.device_id is not None:
+            parents.add(int(dep.device_id))
+        if dep.sensor_id is not None:
+            sensors.add(int(dep.sensor_id))
+    if own:
+        for r in await session.execute(
+            text(
+                "SELECT dependency_device_id, dependency_sensor_id FROM devices WHERE id = ANY(:d)"
+            ),
+            {"d": own},
+        ):
+            parents.update(x for x in (r.dependency_device_id,) if x is not None)
+            sensors.update(x for x in (r.dependency_sensor_id,) if x is not None)
+    if gids:
+        for r in await session.execute(
+            text(
+                "SELECT dependency_device_id, dependency_sensor_id FROM groups WHERE id = ANY(:g)"
+            ),
+            {"g": sorted(gids)},
+        ):
+            parents.update(x for x in (r.dependency_device_id,) if x is not None)
+            sensors.update(x for x in (r.dependency_sensor_id,) if x is not None)
+    if sensors:
+        parents.update(
+            (
+                await session.execute(
+                    text("SELECT device_id FROM sensors WHERE id = ANY(:s)"), {"s": sorted(sensors)}
+                )
+            ).scalars()
+        )
+    if parents or own or gids:
+        await lock_device_roots(session, parents | set(own), gids)
 
 
 def apply_dependency(obj: Any, values: tuple[str, int | None, int | None]) -> None:

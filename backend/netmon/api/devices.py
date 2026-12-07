@@ -163,6 +163,8 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
             ["body", "auto_sensors"],
             f"only {sorted(AUTO_SENSOR_TYPES)} can be created automatically",
         )
+    # [1.9] root first: the parent device(s) FOR KEY SHARE before the new row
+    await deps.lock_dependency_roots(session, [body.dependency], groups=[body.group_id])
     dep = ("inherit", None, None)
     if body.dependency is not None:
         dep = await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -247,11 +249,20 @@ async def get_device(device_id: int, _: Viewer, rt: RT, session: DB) -> dict:
 async def patch_device(
     device_id: int, body: DevicePatch, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    fields = body.model_fields_set
+    # [1.9] root first: the parents (current and new), the device and the target group
+    # FOR KEY SHARE before the row is written (a move flushes it first, and every later
+    # write of the row re-checks its foreign keys, the parent's included)
+    await deps.lock_dependency_roots(
+        session,
+        [body.dependency if "dependency" in fields else None],
+        devices=[device_id],
+        groups=[body.group_id if "group_id" in fields else None],
+    )
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
     before = await device_audit_full(session, d)
-    fields = body.model_fields_set
     check_cycle = False
     moved = False  # [if-noise] another group: the sensors may inherit other overrides
     identity_changed = False  # [2b-2] host / credentials: class detection must run again
@@ -383,6 +394,12 @@ async def bulk_dependencies(
     body: DependencyBulkIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     """[2b-1] Atomic bulk apply; cycles are checked on the final state."""
+    # [1.9] root first: every parent (current and new) and the devices FOR KEY SHARE before
+    # the first dependent row is updated (a device delete of a parent holds it FOR UPDATE and
+    # then updates its dependents)
+    await deps.lock_dependency_roots(
+        session, [i.dependency for i in body.items], devices=[i.device_id for i in body.items]
+    )
     updated: list[int] = []
     for i, item in enumerate(body.items):
         d = await session.get(Device, item.device_id)
