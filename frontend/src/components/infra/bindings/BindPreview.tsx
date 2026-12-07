@@ -56,7 +56,7 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
         ) : (
           ti('f0.bind.noVersion')
         )}
-        <VersionBadge status={p.version_status} />
+        <VersionBadge status={p.version_status} phase={p.support?.phase} />
         <SupportText support={p.support} />
       </p>
 

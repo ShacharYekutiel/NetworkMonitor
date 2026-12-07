@@ -221,7 +221,7 @@ export function ClusterBindBlock({
               <span className="text-ink-muted">
                 {ti('s4.bind.nodeCount', { count: a.node_count, n: formatNumber(a.node_count, 0) })}
               </span>
-              <VersionBadge status={versionStatus} />
+              <VersionBadge status={versionStatus} phase={support?.phase} />
               <SupportText support={support} />
             </p>
             <p className="m-0 text-ink-muted">

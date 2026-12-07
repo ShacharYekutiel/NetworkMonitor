@@ -2,7 +2,7 @@
 // § [infra-S1] Types / Endpoints). Paths and fields as the contract; nothing invented.
 import { api } from './client';
 import type { L10n } from './dashboards';
-import type { CollectionState, VersionStatus } from './infra';
+import type { BindingSupport, CollectionState, VersionStatus } from './infra';
 
 export const VSPHERE_CONDITIONS = [
   'power_off_unexpected',
@@ -155,6 +155,8 @@ export type VsphereSource = {
   version: string | null;
   build: string | null;
   version_status: VersionStatus | null;
+  /** ESXi finding 5: as `Binding.support` (absent from an older server) */
+  support?: BindingSupport | null;
   privileges: PrivilegeReport;
   risk: {
     accepted: boolean;

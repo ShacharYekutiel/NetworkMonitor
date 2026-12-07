@@ -6649,7 +6649,8 @@ type PrivilegeReport = {
 type VsphereSource = {
   binding_id: number; device_id: number; device_name: string;
   api_type: "VirtualCenter" | "HostAgent" | null; version: string | null; build: string | null;
-  version_status: Binding["version_status"];
+  version_status: Binding["version_status"];   // computed at read time with `support` (as every other source)
+  support: Binding["support"];               // ESXi finding 5: the vCenter card's support phase
   privileges: PrivilegeReport;
   risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;   // username snapshot
           digest: string | null; current: boolean };   // current: the accepted digest equals today's

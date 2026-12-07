@@ -138,7 +138,7 @@ export function SqlBindBlock({
               data-testid="sql-bind-about"
             >
               <SqlAboutText about={p.about} />
-              <VersionBadge status={versionStatus} />
+              <VersionBadge status={versionStatus} phase={support?.phase} />
               <SupportText support={support} />
             </p>
             {isExpress(p.about) && (

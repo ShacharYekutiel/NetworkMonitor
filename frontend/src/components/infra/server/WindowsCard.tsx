@@ -122,7 +122,7 @@ export function WindowsCard({ host }: { host: WinrmHost }) {
                 · {ti(`s3.productType.${os.product_type}`)}
               </span>
             )}
-            <VersionBadge status={host.version_status} />
+            <VersionBadge status={host.version_status} phase={host.support?.phase} />
             <SupportText support={host.support} />
           </div>
           <BootLine host={host} />

@@ -120,7 +120,7 @@ export function StorageBindBlock({
             <bdi dir="ltr">
               {ti('s2.about', { version: p.about.version, cluster: p.about.cluster_name })}
             </bdi>
-            <VersionBadge status={versionStatus} />
+            <VersionBadge status={versionStatus} phase={support?.phase} />
             <SupportText support={support} />
           </p>
         ) : (

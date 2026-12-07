@@ -242,7 +242,7 @@ export function ClusterCard({ initial }: { initial: StorageSource }) {
                 ONTAP {s.cluster.version}
               </bdi>
             )}
-            <VersionBadge status={s.version_status} />
+            <VersionBadge status={s.version_status} phase={s.support?.phase} />
             <SupportText support={s.support} />
           </div>
           {s.account.scope && (

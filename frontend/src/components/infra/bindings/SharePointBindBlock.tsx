@@ -580,7 +580,7 @@ export function SharePointBindBlock({
               {p.version.build}
             </bdi>
           )}
-          <VersionBadge status={p.version.version_status} />
+          <VersionBadge status={p.version.version_status} phase={p.version.support?.phase} />
           <SupportText support={p.version.support} />
         </p>
       </div>
