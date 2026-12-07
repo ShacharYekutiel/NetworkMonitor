@@ -864,6 +864,67 @@ async def test_cell_status_per_channel_column(
 
 
 @requires_db
+async def test_cell_forecast_says_why_a_forecast_cell_is_empty(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    """ontap-views (additive): `rows[].cell_forecast` — a `channel.<k>` cell with no value whose
+    channel is a forecast channel says its last evaluation's state (not_enough_data: days of data
+    of min days); a cell with a value, an `ok` state, a row without a sensor and a blanked
+    address cell carry no key; a dashboard column choice keeps only its keys."""
+    from netmon.dashboards.data.principal import Principal
+
+    root = await default_group_id(admin)
+    b = await _bind(admin, "srv1", group_id=root)
+    rows = _copies(3) + [{"key": "c9", "label": "Copy cold", "f1": 1, "f2": "odd", "f3": "x"}]
+    await _feed(rt, coll, b, rows + DBS, T0)
+    await _feed(rt, coll, b, rows + DBS, T0 + timedelta(seconds=60))
+    sid = {
+        r["key"]: r["sensor_id"]
+        for r in await _q(
+            rt,
+            "SELECT i.key, i.sensor_id FROM infra_instances i JOIN infra_instance_sets s "
+            "ON s.id = i.set_id WHERE s.binding_id = :b AND s.set_key = 'copies'",
+            b=b["id"],
+        )
+    }
+    nd = {"state": "not_enough_data", "days": None, "days_of_data": 1, "min_days": 3}
+    ok = {"state": "ok", "days": 12.5, "days_of_data": 5, "min_days": 3}
+    # c0: both channels empty, v not enough data, w (an address column) too; c1: v has a value
+    # (state kept from before); c2: an ok state with no value is not a reason
+    for key, state in (("c0", {"v": nd, "w": nd}), ("c1", {"v": nd}), ("c2", {"v": ok})):
+        await _x(
+            rt,
+            "UPDATE sensors SET state = jsonb_build_object('infra_forecast_state', "
+            "CAST(:st AS jsonb)) WHERE id = :s",
+            st=json.dumps(state),
+            s=sid[key],
+        )
+    await _x(
+        rt,
+        "UPDATE sensor_channels SET last_value = NULL WHERE sensor_id = ANY(CAST(:s AS integer[]))",
+        s=[sid["c0"], sid["c2"]],
+    )
+
+    def by_key(page: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {r["cells"]["label"].split()[-1]: r for r in page["rows"]}
+
+    got = by_key((await _view(admin, b, "cells")).json())
+    want = {"state": "not_enough_data", "days_of_data": 1, "min_days": 3}
+    assert got["c000"]["cells"]["channel.v"] is None
+    assert got["c000"]["cell_forecast"] == {"channel.v": want, "channel.w": want}
+    assert got["c001"]["cell_forecast"] == {}  # the cell has a value
+    assert got["c002"]["cell_forecast"] == {}  # ok is no reason for an empty cell
+    assert got["cold"]["cell_forecast"] == {}  # no sensor
+    full = {"view": {"template": "qa_views", "view": "cells", "scope": {"binding_id": b["id"]}}}
+    doc = {"widgets": [_w("some", "table", 0, full, columns=["label", "channel.v"])]}
+    w = await _compute(rt, doc, Principal("user", user_id=1, is_admin=True))
+    assert by_key(w["some"]["data"])["c000"]["cell_forecast"] == {"channel.v": want}
+    kiosk = Principal.for_kiosk(screen_id=1, scope_group_id=root, show_addresses=False)
+    k = await _compute(rt, {"widgets": [_w("all", "table", 0, full)]}, kiosk)
+    assert by_key(k["all"]["data"])["c000"]["cell_forecast"] == {"channel.v": want}  # w blanked
+
+
+@requires_db
 async def test_binding_variable_and_unknown_targets(
     rt: Any, admin: httpx.AsyncClient, views_template: None
 ) -> None:

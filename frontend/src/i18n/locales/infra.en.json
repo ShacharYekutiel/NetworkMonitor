@@ -674,7 +674,14 @@
       "empty": "No rows.",
       "rows_one": "1 row",
       "rows_other": "{{count}} rows",
-      "backedByAmbiguous": "matches more than one object; the first one is shown"
+      "backedByAmbiguous": "matches more than one object; the first one is shown",
+      "forecast": {
+        "not_enough_data": "Not enough history yet",
+        "not_enough_data_detail": "The forecast needs {{min}} days of history; {{days}} so far",
+        "not_growing": "Not growing",
+        "too_noisy": "Too irregular to forecast",
+        "no_capacity": "Capacity not known"
+      }
     },
     "bind": {
       "none": "No service templates are bound to this device.",

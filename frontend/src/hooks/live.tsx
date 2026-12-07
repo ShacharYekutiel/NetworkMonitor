@@ -10,7 +10,12 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { LiveSocket, type WsState } from '../api/ws';
 import type { WsMessage } from '../api/types';
-import { applyLiveMessage, cancelArpRefetch, InvalidationBatcher } from '../lib/liveCache';
+import {
+  applyLiveMessage,
+  cancelArpRefetch,
+  cancelViewRefetch,
+  InvalidationBatcher,
+} from '../lib/liveCache';
 import { refetchLive, Resyncer } from '../lib/liveResync';
 import { useAuth } from './auth';
 
@@ -60,6 +65,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       socket.stop();
       batch.dispose();
       cancelArpRefetch(qc);
+      cancelViewRefetch(qc);
     };
   }, [authState, socket, qc]);
 

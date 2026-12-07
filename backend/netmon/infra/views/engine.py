@@ -70,6 +70,8 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import aliased
 
+from netmon.infra.sets.forecast import INFO_KEY as FORECAST_INFO_KEY
+from netmon.infra.sets.forecast import STATES as FORECAST_STATES
 from netmon.models import Device, Sensor, SensorChannel
 from netmon.models.infra import InfraInstance, InfraInstanceSet, TemplateBinding
 from netmon.services.serialize import iso
@@ -451,6 +453,8 @@ async def evaluate(
         D.name.label("device_name"),
         S.status,
         S.last_status_change_at,
+        # the forecast channels' last evaluation (why a `days_to_full` cell has no value)
+        S.state[FORECAST_INFO_KEY].label("fc"),
         expr.label("sv"),
         expr.is_(None).label("sn"),
     )
@@ -502,6 +506,8 @@ async def evaluate(
         other = lookups.get((r.binding_id, text_of(attrs.get(lookup_key)))) if lookup_key else None
         cells: dict[str, Any] = {}
         cell_status: dict[str, str] = {}
+        cell_forecast: dict[str, dict[str, Any]] = {}
+        fc = r.fc if isinstance(r.fc, Mapping) and r.sensor_id is not None else {}
         with_status = r.sensor_id is not None and r.status in CELL_STATUS_ROW
         for c in cols:
             f = c["field"]
@@ -524,6 +530,9 @@ async def evaluate(
                 st = chan_status.get((r.sensor_id, f[len("channel.") :])) if with_status else None
                 if st in CELL_STATUSES:
                     cell_status[f] = st
+                why = _forecast_reason(fc.get(f[len("channel.") :]), cells[f])
+                if why is not None:
+                    cell_forecast[f] = why
             elif f == "lookup.label":
                 cells[f] = other["label"] if other else None
             elif f.startswith("lookup.attr."):
@@ -540,6 +549,8 @@ async def evaluate(
             "status": r.status if r.sensor_id is not None else None,
             "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
             "cell_status": cell_status,
+            # additive (ontap-views): why a forecast cell (`forecast_days`) has no value yet
+            "cell_forecast": cell_forecast,
             # QA (e), additive: false = the instance no longer exists in the monitored
             # system (kept by its missing policy), so a row without a sensor can say so
             "present": bool(r.present),
@@ -558,6 +569,24 @@ async def evaluate(
         if start > 0:
             prv = _encode("p", s, q, bool(first.sn), _json_value(s.kind, first.sv), first.id, start)
     return Page(cols, out_rows, total, capped, nxt, prv, (s.field, s.dir), sensor_ids)
+
+
+def _forecast_reason(info: Any, value: Any) -> dict[str, Any] | None:
+    """api.md `cell_forecast`: a `forecast_days` channel cell without a value, with the state of
+    its last evaluation (`not_enough_data`: `days_of_data` of `min_days` daily points so far)."""
+    if value is not None or not isinstance(info, Mapping):
+        return None
+    state = info.get("state")
+    if state not in FORECAST_STATES or state == "ok":
+        return None
+    try:
+        return {
+            "state": state,
+            "days_of_data": int(info.get("days_of_data") or 0),
+            "min_days": int(info.get("min_days") or 0),
+        }
+    except (TypeError, ValueError):
+        return None
 
 
 async def _lookup(
