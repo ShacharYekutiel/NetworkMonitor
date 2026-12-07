@@ -223,7 +223,42 @@ async def test_https_only_off_reaches_bind_and_check_now(
         assert r.status_code == 502, r.text
         err = r.json()["error"]
         assert err["code"] == "winrm_error" and err["details"][0]["step"] == "connect", err
+        # the step and the cause in words, en / he (never a raw key)
+        l10n = err["details"][0]["message_l10n"]
+        assert l10n["en"].startswith("The privilege check failed at the step “connection”:"), l10n
+        assert "infra_winrm_https_only" in l10n["en"] and "HTTPS" in l10n["en"]
+        assert l10n["he"].startswith("בדיקת ההרשאות נכשלה בשלב „חיבור”:"), l10n
+        assert "infra_winrm_https_only" in l10n["he"]
     finally:
         await admin.put(
             "/api/settings", json={"infra_winrm_https_only": True, "infra_ntlm_allowed": False}
         )
+
+
+def test_privilege_check_error_texts() -> None:
+    from netmon.infra.collector.interface import CollectFailure
+
+    # a reason the session knows (IT.8.7): its en / he text
+    cf = CollectFailure("refused", step="auth", cls="protocol")
+    cf.reason = "ntlm_disabled"  # type: ignore[attr-defined]
+    e = sb.privilege_check_error(cf)
+    d = e.details[0]
+    assert (e.status, e.code, e.message) == (502, "winrm_error", "Privilege check failed at auth")
+    assert (d["step"], d["reason"]) == ("auth", "protocol")
+    assert d["message_l10n"]["en"] == (
+        "The privilege check failed at the step “sign-in”: NTLM is turned off in the settings "
+        "(infra_ntlm_allowed): use Kerberos, or turn NTLM on"
+    )
+    assert d["message_l10n"]["he"].startswith("בדיקת ההרשאות נכשלה בשלב „כניסה”: ")
+    # the class is a reason (timeout); an unknown step is said as it is, the message kept
+    d = sb.privilege_check_error(CollectFailure("no answer", step="query", cls="timeout")).details[
+        0
+    ]
+    assert d["message_l10n"]["en"] == (
+        "The privilege check failed at the step “request”: The server did not answer in time"
+    )
+    d = sb.privilege_check_error(CollectFailure("boom", step="odd", cls="internal")).details[0]
+    assert d["message_l10n"] == {
+        "en": "The privilege check failed at the step “odd”: boom",
+        "he": "בדיקת ההרשאות נכשלה בשלב „odd”: boom",
+    }
