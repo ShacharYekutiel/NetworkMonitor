@@ -37,7 +37,7 @@ def applies(template_id: str) -> bool:
 
 
 def _empty_inventory() -> dict[str, int]:
-    return {"vm": 0, "host": 0, "cluster": 0, "datastore": 0}
+    return {"vm": 0, "template": 0, "host": 0, "cluster": 0, "datastore": 0}
 
 
 def _not_checked() -> dict[str, Any]:

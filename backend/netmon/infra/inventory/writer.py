@@ -639,9 +639,11 @@ async def _counts(session: Any, bid: int, delta: InventoryDelta) -> None:
             """
             INSERT INTO infra_vsphere_sources AS s (binding_id, inventory_counts, last_update_at)
             VALUES (:b, CAST(:c AS jsonb) || COALESCE((
-                SELECT jsonb_object_agg('removed_' || type, n) FROM (
-                    SELECT type, count(*) AS n FROM infra_objects
-                    WHERE binding_id = :b AND deleted_at IS NOT NULL GROUP BY type) x),
+                SELECT jsonb_object_agg('removed_' || k, n) FROM (
+                    SELECT CASE WHEN type = 'vm' AND attributes @> '{"template": true}'
+                                THEN 'template' ELSE type END AS k, count(*) AS n
+                    FROM infra_objects
+                    WHERE binding_id = :b AND deleted_at IS NOT NULL GROUP BY 1) x),
                 '{}'::jsonb), now())
             ON CONFLICT (binding_id) DO UPDATE SET inventory_counts = EXCLUDED.inventory_counts,
                 last_update_at = EXCLUDED.last_update_at
