@@ -72,6 +72,15 @@ params:
     help:
       en: "Services that start automatically but stop by design (update checkers, trigger-start services)"
       he: "שירותים שמופעלים אוטומטית אבל נעצרים מעצמם (בודקי עדכונים, שירותים שמופעלים לפי טריגר)"
+  # [win-preview] v3 (owner's rule "always give all the options"): volumes with neither a drive
+  # letter nor a mount folder (System Reserved, Recovery, EFI) are left out unless asked for
+  - key: include_volumes_without_letter
+    type: boolean
+    default: false
+    label: {en: "Volumes without a drive letter", he: "כוננים ללא אות כונן"}
+    help:
+      en: "Also monitor volumes that have neither a drive letter nor a mount folder (System Reserved, Recovery, EFI)"
+      he: "לנטר גם כוננים שאין להם אות כונן או תיקיית עגינה (System Reserved, ‏Recovery, ‏EFI)"
 queries:
   - id: cluster_probe
     name: {en: "Cluster service present", he: "שירות האשכול קיים"}
@@ -292,6 +301,17 @@ instance_sets:
     label: Name
     attributes: [Label, FileSystem, Capacity, FreeSpace]
     auto_add: [[{field: Capacity, op: gt, value: 0}]]
+    # [win-preview] v3: a volume without a drive letter or a mount folder has its GUID path as
+    # Name (\\?\Volume{…}\): left out by default (param include_volumes_without_letter); an
+    # existing instance then goes missing per missing_policy (warning), nothing is deleted
+    exclude:
+      - {field: Name, op: prefix, value: '\\?\Volume{', unless: {param: include_volumes_without_letter}}
+    # ... and when included, named by its label and size, never by the GUID (the key stays it)
+    label_alt:
+      - when: [{field: Name, op: prefix, value: '\\?\Volume{'}, {field: Label, op: regex, value: '\S'}]
+        label: {en: "{Label} ({Capacity:size})", he: "{Label} ({Capacity:size})"}
+      - when: [{field: Name, op: prefix, value: '\\?\Volume{'}]
+        label: {en: "without a letter ({Capacity:size})", he: "ללא אות ({Capacity:size})"}
     max: 64
     missing_policy: warning
     sensor:

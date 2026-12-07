@@ -336,6 +336,12 @@ async def process(
     ).scalars():
         stored[r.set_id][r.key] = _stored(r)
     tracker = tracker_for(rt)
+    # [win-preview] a `label_alt` label is in the binding creator's language (as its sensor names)
+    label_langs = (
+        await _languages(session, {b.created_by for b in bindings.values() if b.created_by})
+        if any(spec.get("label_alt") for v in by_query.values() for _sr, spec in v)
+        else {}
+    )
     updates: dict[int, RowUpdate] = {}
     attr_events: list[tuple[Any, Any]] = []  # (AttrEvent, binding)
     renames: list[tuple[Any, Mapping[str, Any], RowUpdate]] = []
@@ -348,7 +354,8 @@ async def process(
         for sr, spec in by_query.get((qr.binding_id, qr.query_id), []):
             b = bindings[sr.binding_id]
             adds, excl = effective_rules(sr, spec)
-            _, kept = classify(spec, list(qr.rows), exclude=excl, auto_add=adds)
+            lang = label_langs.get(b.created_by or 0, "en")
+            _, kept = classify(spec, list(qr.rows), exclude=excl, auto_add=adds, lang=lang)
             st = stored[sr.id]
             ups, evs = refresh_plan(sr.id, spec, st, kept, now, sr.sync_interval_s, tracker)
             changed = 0
@@ -541,6 +548,7 @@ async def _syncs(
             now,
             truncated=bool(qr.truncated),
             sensor_paused={sid: not s.enabled for sid, s in paused_sensors.items()},
+            lang=langs.get(b.created_by or 0, "en"),  # [win-preview] `label_alt`
         )
         result = plan.result()
         if follows is not None and plan.capped:  # [infra-S5] the cap that bites names its setting

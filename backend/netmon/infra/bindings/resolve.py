@@ -372,14 +372,30 @@ def resolve(template: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str,
         "params": copy.deepcopy(dict(params)),
         "queries": [_query(q, params) for q in queries],
         "sensors": copy.deepcopy(sensors),
-        "instance_sets": schema2.substitute_refs(
-            copy.deepcopy(template.get("instance_sets") or []), params
+        "instance_sets": gate_rules(
+            schema2.substitute_refs(copy.deepcopy(template.get("instance_sets") or []), params)
         ),
         "rollups": schema2.substitute_refs(copy.deepcopy(template.get("rollups") or []), params),
         "views": copy.deepcopy(template.get("views") or []),
         "dashboards": copy.deepcopy(template.get("dashboards") or []),
         "source_template": source_template,
     }
+
+
+def gate_rules(sets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """[win-preview] An `exclude` rule with `unless: <param value>` (substituted): dropped while
+    the value is true, kept without the key otherwise — the snapshot's rules are plain rules
+    (the preview, the sync and `InstanceSet.template_exclude` read them as they are)."""
+    for st in sets:
+        excl = st.get("exclude")
+        if not isinstance(excl, list) or not any("unless" in r for r in excl):
+            continue
+        st["exclude"] = [
+            {k: v for k, v in r.items() if k != "unless"}
+            for r in excl
+            if r.get("unless") is not True
+        ]
+    return sets
 
 
 # ------------------------------------------------------------------ [infra-S7] sets over for_each
