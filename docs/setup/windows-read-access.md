@@ -144,6 +144,8 @@ If you need those services too (optional):
   sc.exe sdshow <ServiceName> > C:\Admin\<ServiceName>-sddl-%COMPUTERNAME%.txt
   sc.exe sdset <ServiceName> "D:…(A;;CCLCRC;;;S-1-5-21-…)S:…"
   ```
+  **Never copy the SCM entry above (`CCLCRPRC`) onto a service.** On a **service** object (unlike the SCM) `RP` is
+  `SERVICE_START` and `WP` is `SERVICE_STOP`: the per-service entry is only `(A;;CCLCRC;;;<SID>)`.
   On a **service** object these letters mean: `CC` query configuration, `LC` query status, `RC` read control —
   never `RP` (start), `WP` (stop), `DT` (pause), `DC` (change configuration), `CR` (send custom control codes
   128–255: a control right, not a read), `SD`, `WD`, `WO`. `LO` (interrogate) is not needed either;
@@ -249,10 +251,12 @@ In addition, on the cluster:
   security descriptor lets the account read it; the `SCMANAGER` change of section 3 does not cover that. A
   remote non-administrator is neither *Interactive* (IU) nor *Service* (SU), so a service without a read ACE for
   Authenticated Users or the account is silently left out: no error, 0 rows. If the bind preview says
-  "The cluster service (ClusSvc) is not listed", run on **every node**, as an administrator:
-  `sc.exe sdshow ClusSvc`, then `sc.exe sdset ClusSvc "<the same SDDL with (A;;CCLCSWLOCRRC;;;<account SID>)
-  added to the D: part>"` (query config / status / interrogate and read control only — no start, stop or
-  change). Until then the sensor "Cluster service stopped" warns that the service is not visible, and the
+  "The cluster service (ClusSvc) is not listed", merge one read entry into **ClusSvc's** descriptor on **every
+  node**, as an administrator, with exactly the per-service steps of section 3.1 (backup, merge, apply,
+  rollback): `sc.exe sdshow ClusSvc`, then `sc.exe sdset ClusSvc "D:…(A;;CCLCRC;;;<account SID>)S:…"`. **Not**
+  the SCM entry of section 3.1 (`CCLCRPRC`): on a service `RP` is `SERVICE_START` and `WP` is `SERVICE_STOP`. `CC`
+  query configuration, `LC` query status, `RC` read control only (never `RP`, `WP`, `DT`, `DC`, `CR`, `SD`, `WD`,
+  `WO`; `LO` is not needed). Until then the sensor "Cluster service stopped" warns that the service is not visible, and the
   `windows_server` hint "cluster member" (also read from ClusSvc) stays off.
 - **Cluster events** come from each node's **System** log (source `Microsoft-Windows-FailoverClustering`, errors
   and warnings). The account must be in **Event Log Readers** on every node (section 2), else Windows returns no

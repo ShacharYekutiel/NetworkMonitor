@@ -122,6 +122,8 @@ sc.exe sdset scmanager "<השורה שאינה ריקה מתוך C:\Admin\scmana
   sc.exe sdshow <ServiceName> > C:\Admin\<ServiceName>-sddl-%COMPUTERNAME%.txt
   sc.exe sdset <ServiceName> "D:…(A;;CCLCRC;;;S-1-5-21-…)S:…"
   ```
+  **לעולם לא מעתיקים את רשומת ה-SCM שלמעלה (`CCLCRPRC`) לשירות.** על אובייקט של **שירות** (בשונה מה-SCM) `RP` הוא
+  `SERVICE_START` ו-`WP` הוא `SERVICE_STOP`: הרשומה לשירות היא רק `(A;;CCLCRC;;;<SID>)`.
   על אובייקט של **שירות** האותיות האלה פירושן: `CC` קריאת התצורה, `LC` קריאת המצב, `RC` קריאת ההרשאות — ולעולם
   לא `RP` (הפעלה), `WP` (עצירה), `DT` (השהיה), `DC` (שינוי תצורה), `CR` (שליחת קודי בקרה מותאמים 128–255: הרשאת
   בקרה, לא קריאה), `SD`, ‏`WD`, ‏`WO`. גם `LO` (תשאול, interrogate) לא נחוץ;
@@ -200,8 +202,10 @@ Get-CimInstance Win32_Service -ComputerName srv01.example.com -Credential (Get-C
   מתיר לחשבון לקרוא אותו; השינוי של `SCMANAGER` (סעיף 3) לא מכסה זאת. משתמש מרוחק שאינו מנהל אינו Interactive
   ואינו Service, ולכן שירות בלי הרשאת קריאה ל-Authenticated Users או לחשבון פשוט לא מופיע: אין שגיאה, 0 שורות.
   אם התצוגה המקדימה אומרת שהשירות ClusSvc לא מופיע, מריצים **בכל צומת**, כמנהל: `sc.exe sdshow ClusSvc`, ואחר כך
-  `sc.exe sdset ClusSvc` עם אותו SDDL שאליו נוסף `(A;;CCLCSWLOCRRC;;;<SID של החשבון>)` בחלק ה-D: (קריאה בלבד —
-  לא הפעלה, עצירה או שינוי). עד אז החיישן „שירות האשכול עצור” מזהיר שהשירות לא גלוי, והרמז „חבר אשכול” של
+  `sc.exe sdset ClusSvc "D:…(A;;CCLCRC;;;<SID של החשבון>)S:…"`, באותם שלבים של סעיף 3.1 (גיבוי, מיזוג, החלה,
+  שחזור). **לא** את רשומת ה-SCM של סעיף 3.1 (`CCLCRPRC`): על שירות `RP` הוא `SERVICE_START` ו-`WP` הוא
+  `SERVICE_STOP`. `CC` קריאת תצורה, `LC` קריאת מצב, `RC` קריאת הרשאות בלבד (לעולם לא `RP`, `WP`, `DT`, `DC`, `CR`, `SD`,
+  `WD`, `WO`; `LO` אינו נדרש). עד אז החיישן „שירות האשכול עצור” מזהיר שהשירות לא גלוי, והרמז „חבר אשכול” של
   `windows_server` (שגם הוא נקרא מ-ClusSvc) כבוי.
 - **אירועי האשכול** נקראים מיומן **System** של כל צומת (מקור `Microsoft-Windows-FailoverClustering`, שגיאות
   ואזהרות). החשבון חייב להיות ב-**Event Log Readers** בכל צומת (סעיף 2), אחרת Windows מחזיר 0 שורות בלי שגיאה.

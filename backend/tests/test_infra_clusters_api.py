@@ -148,7 +148,7 @@ def test_preview_warns_when_clussvc_is_not_visible() -> None:
     nodes = QueryResult("nodes", 0, "ok", rows=[{"Name": "N1"}])
     hidden = {"nodes": nodes, "cluster_service": QueryResult("cluster_service", 0, "ok", rows=[])}
     (w,) = cluster_bind.extra_warnings(hidden)
-    assert "ClusSvc" in w and "sc.exe sdshow ClusSvc" in w
+    assert "ClusSvc" in w and "sc.exe sdshow ClusSvc" in w and "(A;;CCLCRC;;;" in w
     seen = {
         "nodes": nodes,
         "cluster_service": QueryResult("cluster_service", 0, "ok", rows=[{"Name": "ClusSvc"}]),
