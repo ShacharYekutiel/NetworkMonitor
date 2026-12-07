@@ -39,6 +39,18 @@ OpenCredential = Callable[[CredentialHandle], Awaitable[Mapping[str, Any] | None
 
 
 # ------------------------------------------------------------------ runner
+
+
+def apply_ctx(sess: Any, ctx: Any) -> None:
+    """The installation's settings (`ExecCtx`) to a session before its `open`, for the session
+    kinds that take them (WinRM: HTTPS only / NTLM; SQL: limits; LDAP / PSRP). Every place that
+    opens a session of its own calls this (owner BLOCKER, Server 2025: the bind's and "check now"'s
+    privilege checks did not, so the default HTTPS-only policy refused HTTP 5985 at connect)."""
+    fn = getattr(sess, "apply_ctx", None)
+    if fn is not None:
+        fn(ctx)
+
+
 class Runner:
     """Runs one query against the device through the kind registry, one session per source,
     sequentially (`infra_sessions_per_target` = 1 is the default protection of the target; a
@@ -68,9 +80,7 @@ class Runner:
             secret = None
             if handle is not None and self.open_credential is not None:
                 secret = await self.open_credential(handle)
-            apply_ctx = getattr(sess, "apply_ctx", None)
-            if apply_ctx is not None:  # [infra-S3] WinRM: the installation's protections
-                apply_ctx(self.ctx)
+            apply_ctx(sess, self.ctx)
             await sess.open(self.device, secret)
             self.sessions[source] = sess
         return sess
