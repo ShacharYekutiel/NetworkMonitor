@@ -304,6 +304,41 @@ def lifs(release: str) -> list[dict[str, Any]]:
                     "node": {"name": cur_node, "uuid": uid("node", cur_node)},
                     "port": {"name": port},
                 },
+                "scope": "svm",
+                "ipspace": {"name": "Default"},
+            }
+        )
+    # cluster-scoped LIFs have no `svm` (cluster LIFs are link-local on a real cluster; documentation
+    # addresses here) (owner's 9.12.1P5: 9 of 19): per node two cluster LIFs,
+    # node management and intercluster, plus cluster_mgmt; one is down, one is not home
+    scoped: list[tuple[str, int, str, str, str, bool, bool]] = []
+    for i, n in enumerate(NODES):
+        scoped += [
+            (f"{n}_clus1", i, "e4a", f"192.0.2.{31 + 10 * i}", "Cluster", True, True),
+            (f"{n}_clus2", i, "e4b", f"192.0.2.{32 + 10 * i}", "Cluster", True, True),
+            (f"{n}_mgmt1", i, "e0M", f"192.0.2.{11 + i}", "Default", True, True),
+            (f"{n}_icl1", i, "e0d", f"192.0.2.{21 + i}", "Default", i == 0, True),  # n2's is down
+        ]
+    scoped.append(("cluster_mgmt", 0, "e0M", "192.0.2.10", "Default", True, False))  # not home
+    for name, node, port, ip, ipspace, up, home in scoped:
+        home_node = NODES[node]
+        cur_node = home_node if home else NODES[1 - node]
+        out.append(
+            {
+                "name": name,
+                "uuid": uid("lif", "cluster", name),
+                "state": "up" if up else "down",
+                "enabled": True,
+                "ip": {"address": ip, "netmask": "24", "family": "ipv4"},
+                "location": {
+                    "is_home": home,
+                    "home_node": {"name": home_node, "uuid": uid("node", home_node)},
+                    "home_port": {"name": port},
+                    "node": {"name": cur_node, "uuid": uid("node", cur_node)},
+                    "port": {"name": port},
+                },
+                "scope": "cluster",
+                "ipspace": {"name": ipspace},
             }
         )
     return out

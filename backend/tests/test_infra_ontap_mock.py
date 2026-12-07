@@ -213,7 +213,10 @@ def test_small_cluster_counts(ontap_mock: OntapMock) -> None:
     ]
     counts = {p: get(ontap_mock, p, return_records="false").json()["num_records"] for p in paths}
     assert list(counts.values()) == [2, 4, 40, 10, 24, 3, 3], counts
-    assert len(get(ontap_mock, "/api/network/ip/interfaces").json()["records"]) == 8
+    lifs = get(ontap_mock, "/api/network/ip/interfaces", fields="name,svm.name,scope").json()
+    assert len(lifs["records"]) == 17  # 8 SVM LIFs + 9 cluster-scoped, which have no svm
+    no_svm = [r for r in lifs["records"] if "svm" not in r]
+    assert len(no_svm) == 9 and {r["scope"] for r in no_svm} == {"cluster"}
     assert len(get(ontap_mock, "/api/network/ethernet/ports").json()["records"]) == 8
 
 

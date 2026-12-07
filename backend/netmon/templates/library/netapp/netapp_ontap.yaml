@@ -7,7 +7,7 @@
 # query "not supported on this version" (HTTP 400 on `fields` → not_present).
 schema: 2
 id: netapp_ontap
-version: 3
+version: 4
 vendor: netapp
 verified: false
 verified_note: "Checked against the ONTAP REST mock (synthetic fixtures) only; not yet against a real cluster"
@@ -418,7 +418,9 @@ queries:
     extract:
       - {field: uuid, json_pointer: /uuid}
       - {field: name, json_pointer: /name}
-      - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
+      # svm:name; a cluster-scoped LIF (cluster, node management, intercluster, cluster_mgmt) has
+      # no svm: its name alone (owner's 9.12.1P5: 9 of 19 LIFs were dropped for a null label)
+      - {field: full_name, json_pointer: /name, convert: {format: ["{/svm/name}:{}", "{}"]}}
       - {field: svm, json_pointer: /svm/name}
       - {field: state, json_pointer: /state}
       - {field: enabled, json_pointer: /enabled}
@@ -710,7 +712,7 @@ instance_sets:
     name: {en: "Network interfaces (LIFs)", he: "ממשקי רשת (LIFs)"}
     query: lifs
     key: uuid
-    label: full_name  # svm:name - a LIF name is unique per SVM only
+    label: full_name  # svm:name - a LIF name is unique per SVM only; a cluster-scoped LIF: its name
     attributes: [name, svm, state, enabled, address, is_home, home_node, node, port]
     track: [is_home]
     max: 500
