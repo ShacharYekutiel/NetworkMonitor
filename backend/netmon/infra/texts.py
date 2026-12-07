@@ -44,6 +44,14 @@ VSPHERE_NO_PERMISSION: L10n = {
     "של ה-vCenter (בראש העץ Hosts and Clusters, או ב-Global Permissions) עם Propagate to "
     "children",
 }
+# [infra-S1] owner's round on vCenter 7.0.3: the account logs in and reads, but sees no host and
+# no VM (the role was assigned on "This object" only). Bind-preview information, never a failure.
+VSPHERE_NOTHING_VISIBLE: L10n = {
+    "en": "The account sees no hosts and no VMs: check that its role is assigned on the vCenter "
+    "object (top of Hosts and Clusters) with Propagate to children",
+    "he": "החשבון לא רואה אף מארח ואף מכונה וירטואלית: יש לוודא שהתפקיד שלו הוקצה על האובייקט של "
+    "ה-vCenter (בראש העץ Hosts and Clusters) עם Propagate to children",
+}
 # [infra-S1] a host device collected through its vCenter whose host object was removed there
 # (owner decision 2: nothing paused or deleted)
 HOST_REMOVED: L10n = {
