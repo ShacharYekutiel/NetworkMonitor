@@ -28,10 +28,12 @@ from typing import Any
 
 from netmon.infra import denylist
 from netmon.infra.collector.interface import (
+    WHY_SUFFIX,
     CollectFailure,
     ExecCtx,
     QueryResult,
     ResolvedQuery,
+    Row,
     clip_cell,
     clip_message,
 )
@@ -392,6 +394,44 @@ def _paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
     return mirror.query_paths(fields)
 
 
+OVERALL_STATUS = "overallStatus"
+
+
+async def with_alarm_names(
+    session: Any,
+    rows: list[Row],
+    fields: Mapping[str, Any],
+    timeout_s: float,
+    max_chars: int,
+) -> list[Row]:
+    """ESXi finding 3: next to each requested `overallStatus` field, the cell `<field>__why`
+    names the alarms triggered on the row's object ("Host storage connectivity"), so a red /
+    yellow overall status says why. From the mirror's `triggeredAlarmState` (always part of
+    the filter) and the session's alarm-definition cache: the definitions not cached yet are
+    read in one call (shared with the `alarms` mode); when that call fails, their system
+    names / ids are shown. No `overallStatus` field: rows unchanged, no lookup."""
+    from netmon.infra.vsphere import alarms
+
+    keys = [k for k, p in fields.items() if p == OVERALL_STATUS]
+    if not keys or not rows:
+        return rows
+    refs = {r.get("moref") for r in rows}
+    found = {k: s for k, s in alarms.states(session.mirror.objects).items() if s["entity"] in refs}
+    defs: Mapping[str, Any] = session.alarm_defs
+    if found:
+        try:
+            defs = await session.alarm_definitions(
+                alarms.missing(found, session.alarm_defs), timeout_s
+            )
+        except CollectFailure:
+            defs = session.alarm_defs
+    for r in rows:
+        why = alarms.names_on(found, defs, str(r.get("moref"))) if found else None
+        for k in keys:
+            r[k + WHY_SUFFIX] = clip_cell(why, max_chars)
+    return rows
+
+
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     """Every mode first brings the session's inventory mirror up to date when its update
     interval has passed (one incremental call; the delta rides on the job's result).
@@ -446,6 +486,9 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
             ctx.query_max_rows,
             ctx.cell_max_chars,
             only=f.get("object_ref"),  # a via-binding: its host only
+        )
+        rows = await with_alarm_names(
+            session, rows, f.get("fields") or {}, q.timeout_s, ctx.cell_max_chars
         )
         return result("ok", rows=rows, truncated=truncated)
     if mode == "perf":

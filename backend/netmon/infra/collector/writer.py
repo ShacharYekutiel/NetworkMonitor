@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from netmon.infra.collector.interface import CollectResult, QueryResult
+from netmon.infra.collector.interface import WHY_SUFFIX, CollectResult, QueryResult
 from netmon.infra.sets.rules import rule_matches
 from netmon.poller.types import ChannelEval, EvaluatedResult, breach_message, channel_status, worst
 
@@ -102,6 +102,7 @@ class ChannelValue:
     key: str
     value: float | None
     status: str | None = None  # a status forced by a value map (else from the thresholds)
+    why: str | None = None  # the message text of a forced status ("red — <alarm names>")
 
 
 def compute_channel(
@@ -124,7 +125,9 @@ def compute_channel(
         if ch.get("value_map"):
             mapped = map_value(cell, ch["value_map"], ch.get("value_map_default"))
             if isinstance(mapped, str) and mapped in STATUS_VALUES:
-                return ChannelValue(key, num(cell), mapped)
+                why = row.get(f"{ch['from']}{WHY_SUFFIX}")
+                text = f"{cell} — {why}" if why and cell is not None else None
+                return ChannelValue(key, num(cell), mapped, text)
             return ChannelValue(key, num(mapped))
         return ChannelValue(key, num(cell))
     c = ch.get("compute") or {}
@@ -289,12 +292,20 @@ def evaluate_values(
             if c.status != status:
                 continue
             if by_key.get(c.key) is not None and by_key[c.key].status:
-                parts.append(f"{c.key}: {status}")
+                parts.append(f"{c.key}: {by_key[c.key].why or status}")
             elif c.value is not None:
                 parts.append(breach_message(c.key, c.value, c.thresholds, c.status))
         if parts:
             msg = ", ".join(parts) + (f" ({message})" if message else "")
     return EvaluatedResult(True, status, msg, duration_ms, checked_at, chans)
+
+
+def _with_entity(row: Mapping[str, Any], field: str) -> str:
+    """A rollup label, with the object it is on when the row names one (vCenter alarms:
+    "Host storage connectivity (esx1)"; the same alarm on 8 hosts is 8 distinct labels)."""
+    label = str(row.get(field) or "")
+    entity = row.get("entity_name")
+    return f"{label} ({entity})" if label and entity else label
 
 
 def rollup_message(r: Mapping[str, Any], rows: list[Mapping[str, Any]], label_field: str) -> str:
@@ -307,7 +318,7 @@ def rollup_message(r: Mapping[str, Any], rows: list[Mapping[str, Any]], label_fi
         if not where:
             continue
         labels = [
-            str(x.get(label_field if lf == "label" else lf) or "") for x in _matching(rows, where)
+            _with_entity(x, label_field if lf == "label" else lf) for x in _matching(rows, where)
         ]
         labels = [x for x in labels if x]
         if not labels:
