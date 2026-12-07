@@ -319,6 +319,52 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
     });
   });
 
+  it("owner finding: the organisation device as its own server is linked (no create); the server's own warning, en / he", async () => {
+    const [ex01, , ex03] = exPreview().servers;
+    const servers = [
+      { ...ex01, device_id: 8, self: true },
+      {
+        ...ex03,
+        candidates: [{ device_id: 31, name: 'ex03' }],
+        warning_l10n: {
+          en: 'ex03 matches EX03 by its short name only, but its DNS name ex03.lab.test is not ex03.example.test: not linked.',
+          he: 'ex03 תואם את EX03 לפי השם הקצר בלבד: לא קושר.',
+        },
+      },
+    ];
+    const calls = flow([bindPreview(exPreview({ servers }))], [{ status: 201, body: { id: 77 } }]);
+    render();
+    const dlg = await openPreview();
+    const blk = await within(dlg).findByTestId('exchange-bind');
+    expect(within(blk).getByTestId('exchange-counts')).toHaveTextContent(
+      'Link 1 · create 0 · skip 1',
+    );
+    const rows = within(blk).getAllByTestId('exchange-server');
+    expect(within(rows[0]).getByTestId('exchange-self')).toHaveTextContent('organisation’s own');
+    expect(within(rows[1]).getByTestId('exchange-ambiguous')).toHaveTextContent(
+      'by its short name only',
+    );
+    await act(async () => {
+      await i18n.changeLanguage('he');
+    });
+    expect(within(rows[1]).getByTestId('exchange-ambiguous')).toHaveTextContent('לפי השם הקצר');
+    expect(within(rows[0]).getByTestId('exchange-self')).toHaveTextContent('של הארגון עצמו');
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    fireEvent.click(within(dlg).getByTestId('bind-apply'));
+    await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
+    expect((calls.find((c) => c.url === MEMBERS)!.body as { items: unknown[] }).items).toEqual([
+      {
+        server: 'EX01',
+        action: 'link',
+        device_id: 8,
+        bind: ['exchange_server', 'exchange_endpoints'],
+      },
+      { server: 'EX03', action: 'skip', bind: [] },
+    ]);
+  });
+
   it('409 exchange_org_bound names the device that has it; no member confirm', async () => {
     const calls = flow(
       [bindPreview(exPreview())],
