@@ -22,7 +22,9 @@ import copy
 import fnmatch
 import hashlib
 import hmac
+import html
 import json
+import re
 import shutil
 import signal
 import socket
@@ -167,6 +169,17 @@ def _cmp_value(v: Any) -> Any:
         return datetime.fromisoformat(s)
     except ValueError:
         return s
+
+
+# ONTAP date-time filter values: seconds precision only (9.12.1P5 answers 400 to a fractional second,
+# owner finding 2026-12-07: `"&gt;2026-12-07T10:13:44.405435Z" is an invalid value for field "time" (...)`)
+FRACTIONAL_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.,]\d")
+TIME_FORMAT_HINT = "(<<YYYY>-<MM>-<DD>T<hh>:<mm>:<ss>[Z|{+|-}<hh>:<mm>]>)"
+
+
+def bad_time_filter(expr: str) -> bool:
+    """A filter value that names a date-time with fractional seconds (any `|` alternative)."""
+    return any(FRACTIONAL_TIME.search(alt) for alt in expr.split("|"))
 
 
 def match_one(value: Any, expr: str) -> bool:
@@ -437,6 +450,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(400, err(f'The value "{v}" is invalid for field "{k}"', "262196", k))
                     return 400
             elif known(k, leaves):
+                if bad_time_filter(v):
+                    self._send(400, err(f'"{html.escape(v, quote=False)}" is an invalid value for field "{k}" {TIME_FORMAT_HINT}', "262196", k))
+                    return 400
                 filters.append((k, v))
             else:
                 self._send(400, err(f'Unexpected argument "{k}".', "262179", k))

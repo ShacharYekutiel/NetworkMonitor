@@ -8,8 +8,10 @@ from the look-back, then from the stored value; only newer events)."""
 # ruff: noqa: E501  (field tables read best one entry per line)
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -105,6 +107,19 @@ def test_next_link_ok_and_cursor_helpers() -> None:
     )
     q = _q(EMS, cursor={"value": "2026-12-01T10:00:00Z"})
     assert paging.cursor_start(q, ExecCtx(), now) == "2026-12-01T10:00:00Z"
+    # ONTAP refuses fractional seconds (owner finding on 9.12.1P5): the look-back and a stored
+    # value are both sent at seconds precision (a stored fraction is floored: nothing is skipped)
+    frac_now = datetime(2026, 12, 7, 10, 28, 44, 405435, tzinfo=UTC)
+    assert paging.cursor_start(_q(EMS), ExecCtx(rest_cursor_lookback_s=900), frac_now) == (
+        "2026-12-07T10:13:44Z"
+    )
+    for stored, sent in (
+        ("2026-12-07T10:13:44.405435Z", "2026-12-07T10:13:44Z"),
+        ("2026-12-07T12:13:44.9+02:00", "2026-12-07T10:13:44Z"),
+        ("2026-12-07T12:13:44+02:00", "2026-12-07T10:13:44Z"),
+    ):
+        assert paging.cursor_start(_q(EMS, cursor={"value": stored}), ExecCtx(), now) == sent
+    assert paging.iso(frac_now) == "2026-12-07T10:28:44Z"
     q = _q(EMS, cursor={"value": "garbage"})  # a lost / unreadable cursor: the look-back
     assert paging.cursor_start(q, ExecCtx(rest_cursor_lookback_s=60), now) == "2026-12-03T11:59:00Z"
     rows = [{"time": "2026-12-01T10:00:00Z"}, {"time": "2026-12-02T09:00:00+00:00"}, {"time": None}]
@@ -198,12 +213,21 @@ async def test_ems_cursor_first_lookback_then_stored(ontap_mock: OntapMock) -> N
     r2 = await _run(ontap_mock, EMS, cursor=cur)
     assert r2.status == "ok" and r2.rows == [] and r2.cursor == cur
     # two new events: only they are read, the cursor moves to the newest
-    t1 = (datetime.now(UTC) + timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
-    t2 = (datetime.now(UTC) + timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+    # ONTAP event times have no fraction (the request filter must not have one either)
+    t1 = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    t2 = (datetime.now(UTC) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     ontap_mock.add_ems({"severity": "error", "name": "qa.one", "time": t1},
                        {"severity": "alert", "name": "qa.two", "time": t2})  # fmt: skip
     r3 = await _run(ontap_mock, EMS, cursor=cur)
     assert [x["name"] for x in r3.rows] == ["qa.one", "qa.two"] and r3.cursor == {"value": t2}
-    # the default look-back (15 min) reads only recent events
+    # the default look-back (15 min, from a now with microseconds) reads only recent events —
+    # the strict mock answers 400 to a fractional second, as ONTAP 9.12.1P5 did
+    ontap_mock.clear_log()
     r4 = await _run(ontap_mock, EMS)
+    assert r4.status == "ok", r4
     assert {x["name"] for x in r4.rows} == {"qa.one", "qa.two"}
+    sent = dict(parse_qsl(ontap_mock.log()[0]["query"]))["time"]
+    assert re.fullmatch(r">\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", sent), sent
+    # a stored cursor that carries a fraction (an older build stored the look-back) recovers
+    r5 = await _run(ontap_mock, EMS, cursor={"value": "2026-01-01T00:00:00.123456Z"})
+    assert r5.status == "ok", r5
