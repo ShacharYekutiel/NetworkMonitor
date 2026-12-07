@@ -6261,7 +6261,7 @@ filters level / log / source), from the existing events endpoint. *Views*, *Bind
 `infra_winrm_https_only`, `infra_ntlm_allowed`, `infra_winrm_block_excess_privileges` (Protections);
 `infra_collect_threads_winrm` (automatic; Kerberos ticket and gssapi calls are synchronous),
 `infra_winrm_max_envelope_bytes`, `infra_winrm_max_elements`, `infra_winrm_privilege_check_interval_s`,
-`infra_eventlog_lookback_s`, `infra_ad_import_page_size`, `infra_ad_import_max` (Limits). Reused: response / row caps,
+`infra_eventlog_lookback_s`, `infra_winrm_perf_timeout_s` ([win-preview]: the minimum timeout of a `perf_counter` query; a larger template value is kept), `infra_ad_import_page_size`, `infra_ad_import_max` (Limits). Reused: response / row caps,
 set ceilings, vendor events cap, back-off keys.
 
 #### IT.8.12 Dependencies and the authentication paths (revised 2026-12-04, QA finding, lead ruling option (b))

@@ -30,6 +30,7 @@ from netmon.infra.collector.interface import (
     QueryResult,
     ResolvedQuery,
     clip_message,
+    with_ctx_timeout,
 )
 from netmon.infra.sets.plan import preview_counts
 from netmon.templates.schema2 import QUERY_TIMEOUT_DEFAULT_S
@@ -162,17 +163,24 @@ class ProbeOutcome:
     probe_variant: int | None = None
 
 
-def _resolved(q: Mapping[str, Any], variant: int | None, binding_id: int) -> ResolvedQuery | None:
+def _resolved(
+    q: Mapping[str, Any], variant: int | None, binding_id: int, ctx: ExecCtx | None = None
+) -> ResolvedQuery | None:
+    """[win-preview] with `ctx`: the timeout the collection gives it (`with_ctx_timeout`:
+    a perf_counter query runs at least `infra_winrm_perf_timeout_s`)."""
     eff = resolve.effective(q, variant)
     if eff is None:
         return None
-    return ResolvedQuery(
-        binding_id=binding_id,
-        query_id=q["id"],
-        kind=eff["kind"],
-        fields=dict(eff["fields"] or {}),
-        variant=variant if q.get("variants") else None,
-        timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
+    return with_ctx_timeout(
+        ResolvedQuery(
+            binding_id=binding_id,
+            query_id=q["id"],
+            kind=eff["kind"],
+            fields=dict(eff["fields"] or {}),
+            variant=variant if q.get("variants") else None,
+            timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
+        ),
+        ctx,
     )
 
 
@@ -196,7 +204,7 @@ async def probe_version(
         q = resolve.query_of(snapshot, probe["query"])
         if q is not None:
             out.probe_variant = version.probe_variant(q)
-            rq = _resolved(q, out.probe_variant, binding_id)
+            rq = _resolved(q, out.probe_variant, binding_id, getattr(runner, "ctx", None))
             if rq is not None and _remaining(deadline) > 0:
                 res = await runner.run(rq, min(rq.timeout_s, _remaining(deadline)))
                 out.result = res
@@ -273,7 +281,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         out_queries = []
         for q in snap.get("queries") or []:
             variant = probe.variant_choice.get(q["id"]) if q.get("variants") else None
-            rq = _resolved(q, variant, 0)
+            rq = _resolved(q, variant, 0, getattr(runner, "ctx", None))
             if rq is None:
                 ver = probe.text or "an unknown version"
                 out_queries.append(

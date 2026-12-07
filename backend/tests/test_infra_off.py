@@ -181,6 +181,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_winrm_max_elements": 100,
     "infra_winrm_privilege_check_interval_s": 86_400,
     "infra_eventlog_lookback_s": 900,
+    "infra_winrm_perf_timeout_s": 60,  # [win-preview]
     "infra_ad_import_page_size": 500,
     "infra_ad_import_max": 5000,
     "infra_param_list_max_items": 64,  # [infra-S3] S3-12

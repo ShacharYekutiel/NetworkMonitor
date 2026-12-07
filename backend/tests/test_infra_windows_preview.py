@@ -346,3 +346,65 @@ def test_human_size(value: Any, text: str) -> None:
     from netmon.infra.sets.plan import human_size
 
     assert human_size(value) == text
+
+
+# ------------------------------------------------------------------ the perf timeout setting
+async def _preview_ctx(endpoint: Any, ctx: ExecCtx, **params: Any) -> dict[str, Any]:
+    t = _tpl()
+    snap = resolve.resolve(t, _defaults(t, **params))
+    dev = DeviceRef(1, "exch01", "exch01.corp.example", "server")
+    runner = _ScaledRunner(dev, ctx)
+    runner.sessions["winrm"] = FakeSession(endpoint)
+    inp = pv.PreviewInput(
+        snapshot=snap, device=dev, device_infra_kind="server", lang="en",
+        set_max_instances=500, collection_status_sensor=True,
+    )  # fmt: skip
+    return await pv.run_preview(inp, runner)
+
+
+@pytest.mark.parametrize(
+    ("template_s", "setting", "status"),
+    [(30, 30, "timeout"), (30, 60, "ok"), (30, 120, "ok"), (60, 30, "ok")],
+)
+async def test_perf_timeout_floor_is_the_installation_setting(
+    monkeypatch: pytest.MonkeyPatch, template_s: int, setting: int, status: str
+) -> None:
+    """[win-preview] no hard-coded ceiling: a perf_counter query runs with at least the setting
+    `infra_winrm_perf_timeout_s` (default 60, 10-120) — a floor over the template's
+    `timeout_s`, which is kept when larger — the preview as the collection
+    (`with_ctx_timeout`; the collector's `build_job`). The template's perf queries are set to
+    `template_s` here (v2's 30, v3's 60)."""
+    real = resolve.resolve
+
+    def with_template_timeout(t: Any, params: Any) -> Any:
+        snap = real(t, params)
+        for q in snap["queries"]:
+            if (q.get("variants") or [q])[0]["kind"] == "perf_counter":
+                q["timeout_s"] = template_s
+        return snap
+
+    monkeypatch.setattr(resolve, "resolve", with_template_timeout)
+    ctx = ExecCtx(winrm_perf_timeout_s=setting)
+    p = await _preview_ctx(Endpoint(_SlowPerf(_handler([]), COLD_START_S).ep.handler), ctx)
+    q = {x["id"]: x for x in p["queries"]}
+    assert q["cpu"]["status"] == "ok"  # the plain endpoint: no cold start
+    p = await _preview_ctx(_SlowPerf(_handler([]), COLD_START_S), ctx)
+    q = {x["id"]: x for x in p["queries"]}
+    assert q["cpu"]["status"] == status, q["cpu"]
+    if status == "timeout":
+        assert q["cpu"]["message"] == f"timed out after {max(template_s, setting) * SCALE:g} s"
+
+
+def test_with_ctx_timeout_only_perf_queries() -> None:
+    from netmon.infra.collector.interface import ResolvedQuery, query_timeout, with_ctx_timeout
+
+    ctx = ExecCtx(winrm_perf_timeout_s=90)
+    perf = ResolvedQuery(1, "cpu", "perf_counter", {}, timeout_s=30)
+    wmi = ResolvedQuery(1, "os", "wmi_class", {}, timeout_s=30)
+    assert with_ctx_timeout(perf, ctx).timeout_s == 90 == query_timeout(perf, ctx)
+    assert with_ctx_timeout(wmi, ctx) is wmi and query_timeout(wmi, ctx) == 30
+    # a floor: a template's (or a user copy's) larger value is kept, never lowered
+    long = ResolvedQuery(1, "queues", "perf_counter", {}, timeout_s=120)
+    assert with_ctx_timeout(long, ctx) is long and query_timeout(long, ctx) == 120
+    assert query_timeout(perf, None) == 30  # no installation context: the template's
+    assert ExecCtx().winrm_perf_timeout_s == 60
