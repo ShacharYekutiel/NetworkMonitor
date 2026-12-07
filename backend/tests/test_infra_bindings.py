@@ -253,6 +253,7 @@ async def test_preview_supported_version(
         "dashboards",
         "collection_status_sensor",
         "warnings",
+        "warnings_l10n",  # [win-preview] aligned with warnings
         "vsphere",  # [infra-S1] S1-14: null for every template but the vSphere ones
         "storage",  # [infra-S2] S2-09: null for every template but netapp_ontap
         "winrm",  # [infra-S3] S3-09: null for templates of another source
@@ -335,6 +336,11 @@ async def test_preview_versions(infra: httpx.AsyncClient, appliance: Appliance) 
     assert q["health"]["status"] == "ok" and q["volumes"]["rows"] == 4
     assert p["infra_kind_change"] is None  # "server" is in applies_to
     assert any("best effort" in w for w in p["warnings"])
+    # [win-preview] each line in en / he, aligned with `warnings`
+    assert len(p["warnings_l10n"]) == len(p["warnings"])
+    i = next(i for i, w in enumerate(p["warnings"]) if "best effort" in w)
+    assert p["warnings_l10n"][i]["en"] == p["warnings"][i]
+    assert "במאמץ סביר" in p["warnings_l10n"][i]["he"]
     appliance.set_version("3.0.1")
     p = (await infra.post(url, json=_body(appliance, dry_run=True))).json()
     q = {x["id"]: x for x in p["queries"]}

@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
-from netmon.infra.bindings import kerberos_hosts, resolve, vhost_guard
+from netmon.infra.bindings import kerberos_hosts, preview_texts, resolve, vhost_guard
 from netmon.infra.bindings import params as binding_params  # [infra-S7] binding_list
 from netmon.infra.bindings import preview as pv
 from netmon.infra.bindings import service as svc
@@ -157,6 +157,10 @@ async def _preview(
     out.setdefault("companions", [])  # [infra-S3] S3-12: always present
     if template is not None and params is not None:  # [infra-S3] the items' notes (B1 ed25a2b)
         out["warnings"] = list(out.get("warnings") or []) + resolve.item_warnings(template, params)
+    # [win-preview] aligned item by item with the final `warnings` (the Kerberos code: null)
+    blocks = [out.get(k) for k in ("vsphere", "storage", "winrm", "cluster", "sql", "exchange",
+                                   "sharepoint")]  # fmt: skip
+    out["warnings_l10n"] = preview_texts.warnings_l10n(out["warnings"], snapshot, blocks)
     return out
 
 
