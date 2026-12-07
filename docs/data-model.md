@@ -8608,7 +8608,7 @@ IT.8.4), so every S3 / S4 template keys, labels, attributes, rules, rollups and 
 |---|---|---|---|---|
 | `nodes` | `Name` | `Name` | `State`, `NodeDrainStatus`, `NodeWeight`, `DynamicWeight`, `NodeHighestVersion` | per node: state (up up; down down; paused warning (owner item 17); joining warning; unknown warning) |
 | `roles` | `Name` | `Name` | `State`, `OwnerNode` (`track: event`), `GroupType`, `IsCore`, `Priority` | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
-| `resources` | `Name` | `Name` | `Type`, `State`, `OwnerGroup`, `OwnerNode`, `IsCoreResource` | attributes-only (rollups) |
+| `resources` | `Name` | `Name` | `Type`, `State`, `OwnerGroup`, `OwnerNode`, `CoreResource` | attributes-only (rollups) |
 | `networks` | `Name` | `Name` | `State`, `Role` | attributes-only; rollup `networks_not_up` |
 | `interfaces` | `Name` | `Name` | `Node`, `Network`, `State` | attributes-only; rollup `interfaces_failed` |
 | `disks` | `VolumeGuid` | `Path` | `VolumeLabel`, `TotalSize`, `FreeSpace` (MB, as WMI reports them) | per disk: channels `used_pct` 85 / 95, `free`, `days_to_full` (computed from `TotalSize` / `FreeSpace`) |

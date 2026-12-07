@@ -62,8 +62,10 @@ Initial 3-node cluster (all versions):
 - **Nodes:** `QA-CL-N1`…`N3`, all up.
 - **Roles** (`MSCluster_ResourceGroup`): `Cluster Group` and `Available Storage` (core, on N1); `QA-SQL01` (N1);
   `QA-FS01` (N2); `QA-VM01` (GroupType 111, N3).
-- **Resources:** core `Cluster Name`, `Cluster IP Address` and `File Share Witness`; two disks; one resource per
-  role.
+- **Resources:** core `Cluster Name`, `Cluster IP Address` and `File Share Witness` (`CoreResource` true); two
+  disks; one resource per role. `MSCluster_Resource` has the **real** class's properties (the owner's list from a
+  3-node cluster, 2026-12-07, `model.RESOURCE_PROPERTIES`); a property outside a class's list fails the whole query
+  with WMI's "invalid query" (`0x80041017`), as Windows does (`IsCoreResource` did, owner finding 2).
 - **Networks:** `Cluster Network 1` and `Cluster Network 2` are up. `Cluster Network 3` has Role 0 and is down, so
   it is excluded from the rollup.
 - **Interfaces:** two per node.

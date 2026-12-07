@@ -81,13 +81,26 @@ VERSIONS: dict[str, tuple[int, str, bool]] = {
     "2025": (12, "Security_Descriptor", True),
 }
 
+RESOURCE_PROPERTIES = [
+    "Caption", "Description", "InstallDate", "Name", "Status", "Characteristics", "Flags", "CoreResource",
+    "CryptoCheckpoints", "DeadlockTimeout", "DeleteRequiresAllNodes", "EmbeddedFailureAction", "Id",
+    "IsAlivePollInterval", "IsClusterSharedVolume", "LastOperationStatusCode", "LocalQuorumCapable",
+    "LooksAlivePollInterval", "MonitorProcessId", "OwnerGroup", "OwnerNode", "PendingTimeout", "PersistentState",
+    "PrivateProperties", "QuorumCapable", "RegistryCheckpoints", "RequiredDependencyClasses",
+    "RequiredDependencyTypes", "ResourceClass", "ResourceSpecificData1", "ResourceSpecificData2",
+    "ResourceSpecificStatus", "RestartAction", "RestartDelay", "RestartPeriod", "RestartThreshold",
+    "RetryPeriodOnFailure", "SeparateMonitor", "State", "StatusInformation", "Subclass", "Type",
+]  # fmt: skip
+
 PROPERTIES: dict[str, list[str]] = {
     "MSCluster_Cluster": ["Name", "Fqdn", "QuorumType", "QuorumTypeValue", "QuorumPath", "DynamicQuorumEnabled",
                           "WitnessDynamicWeight", "ClusterFunctionalLevel"],
     "MSCluster_Node": ["Name", "State", "NodeWeight", "DynamicWeight", "NodeDrainStatus", "NodeHighestVersion",
                        "NodeLowestVersion", "BuildNumber"],
     "MSCluster_ResourceGroup": ["Name", "State", "OwnerNode", "GroupType", "IsCore", "Priority", "PersistentState"],
-    "MSCluster_Resource": ["Name", "Type", "State", "OwnerGroup", "OwnerNode", "IsCoreResource", "ResourceClass"],
+    # the owner's real class (a read-only account, Get-CimInstance on a node of a 3-node Server cluster,
+    # 2026-12-07): the source of truth for this class (there is no `IsCoreResource`; it is `CoreResource`)
+    "MSCluster_Resource": RESOURCE_PROPERTIES,
     "MSCluster_Network": ["Name", "State", "Role"],
     "MSCluster_NetworkInterface": ["Name", "Node", "Network", "Adapter", "State"],
     "MSCluster_DiskPartition": ["Path", "VolumeLabel", "TotalSize", "FreeSpace", "VolumeGuid", "FileSystem"],
@@ -172,7 +185,9 @@ def build(version: str, n: int = 3, full_ace: bool = False, prefix: str = PREFIX
     ]
     g_owner = {g: o for g, _t, _c, o in groups}
     r_rows = [_row("MSCluster_Resource", Name=r, Type=t, State=RES_ONLINE, OwnerGroup=g, OwnerNode=g_owner[g],
-                   IsCoreResource=core, ResourceClass=1 if t == "Physical Disk" else 0)
+                   CoreResource=core, ResourceClass=1 if t == "Physical Disk" else 0, Caption=r, Id=guid("resource", r),
+                   IsClusterSharedVolume=False, PersistentState=True, QuorumCapable=t in WITNESS_TYPES + ("Physical Disk",),
+                   Characteristics=0, Flags=1 if core else 0)
               for r, t, g, core in resources]  # fmt: skip
     networks = [("Cluster Network 1", 3, 3), ("Cluster Network 2", 3, 1), ("Cluster Network 3", 1, 0)]
     n_rows = [_row("MSCluster_Network", Name=nm, State=st, Role=role) for nm, st, role in networks]
@@ -514,7 +529,7 @@ def restore_resource(state: dict[str, Any], resource: str) -> dict[str, Any]:
 def lose_witness(state: dict[str, Any]) -> dict[str, Any]:
     """The witness resource fails (State 4), its vote goes (WitnessDynamicWeight 0); event 1564 (error) on the
     core group's owner. The core group stays online."""
-    w = next(r for r in _instances(state, "MSCluster_Resource") if r["IsCoreResource"] and r["Type"] in WITNESS_TYPES)
+    w = next(r for r in _instances(state, "MSCluster_Resource") if r["CoreResource"] and r["Type"] in WITNESS_TYPES)
     w["State"] = RES_FAILED
     _instances(state, "MSCluster_Cluster")[0]["WitnessDynamicWeight"] = 0
     add_event(state, w["OwnerNode"], 1, 1564, f"File share witness resource '{w['Name']}' failed to arbitrate for "
