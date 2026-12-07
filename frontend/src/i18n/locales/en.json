@@ -761,7 +761,16 @@
     "syslog": "Syslog",
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
-    "new_mac": "New devices"
+    "new_mac": "New devices",
+    "win_query": "Windows query (WinRM / PowerShell)",
+    "ssh_query": "SSH query",
+    "exporter": "Prometheus exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish (BMC)",
+    "ipmi": "IPMI (BMC)",
+    "storage_api": "Storage API",
+    "db_query": "Database query",
+    "app_probe": "Application probe"
   },
   "channel": {
     "latency_ms": "Latency",
@@ -791,7 +800,9 @@
     "rows": "Rows",
     "matched": "Matched",
     "unmatched": "Not matched",
-    "active": "Active conditions"
+    "active": "Active conditions",
+    "ok": "Collection OK",
+    "duration_ms": "Collection time"
   },
   "sensorConfig": {
     "ping": {
