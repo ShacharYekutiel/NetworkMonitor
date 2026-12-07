@@ -583,21 +583,25 @@ async def test_progress_cost_200_operations(rt: Runtime, ops: OperationsService)
     for m in msgs:
         if m["type"] == "operation.update":
             by_op[m["data"]["id"]] = by_op.get(m["data"]["id"], 0) + 1
+    t1 = time.monotonic()
     with StatementCounter(rt, "UPDATE operations SET state") as fin:
         for h in handles:
             await h.finish("succeeded")
     await asyncio.sleep(0.6)
+    # summaries are throttled per user by wall-clock time (one per frame_interval_s), so the
+    # bound scales with how long the 200 sequential finishes took (a loaded runner spreads them)
+    summ_window = time.monotonic() - t1
     n_summ = len(drain(q, "operations.summary"))
     print(
         f"\n[ops-perf] 200 ops x 600 progress() (120000 calls) in {elapsed:.2f}s: "
         f"{upd.n} batched UPDATE statements, {n_frames} progress frames "
         f"(max {max(by_op.values())} per op), {fin.n} finish UPDATEs, {n_summ} summary frames "
-        f"after 200 finishes of 20 users"
+        f"after 200 finishes of 20 users in {summ_window:.2f}s"
     )
     assert upd.n <= elapsed / 2.0 + 2
     assert max(by_op.values()) <= elapsed / 0.5 + 2
     assert fin.n == 200
-    assert n_summ <= 20 * 3
+    assert n_summ <= 20 * (summ_window / 0.5 + 2)
     async with rt.sessionmaker() as s:
         assert (
             await s.execute(
