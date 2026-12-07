@@ -5,6 +5,7 @@ import { mkDefinition, mkWidget } from '../test/dashFixtures';
 import {
   FIT_FLOOR,
   KIOSK_CHROME_PX,
+  KIOSK_HEADER_WRAP_PX,
   PAGE_S,
   SCROLL_PAUSE_S,
   SCROLL_PX_S,
@@ -46,6 +47,48 @@ describe('[dash-D1] kiosk fit: the editor estimate', () => {
     expect(huge.scale).toBeLessThan(FIT_FLOOR);
     // the same dashboard on a taller screen fits
     expect(kioskFit(rows(16), { w: 1080, h: 1920 }).tall).toBe(false);
+  });
+
+  // The kiosk header (logo, screen name, "updated <time>", the clock) is one flex row that wraps when
+  // they do not fit the width: the clock goes to a row of its own (CI 2026-12-07, 1280 px, measured
+  // +65.3 px). The estimate must not promise that space: a long name reserves the second row.
+  it('a short screen name: the header is one row (the space as before)', () => {
+    for (const vp of [
+      { w: 1920, h: 1080 },
+      { w: 1280, h: 720 },
+    ]) {
+      expect(kioskFit(rows(16), vp, false, 'NOC left').available).toBe(vp.h - KIOSK_CHROME_PX);
+      expect(kioskFit(rows(16), vp, false, 'qa-i13 resize-mxdejiri812').available).toBe(
+        vp.h - KIOSK_CHROME_PX,
+      );
+      // no name known: one row (as before)
+      expect(kioskFit(rows(16), vp).available).toBe(vp.h - KIOSK_CHROME_PX);
+    }
+  });
+
+  it('a long screen name: two header rows reserved, at least the space the wall really lost', () => {
+    const ci = 'qa-i13 reduced many-mxdemo7d312'; // wrapped on the CI wall at 1280 px
+    const vp = { w: 1280, h: 720 };
+    const a = kioskFit(rows(28), vp, false, ci).available;
+    expect(a).toBe(720 - KIOSK_CHROME_PX - KIOSK_HEADER_WRAP_PX);
+    // the wall with the wrapped header had 720 − 213 − 65.3 = 441.7 px: the estimate is not more
+    expect(a).toBeLessThanOrEqual(441);
+    // the same name on a 1920 px wall stays on one row
+    expect(kioskFit(rows(28), { w: 1920, h: 1080 }, false, ci).available).toBe(
+      1080 - KIOSK_CHROME_PX,
+    );
+    // a name longer than the row wraps itself: one more name line per row of width it needs
+    const huge = 'Network operations centre, building B, floor 3 — core and edge switches';
+    expect(kioskFit(rows(28), vp, false, huge).available).toBeLessThan(a);
+    // wide (CJK) characters count wider than Latin ones
+    expect(kioskFit(rows(28), vp, false, '網路監控中心大廳主牆面左側螢幕第一號').available).toBe(a);
+    // a phone: the name and the clock never share the row (and the name may take two lines)
+    expect(
+      kioskFit(rows(28), { w: 390, h: 844 }, false, 'qa-i13 ed phone-mx1').available,
+    ).toBeLessThanOrEqual(844 - KIOSK_CHROME_PX - KIOSK_HEADER_WRAP_PX);
+    expect(kioskFit(rows(28), { w: 390, h: 844 }, false, 'NOC').available).toBe(
+      844 - KIOSK_CHROME_PX - KIOSK_HEADER_WRAP_PX,
+    );
   });
 
   it('fitScale never enlarges and never divides by nothing', () => {
