@@ -6927,7 +6927,9 @@ owner list (architecture § IT.4.5).
 A rollup is an ordinary sensor (`config.rollup`) whose channels are computed over the current rows of one set at every
 collection of the set's query: `count`, `count_where`, `sum`, `min`, `max` (over `attributes` fields or the
 instances' sensor channel values), with thresholds like any channel. Its status message lists up to 10 matching
-labels ("Stopped: Spooler, W3SVC, +3 more"). Thresholds, alert rules, grouping and maintenance apply (D6).
+labels ("Stopped: Spooler, W3SVC, +3 more"); a row that names its object (`entity_name`, the vCenter `alarms` set)
+is listed as "label (object)" ("Red: Host storage connectivity (esx1), Host storage connectivity (esx2)"), so the same
+alarm on several objects stays readable (ESXi finding 3). Thresholds, alert rules, grouping and maintenance apply (D6).
 
 ## [infra-F0] `node_credentials`
 
@@ -7881,6 +7883,18 @@ memory), which are **excluded by default** through an editable exclude list on t
   attributes-only instance set `alarms`; the rollup `alarms` counts `status = red` and not excluded (`down_max: 0`) and
   `status = yellow` and not excluded (`warning_max: 0`); its status text names the alarms. The `alarms` view lists all
   rows with the `excluded` column.
+- **Why an object is red / yellow (ESXi finding 3, owner decision 2026-12-07: red stays `down`).** `overallStatus` is
+  vCenter's alarm rollup; the shipped mappings are unchanged (host / VM / cluster / datastore `overall`: red → `down`,
+  yellow → `warning`, green → `up`, gray → `unknown`; no setting, no template version change). In `objects` mode every
+  requested field whose path is `overallStatus` gets a companion row cell `<field>__why` (collector
+  `interface.WHY_SUFFIX`): the alarms triggered on that object itself, red first then by name, at most 3 then
+  "+N more" (a definition not read: its system name, else the alarm moref; none: null). It is read from the mirrored
+  `triggeredAlarmState` and the session's alarm-definition cache — no call per object; definitions not cached yet:
+  one call for the job, the same one the `alarms` mode makes. A value-mapped channel whose `from` field has a
+  `__why` cell and that sets `warning` / `down` words its part of the status message `<key>: <raw value> — <why>`
+  ("overall: red — Host storage connectivity") instead of `<key>: <status>` ("overall: down", still the text when
+  no alarm is known). The message is the English network-line `status_message` (api.md "Server-written texts");
+  the alarm names are vCenter's own.
 
 ## [infra-S1] Capacity forecast `days_to_full` (design § 7.1; task S1-15, shared with S2)
 
