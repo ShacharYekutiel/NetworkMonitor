@@ -371,3 +371,83 @@ async def test_delete_at_each_point_of_bind_and_first_collection(
     assert await _q(rt, "SELECT id FROM infra_objects WHERE source_device_id = :d", d=d["id"]) == []
     hosts = await _q(rt, "SELECT id FROM devices WHERE infra_kind = 'hypervisor'")
     assert hosts == [], hosts
+
+
+# ------------------------------------------------------------------ owner's round: nothing visible
+class _Waiter:
+    def __init__(self, last_full: float) -> None:
+        self.last_full = last_full
+
+
+class _Mirror:
+    def __init__(self, counts: dict[str, int]) -> None:
+        self.flat: dict[str, Any] = {}
+        self._counts = counts
+
+    def counts(self) -> dict[str, int]:
+        return dict(self._counts)
+
+
+class _Sess:
+    is_open = True
+    about = {"api_type": "VirtualCenter", "version": "7.0.3", "build": "24322018", "product": "x"}
+
+    def __init__(self, counts: dict[str, int], read: bool = True) -> None:
+        self.last_update = 1.0
+        self.inventory_error = None
+        self.waiter = _Waiter(5.0 if read else 0.0)
+        self.mirror = _Mirror(counts)
+
+    def take_inventory(self) -> None:
+        return None
+
+
+async def _block(monkeypatch: pytest.MonkeyPatch, sess: _Sess) -> dict[str, Any]:
+    import asyncio
+
+    from netmon.infra.vsphere import privileges
+
+    async def check(_s: Any, _batch: int, timeout: float = 60) -> dict[str, Any]:
+        return privileges.report({}, {}, "has_privilege_on_entities")
+
+    monkeypatch.setattr(privileges, "check", check)
+    facts = vb.PreviewFacts("vmware_vcenter", [], 10, True, 100)
+    runner = type("R", (), {"sessions": {"vsphere": sess}, "ctx": None})()
+    return await vb.preview_block(facts, runner, asyncio.get_running_loop().time() + 30)
+
+
+async def test_no_host_and_no_vm_visible_adds_the_propagate_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Owner's round on vCenter 7.0.3: a read-only role assigned on "This object" only — the
+    account logs in, the privileges are read-only, and the inventory holds no host and no VM.
+    The preview's privilege message says to check "Propagate to children", in en and he;
+    information only (state, blocking and the rest unchanged, no warning)."""
+    from netmon.infra import texts
+
+    out = await _block(monkeypatch, _Sess({}))
+    p = out["privileges"]
+    assert p["state"] == "read_only" and p["blocking"] is False
+    assert p["message_l10n"] == {
+        "en": f"The account has read rights only. {texts.VSPHERE_NOTHING_VISIBLE['en']}",
+        "he": f"לחשבון הרשאות קריאה בלבד. {texts.VSPHERE_NOTHING_VISIBLE['he']}",
+    }
+    assert "Propagate to children" in p["message_l10n"]["en"]
+    assert "Propagate to children" in p["message_l10n"]["he"]
+    assert "warnings" not in out and out["inventory"] == {"vm": 0, "host": 0, "cluster": 0,
+                                                           "datastore": 0}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("counts", "read"),
+    [({"host": 8, "vm": 0}, True), ({"host": 0, "vm": 3}, True), ({}, False)],
+    ids=["hosts-seen", "vms-seen", "inventory-not-read"],
+)
+async def test_no_hint_when_something_is_visible_or_nothing_was_read(
+    monkeypatch: pytest.MonkeyPatch, counts: dict[str, int], read: bool
+) -> None:
+    out = await _block(monkeypatch, _Sess(counts, read))
+    assert out["privileges"]["message_l10n"] == {
+        "en": "The account has read rights only",
+        "he": "לחשבון הרשאות קריאה בלבד",
+    }
