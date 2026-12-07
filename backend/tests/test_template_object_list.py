@@ -51,7 +51,10 @@ GOLDEN_DIGESTS = {
     # not the loader's); before: f4345fd283913634879ed16d4b935123461e607f1e6901c70d216d1ee91150e8
     # S4-04: version 2 with the cluster_probe query and `facts` (a template change);
     # before: 22fb432ff27784c028ab5091334eff504912328931350f6c3c5d0e1414b459f6
-    "windows_server": "f8a503ab9707e24b619f4ab6a75893577f1bfc81382610491ff595daae3d4f94",
+    # [win-preview] finding 1: version 3, cpu / memory_perf timeout_s 30 → 60 (the WMI perf
+    # provider's cold start; a template change); before:
+    # f8a503ab9707e24b619f4ab6a75893577f1bfc81382610491ff595daae3d4f94
+    "windows_server": "6e78be8cf165768751b0c2515499255bf5477b9282275ae47651f31c16261c58",
 }
 
 COUNTERS = {

@@ -8453,6 +8453,15 @@ S3 templates). `used_pct` is a channel, not an attribute.
 | `services` | `Name` | `DisplayName` | `StartMode`, `DelayedAutoStart`, `State`, `ProcessId` (`track: event` on `State`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
 | `nics` | adapter `Name` | adapter `Name` | `CurrentBandwidth` | throughput / errors for adapters with a bandwidth (auto-add `CurrentBandwidth gt 0`, ≤ 32) |
 
+**`windows_server` v3 ([win-preview], the owner's bind preview on Server 2025 + Exchange).** Every `perf_counter`
+query (`cpu`, `memory_perf`, `nics`) has `timeout_s` **60** (v2: 30 for `cpu` / `memory_perf`): the first query of a
+job that reads a `Win32_PerfFormattedData_*` class pays the WMI performance provider's cold start (it loads every
+performance library on the server; an Exchange server has hundreds), and `cpu` is that first query — it timed out
+after 30 s while the queries after it answered at once. `cpu` already reads `_Total` only. The 30 s was the template's
+own `timeout_s` (the schema default when a query gives none, `schema2.QUERY_TIMEOUT_DEFAULT_S`), not a constant of
+the collector or the preview. A changed query timeout is not an "only adds" upgrade: an existing binding gets it when
+its upgrade is applied.
+
 **AD import binds without a dry run** (c940da6): templates chosen in the import are bound to the created / linked
 devices with their default params and no per-device dry run (the S1 host-import rule; up to 100 servers per
 transaction). `detected_version` stays NULL until each binding's first collection, which detects it as usual. A computer

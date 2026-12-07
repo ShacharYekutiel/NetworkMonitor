@@ -405,13 +405,22 @@ async def test_dashboards_copy(rt: Any, admin: Any, tid: str, dash: str) -> None
 def _ws_v1() -> dict[str, Any]:
     # windows_server v1 as shipped before S4-04 (kept as a fixture: CI clones are shallow and the
     # history is rewritten at the merge, so never `git show` an old revision in a test)
-    f = Path(__file__).resolve().parent / "fixtures/templates_infra/previous/windows_server-v1.yaml"
+    return _ws_previous(1)
+
+
+def _ws_previous(v: int) -> dict[str, Any]:
+    """windows_server as shipped at version `v` (v1: before S4-04; v2: before the owner's
+    Server 2025 + Exchange bind preview, [win-preview])."""
+    f = (
+        Path(__file__).resolve().parent
+        / f"fixtures/templates_infra/previous/windows_server-v{v}.yaml"
+    )
     return load(yaml.safe_load(f.read_text(encoding="utf-8")), "shipped")
 
 
 def test_cluster_probe_and_fact_declaration() -> None:
     t = _tpl("windows_server")
-    assert t["version"] == 2
+    assert t["version"] == 3  # [win-preview] v3: the perf queries' cold-start timeout
     assert t["facts"] == [{"fact": "cluster_member", "query": "cluster_probe", "op": "rows"}]
     q = next(x for x in t["queries"] if x["id"] == "cluster_probe")
     assert (q["variants"][0]["kind"], q["variants"][0]["fields"]["names"], q["interval_s"]) == (
@@ -467,9 +476,44 @@ def test_upgrade_preview_only_adds() -> None:
         template_version=1,
         upgrade=None,
     )
-    pv, snap = upgrade.preview(b, [], _tpl("windows_server"))
+    # S4-04's own upgrade (v1 → v2, the fixture of v2): only adds
+    pv, snap = upgrade.preview(b, [], _ws_previous(2))
     assert pv["only_adds"] is True, pv
     assert pv["queries_changed"] == [{"id": "cluster_probe", "change": "added"}]
     assert pv["sensors_added"] == [] and pv["sensors_unfed"] == []
     assert snap["facts"] == [{"fact": "cluster_member", "query": "cluster_probe", "op": "rows"}]
     assert "facts" not in b.resolved and "members" not in b.resolved  # v1: unchanged shape
+
+
+def _binding_at(t: dict[str, Any]) -> Any:
+    from types import SimpleNamespace
+
+    from netmon.infra.bindings import resolve
+
+    return SimpleNamespace(
+        id=1,
+        resolved=resolve.resolve(t, _defaults(t)),
+        params=_defaults(t),
+        template_version=t["version"],
+        upgrade=None,
+    )
+
+
+def test_upgrade_v2_to_v3_perf_timeouts() -> None:
+    """[win-preview] finding 1: v3 gives the perf_counter queries 60 s (the WMI performance
+    provider's cold start). A changed query is not an "only adds" upgrade: an existing binding
+    gets the new timeouts when its upgrade is applied (never automatically)."""
+    from netmon.infra.bindings import upgrade
+
+    v2 = _ws_previous(2)
+    assert v2["version"] == 2
+    old_t = {q["id"]: q["timeout_s"] for q in v2["queries"]}
+    assert (old_t["cpu"], old_t["memory_perf"], old_t["nics"]) == (30, 30, 60)
+    pv, snap = upgrade.preview(_binding_at(v2), [], _tpl("windows_server"))
+    assert (pv["from_version"], pv["to_version"]) == (2, 3)
+    assert {"id": "cpu", "change": "changed"} in pv["queries_changed"]
+    assert {"id": "memory_perf", "change": "changed"} in pv["queries_changed"]
+    assert pv["only_adds"] is False
+    assert pv["sensors_unfed"] == [] and pv["thresholds_changed"] == []
+    new_t = {q["id"]: q["timeout_s"] for q in snap["queries"]}
+    assert (new_t["cpu"], new_t["memory_perf"], new_t["nics"]) == (60, 60, 60)
