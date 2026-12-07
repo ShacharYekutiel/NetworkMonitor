@@ -111,7 +111,10 @@ queries:
         kind: wmi_class
         namespace: root/MSCluster
         class: MSCluster_Resource
-        properties: [Name, Type, State, OwnerGroup, OwnerNode, IsCoreResource]
+        # `CoreResource`, not `IsCoreResource`: the class has no such property and WMI refused the
+        # whole query as invalid (owner's 3-node cluster, read-only account, 2026-12-07; the
+        # owner's property list of the class is the simulator's, tests/sim/winrm/cluster/model.py)
+        properties: [Name, Type, State, OwnerGroup, OwnerNode, CoreResource]
   - id: networks
     name: {en: "Cluster networks", he: "רשתות האשכול"}
     interval_s: 120
@@ -254,7 +257,7 @@ instance_sets:
     query: resources
     key: Name
     label: Name
-    attributes: [Type, State, OwnerGroup, OwnerNode, IsCoreResource]
+    attributes: [Type, State, OwnerGroup, OwnerNode, CoreResource]
     max: 500
     missing_policy: warning
     purge_missing: true
@@ -363,7 +366,7 @@ rollups:
         compute:
           op: count_where
           where:
-            - {field: IsCoreResource, op: equals, value: true}
+            - {field: CoreResource, op: equals, value: true}
             - {field: Type, op: in, value: [File Share Witness, Cloud Witness, Physical Disk]}
             - {field: State, op: ne, value: 2}
         down_max: 0

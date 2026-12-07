@@ -59,9 +59,9 @@ ROWS: dict[str, list[dict[str, Any]]] = {
         {"Name": "VM-OFF", "State": "1", "OwnerNode": "NODE1", "GroupType": "111", "IsCore": "false", "Priority": "1000"},
     ],
     "MSCluster_Resource": [
-        {"Name": "File Share Witness", "Type": "File Share Witness", "State": "4", "OwnerGroup": "Cluster Group", "OwnerNode": "NODE1", "IsCoreResource": "true"},
-        {"Name": "SQL Server", "Type": "SQL Server", "State": "2", "OwnerGroup": "SQL01", "OwnerNode": "NODE1", "IsCoreResource": "false"},
-        {"Name": "FS01 share", "Type": "File Server", "State": "4", "OwnerGroup": "FS01", "OwnerNode": "NODE2", "IsCoreResource": "false"},
+        {"Name": "File Share Witness", "Type": "File Share Witness", "State": "4", "OwnerGroup": "Cluster Group", "OwnerNode": "NODE1", "CoreResource": "true"},
+        {"Name": "SQL Server", "Type": "SQL Server", "State": "2", "OwnerGroup": "SQL01", "OwnerNode": "NODE1", "CoreResource": "false"},
+        {"Name": "FS01 share", "Type": "File Server", "State": "4", "OwnerGroup": "FS01", "OwnerNode": "NODE2", "CoreResource": "false"},
     ],
     "MSCluster_Network": [
         {"Name": "Cluster Network 1", "State": "3", "Role": "3"},

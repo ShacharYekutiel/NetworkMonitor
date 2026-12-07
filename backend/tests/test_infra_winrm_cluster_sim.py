@@ -254,12 +254,12 @@ async def test_paused_failed_resource_lost_witness_clussvc(winrm_cluster_sim: An
     res = {
         x["Name"]: x
         for x in await _rows(
-            cl, n1, "MSCluster_Resource", ["Name", "State", "Type", "IsCoreResource"]
+            cl, n1, "MSCluster_Resource", ["Name", "State", "Type", "CoreResource"]
         )
     }
     assert (
         int(res["File Share Witness"]["State"]) == 4
-        and res["File Share Witness"]["IsCoreResource"] == "true"
+        and res["File Share Witness"]["CoreResource"] == "true"
     )
     c = (await _rows(cl, n1, "MSCluster_Cluster", ["Name", "WitnessDynamicWeight"]))[0]
     assert int(c["WitnessDynamicWeight"]) == 0
@@ -410,6 +410,50 @@ def test_template_classes_and_properties_exist_in_every_fixture() -> None:
         for _qid, (_k, f) in _template_queries(v).items():
             if f.get("namespace") == model.NAMESPACE:
                 assert f["class"] in model.build(v, 3)["classes"], (v, f["class"])
+
+
+# ------------------------------------------------------------------ real class definitions (owner's DAG)
+# MSCluster_Resource as the owner's read-only account reads it on a real 3-node cluster
+# (Get-CimInstance, 2026-12-07); `IsCoreResource` is not a property of the class.
+REAL_RESOURCE_PROPERTIES = {
+    "Caption", "Description", "InstallDate", "Name", "Status", "Characteristics", "Flags", "CoreResource",
+    "CryptoCheckpoints", "DeadlockTimeout", "DeleteRequiresAllNodes", "EmbeddedFailureAction", "Id",
+    "IsAlivePollInterval", "IsClusterSharedVolume", "LastOperationStatusCode", "LocalQuorumCapable",
+    "LooksAlivePollInterval", "MonitorProcessId", "OwnerGroup", "OwnerNode", "PendingTimeout", "PersistentState",
+    "PrivateProperties", "QuorumCapable", "RegistryCheckpoints", "RequiredDependencyClasses",
+    "RequiredDependencyTypes", "ResourceClass", "ResourceSpecificData1", "ResourceSpecificData2",
+    "ResourceSpecificStatus", "RestartAction", "RestartDelay", "RestartPeriod", "RestartThreshold",
+    "RetryPeriodOnFailure", "SeparateMonitor", "State", "StatusInformation", "Subclass", "Type",
+}  # fmt: skip
+
+
+def test_resource_class_is_the_real_one() -> None:
+    """Owner finding 2 (DAG preview): `resources` answered "The WQL query is invalid" — the
+    template asked `IsCoreResource`, which the class does not have (it is `CoreResource`). The
+    simulator's class is the real one now, and the template asks only real properties."""
+    for v in model.VERSIONS:
+        assert set(model.build(v, 3)["classes"]["MSCluster_Resource"]["properties"]) == REAL_RESOURCE_PROPERTIES
+        _kind, f = _template_queries(v)["resources"]
+        assert set(f["properties"]) <= REAL_RESOURCE_PROPERTIES, set(f["properties"]) - REAL_RESOURCE_PROPERTIES
+
+
+async def test_an_unknown_property_is_the_invalid_query_fault(winrm_cluster_sim: Any) -> None:
+    """A property the class lacks fails the whole query with WMI's "invalid query"
+    (0x80041017), as on the owner's cluster; the template's `resources` query answers and
+    marks the witness as a core resource."""
+    cl = winrm_cluster_sim
+    with pytest.raises(wsman.WsmanError) as exc:
+        await _rows(cl, cl.nodes[0], "MSCluster_Resource", ["Name", "IsCoreResource"])
+    assert exc.value.status == "error" and exc.value.wmi_code == 0x80041017, exc.value
+    kind, fields = _template_queries()["resources"]
+    s = await _session(cl, cl.nodes[0])
+    try:
+        res = await _run(s, kind, fields)
+    finally:
+        await s.close()
+    assert res.status == "ok", res.message
+    core = {r["Name"] for r in res.rows if r["CoreResource"] is True}
+    assert core == {"Cluster Name", "Cluster IP Address", "File Share Witness"}
 
 
 # ------------------------------------------------------------------ cluster access (IT.9.5, IT.9.9-4)
