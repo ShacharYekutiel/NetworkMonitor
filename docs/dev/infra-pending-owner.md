@@ -888,3 +888,42 @@ A hosted machine cannot show:
 **Recommendation:** a, and a visible warning (not a refusal) on Windows versions the automatic tests do not cover.
 
 **Provisional default:** a, with the warning. Reversible: test setup and a display rule; no data changes.
+
+## 58. The SQL Server login's Agent role can also create jobs
+
+**Question:** to read SQL Agent job history, the read-only login gets the standard msdb role `SQLAgentReaderRole`
+(architecture § IT.10, the S5 contract). Microsoft's `SQLAgentReaderRole` includes `SQLAgentUserRole`, so this login can
+also **create and run its own Agent jobs**. Such jobs run only with the login's own (read-only) rights; they cannot gain
+more. NetworkMonitor never creates jobs. Today the product's "login privileges" report does not mention this.
+
+**Options:**
+- a. Keep the role, and say so only in the setup guide (done: `docs/setup/sqlserver-read-access.*`).
+- b. Keep the role, and also show it in the "login privileges" report as an information line (not a warning, not a
+  block): "this role also lets the login create its own Agent jobs; they run with its own rights".
+- c. Replace the role with object grants on `msdb.dbo.sysjobs` / `dbo.sysjobhistory` only. Whether the jobs query works
+  with only those grants on every supported SQL Server version is **not verified**; if a version needs more, the jobs
+  view would show "no access" there.
+
+**Recommendation:** b. It keeps the supported, documented way of reading job history, and makes the extra ability
+visible where you check the login, without blocking anything.
+
+**Provisional default:** b. Reversible: one information line in the report; no data and no grants change.
+
+**Decided by the owner: ב** (b), 2026-12-06. The role stays in the read-access setup; the information line
+(`agent_own_jobs`) is shown in the login's privilege report and in the SQL Server connection test, and the setup guide
+(`docs/setup/sqlserver-read-access.*`) says the same.
+
+## 59. Channels a template drops stay on upgraded bindings (decided; mechanism planned for 1.9.1)
+
+**Question:** when a template version drops a channel, `POST /api/bindings/{id}/upgrade` only adds channels and updates
+the bounds of kept ones; it never deletes. After `windows_failover_cluster` v1 → v2 (owner's DAG preview, § 7) the
+channels `dynamic_quorum`, `witness_weight` and `functional_level` stay on an upgraded v1 binding with no value
+(status unknown; the sensor's status ignores them).
+
+**Options:** a. document it (delete and re-bind to drop them); b. channel removal in the upgrade (`channels_removed` in
+`UpgradePreview`, deletion in `apply_upgrade`, listed in the upgrade dialog; about half a day; first check history keyed
+by channel and alert rules naming a channel); c. a "retired" channel flag (a migration); d. delete and re-bind.
+
+**Decided (network lead for the owner, 2026-12-07): a for 1.9, b in 1.9.1** as the general mechanism, since other
+templates will drop channels too. No production installation has a v1 cluster binding (infra arrives in 1.9). Backlog:
+**1.9.1 — channel removal on template upgrade (option b)**. 1.9 upgrade notes: `docs/upgrade-notes-1.9-infra.md`.
