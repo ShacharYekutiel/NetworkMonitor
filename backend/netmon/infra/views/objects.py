@@ -665,6 +665,7 @@ async def view_page(
                 "status": worst_state,
                 "since": since,
                 "cell_status": {},
+                "cell_forecast": {},
                 "present": item["deleted_at"] is None,
             }
         )

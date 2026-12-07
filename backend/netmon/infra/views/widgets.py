@@ -288,6 +288,9 @@ async def view_table(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
                     **r,
                     "cells": {k: v for k, v in r["cells"].items() if k in keep},
                     "cell_status": {k: v for k, v in r["cell_status"].items() if k in keep},
+                    "cell_forecast": {
+                        k: v for k, v in (r.get("cell_forecast") or {}).items() if k in keep
+                    },
                 }
                 for r in data["rows"]
             ]
