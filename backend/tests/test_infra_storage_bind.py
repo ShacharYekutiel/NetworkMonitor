@@ -6,6 +6,8 @@
 - the SVM account: the partial text and cluster queries `denied`;
 - no ONTAP REST (`404` on `/api/cluster`): `about: null`, `about_error` with
   `rest_unavailable` and its text, one English warning line;
+- `infra_kind_change`: none on a `service` or `storage` device (`applies_to: [service, storage]`),
+  `service` proposed on a device with no kind or another kind;
 - `storage: null` on another schema-2 template; `storage` in the body of another template →
   `422`;
 - apply without a digest (an `excess` account is bound, blocked by the first collection), with
@@ -40,8 +42,14 @@ async def storage(rt: Runtime, admin: httpx.AsyncClient) -> AsyncIterator[httpx.
         await admin.put("/api/settings", json={"infra_set_max_instances": 500})
 
 
-async def _cluster(admin: httpx.AsyncClient, mock: Any, name: str, profile: str = "ro") -> int:
-    d = await make_device(admin, name=name, host=mock.host, infra_kind="service")
+async def _cluster(
+    admin: httpx.AsyncClient,
+    mock: Any,
+    name: str,
+    profile: str = "ro",
+    kind: str | None = "service",
+) -> int:
+    d = await make_device(admin, name=name, host=mock.host, infra_kind=kind)
     cred = {
         "username": mock.username(profile),
         "password": mock.password,
@@ -118,6 +126,34 @@ async def test_dry_run_per_release(
         await _count(rt, "SELECT count(*) FROM template_bindings WHERE device_id = :d", d=dev) == 0
     )
     assert await _count(rt, "SELECT count(*) FROM infra_storage_sources") == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "change"),
+    [
+        ("storage", None),  # an ONTAP cluster is a storage array: no prompt (owner round §5)
+        ("service", None),  # the S2 stop's "service" device: still no prompt
+        (None, {"from": None, "to": "service"}),  # the service device of design § 3.3
+        ("server", {"from": "server", "to": "service"}),
+    ],
+)
+async def test_infra_kind_change_storage_or_service(
+    rt: Runtime,
+    storage: httpx.AsyncClient,
+    ontap_mock_factory: Any,
+    kind: str | None,
+    change: dict[str, Any] | None,
+) -> None:
+    mock = ontap_mock_factory()
+    dev = await _cluster(storage, mock, f"ontap-kind-{kind}", kind=kind)
+    p = await _preview(storage, dev)
+    assert p["infra_kind_change"] == change
+    if kind != "storage":
+        return
+    # bound without an infra_kind answer: the storage kind is kept
+    r = await storage.post(f"/api/devices/{dev}/bindings", json={"template_id": "netapp_ontap"})
+    assert r.status_code == 201, r.text
+    assert (await storage.get(f"/api/devices/{dev}")).json()["infra_kind"] == "storage"
 
 
 async def test_capped_set_and_svm_account(

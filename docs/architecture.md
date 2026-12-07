@@ -5670,7 +5670,9 @@ ALL`, the S1 statement count kept).
 #### IT.7.7 Template `netapp_ontap` (`templates/library/netapp/netapp_ontap.yaml`)
 
 `schema: 2`, `vendor: netapp`, `requires: {source: storage_api, feature: infra_storage}`, `applies_to: {infra_kind:
-[service]}` (the cluster-management address; design § 4.2), `verified: false` (true only for what the 9.12 stop
+[service, storage]}` (the cluster-management address; design § 4.2; `storage` added after the owner's S2 round § 5 —
+a device already marked "storage array" gets no kind prompt; a device of no / another kind is offered `service`, the
+first), `verified: false` (true only for what the 9.12 stop
 passes, and only for 9.12), `version_probe: {query: about, field: version_full, parse: {regex: 'NetApp Release
 (\d+\.\d+(?:\.\d+)?)'}}` (F0's one-group regex form; the `>=9.10.1` variant is listed before `>=9.6`, first match wins), `coverage_date: 2026-12-03`.
 
