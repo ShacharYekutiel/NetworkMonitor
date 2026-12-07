@@ -18,7 +18,7 @@ description:
 priority: 0
 match: []
 requires: {source: storage_api, feature: infra_storage}
-applies_to: {infra_kind: [service]}
+applies_to: {infra_kind: [service, storage]}  # service first (design § 3.3); a cluster is also a storage array
 coverage_date: "2026-12-03"
 coverage_note:
   en: "Dates from NetApp's support-dates knowledge-base article, read 2026-12-03; re-checked at every template version"
