@@ -59,6 +59,25 @@ def reason_of(exc: wsman.WsmanError) -> str | None:
     return None
 
 
+def about_of_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The test's `about` from one `Win32_OperatingSystem` row, in the api.md shape
+    `{caption, version, product_type}` (the bind preview's and the privilege report's names).
+    Owner finding (Server 2025, 10.0.26100): the test sent the WMI names (`Caption`, `Version`,
+    `ProductType`), so the UI read `product_type` as undefined. `ProductType` may come as text
+    ("3") or a number; only 1 (workstation), 2 (domain controller), 3 (server) are kept."""
+    pt = row.get("ProductType")
+    try:
+        n = int(str(pt).strip()) if pt is not None and str(pt).strip() else None
+    except ValueError:
+        n = None
+    cap, ver = row.get("Caption"), row.get("Version")
+    return {
+        "caption": str(cap).strip()[:256] if cap else None,
+        "version": str(ver).strip()[:64] if ver else None,
+        "product_type": n if n in (1, 2, 3) else None,
+    }
+
+
 async def _peer_certificate(host: str, port: int) -> bytes | None:
     """The server's certificate (DER), read without checking it (for the fingerprint)."""
     ctx = ssl.create_default_context()
@@ -193,12 +212,8 @@ async def run(
             )
         except wsman.WsmanError as exc:
             return fail("query", reason_of(exc), exc.message)
-        r0 = rows[0] if rows else {}
-        pt = r0.get("ProductType")
-        # api.md / IT.8.7: `about` = `Caption`, `Version`, `ProductType`
-        about = {"Caption": r0.get("Caption"), "Version": r0.get("Version"),
-                 "ProductType": int(pt) if str(pt or "").isdigit() else None}  # fmt: skip
-        ok("query", f"{about['Caption'] or ''} {about['Version'] or ''}".strip(), t0)
+        about = about_of_row(rows[0] if rows else {})
+        ok("query", f"{about['caption'] or ''} {about['version'] or ''}".strip(), t0)
         # privileges
         t0 = time.monotonic()
         try:
