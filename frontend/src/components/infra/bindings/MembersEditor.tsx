@@ -3,7 +3,8 @@
 // to the device found, create a device, or skip; an ambiguous match is skipped and lists its
 // candidates, one of which can be chosen to link — plus the template's own per-server bind choices,
 // and the counts. The caller gives the row details, the bind choices and what an action change
-// resets; the generic texts are the S6 ones (`s6.bind.*`).
+// resets; the generic texts are the S6 ones (`s6.bind.*`). A server that matches no device is
+// proposed "skip" (owner decision): such a row says it is not added unless "create" is chosen.
 import type { ReactNode } from 'react';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
@@ -52,7 +53,8 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
   binds: (row: R, m: M, set: (m: M) => void) => ReactNode;
   title: ReactNode;
   hint: ReactNode;
-  /** test ids: `<p>-servers`, `<p>-server`, `<p>-action`, `<p>-candidate`, `<p>-ambiguous`, `<p>-counts` */
+  /** test ids: `<p>-servers`, `<p>-server`, `<p>-action`, `<p>-candidate`, `<p>-ambiguous`,
+   * `<p>-skipped`, `<p>-counts` */
   testPrefix: string;
   /** the server's own reason the match was not linked (replaces the generic ambiguous text) */
   warning?: (row: R) => string;
@@ -95,6 +97,11 @@ export function MembersEditor<R extends MemberRowBase, M extends MemberChoiceBas
                   data-testid={`${testPrefix}-ambiguous`}
                 >
                   {why || ti('s6.bind.ambiguous')}
+                </p>
+              )}
+              {m.action === 'skip' && !linkable && !why && (
+                <p className="m-0 text-xs text-ink-muted" data-testid={`${testPrefix}-skipped`}>
+                  {ti('s6.bind.skippedUnmatched')}
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2">

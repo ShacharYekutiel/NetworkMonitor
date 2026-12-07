@@ -92,7 +92,9 @@ def test_match_rules() -> None:
     assert (out["EX2"]["action"], out["EX2"]["device_id"]) == ("link", 2)  # DNS name
     assert out["EX3"]["action"] == "skip" and out["EX3"]["device_id"] is None  # ambiguous
     assert [c["device_id"] for c in out["EX3"]["candidates"]] == [3, 4]
-    assert out["EX4"]["action"] == "create" and out["EX4"]["candidates"] == []
+    # no device: skipped by default (owner decision), never a guessed candidate or a warning
+    assert out["EX4"]["action"] == "skip" and out["EX4"]["candidates"] == []
+    assert out["EX4"]["device_id"] is None and out["EX4"]["warning_l10n"] is None
 
 
 def test_preview_block_from_results() -> None:
@@ -109,7 +111,7 @@ def test_preview_block_from_results() -> None:
     block = xorg.preview_block(snap, results, [], 100, 5000)
     assert block["org"] == {"name": "Contoso", "guid": guid} and block["org_error"] is None
     assert block["dags"] == [{"name": "DAG1", "servers": 1}] and block["databases"] == 2
-    assert block["servers"][0]["action"] == "create"
+    assert block["servers"][0]["action"] == "skip"  # no device: not added unless chosen
     assert block["versions"][0]["version"] == "15.2.2562.17"
     failed = xorg.preview_block(
         snap, {"org": ok(status="error", rows=[], message="bind: the directory refused it")},
@@ -206,7 +208,8 @@ async def test_members_preview_and_confirm(
     assert r.status_code == 200, r.text
     items = {i["name"]: i for i in r.json()["items"]}
     assert items["EX1-m1"]["action"] == "link" and items["EX1-m1"]["device_id"] == o["ex1"]["id"]
-    assert items["EX2-m1"]["action"] == "create" and items["EX2-m1"]["version"] == "15.2.2562.17"
+    # unmatched → proposed `skip` (owner decision); the admin chooses `create` explicitly below
+    assert items["EX2-m1"]["action"] == "skip" and items["EX2-m1"]["version"] == "15.2.2562.17"
     assert (await viewer.get(f"{url}/preview")).status_code == 403
     # an item not in the current preview: nothing written
     r = await infra.post(url, json={"items": [{"server": "EX9", "action": "create"}]})
@@ -258,6 +261,51 @@ async def test_members_preview_and_confirm(
     rows = (await infra.get("/api/audit", params={"page_size": 50})).json()
     assert "infra_exchange.members" in {i["action"] for i in rows["items"]}
     assert no_wire == []
+
+
+@requires_db
+async def test_members_unmatched_default_skip_creates_nothing(
+    rt: Any, infra: httpx.AsyncClient, no_wire: list[Any]
+) -> None:
+    """Owner decision: an unmatched server is proposed `skip`. Sending the preview's own
+    proposal back links the match and adds nothing (counts link 1 · create 0 · skip 1); only an
+    explicit `create` on that row creates its device afterwards."""
+    o = await _org(rt, infra, "k1")
+    url = f"/api/infra/exchange/{o['binding']}/members"
+    items = (await infra.get(f"{url}/preview")).json()["items"]
+    proposed = {i["name"]: i["action"] for i in items}
+    assert proposed == {"EX1-k1": "link", "EX2-k1": "skip"}
+    acts = [{"server": i["name"], "action": i["action"]} for i in items]
+    assert [a["action"] for a in acts].count("create") == 0
+    r = await infra.post(url, json={"items": acts})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"linked": 1, "created": 0, "bound": 0, "skipped": 1}
+    assert await _member_ids(rt, o["org"]["id"]) == [o["ex1"]["id"]]
+    async with rt.sessionmaker() as s:
+        n = (
+            await s.execute(text("SELECT count(*) FROM devices WHERE name = 'EX2-k1'"))
+        ).scalar_one()
+    assert n == 0
+    # the skipped server is still offered (unmatched → skip again) and an explicit create adds it
+    again = {i["name"]: i["action"] for i in (await infra.get(f"{url}/preview")).json()["items"]}
+    assert again["EX2-k1"] == "skip"
+    r = await infra.post(url, json={"items": [{"server": "EX2-k1", "action": "create"}]})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"linked": 0, "created": 1, "bound": 0, "skipped": 0}
+    assert len(await _member_ids(rt, o["org"]["id"])) == 2
+    assert no_wire == []
+
+
+async def _member_ids(rt: Any, org_id: int) -> list[int]:
+    async with rt.sessionmaker() as s:
+        rows = await s.execute(
+            text(
+                "SELECT from_device_id FROM infra_relations WHERE to_device_id = :o "
+                "AND kind = 'member_of' ORDER BY from_device_id"
+            ),
+            {"o": org_id},
+        )
+        return [int(x) for x in rows.scalars().all()]
 
 
 @requires_db

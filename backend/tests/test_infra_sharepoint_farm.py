@@ -63,6 +63,28 @@ def test_names_products_builds() -> None:
     assert spfarm.norm_guid("{" + F1.upper() + "}") == F1 and spfarm.norm_guid("x") is None
 
 
+def test_typed_names_unmatched_default_is_skip() -> None:
+    """The farm's typed names share the Exchange `match()`: a name with no device is proposed
+    `skip` (owner decision; `create` only when the admin chooses it), one device → `link`."""
+    from netmon.infra.exchange import org as xorg
+
+    d = SimpleNamespace
+    rows = spfarm.match_names(
+        ["new.corp.example", "sp1.corp.example"], [d(id=5, name="sp1", host="10.0.0.5")]
+    )
+    assert [(r["name"], r["action"], r["device_id"]) for r in rows] == [
+        ("new.corp.example", "skip", None),
+        ("sp1.corp.example", "link", 5),
+    ]
+    assert rows[0]["action"] == xorg.UNMATCHED_ACTION and rows[0]["candidates"] == []
+    assert rows[0]["warning_l10n"] is None
+    by_name = spfarm.server_rows([], rows, exclude=0)
+    assert [(r["name"], r["action"], r["source"]) for r in by_name] == [
+        ("new.corp.example", "skip", "by_name"),
+        ("sp1.corp.example", "link", "by_name"),
+    ]
+
+
 def test_web_app_checks_and_content_dbs() -> None:
     params = {
         "web_apps": [
@@ -226,13 +248,16 @@ async def test_preview_from_stored_rows(rt: Any, apps: httpx.AsyncClient) -> Non
     assert "sp-p1c" not in rows and other["id"] not in {r["device_id"] for r in block["servers"]}
     assert rows["sp-p1d.corp.example"]["action"] == "link"
     assert rows["sp-p1d.corp.example"]["device_id"] == existing["id"]
-    assert rows["new-p1.corp.example"]["action"] == "create"
+    # a typed name with no device: skipped by default (the Exchange `UNMATCHED_ACTION`)
+    assert rows["new-p1.corp.example"]["action"] == "skip"
+    assert rows["new-p1.corp.example"]["candidates"] == []
     assert rows["dup-p1"]["action"] == "skip" and len(rows["dup-p1"]["candidates"]) == 2
     assert block["version"]["build"] == SE_OLD and block["version"]["product"] == "se"
     assert block["sql_instances"] == [{"binding_id": sql_bid, "label": "sql-p1", "content_dbs": 2}]
-    # members = link / create rows (4: a, b, d, new); 1 farm + 4 members + 1 cert
+    # members = link / create rows (3: a, b, d; the unmatched name is skipped by default);
+    # 1 farm + 3 members + 1 cert
     assert block["web_apps"] == [
-        {"id": "intranet", "host": "intranet.corp.example", "checks": 6, "member_checks": 4}
+        {"id": "intranet", "host": "intranet.corp.example", "checks": 5, "member_checks": 3}
     ]
     assert await _count(rt, "SELECT count(*) FROM devices") == before  # nothing created
     assert await _count(rt, "SELECT count(*) FROM infra_sharepoint_farms") == 0
@@ -380,7 +405,8 @@ async def test_members_preview_and_confirm(rt: Any, apps: httpx.AsyncClient) -> 
     grp = (await apps.post("/api/groups", json={"name": "sp-members-m1"})).json()
     async with rt.sessionmaker() as s:
         cur = await spfarm.members_preview(s, bid, farm["id"], ["new-m1.corp.example"])
-    want = [("sp-m1a", "link"), ("new-m1.corp.example", "create")]
+    # the typed name matches no device: proposed `skip`; the admin chooses `create` below
+    want = [("sp-m1a", "link"), ("new-m1.corp.example", "skip")]
     assert [(r["name"], r["action"]) for r in cur] == want
     item = SimpleNamespace
     async with rt.sessionmaker() as s:

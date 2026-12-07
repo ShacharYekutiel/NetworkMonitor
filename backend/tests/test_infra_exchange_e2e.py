@@ -243,12 +243,13 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     o = await _organisation(rt, admin)
     oid, bid = o["org"]["id"], o["binding"]
 
-    # ---- members: preview from the stored set, confirm (create both), member_of source ldap
+    # ---- members: preview from the stored set (no device yet: both proposed `skip`, the owner's
+    # unmatched default), confirm (create both, chosen explicitly), member_of source ldap
     url = f"/api/infra/exchange/{bid}/members"
     prev = (await admin.get(f"{url}/preview")).json()
     assert {i["name"]: i["action"] for i in prev["items"]} == {
-        "QA-EXSE-01": "create",
-        "QA-EXSE-02": "create",
+        "QA-EXSE-01": "skip",
+        "QA-EXSE-02": "skip",
     }
     r = await admin.post(url, json={"items": [{"server": n, "action": "create"} for n in ADDRS]})
     assert r.status_code == 200 and r.json()["created"] == 2, r.text
@@ -488,7 +489,7 @@ async def test_exchange_org_template_option_a_then_b(
     ex = p["exchange"]
     assert ex["org"]["name"] == O.ORG and ex["org_error"] is None
     assert {s["name"]: (s["dns_name"], s["version"], s["action"]) for s in ex["servers"]} == {
-        s.name: (s.fqdn, O.build_string(s.version), "create") for s in O.ORGANISATION.servers
+        s.name: (s.fqdn, O.build_string(s.version), "skip") for s in O.ORGANISATION.servers
     }
     assert [d["name"] for d in ex["dags"]] == ["QA-DAG-19", "QA-DAG-SE"] and ex["databases"] == 5
     assert {v["version"]: v["servers"] for v in ex["versions"]} == {

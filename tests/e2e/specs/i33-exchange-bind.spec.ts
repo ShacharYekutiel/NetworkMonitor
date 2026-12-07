@@ -4,9 +4,11 @@
 // Exchange server (lib/exchangeSim.ts), he / en at 1280 / 390:
 // - the bind dialog of an organisation (service) device with an `ldap` credential offers `exchange_org`; the dry run
 //   shows the `exchange` block: the organisation, each version with its server count and support badge, the DAGs and the number of databases, and every server with its DNS name, version and DAG and what
-//   happens to it — link (found by DNS name), create, skip; an ambiguous match is skipped and lists its candidates;
+//   happens to it — link (found by DNS name), skip (no device: the owner's default, with its "not added unless you
+//   choose create" line), create only when chosen; an ambiguous match is skipped and lists its candidates;
 //   nothing is stored before apply;
-// - apply with the choices made on screen (a candidate picked to link, a server skipped, binds unticked): the binding,
+// - apply with the choices made on screen (a candidate picked to link, two servers created, one left skipped, binds
+//   unticked): the binding,
 //   then the member confirm with exactly those rows; the members, their `exchange_server` / `exchange_endpoints`
 //   bindings as chosen; applying it on a second device of the same organisation is refused, naming the device that
 //   already has it;
@@ -115,11 +117,12 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     const ex = api.exchange;
     expect(ex.org?.name).toBe(ORG);
     expect(Object.fromEntries(ex.servers.map((s: any) => [s.name, s.action]))).toEqual({
-      'QA-EX16-01': 'create',
-      'QA-EX19-01': 'create',
+      // no device: skipped unless the admin chooses create (owner decision)
+      'QA-EX16-01': 'skip',
+      'QA-EX19-01': 'skip',
       'QA-EX19-02': 'skip',
       'QA-EXSE-01': 'link',
-      'QA-EXSE-02': 'create',
+      'QA-EXSE-02': 'skip',
     });
     expect(ex.servers.find((s: any) => s.name === 'QA-EX19-02').candidates.map((c: any) => c.device_id).sort()).toEqual([...amb].sort());
 
@@ -157,17 +160,26 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     expect(ambRow.warning_l10n?.[lang]).toContain('QA-EX19-02');
     expect(ex.servers.every((s: any) => s.self === false)).toBe(true);
     await expect(row('QA-EX19-02').getByTestId('exchange-ambiguous')).toHaveText(ambRow.warning_l10n[lang]);
-    await expect(block.getByTestId('exchange-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '1', create: '3', skip: '1' }, lang));
+    await expect(block.getByTestId('exchange-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '1', create: '0', skip: '4' }, lang));
+    // the unmatched rows say they are not added unless created; the ambiguous one has its own reason instead
+    for (const n of ['QA-EX16-01', 'QA-EX19-01', 'QA-EXSE-02'])
+      await expect(row(n).getByTestId('exchange-skipped')).toHaveText(tr('infra.s6.bind.skippedUnmatched', {}, lang));
+    await expect(row('QA-EX19-02').getByTestId('exchange-skipped')).toHaveCount(0);
+    await expect(row('QA-EXSE-01').getByTestId('exchange-skipped')).toHaveCount(0);
     // nothing is stored by the preview
     expect(await bindings(org)).toEqual([]);
     for (const n of ['QA-EXSE-02', 'QA-EX19-01', 'QA-EX16-01']) expect(await named(n), n).toEqual([]);
 
-    // the choices: QA-EX19-02 linked to the first candidate, QA-EX16-01 skipped, QA-EXSE-02 without its endpoints,
-    // QA-EX19-01 created but not monitored
+    // the choices: QA-EX19-02 linked to the first candidate, QA-EX16-01 left skipped (the default), QA-EXSE-02
+    // created without its endpoints, QA-EX19-01 created but not monitored
     await row('QA-EX19-02').getByTestId('exchange-action').selectOption('link');
     await expect(dlg.getByTestId('bind-apply')).toBeDisabled(); // a link needs a device
     await row('QA-EX19-02').getByTestId('exchange-candidate').selectOption(String(amb[0]));
-    await row('QA-EX16-01').getByTestId('exchange-action').selectOption('skip');
+    for (const n of ['QA-EXSE-02', 'QA-EX19-01']) {
+      await row(n).getByTestId('exchange-action').selectOption('create');
+      await expect(row(n)).toHaveAttribute('data-action', 'create');
+      await expect(row(n).getByTestId('exchange-skipped')).toHaveCount(0);
+    }
     await row('QA-EXSE-02').getByRole('checkbox', { name: tr('infra.s6.bind.bindEndpoints', {}, lang) }).uncheck();
     await row('QA-EX19-01').getByRole('checkbox', { name: tr('infra.s6.bind.bindServer', {}, lang) }).uncheck();
     await expect(row('QA-EX19-01').getByRole('checkbox', { name: tr('infra.s6.bind.bindEndpoints', {}, lang) })).toBeDisabled();
