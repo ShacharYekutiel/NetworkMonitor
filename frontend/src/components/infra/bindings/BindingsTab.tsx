@@ -502,6 +502,7 @@ export function BindDialog({
         {preview?.winrm && (
           <WinrmBindBlock
             preview={preview.winrm}
+            setNames={Object.fromEntries((preview.sets ?? []).map((x) => [x.set, x.name]))}
             versionStatus={preview.version_status}
             support={preview.support}
             value={win}
