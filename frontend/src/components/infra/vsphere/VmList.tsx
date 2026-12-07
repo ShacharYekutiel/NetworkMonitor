@@ -11,7 +11,7 @@ import { tableMinWidth } from '../../../lib/tableLayout';
 import { ChevronIcon } from '../../icons';
 import { ColumnHeader, type ColumnLayout, type ColumnSpec } from '../../kitTable';
 import { StatusBadge } from '../../Status';
-import { Button, Spinner, cx } from '../../ui';
+import { Button, Spinner, TR_SELECTED, cx } from '../../ui';
 import {
   AutoText,
   ConditionBadges,
@@ -326,7 +326,7 @@ export function VmTable(
               aria-rowindex={w.start + i + 2}
               className={cx(
                 vmRemoved(o) && '[&>td]:text-ink-muted [&_bdi]:opacity-70',
-                p.selected.has(o.id) && '[&>td]:bg-chip',
+                p.selected.has(o.id) && TR_SELECTED,
               )}
             >
               {specs.map((c) => {
