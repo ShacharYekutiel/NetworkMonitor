@@ -732,3 +732,39 @@ async def test_pin_mismatch_sends_nothing(tls_app: tuple[Any, str]) -> None:
             await s.client.identify(L)
     finally:
         await s.close()
+
+
+# ------------------------------------------------------------------ owner: Server 2025, a non-admin
+# reading Win32_Service: Windows answers with WS-Man's own "WMI access denied" code (0x80338104 in
+# MSFT_WmiError.error_Code), the sentence in Reason and again in the detail's Message
+SVC_DENIED = "The WS-Management service cannot process the request. The WMI service returned an 'access denied' error. "
+WIN2025_SERVICE_DENIED = _fault(
+    "w:InternalError",
+    SVC_DENIED,
+    '<p:MSFT_WmiError xmlns:p="http://schemas.microsoft.com/wbem/wsman/1/wmi/root/cimv2/MSFT_WmiError">'
+    "<p:CIMStatusCode>2</p:CIMStatusCode><p:Message>" + SVC_DENIED + "</p:Message>"
+    "<p:MessageID>HRESULT 0x80338104</p:MessageID><p:error_Code>2150859012</p:error_Code>"
+    "</p:MSFT_WmiError>",
+)  # fmt: skip
+
+
+def test_wsman_wmi_access_denied_is_denied() -> None:
+    err = wsman.fault_of(wsman.parse_xml(WIN2025_SERVICE_DENIED))
+    assert err is not None
+    assert (err.status, err.wmi_code, err.message) == ("denied", 0x80041003, wsman.DENIED_TEXT)
+
+
+def test_fault_text_said_once() -> None:
+    other = _fault(
+        "w:InternalError",
+        "Something odd happened.",
+        _wsman_fault(2150859999, "Something odd happened. "),
+    )
+    err = wsman.fault_of(wsman.parse_xml(other))
+    assert err is not None and err.status == "error"
+    assert err.message == "Something odd happened."
+    assert wsman.distinct_texts(["A b.", "a  B.", "", "A b. More.", "C"]) == ["A b. More.", "C"]
+    assert wsman.distinct_texts(["The request failed.", "Invalid class"]) == [
+        "The request failed.",
+        "Invalid class",
+    ]
