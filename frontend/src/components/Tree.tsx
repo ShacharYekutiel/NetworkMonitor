@@ -256,7 +256,7 @@ function SensorRow({ s, d, depth }: { s: TreeSensor; d: TreeDevice; depth: numbe
       data-tree-item="sensor"
       className={({ isActive }) => cx(rowBase, isActive && activeRow)}
       style={{ paddingInlineStart: `${depth * 14 + 26}px`, ...noCallout }}
-      title={localize(s.status_message) || s.name}
+      title={localize(s.status_message, s.status_message_l10n) || s.name}
     >
       <StatusDot status={s.status} />
       <span className="min-w-0 flex-1 truncate">{s.name}</span>

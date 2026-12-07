@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Trans, useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
-import type { Dependency, DependencyInput, EffectiveDependency } from '../api/types';
+import type { Dependency, DependencyInput, EffectiveDependency, L10n } from '../api/types';
 import { useTree } from '../hooks/queries';
 import { allDevices, findGroup } from '../lib/tree';
 import { Field, FieldGroup, Input, Select } from './ui';
@@ -280,11 +280,14 @@ export function StatusMessage({
   status,
   deviceId,
   className,
+  l10n,
 }: {
   message: string;
   status: string;
   deviceId: number;
   className?: string;
+  /** finding 8: the sensor's `status_message_l10n` (infra sensors) */
+  l10n?: L10n | null;
 }) {
   const { data } = useTree();
   const localize = useLocalizeMessage(); // [1.3.2] named-map texts in the viewer's language
@@ -292,7 +295,7 @@ export function StatusMessage({
   if (!parsed)
     return (
       <bdi dir="auto" className={className}>
-        {localize(message)}
+        {localize(message, l10n)}
       </bdi>
     );
   const parentId = allDevices(data?.groups ?? []).find((x) => x.device.id === deviceId)?.device

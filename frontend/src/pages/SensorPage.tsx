@@ -207,6 +207,7 @@ export function SensorPage() {
                 {t('sensors.message')}:{' '}
                 <StatusMessage
                   message={s.status_message}
+                  l10n={s.status_message_l10n}
                   status={s.status}
                   deviceId={s.device_id}
                   className="font-medium text-ink"

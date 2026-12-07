@@ -230,6 +230,7 @@ export function applyLiveMessage(
             : s.acknowledgement,
         status: d.status,
         status_message: d.status_message,
+        status_message_l10n: d.status_message_l10n ?? null,
         last_check_at: d.last_check_at,
         last_status_change_at: d.status_changed ? msg.ts : s.last_status_change_at,
         channels: s.channels.map((c) => {
@@ -244,6 +245,7 @@ export function applyLiveMessage(
         return patchTreeSensor(old, d.id, {
           status: d.status,
           status_message: d.status_message,
+          status_message_l10n: d.status_message_l10n ?? null,
           last_check_at: d.last_check_at,
           ...(d.acknowledged !== undefined ? { acknowledged: d.acknowledged } : {}),
         });
