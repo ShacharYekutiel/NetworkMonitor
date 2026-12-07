@@ -605,7 +605,13 @@ def evaluate_target(
         if failed:
             ev.status, ev.message = "down", err
         elif res.outcome == "partial":
-            bad = [r.query_id for r in res.results if r.status not in ("ok", "unsupported_version")]
+            bad = [
+                r.query_id
+                for r in res.results
+                if r.status not in ("ok", "unsupported_version")
+                # a via-host's status sensor (binding_id set): only its own binding's queries
+                and (not t.binding_id or r.binding_id == t.binding_id)
+            ]
             if bad:
                 ev.message = "Some queries failed: " + ", ".join(bad[:10])
         priv = (res.facts or {}).get("privileges") if not failed else None
