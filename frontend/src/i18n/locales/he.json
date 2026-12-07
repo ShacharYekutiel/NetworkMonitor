@@ -807,7 +807,16 @@
     "syslog": "Syslog",
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
-    "new_mac": "התקנים חדשים"
+    "new_mac": "התקנים חדשים",
+    "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
+    "ssh_query": "שאילתת SSH",
+    "exporter": "Prometheus exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish ‏(BMC)",
+    "ipmi": "IPMI ‏(BMC)",
+    "storage_api": "ממשק ניהול אחסון",
+    "db_query": "שאילתת מסד נתונים",
+    "app_probe": "בדיקת יישום"
   },
   "channel": {
     "latency_ms": "זמן תגובה",
@@ -837,7 +846,9 @@
     "rows": "שורות",
     "matched": "תואמות",
     "unmatched": "לא תואמות",
-    "active": "מצבים פעילים"
+    "active": "מצבים פעילים",
+    "ok": "האיסוף תקין",
+    "duration_ms": "זמן האיסוף"
   },
   "sensorConfig": {
     "ping": {
