@@ -6,7 +6,7 @@
 # query, never failing the binding. Set attributes are the WMI property names (no renaming).
 schema: 2
 id: windows_server
-version: 2
+version: 3
 vendor: microsoft
 verified: false
 verified_note: "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server"
@@ -92,10 +92,16 @@ queries:
         kind: wmi_class
         class: Win32_OperatingSystem
         properties: [Caption, Version, BuildNumber, ProductType, LastBootUpTime, TotalVisibleMemorySize, FreePhysicalMemory, NumberOfProcesses]
+  # [win-preview] v3: 60 s for every perf_counter query (was 30 for cpu / memory_perf). The first
+  # query of a job that reads a Win32_PerfFormattedData_* class pays the WMI performance
+  # provider's cold start (it loads every performance library on the server: an Exchange server
+  # has hundreds); on the owner's Server 2025 + Exchange the cpu query — the first one — timed
+  # out after 30 s while memory_perf / nics, run after it, answered at once. The query already
+  # reads _Total only (instances: total), so the cost is the provider's, not the row count.
   - id: cpu
     name: {en: "Processor", he: "מעבד"}
     interval_s: 60
-    timeout_s: 30
+    timeout_s: 60
     variants:
       - when: {version: ">=6.3"}
         verified: false
@@ -107,7 +113,7 @@ queries:
   - id: memory_perf
     name: {en: "Memory counters", he: "מוני זיכרון"}
     interval_s: 60
-    timeout_s: 30
+    timeout_s: 60
     variants:
       - when: {version: ">=6.3"}
         verified: false

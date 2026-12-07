@@ -3048,6 +3048,7 @@ async def capture_binding(
     from netmon.models.infra import TemplateBinding
     from netmon.services import features as feat
     from netmon.services import settings as settings_svc
+    from netmon.templates.schema2 import QUERY_TIMEOUT_DEFAULT_S
 
     async with sessionmaker() as session:
         b = await session.get(TemplateBinding, binding_id)
@@ -3156,7 +3157,7 @@ async def capture_binding(
                 kind=eff["kind"],
                 fields=dict(eff["fields"] or {}),
                 variant=choice.get(q["id"]) if q.get("variants") else None,
-                timeout_s=float(q.get("timeout_s") or 30),
+                timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
             )
         )
     if not queries:
