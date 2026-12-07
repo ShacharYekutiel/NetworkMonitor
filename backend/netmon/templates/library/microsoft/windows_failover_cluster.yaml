@@ -7,10 +7,10 @@
 # its query only. Set attributes are the WMI property names (no renaming, as in S3).
 schema: 2
 id: windows_failover_cluster
-version: 1
+version: 2
 vendor: microsoft
 verified: false
-verified_note: "Not yet checked against the WS-Man simulator's cluster fixtures (S4-Q0) or a real cluster"
+verified_note: "Partly checked on a real 3-node cluster with a read-only account (owner, 2026-12-07): every class answers but MSCluster_Cluster (denied to read-only access); still unverified per Windows version"
 name: {en: "Failover cluster", he: "אשכול Failover"}
 description:
   en: "Windows Server Failover Clustering: nodes, roles and their owner node, resources, networks, cluster disks with days to full, the quorum witness, the cluster service on every node and the cluster's System-log events"
