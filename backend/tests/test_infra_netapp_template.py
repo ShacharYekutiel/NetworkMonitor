@@ -88,6 +88,46 @@ def test_set_labels_and_keys() -> None:
     )
 
 
+def test_cluster_scoped_lifs_are_kept() -> None:
+    """Owner finding (9.12.1P5, 2026-12-07): "19 rows → 10 items: 9 are missing a name or key" —
+    cluster / node-management / intercluster LIFs have no `svm`, so the `svm:name` label was null
+    and the bind preview / set sync dropped them. The key stays the LIF uuid (SVM LIF instances
+    keep their key and history); an SVM-less LIF is labelled by its name alone."""
+    from netmon.infra.kinds import rest_get
+    from netmon.infra.sets import plan
+
+    t = load(_data(), "shipped")
+    spec = next(s for s in t["instance_sets"] if s["id"] == "lifs")
+    assert (spec["key"], spec["label"]) == ("uuid", "full_name")
+    ex = _extract("lifs")
+    recs = [
+        {"uuid": "u-data1", "name": "svm1_data1", "svm": {"name": "svm1"}, "state": "up",
+         "enabled": True, "location": {"is_home": True}},
+        {"uuid": "u-clus1", "name": "n1_clus1", "state": "up", "enabled": True,
+         "location": {"is_home": True}},
+        {"uuid": "u-icl1", "name": "n2_icl1", "state": "down", "enabled": True,
+         "location": {"is_home": True}},
+        {"uuid": "u-cmgmt", "name": "cluster_mgmt", "state": "up", "enabled": True,
+         "location": {"is_home": False}},
+    ]  # fmt: skip
+    failed: dict[str, int] = {}
+    rows = [rest_get.extract_row(r, ex, 1024, failed) for r in recs]
+    assert failed == {}  # no "could not be converted" note any more
+    assert [r["full_name"] for r in rows] == [
+        "svm1:svm1_data1",
+        "n1_clus1",
+        "n2_icl1",
+        "cluster_mgmt",
+    ]
+    assert [r["svm"] for r in rows] == ["svm1", None, None, None]
+    dropped, kept = plan.classify(spec, rows)
+    assert dropped == {"duplicate_key": 0, "missing_key": 0, "excluded": 0}
+    assert {c.key for c in kept} == {"u-data1", "u-clus1", "u-icl1", "u-cmgmt"}
+    # the rollups see them: "LIFs down" / "LIFs not home"
+    rolls = {r["id"]: r for r in t["rollups"]}
+    assert rolls["lifs_down"]["set"] == rolls["lifs_not_home"]["set"] == "lifs"
+
+
 # ------------------------------------------------- takeover_check per release (owner, 9.12.1P5)
 def _takeover_variants() -> list[dict[str, Any]]:
     t = load(_data(), "shipped")
@@ -383,7 +423,8 @@ async def test_collection_sets_rollup_and_dashboard(
                 )
             }
         assert rows["volumes"] == 40 and rows["aggregates"] == 4 and rows["nodes"] == 2, rows
-        assert rows["disks"] == 24 and rows["lifs"] == 8 and rows["snapmirror"] == 3, rows
+        # 8 SVM LIFs + 9 cluster-scoped (cluster, node management, intercluster, cluster_mgmt)
+        assert rows["disks"] == 24 and rows["lifs"] == 17 and rows["snapmirror"] == 3, rows
         async with rt.sessionmaker() as s:
             labels = {
                 (r.set_key, r.label): r.attributes
@@ -398,8 +439,16 @@ async def test_collection_sets_rollup_and_dashboard(
         by_set: dict[str, list[str]] = {}
         for sk, label in labels:
             by_set.setdefault(sk, []).append(label)
-        for sk in ("volumes", "luns", "lifs"):
+        for sk in ("volumes", "luns"):
             assert all(label.split(":", 1)[0].startswith("svm") for label in by_set[sk]), by_set[sk]
+        svm_lifs = [label for label in by_set["lifs"] if ":" in label]
+        assert len(svm_lifs) == 8 and all(x.startswith("svm") for x in svm_lifs), by_set["lifs"]
+        assert {"qa-cluster-01-n1_clus1", "qa-cluster-01-n2_icl1", "cluster_mgmt"} <= set(
+            by_set["lifs"]
+        ), by_set["lifs"]
+        # the cluster-scoped LIFs count in the rollups: one is down, one is not home
+        assert sensors["LIFs down"]["status"] == "down", sensors["LIFs down"]
+        assert sensors["LIFs not home"]["status"] == "warning", sensors["LIFs not home"]
         assert all(":" in label for label in by_set["ports"]), by_set["ports"]
         assert ("volumes", "svm1:vol_svm1_001") in labels
         assert labels[("volumes", "svm1:vol_svm1_001")]["aggregates"] == "aggr2_n1"
@@ -435,28 +484,44 @@ async def test_collection_sets_rollup_and_dashboard(
         rt.features.values.pop("dashboards", None)
 
 
-def test_upgrade_from_v2_changes_takeover_check_only() -> None:
-    """The template bump for the 9.12.1P5 round: a v2 binding's upgrade changes the
-    takeover_check query (now with variants) and nothing else — no sensor unfed, no threshold,
-    set, view, dashboard or param changed."""
+def _upgrade(prev_file: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     from types import SimpleNamespace
 
     from netmon.infra.bindings import resolve, upgrade
 
-    prev = (
-        Path(__file__).resolve().parent / "fixtures/templates_infra/previous/netapp_ontap-v2.yaml"
-    )
+    prev = Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / prev_file
     old = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")
-    new = load(_data(), "shipped")
-    assert (old["version"], new["version"]) == (2, 3)
     params = {p["key"]: p.get("default") for p in old["params"]}
     b = SimpleNamespace(
         id=1, resolved=resolve.resolve(old, params), params=params,
-        template_version=2, upgrade=None,
+        template_version=old["version"], upgrade=None,
     )  # fmt: skip
+    new = load(_data(), "shipped")
     pv, _snap = upgrade.preview(b, [], new)
-    assert pv["queries_changed"] == [{"id": "takeover_check", "change": "changed"}]
-    for k in ("sensors_added", "sensors_unfed", "thresholds_changed", "sets_added",
-              "sets_changed", "views_changed", "dashboards_changed", "params_added",
-              "params_removed", "params_changed"):  # fmt: skip
+    return old, new, pv
+
+
+QUIET = ("sensors_added", "sensors_unfed", "thresholds_changed", "sets_added", "sets_changed",
+         "views_changed", "dashboards_changed", "params_added", "params_removed", "params_changed")  # fmt: skip
+
+
+def test_upgrade_from_v2_changes_takeover_check_and_lifs_only() -> None:
+    """The template bumps of the 9.12.1P5 round (v3: takeover_check variants; v4: the LIF label
+    of a cluster-scoped LIF): a v2 binding's upgrade changes those two queries and nothing else
+    — no sensor unfed, no threshold, set, view, dashboard or param changed."""
+    old, new, pv = _upgrade("netapp_ontap-v2.yaml")
+    assert (old["version"], new["version"]) == (2, 4)
+    assert sorted(pv["queries_changed"], key=lambda x: x["id"]) == [
+        {"id": "lifs", "change": "changed"},
+        {"id": "takeover_check", "change": "changed"},
+    ]
+    for k in QUIET:
+        assert pv[k] == [], (k, pv[k])
+
+
+def test_upgrade_from_v3_changes_lifs_only() -> None:
+    old, new, pv = _upgrade("netapp_ontap-v3.yaml")
+    assert (old["version"], new["version"]) == (3, 4)
+    assert pv["queries_changed"] == [{"id": "lifs", "change": "changed"}]
+    for k in QUIET:
         assert pv[k] == [], (k, pv[k])

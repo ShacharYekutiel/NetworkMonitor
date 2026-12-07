@@ -10,7 +10,9 @@
   tiers; S2-08 follow-up).
 - `{format: "{/svm/name}:{}"}`: a label built from the record — `{}` is the field's own value,
   `{/pointer}` a value of the same record; every part must be a present scalar, else null and
-  counted as unconvertible (S2-08 follow-up: names unique only per SVM / node).
+  counted as unconvertible (S2-08 follow-up: names unique only per SVM / node). A list of 1-3
+  formats is tried in order, the first whose parts are all present wins (owner finding
+  2026-12-07: a cluster-scoped LIF has no `svm` — `["{/svm/name}:{}", "{}"]`).
 - `first`: the first element of a list.
 - `{pct_of: {whole: <pointer>}}`: 100 × value / whole (pointer into the same record); null
   when whole ≤ 0 or either is not a number.
@@ -60,6 +62,7 @@ MAP_TEXT_MAX = 128
 FORMAT_PART = re.compile(r"\{(/[^{}]*)?\}")
 FORMAT_MAX = 200
 FORMAT_POINTERS = 4
+FORMAT_ALTERNATIVES = 3
 
 
 def format_pointers(fmt: str) -> list[str]:
@@ -80,7 +83,13 @@ def scalar_text(v: Any) -> str | None:
     return _scalar_text(v)
 
 
-def format_value(fmt: str, value: Any, record: Any) -> str | None:
+def format_value(fmt: str | list[str], value: Any, record: Any) -> str | None:
+    if isinstance(fmt, list):  # alternatives: the first that resolves
+        for f in fmt:
+            out = format_value(str(f), value, record)
+            if out is not None:
+                return out
+        return None
     from netmon.infra.kinds.http_get import _MISSING, resolve_pointer
 
     out: list[str] = []
@@ -133,7 +142,8 @@ def apply(conv: Any, value: Any, record: Any) -> Any:
         ]
         return ",".join(items[:JOIN_MAX])
     if isinstance(conv, Mapping) and "format" in conv:
-        return format_value(str(conv["format"]), value, record)
+        f = conv["format"]
+        return format_value(f if isinstance(f, list) else str(f), value, record)
     if isinstance(conv, Mapping) and "map" in conv:
         key = _scalar_text(value)
         return None if key is None else conv["map"].get(key)

@@ -228,7 +228,20 @@ def _map(v: Any, path: str) -> dict[str, Any]:
     return out
 
 
-def _format(v: Any, path: str) -> str:
+def _format(v: Any, path: str) -> str | list[str]:
+    """One format, or a list of 1-3 tried in order (owner finding 2026-12-07)."""
+    from netmon.infra.rest import convert
+
+    if isinstance(v, list):
+        if not 1 <= len(v) <= convert.FORMAT_ALTERNATIVES:
+            raise KindFieldError(
+                path, f"invalid value: a list of 1-{convert.FORMAT_ALTERNATIVES} formats"
+            )
+        return [_one_format(x, join(path, i)) for i, x in enumerate(v)]
+    return _one_format(v, path)
+
+
+def _one_format(v: Any, path: str) -> str:
     from netmon.infra.rest import convert
 
     fmt = text(v, path, 1, convert.FORMAT_MAX)
