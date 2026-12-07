@@ -81,6 +81,28 @@ WARNINGS: dict[str, dict[str, str]] = {
         "en": "The cluster could not be read through the seed: {detail}",
         "he": "לא ניתן לקרוא את האשכול דרך צומת ההתחלה: {detail}",
     },
+    # servers/cluster_bind.py (owner's DAG preview: read-only cluster access)
+    "cluster_class_denied": {
+        "en": "The cluster's own properties (MSCluster_Cluster) are not readable with read-only "
+        "cluster access, as expected: the cluster's FQDN and functional level are not shown and "
+        "the quorum type is derived from the witness resource. Monitoring does not need them.",
+        "he": "המאפיינים של האשכול עצמו (MSCluster_Cluster) אינם קריאים בגישת קריאה לאשכול, "
+        "כצפוי: ה-FQDN של האשכול והרמה הפונקציונלית אינם מוצגים, וסוג הקוורום נגזר ממשאב "
+        "ה-Witness. הניטור אינו צריך אותם.",
+    },
+    "clussvc_hidden": {
+        "en": "The cluster service (ClusSvc) is not listed for this account on the seed, although "
+        "the node is a cluster member: Windows lists a service only when its own security "
+        "descriptor lets the account read it. On every node, merge the read entry "
+        "(A;;CCLCRC;;;<account SID>) into ClusSvc's descriptor (sc.exe sdshow ClusSvc, then "
+        "sc.exe sdset ClusSvc; read-access guide, section 8; never the SCM entry: on a service "
+        "RP and WP start and stop it); until then the cluster service is not monitored.",
+        "he": "שירות האשכול (ClusSvc) אינו מופיע לחשבון הזה בצומת ההתחלה, אף שהצומת חבר באשכול: "
+        "Windows מציג שירות רק כשמתאר האבטחה של השירות עצמו מתיר לחשבון לקרוא אותו. בכל צומת, "
+        "ממזגים את רשומת הקריאה (A;;CCLCRC;;;<SID של החשבון>) לתוך המתאר של ClusSvc ‏(sc.exe "
+        "sdshow ClusSvc, ואחר כך sc.exe sdset ClusSvc; מדריך הרשאות הקריאה, סעיף 8; לעולם לא "
+        "את רשומת ה-SCM: בשירות RP ו-WP מפעילים ועוצרים אותו); עד אז שירות האשכול אינו מנוטר.",
+    },
     "sql_failed": {
         "en": "The SQL Server instance could not be read: {detail}",
         "he": "לא ניתן לקרוא את מופע ה-SQL Server: {detail}",

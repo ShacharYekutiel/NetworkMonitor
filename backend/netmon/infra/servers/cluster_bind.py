@@ -27,6 +27,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra.bindings import preview_texts as _pt
+
 TEMPLATE = "windows_failover_cluster"
 CLUSTER_QUERY = "cluster"
 ABOUT_QUERY = "os"
@@ -91,21 +93,12 @@ RESOURCES_QUERY = "resources"
 WITNESS_TYPES = {"File Share Witness": "File Share Witness", "Cloud Witness": "Cloud Witness",
                  "Physical Disk": "Disk Witness"}  # fmt: skip
 NO_WITNESS = "No witness (node majority)"
-CLASS_DENIED_WARNING = (
-    "The cluster's own properties (MSCluster_Cluster) are not readable with read-only cluster "
-    "access, as expected: the cluster's FQDN and functional level are not shown and the quorum "
-    "type is derived from the witness resource. Monitoring does not need them."
-)
+# en / he in bindings/preview_texts.WARNINGS (the English line is what `warnings` carries)
+CLASS_DENIED_WARNING = _pt.WARNINGS["cluster_class_denied"]["en"]
 
 
 SERVICE_QUERY = "cluster_service"
-CLUSSVC_HIDDEN_WARNING = (
-    "The cluster service (ClusSvc) is not listed for this account on the seed, although the node "
-    "is a cluster member: Windows lists a service only when its own security descriptor lets the "
-    "account read it. On every node, add a read ACE for the account to the service "
-    "(sc.exe sdshow ClusSvc, then sc.exe sdset ClusSvc with (A;;CCLCSWLOCRRC;;;<account SID>) "
-    "added to the D: part); until then the cluster service is not monitored."
-)
+CLUSSVC_HIDDEN_WARNING = _pt.WARNINGS["clussvc_hidden"]["en"]
 
 
 def extra_warnings(results: Mapping[str, Any]) -> list[str]:
