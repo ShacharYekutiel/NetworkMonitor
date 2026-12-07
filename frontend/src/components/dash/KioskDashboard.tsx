@@ -180,8 +180,8 @@ export function KioskFitFrame({
     const o = outer.current;
     const i = inner.current;
     if (!o || !i) return;
+    const page = o.closest('[data-testid="kiosk"]');
     const measure = () => {
-      const page = o.closest('[data-testid="kiosk"]');
       const pad = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
       const top = o.getBoundingClientRect().top + window.scrollY;
       const available = Math.max(1, Math.floor(window.innerHeight - top - pad));
@@ -195,14 +195,41 @@ export function KioskFitFrame({
     };
     measure();
     window.addEventListener('resize', measure);
+    // The frame's top moves without a resize and without the content changing: the header wraps
+    // when the clock and the "updated" time no longer fit next to the screen's name, the stale
+    // banner comes and goes. So the space above is watched too: the size of everything before the
+    // frame (its preceding siblings and those of its ancestors, up to the kiosk page), and the
+    // elements added or removed there. Without it the frame kept its old height and the page
+    // itself grew (and scrolled) by the header's extra row.
+    const ancestors: Element[] = [];
+    for (let a = o.parentElement; a && a !== document.body; a = a.parentElement) {
+      ancestors.push(a);
+      if (a === page) break;
+    }
     let ro: ResizeObserver | null = null;
+    const watch = () => {
+      if (!ro) return;
+      ro.disconnect();
+      ro.observe(i);
+      for (const el of [o, ...ancestors])
+        for (let s = el.previousElementSibling; s; s = s.previousElementSibling) ro.observe(s);
+    };
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(measure);
-      ro.observe(i);
+      watch();
+    }
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(() => {
+        watch();
+        measure();
+      });
+      for (const a of ancestors) mo.observe(a, { childList: true });
     }
     return () => {
       window.removeEventListener('resize', measure);
       ro?.disconnect();
+      mo?.disconnect();
     };
   }, []);
 
