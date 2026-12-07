@@ -61,9 +61,16 @@ export type ObjectPage = {
     power: Record<string, number>;
     condition: Record<string, number>;
     promoted: number;
+    /** [1.9] owner round §4: VMs vs templates, counted under every other filter (`type=vm`) */
+    vm_kind?: Record<VmKind, number>;
   } | null;
   stale: boolean;
 };
+
+/** [1.9] owner round §4: `vm_kind` of `GET /api/infra/objects` (`type=vm`; default `vm`). */
+export const VM_KINDS = ['vm', 'template', 'all'] as const;
+export type VmKindQuery = (typeof VM_KINDS)[number];
+export type VmKind = Exclude<VmKindQuery, 'all'>;
 
 /** The `sort` values of `GET /api/infra/objects`. */
 export const OBJECT_SORTS = [
@@ -101,6 +108,8 @@ export type ObjectQuery = {
   promoted?: 'true' | 'false';
   /** removed in vCenter (default `hide`) */
   removed?: 'hide' | 'include' | 'only';
+  /** [1.9] owner round §4: `type=vm` only; VMs (default), templates or both */
+  vm_kind?: VmKindQuery;
   sort?: ObjectSort;
   dir?: SortDir;
   cursor?: string;
@@ -166,11 +175,15 @@ export type VsphereSource = {
     cap: number;
   };
   counts: {
+    /** VMs, templates excluded ([1.9] owner round §4) */
     vm: number;
+    /** VM templates (`attributes.template`); optional for an older server */
+    template?: number;
     host: number;
     cluster: number;
     datastore: number;
     removed_vm: number;
+    removed_template?: number;
     promoted_vm: number;
   };
   promote_cap: number;
@@ -349,7 +362,8 @@ export type VspherePreview = {
   hosts: HostPreview | null;
   conditions: ConditionInfo[];
   tags_available: boolean;
-  inventory: { vm: number; host: number; cluster: number; datastore: number };
+  /** `vm` excludes templates; `template` ([1.9] owner round §4) optional for an older server */
+  inventory: { vm: number; template?: number; host: number; cluster: number; datastore: number };
 };
 /** The `vsphere` part of the bind apply body (`dry_run: false`). */
 export type VsphereBindBody = {

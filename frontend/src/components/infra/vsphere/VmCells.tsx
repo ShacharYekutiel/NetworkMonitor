@@ -117,7 +117,10 @@ export function TemplateMark({ o }: { o: InfraObject }) {
   const ti = useInfraT();
   if (!vmIsTemplate(o)) return null;
   return (
-    <span className="inline-flex h-[20px] shrink-0 items-center whitespace-nowrap rounded-full bg-chip px-2 text-[11.5px] font-semibold text-ink-muted">
+    <span
+      data-testid="vm-template"
+      className="inline-flex h-[20px] shrink-0 items-center whitespace-nowrap rounded-full bg-chip px-2 text-[11.5px] font-semibold text-ink-muted"
+    >
       {ti('s1.template')}
     </span>
   );

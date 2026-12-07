@@ -568,6 +568,78 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
   });
 });
 
+describe('[1.9] owner round §4: VMs / Templates / All', () => {
+  const vmsOnly = () => sample().filter((o) => o.attributes.template !== true);
+  const tplOnly = () => sample().filter((o) => o.attributes.template === true);
+  const byKind = (u: URL) => {
+    if (u.searchParams.get('type') !== 'vm') return undefined;
+    const kind = u.searchParams.get('vm_kind') ?? 'vm';
+    const items = kind === 'template' ? tplOnly() : kind === 'all' ? sample() : vmsOnly();
+    return {
+      status: 200,
+      body: mkPage(items, {
+        facets: {
+          power: { on: 1, off: 2, suspended: 0 },
+          condition: {},
+          promoted: 1,
+          vm_kind: { vm: 3, template: 1 },
+        },
+      }),
+    };
+  };
+
+  it('default VMs (no vm_kind sent, as the card); Templates sends vm_kind=template and marks rows; All', async () => {
+    const { calls, prefs } = mock({ objects: byKind });
+    renderPage();
+    await screen.findByTestId('vm-table');
+    expect(lastVmQuery(calls).get('vm_kind')).toBeNull();
+    expect(screen.queryByTestId('vm-template')).toBeNull();
+    const kind = screen.getByTestId('vm-filter-kind');
+    expect(within(kind).getByRole('tab', { selected: true })).toHaveTextContent('VMs3');
+    expect(within(kind).getByRole('tab', { name: /Templates/ })).toHaveTextContent('Templates1');
+    expect(within(kind).getByRole('tab', { name: /All/ })).toHaveTextContent('All4');
+
+    fireEvent.click(within(kind).getByRole('tab', { name: /Templates/ }));
+    await waitFor(() => expect(lastVmQuery(calls).get('vm_kind')).toBe('template'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('vm-name').map((n) => n.textContent)).toEqual(['tpl04']),
+    );
+    expect(screen.getByTestId('vm-template')).toHaveTextContent('Template');
+    expect(screen.getByTestId('vm-filter-clear')).toBeInTheDocument();
+
+    fireEvent.click(within(kind).getByRole('tab', { name: /All/ }));
+    await waitFor(() => expect(lastVmQuery(calls).get('vm_kind')).toBe('all'));
+    await waitFor(() => expect(screen.getAllByTestId('vm-name')).toHaveLength(4));
+    expect(screen.getAllByTestId('vm-template')).toHaveLength(1);
+    // not kept in the account (the preference has no such key): a visit starts with VMs
+    expect(JSON.stringify(prefs['infra.vms.view'] ?? {})).not.toContain('template');
+
+    fireEvent.click(screen.getByTestId('vm-filter-clear'));
+    await waitFor(() => expect(lastVmQuery(calls).get('vm_kind')).toBeNull());
+  });
+
+  it('the address chooses it (?vm_kind=template)', async () => {
+    const { calls } = mock({ objects: byKind });
+    renderPage('/infra/vms?vm_kind=template');
+    await screen.findByTestId('vm-table');
+    expect(lastVmQuery(calls).get('vm_kind')).toBe('template');
+  });
+
+  it('Hebrew: מכונות וירטואליות / תבניות / הכול and the תבנית mark', async () => {
+    mock({ objects: byKind, lang: 'he' });
+    renderPage();
+    await screen.findByTestId('vm-table');
+    await waitFor(() => expect(document.documentElement.dir).toBe('rtl'));
+    const kind = screen.getByTestId('vm-filter-kind');
+    const tabs = within(kind)
+      .getAllByRole('tab')
+      .map((t) => t.textContent);
+    expect(tabs).toEqual(['מכונות וירטואליות3', 'תבניות1', 'הכול4']);
+    fireEvent.click(within(kind).getAllByRole('tab')[1]);
+    expect(await screen.findByTestId('vm-template')).toHaveTextContent('תבנית');
+  });
+});
+
 describe('[infra-S1] VM list: Promote entry', () => {
   it('per-row Promote opens the promote dialog with that VM', async () => {
     mock({ pages: { '': mkPage(sample()) } });

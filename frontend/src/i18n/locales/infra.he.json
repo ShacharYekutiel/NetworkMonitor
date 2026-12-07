@@ -1307,6 +1307,10 @@
       "removedNo": "הסתרה",
       "removedYes": "הכללה",
       "removedOnly": "רק שהוסרו",
+      "kind": "סוג",
+      "kindVm": "מכונות וירטואליות",
+      "kindTemplate": "תבניות",
+      "kindAll": "הכול",
       "all": "הכול",
       "clear": "ניקוי המסננים",
       "more": "מסננים נוספים",
@@ -1430,7 +1434,7 @@
     "bind": {
       "title": "vSphere של VMware",
       "about": "{{product}} {{version}} (גרסת בנייה {{build}})",
-      "inventory": "נמצאו {{vm}} מכונות וירטואליות, {{host}} שרתים מארחים, {{cluster}} אשכולות, {{datastore}} מאגרי נתונים.",
+      "inventory": "נמצאו {{vm}} מכונות וירטואליות, {{template}} תבניות, {{host}} שרתים מארחים, {{cluster}} אשכולות, {{datastore}} מאגרי נתונים.",
       "noTags": "לא ניתן היה לקרוא תגיות vSphere עם החשבון הזה: מסנני תגיות ברשימת המכונות ובכללי ההפיכה להתקן לא יתאימו לדבר.",
       "accept": {
         "title": "לחשבון הזה יש יותר מהרשאות קריאה",
@@ -1482,7 +1486,7 @@
         "VirtualCenter": "שרת vCenter",
         "HostAgent": "שרת ESXi עצמאי"
       },
-      "counts": "{{vm}} מכונות וירטואליות ({{promoted}} הפכו להתקן, {{removed}} הוסרו), {{host}} שרתים מארחים, {{cluster}} אשכולות, {{datastore}} מאגרי נתונים",
+      "counts": "{{vm}} מכונות וירטואליות ({{promoted}} הפכו להתקן, {{removed}} הוסרו), {{template}} תבניות ({{removedTemplate}} הוסרו), {{host}} שרתים מארחים, {{cluster}} אשכולות, {{datastore}} מאגרי נתונים",
       "lastUpdate": "המלאי עודכן {{time}}",
       "never": "המלאי עדיין לא נקרא",
       "stale": "ייתכן שהמלאי אינו עדכני: האיסוף אינו פועל.",

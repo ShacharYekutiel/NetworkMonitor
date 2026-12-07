@@ -4,7 +4,7 @@
     vimctl.py READY_JSON ACTION NAME [TARGET] [--user U] --password-stdin
 
 ACTION: poweroff | poweron | destroy | maint-enter | maint-exit (NAME = host) | migrate (NAME = VM, TARGET = host)
-| list (prints {"vms": {name: {power, host}}, "hosts": {name: maintenance}}).
+| mark-template (NAME = a powered-off VM; MarkAsTemplate, no task) | list (prints {"vms": {name: {power, host}}, "hosts": {name: maintenance}}).
 Connects straight to vcsim (`vcsim_url` of the READY JSON, not the privilege shim), verifying with the
 test CA. Login: --user (default netmon-test) and the run's password on stdin. Prints one JSON
 line; exit 0 on success, 1 on a failed task.
@@ -24,7 +24,7 @@ from pathlib import Path
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("ready")
-    ap.add_argument("action", choices=["poweroff", "poweron", "destroy", "maint-enter", "maint-exit", "migrate", "list"])
+    ap.add_argument("action", choices=["poweroff", "poweron", "destroy", "mark-template", "maint-enter", "maint-exit", "migrate", "list"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("target", nargs="?")
     ap.add_argument("--user", default="netmon-test")
@@ -65,6 +65,10 @@ def main() -> int:
                 "hosts": {h.name: bool(h.runtime.inMaintenanceMode) for h in objs(vim.HostSystem)},
             }
             print(json.dumps(out))
+            return 0
+        if a.action == "mark-template":  # [1.9] owner round §4: a VM template in vCenter
+            find(vim.VirtualMachine, a.name).MarkAsTemplate()
+            print(json.dumps({"ok": True, "action": a.action, "name": a.name, "error": None}))
             return 0
         if a.action in ("poweroff", "poweron"):
             vm = find(vim.VirtualMachine, a.name)
