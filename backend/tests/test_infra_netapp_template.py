@@ -88,6 +88,74 @@ def test_set_labels_and_keys() -> None:
     )
 
 
+# ------------------------------------------------- takeover_check per release (owner, 9.12.1P5)
+def _takeover_variants() -> list[dict[str, Any]]:
+    t = load(_data(), "shipped")
+    return next(q for q in t["queries"] if q["id"] == "takeover_check")["variants"]
+
+
+@pytest.mark.parametrize(
+    ("detected", "status", "want"),
+    [
+        ("9.19.1", "supported", 0),
+        ("9.14.1", "supported", 0),
+        ("9.13.1", "supported", 1),  # appearance release unverified: the documented fields
+        ("9.12.1", "supported", 1),  # the owner's 9.12.1P5 refused ha.takeover_check
+        ("9.8", "best_effort", 1),
+        ("9.6", "best_effort", 1),
+        ("9.5", "best_effort", None),  # below the template's floor: not run
+        ("9.20.1", "newer", 0),
+        (None, "unknown", 0),
+    ],
+)
+def test_takeover_check_variant_by_version(
+    detected: str | None, status: str, want: int | None
+) -> None:
+    v = _takeover_variants()
+    assert [x["when"]["version"] for x in v] == [">=9.14.1", ">=9.6"]
+    assert "ha.takeover_check.takeover_possible" in v[0]["fields"]["select"]
+    assert not [f for f in v[1]["fields"]["select"] if "takeover_check" in f]
+    parsed = schema2.parse_version(detected) if detected else None
+    assert ver.choose_variant(v, parsed, None, status) == want
+
+
+def test_takeover_check_older_variant_mapping() -> None:
+    """`ha.takeover.state` (documented 9.6+; read fine on the owner's 9.12.1P5) → takeover_possible:
+    not_possible → false, not_attempted → true; a takeover under way / done / failed is the
+    nodes set's Takeover channel, so null here (no second alarm, no false "possible")."""
+    from netmon.infra.kinds import rest_get
+
+    ex = _extract("takeover_check", 1)
+    got = {}
+    for state in ("not_possible", "not_attempted", "in_progress", "in_takeover", "failed", None):
+        rec: dict[str, Any] = {"uuid": "u", "name": "n1", "ha": {"enabled": True}}
+        if state is not None:
+            rec["ha"]["takeover"] = {"state": state}
+        got[state] = rest_get.extract_row(rec, ex, 1024)["takeover_possible"]
+    assert got == {
+        "not_possible": False,
+        "not_attempted": True,
+        "in_progress": None,
+        "in_takeover": None,
+        "failed": None,
+        None: None,
+    }
+    # the newer variant reads the check itself
+    new = rest_get.extract_row(
+        {"uuid": "u", "name": "n1", "ha": {"takeover_check": {"takeover_possible": False}}},
+        _extract("takeover_check", 0),
+        1024,
+    )
+    assert new["takeover_possible"] is False
+    # the rollup counts the same field whichever variant ran
+    t = load(_data(), "shipped")
+    roll = next(r for r in t["rollups"] if r["id"] == "takeover_not_possible")
+    assert roll["set"] == "takeover"
+    assert roll["channels"][0]["compute"]["where"] == [
+        {"field": "takeover_possible", "op": "equals", "value": False}
+    ]
+
+
 # ------------------------------------------------------------------ loading
 @pytest.mark.parametrize("source", ["shipped", "user", "community"])
 def test_loads_in_every_file_source(source: str) -> None:
@@ -198,11 +266,15 @@ async def test_bind_preview_per_release(
     p = r.json()
     assert (p["detected_version"], p["version_status"]) == (release, EXPECTED[release]), p
     st = {q["id"]: (q["status"], q.get("message"), q["rows"]) for q in p["queries"]}
-    want_not_ok = {"cluster_perf", "takeover_check"} if release == "9.8" else set()
+    # takeover_check: the older variant (ha.takeover.state) on 9.8 and 9.12.1, never a 400
+    want_not_ok = {"cluster_perf"} if release == "9.8" else set()
     assert {k for k, v in st.items() if v[0] != "ok"} == want_not_ok, st
+    assert st["takeover_check"][2] == 2, st["takeover_check"]
     if release == "9.8":
         assert st["cluster_perf"][0] == "unsupported_version"
-        assert st["takeover_check"][0] == "not_present", st["takeover_check"]
+    assert not [e for e in mock.log() if "takeover_check" in e["query"] and e["status"] != 200], (
+        mock.log()
+    )
     assert st["volumes"][2] == 40 and st["disks"][2] == 24 and st["ems"][2] >= 0
     assert {log["method"] for log in mock.log()} == {"GET"}
     async with rt.sessionmaker() as s:  # a dry run stores nothing
@@ -361,3 +433,30 @@ async def test_collection_sets_rollup_and_dashboard(
         rt.infra_collector = old
         await c.end()
         rt.features.values.pop("dashboards", None)
+
+
+def test_upgrade_from_v2_changes_takeover_check_only() -> None:
+    """The template bump for the 9.12.1P5 round: a v2 binding's upgrade changes the
+    takeover_check query (now with variants) and nothing else — no sensor unfed, no threshold,
+    set, view, dashboard or param changed."""
+    from types import SimpleNamespace
+
+    from netmon.infra.bindings import resolve, upgrade
+
+    prev = (
+        Path(__file__).resolve().parent / "fixtures/templates_infra/previous/netapp_ontap-v2.yaml"
+    )
+    old = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")
+    new = load(_data(), "shipped")
+    assert (old["version"], new["version"]) == (2, 3)
+    params = {p["key"]: p.get("default") for p in old["params"]}
+    b = SimpleNamespace(
+        id=1, resolved=resolve.resolve(old, params), params=params,
+        template_version=2, upgrade=None,
+    )  # fmt: skip
+    pv, _snap = upgrade.preview(b, [], new)
+    assert pv["queries_changed"] == [{"id": "takeover_check", "change": "changed"}]
+    for k in ("sensors_added", "sensors_unfed", "thresholds_changed", "sets_added",
+              "sets_changed", "views_changed", "dashboards_changed", "params_added",
+              "params_removed", "params_changed"):  # fmt: skip
+        assert pv[k] == [], (k, pv[k])

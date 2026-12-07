@@ -36,7 +36,10 @@ GOLDEN_DIGESTS = {
     # owner round § 5: `applies_to` [service, storage] (a template change, no version bump: only
     # the bind preview reads applies_to, from the registry); before:
     # 45006b29cefee9172f0e77d78d261593e8e21516ffbfd46aec073f67231c37f2
-    "netapp_ontap": "0940af3d88b2219d520b1a5cfb3d5d6279e26155c100727c41baeb3cb1c2991a",
+    # owner's 9.12.1P5 round: version 3, takeover_check variants (>=9.14.1 takeover_check,
+    # >=9.6 ha.takeover.state with `map`) (a template change); before:
+    # 0940af3d88b2219d520b1a5cfb3d5d6279e26155c100727c41baeb3cb1c2991a
+    "netapp_ontap": "da600ce0c0f0bbebbb8222125597c3a9ddeda00960c9e15ea5b42220e88c4903",
     "vmware_esxi_host": "88f7c2c3d5df6870b8d365c3708a663e91d07e8f269a0be030e2d3d571d33461",
     # S2-15: version 3, datastores nas_host / nas_path / naa, backed_by views (a template
     # change); before: 8b602468f30c8a253b4e44f5935ffaaae79768a9e81565671d001dd7758de33f

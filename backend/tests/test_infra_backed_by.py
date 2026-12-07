@@ -296,7 +296,7 @@ def test_read_path_through_a_list_of_data_objects() -> None:
 
 
 # ------------------------------------------------------------------ part 4: the two templates
-def _shipped(tid: str, before: bool = False) -> dict[str, Any]:
+def _shipped(tid: str, before: bool = False, file: str | None = None) -> dict[str, Any]:
     from pathlib import Path
 
     import yaml
@@ -304,8 +304,12 @@ def _shipped(tid: str, before: bool = False) -> dict[str, Any]:
     from netmon.templates import library, schema2
 
     sub = {"vmware_vcenter": "vmware", "netapp_ontap": "netapp"}[tid]
-    if before:  # kept as fixtures: CI clones are shallow and the history is rewritten at the merge
-        f = Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / BEFORE[tid]
+    if before or file:  # kept as fixtures: CI clones are shallow and history is rewritten at merge
+        f = (
+            Path(__file__).resolve().parent
+            / "fixtures/templates_infra/previous"
+            / (file or BEFORE[tid])
+        )
     else:
         f = (
             Path(__file__).resolve().parents[2]
@@ -319,6 +323,9 @@ def _shipped(tid: str, before: bool = False) -> dict[str, Any]:
 
 # the versions shipped before S2-15 part 4 (taken from ea323cf)
 BEFORE = {"vmware_vcenter": "vmware_vcenter-v2.yaml", "netapp_ontap": "netapp_ontap-v1.yaml"}
+# the version S2-15 part 4 shipped, where a later bump replaced it (netapp_ontap v2: 8bba9c94;
+# v3 = the owner's 9.12.1P5 round, takeover_check variants)
+AFTER = {"netapp_ontap": "netapp_ontap-v2.yaml"}
 
 
 def test_vcenter_datastores_backing() -> None:
@@ -346,7 +353,7 @@ def test_vcenter_datastores_backing() -> None:
 
 def test_ontap_volumes_junction_path() -> None:
     t = _shipped("netapp_ontap")
-    assert t["version"] == 2
+    assert t["version"] >= 2
     q = next(x for x in t["queries"] if x["id"] == "volumes")
     for v in q["variants"]:
         assert "nas.path" in v["fields"]["select"]
@@ -368,7 +375,7 @@ def test_upgrade_preview_only_adds(tid: str) -> None:
 
     from netmon.infra.bindings import resolve, upgrade
 
-    old, new = _shipped(tid, before=True), _shipped(tid)
+    old, new = _shipped(tid, before=True), _shipped(tid, file=AFTER.get(tid))
     assert new["version"] == old["version"] + 1
     params = {p["key"]: p.get("default") for p in old["params"]}
     b = SimpleNamespace(

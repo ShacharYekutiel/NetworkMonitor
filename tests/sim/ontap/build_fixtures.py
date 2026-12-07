@@ -117,7 +117,9 @@ def nodes(release: str) -> list[dict[str, Any]]:
             },
             "management_interfaces": [{"name": f"{n}_mgmt1", "ip": {"address": f"192.0.2.{11 + i}"}}],
         }
-        if release != "9.8":  # appearance release unknown (IT.7.4): absent in the 9.8 fixture on purpose
+        # appearance release unverified (IT.7.4): absent in 9.8 and — as on the owner's 9.12.1P5,
+        # which answered 400 to it (2026-12-07) — in 9.12.1
+        if release not in ("9.8", "9.12.1"):
             rec["ha"]["takeover_check"] = {"takeover_possible": i == 0, "reasons": [] if i == 0 else ["partner_waiting"]}
         if has_metric(release):
             rec["metric"] = metric(2100 + i * 50, 300 + i * 20, 90)
