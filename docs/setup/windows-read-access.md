@@ -43,7 +43,7 @@ The account needs **Enable Account** and **Remote Enable** (both read-only) on t
 
 | Namespace | Needed for |
 |---|---|
-| `root\cimv2` | operating system, volumes, services, processes, network adapters, event logs |
+| `root\cimv2` | operating system, volumes, services (also section 3.1), processes, network adapters, event logs |
 | `root\default` | registry reads for "pending reboot" |
 | `root\MSCluster` | failover clusters only (section 8) |
 
@@ -51,6 +51,77 @@ On one server: `wmimgmt.msc` › *WMI Control* › *Properties* › *Security* �
 account › allow *Enable Account* and *Remote Enable* › *Advanced* › *This namespace and subnamespaces*. To roll it out
 to many servers, use your own GPO startup script or configuration tool. NetworkMonitor does not ship a script that
 changes access rights.
+
+### 3.1 Service Control Manager: read access to the service list
+
+The "Automatic services stopped" sensor and the services picker read `Win32_Service`. Behind it, Windows asks the
+**Service Control Manager (SCM)** for the list of services, with the account's own rights. On a default server the
+SCM lets every authenticated user *connect*, but lets only interactive (local) sign-ins *enumerate* the services. A
+remote sign-in such as WinRM, with an account that is not an administrator, therefore gets **access denied**. The
+WinRM connection test and the bind preview say so with "The account may not list the Windows services". CPU, memory,
+volumes and uptime are not affected.
+
+To allow it, add **one access entry (ACE) with read rights only** for the NetworkMonitor account to the SCM's security
+descriptor. Use a domain group that holds the account (for example `NetworkMonitor Readers`), or the account itself.
+
+**The rights in the entry: `CC LC RP RC`, nothing else.** On the SCM object these letters mean:
+
+| Letter | SCM access right | Effect |
+|---|---|---|
+| `CC` | `SC_MANAGER_CONNECT` | connect to the SCM |
+| `LC` | `SC_MANAGER_ENUMERATE_SERVICE` | list the services and their status |
+| `RP` | `SC_MANAGER_QUERY_LOCK_STATUS` | read the SCM's lock status |
+| `RC` | `READ_CONTROL` | read the SCM's security descriptor |
+
+**Never** put `DC` (create services), `SW` (lock the service database), `WP` (change the boot configuration), `DT`,
+`SD` (delete), `WD` (change permissions), `WO` (change owner), or a generic right (`GA`, `GW`, `GX`, `KA`) in this
+entry. This guide never changes the security of the individual services either: no service can be started,
+stopped or reconfigured through this entry.
+
+> **Warning: MERGE the entry into the server's existing descriptor. Never replace the descriptor.** `sc.exe sdset`
+> **replaces the whole descriptor** with the string you give. A string that is missing the existing entries
+> removes the access of Administrators, SYSTEM and the other built-in accounts to the Service Control Manager, and
+> can make the server unmanageable. Always start from the server's own `sdshow` output, and save it first.
+
+On each server, in an **elevated Command Prompt** (in PowerShell, type `sc.exe`, not `sc`: `sc` is the
+`Set-Content` alias there):
+
+1. **Find the SID** of the group or account (read-only):
+   ```powershell
+   (New-Object System.Security.Principal.NTAccount('EXAMPLE\NetworkMonitor Readers')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+   ```
+   Use the SID (`S-1-5-21-…`) in the entry, not the name.
+2. **Back up the current descriptor** and keep the file:
+   ```cmd
+   sc.exe sdshow scmanager > C:\Admin\scmanager-sddl-%COMPUTERNAME%.txt
+   ```
+   The file holds one line that starts with `D:` (the access list) and usually continues with `S:` (the audit
+   list).
+3. **Build the new string**: copy that line exactly, and insert the new entry at the end of the `D:` part, that is,
+   just before `S:`. If there is no `S:` part, insert it at the end of the line. Only add; change nothing else:
+   ```text
+   before:  D:(A;;CC;;;AU)…(A;;KA;;;BA)S:(AU;FA;KA;;;WD)…
+   after:   D:(A;;CC;;;AU)…(A;;KA;;;BA)(A;;CCLCRPRC;;;S-1-5-21-1111111111-2222222222-3333333333-4444)S:(AU;FA;KA;;;WD)…
+   ```
+   (`…` stands for the entries already on your server, which differ by version. Keep all of them exactly.)
+4. **Apply** the whole new string, in quotes, on one line:
+   ```cmd
+   sc.exe sdset scmanager "D:(A;;CC;;;AU)…(A;;CCLCRPRC;;;S-1-5-21-…)S:(AU;FA;KA;;;WD)…"
+   ```
+   `sc.exe` answers `[SC] SetServiceObjectSecurity SUCCESS`.
+5. **Check**: `sc.exe sdshow scmanager` shows the new entry exactly once, and every entry from the backup is still
+   there. Then run the connection test in NetworkMonitor again (section 7).
+
+**Rollback:** apply the saved line again:
+```cmd
+sc.exe sdset scmanager "<the line from C:\Admin\scmanager-sddl-%COMPUTERNAME%.txt>"
+```
+
+**Many servers / Group Policy:** the Group Policy setting *Computer Configuration › Windows Settings › Security
+Settings › System Services* sets the security of **individual services**, not of the Service Control Manager
+itself. We know of no Group Policy setting for the SCM's own descriptor. To roll this out, use your own startup
+script or configuration tool with the steps above (back up, merge, apply), per server: the existing descriptor can
+differ between Windows versions, so do not copy one server's full string to another.
 
 ## 4. WinRM over HTTPS
 
@@ -116,7 +187,8 @@ should pass:
 7. privileges — "read only"
 
 A failing step names the cause, for example "not in Remote Management Users", "namespace access denied",
-"clock_skew" or "kdc_required_with_sso".
+"clock_skew" or "kdc_required_with_sso". If the privilege report says "The account may not list the Windows
+services", do section 3.1.
 
 ## 8. Failover clusters (S4)
 
