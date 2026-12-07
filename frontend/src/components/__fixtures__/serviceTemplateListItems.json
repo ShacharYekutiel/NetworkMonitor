@@ -1942,7 +1942,7 @@
   {
     "id": "windows_failover_cluster",
     "schema": 2,
-    "version": 1,
+    "version": 2,
     "vendor": "microsoft",
     "name": {
       "en": "Failover cluster",
@@ -1953,7 +1953,7 @@
       "he": "‏Windows Server Failover Clustering: צמתים, תפקידים והצומת שמחזיק אותם, משאבים, רשתות, דיסקים של האשכול עם ימים עד מילוי, ה-Witness של הקוורום, שירות האשכול בכל צומת ואירועי האשכול ביומן System"
     },
     "verified": false,
-    "verified_note": "Not yet checked against the WS-Man simulator's cluster fixtures (S4-Q0) or a real cluster",
+    "verified_note": "Partly checked on a real 3-node cluster with a read-only account (owner, 2026-12-07): every class answers but MSCluster_Cluster (denied to read-only access); still unverified per Windows version",
     "source": "builtin",
     "file": "microsoft/windows_failover_cluster.yaml",
     "overrides_builtin": false,
@@ -2055,7 +2055,7 @@
     "safety": {
       "template_id": "windows_failover_cluster",
       "schema": 2,
-      "version": 1,
+      "version": 2,
       "source": "builtin",
       "overrides_builtin": false,
       "kinds": [
@@ -2084,7 +2084,7 @@
         {
           "query_id": "cluster",
           "kind": "wmi_class",
-          "what": "WMI root/MSCluster MSCluster_Cluster (Name, Fqdn, QuorumType …) [variant 1: >=6.3,<10.0]"
+          "what": "WMI root/MSCluster MSCluster_Cluster (Name, Fqdn, QuorumType) [variant 1: >=6.3,<10.0]"
         },
         {
           "query_id": "cluster",
