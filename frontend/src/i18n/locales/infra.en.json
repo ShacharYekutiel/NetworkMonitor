@@ -2037,7 +2037,7 @@
     "set": {
       "volumes": "Volumes",
       "services": "Services",
-      "nics": "Network adapters",
+      "nics": "Network interfaces",
       "adapters": "Network adapters",
       "processes": "Processes"
     },
