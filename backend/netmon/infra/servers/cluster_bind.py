@@ -98,6 +98,26 @@ CLASS_DENIED_WARNING = (
 )
 
 
+SERVICE_QUERY = "cluster_service"
+CLUSSVC_HIDDEN_WARNING = (
+    "The cluster service (ClusSvc) is not listed for this account on the seed, although the node "
+    "is a cluster member: Windows lists a service only when its own security descriptor lets the "
+    "account read it. On every node, add a read ACE for the account to the service "
+    "(sc.exe sdshow ClusSvc, then sc.exe sdset ClusSvc with (A;;CCLCSWLOCRRC;;;<account SID>) "
+    "added to the D: part); until then the cluster service is not monitored."
+)
+
+
+def extra_warnings(results: Mapping[str, Any]) -> list[str]:
+    """Preview notes from the readable results: ClusSvc not listed on a member (owner finding
+    3: the service's own descriptor hides it — 0 rows, no fault)."""
+    nodes = _ok_rows(results.get(NODES_QUERY))
+    svc = _ok_rows(results.get(SERVICE_QUERY))
+    if nodes and svc is not None and not svc:
+        return [CLUSSVC_HIDDEN_WARNING]
+    return []
+
+
 def _ok_rows(res: Any) -> list[dict[str, Any]] | None:
     return list(res.rows) if res is not None and res.status == "ok" else None
 
@@ -236,8 +256,13 @@ async def preview_hook(
             "counts": counts_of(sets, results, set_max, int(runner.ctx.query_max_rows)),
         }
         cres = results.get(CLUSTER_QUERY)
+        warnings: list[str] = []
         if about is not None and cres is not None and cres.status == "denied":
-            out["warnings"] = [CLASS_DENIED_WARNING]
+            warnings.append(CLASS_DENIED_WARNING)
+        if about is not None:
+            warnings += extra_warnings(results)
+        if warnings:
+            out["warnings"] = warnings
         if about_error is not None:
             out["warnings"] = [
                 f"The cluster could not be read through the seed: "

@@ -222,6 +222,15 @@ async def test_sets_rollups_and_sensors() -> None:
     assert count("interfaces_failed", rows["MSCluster_NetworkInterface"]) == 1
     svc = [{"node": "NODE1", "State": "Running"}, {"node": "NODE2", "State": "Stopped"}]
     assert count("cluster_service_stopped", svc) == 1
+    # owner finding 3: ClusSvc hidden from the account (its own service descriptor) leaves the
+    # set empty; "0 stopped" alone would be a false green, the `visible` channel warns
+    stopped = next(x for x in t["rollups"] if x["id"] == "cluster_service_stopped")
+    vis = next(c for c in stopped["channels"] if c["key"] == "visible")
+    from netmon.infra.collector.writer import channel_status
+
+    bounds = {k: vis.get(k) for k in ("warning_min", "warning_max", "down_min", "down_max")}
+    assert channel_status(compute_channel(vis, [], {}, 0.0).value, bounds) == "warning"
+    assert channel_status(compute_channel(vis, svc, {}, 0.0).value, bounds) == "up"
     # node / role state maps
     node_ch = sets["nodes"]["sensor"]["channels"][0]
     assert [compute_channel(node_ch, [r], {}, 0.0).status for r in rows["MSCluster_Node"]] == [
