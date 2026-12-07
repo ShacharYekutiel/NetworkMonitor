@@ -199,6 +199,7 @@ type Channel = { key: string; unit: string; warning_min: number | null; warning_
 type Sensor = { id: number; device_id: number; device_name: string; group_id: number;
   name: string; type: SensorType; config: Record<string, unknown>; interval_s: number;
   enabled: boolean; status: Status; status_message: string;
+  status_message_l10n?: L10n | null;   // ONTAP 9.12.1P5 round, finding 8: infra sensors only (below)
   last_check_at: string | null; last_status_change_at: string | null;
   primary_channel: string; channels: Channel[]; sort_order: number;
   created_at: string; updated_at: string };
@@ -5812,6 +5813,15 @@ translated → `_l10n: null`. **Texts stored in network-line columns** (`sensors
 notification bodies) stay English-only, as the network line's own: changing that is a shared mechanism the network
 architect owns (owner decision list, architecture § IT.4.5). WebSocket frames carry the same `_l10n` keys as the
 REST shape they mirror.
+**Infra sensor messages (ONTAP 9.12.1P5 round, finding 8, 2026-12-07).** `sensors.status_message` stays stored in
+English; for an infra sensor (a binding's, a detached one, or a collection-status sensor) `Sensor.status_message_l10n`
+(`GET /api/sensors…`, the tree's sensor nodes and the `sensor.update` frame) is read back from it at read time by
+`netmon/infra/sensor_texts.py`, as `Event.message_l10n` is: every query-status reason the collector writer stores
+("Access denied", "Not present on the target", "Timed out", "Query failed", "not supported on <version>", "No data:
+collection failed / the query did not run / the query returned no rows / the instance was not in the last
+collection", "Instance no longer present", "Some queries failed: …", and the "New instance, confirming …" prefix).
+The target's detail in parentheses stays verbatim in both languages (sanitised as stored, never re-worded); any other
+message → `null`. The client uses it only while its `en` equals the message shown.
 
 ### [infra-F0] Endpoints
 

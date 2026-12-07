@@ -348,6 +348,8 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
 
     infra_warn = await tree_warnings(session, rt)
 
+    from netmon.services.serialize import _message_l10n
+
     def sensor_node(s: Sensor) -> dict:
         tdef = SENSOR_TYPES.get(s.type)
         primary = tdef.primary_channel if tdef else ""
@@ -359,6 +361,7 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "enabled": s.enabled,
             "status": s.status,
             "status_message": s.status_message,
+            **_message_l10n(s),  # finding 8: infra sensors only
             "primary_channel": primary,
             "primary_value": ch.last_value if ch else None,
             "primary_unit": ch.unit if ch else None,

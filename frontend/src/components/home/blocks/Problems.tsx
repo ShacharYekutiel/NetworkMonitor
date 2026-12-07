@@ -73,7 +73,7 @@ export function ProblemRow({ s, now, severity }: { s: Sensor; now: number; sever
           className="truncate text-[13.5px] text-ink-muted max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:break-words"
           data-testid="problem-message"
         >
-          {localize(s.status_message) || t(`status.${s.status}`)}
+          {localize(s.status_message, s.status_message_l10n) || t(`status.${s.status}`)}
         </span>
         {/* [grouping] held notification with its countdown */}
         {showsPending(s) && <PendingLine pending={s.pending_notification} compact />}

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from netmon.infra import sensor_texts
 from netmon.infra.collector.interface import WHY_SUFFIX, CollectResult, QueryResult
 from netmon.infra.sets.rules import rule_matches
 from netmon.poller.types import ChannelEval, EvaluatedResult, breach_message, channel_status, worst
@@ -533,12 +534,12 @@ def query_result(
 
 
 # ------------------------------------------------------------------ database side
-QUERY_PROBLEM = {
-    "denied": "Access denied",
-    "not_present": "Not present on the target",
-    "timeout": "Timed out",
-    "error": "Query failed",
-}
+def _reason(key: str) -> str:
+    return sensor_texts.REASONS[key].en
+
+
+# the en texts of `infra.sensor_texts` (their he: `Sensor.status_message_l10n`, finding 8)
+QUERY_PROBLEM = {k: _reason(k) for k in ("denied", "not_present", "timeout", "error")}
 
 
 def _checked_at(result: CollectResult) -> datetime:
@@ -1023,6 +1024,8 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         "device_id": s.device_id,
                         "status": s.status,
                         "status_message": s.status_message,
+                        # finding 8: en / he of the message (as GET /api/sensors)
+                        "status_message_l10n": sensor_texts.status_message_l10n(s.status_message),
                         "last_check_at": iso(at),
                         "status_changed": event is not None,
                         "acknowledged": s.ack_at is not None,
