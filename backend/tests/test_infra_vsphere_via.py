@@ -133,6 +133,16 @@ async def test_via_binding_sees_only_its_host(
                 d=v["device_id"],
             )
             assert rows and rows[0]["status"] == "up", (v, rows)
+            # ESXi finding 2: the host's own "vSphere collection" sensor reports the
+            # vCenter job that collected it (it read "unknown" forever before)
+            st = await _q(
+                rt,
+                "SELECT s.status, s.last_check_at FROM sensors s WHERE s.device_id = :d "
+                "AND s.config->>'query' = 'collector.status' AND s.config->>'source' = 'vsphere'",
+                d=v["device_id"],
+            )
+            assert len(st) == 1 and st[0]["status"] == "up", (v, st)
+            assert st[0]["last_check_at"] is not None, (v, st)
         # the object view of a host binding: only the VMs on that host
         hosts = {
             r["ref"]: r["vm_count"]
