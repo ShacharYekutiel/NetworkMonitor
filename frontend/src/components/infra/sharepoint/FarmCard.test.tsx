@@ -206,7 +206,8 @@ function routes({
               farm_id: null,
               version: null,
               server_role: null,
-              action: 'create',
+              // no device: proposed skip (owner decision; create only when chosen)
+              action: 'skip',
               source: 'by_name',
               candidates: [],
             },
@@ -481,7 +482,14 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(dlg).getByTestId('sp-name-bad')).toHaveTextContent('10.0.0.7');
     const row = await within(dlg).findByTestId('sp-server');
     expect(row).toHaveAttribute('data-server', 'sp-new.example.test');
+    // the typed name matches no device: offered as skip with its line; the admin chooses create
+    expect(row).toHaveAttribute('data-action', 'skip');
+    expect(within(row).getByTestId('sp-skipped')).toHaveTextContent(
+      'not added unless you choose “Create a device”',
+    );
+    fireEvent.change(within(row).getByTestId('sp-action'), { target: { value: 'create' } });
     expect(row).toHaveAttribute('data-action', 'create');
+    expect(within(dlg).getByTestId('sp-counts')).toHaveTextContent('Link 0 · create 1 · skip 0');
     expect(within(row).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
     expect(calls.some((c) => c.url === `${PREVIEW}?add_by_name=sp-new.example.test`)).toBe(true);
     // a created server needs the farm device's group (its own request): confirm waits for it
@@ -521,6 +529,8 @@ describe('[infra-S7] S7-F2 farm card', () => {
     });
     fireEvent.click(within(dlg).getByTestId('sp-name-add'));
     const row = await within(dlg).findByTestId('sp-server');
+    expect(row).toHaveAttribute('data-action', 'skip');
+    fireEvent.change(within(row).getByTestId('sp-action'), { target: { value: 'create' } });
     expect(row).toHaveAttribute('data-action', 'create');
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));

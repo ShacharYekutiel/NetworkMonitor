@@ -322,7 +322,8 @@ async def test_members_endpoints(
     r = await apps.get(f"{url}/preview", params={"add_by_name": ["new-e1.corp.example"]})
     assert r.status_code == 200, r.text
     assert [(i["name"], i["action"], i["source"]) for i in r.json()["items"]] == [
-        ("sp-e1a", "link", "farm_id"), ("new-e1.corp.example", "create", "by_name")]  # fmt: skip
+        ("sp-e1a", "link", "farm_id"), ("new-e1.corp.example", "skip", "by_name")]  # fmt: skip
+    # the typed name matches no device → `skip` by default; `create` is chosen explicitly below
     assert (await viewer.get(f"{url}/preview")).status_code in (403, 409)
     r = await apps.post(url, json={"items": [{"server": "new-e1.corp.example",
                                               "action": "create"}]})  # fmt: skip

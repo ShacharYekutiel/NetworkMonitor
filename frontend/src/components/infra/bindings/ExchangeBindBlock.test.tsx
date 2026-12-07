@@ -44,7 +44,8 @@ const exPreview = (extra: Partial<ExchangePreview> = {}): ExchangePreview => ({
       roles: ['Mailbox'],
       dag: 'DAG1',
       device_id: null,
-      action: 'create',
+      // no device: the server proposes skip (owner decision; create only when chosen)
+      action: 'skip',
       candidates: [],
     },
     {
@@ -205,21 +206,29 @@ afterEach(async () => {
 describe('[infra-S6] S6-F2 pure', () => {
   it('members body: every server; link with its device, create with the group, skip without binds', () => {
     const p = exPreview();
-    expect(exchangeMembersBody(p, initialExchangeChoice(p), 4)).toEqual([
+    const init = initialExchangeChoice(p);
+    // the proposal as is: the unmatched EX02 is skipped (nothing created)
+    expect(exchangeMembersBody(p, init, 4)).toEqual([
       {
         server: 'EX01',
         action: 'link',
         device_id: 21,
         bind: ['exchange_server', 'exchange_endpoints'],
       },
-      {
-        server: 'EX02',
-        action: 'create',
-        group_id: 4,
-        bind: ['exchange_server', 'exchange_endpoints'],
-      },
+      { server: 'EX02', action: 'skip', bind: [] },
       { server: 'EX03', action: 'skip', bind: [] },
     ]);
+    // create chosen explicitly: sent with the group
+    const chosen = {
+      ...init,
+      EX02: { action: 'create' as const, device_id: null, bindServer: true, bindEndpoints: true },
+    };
+    expect(exchangeMembersBody(p, chosen, 4)[1]).toEqual({
+      server: 'EX02',
+      action: 'create',
+      group_id: 4,
+      bind: ['exchange_server', 'exchange_endpoints'],
+    });
   });
 });
 
@@ -241,12 +250,25 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
     expect(within(blk).getByTestId('exchange-summary')).toHaveTextContent(
       '1 DAG (DAG1) · 12 databases',
     );
+    // the unmatched EX02 is proposed skip: nothing created unless chosen
     expect(within(blk).getByTestId('exchange-counts')).toHaveTextContent(
-      'Link 1 · create 1 · skip 1',
+      'Link 1 · create 0 · skip 2',
     );
     const rows = within(blk).getAllByTestId('exchange-server');
     expect(within(rows[2]).getByTestId('exchange-ambiguous')).toBeInTheDocument();
-    // EX02 created without its endpoints check
+    expect(rows[1]).toHaveAttribute('data-action', 'skip');
+    expect(within(rows[1]).getByTestId('exchange-skipped')).toHaveTextContent(
+      'not added unless you choose “Create a device”',
+    );
+    // EX02 created (chosen), without its endpoints check
+    fireEvent.change(within(rows[1]).getByTestId('exchange-action'), {
+      target: { value: 'create' },
+    });
+    expect(rows[1]).toHaveAttribute('data-action', 'create');
+    expect(within(rows[1]).queryByTestId('exchange-skipped')).toBeNull();
+    expect(within(blk).getByTestId('exchange-counts')).toHaveTextContent(
+      'Link 1 · create 1 · skip 1',
+    );
     fireEvent.click(within(rows[1]).getByLabelText('Also check its endpoints and certificates'));
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
@@ -284,6 +306,13 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
     render();
     const dlg = await openPreview();
     await within(dlg).findByTestId('exchange-bind');
+    // EX02 is proposed skip; the admin chooses create
+    fireEvent.change(
+      within((await within(dlg).findAllByTestId('exchange-server'))[1]).getByTestId(
+        'exchange-action',
+      ),
+      { target: { value: 'create' } },
+    );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
@@ -298,6 +327,37 @@ describe('[infra-S6] S6-F2 exchange bind block', () => {
         (i) => i.server === 'EX02',
       ),
     ).toMatchObject({ action: 'create', group_id: 4 });
+  });
+
+  it('owner decision: an unmatched server is skipped by default and says so, en / he; nothing created unless chosen', async () => {
+    const calls = flow([bindPreview(exPreview())], [{ status: 201, body: { id: 77 } }]);
+    render();
+    const dlg = await openPreview();
+    const rows = await within(dlg).findAllByTestId('exchange-server');
+    // only the unmatched row says it (the linked row and the ambiguous one with its own text do not)
+    expect(within(rows[0]).queryByTestId('exchange-skipped')).toBeNull();
+    expect(within(rows[2]).queryByTestId('exchange-skipped')).toBeNull();
+    expect(within(rows[1]).getByTestId('exchange-skipped')).toHaveTextContent(
+      'No matching device: not added unless you choose “Create a device”.',
+    );
+    await act(async () => {
+      await i18n.changeLanguage('he');
+    });
+    expect(within(rows[1]).getByTestId('exchange-skipped')).toHaveTextContent(
+      'אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”.',
+    );
+    expect(within(dlg).getByTestId('exchange-counts')).toHaveTextContent(
+      'קישור 1 · יצירה 0 · דילוג 2',
+    );
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    // applied as proposed: EX02 sent as skip, no create
+    fireEvent.click(within(dlg).getByTestId('bind-apply'));
+    await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
+    const items = (calls.find((c) => c.url === MEMBERS)!.body as { items: { action: string }[] })
+      .items;
+    expect(items.map((i) => i.action)).toEqual(['link', 'skip', 'skip']);
   });
 
   it('an ambiguous server linked needs a candidate chosen; then it is sent', async () => {

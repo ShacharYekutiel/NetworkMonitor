@@ -2678,6 +2678,7 @@
       "inDag": "DAG",
       "self": "This device (the organisation’s own): linked without a member relation to itself",
       "ambiguous": "More than one device matches: skipped unless you choose one to link.",
+      "skippedUnmatched": "No matching device: not added unless you choose “Create a device”.",
       "actionFor": "What to do with {{name}}",
       "action": {
         "link": "Link to the existing device",

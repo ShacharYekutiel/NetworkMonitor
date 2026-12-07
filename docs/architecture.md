@@ -7680,7 +7680,8 @@ once its account's rights are reduced (test: `tests/test_infra_exchange_notices.
 - **Bind preview** (`exchange` block): read once through the organisation device's effective `ldap` credential: org
   name, servers (DNS name, version, roles), DAGs, database count, version status. Each server is matched to an
   existing device by DNS name, then short name (case-insensitive; ambiguous never linked — the S1 / S4 rules), proposed
-  `link` / `create` / `skip`. Nothing is created before the confirm.
+  `link` (one device) / `skip` (ambiguous, or **no device**: owner decision 2026-12-07, a server is added only when the
+  admin chooses `create` on its row). Nothing is created before the confirm.
 - **Confirm** (`POST …/members`): linked / created server devices get `member_of` → the organisation device (source
   **`ldap`**; the `infra_relations.source` CHECK gains it), `infra_kind = server`, and optionally `exchange_server`
   (+ `exchange_endpoints`) bound with defaults and no per-device dry run (the AD-import rule); created devices recorded
@@ -7920,7 +7921,8 @@ occurrence, ≤ 256 characters, control characters stripped). **Only names on a 
    asserts the catalog can address no other value under `…\Secure\…`.
 2. **The admin confirms** (the S4 / S6 pattern): bind preview with a **seed server**, candidates = every device whose
    stored `sharepoint_server` `setup` row has the seed's `farm_id`, proposed `link`; plus **add by name** (typed DNS
-   names → `create`, with `windows_server` + `sharepoint_server` bound with defaults, the AD-import rule). Nothing is
+   names matched as in S6: one device → `link`, none → `skip` until the admin chooses `create` — owner decision
+   2026-12-07 —, then with `windows_server` + `sharepoint_server` bound with defaults, the AD-import rule). Nothing is
    created before the confirm.
 3. **Fallback:** a farm whose servers cannot read `farm_id` (step 1 denied or `not_present`) is still bindable; the
    preview says "farm identity not readable — add the servers by hand", and membership is manual only (no notices).

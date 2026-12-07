@@ -46,7 +46,8 @@ const spPreview = (extra: Partial<SharePointPreview> = {}): SharePointPreview =>
       farm_id: null,
       version: null,
       server_role: null,
-      action: 'create',
+      // a typed name with no device: the server proposes skip (owner decision; create when chosen)
+      action: 'skip',
       source: 'by_name',
       candidates: [],
     },
@@ -352,11 +353,29 @@ describe('[infra-S7] S7-F1 pure', () => {
       add_by_name: ['a.example.test'],
     });
     const rows = spPreview().servers;
-    expect(sharePointMembersBody(rows, initialSharePointMembers(rows), 4)).toEqual([
+    const init = initialSharePointMembers(rows);
+    // the proposal as is: the unmatched typed name is skipped (nothing created)
+    expect(sharePointMembersBody(rows, init, 4)).toEqual([
       { server: 'SP-APP1', action: 'link', device_id: 21, bind: ['windows_server', 'sharepoint_server'] },
-      { server: 'sp-app3.example.test', action: 'create', group_id: 4, bind: ['windows_server', 'sharepoint_server'] },
+      { server: 'sp-app3.example.test', action: 'skip', bind: [] },
       { server: 'SP-WFE2', action: 'skip', bind: [] },
     ]);
+    // create chosen explicitly: sent with the group and its binds
+    const chosen = {
+      ...init,
+      'sp-app3.example.test': {
+        ...init['sp-app3.example.test'],
+        action: 'create' as const,
+        bindWindows: true,
+        bindSharePoint: true,
+      },
+    };
+    expect(sharePointMembersBody(rows, chosen, 4)[1]).toEqual({
+      server: 'sp-app3.example.test',
+      action: 'create',
+      group_id: 4,
+      bind: ['windows_server', 'sharepoint_server'],
+    });
     expect(addNames(['a.example.test'], 'B.example.test, 10.0.0.1 a.example.test bad_name')).toEqual({
       names: ['a.example.test', 'b.example.test'],
       bad: ['10.0.0.1', 'bad_name'],
@@ -449,9 +468,19 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(within(blk).getByTestId('sp-bind-farm-id')).toHaveTextContent('6f1c2a10-1111-4222-8333-944455556666');
     expect(within(blk).getByTestId('sp-bind-version')).toHaveTextContent('SharePoint Server Subscription Edition');
     expect(within(blk).getByTestId('version-badge')).toHaveAttribute('data-status', 'supported');
-    expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('Link 1 · create 1 · skip 1');
+    // the typed name matches no device: proposed skip, and the row says so
+    expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('Link 1 · create 0 · skip 2');
     const rows = within(blk).getAllByTestId('sp-server');
     expect(within(rows[1]).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
+    expect(rows[1]).toHaveAttribute('data-action', 'skip');
+    expect(within(rows[1]).getByTestId('sp-skipped')).toHaveTextContent(
+      'No matching device: not added unless you choose “Create a device”.',
+    );
+    expect(within(rows[2]).queryByTestId('sp-skipped')).toBeNull();
+    // the admin chooses create
+    fireEvent.change(within(rows[1]).getByTestId('sp-action'), { target: { value: 'create' } });
+    expect(within(rows[1]).queryByTestId('sp-skipped')).toBeNull();
+    expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('Link 1 · create 1 · skip 1');
     expect(within(rows[2]).getByTestId('sp-ambiguous')).toBeInTheDocument();
     expect(within(blk).getByTestId('sp-bind-webapp')).toHaveTextContent(
       'intranet.example.test4 requests per pass · 2 on member servers',
@@ -720,5 +749,10 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(blk).toHaveTextContent('בקשות בכל סבב');
     expect(within(blk).getAllByTestId('sp-server')[0].querySelector('bdi')).toHaveAttribute('dir', 'ltr');
     expect(within(blk).getByTestId('sp-bind-farm-id').querySelector('bdi')).toHaveAttribute('dir', 'ltr');
+    // the unmatched typed name: skipped by default, said in Hebrew
+    expect(within(within(blk).getAllByTestId('sp-server')[1]).getByTestId('sp-skipped')).toHaveTextContent(
+      'אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”.',
+    );
+    expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('קישור 1 · יצירה 0 · דילוג 2');
   });
 });

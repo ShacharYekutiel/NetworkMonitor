@@ -239,9 +239,11 @@ def _vkey(v: str) -> tuple[int, ...]:
 
 
 # ------------------------------------------------------------------ device matching (pure)
-# What a server that matches no existing device is proposed as (the admin can change it per
-# row). The owner's decision on `create` vs `skip` is pending: this is the one line to change.
-UNMATCHED_ACTION = "create"
+# What a server that matches no existing device is proposed as: `skip` (owner decision: nothing
+# is added unless the admin chooses `create` on the row, in the members confirm). Also the
+# SharePoint farm's typed names (`farm.match_names`) and the servers that appear later (the
+# members preview after a `new` notice: offered, never created by the collection).
+UNMATCHED_ACTION = "skip"
 _HOSTNAME_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)+$")
 _IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
