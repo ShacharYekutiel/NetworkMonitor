@@ -185,10 +185,19 @@ export const FIXES_1_9_0 = [
     reason:
       'Hebrew relative time drops CLDR\'s literal count ("לפני דקה (1)" -> "לפני דקה", "לפני שעתיים (2)" -> "לפני שעתיים") — commits 3848bc9c, e9516153 (ops line, frontend/src/lib/format.ts formatRelative)',
   },
+  {
+    id: 'menu-overview-label',
+    reason:
+      'Owner request (infra round 2026-12-07): the menu item and breadcrumb of the home page read "Overview" / "סקירה" instead of "Dashboard" / "לוח בקרה", next to "Dashboards" (nav.dashboard; the home heading dashboard.title is unchanged) — commit 8c790286',
+  },
 ] as const;
+
+/** FIXES_1_9_0 `menu-overview-label`: a whole text line that is exactly 1.8.0's nav.dashboard label. */
+const NAV_DASHBOARD_1_8_0: Record<string, string> = { Dashboard: 'Overview', 'לוח בקרה': 'סקירה' };
 
 /** FIXES_1_9_0 `he-relative-time-count` on one 1.8.0 text line: only a Hebrew one-unit or two-hour relative time ("לפני / בעוד שנייה|דקה|שעה (1)", "שעתיים (2)"). */
 export function as190(line: string): string {
+  if (line in NAV_DASHBOARD_1_8_0) return NAV_DASHBOARD_1_8_0[line];
   return line
     .replace(/((?:לפני|בעוד) (?:שנייה|דקה|שעה)) \(1\)/g, '$1')
     .replace(/((?:לפני|בעוד) שעתיים) \(2\)/g, '$1');
