@@ -187,6 +187,8 @@ export type StorageSource = {
 /** The ONTAP sets in the contract's order (data-model § [infra-S2] Instance sets of `netapp_ontap`). */
 export const STORAGE_SETS = [
   'nodes',
+  'takeover', // ONTAP 9.12.1P5 round, finding 4: the two attributes-only node sets
+  'node_health',
   'aggregates',
   'volumes',
   'luns',

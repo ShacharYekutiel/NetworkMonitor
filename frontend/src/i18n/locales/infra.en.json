@@ -1711,7 +1711,9 @@
       "svms": "SVMs",
       "ports": "Ethernet ports",
       "lifs": "Network interfaces (LIFs)",
-      "snapmirror": "SnapMirror relationships"
+      "snapmirror": "SnapMirror relationships",
+      "takeover": "Takeover check",
+      "node_health": "Node hardware"
     },
     "bind": {
       "title": "NetApp ONTAP",
@@ -2033,7 +2035,9 @@
     "set": {
       "volumes": "Volumes",
       "services": "Services",
-      "nics": "Network adapters"
+      "nics": "Network adapters",
+      "adapters": "Network adapters",
+      "processes": "Processes"
     },
     "card": {
       "title": "Windows server",
@@ -2238,7 +2242,8 @@
       "resources": "Resources",
       "networks": "Networks",
       "interfaces": "Network interfaces",
-      "disks": "Disks and CSVs"
+      "disks": "Disks and CSVs",
+      "cluster_services": "Cluster service per node"
     },
     "card": {
       "title": "Failover cluster",
@@ -2410,7 +2415,11 @@
       "databases": "Databases",
       "jobs": "SQL Server Agent jobs",
       "ag_replicas": "Availability group replicas",
-      "ag_databases": "Availability group databases"
+      "ag_databases": "Availability group databases",
+      "instance": "Instance",
+      "blocking": "Blocked sessions",
+      "transactions": "Open transactions",
+      "services": "SQL Server services"
     },
     "card": {
       "blocked": "Collection waits: the login can change the server. An administrator can accept the risk below, or give the login only read grants.",
@@ -2623,7 +2632,16 @@
       "databases": "Databases",
       "copies": "Database copies",
       "copy_status": "Copy status",
-      "component_state": "Server components"
+      "component_state": "Server components",
+      "database_status": "Database status",
+      "cmdlet_queues": "Transport queues (cmdlets)",
+      "certificates": "Exchange certificates",
+      "services": "Exchange services",
+      "copy_queues": "Passive database copies",
+      "mounted_databases": "Mounted databases",
+      "cert_smtp_25": "Certificate on 25",
+      "cert_smtp_587": "Certificate on 587",
+      "cert_tls_443": "Certificate on 443"
     },
     "companion": {
       "offer": "Also check this server's endpoints and certificates",

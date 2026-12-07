@@ -1748,7 +1748,9 @@
       "svms": "מכונות SVM",
       "ports": "פורטי Ethernet",
       "lifs": "ממשקי רשת (LIFs)",
-      "snapmirror": "קשרי SnapMirror"
+      "snapmirror": "קשרי SnapMirror",
+      "takeover": "בדיקת השתלטות",
+      "node_health": "חומרת הצמתים"
     },
     "bind": {
       "title": "ONTAP של NetApp",
@@ -2074,7 +2076,9 @@
     "set": {
       "volumes": "כרכים",
       "services": "שירותים",
-      "nics": "מתאמי רשת"
+      "nics": "מתאמי רשת",
+      "adapters": "מתאמי רשת",
+      "processes": "תהליכים"
     },
     "card": {
       "title": "שרת Windows",
@@ -2283,7 +2287,8 @@
       "resources": "משאבים",
       "networks": "רשתות",
       "interfaces": "ממשקי רשת",
-      "disks": "דיסקים ו-CSV"
+      "disks": "דיסקים ו-CSV",
+      "cluster_services": "שירות האשכול בכל צומת"
     },
     "card": {
       "title": "אשכול כשל",
@@ -2457,7 +2462,11 @@
       "databases": "מסדי נתונים",
       "jobs": "משימות SQL Server Agent",
       "ag_replicas": "רפליקות של קבוצת זמינות",
-      "ag_databases": "מסדי נתונים של קבוצת זמינות"
+      "ag_databases": "מסדי נתונים של קבוצת זמינות",
+      "instance": "מופע",
+      "blocking": "הפעלות חסומות",
+      "transactions": "טרנזקציות פתוחות",
+      "services": "שירותי SQL Server"
     },
     "card": {
       "blocked": "האיסוף ממתין: הכניסה יכולה לשנות את השרת. מנהל יכול לקבל את הסיכון למטה, או לתת לכניסה הרשאות קריאה בלבד.",
@@ -2676,7 +2685,16 @@
       "databases": "מסדי נתונים",
       "copies": "עותקי מסדי נתונים",
       "copy_status": "מצב העותקים",
-      "component_state": "רכיבי שרת"
+      "component_state": "רכיבי שרת",
+      "database_status": "מצב מסדים",
+      "cmdlet_queues": "תורי שליחה (פקודות ניהול)",
+      "certificates": "תעודות Exchange",
+      "services": "שירותי Exchange",
+      "copy_queues": "עותקי מסדים פסיביים",
+      "mounted_databases": "מסדים מחוברים",
+      "cert_smtp_25": "תעודה ב-25",
+      "cert_smtp_587": "תעודה ב-587",
+      "cert_tls_443": "תעודה ב-443"
     },
     "companion": {
       "offer": "בדיקה גם של נקודות הקצה והתעודות של השרת הזה",
