@@ -227,7 +227,7 @@ export function WinrmBindBlock({
               data-product-type={p.about.product_type}
             >
               <WinrmAboutText about={p.about} />
-              <VersionBadge status={versionStatus} />
+              <VersionBadge status={versionStatus} phase={support?.phase} />
               <SupportText support={support} />
             </p>
             {p.about.product_type === 1 && (

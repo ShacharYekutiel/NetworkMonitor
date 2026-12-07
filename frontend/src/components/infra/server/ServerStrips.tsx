@@ -112,7 +112,7 @@ export function ServerStrips({ deviceId, kind }: { deviceId: number; kind: Infra
                   ? ti('f0.detected', { product, version: b.detected_version })
                   : product}
               </bdi>
-              <VersionBadge status={b.version_status} />
+              <VersionBadge status={b.version_status} phase={b.support?.phase} />
               {/* [infra-S1] S1 decision 6: the vendor-support phase and its end */}
               <SupportText support={b.support} />
               {/* [infra-S4] a boolean fact as a word (true → "cluster member"; absent = not known yet) */}

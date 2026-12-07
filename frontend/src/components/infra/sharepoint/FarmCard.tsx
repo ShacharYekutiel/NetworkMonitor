@@ -366,7 +366,7 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
                 {v.build}
               </bdi>
             )}
-            <VersionBadge status={v.version_status} />
+            <VersionBadge status={v.version_status} phase={v.support?.phase} />
             <SupportText support={v.support} />
           </p>
           <p className="m-0 text-[13px] text-ink-muted">{ti('s7.card.lowestBuild')}</p>

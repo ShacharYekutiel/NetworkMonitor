@@ -8177,11 +8177,20 @@ current date in the installation's `timezone` setting.
 - The API computes the support facts at read time (api.md `Binding.support`), so a page opened at 00:01 is already
   right.
 
-**What the UI shows.** Next to the detected version: "vendor-supported — general support until 2027-10-11" /
-"vendor-supported — technical guidance until 2027-04-02" (the current counted phase and its end), "out of vendor
-support since 2027-04-02 — best effort", "newer than this template — partial"; when `days_left ≤
+**What the UI shows.** Next to the detected version: "vendor-supported — general support until 2027-10-11" (the
+current counted phase and its end), "out of vendor support since 2027-04-02 — best effort", "newer than this template — partial"; when `days_left ≤
 infra_support_end_notice_days` (setting, default **90**, range 0–730, reason: "time to plan an upgrade before a
-version leaves vendor support"; 0 = no notice) a notice "vendor support ends in N days". The Templates page lists per
+version leaves vendor support"; 0 = no notice) a notice "vendor support ends in N days".
+**Technical guidance (ESXi finding 5, 2026-12-07).** `technical_guidance` still counts (S1 decision 6: the version is
+`supported`, no best effort, no event) but general support has ended — no new patches — so the UI never calls it
+"vendor-supported": the version badge reads "Technical guidance only (general support ended)" / "הנחיה טכנית בלבד
+(התמיכה הכללית הסתיימה)" in the warning tone (`infra.f0.version.technical_guidance`), and the support line reads
+"technical guidance only (general support ended) — until 2 Apr 2027" (`infra.s1.support.guidanceUntil`; open end:
+`guidanceOpen`). The badge takes the phase from the same object's `support` (every badge that has one: bindings,
+bind previews, the vCenter, ONTAP, Windows server / cluster, SQL, Exchange and SharePoint cards). Checked for every
+shipped phase: Microsoft `mainstream` / `extended` (security updates) and NetApp `full` / `limited` are real vendor
+support and keep "vendor-supported — <phase>"; `self_service` / `paid_esu` are not counted, so already "out of vendor
+support". The Templates page lists per
 range its phases with dates and marks "dates unverified at the vendor" while the template's `coverage_note` says so.
 
 **Template header key `coverage_note`** (optional l10n ≤ 300, additive): free text about the source of the dates

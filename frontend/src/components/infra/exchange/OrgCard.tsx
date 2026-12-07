@@ -549,7 +549,7 @@ export function OrgCard({ org }: { org: ExchangeOrg }) {
       <div className="grid gap-5" data-testid="ex-card" data-binding={org.binding_id}>
         <div className="grid gap-1.5">
           <div className="flex flex-wrap items-center gap-2 text-[14px]">
-            <VersionBadge status={org.version_status} />
+            <VersionBadge status={org.version_status} phase={org.support?.phase} />
             <SupportText support={org.support} />
           </div>
           <ul className="m-0 grid list-none gap-1 p-0 text-[13.5px]" data-testid="ex-versions">
@@ -559,7 +559,7 @@ export function OrgCard({ org }: { org: ExchangeOrg }) {
                 <span className="text-ink-muted">
                   {ti('s6.bind.servers', { count: v.servers, n: formatNumber(v.servers, 0) })}
                 </span>
-                <VersionBadge status={v.version_status} />
+                <VersionBadge status={v.version_status} phase={v.support?.phase} />
                 <SupportText support={v.support} />
               </li>
             ))}

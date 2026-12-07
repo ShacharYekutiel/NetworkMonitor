@@ -24,6 +24,7 @@ import { useToast } from '../../toast';
 import { Button, Card, Checkbox, ErrorBox, Loading, Modal, Notice, buttonClass } from '../../ui';
 import { HostsChooser, type HostsValue } from '../bindings/VsphereBindBlock';
 import { VersionBadge } from '../bindings/VersionBadge';
+import { SupportText } from '../bindings/SupportText';
 import { ConditionsSettings } from './ConditionsSettings';
 import { PrivilegeReportView } from './PrivilegeReport';
 import { PromotionRules } from './PromotionRules';
@@ -293,7 +294,8 @@ export function VcenterCard({ initial }: { initial: VsphereSource }) {
                 {s.build ? ` (${s.build})` : ''}
               </bdi>
             )}
-            <VersionBadge status={s.version_status} />
+            <VersionBadge status={s.version_status} phase={s.support?.phase} />
+            <SupportText support={s.support} />
           </div>
           <p className="m-0 text-[13px] text-ink-muted" data-testid="vc-counts">
             {ti('s1.card.counts', {

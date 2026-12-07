@@ -429,7 +429,7 @@ export function InstanceCard({ source: s }: { source: SqlSource }) {
             ) : (
               <span className="text-ink-muted">{ti('s5.card.notRead')}</span>
             )}
-            <VersionBadge status={s.version_status} />
+            <VersionBadge status={s.version_status} phase={s.support?.phase} />
             <SupportText support={s.support} />
           </div>
           {isExpress(s.about) && (
