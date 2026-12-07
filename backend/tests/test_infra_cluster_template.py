@@ -328,3 +328,48 @@ def test_snapshot_carries_members_and_each_node() -> None:
         "cluster_events",
     }
     assert "facts" not in snap
+
+
+# ------------------------------------------------------------------ upgrade v1 -> v2 (owner's DAG preview)
+def _upgrade_from_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    from types import SimpleNamespace
+
+    from netmon.infra.bindings import resolve, upgrade
+
+    prev = Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / f"{TID}-v1.yaml"
+    old = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")
+    params = {p["key"]: p.get("default") for p in old["params"]}
+    b = SimpleNamespace(
+        id=1, resolved=resolve.resolve(old, params), params=params,
+        template_version=old["version"], upgrade=None,
+    )  # fmt: skip
+    pv, _snap = upgrade.preview(b, [], _tpl())
+    return old, _tpl(), pv
+
+
+def test_upgrade_from_v1() -> None:
+    """Version 2 (owner's DAG preview): the `cluster` query asks fewer properties (no sensor reads
+    it), `resources` asks CoreResource; the quorum sensor's channels change (from MSCluster_Node);
+    the resources set and the witness / cluster-service rollups change. Nothing else."""
+    old, new, pv = _upgrade_from_v1()
+    assert (old["version"], new["version"]) == (1, 2)
+    assert sorted(pv["queries_changed"], key=lambda x: x["id"]) == [
+        {"id": "cluster", "change": "changed"},
+        {"id": "resources", "change": "changed"},
+    ], pv["queries_changed"]
+    for k in (
+        "params_added",
+        "params_removed",
+        "params_changed",
+        "views_changed",
+        "dashboards_changed",
+    ):
+        assert pv[k] == [], (k, pv[k])
+    assert pv["sets_added"] == [] and pv["sets_changed"] == ["resources"]  # CoreResource
+    # the quorum sensor is still fed (now by `nodes`); nothing added, no threshold moved
+    assert (pv["sensors_added"], pv["sensors_unfed"], pv["thresholds_changed"]) == ([], [], [])
+    assert pv["only_adds"] is False  # changed queries / sensors: a manual upgrade
+    old_q = next(x for x in old["sensors"] if x["id"] == "quorum")
+    new_q = next(x for x in new["sensors"] if x["id"] == "quorum")
+    assert (old_q["query"], new_q["query"]) == ("cluster", "nodes")
+    assert {c["key"] for c in new_q["channels"]} == {"readable", "node_votes", "configured_votes"}
