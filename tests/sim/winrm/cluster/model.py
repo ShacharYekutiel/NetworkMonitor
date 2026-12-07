@@ -61,7 +61,7 @@ CLUSTER_PROFILES: dict[str, str] = {
 }
 RIDS: dict[str, int] = {
     "qa-nonadmin": 1105, "qa-local-admin": 1106, "qa-domain-admin": 1107, "qa-no-wmi-acl": 1108, "qa-no-rmu": 1109,
-    "qa-cl-read": 1110, "qa-cl-none": 1111, "qa-cl-full": 1112,
+    "qa-cl-read": 1110, "qa-cl-none": 1111, "qa-cl-full": 1112, "qa-no-scm": 1113, "qa-no-svc-config": 1114,
 }  # fmt: skip
 DEFAULT_ACCESS: dict[str, str] = {
     "qa-nonadmin": "read", "qa-local-admin": "read", "qa-cl-read": "read",

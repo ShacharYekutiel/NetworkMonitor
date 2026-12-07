@@ -4,7 +4,7 @@
 // callers only ask while it is ON.
 import { api } from './client';
 import type { L10n } from './dashboards';
-import type { Binding, CollectionState } from './infra';
+import type { Binding, CollectionState, QueryStatus } from './infra';
 import type { SetCap } from './infraStorage';
 import type { PrivilegeReport } from './infraVsphere';
 
@@ -257,7 +257,14 @@ export type WinrmPreview = {
   services: WinrmService[] | null;
   counts: Record<
     string,
-    { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }
+    {
+      rows: number;
+      with_sensor: number;
+      capped: boolean;
+      cap: SetCap | null;
+      /** owner (Server 2025): the set's query failed (e.g. `denied`); absent when it was read */
+      status?: QueryStatus;
+    }
   >;
 };
 /** The `winrm` part of the bind apply body (omitted / null / {} = no acceptance). */

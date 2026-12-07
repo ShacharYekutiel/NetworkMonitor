@@ -17,6 +17,12 @@ PROFILES: dict[str, str] = {
     "domain_admin": "qa-domain-admin",  # CheckAccess granted (Domain Admins, nested in Administrators)
     "no_wmi_acl": "qa-no-wmi-acl",  # 0x80041003 on root/cimv2 and root/default
     "no_rmu": "qa-no-rmu",  # not in Remote Management Users: every request → AccessDenied
+    # owner (Server 2025): as nonadmin, but the Service Control Manager refuses the service list
+    # (Win32_Service → WS-Man 0x80338104, Windows' real fault shape: the text in Reason and Message)
+    "no_scm": "qa-no-scm",
+    # as nonadmin, the SCM entry granted, but the third-party services (qa-*) keep their default
+    # descriptor: listed without StartMode (architect review: expected, not verified on Windows)
+    "no_svc_config": "qa-no-svc-config",
 }
 CERT_PREFIX = "qa-cert-"
 DEFAULT_KERBEROS = {"svc-read": "nonadmin"}
