@@ -82,7 +82,40 @@ export type WinrmTestStep = {
 };
 export type WinrmTestInput = ({ device_id: number } | { host: string }) & { port?: number };
 /** `about` of the test: `Win32_OperatingSystem` Caption, Version, ProductType (1 workstation, 2 DC, 3 server). */
-export type WinrmAbout = { caption: string; version: string; product_type: 1 | 2 | 3 };
+export type WinrmAbout = {
+  caption: string | null;
+  version: string | null;
+  /** null: not read, or a value this build does not know (the UI then leaves it out) */
+  product_type: 1 | 2 | 3 | null;
+};
+
+/** 1 workstation, 2 domain controller, 3 server; anything else → null. */
+export function productTypeOf(v: unknown): 1 | 2 | 3 | null {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v;
+  return n === 1 || n === 2 || n === 3 ? n : null;
+}
+
+/**
+ * The `about` of a winrm test or bind preview, read defensively: api.md names it `{caption, version,
+ * product_type}`; servers before the 2025 owner fix sent the connection test's `about` with the WMI
+ * names (`Caption`, `Version`, `ProductType`), so both spellings are read. Empty → null.
+ */
+export function winrmAboutOf(raw: unknown): WinrmAbout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const str = (a: unknown, b: unknown) => {
+    const v = typeof a === 'string' && a.trim() ? a : typeof b === 'string' && b.trim() ? b : null;
+    return v ? v.trim() : null;
+  };
+  const about: WinrmAbout = {
+    caption: str(o.caption, o.Caption),
+    version: str(o.version, o.Version),
+    product_type: productTypeOf(o.product_type ?? o.ProductType),
+  };
+  return about.caption || about.version || about.product_type ? about : null;
+}
+
+const withAbout = (r: WinrmTestResult): WinrmTestResult => ({ ...r, about: winrmAboutOf(r.about) });
 export type WinrmTestResult = {
   ok: true;
   kind: 'winrm';
@@ -167,10 +200,12 @@ export const winrmCredApi = {
   testProfile: (
     id: number,
     body: WinrmTestInput & { credentials?: Partial<WinrmCredentialsInput> },
-  ) => api.post<WinrmTestResult>(`/connection-profiles/${id}/test`, body),
+  ) => api.post<WinrmTestResult>(`/connection-profiles/${id}/test`, body).then(withAbout),
   /** credentials not saved anywhere */
   testCredentials: (body: WinrmTestInput & { credentials: WinrmCredentialsInput }) =>
-    api.post<WinrmTestResult>('/connection-profiles/test', { kind: WINRM, ...body }),
+    api
+      .post<WinrmTestResult>('/connection-profiles/test', { kind: WINRM, ...body })
+      .then(withAbout),
 };
 
 // ---------------------------------------------------------------------------------------------

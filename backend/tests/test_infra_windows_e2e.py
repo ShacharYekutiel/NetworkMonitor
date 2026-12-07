@@ -409,9 +409,11 @@ async def test_connection_test_steps_and_reasons(
         "privileges",
     ], t["steps"]
     assert all(x["ok"] for x in t["steps"])
-    assert t["about"]["Version"] == SERVER_2022 or t["about"].get("version") == SERVER_2022, t[
-        "about"
-    ]
+    assert t["about"] == {  # api.md names (owner fix: the WMI names left product_type undefined)
+        "caption": t["about"]["caption"],
+        "version": SERVER_2022,
+        "product_type": 3,
+    }, t["about"]
     assert t["privileges"]["state"] == "read_only" and t["certificate_sha256"] == sim.cert_sha256
     # WinRM refused (not in Remote Management Users) → access_denied at auth / identify
     r = await admin.post(

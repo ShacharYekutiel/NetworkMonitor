@@ -15,6 +15,7 @@ import { Card, Notice } from '../../ui';
 import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { PrivilegeCard } from '../servers/PrivilegeCard';
+import { productTypeText } from '../credentials/WinrmTestDialog';
 
 /** The `winrm` collection line: blocked, failed at a step, or nothing to say. */
 export function WinrmCollectionLine({ host }: { host: WinrmHost }) {
@@ -117,9 +118,9 @@ export function WindowsCard({ host }: { host: WinrmHost }) {
                 {os.version}
               </bdi>
             )}
-            {os.product_type && (
+            {productTypeText(ti, os.product_type) && (
               <span className="text-ink-muted" data-testid="win-product-type">
-                · {ti(`s3.productType.${os.product_type}`)}
+                · {productTypeText(ti, os.product_type)}
               </span>
             )}
             <VersionBadge status={host.version_status} phase={host.support?.phase} />
