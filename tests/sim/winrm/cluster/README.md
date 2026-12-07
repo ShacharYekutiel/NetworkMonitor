@@ -92,9 +92,16 @@ accepts the run's password over Basic and NTLM, and has a client certificate `qa
 
 | Profile | Account | Cluster |
 |---|---|---|
-| `cluster_read` | `qa-cl-read` | a read ACE (`0x1`) in the descriptor (`Grant-ClusterAccess -ReadOnly`, the expected setup) |
+| `cluster_read` | `qa-cl-read` | a read ACE (`0x1`) in the descriptor (`Grant-ClusterAccess -ReadOnly`, the expected setup); `MSCluster_Cluster` denied (below) |
 | `cluster_none` | `qa-cl-none` | no cluster access: WMI `0x80041003` on `root/MSCluster` only (`root/cimv2` reads work) |
 | `cluster_full` | `qa-cl-full` | a full ACE (`0x3`) for the account itself, **only with `--full-ace`** (fixture `full_ace=True`) or a `grant` → excess `cluster full access` |
+
+**`MSCluster_Cluster` needs full cluster access** (the state's `class_access`, default
+`{"MSCluster_Cluster": "full"}`), as on the owner's real cluster (2026-12-07): an account without its own full ACE
+(and not `domain_admin`, an administrator) gets the WMI *provider's* access denied for any select of that class —
+WS-Man's "The WMI provider returned an 'access denied' error" with the provider's `0x80070005` (the WS-Man code
+`0x80338105` is from memory, unverified). Every other `root/MSCluster` class answers it. `set_class_access` opens a
+class to every account (synthetic, for the descriptor tests). A served capture has no such restriction.
 
 The default descriptor has these ACEs:
 - full for `BUILTIN\Administrators`, `SYSTEM` and `NT SERVICE\ClusSvc` (a service SID with a made-up hash; real
@@ -128,6 +135,7 @@ pytest. The product never changes the monitored system; these are the simulator'
 | `set_aces` / `grant` | `aces` / `sid`, `mask`, `kind`?, `who`? | the cluster's security descriptor |
 | `set_sd` | `prop`?, `readable_by`? | rename / remove (`null`) the descriptor property; `readable_by: "full"` → accounts without a full ACE get `0x80041003` when they select it (IT.9.9-4); `"none"` → nobody may |
 | `set_instances` | `cls`, `match`, `values` | any other change of a `root/MSCluster` class |
+| `set_class_access` | `cls`, `readable_by` (`all` \| `full`) | who may enumerate that class (`full`: full cluster access only) |
 
 ## Control APIs
 

@@ -131,6 +131,20 @@ class NodeState(base.State):
 
 _enumerate = base._enumerate
 
+# WS-Man's code for "The WMI provider returned an 'access denied' error" (ERROR_WSMAN_WMI_PROVIDER_ACCESS_DENIED;
+# the value is from memory, **unverified**) with the provider's own HRESULT E_ACCESSDENIED (0x80070005, what the
+# owner's Get-CimInstance printed for MSCluster_Cluster): the real cluster's answer to a read-only account
+WSMAN_WMI_PROVIDER_ACCESS_DENIED = 0x80338105
+E_ACCESSDENIED = 0x80070005
+PROVIDER_DENIED_TEXT = ("The WS-Management service cannot process the request. The WMI provider returned an "
+                        "'access denied' error.")  # fmt: skip
+
+
+def provider_access_denied() -> base.Fault:
+    xml = base.fault("InternalError", PROVIDER_DENIED_TEXT, code=WSMAN_WMI_PROVIDER_ACCESS_DENIED,
+                     wmi=E_ACCESSDENIED, sender=False)  # fmt: skip
+    return base.Fault(xml, f"wmi:0x{E_ACCESSDENIED:08X}")
+
 
 def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: str, entry: dict[str, Any],
                       max_env: int) -> str:  # fmt: skip
@@ -142,6 +156,19 @@ def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: st
             raise base.wmi_fault(WMI_INVALID_NAMESPACE, "Invalid namespace")
         if profile == "cluster_none":
             raise base.wmi_fault(base.WMI_ACCESS_DENIED, "Access denied")
+        restricted = shared.get("class_access") or {}
+        if restricted:
+            en = body.find(f"{{{base.NS_ENUM}}}Enumerate")
+            flt = en.find(f"{{{base.NS_WSMAN}}}Filter") if en is not None else None
+            try:
+                cq = wqlsim.parse((flt.text or "").strip()) if flt is not None else None
+            except wqlsim.WqlSyntax:
+                cq = None
+            cls = next((c for c in restricted if cq is not None and c.lower() == cq.cls.lower()), None)
+            if cls is not None and not model.has_full_access(shared, base.PROFILES.get(profile),
+                                                              admin=profile == "domain_admin"):  # fmt: skip
+                entry["class"] = cq.cls  # type: ignore[union-attr]
+                raise provider_access_denied()
         prop = shared["sd"]["property"]
         if prop and shared["sd"].get("readable_by") in ("full", "none"):
             en = body.find(f"{{{base.NS_ENUM}}}Enumerate")

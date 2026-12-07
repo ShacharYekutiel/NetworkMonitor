@@ -6414,7 +6414,7 @@ exactly today; every [infra-S4] endpoint `409 feature_disabled` (`details: [{"fe
 | Query | Class / source | Fields (headline) | Becomes |
 |---|---|---|---|
 | `os` | `Win32_OperatingSystem` on the collection node | `Version`, `ProductType`, `Caption` | version probe (S3 ranges, IT.8.5) |
-| `cluster` | `MSCluster_Cluster` | `Name`, `Fqdn`, `QuorumType`, `QuorumTypeValue`, `QuorumPath`, `DynamicQuorumEnabled`, `ClusterFunctionalLevel`, `WitnessDynamicWeight` | facts (`infra_cluster_sources`), sensor `quorum` |
+| `cluster` | `MSCluster_Cluster` | `Name`, `Fqdn`, `QuorumType`, `ClusterFunctionalLevel` (2016+) — **denied as a whole to a `Grant-ClusterAccess -ReadOnly` account** (owner's 3-node cluster, 2026-12-07: "The WMI provider returned an 'access denied' error"; `-Property Name` alone is denied too); query status `denied` with its own `grant` text | the bind only (`about`, `infra_cluster_sources` facts) when readable; **no sensor, set or rollup** (so never collected). Read-only: the bind derives what it can — name = the cluster device's (preview), quorum type = the core witness resource's type (`File Share Witness`, `Cloud Witness`, `Disk Witness`, or `No witness (node majority)`), FQDN / functional level `null`; a created node's DNS suffix comes from the seed's (else the cluster device's) DNS name |
 | `nodes` | `MSCluster_Node` | `Name`, `State` (−1 unknown, 0 up, 1 down, 2 paused, 3 joining), `NodeWeight`, `DynamicWeight`, `NodeDrainStatus`, `NodeHighestVersion` | set `nodes` (sensor per node), member matching |
 | `groups` | `MSCluster_ResourceGroup` | `Name`, `State` (0 online, 1 offline, 2 failed, 3 partial online, 4 pending), `OwnerNode`, `GroupType`, `IsCore`, `Priority` | set `roles` (sensor per role by the auto-add rules, owner item 16), `track: event` on `OwnerNode` → "role SQL01 moved from node1 to node2" |
 | `resources` | `MSCluster_Resource` | `Name`, `Type`, `State` (2 online, 3 offline, 4 failed, 129–131 pending), `OwnerGroup`, `OwnerNode`, `CoreResource` | set `resources` attributes-only; rollups `resources_failed`, `witness_not_online` (core resources of a witness type) |
@@ -6488,7 +6488,7 @@ check already decided).
 (IT.8.5; the cluster feature follows the OS lifecycle), plus attribute `functional_level` (mixed-version clusters
 during a rolling upgrade show it; the version is the **collection node's** — the cluster card lists each node's OS
 version from its own `windows_server` binding when present). Variants `>=6.3` (classes since 2012 R2, best effort
-there). Sensors: `quorum` (`availability: true`; quorum type, witness state, dynamic quorum), `cluster_events`
+there). Sensors: `quorum` (`availability: true`; from `MSCluster_Node`, readable read-only: `readable` = nodes listed, `node_votes` = Σ `DynamicWeight`, `configured_votes` = Σ `NodeWeight`; the witness state is the rollup `witness_not_online`; dynamic quorum on/off, the witness's own vote and the functional level are `MSCluster_Cluster` properties, not read — owner's DAG preview, template v2), `cluster_events`
 (counts per collection: warning ≥ 1 by default, owner item 15). Sets / rollups as IT.9.2. Views: `nodes`, `roles`
 (sorted by status), `resources`, `networks`, `interfaces`, `disks`. Dashboard **"Failover cluster"**: values (nodes
 not up, roles failed, witness, resources failed), tables (nodes, roles with owner node, disks with days to full,
@@ -6519,7 +6519,9 @@ the preview creates only what the admin confirms; the existing set ceilings appl
 1. Kerberos to the cluster name (CNO) — confirms the "through the nodes" choice; tried at the stop for information.
 2. Which scalar `MSCluster_ClusterSharedVolume` properties carry the redirected / fault state per version.
 3. Whether every significant operational-channel event has a System-log counterpart.
-4. `Security_Descriptor` property name and format per version; whether a read-only cluster user may read it.
+4. `Security_Descriptor` property name and format per version; whether a read-only cluster user may read it —
+   **answered (no)**: the whole `MSCluster_Cluster` class is denied to a read-only cluster account (owner's
+   cluster, 2026-12-07), so the expected setup always gets the note `cluster_access_unknown`.
 5. `ClusterFunctionalLevel` values per version (rolling upgrade).
 
 #### IT.9.10 Work breakdown

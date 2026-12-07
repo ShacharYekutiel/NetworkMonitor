@@ -245,5 +245,22 @@ In addition, on the cluster:
 - Never grant `-Full` cluster access. NetworkMonitor treats full access as able to change the cluster, and stops
   collecting until the risk is accepted.
 
+What read-only cluster access does **not** show: Windows denies the cluster's own object (the WMI class
+`MSCluster_Cluster`) as a whole to a read-only account. The bind preview then lists the query "Cluster" as
+*Access denied* and says so in its notes; this is expected. Monitoring does not need it: nodes, votes, roles,
+resources, the witness, networks, disks and events are read from the other classes. Not shown read-only:
+
+| Not shown | Where it would come from | Read-only instead |
+|---|---|---|
+| Cluster FQDN | `MSCluster_Cluster.Fqdn` | the cluster device's name; created nodes take the seed's DNS suffix |
+| Functional level | `MSCluster_Cluster.ClusterFunctionalLevel` | each node's highest version (Nodes table) |
+| Quorum type | `MSCluster_Cluster.QuorumType` | the witness resource's type (File Share / Cloud / Disk witness) |
+| Dynamic quorum on/off, the witness's vote | `DynamicQuorumEnabled`, `WitnessDynamicWeight` | node votes now vs configured (sensor "Cluster quorum"); the witness's state |
+
+Reading them needs full cluster access (`Grant-ClusterAccess -Full`), which this guide does not recommend: the
+account could then change the cluster, and NetworkMonitor blocks collection until that risk is accepted. With
+read-only access the cluster-access check reads the note "cluster access unknown" (the security descriptor is in
+the same class): expected.
+
 NetworkMonitor reads the cluster **through its nodes**, never through the cluster name. Every node therefore needs
 sections 2–4.

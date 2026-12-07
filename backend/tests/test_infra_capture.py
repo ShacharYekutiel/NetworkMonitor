@@ -938,6 +938,9 @@ async def test_cluster_capture_through_the_nodes_is_sanitised_consistently_and_r
     winrm_cluster_sim_factory: Callable[..., Any], tmp_path: Path
 ) -> None:
     cl1 = winrm_cluster_sim_factory(n=3)
+    # synthetic: MSCluster_Cluster open to the read-only account (the real class is denied to it,
+    # owner finding 1), so the capture of that class and its descriptor is exercised
+    cl1.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     _cluster_add_events(cl1)
     cl1.failover("QA-FS01", to="QA-CL-N3")
     doc, res1 = await _cluster_capture(cl1)
@@ -985,10 +988,9 @@ async def test_cluster_capture_through_the_nodes_is_sanitised_consistently_and_r
         "File Share Witness",
         "Cluster Disk 1",
     } <= {r["Name"] for r in res}
-    assert re.fullmatch(
-        r"\\\\host-\d+\.example\.invalid\\share-\d+",
-        ms["MSCluster_Cluster"]["instances"][0]["QuorumPath"],
-    )
+    # QuorumPath is no longer read (the template asks Name, Fqdn, QuorumType, level)
+    assert "QuorumPath" not in ms["MSCluster_Cluster"]["properties"]
+    assert ms["MSCluster_Cluster"]["instances"][0]["Fqdn"].endswith(".example.invalid")
     # the security descriptor: which property and its ACEs (IT.9.9-4); the bytes dropped
     sd = doc["security_descriptor"]
     assert (
@@ -1035,6 +1037,9 @@ async def test_cluster_capture_passes_over_a_down_node_and_keeps_the_2012r2_prop
     winrm_cluster_sim_factory: Callable[..., Any],
 ) -> None:
     cl = winrm_cluster_sim_factory(n=3, version="2012r2")
+    # synthetic: MSCluster_Cluster open to the read-only account (the real class is denied to it,
+    # owner finding 1), so the capture of that class and its descriptor is exercised
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     cl.node_down("QA-CL-N1")
     doc, _res = await _cluster_capture(cl, os_version="6.3.9600")
     assert [n["role"] for n in doc["nodes"]] == ["collection", "member"]
@@ -1056,6 +1061,9 @@ async def test_cluster_capture_of_an_unreadable_descriptor(
     winrm_cluster_sim_factory: Callable[..., Any], tmp_path: Path
 ) -> None:
     cl = winrm_cluster_sim_factory(n=2)
+    # synthetic: MSCluster_Cluster open to the read-only account (the real class is denied to it,
+    # owner finding 1), so the capture of that class and its descriptor is exercised
+    cl.scenario("set_class_access", cls="MSCluster_Cluster", readable_by="all")
     cl.scenario("set_sd", readable_by="full")
     doc, _ = await _cluster_capture(cl)
     sd = doc["security_descriptor"]
@@ -1168,7 +1176,14 @@ async def test_capture_binding_of_a_cluster_binding_goes_through_the_nodes(
         assert [n["role"] for n in doc["nodes"]] == ["collection", "member", "member"], doc[
             "skipped"
         ]
-        assert all(q["status"] == "ok" for n in doc["nodes"] for q in n["queries"]), doc["nodes"]
+        # MSCluster_Cluster is denied to the read-only account (owner finding 1): only `cluster`
+        bad = {
+            (n["role"], q["id"], q["status"])
+            for n in doc["nodes"]
+            for q in n["queries"]
+            if q["status"] != "ok"
+        }
+        assert bad == {("collection", "cluster", "denied")}, doc["nodes"]
         text_ = json.dumps(doc)
         for o in _cluster_originals(cl):
             assert o not in text_, o
