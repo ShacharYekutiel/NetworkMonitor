@@ -1276,6 +1276,10 @@
       "removedNo": "Hide",
       "removedYes": "Include",
       "removedOnly": "Only removed",
+      "kind": "Kind",
+      "kindVm": "VMs",
+      "kindTemplate": "Templates",
+      "kindAll": "All",
       "all": "All",
       "clear": "Clear filters",
       "more": "More filters",
@@ -1398,7 +1402,7 @@
     "bind": {
       "title": "VMware vSphere",
       "about": "{{product}} {{version}} (build {{build}})",
-      "inventory": "Found {{vm}} virtual machines, {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores.",
+      "inventory": "Found {{vm}} virtual machines, {{template}} templates, {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores.",
       "noTags": "vSphere tags could not be read with this account: tag filters of the VM list and of promotion rules will not match anything.",
       "accept": {
         "title": "This account has more than read rights",
@@ -1450,7 +1454,7 @@
         "VirtualCenter": "vCenter Server",
         "HostAgent": "Standalone ESXi host"
       },
-      "counts": "{{vm}} VMs ({{promoted}} promoted, {{removed}} removed), {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores",
+      "counts": "{{vm}} VMs ({{promoted}} promoted, {{removed}} removed), {{template}} templates ({{removedTemplate}} removed), {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores",
       "lastUpdate": "Inventory updated {{time}}",
       "never": "Inventory not read yet",
       "stale": "The inventory may be out of date: collection is not running.",

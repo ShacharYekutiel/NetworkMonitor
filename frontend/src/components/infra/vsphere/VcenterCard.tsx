@@ -300,6 +300,9 @@ export function VcenterCard({ initial }: { initial: VsphereSource }) {
               vm: formatNumber(c.vm, 0),
               promoted: formatNumber(c.promoted_vm, 0),
               removed: formatNumber(c.removed_vm, 0),
+              // [1.9] owner round §4: templates apart from VMs (an older server: 0)
+              template: formatNumber(c.template ?? 0, 0),
+              removedTemplate: formatNumber(c.removed_template ?? 0, 0),
               host: formatNumber(c.host, 0),
               cluster: formatNumber(c.cluster, 0),
               datastore: formatNumber(c.datastore, 0),

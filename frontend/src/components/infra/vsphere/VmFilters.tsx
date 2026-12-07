@@ -12,6 +12,7 @@ import {
   vsphereApi,
   type ObjectPage,
   type ObjectQuery,
+  type VmKindQuery,
   type VsphereSource,
 } from '../../../api/infraVsphere';
 import { useInfraT } from '../../../i18n/infra';
@@ -32,6 +33,16 @@ const LABEL = 'grid gap-1 text-xs font-medium text-ink-muted';
 
 function count(n: number | undefined) {
   return n === undefined ? '' : ` (${formatNumber(n, 0)})`;
+}
+
+/** A segment's label with its facet count (as the power chips show theirs). */
+function kindLabel(text: string, n: number | undefined) {
+  return (
+    <>
+      {text}
+      {n !== undefined && <span className="num ms-1 opacity-70">{formatNumber(n, 0)}</span>}
+    </>
+  );
 }
 
 /**
@@ -237,6 +248,7 @@ export function activeFilterCount(f: VmFilters): number {
     f.status !== null,
     f.promoted !== null,
     f.removed !== 'hide',
+    f.kind !== 'vm',
   ].filter(Boolean).length;
 }
 
@@ -285,6 +297,12 @@ export function VmFilterBar({
     });
   const [open, setOpen] = useState(false);
   const condCount = (id: string) => facets?.condition?.[id];
+  // [1.9] owner round §4: the `vm_kind` facet (counted under every other filter)
+  const kindCount = (v: VmKindQuery) => {
+    const k = facets?.vm_kind;
+    if (!k) return undefined;
+    return v === 'all' ? k.vm + k.template : k[v];
+  };
   const active = activeFilterCount(filters);
   const shown = !compact || open;
   const label = cx(LABEL, compact && 'min-w-0 flex-[1_1_150px]');
@@ -439,6 +457,24 @@ export function VmFilterBar({
                     { value: 'include', label: ti('s1.f.removedYes') },
                     { value: 'only', label: ti('s1.f.removedOnly') },
                   ]}
+                />
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-ink-muted">{ti('s1.f.kind')}</span>
+              <span data-testid="vm-filter-kind">
+                <SegmentedControl<VmKindQuery>
+                  size="sm"
+                  label={ti('s1.f.kind')}
+                  value={filters.kind}
+                  onChange={(v) => set('kind', v)}
+                  options={(
+                    [
+                      ['vm', 's1.f.kindVm'],
+                      ['template', 's1.f.kindTemplate'],
+                      ['all', 's1.f.kindAll'],
+                    ] as const
+                  ).map(([v, key]) => ({ value: v, label: kindLabel(ti(key), kindCount(v)) }))}
                 />
               </span>
             </div>

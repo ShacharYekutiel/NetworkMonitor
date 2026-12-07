@@ -104,7 +104,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
       await expect(dlg.getByTestId('vs-bind-about')).toContainText('8.0.3');
       const n = (x: number) => new Intl.NumberFormat(lang === 'he' ? 'he-IL' : 'en-US').format(x);
       await expect(dlg.getByTestId('vs-bind-inventory')).toHaveText(
-        tr('infra.s1.bind.inventory', { vm: n(dry.inventory.vm), host: n(dry.inventory.host), cluster: n(dry.inventory.cluster), datastore: n(dry.inventory.datastore) }, lang),
+        tr('infra.s1.bind.inventory', { vm: n(dry.inventory.vm), template: n(dry.inventory.template), host: n(dry.inventory.host), cluster: n(dry.inventory.cluster), datastore: n(dry.inventory.datastore) }, lang),
       );
       await expect(dlg.getByTestId('vs-priv-state')).toContainText(tr('infra.s1.priv.state.read_only', {}, lang));
       await expect(dlg.getByTestId('vs-bind-accept')).toHaveCount(0);

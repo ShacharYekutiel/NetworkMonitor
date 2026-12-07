@@ -307,6 +307,7 @@ export function VsphereBindBlock({
         <p className="m-0 text-[13px] text-ink-muted" data-testid="vs-bind-inventory">
           {ti('s1.bind.inventory', {
             vm: formatNumber(p.inventory.vm, 0),
+            template: formatNumber(p.inventory.template ?? 0, 0),
             host: formatNumber(p.inventory.host, 0),
             cluster: formatNumber(p.inventory.cluster, 0),
             datastore: formatNumber(p.inventory.datastore, 0),

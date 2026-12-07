@@ -286,7 +286,7 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
     const card = await screen.findByTestId('vc-card');
     expect(card).toHaveTextContent('vCenter Server');
     expect(within(card).getByTestId('vc-counts')).toHaveTextContent(
-      '10 VMs (0 promoted, 0 removed), 3 hosts',
+      '10 VMs (0 promoted, 0 removed), 0 templates (0 removed), 3 hosts',
     );
     expect(screen.getByTestId('vc-open-list')).toHaveAttribute('href', '/infra/vms?source=7');
   });
@@ -410,6 +410,61 @@ describe('[infra-S1] S1-F3 card: status and privileges', () => {
     expect(screen.queryByTestId('vc-hosts-confirm')).toBeNull();
     expect(screen.queryByTestId('vc-rule-enable')).toBeNull();
     expect(screen.queryByTestId('vc-rule-add')).toBeNull();
+  });
+});
+
+describe('[1.9] owner round §4: templates counted apart on the card', () => {
+  const withTpl = () =>
+    src({
+      counts: {
+        vm: 205,
+        template: 6,
+        host: 3,
+        cluster: 1,
+        datastore: 2,
+        removed_vm: 1,
+        removed_template: 2,
+        promoted_vm: 4,
+      },
+    });
+
+  it('en: VMs without templates, the templates and their removed count beside them', async () => {
+    mockFetch(routes({ source: withTpl() }));
+    render(
+      <DashWrap>
+        <VcenterCards deviceId={70} />
+      </DashWrap>,
+    );
+    const counts = await screen.findByTestId('vc-counts');
+    expect(counts).toHaveTextContent(
+      '205 VMs (4 promoted, 1 removed), 6 templates (2 removed), 3 hosts, 1 clusters, 2 datastores',
+    );
+  });
+
+  it('he: תבניות beside the VM count', async () => {
+    await i18n.changeLanguage('he');
+    mockFetch(routes({ source: withTpl(), lang: 'he' }));
+    render(
+      <DashWrap>
+        <VcenterCards deviceId={70} />
+      </DashWrap>,
+    );
+    const counts = await screen.findByTestId('vc-counts');
+    await waitFor(() =>
+      expect(counts).toHaveTextContent(
+        '205 מכונות וירטואליות (4 הפכו להתקן, 1 הוסרו), 6 תבניות (2 הוסרו), 3 שרתים מארחים',
+      ),
+    );
+  });
+
+  it('an older server without the template keys: 0 templates', async () => {
+    mockFetch(routes({}));
+    render(
+      <DashWrap>
+        <VcenterCards deviceId={70} />
+      </DashWrap>,
+    );
+    expect(await screen.findByTestId('vc-counts')).toHaveTextContent('0 templates (0 removed)');
   });
 });
 

@@ -232,3 +232,25 @@ describe('[infra-S1] sort, address, rows', () => {
     expect(r.map((x) => x.id)).toEqual(['heartbeat_lost', 'power_off_unexpected', 'snapshot_age']);
   });
 });
+
+describe('[1.9] owner round §4: vm_kind', () => {
+  it('VMs by default (no vm_kind: the server default, the card count); templates / all sent', () => {
+    expect(EMPTY_FILTERS.kind).toBe('vm');
+    expect(q({}).vm_kind).toBeUndefined();
+    expect(q({ kind: 'template' }).vm_kind).toBe('template');
+    expect(q({ kind: 'all' }).vm_kind).toBe('all');
+    expect(hasFilters({ ...EMPTY_FILTERS, kind: 'template' }, '')).toBe(true);
+  });
+
+  it('is not stored in infra.vms.view (no such key there) and reads back as VMs', () => {
+    const v = { ...DEFAULT_VIEW, filters: { ...EMPTY_FILTERS, kind: 'template' as const } };
+    expect(storedView(v)).toBeNull();
+    expect(normalizeView({ filters: { kind: 'template' } })?.filters.kind).toBe('vm');
+  });
+
+  it('the address can choose it', () => {
+    const f = filtersFromSearch(new URLSearchParams('vm_kind=template'), EMPTY_FILTERS);
+    expect(f.kind).toBe('template');
+    expect(filtersFromSearch(new URLSearchParams('vm_kind=x'), EMPTY_FILTERS).kind).toBe('vm');
+  });
+});
