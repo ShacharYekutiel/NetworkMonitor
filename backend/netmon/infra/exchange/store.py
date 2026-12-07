@@ -193,17 +193,17 @@ LIMIT :n
 
 
 async def _members(session: Any, org_device_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
-    """org device id → its members (`member_of`, source `ldap`) with the version of their
+    """org device id → its members (`member_of`, source `ldap`, and the organisation device
+    itself when it is one of its servers: `self`; `org.MEMBERS_SQL`) with the version of their
     `exchange_server` binding and the "removed" mark. One statement."""
     rows = (
         await session.execute(
             text(
-                "SELECT r.to_device_id AS org_id, d.id, d.name, "
+                "SELECT m.org_id, d.id, d.name, m.self, "
                 "(SELECT sb.detected_version FROM template_bindings sb WHERE sb.device_id = d.id "
                 " AND sb.template_id = :srv ORDER BY sb.id LIMIT 1) AS version "
-                "FROM infra_relations r JOIN devices d ON d.id = r.from_device_id "
-                "WHERE r.to_device_id = ANY(:o) AND r.kind = 'member_of' AND r.source = 'ldap' "
-                "ORDER BY d.name, d.id"
+                f"FROM {xorg.MEMBERS_SQL} m JOIN devices d ON d.id = m.member_id "
+                "WHERE m.org_id = ANY(:o) ORDER BY d.name, d.id"
             ),
             {"o": org_device_ids, "srv": xorg.SERVER_TEMPLATE},
         )
@@ -211,7 +211,13 @@ async def _members(session: Any, org_device_ids: list[int]) -> dict[int, list[di
     out: dict[int, list[dict[str, Any]]] = {}
     for r in rows:
         out.setdefault(int(r.org_id), []).append(
-            {"device_id": int(r.id), "name": r.name, "removed": False, "version": r.version}
+            {
+                "device_id": int(r.id),
+                "name": r.name,
+                "removed": False,
+                "version": r.version,
+                "self": bool(r.self),
+            }  # fmt: skip
         )
     return out
 

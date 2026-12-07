@@ -14,6 +14,7 @@ device for a mail server that already existed. Two candidate causes, each reprod
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +25,7 @@ from sqlalchemy import text
 
 from netmon.infra.exchange import org as xorg
 from netmon.models import Device
-from tests.conftest import requires_db
+from tests.conftest import make_device, requires_db
 from tests.test_infra_exchange_org import _org
 
 dev = SimpleNamespace
@@ -182,7 +183,8 @@ async def test_members_self_link_creates_nothing(
     r = await infra.post(url, json={"items": [{"server": "EX1-s2", "action": "link"},
                                               {"server": "EX2-s2", "action": "link"}]})  # fmt: skip
     assert r.status_code == 200, r.text
-    assert r.json() == {"linked": 2, "created": 0, "bound": 0, "skipped": 0}
+    # the self link binds `exchange_server` (what makes it a member, `org.MEMBERS_SQL`)
+    assert r.json() == {"linked": 2, "created": 0, "bound": 1, "skipped": 0}
     async with rt.sessionmaker() as s:
         rel = (
             (
@@ -229,3 +231,189 @@ async def test_members_self_link_only_for_its_own_row(
                                                "device_id": o["org"]["id"]}]})  # fmt: skip
     assert r.status_code == 422, r.text
     assert no_wire == []
+
+
+# ---------------------------------------------------------------- (a) the self member everywhere
+# Derived, nothing stored (`org.MEMBERS_SQL`): the organisation device is a member of its own
+# organisation when it carries an `exchange_server` binding and matches a server of the
+# organisation's `servers` set; never a `member_of` row to itself.
+async def _self_org(rt: Any, admin: httpx.AsyncClient, name: str) -> dict[str, Any]:
+    """An organisation bound on its own server `QA-<name>-01` (the device's host is that
+    server's DNS name), a second server on its own device, both in the stored `servers` set.
+    No server template bound yet."""
+    from tests import test_infra_exchange_lists as tl
+
+    dev = await make_device(admin, name=f"org-{name}", host=f"qa-{name}-01.example.test")
+    org = await tl._bind(rt, dev["id"], "exchange_org")
+    await tl._x(rt, "INSERT INTO infra_exchange_orgs (binding_id, org_name) VALUES (:b, 'QA')",
+                b=org["id"])  # fmt: skip
+    await _servers(rt, org["id"], name)
+    other = await make_device(admin, name=f"QA-{name}-02", host=f"qa-{name}-02.example.test")
+    return {"org": org, "dev": dev, "other": other, "name": name}
+
+
+async def _servers(rt: Any, binding_id: int, name: str, which: tuple[int, ...] = (1, 2)) -> None:
+    """The `servers` set's rows (what a collection stored)."""
+    from tests import test_infra_exchange_lists as tl
+
+    sid = (await tl._x(rt, "SELECT id FROM infra_instance_sets WHERE binding_id = :b "
+                       "AND set_key = 'servers'", b=binding_id))[0].id  # fmt: skip
+    await tl._x(rt, "DELETE FROM infra_instances WHERE set_id = :s", s=sid)
+    for n in which:
+        attrs = {"dns_name": f"qa-{name}-0{n}.example.test", "version": "15.2.2562.17"}
+        await tl._x(rt, "INSERT INTO infra_instances (set_id, key, label, attributes, present, "
+                    "first_seen, last_seen) VALUES (:s, :k, :l, CAST(:a AS jsonb), true, now(), "
+                    "now())", s=sid, k=f"g{n}", l=f"QA-{name}-0{n}",
+                    a=json.dumps(attrs))  # fmt: skip
+
+
+async def _confirm(
+    admin: httpx.AsyncClient, bid: int, name: str, bind: list[str] | None = None
+) -> dict[str, Any]:
+    url = f"/api/infra/exchange/{bid}/members"
+    items = {i["name"]: i for i in (await admin.get(f"{url}/preview")).json()["items"]}
+    assert items[f"QA-{name}-01"]["self"] is True, items
+    r = await admin.post(url, json={"items": [
+        {"server": f"QA-{name}-01", "action": "link", "bind": bind or []},
+        {"server": f"QA-{name}-02", "action": "link"},
+    ]})  # fmt: skip
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _psrp(rt: Any, org_device_id: int) -> tuple[list[int], bool]:
+    from netmon.infra import credentials as cr
+
+    async with rt.sessionmaker() as s:
+        ids = [int(m.id) for m in await cr.psrp_members(s, org_device_id)]
+        ok = await cr.psrp_server_allowed(s, SimpleNamespace(id=org_device_id), org_device_id)
+    return ids, ok
+
+
+async def _templates(rt: Any, device_id: int) -> list[str]:
+    from tests import test_infra_exchange_lists as tl
+
+    rows = await tl._x(rt, "SELECT template_id FROM template_bindings WHERE device_id = :d "
+                       "ORDER BY template_id", d=device_id)  # fmt: skip
+    return [r.template_id for r in rows]
+
+
+@requires_db
+async def test_self_link_binds_exchange_server_and_makes_a_member(
+    rt: Any, infra: httpx.AsyncClient
+) -> None:
+    """The confirm's self link always binds `exchange_server` (asked or not): that binding is
+    what makes the organisation device a member; no relation row to itself."""
+    from tests import test_infra_exchange_lists as tl
+
+    o = await _self_org(rt, infra, "sm0")
+    oid, other = o["dev"]["id"], o["other"]["id"]
+    assert await _psrp(rt, oid) == ([], False)  # before: not a member
+    assert (await _confirm(infra, o["org"]["id"], "sm0"))["linked"] == 2
+    assert await _templates(rt, oid) == ["exchange_org", "exchange_server"]
+    assert sorted((await _psrp(rt, oid))[0]) == sorted([oid, other])
+    rel = await tl._x(rt, "SELECT from_device_id, to_device_id FROM infra_relations "
+                      "WHERE to_device_id = :o OR from_device_id = :o", o=oid)  # fmt: skip
+    assert [(r.from_device_id, r.to_device_id) for r in rel] == [(other, oid)]
+
+
+@requires_db
+async def test_exchange_server_on_a_device_not_in_the_org_is_no_member(
+    rt: Any, infra: httpx.AsyncClient
+) -> None:
+    """An `exchange_server` on the organisation device whose name / host is none of the
+    organisation's servers (a server of another organisation) is not a member."""
+    from tests import test_infra_exchange_lists as tl
+
+    o = await _self_org(rt, infra, "sm9")
+    oid = o["dev"]["id"]
+    await tl._bind(rt, oid, "exchange_server")
+    await _servers(rt, o["org"]["id"], "sm9", which=(2,))  # only the other server
+    assert await _psrp(rt, oid) == ([], False)
+    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    assert oid not in [m["device_id"] for m in r.json()["members"]]
+
+
+@requires_db
+async def test_self_member_everywhere(rt: Any, infra: httpx.AsyncClient) -> None:
+    """The organisation bound on its own server, its server templates bound earlier by hand: a
+    member at once (`self: true`) in `ExchangeOrg`, the server order, the `psrp` member list
+    and NL-1, its queues / certificates in the card's aggregates like any member's; a confirm
+    adds no duplicate and no relation to itself."""
+    from netmon.infra.collector import writer
+    from tests import test_infra_exchange_lists as tl
+
+    o = await _self_org(rt, infra, "sm1")
+    oid, other = o["dev"]["id"], o["other"]["id"]
+    srv = await tl._bind(rt, oid, "exchange_server")
+    ep = await tl._bind(rt, oid, "exchange_endpoints")
+    assert await _psrp(rt, oid) == ([oid], True)  # a server of this organisation: a member
+    await _confirm(infra, o["org"]["id"], "sm1", ["exchange_server", "exchange_endpoints"])
+    assert await _templates(rt, oid) == ["exchange_endpoints", "exchange_org", "exchange_server"]
+    rel = await tl._x(rt, "SELECT from_device_id, to_device_id FROM infra_relations "
+                      "WHERE to_device_id = :o OR from_device_id = :o", o=oid)  # fmt: skip
+    assert [(r.from_device_id, r.to_device_id) for r in rel] == [(other, oid)]  # no self row
+    await writer.apply_batch(rt, [
+        tl._queues_item(srv, {"delivery": 5, "submission": 1, "unreachable": 0, "poison": 1}),
+        tl._certs_item(ep, {"smtp_25": 9}),
+    ])  # fmt: skip
+    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    assert r.status_code == 200, r.text
+    org = r.json()
+    members = {m["device_id"]: m for m in org["members"]}
+    assert set(members) == {oid, other} and len(org["members"]) == 2
+    assert members[oid]["self"] is True and members[other]["self"] is False
+    assert org["queues"] == [{"device_id": oid, "total": 7, "poison": 1}]
+    assert [(c["device_id"], c["port"]) for c in org["certificates_expiring"]] == [(oid, 25)]
+    r = await infra.put(f"/api/infra/exchange/{o['org']['id']}/server-order",
+                        json={"device_ids": [other, oid]})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert await _psrp(rt, oid) == ([other, oid], True)
+    await _confirm(infra, o["org"]["id"], "sm1")  # again: no duplicate
+    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    assert sorted(m["device_id"] for m in r.json()["members"]) == sorted([oid, other])
+    # member notices: matched like any member (never "new"); its server gone → removed (a row
+    # kept with present = false keeps it a member, as the relation keeps any member)
+    async with rt.sessionmaker() as s:
+        dev = await s.get(Device, oid)
+        rows = [{"name": "QA-sm1-01", "dns_name": "qa-sm1-01.example.test"},
+                {"name": "QA-sm1-02", "dns_name": "qa-sm1-02.example.test"}]  # fmt: skip
+        assert await xorg.after_collection(s, rt, o["org"]["id"], dev, rows) == []
+        evs = await xorg.after_collection(s, rt, o["org"]["id"], dev, rows[1:])
+        await s.commit()
+    assert len(evs) == 1 and "org-sm1" in evs[0].message
+    await tl._x(rt, "UPDATE infra_instances SET present = false WHERE label = 'QA-sm1-01'")
+    assert oid in (await _psrp(rt, oid))[0]
+
+
+@requires_db
+async def test_self_member_unbind_and_rebind(rt: Any, infra: httpx.AsyncClient) -> None:
+    """Unbinding the organisation ends the self membership (nothing stored to clean; the
+    device, its server bindings and no relation to itself stay); bound again, the device is a
+    member once the new binding's `servers` set holds it, exactly once. Unbinding its
+    `exchange_server` ends it too, as removing a member's relation."""
+    from tests import test_infra_exchange_lists as tl
+
+    o = await _self_org(rt, infra, "sm2")
+    oid = o["dev"]["id"]
+    await _confirm(infra, o["org"]["id"], "sm2", ["exchange_server"])
+    assert oid in (await _psrp(rt, oid))[0]
+    r = await infra.delete(f"/api/bindings/{o['org']['id']}", params={"sensors": "delete"})
+    assert r.status_code == 204, r.text
+    assert await _psrp(rt, oid) == ([], False)
+    assert await _templates(rt, oid) == ["exchange_server"]
+    assert not await tl._x(rt, "SELECT 1 FROM infra_relations WHERE from_device_id = :d "
+                           "AND to_device_id = :d", d=oid)  # fmt: skip
+    org2 = await tl._bind(rt, oid, "exchange_org")
+    await tl._x(rt, "INSERT INTO infra_exchange_orgs (binding_id, org_name) VALUES (:b, 'QA')",
+                b=org2["id"])  # fmt: skip
+    await _servers(rt, org2["id"], "sm2")
+    r = await infra.get(f"/api/infra/exchange/{org2['id']}")
+    ms = [m for m in r.json()["members"] if m["device_id"] == oid]
+    assert len(ms) == 1 and ms[0]["self"] is True
+    assert (await _psrp(rt, oid))[0].count(oid) == 1
+    srv_id = (await tl._x(rt, "SELECT id FROM template_bindings WHERE device_id = :d "
+                          "AND template_id = 'exchange_server'", d=oid))[0].id  # fmt: skip
+    r = await infra.delete(f"/api/bindings/{srv_id}", params={"sensors": "delete"})
+    assert r.status_code == 204, r.text
+    assert oid not in (await _psrp(rt, oid))[0]

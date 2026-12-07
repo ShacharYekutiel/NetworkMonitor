@@ -229,7 +229,14 @@ export type ExchangeOrg = {
   version_status: Binding['version_status'];
   support: Binding['support'];
   versions: ExchangeVersion[];
-  members: { device_id: number; name: string; removed: boolean; version: string | null }[];
+  members: {
+    device_id: number;
+    name: string;
+    removed: boolean;
+    version: string | null;
+    /** the organisation device itself, one of its own servers (no relation to itself) */
+    self?: boolean;
+  }[];
   member_notices: { server: string; change: 'new' | 'removed'; at: string }[];
   dags: { name: string; servers: number; cluster_binding_id: number | null }[];
   databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];

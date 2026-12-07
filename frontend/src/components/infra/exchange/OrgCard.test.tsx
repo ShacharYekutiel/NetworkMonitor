@@ -164,6 +164,30 @@ describe('[infra-S6] S6-F3 organisation card', () => {
     );
   });
 
+  it('owner finding: the organisation device that is one of its servers is a member (marked), its queues and certificates shown', async () => {
+    setup({
+      org: org({
+        members: [
+          { device_id: 8, name: 'exorg', removed: false, version: '15.2.2562.17', self: true },
+          { device_id: 21, name: 'ex01', removed: false, version: '15.2.2562.17', self: false },
+        ],
+        queues: [{ device_id: 8, total: 7, poison: 0 }],
+        certificates_expiring: [
+          { device_id: 8, port: 25, days_left: 5, subject_cn: 'smtp.example.test' },
+        ],
+      }),
+    });
+    await show();
+    const card = await screen.findByTestId('ex-card');
+    const ms = within(card).getAllByTestId('ex-member');
+    expect(ms).toHaveLength(2);
+    expect(ms[0]).toHaveAttribute('data-self', 'true');
+    expect(within(ms[0]).getByTestId('ex-member-self')).toHaveTextContent('this device');
+    expect(within(ms[1]).queryByTestId('ex-member-self')).toBeNull();
+    expect(within(card).getByTestId('ex-queue')).toHaveTextContent('exorg: 7 messages queued');
+    expect(within(card).getByTestId('ex-cert')).toHaveTextContent('smtp.example.test · exorg:25');
+  });
+
   it('cmdlets with the global toggle off: the OFF text, a link for admins, no opt-in', async () => {
     setup({ org: org({ cmdlets: cmdlets({ feature_on: false }) }) });
     await show();

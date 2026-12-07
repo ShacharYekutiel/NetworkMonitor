@@ -63,8 +63,10 @@ export function exchangeMembersBody(
   return p.servers.map((s) => {
     const m = c[s.name] ?? initialExchangeChoice(p)[s.name];
     const bind: ExchangeMemberItem['bind'] = [];
-    if (m.action !== 'skip' && m.bindServer) bind.push('exchange_server');
-    if (m.action !== 'skip' && m.bindServer && m.bindEndpoints) bind.push('exchange_endpoints');
+    // the organisation device's own row: linked = a member through its exchange_server binding
+    const server = m.bindServer || (s.self === true && m.action === 'link');
+    if (m.action !== 'skip' && server) bind.push('exchange_server');
+    if (m.action !== 'skip' && server && m.bindEndpoints) bind.push('exchange_endpoints');
     return {
       server: s.name,
       action: m.action,
@@ -153,21 +155,27 @@ export function ExchangeMembersEditor({
           )}
         </>
       )}
-      binds={(_s, m, set) => (
-        <>
-          <Checkbox
-            label={ti('s6.bind.bindServer')}
-            checked={m.bindServer}
-            onChange={(v) => set({ ...m, bindServer: v, bindEndpoints: v && m.bindEndpoints })}
-          />
-          <Checkbox
-            label={ti('s6.bind.bindEndpoints')}
-            checked={m.bindServer && m.bindEndpoints}
-            disabled={!m.bindServer}
-            onChange={(v) => set({ ...m, bindEndpoints: v })}
-          />
-        </>
-      )}
+      binds={(s, m, set) => {
+        // the organisation device's own row: exchange_server is what makes it a member (always)
+        const locked = s.self === true && m.action === 'link';
+        const server = m.bindServer || locked;
+        return (
+          <>
+            <Checkbox
+              label={ti('s6.bind.bindServer')}
+              checked={server}
+              disabled={locked}
+              onChange={(v) => set({ ...m, bindServer: v, bindEndpoints: v && m.bindEndpoints })}
+            />
+            <Checkbox
+              label={ti('s6.bind.bindEndpoints')}
+              checked={server && m.bindEndpoints}
+              disabled={!server}
+              onChange={(v) => set({ ...m, bindEndpoints: v })}
+            />
+          </>
+        );
+      }}
     />
   );
 }

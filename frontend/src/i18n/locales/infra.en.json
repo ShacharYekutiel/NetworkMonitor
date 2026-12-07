@@ -2685,6 +2685,7 @@
       "stale": "The values are old: the last collections did not reach the directory.",
       "members": "Members ({{n}})",
       "removed": "removed from Exchange",
+      "selfMember": "this device",
       "notice": {
         "new": "New server in the organisation: {{server}}",
         "removed": "Server gone from the organisation: {{server}}"
