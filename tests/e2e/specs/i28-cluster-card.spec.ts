@@ -2,7 +2,8 @@
 // `ClusterSource`, node order, "Event list"; architecture § IT.9.1). Real backend + the multi-node WS-Man simulator
 // (tests/sim/winrm/cluster: three nodes of a 2022 cluster, the account `cluster_read`), bound through the API (the
 // dialog is i27's), he / en at 1280 / 390:
-// - the card: the cluster's FQDN and quorum, "collected via node N1", every node with its state and whether it can
+// - the card: the cluster's name (its device: MSCluster_Cluster is denied to read-only access) and quorum (the
+//   witness resource), "collected via node N1", every node with its state and whether it can
 //   collect, the node order;
 // - the order editor: N3 moved to the top and saved → the order is stored and the next pass is collected via N3;
 // - failover shown: the collection node goes down (refuses connections) → the card says "collected via" the next
@@ -120,8 +121,11 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
     const via = s.collection_device.name;
     const { page, errors } = await open(browser, lang, width);
     const c = await card(page);
-    await expect(c.getByTestId('cluster-facts')).toContainText(`${cl!.name}.example.test`);
-    await expect(c.getByTestId('cluster-quorum')).toContainText('Node and File Share Majority');
+    // MSCluster_Cluster is denied to the read-only account (owner's DAG preview, finding 1): no FQDN is read, the
+    // card names the cluster by its device; the quorum comes from the witness resource
+    await expect(c.getByTestId('cluster-facts')).toContainText(cl!.name);
+    await expect(c.getByTestId('cluster-facts')).not.toContainText(`${cl!.name}.example.test`);
+    await expect(c.getByTestId('cluster-quorum')).toContainText('File Share Witness');
     await expect(viaLine(c)).toContainText(tr('infra.s4.card.via', { node: via }, lang));
     for (const i of [1, 2, 3]) {
       const row = nodeRow(c, N(i));
