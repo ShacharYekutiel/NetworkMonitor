@@ -1,7 +1,8 @@
 // [infra-S1] Filters of the VM list (design § 6.2: cluster / host / folder / tag / state, plus
 // source, power, condition, status, promoted and "include removed"). Every filter is applied by the
 // server (`GET /api/infra/objects`); the facet counts come from the same request.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,6 +21,7 @@ import { formatNumber } from '../../../lib/format';
 import { ToggleChip } from '../../kit';
 import { SearchIcon, XIcon } from '../../icons';
 import { Input, Select, SegmentedControl, cx } from '../../ui';
+import { useFloatingPlacement } from '../../floating';
 import { conditionName } from './VmCells';
 import { hasFilters, type RemovedMode, type VmFilters } from './vmView';
 
@@ -73,6 +75,22 @@ function RefPicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [picked, setPicked] = useState<{ ref: string; name: string } | null>(null);
+  const field = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLUListElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  // the menu floats over the page (portal, fixed): the filter card is `overflow: hidden` and cut it off
+  // at its lower edge, behind the table (owner test round, release-infra f4763057)
+  const menuStyle = useFloatingPlacement(open, field, menu, {
+    maxHeight: 288,
+    minWidth: 220,
+    onAway: close,
+  });
+  // the option the arrow keys reach is scrolled into the menu's view
+  useEffect(() => {
+    if (!open) return;
+    const el = menu.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, active]);
   useEffect(() => {
     const h = setTimeout(() => setTerm(draft.trim()), 250);
     return () => clearTimeout(h);
@@ -100,9 +118,9 @@ function RefPicker({
     setOpen(false);
   };
   return (
-    <div className={cx(className, 'relative')}>
+    <div className={className}>
       <label htmlFor={id}>{ti(`s1.f.${kind}`)}</label>
-      <div className="relative">
+      <div className="relative" ref={field}>
         <Input
           id={id}
           data-testid={id}
@@ -127,7 +145,12 @@ function RefPicker({
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setActive((a) => Math.min(a + 1, Math.max(0, opts.length - 1)));
+              // closed (after Escape): the arrow opens the menu again, on its first option
+              if (!open) {
+                setDraft('');
+                setActive(0);
+                setOpen(true);
+              } else setActive((a) => Math.min(a + 1, Math.max(0, opts.length - 1)));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setActive((a) => Math.max(a - 1, 0));
@@ -151,46 +174,53 @@ function RefPicker({
           </button>
         )}
       </div>
-      {open && (
-        <ul
-          id={listId}
-          role="listbox"
-          data-testid={`${id}-list`}
-          className="absolute inset-x-0 top-full z-20 m-0 mt-1 grid max-h-72 list-none gap-0.5 overflow-y-auto rounded-xl bg-surface p-1 text-sm text-ink shadow-card"
-        >
-          {list.isLoading ? (
-            <li className="px-3 py-2 text-ink-muted">…</li>
-          ) : opts.length === 0 ? (
-            <li className="px-3 py-2 text-ink-muted">{ti('s1.f.noChoice')}</li>
-          ) : (
-            opts.map((o, i) => (
-              <li
-                key={`${o.binding_id}:${o.ref}`}
-                role="option"
-                aria-selected={i === active}
-                data-testid={`${id}-option`}
-                data-ref={o.ref}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  choose(o);
-                }}
-                className={cx(
-                  'cursor-pointer truncate rounded-[10px] px-3 py-2 font-normal',
-                  i === active ? 'bg-chip' : 'hover:bg-chip',
-                )}
-              >
-                <bdi dir="auto">{o.name}</bdi>
-                {multi && source === null && (
-                  <span className="text-ink-muted"> — {o.source_name}</span>
-                )}
-              </li>
-            ))
-          )}
-          {list.data?.next_cursor && (
-            <li className="px-3 py-1.5 text-xs text-ink-subtle">{ti('s1.f.typeMore')}</li>
-          )}
-        </ul>
-      )}
+      {open &&
+        createPortal(
+          <ul
+            ref={menu}
+            id={listId}
+            role="listbox"
+            data-testid={`${id}-list`}
+            aria-label={ti(`s1.f.${kind}`)}
+            style={menuStyle}
+            // keeps the focus in the field: a press on the menu's scrollbar does not blur (and close) it
+            onMouseDown={(e) => e.preventDefault()}
+            className="z-[65] m-0 grid list-none content-start gap-0.5 overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-sm text-ink shadow-[0_18px_60px_rgba(0,0,0,0.18),0_0_0_1px_var(--border)]"
+          >
+            {list.isLoading ? (
+              <li className="px-3 py-2 text-ink-muted">…</li>
+            ) : opts.length === 0 ? (
+              <li className="px-3 py-2 text-ink-muted">{ti('s1.f.noChoice')}</li>
+            ) : (
+              opts.map((o, i) => (
+                <li
+                  key={`${o.binding_id}:${o.ref}`}
+                  role="option"
+                  aria-selected={i === active}
+                  data-testid={`${id}-option`}
+                  data-ref={o.ref}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    choose(o);
+                  }}
+                  className={cx(
+                    'cursor-pointer truncate rounded-[10px] px-3 py-2 font-normal',
+                    i === active ? 'bg-chip' : 'hover:bg-chip',
+                  )}
+                >
+                  <bdi dir="auto">{o.name}</bdi>
+                  {multi && source === null && (
+                    <span className="text-ink-muted"> — {o.source_name}</span>
+                  )}
+                </li>
+              ))
+            )}
+            {list.data?.next_cursor && (
+              <li className="px-3 py-1.5 text-xs text-ink-subtle">{ti('s1.f.typeMore')}</li>
+            )}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }
