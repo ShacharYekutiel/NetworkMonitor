@@ -116,6 +116,16 @@ def spec_paths(pv: Any, paths: Mapping[str, Iterable[str]]) -> dict[str, dict[st
     return out
 
 
+def is_template(attributes: Mapping[str, Any]) -> bool:
+    """A VM template (`config.template`): kept in the inventory as a `vm` object, counted and
+    listed apart (`vm_kind`), never in a condition, a host's `vm_count` or a promotion."""
+    return attributes.get("template") is True
+
+
+def count_key(obj_type: str, attributes: Mapping[str, Any]) -> str:
+    return "template" if obj_type == "vm" and is_template(attributes) else obj_type
+
+
 # ------------------------------------------------------------------ the mirror (pure)
 @dataclass
 class Entry:
@@ -158,9 +168,13 @@ class Mirror:
         self.powered_off = []
 
     def counts(self) -> dict[str, int]:
+        """Objects per type; a VM template (`attributes.template`) is counted as `template`,
+        never as a `vm` (owner's round on vCenter 7.0.3: 213 "VMs" = 205 VMs + 6 templates +
+        2 not explained yet)."""
         out: dict[str, int] = {}
         for o in self.flat.values():
-            out[o.type] = out.get(o.type, 0) + 1
+            k = count_key(o.type, o.attributes)
+            out[k] = out.get(k, 0) + 1
         return out
 
     # ---------------------------------------------------------------- apply
@@ -248,7 +262,11 @@ class Mirror:
         """Host `vm_count` (every host, from the VMs' `host_ref`)."""
         counts: dict[str, int] = {}
         for o in new.values():
-            if o.type == "vm" and isinstance(o.attributes.get("host_ref"), str):
+            if (
+                o.type == "vm"
+                and not is_template(o.attributes)
+                and isinstance(o.attributes.get("host_ref"), str)
+            ):
                 h = str(o.attributes["host_ref"])
                 counts[h] = counts.get(h, 0) + 1
         for ref, o in new.items():

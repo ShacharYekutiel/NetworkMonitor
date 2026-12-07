@@ -351,8 +351,11 @@ async def vsphere_source_out(
             "cap": host_cap,
         },
         "counts": {
-            **{k: int(counts.get(k, 0)) for k in ("vm", "host", "cluster", "datastore")},
+            **{
+                k: int(counts.get(k, 0)) for k in ("vm", "template", "host", "cluster", "datastore")
+            },
             "removed_vm": int(counts.get("removed_vm", 0)),
+            "removed_template": int(counts.get("removed_template", 0)),
             "promoted_vm": int(agg.promoted),
         },
         "promote_cap": promote_cap,
