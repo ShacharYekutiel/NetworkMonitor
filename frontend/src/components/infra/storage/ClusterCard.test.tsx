@@ -265,7 +265,9 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     expect(within(card).getByTestId('sto-cluster')).toHaveTextContent('cluster1');
     expect(within(card).getByTestId('sto-version')).toHaveTextContent('ONTAP 9.12.1');
     expect(within(card).getByTestId('version-badge')).toHaveAttribute('data-status', 'supported');
-    expect(within(card).getByTestId('support-text')).toHaveTextContent('limited support until');
+    expect(within(card).getByTestId('support-text')).toHaveTextContent(
+      'limited support (fixes for critical issues only) — until',
+    );
     expect(within(card).getByTestId('storage-account')).toHaveTextContent('Cluster account');
     expect(within(card).getByTestId('priv-note')).toHaveAttribute('data-note', 'broad_read');
     const counts = within(card).getAllByTestId('sto-count');

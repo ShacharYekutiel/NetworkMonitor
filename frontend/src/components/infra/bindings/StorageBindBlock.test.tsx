@@ -237,7 +237,9 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
       'ONTAP 9.12.1 · cluster cluster1',
     );
     expect(within(blk).getByTestId('version-badge')).toHaveAttribute('data-status', 'supported');
-    expect(within(blk).getByTestId('support-text')).toHaveTextContent('limited support until');
+    expect(within(blk).getByTestId('support-text')).toHaveTextContent(
+      'limited support (fixes for critical issues only) — until',
+    );
     expect(within(blk).getByTestId('storage-account')).toHaveTextContent('Cluster account');
     expect(within(blk).getByTestId('vs-priv-state')).toHaveAttribute('data-state', 'read_only');
     expect(within(blk).getByTestId('priv-note')).toHaveAttribute('data-note', 'broad_read');
