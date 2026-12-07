@@ -12,6 +12,10 @@ apart from the page fetch, which the caller hands in (`rest_get.get_page`).
   `param=><value>` — the stored cursor's value, or now − `infra_rest_cursor_lookback_s` when
   there is none; the result's cursor is `{"value": <the newest value of the field>}` (the value
   asked for when no row came back). The writer stores it only for an `ok`, not truncated result.
+- **Seconds precision:** the value sent is always `YYYY-MM-DDThh:mm:ssZ` (UTC, no fraction):
+  ONTAP 9.12.1P5 answers 400 to `time=>…:44.405435Z` (owner finding 2026-12-07). A stored value
+  with a fraction or an offset is re-written so, floored (an event in that second is read again
+  rather than skipped).
 """
 
 from __future__ import annotations
@@ -55,14 +59,16 @@ def _parse_time(v: Any) -> datetime | None:
 
 
 def iso(t: datetime) -> str:
-    return t.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    """A time as REST filters take it: UTC, seconds precision (fraction dropped), `Z`."""
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cursor_start(q: ResolvedQuery, ctx: ExecCtx, now: datetime | None = None) -> str:
-    """The value the first page asks from: the stored cursor, else the look-back."""
-    stored = (q.cursor or {}).get("value")
-    if isinstance(stored, str) and _parse_time(stored) is not None:
-        return stored
+    """The value the first page asks from: the stored cursor, else the look-back (both at
+    seconds precision: `iso`)."""
+    stored = _parse_time((q.cursor or {}).get("value"))
+    if stored is not None:
+        return iso(stored)
     now = now or datetime.now(UTC)
     return iso(now - timedelta(seconds=float(ctx.rest_cursor_lookback_s)))
 

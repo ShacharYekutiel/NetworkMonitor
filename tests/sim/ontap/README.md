@@ -78,7 +78,9 @@ the fixture's. The owner's 9.12.1 capture replaces the synthetic 9.12.1 set this
   An unknown query parameter gets `400` with code `262179`. These error codes are synthetic.
 - **Filters:** any known field path as a parameter. `a|b` means OR. A value can start with `!`, `>`, `>=`, `<` or
   `<=`, and `*` is a wildcard. Comparisons are numeric, then ISO time, then text. Examples:
-  `message.severity=emergency|alert|error`, `time=>2026-12-01T10:00:00Z`.
+  `message.severity=emergency|alert|error`, `time=>2026-12-01T10:00:00Z`. A date-time
+  with fractional seconds (`time=>2026-12-07T10:13:44.405435Z`) is refused with an ONTAP-style 400, as
+  9.12.1P5 does (seconds precision only).
 - **Paging:**
   - `max_records=N` returns N records in key order (or `order_by=<field> [asc|desc]`);
   - `_links.next.href` is a relative link on the same path, carrying the same parameters plus `start.<key>=<last key>`;

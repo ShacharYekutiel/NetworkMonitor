@@ -246,6 +246,20 @@ def test_filters_ems_severity_and_time_cursor(ontap_mock: OntapMock) -> None:
         **{"message.severity": sev, "time": f">{last}"},
     )
     assert [x["index"] for x in r.json()["records"]] == [new[0]["index"]]
+    # ONTAP 9.12.1P5 refuses a fractional second in a date-time filter (owner finding,
+    # 2026-12-07); the mock is as strict, so a fractional cursor can never pass a test again
+    frac = "2026-12-07T10:13:44.405435Z"
+    for value in (f">{frac}", frac, f"<=2026-12-07T10:13:44,5+02:00|>{last}"):
+        r = get(ontap_mock, "/api/support/ems/events", fields="index", time=value)
+        assert r.status_code == 400, value
+        e = r.json()["error"]
+        assert e["target"] == "time" and 'is an invalid value for field "time"' in e["message"]
+    r = get(ontap_mock, "/api/support/ems/events", fields="index", time=f">{frac}")
+    assert r.json()["error"]["message"].startswith('"&gt;2026-12-07T10:13:44.405435Z" is an')
+    # seconds precision, with Z or an offset, is accepted
+    for value in (">2026-12-07T10:13:44Z", ">2026-12-07T12:13:44+02:00"):
+        r = get(ontap_mock, "/api/support/ems/events", fields="index", time=value)
+        assert r.status_code == 200, value
     # other operators and wildcards
     assert (
         len(get(ontap_mock, "/api/storage/volumes", **{"name": "vol_svm2_*"}).json()["records"])
