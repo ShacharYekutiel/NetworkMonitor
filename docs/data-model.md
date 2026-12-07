@@ -8471,7 +8471,9 @@ S3 templates). `used_pct` is a channel, not an attribute.
 query (`cpu`, `memory_perf`, `nics`) has `timeout_s` **60** (v2: 30 for `cpu` / `memory_perf`): the first query of a
 job that reads a `Win32_PerfFormattedData_*` class pays the WMI performance provider's cold start (it loads every
 performance library on the server; an Exchange server has hundreds), and `cpu` is that first query — it timed out
-after 30 s while the queries after it answered at once. `cpu` already reads `_Total` only. The 30 s was the template's
+after 30 s while the queries after it answered at once. `cpu` already reads `_Total` only. **Since the follow-up, a `perf_counter` query runs with at least the setting
+`infra_winrm_perf_timeout_s` (default 60; a floor: a larger template `timeout_s` is kept)** (§ [infra-S3] Settings
+keys). The 30 s was the template's
 own `timeout_s` (the schema default when a query gives none, `schema2.QUERY_TIMEOUT_DEFAULT_S`), not a constant of
 the collector or the preview. A changed query timeout is not an "only adds" upgrade: an existing binding gets it when
 its upgrade is applied.
@@ -8506,6 +8508,7 @@ domain; b1df793); the preview shows it, so the admin can choose `skip`.
 | `infra_winrm_max_elements` | 100 (1–10 000) | Limits | items per WS-Man page; fewer keeps each answer under the envelope size |
 | `infra_winrm_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the Windows account's rights are re-checked per server |
 | `infra_eventlog_lookback_s` | 900 (60–86 400) | Limits | how far back an event-log query reads at its first collection or after the log was cleared |
+| `infra_winrm_perf_timeout_s` | 60 (10–120) | Limits | **[win-preview]** the **minimum** timeout of a `perf_counter` query: effective = max(template `timeout_s`, setting) — a floor, so a template's (or a user copy's) larger value is kept, never lowered (collection, bind preview and capture harness alike: `interface.with_ctx_timeout`; the job deadline sums the effective timeouts, capped at 600 s as before). Reason: the first performance query of a collection pays the WMI performance provider's cold start (every performance library on the server is loaded; over 30 s on the owner's Server 2025 with Exchange) — a property of the server, not of the template. Upper bound 120 s: the range a template's `timeout_s` has (schema 2, 1–120), so the floor never asks more than a template may. Every other kind keeps its template `timeout_s` (changed through a template copy) |
 | `infra_ad_import_page_size` | 500 (50–5000) | Limits | LDAP page size of the AD computer import; AD's own MaxPageSize is 1000 by default |
 | `infra_ad_import_max` | 5000 (1–1 000 000; minimum 1 as built in c940da6) | Limits | computer objects shown in one import preview; a larger result asks the user to narrow the OU or filter (said, never cut silently) |
 

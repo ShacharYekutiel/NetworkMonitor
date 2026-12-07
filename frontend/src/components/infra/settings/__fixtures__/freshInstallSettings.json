@@ -22,6 +22,7 @@
   "infra_collect_threads_winrm": 4,
   "infra_each_member_requests_max": 400,
   "infra_eventlog_lookback_s": 900,
+  "infra_winrm_perf_timeout_s": 60,
   "infra_exchange_cert_down_days": 14,
   "infra_exchange_cert_warning_days": 60,
   "infra_exchange_db_not_preferred_status": "warning",

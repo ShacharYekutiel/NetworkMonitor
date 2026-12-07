@@ -62,6 +62,7 @@ from netmon.infra.collector.interface import (
     ExecCtx,
     QueryResult,
     ResolvedQuery,
+    with_ctx_timeout,
 )
 from netmon.infra.collector.sessions import SessionPool, utc_iso
 from netmon.infra.collector.writer import ResultWriter, Target, WriteItem, apply_batch
@@ -156,6 +157,7 @@ SOURCE_CTX_KEYS = {
     "winrm_max_envelope_bytes": "infra_winrm_max_envelope_bytes",
     "winrm_max_elements": "infra_winrm_max_elements",
     "eventlog_lookback_s": "infra_eventlog_lookback_s",
+    "winrm_perf_timeout_s": "infra_winrm_perf_timeout_s",  # [win-preview]
     "winrm_https_only": "infra_winrm_https_only",
     "winrm_ntlm_allowed": "infra_ntlm_allowed",
 }
@@ -1527,7 +1529,9 @@ class InfraCollector:
         self, gk: tuple[int, str], units: list[Unit], credential: Any = None
     ) -> CollectJob:
         device = self.plan.devices[gk[0]]
-        queries = [u.query for u in units]
+        # [win-preview] a perf_counter query's timeout is at least infra_winrm_perf_timeout_s
+        ctx = self.exec_ctx()
+        queries = [with_ctx_timeout(u.query, ctx) for u in units]
         deadline = min(JOB_DEADLINE_MAX_S, sum(q.timeout_s for q in queries) + 5.0)
         return CollectJob(
             job_id=CollectJob.new_id(),

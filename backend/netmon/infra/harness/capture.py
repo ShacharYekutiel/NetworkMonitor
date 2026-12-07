@@ -3043,7 +3043,12 @@ async def capture_binding(
     from netmon.infra.bindings import preview as pv
     from netmon.infra.bindings import resolve
     from netmon.infra.bindings import service as svc
-    from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
+    from netmon.infra.collector.interface import (
+        DeviceRef,
+        ExecCtx,
+        ResolvedQuery,
+        with_ctx_timeout,
+    )
     from netmon.models import Device
     from netmon.models.infra import TemplateBinding
     from netmon.services import features as feat
@@ -3112,6 +3117,7 @@ async def capture_binding(
                 winrm_max_envelope_bytes="infra_winrm_max_envelope_bytes",
                 winrm_max_elements="infra_winrm_max_elements",
                 eventlog_lookback_s="infra_eventlog_lookback_s",
+                winrm_perf_timeout_s="infra_winrm_perf_timeout_s",  # [win-preview]
                 winrm_https_only="infra_winrm_https_only",
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
@@ -3151,13 +3157,16 @@ async def capture_binding(
         if eff is None or eff["kind"] not in wanted:
             continue
         queries.append(
-            ResolvedQuery(
-                binding_id=binding_id,
-                query_id=q["id"],
-                kind=eff["kind"],
-                fields=dict(eff["fields"] or {}),
-                variant=choice.get(q["id"]) if q.get("variants") else None,
-                timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
+            with_ctx_timeout(  # [win-preview] as the collection: the perf timeout floor
+                ResolvedQuery(
+                    binding_id=binding_id,
+                    query_id=q["id"],
+                    kind=eff["kind"],
+                    fields=dict(eff["fields"] or {}),
+                    variant=choice.get(q["id"]) if q.get("variants") else None,
+                    timeout_s=float(q.get("timeout_s") or QUERY_TIMEOUT_DEFAULT_S),
+                ),
+                ctx,
             )
         )
     if not queries:
