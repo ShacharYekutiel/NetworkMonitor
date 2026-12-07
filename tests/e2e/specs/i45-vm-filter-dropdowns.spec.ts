@@ -66,8 +66,8 @@ test.beforeAll(async () => {
     args: ['-cluster', '1', '-host', '1', '-standalone-host', '1', '-vm', '2'],
   });
   for (const [sim, hosts, prefix] of [
-    [simA, 32, 'qa-i43-vc-a'],
-    [simB, 2, 'qa-i43-vc-b'],
+    [simA, 32, 'qa-i45-vc-a'],
+    [simB, 2, 'qa-i45-vc-b'],
   ] as const) {
     const vc = await vcenterDevice(admin, sim, root, prefix);
     const b = (await admin.post(`/api/devices/${vc.id}/bindings`, { template_id: 'vmware_vcenter', dry_run: false })).id;
