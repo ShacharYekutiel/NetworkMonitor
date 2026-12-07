@@ -43,7 +43,8 @@ It prints `READY {"url", "host", "port", "server_name", "ca_file", "cert_sha256"
 `qa-cluster-01` with 2 nodes (HA pair), 4 aggregates (two above 90 % used), 40 volumes (3 SVM roots, one offline,
 one restricted, two above 95 %, 5 DP destinations, 3 protected), 10 LUNs (7 mapped, one offline), 24 disks (1
 broken, 2 spare, 1 unassigned, 1 reconstructing), 3 SVMs (`svm_dr` is a stopped `dp_destination`), 8 Ethernet ports
-(one enabled port in a broadcast domain is down), 8 LIFs (one down, one not home), 3 SnapMirror relationships (one
+(one enabled port in a broadcast domain is down), 17 LIFs: 8 SVM LIFs (one down, one not home) and 9 cluster-scoped ones without `svm` (per node two cluster LIFs,
+node management and intercluster, plus `cluster_mgmt`; one down, one not home), 3 SnapMirror relationships (one
 unhealthy with a 3-day lag) and 12 EMS events (9 of severity emergency / alert / error).
 
 | Release | Differences (synthetic choices for the tests, **not** facts about ONTAP) |

@@ -313,3 +313,38 @@ def test_map_load_and_errors() -> None:
         with pytest.raises(KindFieldError) as e:
             _extract_of({"field": "n", "json_pointer": "/name", "convert": bad})
         assert message in e.value.message, (bad, e.value.message)
+
+
+# ---------------------------------------------- owner finding 2026-12-07: `format` alternatives
+@pytest.mark.parametrize(
+    ("value", "record", "want"),
+    [
+        ("data1", {"svm": {"name": "svm1"}}, "svm1:data1"),  # an SVM LIF: as before
+        ("n1_clus1", {}, "n1_clus1"),  # a cluster-scoped LIF (no svm): the next alternative
+        ("n1_clus1", {"svm": {"name": None}}, "n1_clus1"),
+        (None, {}, None),  # every alternative needs the value
+    ],
+)
+def test_format_alternatives(value: Any, record: Any, want: Any) -> None:
+    conv = {"format": ["{/svm/name}:{}", "{}"]}
+    got = convert.apply(conv, value, record)
+    assert got == want
+    assert convert.failed(conv, value, got) is (value is not None and want is None)
+
+
+def test_format_alternatives_load() -> None:
+    from netmon.infra.kinds.base import KindFieldError
+
+    ex = _extract_of(
+        {"field": "a", "json_pointer": "/name", "convert": {"format": ["{/svm/name}:{}", "{}"]}}
+    )
+    assert ex[0]["convert"] == {"format": ["{/svm/name}:{}", "{}"]}
+    for bad, message in (
+        ([], "1-3 formats"),
+        (["{}", "{}", "{}", "{}"], "1-3 formats"),
+        (["{}", "plain"], "a format names {} or {/pointer}"),
+        (["{}", "{/svm/password}"], "password"),
+    ):
+        with pytest.raises(KindFieldError) as e:
+            _extract_of({"field": "n", "json_pointer": "/name", "convert": {"format": bad}})
+        assert message in e.value.message, (bad, e.value.message)
