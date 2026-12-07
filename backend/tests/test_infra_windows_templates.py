@@ -517,3 +517,16 @@ def test_upgrade_v2_to_v3_perf_timeouts() -> None:
     assert pv["sensors_unfed"] == [] and pv["thresholds_changed"] == []
     new_t = {q["id"]: q["timeout_s"] for q in snap["queries"]}
     assert (new_t["cpu"], new_t["memory_perf"], new_t["nics"]) == (60, 60, 60)
+    # finding 4: a new boolean param (default off: no value needed) and the volumes set changed
+    assert [p["key"] for p in pv["params_added"]] == ["include_volumes_without_letter"]
+    added = pv["params_added"][0]
+    assert (added["type"], added["default"], added["needs_value"]) == ("boolean", False, False)
+    assert pv["sets_changed"] == ["volumes"] and pv["sets_added"] == []
+    vol = next(s for s in snap["instance_sets"] if s["id"] == "volumes")
+    # the snapshot holds plain rules: the gate is resolved (off → the rule is in, without `unless`)
+    assert vol["exclude"] == [{"field": "Name", "op": "prefix", "value": "\\\\?\\Volume{"}]
+    assert [a["label"]["en"] for a in vol["label_alt"]] == [
+        "{Label} ({Capacity:size})",
+        "without a letter ({Capacity:size})",
+    ]
+    assert vol["key"] == "DeviceID"  # history stays keyed by the volume GUID path

@@ -54,7 +54,10 @@ GOLDEN_DIGESTS = {
     # [win-preview] finding 1: version 3, cpu / memory_perf timeout_s 30 → 60 (the WMI perf
     # provider's cold start; a template change); before:
     # f8a503ab9707e24b619f4ab6a75893577f1bfc81382610491ff595daae3d4f94
-    "windows_server": "6e78be8cf165768751b0c2515499255bf5477b9282275ae47651f31c16261c58",
+    # [win-preview] finding 4 (still version 3, unreleased): param include_volumes_without_letter,
+    # the volumes set's gated exclude rule and label_alt (a template change); before:
+    # 6e78be8cf165768751b0c2515499255bf5477b9282275ae47651f31c16261c58
+    "windows_server": "42eb67bc287ed82c7db6a8d2e82b36c392eb9432aab32597f1687418bda1c74d",
 }
 
 COUNTERS = {

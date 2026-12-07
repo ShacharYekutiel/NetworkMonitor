@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (the volume rows read best one per line)
 """Owner findings from a real bind preview (Windows Server 2025 running Exchange, WinRM over
 HTTP + Kerberos, 10 of 11 queries OK), replayed against the shipped `windows_server` template
 through `bindings.preview.run_preview` and the real kinds over a WS-Man fake:
@@ -185,3 +186,163 @@ async def test_system_and_application_event_queries_differ_only_by_log() -> None
     p = await _preview(Endpoint(_ntlog(seen, logs)))
     q = {x["id"]: x for x in p["queries"]}
     assert (q["eventlog_system"]["status"], q["eventlog_system"]["rows"]) == ("ok", 1)
+
+
+# ------------------------------------------------------------------ finding 4: GUID volume names
+GUID_RECOVERY = "\\\\?\\Volume{0bb8a1c2-0000-0000-0000-100000000000}\\"
+GUID_EFI = "\\\\?\\Volume{227f3d4e-0000-0000-0000-100000000000}\\"
+VOLUMES = [
+    {"DeviceID": "\\\\?\\Volume{0f1e2d3c-0000-0000-0000-000000000001}\\", "Name": "C:\\", "Label": "System",
+     "FileSystem": "NTFS", "Capacity": "107374182400", "FreeSpace": "21474836480"},
+    {"DeviceID": "\\\\?\\Volume{0f1e2d3c-0000-0000-0000-000000000002}\\", "Name": "D:\\Mounts\\Data\\", "Label": "",
+     "FileSystem": "NTFS", "Capacity": "53687091200", "FreeSpace": "21474836480"},
+    {"DeviceID": GUID_RECOVERY, "Name": GUID_RECOVERY, "Label": "Recovery", "FileSystem": "NTFS",
+     "Capacity": "643825664", "FreeSpace": "98304000"},
+    {"DeviceID": GUID_EFI, "Name": GUID_EFI, "Label": None, "FileSystem": "FAT32",
+     "Capacity": "104857600", "FreeSpace": "70254592"},
+]  # fmt: skip
+
+
+def _volumes(seen: list[str]) -> Any:
+    from tests.test_infra_winrm_kinds import _items
+
+    inner = _handler(seen)
+
+    def handle(action: str, text: str, body: bytes) -> bytes:
+        if "FROM Win32_Volume" in text:
+            seen.append(text)
+            return _items(*VOLUMES)
+        return inner(action, text, body)
+
+    return handle
+
+
+def _set(p: dict[str, Any], sid: str) -> dict[str, Any]:
+    return next(s for s in p["sets"] if s["set"] == sid)
+
+
+async def test_volumes_without_a_letter_are_left_out_by_default() -> None:
+    """Default (`include_volumes_without_letter` off): a volume with neither a drive letter nor
+    a mount folder (its Name is its GUID path) is excluded; a mount folder is kept."""
+    p = await _preview(Endpoint(_volumes([])))
+    v = _set(p, "volumes")
+    assert (v["rows"], v["dropped"]["excluded"], v["instances"], v["with_sensor"]) == (4, 2, 2, 2)
+    assert sorted(x["label"] for x in v["sample"]) == ["C:\\", "D:\\Mounts\\Data\\"]
+    assert not any("Volume{" in x["label"] for x in v["sample"])
+
+
+@pytest.mark.parametrize(
+    ("lang", "recovery", "efi"),
+    [("en", "Recovery (614 MB)", "without a letter (100 MB)"),
+     ("he", "Recovery (614 MB)", "ללא אות (100 MB)")],
+)  # fmt: skip
+async def test_volumes_without_a_letter_on_request_get_readable_names(
+    lang: str, recovery: str, efi: str
+) -> None:
+    from netmon.infra.sets import sync
+
+    p = await _preview(Endpoint(_volumes([])), lang=lang, include_volumes_without_letter=True)
+    v = _set(p, "volumes")
+    assert (v["rows"], v["dropped"]["excluded"], v["instances"], v["with_sensor"]) == (4, 0, 4, 4)
+    by_key = {x["key"]: x["label"] for x in v["sample"]}
+    assert by_key[GUID_RECOVERY] == recovery and by_key[GUID_EFI] == efi  # the key stays the GUID
+    assert by_key["\\\\?\\Volume{0f1e2d3c-0000-0000-0000-000000000001}\\"] == "C:\\"
+    spec = next(s for s in resolve.resolve(_tpl(), _defaults(_tpl()))["instance_sets"]
+                if s["id"] == "volumes")  # fmt: skip
+    want = {"en": f"Volume {efi}", "he": f"כונן {efi}"}[lang]
+    assert sync.sensor_name(spec, efi, lang) == want
+
+
+def test_existing_guid_instances_follow_the_missing_policy() -> None:
+    """An existing binding upgraded to v3 keeps the default (off): its GUID-named instances are
+    excluded rows from then on — marked missing (`present = false`), their sensors follow the
+    set's `missing_policy` (`warning`), nothing deleted. Turning the param on brings them back:
+    present again, renamed (the sensor too, when it still has the template's name)."""
+    from datetime import UTC, datetime
+
+    from netmon.infra.sets import attrs, plan, sync
+
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    rows = [{k: v for k, v in r.items()} for r in VOLUMES]
+    stored = {
+        r["DeviceID"]: attrs.StoredInstance(i + 1, r["DeviceID"], r["Name"], {}, True, now, sensor_id=100 + i)
+        for i, r in enumerate(VOLUMES)
+    }  # fmt: skip
+
+    def spec_of(**params: Any) -> dict[str, Any]:
+        t = _tpl()
+        snap = resolve.resolve(t, _defaults(t, **params))
+        return next(s for s in snap["instance_sets"] if s["id"] == "volumes")
+
+    off = spec_of()
+    assert off["missing_policy"] == "warning"
+    policy = sync.SyncPolicy(has_sensor=True, auto_add_on=True, auto_add=off["auto_add"],
+                             exclude=off["exclude"], max_instances=64, missing_policy="warning",
+                             missing_days=7)  # fmt: skip
+    pl = sync.plan_sync(off, stored, rows, policy, now)
+    assert sorted(pl.missing) == [3, 4] and pl.purge == [] and pl.insert == []
+    on = spec_of(include_volumes_without_letter=True)
+    assert on.get("exclude") in (None, [])
+    _d, kept = plan.classify(on, rows, lang="en")
+    ups, _evs = attrs.refresh_plan(1, on, stored, kept, now, 3600)
+    labels = {u.id: (u.old_label, u.label) for u in ups if u.old_label != u.label}
+    assert labels == {
+        3: (GUID_RECOVERY, "Recovery (614 MB)"),
+        4: (GUID_EFI, "without a letter (100 MB)"),
+    }
+
+
+# ------------------------------------------------------------------ the schema additions
+def _ws_data() -> dict[str, Any]:
+    return yaml.safe_load((LIB / "windows_server.yaml").read_text(encoding="utf-8"))
+
+
+def _vol(d: dict[str, Any]) -> dict[str, Any]:
+    return next(s for s in d["instance_sets"] if s["id"] == "volumes")
+
+
+@pytest.mark.parametrize(
+    ("edit", "path", "message"),
+    [
+        (lambda v: v["exclude"][0].update(unless={"param": "critical_services"}),
+         "instance_sets[0].exclude[0].unless", "boolean"),
+        (lambda v: v["exclude"][0].update(unless=True),
+         "instance_sets[0].exclude[0].unless", "must be {param: <a boolean param>}"),
+        (lambda v: v["label_alt"][0].update(label={"en": "{Nope}", "he": "{Nope}"}),
+         "instance_sets[0].label_alt[0].label.en", "unknown field: Nope"),
+        (lambda v: v["label_alt"][0].update(label={"en": "{Capacity:gb}", "he": "x"}),
+         "instance_sets[0].label_alt[0].label.en", "unknown format: gb"),
+        (lambda v: v["label_alt"][0].update(when=[]),
+         "instance_sets[0].label_alt[0].when", "at least one rule"),
+        (lambda v: v.update(label_alt=[v["label_alt"][0]] * 5),
+         "instance_sets[0].label_alt", "1-4 entries"),
+    ],
+)  # fmt: skip
+def test_label_alt_and_unless_are_checked(edit: Any, path: str, message: str) -> None:
+    from tests.schema2_cases import error_of
+
+    d = _ws_data()
+    edit(_vol(d))
+    got_path, got_msg = error_of(d, "user")
+    assert got_path == path and message in got_msg, (got_path, got_msg)
+
+
+def test_templates_without_the_new_keys_are_unchanged() -> None:
+    """`label_alt` / `unless` appear in the normalised form only where declared (the other
+    shipped templates' digests are the golden ones, test_template_object_list)."""
+    t = _tpl()
+    others = [s for s in t["instance_sets"] if s["id"] != "volumes"]
+    assert others and all("label_alt" not in s for s in others)
+    assert _vol(t)["exclude"][0]["unless"] == {"param": "include_volumes_without_letter"}
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [("104857600", "100 MB"), ("643825664", "614 MB"), (1610612736, "1.5 GB"),
+     ("107374182400", "100 GB"), ("1099511627776", "1 TB"), ("512", "512 B"),
+     (None, "?"), ("x", "?"), (True, "?")],
+)  # fmt: skip
+def test_human_size(value: Any, text: str) -> None:
+    from netmon.infra.sets.plan import human_size
+
+    assert human_size(value) == text

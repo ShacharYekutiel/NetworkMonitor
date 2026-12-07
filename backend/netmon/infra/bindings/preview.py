@@ -357,7 +357,9 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     for st in snap.get("instance_sets") or []:
         res = results.get(st["query"])
         rows = res.rows if res is not None and res.status == "ok" else []
-        item = preview_counts(st, rows, max_setting=inp.set_max_instances, settings=inp.settings)
+        item = preview_counts(
+            st, rows, max_setting=inp.set_max_instances, settings=inp.settings, lang=inp.lang
+        )
         if item["max_clamped_from"] is not None:
             warnings.append(
                 f"Set {st['id']}: at most {item['max']} instances (setting "

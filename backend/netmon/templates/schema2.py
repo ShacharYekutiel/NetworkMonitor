@@ -1766,7 +1766,63 @@ SET_KEYS = (
     "sync_interval_s",
     "sensor",
     "purge_missing",  # [infra-S2] data-model § Schema-2 additions
+    "label_alt",  # [win-preview] a readable label for rows whose label field is not one
 )
+MAX_LABEL_ALT = 4
+_LABEL_SLOT = re.compile(r"\{(\w+)(?::(\w+))?\}")
+LABEL_FORMATS = ("size",)  # `{Capacity:size}` → "614 MB" / "100 GB"
+
+
+def _exclude(v: Any, path: str, fields: list[str] | None, params: Any) -> list[dict]:
+    """A set's `exclude` rules; [win-preview] a rule may carry `unless: {param: <boolean>}`:
+    the binding snapshot drops it while that param is true (`resolve.gate_rules`)."""
+    if not isinstance(v, list):
+        raise TemplateError(path, "invalid value: must be a list of rules")
+    gates: list[str | None] = []
+    plain: list[Any] = []
+    for i, r in enumerate(v):
+        if isinstance(r, Mapping) and "unless" in r:
+            upath = join(join(path, i), "unless")
+            ref = param_ref(r["unless"])
+            if ref is None:
+                raise TemplateError(upath, "invalid value: must be {param: <a boolean param>}")
+            _check_param(ref, ("boolean",), upath, params)
+            gates.append(ref)
+            plain.append({k: x for k, x in r.items() if k != "unless"})
+        else:
+            gates.append(None)
+            plain.append(r)
+    out = _rules(plain, path, fields, params, True)
+    for rule, ref in zip(out, gates, strict=True):
+        if ref is not None:
+            rule["unless"] = {"param": ref}
+    return out
+
+
+def _label_alt(v: Any, path: str, fields: list[str] | None, params: Any) -> list[dict[str, Any]]:
+    """[win-preview] `label_alt: [{when: [rule …], label: l10n}]` (1-4, the first whose rules all
+    match gives the row's label): `{Field}` is a row field's text, `{Field:size}` a byte count
+    as "614 MB" (`plan.human_size`)."""
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_LABEL_ALT:
+        raise TemplateError(path, f"invalid value: must be a list of 1-{MAX_LABEL_ALT} entries")
+    out = []
+    for i, e in enumerate(v):
+        epath = join(path, i)
+        d = lib._mapping(e, epath)
+        lib._keys(d, epath, ("when", "label"), ("when", "label"))
+        when = _rules(d["when"], join(epath, "when"), fields, params, True)
+        if not when:
+            raise TemplateError(join(epath, "when"), "invalid value: at least one rule")
+        label = _text(d["label"], join(epath, "label"), 1, 128)
+        for lang, text in label.items():
+            for m in _LABEL_SLOT.finditer(text):
+                _field_ref(m.group(1), join(join(epath, "label"), lang), fields, True)
+                if m.group(2) is not None and m.group(2) not in LABEL_FORMATS:
+                    raise TemplateError(
+                        join(join(epath, "label"), lang), f"unknown format: {m.group(2)}"
+                    )
+        out.append({"when": when, "label": label})
+    return out
 
 
 def _label_name(v: Any, path: str) -> dict[str, str]:
@@ -1833,7 +1889,7 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
         exclude = (
             None
             if d.get("exclude") is None
-            else _rules(d["exclude"], join(path, "exclude"), fields, params, True)
+            else _exclude(d["exclude"], join(path, "exclude"), fields, params)
         )
         policy = d["missing_policy"]
         if policy not in MISSING_POLICIES:
@@ -1877,6 +1933,10 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
             out[-1]["for_each"] = fe
         if isinstance(d["max"], Mapping):  # [infra-S5] present only when used
             out[-1]["max_from"] = {"setting": d["max"]["setting"]}
+        if d.get("label_alt") is not None:  # [win-preview] present only when declared
+            out[-1]["label_alt"] = _label_alt(
+                d["label_alt"], join(path, "label_alt"), fields, params
+            )
         if d.get("purge_missing") is not None:  # [infra-S2] present only when true
             if lib._bool(d["purge_missing"], join(path, "purge_missing")):
                 out[-1]["purge_missing"] = True

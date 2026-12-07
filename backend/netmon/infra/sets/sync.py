@@ -135,6 +135,7 @@ def plan_sync(
     *,
     truncated: bool = False,
     sensor_paused: Mapping[int, bool] | None = None,
+    lang: str = "en",
 ) -> SyncPlan:
     """See the module docstring. `stored`: by key; `truncated`: the query's answer was cut at
     `infra_query_max_rows`, so absent keys may still exist — none is marked missing;
@@ -143,7 +144,7 @@ def plan_sync(
         rows=len(result_rows), truncated=truncated, purge_on=policy.purge_after_days is not None
     )
     dropped, kept = classify(
-        set_spec, result_rows, exclude=policy.exclude, auto_add=policy.auto_add
+        set_spec, result_rows, exclude=policy.exclude, auto_add=policy.auto_add, lang=lang
     )
     plan.dropped = dropped
     present_stored = [s for s in stored.values() if s.present]
