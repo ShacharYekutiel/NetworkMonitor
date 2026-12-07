@@ -5494,7 +5494,8 @@ type BindingPreview = {                      // dry run: every query run once ag
   infra_kind_change: { from: InfraKind | null; to: InfraKind } | null;          // the dialog asks
   queries: { id: string; kind: string; variant: number | null;
              status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error";
-             message: string | null; right_to_grant: L10n | null; rows: number }[];   // the query's `grant`, else the kind's built-in en / he text
+             message: string | null; right_to_grant: L10n | null; rows: number;   // the query's `grant`, else the kind's built-in en / he text
+             message_l10n?: L10n | null }[];   // [win-preview] additive: `message` in en / he when the server wrote it (below)
   sensors: { key: string; name: string; channels: string[] }[];                // scalar + rollup sensors to create
   sets: { set: string; name: L10n; query: string;
           rows: number;                                // rows the set's query returned
@@ -5510,7 +5511,21 @@ type BindingPreview = {                      // dry run: every query run once ag
   // Invariants: instances = with_sensor + capped + rows_only; rows = instances + Σ dropped. The dialog states every
   // non-zero difference ("4 rows → 3 instances: 1 excluded by the template's rules"; "… 2 over the limit of 64").
   views: string[]; dashboards: string[]; collection_status_sensor: boolean;    // a new (device, source) pair
-  warnings: string[] };
+  warnings: string[];
+  warnings_l10n: (L10n | null)[] };          // [win-preview] additive: aligned item by item with `warnings` (below)
+// [win-preview] l10n of the preview's notes (the owner's Hebrew UI showed "Set services: 37 matching instances above
+// the limit of 64 are kept as rows without sensors" in English). `warnings` keeps its English lines (older clients);
+// `warnings_l10n[i]` is `{en, he}` of `warnings[i]` when the server wrote that line — every line of
+// `bindings/preview.py` (no version probe / version not detected / best effort / newer; a set's clamp to
+// infra_set_max_instances and its cap, the set named by its Hebrew name in `he`), of the per-source blocks (vSphere,
+// ONTAP, Windows, cluster, SQL Server, Exchange: "… could not be read: <detail>", the privilege-check lines, Azure SQL)
+// and the items' notes ("<query>: not encrypted: plain HTTP …") — else `null` (a warning code such as
+// `kerberos_short_hostname`, a remote text). Values (versions, counts, setting keys, a remote error text) are data; a
+// block's own error text (`about_error` / `org_error` / `seed_error` `message_l10n`) keeps its Hebrew. `en` equals the
+// line. `queries[].message_l10n` likewise for the preview's own query texts ("timed out after N s", "not run: the
+// preview's 60 s limit was reached", "not supported on <version>", the event-log "cleared or wrapped" note, WinRM's
+// "not on this version: <properties>"), else `null` / absent. Built at answer time (`infra/bindings/preview_texts.py`);
+// nothing stored. The client shows the `[lang]` text when present, else the English line.
 type UpgradePreview = { binding_id: number; from_version: number; to_version: number; digest: string;
   only_adds: boolean;                       // templates_auto_upgrade applies only these
   queries_changed: { id: string; change: "added" | "removed" | "changed" }[];

@@ -204,4 +204,67 @@ describe('[infra-F0] F0-F2b preview lines', () => {
     expect(screen.getAllByTestId('preview-query')[0].textContent).toContain('שורה אחת');
     expect(screen.getByTestId('preview-sensors').textContent).toContain('חיישן אחד להתקן');
   });
+
+  // [win-preview] the owner's Hebrew UI showed "Set services: 37 matching instances above the limit
+  // of 64 …" in English: notes and query messages read warnings_l10n / message_l10n
+  const CAPPED = 'Set services: 37 matching instances above the limit of 64 are kept as rows without sensors.';
+  const CAPPED_HE = 'שירותים: 37 פריטים תואמים מעבר למגבלה של 64 נשמרים כשורות בטבלה, ללא חיישנים.';
+  const withNotes = (): BindingPreview => ({
+    ...preview(
+      [],
+      [
+        {
+          id: 'cpu',
+          kind: 'perf_counter',
+          variant: 0,
+          status: 'timeout',
+          message: 'timed out after 30 s',
+          message_l10n: { en: 'timed out after 30 s', he: 'לא נענה תוך 30 שניות' },
+          right_to_grant: null,
+          rows: 0,
+        },
+      ],
+    ),
+    warnings: ['kerberos_short_hostname', CAPPED, 'a remote text'],
+    warnings_l10n: [null, { en: CAPPED, he: CAPPED_HE }, null],
+  });
+
+  it('[win-preview] notes and query messages in Hebrew, item by item (a code dropped, its slot kept)', async () => {
+    mockFetch(dashRoutes({ lang: 'he' }));
+    await i18n.changeLanguage('he');
+    render(
+      <DashWrap>
+        <BindPreview tpl={undefined} p={withNotes()} />
+      </DashWrap>,
+    );
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED_HE, 'a remote text']);
+    expect(screen.getByTestId('preview-query-why').textContent).toContain('(לא נענה תוך 30 שניות)');
+  });
+
+  it('[win-preview] English viewer, or an older server without warnings_l10n → the English lines', async () => {
+    await i18n.changeLanguage('en');
+    const { unmount } = render(
+      <DashWrap>
+        <BindPreview tpl={undefined} p={withNotes()} />
+      </DashWrap>,
+    );
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED, 'a remote text']);
+    unmount();
+    mockFetch(dashRoutes({ lang: 'he' }));
+    await i18n.changeLanguage('he');
+    const older: BindingPreview = withNotes();
+    delete older.warnings_l10n;
+    older.queries = older.queries.map((q) => {
+      const o = { ...q };
+      delete o.message_l10n;
+      return o;
+    });
+    render(
+      <DashWrap>
+        <BindPreview tpl={undefined} p={older} />
+      </DashWrap>,
+    );
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED, 'a remote text']);
+    expect(screen.getByTestId('preview-query-why').textContent).toContain('(timed out after 30 s)');
+  });
 });

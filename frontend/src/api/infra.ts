@@ -153,6 +153,8 @@ export type BindingPreview = {
     variant: number | null;
     status: QueryStatus;
     message: string | null;
+    /** [win-preview] the preview's own text of `message` in en / he; null / absent: show `message` */
+    message_l10n?: L10n | null;
     /** l10n since IT-X8 (the query's `grant`, else the kind's built-in text); a string before */
     right_to_grant: L10n | string | null;
     rows: number;
@@ -167,6 +169,9 @@ export type BindingPreview = {
   dashboards: string[];
   collection_status_sensor: boolean;
   warnings: string[];
+  /** [win-preview] aligned item by item with `warnings`: the en / he text, null where the server
+   * has none (a code such as `kerberos_short_hostname`, a remote text); absent on an older server */
+  warnings_l10n?: (L10n | null)[] | null;
   /** [infra-S1] as `Binding.support` */
   support?: BindingSupport | null;
   /** [infra-S1] non-null for `vmware_vcenter` / standalone `vmware_esxi_host`; absent on an older server */
