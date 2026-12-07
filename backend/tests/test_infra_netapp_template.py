@@ -121,6 +121,10 @@ def test_shipped_registry_holds_it() -> None:
     reg = registry.build(registry.BUILTIN_DIR, None)
     assert "netapp_ontap" in {t["id"] for t in reg.service_templates}, reg.errors
     assert not [e for e in reg.errors if "netapp" in str(e)]
+    # owner round §5: a cluster is also a storage array; `service` (design § 3.3, the S2 stop's
+    # device) stays first, so it is the kind proposed for a device of no / another kind
+    t = next(t for t in reg.service_templates if t["id"] == "netapp_ontap")
+    assert t["applies_to"] == {"infra_kind": ["service", "storage"]}
 
 
 @pytest.mark.parametrize(
