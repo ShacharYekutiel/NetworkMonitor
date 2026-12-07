@@ -454,6 +454,24 @@ async def test_collection_sets_rollup_and_dashboard(
         assert labels[("volumes", "svm1:vol_svm1_001")]["aggregates"] == "aggr2_n1"
         vol_sensors = [n for n in sensors if n.startswith("Volume ")]
         assert len(vol_sensors) == 2, vol_sensors  # capped
+        # finding 9 (verify): the instance sensors' iops / latency_ms channels read the query's
+        # row (executor.rollup_row = the raw row + the attributes), not only the set's
+        # `attributes`, so they get values although iops / latency_ms are not attributes
+        async with rt.sessionmaker() as s:
+            perf = {
+                (r.name, r.key): r.last_value
+                for r in await s.execute(
+                    text(
+                        "SELECT s.name, c.key, c.last_value FROM sensor_channels c "
+                        "JOIN sensors s ON s.id = c.sensor_id WHERE s.device_id = :d "
+                        "AND c.key IN ('iops', 'latency_ms') "
+                        "AND (s.name LIKE 'Volume %' OR s.name LIKE 'Local tier %')"
+                    ),
+                    {"d": dev},
+                )
+            }
+        assert perf and all(v is not None for v in perf.values()), perf
+        assert {n.split(" ")[0] for n, _ in perf} == {"Volume", "Local"}, perf
         full = sensors["Volumes nearly full"]
         assert full["status"] == "down", full  # two volumes above 95 %, with or without a sensor
         assert sensors["Broken disks"]["status"] == "down"
