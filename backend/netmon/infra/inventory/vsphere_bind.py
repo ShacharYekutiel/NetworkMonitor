@@ -163,9 +163,12 @@ async def preview_block(facts: PreviewFacts, runner: Any, deadline: float) -> di
         "build": a.get("build") or "",
         "product": a.get("product") or "",
     }
+    inventory_read = False
     try:
         if sess.last_update is None and deadline - loop.time() > 1:  # no objects query ran
             await sess.refresh_inventory(runner.ctx, timeout=deadline - loop.time())
+        # a completed full read (a failed one leaves an empty mirror: no hint from it)
+        inventory_read = sess.waiter.last_full > 0 and sess.inventory_error is None
     except Exception as exc:  # noqa: BLE001 - the block says what it could read
         warnings.append(f"The inventory could not be read: {exc}"[:300])
     objects = dict(sess.mirror.flat)
@@ -188,8 +191,28 @@ async def preview_block(facts: PreviewFacts, runner: Any, deadline: float) -> di
             out["privileges"] = privileges_out(privileges.unknown(), False)
     else:
         warnings.append("The privileges were not checked: the preview's time limit was reached.")
+    if inventory_read:
+        out["privileges"] = with_visibility_hint(out["privileges"], out["inventory"])
     if warnings:
         out["warnings"] = warnings  # moved into the preview's `warnings` by the caller
+    return out
+
+
+def with_visibility_hint(priv: Mapping[str, Any], inventory: Mapping[str, int]) -> dict[str, Any]:
+    """The `PrivilegeReport` with the "Propagate to children" hint added to its `message_l10n`
+    when the inventory was read and holds no host and no VM (a role assigned on the vCenter
+    object only). Information only: nothing else changes (state, blocking)."""
+    from netmon.infra import texts
+
+    out = dict(priv)
+    if inventory.get("host", 0) or inventory.get("vm", 0):
+        return out
+    hint = texts.VSPHERE_NOTHING_VISIBLE
+    msg = out.get("message_l10n") or {}
+    out["message_l10n"] = {
+        lang: f"{str(msg.get(lang) or '').rstrip('.')}. {hint[lang]}".lstrip(". ")
+        for lang in ("en", "he")
+    }
     return out
 
 
