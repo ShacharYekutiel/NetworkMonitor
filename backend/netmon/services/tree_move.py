@@ -250,6 +250,42 @@ def plan_key(plan: MovePlan) -> tuple[Any, ...]:
 CHUNK = 1000  # [ops] moved rows per UPDATE / audit executemany
 
 
+async def lock_move_roots(
+    session: Any, device_ids: list[int], group_ids: list[int], target_group_id: int | None
+) -> None:
+    """[1.9] The dependency-writer roots of a move, FOR KEY SHARE in ascending order
+    (`sensors.lock_device_roots`: groups, then devices), before any row is written: the moved
+    devices, the devices the moved devices / groups depend on (`dependency_device_id`, and the
+    device of `dependency_sensor_id`), the moved groups and the target group.
+
+    A move writes several rows in one transaction (the groups, then the devices, chunk by
+    chunk). When it takes a device P and a row that depends on P, it wrote that dependent
+    before P, and `DELETE /api/devices/{P}` (P FOR UPDATE, then `reset_dependents` / the
+    ON DELETE SET NULL of P's sensors) waited for the dependent while the move waited for P
+    (40P01). Holding P first, the delete waits before it touches any dependent."""
+    from sqlalchemy import text
+
+    from netmon.services.sensors import lock_device_roots
+
+    dids = sorted({int(d) for d in device_ids})
+    gids = sorted({int(g) for g in group_ids})
+    parents: set[int] = set()
+    for table, ids in (("devices", dids), ("groups", gids)):
+        if not ids:
+            continue
+        rows = await session.execute(
+            text(
+                f"SELECT r.dependency_device_id, s.device_id FROM {table} r "  # noqa: S608
+                "LEFT JOIN sensors s ON s.id = r.dependency_sensor_id WHERE r.id = ANY(:ids)"
+            ),
+            {"ids": ids},
+        )
+        for dep_device, sensor_device in rows:
+            parents.update(x for x in (dep_device, sensor_device) if x is not None)
+    roots_g = set(gids) | ({target_group_id} if target_group_id is not None else set())
+    await lock_device_roots(session, set(dids) | parents, roots_g)
+
+
 async def apply_move(
     rt: Any,
     session: Any,
@@ -278,6 +314,7 @@ async def apply_move(
     from netmon.services.status import load_inventory
 
     await session.execute(text("SELECT pg_advisory_xact_lock(727004)"))
+    await lock_move_roots(session, device_ids, group_ids, target_group_id)
     inv = await load_inventory(session)
     plan = plan_move(inv, device_ids, group_ids, target_group_id)
     if expect is not None and plan_key(plan) != plan_key(expect):
