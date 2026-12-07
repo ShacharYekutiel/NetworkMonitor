@@ -299,6 +299,24 @@ class Fault(Exception):
         self.status = status
 
 
+WSMAN_WMI_SVC_ACCESS_DENIED = 2150859012  # 0x80338104
+SVC_DENIED_TEXT = ("The WS-Management service cannot process the request. The WMI service returned an "
+                   "'access denied' error. ")  # fmt: skip
+
+
+def scm_denied_fault() -> Fault:
+    """Windows' answer to a non-admin enumerating Win32_Service over WinRM (the SCM refuses): WS-Man's own
+    code in MSFT_WmiError, the sentence in the Reason and again in the Message."""
+    wmi_err = ('<p:MSFT_WmiError xmlns:p="http://schemas.microsoft.com/wbem/wsman/1/wmi/root/cimv2/MSFT_WmiError">'
+               f"<p:CIMStatusCode>2</p:CIMStatusCode><p:Message>{_text(SVC_DENIED_TEXT)}</p:Message>"
+               "<p:MessageID>HRESULT 0x80338104</p:MessageID>"
+               f"<p:error_Code>{WSMAN_WMI_SVC_ACCESS_DENIED}</p:error_Code></p:MSFT_WmiError>")  # fmt: skip
+    body = ("<s:Fault><s:Code><s:Value>s:Receiver</s:Value><s:Subcode><s:Value>w:InternalError</s:Value>"
+            f'</s:Subcode></s:Code><s:Reason><s:Text xml:lang="en-US">{_text(SVC_DENIED_TEXT)}</s:Text></s:Reason>'
+            f"<s:Detail>{wmi_err}</s:Detail></s:Fault>")  # fmt: skip
+    return Fault(envelope(f"{NS_ADDR}/fault", body), "wmi:0x80338104")
+
+
 def wmi_fault(code: int, text: str) -> Fault:
     return Fault(fault("InternalError", text, wmi=code, sender=False), f"wmi:0x{code:08X}")
 
@@ -474,10 +492,14 @@ def _enumerate(st: State, body: ET.Element, ruri: str, mid: str, profile: str, e
     table = st.classes.get(ns, {})
     if st.take_fault({"invalid_class"}, q.cls) is not None or (q.cls not in table and q.cls != "Win32_GroupUser"):
         raise wmi_fault(WMI_INVALID_CLASS, "Invalid class")
+    if q.cls == "Win32_Service" and profile == "no_scm":
+        raise scm_denied_fault()
     if q.cls == "Win32_GroupUser":
         known, rows = ["GroupComponent", "PartComponent"], st.group_users(profile)
     else:
         known, rows = table[q.cls]["properties"], table[q.cls]["instances"]
+    if q.cls == "Win32_Service" and profile == "no_svc_config":
+        rows = [{**r, "StartMode": None} if str(r.get("Name", "")).startswith("qa-") else r for r in rows]
     if any(p.lower() not in {k.lower() for k in known} for p in wqlsim.properties_of(q)):
         raise wmi_fault(WMI_INVALID_QUERY, "Invalid query: unknown property")
     with st.lock:

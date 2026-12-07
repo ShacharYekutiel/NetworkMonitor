@@ -1755,6 +1755,14 @@
         "databases_unreadable": {
           "title": "Warning: the list of databases could not be read",
           "body": "The login could not list the server's databases, so only its server-level rights were checked. Collection continues."
+        },
+        "services_denied": {
+          "title": "Warning: the account may not list the Windows services",
+          "body": "The Service Control Manager refuses the account the list of services (a remote sign-in that is not an administrator, on the server's default settings). The “Automatic services stopped” sensor and the services list will fail; everything else is collected. Give the account read access to the Service Control Manager: read-access guide, section 3.1."
+        },
+        "services_start_mode_unknown": {
+          "title": "Warning: some services were listed without their start mode",
+          "body": "The account may not read these services' configuration (typically third-party services with their own default permissions), so whether they start automatically is not known and the “Automatic services stopped” sensor cannot judge them. Optional: give the account read access on those services (read-access guide, section 3.1, individual services)."
         }
       }
     },
@@ -2069,6 +2077,7 @@
       }
     },
     "bind": {
+      "setNotRead": "could not be read ({{status}})",
       "title": "Windows server (WinRM)",
       "noLogin": "Could not sign in to the server over WinRM, so nothing was read. Check the WinRM credentials with the connection test.",
       "workstation": "This is a Windows client (workstation), not a server: it is monitored on a best-effort basis.",

@@ -166,7 +166,12 @@ async def preview_block(
             cap = int(runner.ctx.query_max_rows)
             out["services"], services_cut = services_of(res, cap)
             if out["services"] is None:
-                warnings.append("The list of services could not be read.")
+                warnings.append(
+                    "The list of services could not be read: access denied (the Service Control "
+                    "Manager; read-access guide, section 3.1)."
+                    if res.status == "denied"
+                    else "The list of services could not be read."
+                )
     sets = []
     for s in facts.snapshot.get("instance_sets") or []:
         res = results.get(s["query"])
@@ -174,6 +179,11 @@ async def preview_block(
         sets.append(preview_counts(s, rows, max_setting=facts.set_max))
     query_rows = int(runner.ctx.query_max_rows)
     out["counts"] = counts_of(sets, results, facts.set_max, query_rows)
+    # owner (Server 2025): a set whose query failed says so (`status`), never "nothing found"
+    for s in facts.snapshot.get("instance_sets") or []:
+        res = results.get(s["query"])
+        if res is not None and res.status != "ok" and s["id"] in out["counts"]:
+            out["counts"][s["id"]]["status"] = res.status
     if out["services"] is not None:  # the picker's cut: the S2 per-set shape (lead ruling)
         entry = out["counts"].setdefault(
             "services",

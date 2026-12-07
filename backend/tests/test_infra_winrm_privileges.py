@@ -58,6 +58,11 @@ async def _check(sim: Any, profile: str) -> dict[str, Any]:
          ["registry write: HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
           "registry write: HKLM\\SYSTEM\\CurrentControlSet\\Services"], []),
         ("no_wmi_acl", "unknown", "none", [], []),
+        # owner (Server 2025): the SCM refuses the service list → a warning note, still read-only
+        ("no_scm", "read_only", "check_access", [], ["services_denied"]),
+        # third-party services listed without StartMode (their own descriptors)
+        ("no_svc_config", "read_only", "check_access", [],
+         ["services_start_mode_unknown: qa-app-svc", "services_start_mode_unknown: qa-batch-svc"]),
     ],
 )  # fmt: skip
 async def test_profiles(
@@ -93,6 +98,7 @@ async def test_profiles(
         "Win32_Group",
         "Win32_GroupUser",
         "MSCluster_Cluster",
+        "Win32_Service",  # the service-list probe (Name, StartMode)
     }, classes
     assert winrm_sim.password not in json.dumps(rep)
 

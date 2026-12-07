@@ -26,7 +26,8 @@ from netmon.infra.privileges import store
 
 SRC = pstate.WINRM
 SERVER_TEMPLATE = "windows_server"
-NOTES = ("uac_filtered",)
+NOTES = ("uac_filtered", "services_denied")
+NOTE_PREFIXES = ("services_start_mode_unknown: ",)
 ACCOUNT_KINDS = ("domain", "local", "service")
 REBOOT_REASONS = ("component_servicing", "windows_update", "file_rename_operations")
 STATES = ("blocked", "excess", "unknown")
@@ -73,7 +74,11 @@ async def binding_deleted(session: Any, device_id: int, binding_id: int) -> None
 # ---------------------------------------------------------------- report store
 def extra_of(rep: Mapping[str, Any]) -> dict[str, Any]:
     """The `infra_winrm_hosts` columns a report carries (absent keys leave the stored value)."""
-    out: dict[str, Any] = {"privilege_notes": [n for n in rep.get("notes") or [] if n in NOTES]}
+    out: dict[str, Any] = {
+        "privilege_notes": [
+            n for n in rep.get("notes") or [] if n in NOTES or str(n).startswith(NOTE_PREFIXES)
+        ]
+    }
     acc = rep.get("account")
     kind = acc.get("kind") if isinstance(acc, Mapping) else rep.get("account_kind")
     if kind in ACCOUNT_KINDS:

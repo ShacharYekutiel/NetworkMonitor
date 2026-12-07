@@ -8,6 +8,7 @@ pattern applied **locally** to `Name`, never sent). A server without `DelayedAut
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -22,6 +23,12 @@ CLASS = "Win32_Service"
 PROPERTIES = ["Name", "DisplayName", "State", "StartMode", "DelayedAutoStart", "ProcessId"]
 FALLBACK = [p for p in PROPERTIES if p != "DelayedAutoStart"]
 MAX_NAMES = 64
+# owner (Server 2025): a refused service list is the Service Control Manager's descriptor, not
+# the WMI namespace: the query says so (the read-access guide's section 3.1)
+DENIED_TEXT = (
+    "the account may not list the Windows services: give it read access to the Service Control "
+    "Manager (read-access guide, section 3.1)"
+)
 REGEX_MAX = 512
 
 
@@ -107,10 +114,13 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
                     wql.string_literal(str(n))
                 except wql.WqlError as exc:
                     return run.result(q, started, "error", message=str(exc))
-    return await run.run_select(
+    res = await run.run_select(
         session, q, ctx, namespace=run.CIMV2, cls=CLASS, properties=PROPERTIES, where=where,
         keep=keep, fallback_properties=FALLBACK,
     )  # fmt: skip
+    if res.status == "denied" and not getattr(session, "auth_failed", False):
+        res = dataclasses.replace(res, message=DENIED_TEXT)
+    return res
 
 
 def describe(fields: Mapping[str, Any]) -> str:
@@ -128,9 +138,14 @@ def describe(fields: Mapping[str, Any]) -> str:
 
 
 def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
-    return wc.grant(
-        "root/cimv2", "the service list (Win32_Service)", "רשימת השירותים (Win32_Service)"
-    )
+    g = wc.grant("root/cimv2", "the service list (Win32_Service)", "רשימת השירותים (Win32_Service)")
+    return {
+        "en": g["en"] + " A non-administrator account also needs read access to the Service "
+        "Control Manager (connect, enumerate, query, read control: CC LC RP RC; read-access "
+        "guide, section 3.1).",
+        "he": g["he"] + " חשבון שאינו מנהל צריך גם הרשאת קריאה ל-Service Control Manager "
+        "(התחברות, מנייה, שאילתה, קריאת הרשאות: CC LC RP RC; מדריך הרשאות הקריאה, סעיף 3.1).",
+    }
 
 
 session_factory = wc.session_factory

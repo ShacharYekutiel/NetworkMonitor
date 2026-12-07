@@ -60,7 +60,22 @@ ENTRIES = EntryTexts(
     }
 )
 # every note this check writes (texts: the UI's `infra.s2.priv.note.<note>`)
-NOTES = ("uac_filtered", cluster_access.NOTE_UNKNOWN, cluster_access.NOTE_VIA_GROUP)
+NOTES = (
+    "uac_filtered",
+    cluster_access.NOTE_UNKNOWN,
+    cluster_access.NOTE_VIA_GROUP,
+    "services_denied",
+    "services_start_mode_unknown",
+)
+# owner (Server 2025): a non-admin account may not list the services over a network sign-in (the
+# Service Control Manager's default descriptor; read-access guide § 3.1). Said up front by the
+# connection test, the bind preview and every check — a warning note, never blocking, no digest.
+NOTE_SERVICES_DENIED = "services_denied"
+# services listed without a start mode: one note entry per service, `services_start_mode_unknown:
+# <name>` (at most NOTE_NAMES_MAX), a warning — the "automatic services stopped" sensor cannot judge
+# them (guide § 3.1, individual services)
+NOTE_START_MODE = "services_start_mode_unknown"
+NOTE_NAMES_MAX = 100
 WMI_ACCESS_DENIED = 0x80041003
 _PART = re.compile(r'Domain="((?:[^"\\]|\\.)*)",Name="((?:[^"\\]|\\.)*)"')
 
@@ -132,6 +147,8 @@ def report(
     account_kind: str | None = None,
     detail: str | None = None,
     cluster: tuple[list[str], list[str]] | None = None,
+    services_denied: bool = False,
+    no_start_mode: list[str] | None = None,
 ) -> dict[str, Any]:
     """The report from what was read: `write` key → granted (None: CheckAccess unreadable);
     `memberships`: the privileged groups the account is a direct member of (None: unreadable).
@@ -165,7 +182,14 @@ def report(
         }
         if detail:
             rep["detail"] = detail
-    rep["notes"] = sorted({*rep["notes"], *c_notes})
+    rep["notes"] = sorted(
+        {
+            *rep["notes"],
+            *c_notes,
+            *([NOTE_SERVICES_DENIED] if services_denied else []),
+            *(f"{NOTE_START_MODE}: {n}" for n in no_start_mode or []),
+        }
+    )
     if about is not None:
         rep["about"] = dict(about)
     if account_kind is not None:
@@ -196,6 +220,27 @@ async def _write_access(client: Any, limits: wsman.Limits) -> dict[str, bool] | 
         # ReturnValue 0 = answered; a missing key (2) or a refusal (5) grants nothing
         out[key] = granted and str(ans.get("ReturnValue") or "0") == "0"
     return out
+
+
+async def services_listable(client: Any, limits: wsman.Limits) -> tuple[bool, list[str]] | None:
+    """(may the account list the services, the services listed without a start mode) — one
+    enumerate of `Win32_Service` `Name, StartMode`, the approved class the `service_state` kind
+    reads, cut at the query row limit. A refusal (WMI / WS-Man access denied) → (False, []): the
+    Service Control Manager does not let the account enumerate (read-access guide § 3.1). A
+    service whose configuration the account may not query (`SERVICE_QUERY_CONFIG`, default
+    descriptors of third-party services) is expected to come back without `StartMode`; such
+    names are returned (architect review; not verified on a lab server). None: another failure
+    (said nowhere here: the query itself reports it)."""
+    try:
+        rows, _ = await client.enumerate(
+            "root/cimv2", wql.select("Win32_Service", ["Name", "StartMode"]), limits
+        )
+    except wsman.WsmanError as exc:
+        return (False, []) if _denied(exc) or exc.status == "denied" else None
+    blank = sorted(
+        str(r.get("Name")) for r in rows if r.get("Name") and not str(r.get("StartMode") or "")
+    )
+    return True, blank[:NOTE_NAMES_MAX]
 
 
 async def _memberships(
@@ -299,6 +344,17 @@ async def check(session: Any, timeout: float = 30.0) -> dict[str, Any]:
     # nothing of the node could be read (no WMI access at all: the state is unknown anyway, and
     # whether the server is a cluster node cannot be told)
     cluster = None
+    services = None
     if write is not None or groups is not None:
         cluster = await cluster_access.check(client, limits, domain, name)
-    return report(write, groups, about=about, account_kind=kind, detail=detail, cluster=cluster)
+        services = await services_listable(client, limits)
+    return report(
+        write,
+        groups,
+        about=about,
+        account_kind=kind,
+        detail=detail,
+        cluster=cluster,
+        services_denied=services is not None and not services[0],
+        no_start_mode=services[1] if services is not None else None,
+    )

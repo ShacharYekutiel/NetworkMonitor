@@ -1054,3 +1054,71 @@ async def test_ntlm_collects_when_allowed(
     assert any(e.get("auth") == "ntlm" for e in sim.log())
     assert_read_only(sim)
     await assert_no_secret(rt, guard, sim.password)
+
+
+# ------------------------------------------------------------------ owner: Server 2025, a non-admin account
+async def test_service_list_denied_said_up_front_and_on_the_sensor(
+    rt: Runtime, servers: httpx.AsyncClient, lab: WinLab,
+    winrm_sim_factory: Callable[..., WinrmSim],
+) -> None:  # fmt: skip
+    """A dedicated non-admin account on Server 2025: CPU / memory / uptime work, the Service Control
+    Manager refuses Win32_Service (WS-Man 0x80338104). The connection test and the bind preview say
+    so before collection (the `services_denied` note, the services set's `status`, the query's
+    grant text naming the guide's section 3.1); no preview reuses an earlier credential's result;
+    the services sensors say "Access denied (…Service Control Manager…)" once, not the fault twice."""
+    need_credential_kind()
+    admin = servers
+    sim = winrm_sim_factory(version="2025")
+    dev = await server_device(admin, sim, "win-2025-scm", basic_cred(sim, "no_scm"))
+    # the connection test: every step passes, the report warns
+    r = await admin.post("/api/connection-profiles/test", json={"kind": "winrm", "device_id": dev})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert all(s["ok"] for s in t["steps"]), t["steps"]
+    assert t["about"]["product_type"] == 3 and t["about"]["version"] == "10.0.26100"
+    assert t["privileges"]["state"] == "read_only"
+    assert "services_denied" in t["privileges"]["notes"], t["privileges"]
+
+    def denied_preview(p: dict[str, Any]) -> None:
+        assert "services_denied" in p["winrm"]["privileges"]["notes"], p["winrm"]["privileges"]
+        assert p["winrm"]["counts"]["services"]["status"] == "denied", p["winrm"]["counts"]
+        assert p["winrm"]["counts"]["services"]["rows"] == 0
+        qs = {x["id"]: x for x in p["queries"]}
+        assert qs["services"]["status"] == "denied", qs["services"]
+        assert "section 3.1" in qs["services"]["right_to_grant"]["en"]
+        assert "סעיף 3.1" in qs["services"]["right_to_grant"]["he"]
+        assert qs["cpu"]["status"] == "ok" and qs["os"]["status"] == "ok"
+
+    denied_preview(await bind(admin, dev, dry_run=True))
+    # the same device with an account that may list the services: the preview reads them now …
+    r = await admin.put(
+        f"/api/devices/{dev}/node-credentials/winrm", json={"credentials": basic_cred(sim)}
+    )
+    assert r.status_code == 200, r.text
+    p = await bind(admin, dev, dry_run=True)
+    assert (
+        "status" not in p["winrm"]["counts"]["services"]
+        and p["winrm"]["counts"]["services"]["rows"] > 0
+    )
+    assert "services_denied" not in p["winrm"]["privileges"]["notes"]
+    # … and back to the refused account: denied again, nothing kept from the run before
+    r = await admin.put(
+        f"/api/devices/{dev}/node-credentials/winrm",
+        json={"credentials": basic_cred(sim, "no_scm")},
+    )
+    assert r.status_code == 200, r.text
+    denied_preview(await bind(admin, dev, dry_run=True))
+    # windows_app_generic's picker: the warning says why
+    p = await bind(admin, dev, "windows_app_generic", dry_run=True)
+    assert p["winrm"]["services"] is None
+    assert any("Service Control Manager" in w for w in p["warnings"]), p["warnings"]
+    # collection: the rest works, the services sensors say access denied once
+    await bind(admin, dev)
+    await lab.cycle(2)
+    s = await sensors(rt, dev)
+    assert s["CPU"].status == "up" and s["Memory"].status == "up", s["CPU"].status_message
+    msg = s["Automatic services stopped"].status_message or ""
+    assert msg.startswith("Access denied (the account may not list the Windows services"), msg
+    assert "section 3.1" in msg
+    assert msg.count("access denied") + msg.count("Access denied") == 1, msg
+    assert "WS-Management service cannot process" not in msg

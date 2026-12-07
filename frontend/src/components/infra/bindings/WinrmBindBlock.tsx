@@ -316,14 +316,26 @@ export function WinrmBindBlock({
                   data-testid="winrm-bind-set"
                   data-set={s}
                   data-capped={c.capped}
+                  data-status={c.status ?? 'ok'}
                 >
                   <span>
                     <b dir="auto">{name}</b>
                     {': '}
-                    {c.rows === 0
-                      ? ti('f0.bind.nothingFound')
-                      : ti('s2.bind.found', { count: c.rows, n: formatNumber(c.rows, 0) })}
-                    {c.rows > 0 && (
+                    {c.status && c.status !== 'ok' ? (
+                      // owner (Server 2025): a refused read is said, never "nothing found"
+                      <span
+                        className="inline-flex items-center gap-1 font-medium text-status-warning"
+                        data-testid="winrm-bind-set-failed"
+                      >
+                        <StatusGlyph status="warning" />
+                        {ti('s3.bind.setNotRead', { status: ti(`f0.health.${c.status}`) })}
+                      </span>
+                    ) : c.rows === 0 ? (
+                      ti('f0.bind.nothingFound')
+                    ) : (
+                      ti('s2.bind.found', { count: c.rows, n: formatNumber(c.rows, 0) })
+                    )}
+                    {!c.status && c.rows > 0 && (
                       <span className="text-ink-muted">
                         {' — '}
                         {c.with_sensor === 0

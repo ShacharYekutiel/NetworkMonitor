@@ -74,6 +74,8 @@ gives the service principal `HTTP/winrm.example.test` and the user `svc-read` (p
 | `domain_admin` | `qa-domain-admin` | `CheckAccess` → `bGranted true` (Domain Admins, nested in Administrators; not a direct member) |
 | `no_wmi_acl` | `qa-no-wmi-acl` | `Identify` works; every `root/cimv2` enumerate and every `root/default` invoke → WMI `0x80041003` |
 | `no_rmu` | `qa-no-rmu` | every request → `w:AccessDenied` (not in Remote Management Users) |
+| `no_scm` | `qa-no-scm` | as `nonadmin`, but `Win32_Service` → WS-Man `0x80338104` ("The WMI service returned an 'access denied' error", the text in Reason and Message): the Service Control Manager refuses a remote non-admin |
+| `no_svc_config` | `qa-no-svc-config` | as `nonadmin`, the third-party services (`qa-*`) listed without `StartMode` (expected for services with a default descriptor; not verified on Windows) |
 
 ## Operations (`POST /wsman`)
 

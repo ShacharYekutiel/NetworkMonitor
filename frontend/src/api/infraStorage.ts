@@ -17,6 +17,8 @@ export const STORAGE_API = 'storage_api';
 /** [infra-owner] SQL Server's per-database notes (`sql/privileges.py`), shown since this round: */
 /** `databases_skipped: <count>` (owner item 40), `database_unreadable: <db>`, */
 /** `database_not_checked: <db>` and `databases_unreadable` (the database list refused). */
+/** owner (Server 2025): `services_denied` (the Service Control Manager refuses the service list) and */
+/** `services_start_mode_unknown: <service>` (listed without a start mode), WinRM, warnings. */
 export const PRIVILEGE_NOTES = [
   'broad_read',
   'uac_filtered',
@@ -27,6 +29,8 @@ export const PRIVILEGE_NOTES = [
   'database_unreadable',
   'database_not_checked',
   'databases_unreadable',
+  'services_denied',
+  'services_start_mode_unknown',
 ] as const;
 export type PrivilegeNote = (typeof PRIVILEGE_NOTES)[number];
 
@@ -46,6 +50,8 @@ export const PRIVILEGE_NOTE_TONE: Record<PrivilegeNote, 'info' | 'warning'> = {
   database_unreadable: 'warning',
   database_not_checked: 'warning',
   databases_unreadable: 'warning',
+  services_denied: 'warning',
+  services_start_mode_unknown: 'warning',
 };
 
 /** Names shown per note (the report's entity limit, `excess[].entities` ≤ 5); the rest counted. */
