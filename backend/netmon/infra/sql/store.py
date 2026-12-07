@@ -772,9 +772,11 @@ async def fresh_check(
     """A privilege check on its own short SQL session with the device's effective `db`
     credential (no transaction open while the server answers). `502 db_error` names the step
     (never the server's text with literals: the session's messages are sanitised, NL-3)."""
+    from netmon.api.bindings import _exec_ctx
     from netmon.api.errors import ApiError
     from netmon.infra import credentials as cr
     from netmon.infra import kinds
+    from netmon.infra.bindings.preview import apply_ctx
     from netmon.infra.collector.interface import CollectFailure, DeviceRef
 
     spec = kinds.get("sql_query")
@@ -790,8 +792,10 @@ async def fresh_check(
         )
     secret = await cr.open_handle(session, res.handle)
     ref = DeviceRef(device.id, device.name, device.host, device.infra_kind)
+    ctx = await _exec_ctx(session)  # the installation's protections, as the preview
     await session.rollback()
     sess = spec.session_factory()
+    apply_ctx(sess, ctx)
     try:
         await sess.open(ref, secret)
         from netmon.infra.sql import privileges as sql_privileges
