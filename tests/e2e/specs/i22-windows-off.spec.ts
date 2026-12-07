@@ -38,6 +38,7 @@ const S3_LIMITS = [
   'infra_winrm_max_elements',
   'infra_winrm_privilege_check_interval_s',
   'infra_eventlog_lookback_s',
+  'infra_winrm_perf_timeout_s', // [win-preview]
   'infra_ad_import_page_size',
   'infra_ad_import_max',
   'infra_param_list_max_items',

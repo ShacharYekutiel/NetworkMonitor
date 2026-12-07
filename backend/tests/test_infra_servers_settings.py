@@ -24,6 +24,7 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_winrm_max_elements": (100, 1, 10_000),
     "infra_winrm_privilege_check_interval_s": (86_400, 3600, 604_800),
     "infra_eventlog_lookback_s": (900, 60, 86_400),
+    "infra_winrm_perf_timeout_s": (60, 10, 120),  # [win-preview] the perf provider's cold start
     "infra_ad_import_page_size": (500, 50, 5000),
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12
@@ -111,6 +112,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
         "infra_winrm_max_envelope_bytes": 200_000,
         "infra_winrm_max_elements": 42,
         "infra_eventlog_lookback_s": 300,
+        "infra_winrm_perf_timeout_s": 90,  # [win-preview]
         "infra_winrm_https_only": False,
         "infra_ntlm_allowed": True,
         "infra_collect_threads_winrm": 3,
@@ -136,6 +138,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
                 "infra_winrm_max_envelope_bytes": 512_000,
                 "infra_winrm_max_elements": 100,
                 "infra_eventlog_lookback_s": 900,
+                "infra_winrm_perf_timeout_s": 60,
                 "infra_winrm_https_only": True,
                 "infra_ntlm_allowed": False,
             },

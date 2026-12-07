@@ -6345,6 +6345,10 @@ type BindingPreview = {                      // dry run: every query run once ag
 // preview's 60 s limit was reached", "not supported on <version>", the event-log "cleared or wrapped" note, WinRM's
 // "not on this version: <properties>"), else `null` / absent. Built at answer time (`infra/bindings/preview_texts.py`);
 // nothing stored. The client shows the `[lang]` text when present, else the English line.
+// [win-preview] A `perf_counter` query's timeout (its "timed out after N s") is max(template `timeout_s`, setting
+// `infra_winrm_perf_timeout_s`) — a floor, default 60, 10–120 (data-model § [infra-S3] Settings keys); every other
+// query keeps its template `timeout_s`. `PUT /api/settings` accepts the key (422 outside
+// the range) and `GET /api/settings` returns it, as the other S3 limits.
 type UpgradePreview = { binding_id: number; from_version: number; to_version: number; digest: string;
   only_adds: boolean;                       // templates_auto_upgrade applies only these
   queries_changed: { id: string; change: "added" | "removed" | "changed" }[];

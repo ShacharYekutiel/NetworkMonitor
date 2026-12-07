@@ -187,6 +187,7 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_winrm_max_elements": (100, 1, 10_000),
     "infra_winrm_privilege_check_interval_s": (86_400, 3600, 604_800),
     "infra_eventlog_lookback_s": (900, 60, 86_400),
+    "infra_winrm_perf_timeout_s": (60, 10, 120),  # [win-preview] the perf provider's cold start
     "infra_ad_import_page_size": (500, 50, 5000),
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12 (IT.8.5a)
@@ -208,6 +209,8 @@ SERVERS_REASONS: dict[str, str] = {
     "re-checked per server",
     "infra_eventlog_lookback_s": "how far back an event-log query reads at its first collection "
     "or after the log was cleared",
+    "infra_winrm_perf_timeout_s": "minimum timeout of a perf_counter query (a larger template "
+    "value is kept): WMI perf provider cold start; at most 120 s, a template timeout's limit",
     "infra_ad_import_page_size": "LDAP page size of the AD computer import; AD's own MaxPageSize "
     "is 1000 by default",
     "infra_ad_import_max": "computer objects shown in one import preview; more asks to narrow "

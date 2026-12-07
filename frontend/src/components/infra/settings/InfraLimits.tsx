@@ -119,6 +119,8 @@ export const S3_LIMITS: Limit[] = [
   { key: 'infra_winrm_max_elements', def: 100, min: 1, max: 10_000, since: 'S3' },
   { key: 'infra_winrm_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S3' },
   { key: 'infra_eventlog_lookback_s', def: 900, min: 60, max: 86_400, unit: 's', since: 'S3' },
+  // [win-preview] the WMI performance provider's cold start (owner's Server 2025 + Exchange)
+  { key: 'infra_winrm_perf_timeout_s', def: 60, min: 10, max: 120, unit: 's', since: 'S3' },
   { key: 'infra_ad_import_page_size', def: 500, min: 50, max: 5000, since: 'S3' },
   { key: 'infra_ad_import_max', def: 5000, min: 100, max: 1_000_000, since: 'S3' },
   // IT.8.5a (4c9e51a): items of a list-of-objects template parameter

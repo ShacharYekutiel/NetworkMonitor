@@ -94,6 +94,21 @@ class ResolvedQuery:
         )
 
 
+def query_timeout(q: ResolvedQuery, ctx: ExecCtx | None) -> float:
+    """[win-preview] The timeout a query runs with: a `perf_counter` query's is at least the
+    setting `infra_winrm_perf_timeout_s` — a floor: the WMI performance provider's cold start
+    is the server's, not the template's; a template's (or a user copy's) larger `timeout_s`
+    is kept. Every other query: its template `timeout_s`."""
+    if ctx is not None and q.kind == "perf_counter":
+        return max(float(q.timeout_s), float(ctx.winrm_perf_timeout_s))
+    return float(q.timeout_s)
+
+
+def with_ctx_timeout(q: ResolvedQuery, ctx: ExecCtx | None) -> ResolvedQuery:
+    t = query_timeout(q, ctx)
+    return q if t == q.timeout_s else dataclasses.replace(q, timeout_s=t)
+
+
 @dataclass(frozen=True)
 class CollectJob:
     job_id: str
@@ -355,6 +370,8 @@ class ExecCtx:
     winrm_max_envelope_bytes: int = 512_000  # infra_winrm_max_envelope_bytes
     winrm_max_elements: int = 100  # infra_winrm_max_elements
     eventlog_lookback_s: float = 900.0  # infra_eventlog_lookback_s
+    # [win-preview] the minimum timeout of a perf_counter query (`with_ctx_timeout`)
+    winrm_perf_timeout_s: float = 60.0  # infra_winrm_perf_timeout_s
     winrm_https_only: bool = True  # infra_winrm_https_only (protection)
     winrm_ntlm_allowed: bool = False  # infra_ntlm_allowed (protection)
     # [infra-S5] SQL Server limits (data-model § [infra-S5] Settings keys)
