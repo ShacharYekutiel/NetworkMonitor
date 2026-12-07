@@ -11,9 +11,16 @@ const TONE: Record<VersionStatus, string> = {
   unknown: '',
 };
 
-/** ESXi finding 5: a counted phase that is not real vendor support any more — general support
- * has ended (VMware "technical guidance": no new patches). Its own label, a warning tone. */
-const REDUCED_PHASES = new Set(['technical_guidance']);
+/** A counted phase that is reduced vendor support, not full support: VMware "technical guidance"
+ * (general support ended, no new patches; ESXi finding 5), NetApp "limited" (fixes for critical
+ * issues only) and Microsoft "extended" (security updates only) — ONTAP 9.12.1P5 round, finding 5.
+ * Each gets its own badge label and support line, in a warning tone; only full / general /
+ * mainstream support reads "Vendor-supported". */
+export const REDUCED_PHASES: ReadonlySet<string> = new Set([
+  'technical_guidance',
+  'limited',
+  'extended',
+]);
 
 export function VersionBadge({
   status,
