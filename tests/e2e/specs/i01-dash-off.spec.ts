@@ -217,6 +217,11 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
 // toggles are OFF — the only allowed addition is the "Infrastructure and dashboards" card of Settings ›
 // Features (the switches that turn the features on). A device with `infra_kind` set keeps today's page.
+// Owner request (infra round 2026-12-07, commit 93d862b3): the home page's menu item and breadcrumb read
+// "Overview" / "סקירה" instead of 1.8.0's "Dashboard" / "לוח בקרה" (nav.dashboard; the heading is unchanged).
+const NAV_DASHBOARD_1_8_0: Record<string, string> = { Dashboard: 'Overview', 'לוח בקרה': 'סקירה' };
+const asNow = (line: string): string => NAV_DASHBOARD_1_8_0[line] ?? line;
+
 test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and the kiosk screen form are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const nocWas = (await publicFeatures(admin)).noc;
@@ -243,14 +248,14 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
-          a = (await bodyDump(today)).map(relTime);
+          a = (await bodyDump(today)).map(relTime).map(asNow);
           b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
           if (JSON.stringify(a) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(a);
       }
       // the ☰ menu
-      const navA = await readMenu(await menuNav(today));
+      const navA = (await readMenu(await menuNav(today))).map(([h, l]) => [h, asNow(l)] as [string, string]);
       const navB = await readMenu(await menuNav(now));
       expect(navB, `${lang}: menu as 1.8.0`).toEqual(navA);
       await closeMenu(today);
