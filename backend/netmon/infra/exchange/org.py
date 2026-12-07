@@ -5,10 +5,11 @@
   from the preview's own query results (`org`, `servers`, `dags`, `databases`): org name and
   GUID, servers (DNS name, version, roles, DAG) matched to existing devices — DNS name first
   (host or name), then short name, case-insensitive; **ambiguous is never linked** (`skip` with
-  `candidates`, the S1 / S4 rules) —, DAGs, the database count, versions with their support.
-  Nothing is stored. The LDAP reads go through the organisation device's effective `ldap`
-  credential only, to that credential's own DCs (NL-1: the runner resolves it; `infra/ldap`
-  never connects to the device's host).
+  `candidates`, the S1 / S4 rules); the organisation device itself takes part (bound on one of
+  its own servers: that row links to it, `self`, never a duplicate) —, DAGs, the database
+  count, versions with their support. Nothing is stored. The LDAP reads go through the
+  organisation device's effective `ldap` credential only, to that credential's own DCs (NL-1:
+  the runner resolves it; `infra/ldap` never connects to the device's host).
 - **Apply** (`before_bind` / `after_bind`): one `exchange_org` binding per organisation GUID
   (`409 exchange_org_bound` naming the existing device); the `infra_exchange_orgs` row in the
   bind's transaction, and the `servers` rows it read stored in the binding's `servers` set
@@ -203,33 +204,115 @@ def _vkey(v: str) -> tuple[int, ...]:
 
 
 # ------------------------------------------------------------------ device matching (pure)
-def match(servers: Sequence[Mapping[str, Any]], devices: Sequence[Any]) -> list[dict[str, Any]]:
+# What a server that matches no existing device is proposed as (the admin can change it per
+# row). The owner's decision on `create` vs `skip` is pending: this is the one line to change.
+UNMATCHED_ACTION = "create"
+_HOSTNAME_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)+$")
+_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+
+
+def _nk(v: Any) -> str:
+    """A host / name compared: trimmed, lower case, no trailing dot."""
+    return str(v or "").strip().lower().rstrip(".")
+
+
+def _is_ip(k: str) -> bool:
+    return bool(_IPV4_RE.match(k)) or ":" in k
+
+
+def _short_of(k: str) -> str | None:
+    """The short name (before the first dot); none for an IP literal (`10.0.0.5` is not `10`)."""
+    return None if not k or _is_ip(k) else k.split(".", 1)[0]
+
+
+def _dotted(d: Any) -> list[str]:
+    """The device's DNS-looking names with a domain (host or name), IP literals left out."""
+    out = []
+    for k in (_nk(d.host), _nk(d.name)):
+        if k and k not in out and _HOSTNAME_RE.match(k) and not _is_ip(k):
+            out.append(k)
+    return out
+
+
+def _conflicts(d: Any, dns: str) -> str | None:
+    """A device found by its short name whose own DNS name(s) disagree with the server's (another
+    domain): the first such name, else None. A partial name of the same FQDN (`ex1.corp` for
+    `ex1.corp.example`) agrees."""
+    if "." not in dns:
+        return None
+    names = _dotted(d)
+    if not names or any(dns == k or dns.startswith(k + ".") for k in names):
+        return None
+    return names[0]
+
+
+def _warn_several(server: str, cands: Sequence[Any]) -> dict[str, str]:
+    names = ", ".join(_shown(c.name) for c in cands[:5]) + (", …" if len(cands) > 5 else "")
+    n = len(cands)
+    return _l10n(
+        f"{n} devices match {server} ({names}): not linked. Choose the right one, or skip.",
+        f"{n} התקנים תואמים את {server} ({names}): לא קושר. בחרו את ההתקן הנכון, או דלגו.",
+    )
+
+
+def _warn_conflict(server: str, dns: str, d: Any, other: str) -> dict[str, str]:
+    name = _shown(d.name)
+    return _l10n(
+        f"{name} matches {server} by its short name only, but its DNS name {other} is not "
+        f"{dns}: not linked. Link it if it is the same server.",
+        f"{name} תואם את {server} לפי השם הקצר בלבד, אבל שם ה-DNS שלו {other} אינו {dns}: "
+        "לא קושר. קשרו אותו אם זה אותו שרת.",
+    )
+
+
+def match(
+    servers: Sequence[Mapping[str, Any]], devices: Sequence[Any], self_id: int | None = None
+) -> list[dict[str, Any]]:
     """`ExchangeServerRow[]`: each server matched to an existing device by DNS name (device host
-    or name), then short name (case-insensitive). One match → `link`; none → `create`; several
-    → `skip` with `candidates` (never linked)."""
+    or name, case-insensitive, trailing dot ignored), then by short name (the server's DNS short
+    name or its name against each device host's / name's short name; never an IP literal's
+    first octet). One match → `link`; none → `UNMATCHED_ACTION`; several → `skip` with
+    `candidates` (never linked) and a `warning_l10n`; a single short-name match whose own DNS
+    name is in another domain → `skip` with it as the candidate and a `warning_l10n` (never
+    guessed). `self_id`: the organisation device, matched like any device (it may be one of its
+    own servers: `self: true`; the confirm then links it without a `member_of` to itself). No
+    name is resolved (a device known only by an IP address and another name is not found)."""
     full: dict[str, list[Any]] = {}
     short: dict[str, list[Any]] = {}
     for d in devices:
-        for key in {str(d.host or "").lower().rstrip("."), str(d.name or "").lower().rstrip(".")}:
+        for key in {_nk(d.host), _nk(d.name)}:
             if not key:
                 continue
             full.setdefault(key, []).append(d)
-            short.setdefault(key.split(".", 1)[0], []).append(d)
+            sk = _short_of(key)
+            if sk:
+                short.setdefault(sk, []).append(d)
     out = []
     for s in servers:
-        dns = (s.get("dns_name") or "").lower()
+        dns = _nk(s.get("dns_name"))
+        sname = _nk(s["name"])
+        shown = _shown(s["name"])
         cands = _uniq(full.get(dns, [])) if dns else []
-        if not cands:
-            sh = (dns.split(".", 1)[0] if dns else "") or str(s["name"]).lower()
-            cands = _uniq(short.get(sh, []) + short.get(str(s["name"]).lower(), []))
+        by_short = not cands
+        if by_short:
+            keys = {k for k in (_short_of(dns) if dns else None, sname, _short_of(sname)) if k}
+            cands = _uniq([d for k in sorted(keys) for d in short.get(k, [])])
         row = {k: s.get(k) for k in ("name", "dns_name", "version", "roles", "dag")}
-        if len(cands) == 1:
-            row.update(device_id=int(cands[0].id), action="link", candidates=[])
+        row.update(self=False, warning_l10n=None)
+        other = _conflicts(cands[0], dns) if by_short and len(cands) == 1 and dns else None
+        if len(cands) == 1 and other is None:
+            is_self = self_id is not None and int(cands[0].id) == int(self_id)
+            row.update(device_id=int(cands[0].id), action="link", candidates=[], self=is_self)
         elif not cands:
-            row.update(device_id=None, action="create", candidates=[])
+            row.update(device_id=None, action=UNMATCHED_ACTION, candidates=[])
         else:
             cl = [{"device_id": int(c.id), "name": c.name} for c in cands]
-            row.update(device_id=None, action="skip", candidates=cl)
+            warn = (
+                _warn_conflict(shown, dns, cands[0], other)
+                if other is not None
+                else _warn_several(shown, cands)
+            )
+            row.update(device_id=None, action="skip", candidates=cl, warning_l10n=warn)
         out.append(row)
     return out
 
@@ -284,8 +367,9 @@ def preview_block(
     query_rows: int,
     support: Any = None,
     settings: Mapping[str, Any] | None = None,
+    self_id: int | None = None,
 ) -> dict[str, Any]:
-    """`ExchangePreview` (nothing stored)."""
+    """`ExchangePreview` (nothing stored). `self_id`: the organisation device (`match`)."""
     from netmon.infra.sets.plan import preview_counts
     from netmon.infra.storage.bind import counts_of
 
@@ -299,7 +383,7 @@ def preview_block(
     out: dict[str, Any] = {
         "org": org,
         "org_error": None if org is not None else org_error_of(org_res),
-        "servers": match(servers, devices),
+        "servers": match(servers, devices, self_id),
         "dags": dag_rows(rows(DAGS_QUERY), servers),
         "databases": len(rows(DATABASES_QUERY) or []),
         "versions": versions_out(snapshot, versions_seen(servers), support),
@@ -351,7 +435,8 @@ async def preview_hook(
     from netmon.infra.bindings import version as ver
     from netmon.services import settings as settings_svc
 
-    devices = [d for d in await all_devices(session) if int(d.id) != int(device.id)]
+    devices = await all_devices(session)  # the organisation device too (it may be a server)
+    self_id = int(device.id)
     set_max = int(await settings_svc.get(session, "infra_set_max_instances"))
     query_rows = int(await settings_svc.get(session, "infra_query_max_rows"))
     rt = session.info.get("rt")
@@ -361,7 +446,9 @@ async def preview_hook(
     settings = await sql_store.preview_settings(session, snapshot)
 
     async def block(runner: Any, deadline: float, results: Mapping[str, Any]) -> dict[str, Any]:
-        return preview_block(snapshot, results, devices, set_max, query_rows, support, settings)
+        return preview_block(
+            snapshot, results, devices, set_max, query_rows, support, settings, self_id
+        )
 
     return block
 
@@ -535,8 +622,10 @@ async def confirm(
     rows). `link` needs one of the row's devices (its match or a candidate, or `device_id`);
     `create` a new device in `group_id` (default: the organisation device's group). Each linked
     / created server: `infra_kind = server`, `member_of` → the organisation (source `ldap`),
-    the asked templates bound with their defaults. `422 unknown_server` for a name not in the
-    read; nothing is written then."""
+    the asked templates bound with their defaults. The organisation device itself, when it is
+    one of its servers (its own row or a candidate): linked with the asked templates only — no
+    `member_of` to itself, its `infra_kind` kept, nothing created; never another server's
+    device. `422 unknown_server` for a name not in the read; nothing is written then."""
     from netmon.api.errors import ApiError, validation_error
     from netmon.infra.inventory.hosts import bind_defaults
     from netmon.infra.servers import hosts
@@ -564,7 +653,7 @@ async def confirm(
             if row.get("device_id") is not None:
                 allowed.add(int(row["device_id"]))
             did = it.device_id if it.device_id is not None else row.get("device_id")
-            if did is None or int(did) not in allowed or int(did) == int(org_device.id):
+            if did is None or int(did) not in allowed:
                 raise validation_error(
                     ["body", "items", i, "device_id"], "one of the server's matching devices"
                 )
@@ -584,14 +673,15 @@ async def confirm(
             await session.flush()
             created.append(int(dev.id))
             counts["created"] += 1
-        dev.infra_kind = "server"
-        await session.execute(
-            text(
-                "INSERT INTO infra_relations (from_device_id, kind, to_device_id, source, "
-                "binding_id) VALUES (:s, 'member_of', :o, 'ldap', :b) ON CONFLICT DO NOTHING"
-            ),
-            {"s": int(dev.id), "o": int(org_device.id), "b": int(b.id)},
-        )
+        if int(dev.id) != int(org_device.id):  # a self link: no member_of to itself
+            dev.infra_kind = "server"
+            await session.execute(
+                text(
+                    "INSERT INTO infra_relations (from_device_id, kind, to_device_id, source, "
+                    "binding_id) VALUES (:s, 'member_of', :o, 'ldap', :b) ON CONFLICT DO NOTHING"
+                ),
+                {"s": int(dev.id), "o": int(org_device.id), "b": int(b.id)},
+            )
         for tid in it.bind or []:
             if await bind_defaults(session, dev, tid, lang) is not None:
                 continue
@@ -652,8 +742,8 @@ async def current_preview(
 ) -> list[dict[str, Any]]:
     """`ExchangeServerRow[]` of the stored servers matched to today's devices (the "current
     preview" the members confirm is checked against)."""
-    devices = [d for d in await all_devices(session) if int(d.id) != org_device_id]
-    return match(await stored_servers(session, binding_id), devices)
+    devices = await all_devices(session)  # the organisation device too (it may be a server)
+    return match(await stored_servers(session, binding_id), devices, org_device_id)
 
 
 # ------------------------------------------------------------------ later changes (notices)
@@ -670,9 +760,12 @@ def _keys(*names: Any) -> set[str]:
     """Lower-case full and short names (before the first dot) of a server / device."""
     out: set[str] = set()
     for n in names:
-        s = str(n or "").strip().lower().rstrip(".")
+        s = _nk(n)
         if s:
-            out.update((s, s.split(".", 1)[0]))
+            out.add(s)
+            sk = _short_of(s)  # never an IP literal's first octet
+            if sk:
+                out.add(sk)
     return out
 
 
@@ -692,19 +785,27 @@ def notice_text(server: str, change: str, org: str) -> dict[str, str]:
 
 
 def plan_notices(
-    servers: Sequence[Mapping[str, Any]], members: Sequence[Any], old: Sequence[Any]
+    servers: Sequence[Mapping[str, Any]],
+    members: Sequence[Any],
+    old: Sequence[Any],
+    org: Any = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
     """(the open notices, the changes to announce now) from the servers of one collection,
     the organisation's member devices (`name`, `host`) and the stored `member_notices`.
 
     - a server that matches no member (full or short name / DNS name, case-insensitive) →
       `new`; a member that matches no server → `removed` (the member device's name);
+    - a server that is the organisation device itself (`org`: `name`, `host`; never its own
+      member) is never `new`;
     - a notice already open is kept as it is (announced once: no new event, same `at`);
     - a notice whose condition ended (the server became a member, the member is back) leaves
       the list (its event stays in the event log).
     The returned notices have no `at` yet for the new changes (the caller stamps them)."""
     srv = [(s, _keys(s.get("name"), s.get("dns_name"))) for s in servers]
     mem = [(m, _keys(m.name, m.host)) for m in members]
+    if org is not None:
+        own = _keys(org.name, org.host)
+        srv = [(s, k) for s, k in srv if not k & own]
     current: dict[tuple[str, str], str] = {}
     for s, k in srv:
         if not any(k & mk for _m, mk in mem):
@@ -766,7 +867,7 @@ async def after_collection(
     if not members:
         return []
     old = list(row.member_notices or [])
-    kept, added = plan_notices(servers, members, old)
+    kept, added = plan_notices(servers, members, old, org_dev)
     if not added and kept == old:
         return []
     at = iso(rt.clock.now())

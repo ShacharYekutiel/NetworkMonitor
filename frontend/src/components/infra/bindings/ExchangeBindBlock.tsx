@@ -20,6 +20,7 @@ import type {
 import { useAuth } from '../../../hooks/auth';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
+import { l10n } from '../../../lib/templates';
 import { Checkbox, Notice } from '../../ui';
 import { exReasonText } from '../credentials/ExchangeTestDialog';
 import { SetCapLine } from '../storage/SetCapLine';
@@ -111,6 +112,7 @@ export function ExchangeMembersEditor({
   onChange: (c: ExchangeBindChoice) => void;
 }) {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   return (
     <MembersEditor<ExchangeServerRow, ExMember>
       rows={servers}
@@ -120,6 +122,7 @@ export function ExchangeMembersEditor({
       testPrefix="exchange"
       title={ti('s6.bind.serversTitle')}
       hint={ti('s6.bind.serversHint')}
+      warning={(s) => l10n(s.warning_l10n, i18n.language)}
       onAction={(_s, m, action, device_id) => ({
         ...m,
         action,
@@ -143,6 +146,11 @@ export function ExchangeMembersEditor({
             </span>
           )}
           {s.roles.length > 0 && <span className="text-ink-muted">· {s.roles.join(', ')}</span>}
+          {s.self && (
+            <span className="text-ink-muted" data-testid="exchange-self">
+              · {ti('s6.bind.self')}
+            </span>
+          )}
         </>
       )}
       binds={(_s, m, set) => (

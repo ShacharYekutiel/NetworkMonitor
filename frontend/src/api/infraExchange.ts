@@ -173,6 +173,10 @@ export type ExchangeServerRow = {
   device_id: number | null;
   action: 'link' | 'create' | 'skip';
   candidates: { device_id: number; name: string }[];
+  /** owner finding (duplicate members): the organisation device is this server itself */
+  self?: boolean;
+  /** why the match was not linked automatically (several devices / another DNS domain) */
+  warning_l10n?: L10n | null;
 };
 export type ExchangeVersion = {
   version: string;

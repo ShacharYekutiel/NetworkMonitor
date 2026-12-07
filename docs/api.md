@@ -6423,7 +6423,9 @@ allow-list ref and parameter count; searches by query id).
 ```ts
 type ExchangeServerRow = { name: string; dns_name: string | null; version: string | null; roles: string[];
   dag: string | null; device_id: number | null;
-  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[] };  // ambiguous → skip + candidates
+  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[];  // ambiguous → skip + candidates
+  self: boolean;                    // additive (owner finding, duplicate members): device_id is the organisation device itself
+  warning_l10n: L10n | null };      // additive: why a `skip` + candidates row was not linked (several devices / another DNS domain)
 type ExchangePreview = {
   org: { name: string; guid: string } | null;
   org_error: { step: "resolve" | "connect" | "tls" | "bind" | "read"; reason: string | null; message_l10n: L10n } | null;
@@ -6455,6 +6457,20 @@ type ExchangeOrg = {
   cmdlets: ExchangeCmdlets;
   stale: boolean; collection: CollectionState | null };
 ```
+
+**`ExchangeServerRow` matching** (owner finding "Exchange organisation created a duplicate device", additive). Each
+server is matched against **every** device, the organisation device included: by DNS name (a device's host or name equal
+to the server's DNS name), else by short name (the server's DNS short name or its name against each device host's /
+name's part before the first dot), always case-insensitive with a trailing dot ignored; an IP literal has no short name.
+No name is resolved (no DNS lookup in the preview): a device known only by an IP address and another name is not found.
+One device → `link`; the organisation device itself (bound on one of its own servers) → `link` with `self: true`, and the
+members confirm then binds the asked templates on it but writes **no `member_of` to itself**, keeps its `infra_kind` and
+creates nothing; it is never accepted as another server's device, and the collection never announces it as a `new`
+server. Several devices → `skip` + `candidates` + `warning_l10n`; a single device found by short name only whose own DNS
+name is in another domain (`ex1.lab.example` for `ex1.corp.example`; a partial name such as `ex1.corp` agrees) → `skip`
+with it as the only candidate + `warning_l10n` — never guessed. No device → the unmatched default `create` (pending an
+owner decision; `UNMATCHED_ACTION` in `backend/netmon/infra/exchange/org.py`, also used by the SharePoint farm's typed
+names). The bind dialog shows `warning_l10n` on the row in place of the generic "more than one device" text.
 
 **`ExchangeOrg.members` / `member_notices`** (architecture § IT.11.10). After each `exchange_org` collection whose
 `servers` read is `ok`, complete and non-empty, once the organisation has members: a server that matches no member
