@@ -195,9 +195,13 @@ export const FIXES_1_9_0 = [
 /** FIXES_1_9_0 `menu-overview-label`: a whole text line that is exactly 1.8.0's nav.dashboard label. */
 const NAV_DASHBOARD_1_8_0: Record<string, string> = { Dashboard: 'Overview', 'לוח בקרה': 'סקירה' };
 
+/** FIXES_1_9_0 `menu-overview-label` on one 1.8.0 text line of the menu or a breadcrumb (not the home heading, which is unchanged). */
+export function asNav190(line: string): string {
+  return NAV_DASHBOARD_1_8_0[line] ?? line;
+}
+
 /** FIXES_1_9_0 `he-relative-time-count` on one 1.8.0 text line: only a Hebrew one-unit or two-hour relative time ("לפני / בעוד שנייה|דקה|שעה (1)", "שעתיים (2)"). */
 export function as190(line: string): string {
-  if (line in NAV_DASHBOARD_1_8_0) return NAV_DASHBOARD_1_8_0[line];
   return line
     .replace(/((?:לפני|בעוד) (?:שנייה|דקה|שעה)) \(1\)/g, '$1')
     .replace(/((?:לפני|בעוד) שעתיים) \(2\)/g, '$1');

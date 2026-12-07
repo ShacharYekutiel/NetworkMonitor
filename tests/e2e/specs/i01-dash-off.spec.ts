@@ -41,6 +41,7 @@ import {
   withOpsMenu,
   withOpsSettingsTab,
   as190,
+  asNav190,
 } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -249,14 +250,14 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
-          a = (await bodyDump(today)).map(relTime).map(as190); // FIXES_1_9_0: on the 1.8.0 side only
+          a = (await bodyDump(today)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
           b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(want(a));
       }
       // the ☰ menu
-      const navA = await readMenu(await menuNav(today));
+      const navA = (await readMenu(await menuNav(today))).map(([h, l]) => [h, asNav190(l)] as [string, string]); // FIXES_1_9_0 menu-overview-label
       const navB = await readMenu(await menuNav(now));
       // OPS_ADDITIONS menu:/operations
       expect(navB, `${lang}: menu as 1.8.0 + ops`).toEqual(withOpsMenu(navA, tr('nav.myOperations', {}, lang)));
