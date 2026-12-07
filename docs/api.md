@@ -6639,6 +6639,13 @@ type PrivilegeReport = {
   message_l10n: L10n };                      // "The account has 14 privileges beyond read: …" / "Privileges could not be read …"
                                              // [infra-owner] l10n: for WinRM / ONTAP / SQL reports `he` lists the
                                              // entries' Hebrew texts (first 5, as `en`)
+                                             // [1.9] owner round §4 (d0ef84cf): in the vSphere bind preview only, when
+                                             // the preview's inventory read completed and holds 0 hosts AND 0 VMs, a
+                                             // hint is appended (en / he): the account sees no hosts and no VMs, check
+                                             // that its role is assigned on the vCenter object with "Propagate to
+                                             // children". Information only: state, blocking, digest and
+                                             // BindingPreview.warnings unchanged; no hint when the inventory was not
+                                             // read or anything is visible
 type VsphereSource = {
   binding_id: number; device_id: number; device_name: string;
   api_type: "VirtualCenter" | "HostAgent" | null; version: string | null; build: string | null;
@@ -6649,7 +6656,11 @@ type VsphereSource = {
   hosts: { confirmed: boolean; group_id: number | null; group_name: string | null; auto_add: boolean;
            devices: number; not_added_limit: number; needs_decision: number; removed_with_device: number;
            cap: number };
-  counts: { vm: number; host: number; cluster: number; datastore: number; removed_vm: number; promoted_vm: number };
+  counts: { vm: number; template: number; host: number; cluster: number; datastore: number; removed_vm: number;
+            removed_template: number; promoted_vm: number };
+      // [1.9] owner round §4 (4bddb1a5): a VM template (`attributes.template` = true) is counted in `template`, never
+      // in `vm`; a removed one in `removed_template`, never in `removed_vm` (vSphere 205 VMs + 6 templates: `vm` 205,
+      // `template` 6). The UI shows the template counts beside the VM count; an older server omits both keys (read 0)
   promote_cap: number;
   stale: boolean;                            // feature OFF, collection not ok, or blocked: the inventory may be old
   last_update_at: string | null;
@@ -6679,7 +6690,8 @@ type VspherePreview = {                      // in the bind dry run of vmware_vc
   hosts: HostPreview | null;                 // null for a standalone ESXi
   conditions: ConditionInfo[];               // objects = what each condition would flag right now
   tags_available: boolean;
-  inventory: { vm: number; host: number; cluster: number; datastore: number } };
+  inventory: { vm: number; template: number; host: number; cluster: number; datastore: number } };
+                                             // [1.9] owner round §4: `vm` excludes templates, `template` counts them
 type InfraObject = {
   id: number; binding_id: number; source_device_id: number; source_name: string;
   type: "vm" | "host" | "cluster" | "datastore" | "datacenter" | "folder" | "resource_pool";
@@ -6698,7 +6710,10 @@ type InfraObject = {
   device: { id: number; name: string } | null;                      // promoted / host device
   first_seen: string; last_seen: string; deleted_at: string | null };
 type ObjectPage = { items: InfraObject[]; total: number; capped: boolean; next_cursor: string | null;
-  facets: { power: Record<string, number>; condition: Record<string, number>; promoted: number } | null;
+  facets: { power: Record<string, number>; condition: Record<string, number>; promoted: number;
+            vm_kind: { vm: number; template: number } } | null;
+      // [1.9] owner round §4: `vm_kind` (type `vm`) = VMs and templates, each counted under every other filter
+      // (not under `vm_kind` itself); `power` / `condition` / `promoted` are counted under `vm_kind`
   stale: boolean };
 type PromoteRequest = { object_ids: number[];                     // 1–100, VMs (and hosts not yet devices)
   group_id: number; templates: string[];                          // ≤ 10 template ids, applied / bound with defaults
@@ -6764,7 +6779,12 @@ type RulePreview = { digest: string;          // the definition digest to send w
   `include` \| `only` — renamed from `include_removed`, reading S1-F1: the same tri-state as the `infra.vms.view`
   preference), `sort` (`name` default, `power`, `host`, `cluster`, `guest_os`, `ip`, `cpu_mhz`,
   `mem_mb_used`, `snapshot_oldest_age_d`, `snapshot_count`, `status`, `first_seen`, `deleted_at`), `dir`, `cursor`,
-  `limit` (25–500, default 100), `facets` (`true` adds `facets`, counted under every filter except the facet's own).
+  `limit` (25–500, default 100), `facets` (`true` adds `facets`, counted under every filter except the facet's own),
+  **`vm_kind`** (**[1.9] owner round §4**, 4bddb1a5: `vm` default \| `template` \| `all`; type `vm` only — VMs,
+  VM templates (`attributes.template` = true) or both. The default `vm` makes the list agree with
+  `VsphereSource.counts.vm`. Another value → `422` at `["query","vm_kind"]`; `template` with a `type` other than
+  `vm` → `422` at the same loc (`vm` / `all` are accepted and ignored there). Facet `vm_kind: {vm, template}`).
+  Object views over `vm` (Virtual machines, Snapshots) list VMs only, never templates.
 - Order: the sort field, then `lower(name)`, then id; keyset cursor; a cursor made for other filters / sort → the
   first page; malformed → `422`. `total` counted under the filters, **capped** at `infra_view_max_rows` (`capped:
   true`, `total` = the cap) so a count never scans unbounded; the page itself is never capped.
