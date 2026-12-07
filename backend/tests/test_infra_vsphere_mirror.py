@@ -272,8 +272,13 @@ def test_inventory_paths() -> None:
     p = mirror.INVENTORY_PATHS
     assert p["VirtualMachine"][:3] == ("name", "parent", "triggeredAlarmState")
     assert "runtime.powerState" in p["VirtualMachine"] and "snapshot" in p["VirtualMachine"]
-    assert "configurationEx.dasConfig.enabled" in p["ClusterComputeResource"]
+    assert "configurationEx.dasConfig.enabled" in p["ClusterComputeResource"]  # logical path
     assert not any(x.startswith("configurationEx") for x in p["ComputeResource"])
+    # what the collector asks for: the declared root (a real vCenter refuses the subtype path)
+    pv = pytest.importorskip("pyVmomi")
+    sp = mirror.spec_paths(pv, p)
+    assert "configurationEx" in sp["ClusterComputeResource"]
+    assert not any(x.startswith("configurationEx.") for x in sp["ClusterComputeResource"])
     u = mirror.path_union({"HostSystem": ["summary.hardware.model", "config.extraConfig"]})
     assert "summary.hardware.model" in u["HostSystem"]
     assert "config.extraConfig" not in u["HostSystem"]  # never requested
