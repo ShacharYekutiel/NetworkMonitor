@@ -42,6 +42,17 @@ export function otherWarnings(ws: unknown[]): string[] {
   return ws.filter((e): e is string => typeof e === 'string' && e !== KERBEROS_SHORT_HOST);
 }
 
+/** [win-preview] The same lines, each with its `warnings_l10n` item (aligned by index with the
+ * full `warnings` list, so it is paired before the code is dropped). */
+export function otherWarningsL10n(
+  ws: unknown[],
+  l10n: ({ en: string; he: string } | null)[] | null | undefined,
+): { text: string; l10n: { en: string; he: string } | null }[] {
+  return ws.flatMap((e, i) =>
+    typeof e === 'string' && e !== KERBEROS_SHORT_HOST ? [{ text: e, l10n: l10n?.[i] ?? null }] : [],
+  );
+}
+
 export function KerberosShortHostNotice({ host }: { host: string | null }) {
   const ti = useInfraT();
   return (

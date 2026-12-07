@@ -4,8 +4,8 @@
 // do not), the sensors it creates and the tables it adds to the device page.
 import { useTranslation } from 'react-i18next';
 import type { BindingPreview, PreviewSet, QueryStatus, ServiceTemplateDetail } from '../../../api/infra';
-import { useInfraT } from '../../../i18n/infra';
-import { otherWarnings } from '../credentials/KerberosHint';
+import { serverText, useInfraT } from '../../../i18n/infra';
+import { otherWarningsL10n } from '../credentials/KerberosHint';
 import { l10n } from '../../dash/widgetUtil';
 import { cx, Notice } from '../../ui';
 import { VersionBadge } from './VersionBadge';
@@ -46,6 +46,8 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
   const names = templateNames(tpl, lang);
   const working = p.queries.filter((q) => q.status === 'ok').length;
   const list = (xs: string[]) => xs.join(', ');
+  // [win-preview] each note in the reader's language (warnings_l10n), else the English line
+  const notes = otherWarningsL10n(p.warnings, p.warnings_l10n);
   return (
     <div className="grid gap-4 text-[14px]" data-testid="bind-preview">
       <p className="m-0 flex flex-wrap items-center gap-2">
@@ -89,7 +91,7 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                     {q.message && (
                       <>
                         {' '}
-                        (<bdi dir="auto">{q.message}</bdi>)
+                        (<bdi dir="auto">{serverText(q.message, q.message_l10n, lang)}</bdi>)
                       </>
                     )}
                   </span>
@@ -198,13 +200,13 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
         </p>
       )}
       {/* [infra-S3] the Kerberos short-name code is said by the bind dialog in the reader's language */}
-      {otherWarnings(p.warnings).length > 0 && (
+      {notes.length > 0 && (
         <Notice tone="warning">
           <b>{ti('f0.bind.warnings')}</b>
           <ul className="m-0 ps-5">
-            {otherWarnings(p.warnings).map((w, i) => (
-              <li key={i}>
-                <bdi dir="auto">{w}</bdi>
+            {notes.map((w, i) => (
+              <li key={i} data-testid="preview-warning">
+                <bdi dir="auto">{serverText(w.text, w.l10n, lang)}</bdi>
               </li>
             ))}
           </ul>

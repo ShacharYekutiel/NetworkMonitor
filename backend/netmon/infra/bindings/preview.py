@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from netmon.infra import kinds
-from netmon.infra.bindings import resolve, version
+from netmon.infra.bindings import preview_texts, resolve, version
 from netmon.infra.collector.interface import (
     CollectFailure,
     CredentialHandle,
@@ -283,6 +283,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
                         "variant": None,
                         "status": "unsupported_version",
                         "message": f"not supported on {ver}",
+                        "message_l10n": preview_texts.message_l10n(f"not supported on {ver}"),
                         "right_to_grant": None,
                         "rows": 0,
                     }
@@ -312,6 +313,8 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
                     "variant": rq.variant,
                     "status": res.status,
                     "message": clip_message(res.message),
+                    # [win-preview] the preview's own text in en / he (null for a remote one)
+                    "message_l10n": preview_texts.message_l10n(clip_message(res.message)),
                     "right_to_grant": right_to_grant(rq.kind, rq.fields, q.get("grant"))
                     if res.status == "denied"
                     else None,
@@ -381,6 +384,18 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         support = version.support(
             phases, probe.version, inp.support.today, inp.support.notice_days, facts=probe.facts
         )
+    all_warnings = (
+        warnings
+        + list((vsphere_block or {}).pop("warnings", []))
+        + list((storage_block or {}).pop("warnings", []))
+        + list((winrm_block or {}).pop("warnings", []))
+        + list((cluster_block or {}).pop("warnings", []))
+        + list((sql_block or {}).pop("warnings", []))
+        + list((exchange_block or {}).pop("warnings", []))
+        + list((sharepoint_block or {}).pop("warnings", []))
+    )
+    blocks = (vsphere_block, storage_block, winrm_block, cluster_block, sql_block,
+              exchange_block, sharepoint_block)  # fmt: skip
     return {
         "template_id": meta["id"],
         "template_version": meta["version"],
@@ -398,14 +413,10 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         "views": [v["id"] for v in snap.get("views") or []],
         "dashboards": [d["id"] for d in snap.get("dashboards") or []],
         "collection_status_sensor": inp.collection_status_sensor,
-        "warnings": warnings
-        + list((vsphere_block or {}).pop("warnings", []))
-        + list((storage_block or {}).pop("warnings", []))
-        + list((winrm_block or {}).pop("warnings", []))
-        + list((cluster_block or {}).pop("warnings", []))
-        + list((sql_block or {}).pop("warnings", []))
-        + list((exchange_block or {}).pop("warnings", []))
-        + list((sharepoint_block or {}).pop("warnings", [])),
+        "warnings": all_warnings,
+        # [win-preview] aligned with `warnings` (api.md); the API recomputes it after adding its
+        # own lines (`api/bindings.py` `_preview`)
+        "warnings_l10n": preview_texts.warnings_l10n(all_warnings, snap, blocks),
         "vsphere": vsphere_block,  # [infra-S1] S1-14: null for every other template
         "storage": storage_block,  # [infra-S2] S2-09: null for every other template
         "winrm": winrm_block,  # [infra-S3] S3-09: null for templates of another source
