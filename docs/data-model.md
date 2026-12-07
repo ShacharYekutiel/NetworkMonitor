@@ -7434,6 +7434,20 @@ value}` with `op` ∈ `equals`, `ne`, `in`, `not_in`, `regex`, `prefix`, `gt`, `
 `not_in`) or `{param: key}`; `regex` RE2 ≤ 200 — `invalid regex: …`; ≤ 20 rules per list, ≤ 10 lists. `max` above the
 installation's `infra_set_max_instances` is clamped at bind (with a note in the preview), not an error (portability).
 
+**[win-preview] Two optional keys (present in the normalised form only when declared; other digests unchanged):**
+- an **`exclude` rule may carry `unless: {param: <boolean param>}`** — `unless needs a boolean param` otherwise
+  (`invalid value: must be {param: <a boolean param>}` / the param-type message). The binding snapshot resolves it
+  (`resolve.gate_rules`): while the param is true the rule is dropped, otherwise it is kept **without** the key — the
+  snapshot, the preview, the sync and `InstanceSet.template_exclude` only ever see plain rules. Changing the param
+  (binding params patch, upgrade) re-resolves the snapshot, so the set's rules follow.
+- **`label_alt: [{when: [rule …], label: l10n}]`** (1–4 entries; `when` ≥ 1 rule, all must match; first matching entry
+  wins) — a readable label for rows whose `label` field is not one. In `label` (1–128 per language) `{Field}` is a row
+  field's text and `{Field:size}` a byte count as `614 MB` / `1.5 GB` / `100 GB` (binary units; one decimal below 10;
+  `?` when not a number); `unknown field: X`, `unknown format: X`. The label is rendered in the language of the
+  binding's creator (as its instance sensor names; the bind preview: the reader's) and stored as the instance label
+  (data, one language, ≤ 256). A label change renames the instance sensor under rule 5 of the sync (only a sensor that
+  still has the template's name).
+
 **Rule values and YAML booleans (ratified, IT-X11 4d54899).** An author who writes a rule value as a bare `on` /
 `off` / `yes` / `no` (any case) gets a YAML boolean; the loader keeps the author's text: the normalised rule gains
 **`value_text`** (a string; for `in` / `not_in` a list aligned with `value`, `null` for items written otherwise).
@@ -8632,7 +8646,7 @@ S3 templates). `used_pct` is a channel, not an attribute.
 
 | Set | key | label | attributes | sensor |
 |---|---|---|---|---|
-| `volumes` | `DeviceID` (volume GUID path) | `Name` (drive letter or mount path) | `Label`, `FileSystem`, `Capacity`, `FreeSpace` | `used_pct` 85 / 95, `free`, `days_to_full`; missing → warning |
+| `volumes` | `DeviceID` (volume GUID path) | `Name` (drive letter or mount path; v3: `label_alt` for a volume without either) | `Label`, `FileSystem`, `Capacity`, `FreeSpace` | `used_pct` 85 / 95, `free`, `days_to_full`; missing → warning |
 | `services` | `Name` | `DisplayName` | `StartMode`, `DelayedAutoStart`, `State`, `ProcessId` (`track: event` on `State`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
 | `nics` | adapter `Name` | adapter `Name` | `CurrentBandwidth` | throughput / errors for adapters with a bandwidth (auto-add `CurrentBandwidth gt 0`, ≤ 32) |
 
@@ -8644,6 +8658,18 @@ after 30 s while the queries after it answered at once. `cpu` already reads `_To
 own `timeout_s` (the schema default when a query gives none, `schema2.QUERY_TIMEOUT_DEFAULT_S`), not a constant of
 the collector or the preview. A changed query timeout is not an "only adds" upgrade: an existing binding gets it when
 its upgrade is applied.
+
+**`windows_server` v3, volumes without a drive letter (same release).** A volume with neither a drive letter nor a
+mount folder (System Reserved, Recovery, EFI; its WMI `Name` is its GUID path `\\?\Volume{…}\`) was named by that
+path ("Volume \\?\Volume{0bb8…}\"). v3: new param **`include_volumes_without_letter`** (boolean, default **false**);
+the `volumes` set excludes `Name` prefix `\\?\Volume{` `unless` the param is true, and names such a volume through
+`label_alt`: its volume label and size ("Recovery (614 MB)"), else "without a letter (100 MB)" / "ללא אות (100 MB)"
+(sensor "Volume without a letter (100 MB)" / "כונן ללא אות (100 MB)"). The instance **key stays `DeviceID`** (the
+GUID path), so history is kept. **Existing bindings** upgraded to v3 (not an "only adds" upgrade: the set changed)
+take the default: their GUID-named instances become excluded rows — at the next sync they are marked missing
+(`present = false`) and their sensors follow the set's `missing_policy` (`warning`, "Instance no longer present");
+nothing is deleted. Setting the param to true brings them back present, renamed to the readable label (their
+sensors too, while they still have the template's name).
 
 **AD import binds without a dry run** (c940da6): templates chosen in the import are bound to the created / linked
 devices with their default params and no per-device dry run (the S1 host-import rule; up to 100 servers per
