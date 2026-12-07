@@ -781,6 +781,7 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     infra_ad_import_max: 5000,
     infra_param_list_max_items: 64,
     infra_cluster_node_retry_s: 300,
+    infra_winrm_perf_timeout_s: 60,
     infra_collect_threads_winrm: null,
     settings_automatic: {
       infra_collect_concurrency: { value: 64, active: true },
