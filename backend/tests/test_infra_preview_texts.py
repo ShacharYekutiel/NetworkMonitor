@@ -49,7 +49,25 @@ LINES = [
     "Azure SQL is not in scope: the instance is read best effort",
     "The Exchange organisation could not be read: no LDAP answer",
     "intranet__web: not encrypted: plain HTTP (no credentials are sent)",
+    # servers/cluster_bind.py: named constants (the scanner below reads literals only)
+    "The cluster's own properties (MSCluster_Cluster) are not readable with read-only cluster "
+    "access, as expected: the cluster's FQDN and functional level are not shown and the quorum "
+    "type is derived from the witness resource. Monitoring does not need them.",
 ]
+
+
+def test_cluster_bind_warnings_have_hebrew() -> None:
+    """The two cluster-bind notes of the owner's DAG preview are constants (not literals the
+    scanner sees): both match their template, and the per-service entry is the read-only one."""
+    from netmon.infra.servers import cluster_bind as cb
+
+    for w in (cb.CLASS_DENIED_WARNING, cb.CLUSSVC_HIDDEN_WARNING):
+        [got] = pt.warnings_l10n([w])
+        assert got is not None and got["en"] == w and HEBREW.search(got["he"]), w
+    rights = cb.CLUSSVC_HIDDEN_WARNING.split("(A;;", 1)[1].split(";", 1)[0]
+    # SDDL rights are two-letter tokens: CC query config, LC query status, RC read control only
+    # (never RP / WP — start / stop on a service —, DT, DC, CR, SD, WD, WO; LO, SW not needed)
+    assert [rights[i : i + 2] for i in range(0, len(rights), 2)] == ["CC", "LC", "RC"]
 
 
 @pytest.mark.parametrize("line", LINES)
