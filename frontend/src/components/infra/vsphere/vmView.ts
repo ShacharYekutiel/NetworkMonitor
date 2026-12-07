@@ -4,6 +4,7 @@
 import {
   OBJECT_SORTS,
   OBJECT_STATUSES,
+  VM_KINDS,
   VM_POWER,
   VSPHERE_CONDITIONS,
   type InfraObject,
@@ -11,6 +12,7 @@ import {
   type ObjectSort,
   type ObjectStatus,
   type SortDir,
+  type VmKindQuery,
   type VmPower,
   type VsphereCondition,
 } from '../../../api/infraVsphere';
@@ -40,6 +42,9 @@ export type VmFilters = {
   status: ObjectStatus | null;
   promoted: boolean | null;
   removed: RemovedMode;
+  /** [1.9] owner round §4: VMs (default, as the vCenter card counts), templates or both. For this
+   *  visit only: `infra.vms.view` has no such key (data-model § Preferences). */
+  kind: VmKindQuery;
 };
 
 export const EMPTY_FILTERS: VmFilters = {
@@ -53,6 +58,7 @@ export const EMPTY_FILTERS: VmFilters = {
   status: null,
   promoted: null,
   removed: 'hide',
+  kind: 'vm',
 };
 
 export type VmSort = { field: ObjectSort; dir: SortDir };
@@ -167,6 +173,7 @@ export function normalizeView(raw: unknown): VmView | undefined {
       status,
       promoted,
       removed,
+      kind: 'vm',
     },
     sort,
     hidden,
@@ -219,6 +226,8 @@ export function filtersFromSearch(params: URLSearchParams, base: VmFilters): VmF
   const removed = params.get('removed');
   if ((REMOVED_MODES as readonly string[]).includes(removed ?? ''))
     out.removed = removed as RemovedMode;
+  const kind = params.get('vm_kind');
+  if ((VM_KINDS as readonly string[]).includes(kind ?? '')) out.kind = kind as VmKindQuery;
   return out;
 }
 
@@ -233,7 +242,8 @@ export const hasFilters = (f: VmFilters, q: string) =>
   f.condition !== null ||
   f.status !== null ||
   f.promoted !== null ||
-  f.removed !== 'hide';
+  f.removed !== 'hide' ||
+  f.kind !== 'vm';
 
 /** Page size of the list (the contract allows 25–500). */
 export const VM_PAGE_SIZE = 200;
@@ -253,6 +263,7 @@ export function buildObjectQuery(f: VmFilters, q: string, sort: VmSort): ObjectQ
   if (f.status) out.status = f.status;
   if (f.promoted !== null) out.promoted = f.promoted ? 'true' : 'false';
   if (f.removed !== 'hide') out.removed = f.removed;
+  if (f.kind !== 'vm') out.vm_kind = f.kind; // `vm` is the server's default
   out.sort = sort.field;
   out.dir = sort.dir;
   out.limit = VM_PAGE_SIZE;

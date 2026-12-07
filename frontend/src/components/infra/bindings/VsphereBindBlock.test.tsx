@@ -96,7 +96,7 @@ const vsPreview = (extra: Partial<VspherePreview> = {}): VspherePreview => ({
     },
   ],
   tags_available: false,
-  inventory: { vm: 812, host: 5, cluster: 1, datastore: 6 },
+  inventory: { vm: 812, template: 6, host: 5, cluster: 1, datastore: 6 },
   ...extra,
 });
 const bindPreview = (vs: VspherePreview): BindingPreview => ({
@@ -266,7 +266,9 @@ describe('[infra-S1] S1-F2 bind dialog', () => {
     expect(within(dlg).getByTestId('vs-bind-about')).toHaveTextContent(
       'VMware vCenter Server 8.0.3',
     );
-    expect(within(dlg).getByTestId('vs-bind-inventory')).toHaveTextContent('812 virtual machines');
+    expect(within(dlg).getByTestId('vs-bind-inventory')).toHaveTextContent(
+      'Found 812 virtual machines, 6 templates, 5 hosts',
+    );
     expect(within(dlg).getByTestId('vs-bind-notags')).toBeInTheDocument();
     expect(within(dlg).getByTestId('vs-priv-state')).toHaveAttribute('data-state', 'read_only');
     expect(within(dlg).queryByTestId('vs-bind-accept')).toBeNull();
@@ -524,6 +526,9 @@ describe('[infra-S1] S1-F2 bind dialog', () => {
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByTestId('vs-bind');
     expect(within(dlg).getByText('שרתי ESXi')).toBeInTheDocument();
+    expect(within(dlg).getByTestId('vs-bind-inventory')).toHaveTextContent(
+      'נמצאו 812 מכונות וירטואליות, 6 תבניות, 5 שרתים מארחים',
+    );
     expect(within(dlg).getByTestId('vs-bind-accept')).toHaveTextContent(
       'לחשבון הזה יש יותר מהרשאות קריאה',
     );
