@@ -8,6 +8,7 @@ the bind-time node choice), `seed_not_cluster_node`; `ClusterSource` list / one 
 (relation, fact only, neither; filter and sort; statement count per page unchanged) and
 `CollectionState.via_device_*`."""
 
+# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -84,6 +85,70 @@ def test_about_and_not_member() -> None:
     assert about is None and err["reason"] == "denied"  # type: ignore[index]
 
 
+def test_about_when_the_cluster_class_is_denied() -> None:
+    """Owner finding 1: MSCluster_Cluster is denied to a read-only cluster account. The seed is
+    a member when it lists the nodes; `about` then has the cluster device's name, no FQDN or
+    functional level, and the quorum type from the core witness resource."""
+    denied = QueryResult(
+        "cluster", 0, "denied", message="The WMI provider returned an 'access denied' error."
+    )
+    nodes = QueryResult("nodes", 0, "ok", rows=[{"Name": "N1"}, {"Name": "N2"}])
+    res = QueryResult("resources", 0, "ok", rows=[
+        {"Name": "Cluster Name", "Type": "Network Name", "CoreResource": True},
+        {"Name": "File Share Witness", "Type": "File Share Witness", "CoreResource": True},
+        {"Name": "Data", "Type": "Physical Disk", "CoreResource": False},
+    ])  # fmt: skip
+    os_res = QueryResult("os", 0, "ok", rows=[{"Version": "10.0.20348"}])
+    about, err = cluster_bind.about_of(denied, os_res, 2, nodes_res=nodes, resources_res=res,
+                                       fallback_name="DAG01")  # fmt: skip
+    assert err is None and about == {"name": "DAG01", "fqdn": None, "functional_level": None,
+                                     "quorum_type": "File Share Witness",
+                                     "os_version": "10.0.20348", "node_count": 2}  # fmt: skip
+    disk = QueryResult(
+        "resources", 0, "ok", rows=[{"Type": "Physical Disk", "CoreResource": "true"}]
+    )
+    assert (
+        cluster_bind.about_of(denied, None, 2, nodes_res=nodes, resources_res=disk)[0][
+            "quorum_type"
+        ]
+        == "Disk Witness"
+    )
+    none = QueryResult("resources", 0, "ok", rows=[{"Type": "Network Name", "CoreResource": True}])
+    assert (
+        cluster_bind.about_of(denied, None, 2, nodes_res=nodes, resources_res=none)[0][
+            "quorum_type"
+        ]
+        == cluster_bind.NO_WITNESS
+    )
+    assert cluster_bind.about_of(denied, None, 2, nodes_res=nodes)[0]["quorum_type"] is None
+    for not_member in (
+        QueryResult("nodes", 0, "not_present"),
+        QueryResult("nodes", 0, "ok", rows=[]),
+    ):
+        with pytest.raises(ApiError):
+            cluster_bind.about_of(denied, None, 0, nodes_res=not_member)
+    about, err = cluster_bind.about_of(
+        denied, None, 0, nodes_res=QueryResult("nodes", 0, "timeout")
+    )
+    assert about is None and err["reason"] == "denied"  # type: ignore[index]
+    # a cluster readable with full access: its own QuorumType wins
+    ok = QueryResult(
+        "cluster", 0, "ok", rows=[{"Name": "C", "QuorumType": "Node and File Share Majority"}]
+    )
+    assert (
+        cluster_bind.about_of(ok, None, 1, resources_res=res)[0]["quorum_type"]
+        == "Node and File Share Majority"
+    )
+
+
+def test_created_nodes_dns_suffix() -> None:
+    from netmon.infra.servers import cluster as cs
+
+    assert cs._node_host("node2", "clu.corp.example") == "node2.corp.example"
+    assert cs._is_dns_name("node1.corp.example") and not cs._is_dns_name("192.0.2.1")
+    assert not cs._is_dns_name("node1") and not cs._is_dns_name("2001:db8::1")
+
+
 @requires_db
 async def test_bind_body_dry_run_apply_and_endpoints(rt: Any, servers: httpx.AsyncClient) -> None:
     admin = servers
@@ -143,6 +208,10 @@ async def test_bind_body_dry_run_apply_and_endpoints(rt: Any, servers: httpx.Asy
     out = r.json()
     assert (out["created"], out["linked"], out["skipped"]) == (1, 1, 0)
     node2 = next(n["device_id"] for n in out["source"]["nodes"] if n["name"] == "node2")
+    # no cluster FQDN was read (MSCluster_Cluster denied to read-only access): the created node
+    # takes the DNS suffix of the seed (an address here), else of the cluster device
+    host = (await _q(rt, "SELECT host FROM devices WHERE id = :d", d=node2))[0].host
+    assert host == "node2.example.test", host
     assert out["source"]["node_order"] == [seed["id"], node2]
     await admin.post("/api/users", json={"username": "vic", "password": "pw-vic-secret",
                                          "role": "viewer"})  # fmt: skip

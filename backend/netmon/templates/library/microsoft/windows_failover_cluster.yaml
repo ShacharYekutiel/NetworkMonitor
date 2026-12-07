@@ -63,22 +63,31 @@ queries:
     name: {en: "Cluster", he: "אשכול"}
     interval_s: 300
     timeout_s: 60
+    # MSCluster_Cluster is DENIED as a whole to a `Grant-ClusterAccess -ReadOnly` account (the owner's
+    # 3-node cluster, 2026-12-07: "The WMI provider returned an 'access denied' error"; `-Property Name`
+    # alone is denied too, so no narrower select helps). No sensor, set or rollup reads it: only the bind
+    # (cluster name, FQDN, functional level, quorum type in the preview and the cluster's facts) uses it
+    # when the account may read it; otherwise the bind derives what it can from `nodes` and `resources`
+    # (servers/cluster_bind.about_of). QuorumPath / QuorumTypeValue are no longer asked (nothing read them).
+    grant:
+      en: "Full cluster access (Grant-ClusterAccess -Full). Not needed: monitoring reads nodes, roles and resources with read-only access; only the cluster's FQDN, functional level and quorum type are shown with full access"
+      he: "גישה מלאה לאשכול (Grant-ClusterAccess -Full). לא נדרש: הניטור קורא צמתים, תפקידים ומשאבים בגישת קריאה; רק ה-FQDN, הרמה הפונקציונלית וסוג הקוורום מוצגים בגישה מלאה"
     variants:
       # 2012 R2: no ClusterFunctionalLevel (it came with rolling upgrades in 2016). Asking for a
-      # property a class lacks fails the whole query, which would turn the quorum sensor red.
+      # property a class lacks fails the whole query.
       # Bounded above: the FIRST variant whose `when` matches is chosen (version.choose_variant).
       - when: {version: ">=6.3,<10.0"}
         verified: false
         kind: wmi_class
         namespace: root/MSCluster
         class: MSCluster_Cluster
-        properties: [Name, Fqdn, QuorumType, QuorumTypeValue, QuorumPath, DynamicQuorumEnabled, WitnessDynamicWeight]
+        properties: [Name, Fqdn, QuorumType]
       - when: {version: ">=10.0"}
         verified: false
         kind: wmi_class
         namespace: root/MSCluster
         class: MSCluster_Cluster
-        properties: [Name, Fqdn, QuorumType, QuorumTypeValue, QuorumPath, DynamicQuorumEnabled, ClusterFunctionalLevel, WitnessDynamicWeight]
+        properties: [Name, Fqdn, QuorumType, ClusterFunctionalLevel]
   - id: nodes
     name: {en: "Nodes", he: "צמתים"}
     interval_s: 60
@@ -185,7 +194,12 @@ queries:
 sensors:
   - id: quorum
     name: {en: "Cluster quorum", he: "קוורום האשכול"}
-    query: cluster
+    # read from MSCluster_Node (readable with read-only cluster access), not MSCluster_Cluster (denied
+    # to it): the votes the nodes hold now (DynamicWeight: dynamic quorum takes a down node's vote away)
+    # against the votes configured (NodeWeight). The witness's state is the `witness_not_online` rollup
+    # (MSCluster_Resource). Dynamic quorum on/off, the witness's own vote and the functional level are
+    # MSCluster_Cluster properties: not read (full cluster access only).
+    query: nodes
     availability: true
     channels:
       - key: readable
@@ -193,15 +207,12 @@ sensors:
         compute: {op: count}
         down_min: 1
         primary: true
-      - key: dynamic_quorum
-        name: {en: "Dynamic quorum", he: "קוורום דינמי"}
-        compute: {op: value_map, field: DynamicQuorumEnabled, map: {"1": 1, "true": 1, "0": 0, "false": 0}, default: 0}
-      - key: witness_weight
-        name: {en: "Witness vote", he: "קול ה-Witness"}
-        compute: {op: first, field: WitnessDynamicWeight}
-      - key: functional_level
-        name: {en: "Functional level", he: "רמה פונקציונלית"}
-        compute: {op: first, field: ClusterFunctionalLevel}
+      - key: node_votes
+        name: {en: "Node votes", he: "קולות צמתים"}
+        compute: {op: sum, field: DynamicWeight}
+      - key: configured_votes
+        name: {en: "Configured node votes", he: "קולות צמתים מוגדרים"}
+        compute: {op: sum, field: NodeWeight}
   - id: cluster_events
     name: {en: "Cluster events", he: "אירועי האשכול"}
     query: cluster_events
