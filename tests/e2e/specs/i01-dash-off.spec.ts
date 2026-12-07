@@ -248,7 +248,7 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
-          a = (await bodyDump(today)).map(relTime).map(asNow);
+          a = (await bodyDump(today)).map(relTime).map(route === '/' ? (l: string) => l : asNow); // '/' has no breadcrumb; its heading is unchanged
           b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
           if (JSON.stringify(a) === JSON.stringify(b)) break;
         }
