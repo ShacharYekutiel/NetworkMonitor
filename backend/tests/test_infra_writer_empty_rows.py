@@ -106,3 +106,32 @@ def test_which_shipped_sensors_change() -> None:
         "windows_server.eventlog_application",
         "windows_server.eventlog_system",
     ], changed
+
+
+# owner finding 7 (ONTAP 9.12.1P5): one failing query never puts an unrelated sensor in error
+def test_a_failed_job_does_not_hide_a_query_that_answered() -> None:
+    from netmon.infra.collector.interface import CollectError
+
+    res = CollectResult(
+        "j", "storage_api", 1, "2026-12-04T10:00:00Z", "2026-12-04T10:00:01Z", "failed",
+        results=[QueryResult("ems", 7, "error", message="HTTP 400: bad time"),
+                 QueryResult("about", 7, "ok", rows=[{"name": "c1"}])],
+        error=CollectError("query", "protocol", "HTTP 400: bad time"),
+    )  # fmt: skip
+    chans = [{"key": "reachable", "compute": {"op": "count"}, "down_min": 1}]
+    t = writer.Target(1, "sensor", "about", 7, {"id": "cluster", "channels": chans})
+    ev = writer.evaluate_target(t, writer.WriteItem(res, [t]), [_row("reachable")], {})
+    assert ev.ok and ev.status == "up" and "bad time" not in ev.message, ev
+    # the failed query's own sensor: "No data: collection failed (<why>)", as before
+    t2 = writer.Target(2, "sensor", "ems", 7, {"id": "ems", "channels": chans})
+    ev2 = writer.evaluate_target(t2, writer.WriteItem(res, [t2]), [_row("reachable")], {})
+    assert (
+        ev2.status == "unknown" and ev2.message == "No data: collection failed (HTTP 400: bad time)"
+    )
+    # a job that failed before any query (no result of this query): as before
+    res3 = CollectResult(
+        "j", "storage_api", 1, "2026-12-04T10:00:00Z", "2026-12-04T10:00:01Z", "failed",
+        results=[], error=CollectError("connect", "timeout", "connect timed out"),
+    )  # fmt: skip
+    ev3 = writer.evaluate_target(t, writer.WriteItem(res3, [t]), [_row("reachable")], {})
+    assert ev3.status == "unknown" and "connect timed out" in ev3.message, ev3

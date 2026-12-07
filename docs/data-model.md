@@ -7174,6 +7174,14 @@ as a whole, the member sensors of that (device, source) are set:
 - otherwise: `unknown` "No data: collection failed" when `infra_unknown_on_collection_failure` (ON, protection), so
   only the collection-status sensor alerts; `down` when it is OFF.
 
+**One failing query never puts an unrelated sensor in error (ONTAP 9.12.1P5 round, finding 7, 2026-12-07).** "Fails
+as a whole" applies only to the sensors whose query has no answer in the result or failed with it. A sensor whose
+query answered `ok` in the same result (run in the job, or served from the collector cache) is evaluated on its own
+rows. And a job whose run queries all failed while cached ones answered is `partial`, not `failed` (the collection
+state and the status sensor read "Some queries failed: …"). Before, a job that ran only EMS (every other ONTAP query
+was still cached) failed with EMS's 400 and the cached `about` result was written as "No data: collection failed
+(<EMS's error>)" on the Cluster sensor.
+
 **Ratified as built (F0-08, 3ec31b9):** grouping is "in effect" per device exactly as [grouping] decides it (it is ON
 by default, so the common case is `down` + one grouped message; tests of the `unknown` branch turn grouping off for
 the device). Back-off counts only `auth_failed` (never timeouts or `no_credentials`); the global pause counts the

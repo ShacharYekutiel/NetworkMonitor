@@ -632,12 +632,15 @@ def evaluate_target(
 
             ev.message = f"{ev.message}; {UNKNOWN_TEXT}" if ev.message else UNKNOWN_TEXT
         return ev
-    if failed:
+    q = query_result(res, t.binding_id, t.query_id)
+    if failed and (q is None or q.status != "ok"):
+        # the job failed (before this target's query answered, or with it): "No data" as before;
+        # a query that did answer is evaluated on its own result — one failing query never puts
+        # an unrelated sensor in error (owner's ONTAP 9.12.1P5 round, finding 7)
         msg = f"No data: collection failed ({err})"
         return (
             _no_data(msg, at, channel_rows) if unknown_on_failure else _down(err, at, channel_rows)
         )
-    q = query_result(res, t.binding_id, t.query_id)
     if q is None:
         return _no_data("No data: the query did not run", at, channel_rows)
     if q.status == "unsupported_version":
