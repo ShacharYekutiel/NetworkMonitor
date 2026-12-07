@@ -245,6 +245,22 @@ In addition, on the cluster:
 - Never grant `-Full` cluster access. NetworkMonitor treats full access as able to change the cluster, and stops
   collecting until the risk is accepted.
 
+- **Let the account see the cluster service.** `Win32_Service` lists a service only when the service's **own**
+  security descriptor lets the account read it; the `SCMANAGER` change of section 3 does not cover that. A
+  remote non-administrator is neither *Interactive* (IU) nor *Service* (SU), so a service without a read ACE for
+  Authenticated Users or the account is silently left out: no error, 0 rows. If the bind preview says
+  "The cluster service (ClusSvc) is not listed", run on **every node**, as an administrator:
+  `sc.exe sdshow ClusSvc`, then `sc.exe sdset ClusSvc "<the same SDDL with (A;;CCLCSWLOCRRC;;;<account SID>)
+  added to the D: part>"` (query config / status / interrogate and read control only — no start, stop or
+  change). Until then the sensor "Cluster service stopped" warns that the service is not visible, and the
+  `windows_server` hint "cluster member" (also read from ClusSvc) stays off.
+- **Cluster events** come from each node's **System** log (source `Microsoft-Windows-FailoverClustering`, errors
+  and warnings). The account must be in **Event Log Readers** on every node (section 2), else Windows returns no
+  rows, silently. A healthy cluster often has none in the first look-back (15 minutes, setting
+  `infra_eventlog_lookback_s`): 0 events in the preview is normal.
+- **Cluster disks and shared volumes**: a cluster without shared storage (an Exchange DAG, for example) has no
+  cluster disk and no CSV: 0 rows is expected there.
+
 What read-only cluster access does **not** show: Windows denies the cluster's own object (the WMI class
 `MSCluster_Cluster`) as a whole to a read-only account. The bind preview then lists the query "Cluster" as
 *Access denied* and says so in its notes; this is expected. Monitoring does not need it: nodes, votes, roles,

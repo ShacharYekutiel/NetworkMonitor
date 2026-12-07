@@ -502,6 +502,32 @@ async def test_the_cluster_class_is_denied_to_read_only_access(
     assert (await _rows(cl, n1, "MSCluster_Cluster", ["Name"]))[0]["Name"] == "QA-CL-01"
 
 
+# ------------------------------------------------------------------ ClusSvc not visible (finding 3)
+async def test_clussvc_hidden_by_its_own_service_descriptor(winrm_cluster_sim: Any) -> None:
+    """Owner finding 3: after the SCM SDDL fix other services come back but `cluster_service`
+    stays at 0 rows. Win32_Service lists only the services whose OWN security descriptor lets
+    the caller query them; a network logon of a non-administrator is neither Interactive nor
+    Service, so a service without an Authenticated Users (or account) read ACE is silently left
+    out — no fault, 0 rows. The simulator's `clussvc_hidden` does that; an administrator still
+    sees it."""
+    cl = winrm_cluster_sim
+    cl.scenario("clussvc_hidden", hidden=True)
+    kind, fields = _template_queries()["cluster_service"]
+    for profile, want in (("cluster_read", []), ("domain_admin", ["ClusSvc"])):
+        s = await _session(cl, cl.nodes[0], profile)
+        try:
+            out = await _run(s, kind, fields)
+        finally:
+            await s.close()
+        assert out.status == "ok" and [r["Name"] for r in out.rows] == want, (profile, out.rows)
+    cl.scenario("clussvc_hidden", hidden=False)
+    s = await _session(cl, cl.nodes[0])
+    try:
+        assert [r["Name"] for r in (await _run(s, kind, fields)).rows] == ["ClusSvc"]
+    finally:
+        await s.close()
+
+
 # ------------------------------------------------------------------ cluster access (IT.9.5, IT.9.9-4)
 async def _privileges(cl: Any, profile: str, node: int = 0) -> dict[str, Any]:
     s = await _session(cl, cl.nodes[node], profile)

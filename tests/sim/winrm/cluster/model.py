@@ -611,6 +611,13 @@ def set_sd(state: dict[str, Any], prop: str | None = "", readable_by: str | None
     return {"property": state["sd"]["property"], "readable_by": state["sd"]["readable_by"]}
 
 
+def clussvc_hidden(state: dict[str, Any], hidden: bool = True) -> dict[str, Any]:
+    """ClusSvc's own service security descriptor without a read ACE for the account (owner finding 3):
+    Win32_Service silently leaves the service out for every account but an administrator, on every node."""
+    state["clussvc_hidden"] = bool(hidden)
+    return {"clussvc_hidden": state["clussvc_hidden"]}
+
+
 def set_class_access(state: dict[str, Any], cls: str, readable_by: str = "all") -> dict[str, Any]:
     """`readable_by`: `all` (every account that may read root/MSCluster) | `full` (only full cluster access;
     others get the WMI provider's access denied — the real MSCluster_Cluster)."""
@@ -644,6 +651,7 @@ SCENARIOS: dict[str, Callable[..., Any]] = {
     "fail_resource": fail_resource, "restore_resource": restore_resource, "lose_witness": lose_witness,
     "evict": evict, "add_node": add_node, "clussvc": clussvc, "add_event": add_event, "set_aces": set_aces,
     "grant": grant, "set_sd": set_sd, "set_instances": set_instances, "set_class_access": set_class_access,
+    "clussvc_hidden": clussvc_hidden,
 }  # fmt: skip
 
 

@@ -171,6 +171,8 @@ queries:
   - id: cluster_service
     name: {en: "Cluster service", he: "שירות האשכול"}
     each_node: true  # every member node's own job (IT.9.1)
+    # ClusSvc is listed by Win32_Service only when its own service descriptor lets the account
+    # query it (sc.exe sdshow ClusSvc); otherwise 0 rows, no fault (owner finding 3)
     interval_s: 120
     timeout_s: 60
     variants:
@@ -412,6 +414,13 @@ rollups:
         compute: {op: count_where, where: {field: State, op: ne, value: Running}}
         down_max: 0
         primary: true
+      # owner finding 3 (DAG preview): Win32_Service silently leaves ClusSvc out when the service's
+      # own security descriptor gives the account no read ACE (a remote non-admin is neither
+      # Interactive nor Service): the set stays empty and "0 stopped" alone would read green
+      - key: visible
+        name: {en: "Nodes where the service is visible", he: "צמתים שבהם השירות גלוי"}
+        compute: {op: count}
+        warning_min: 1
 views:
   - id: nodes
     title: {en: "Nodes", he: "צמתים"}
