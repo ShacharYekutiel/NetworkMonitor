@@ -3,8 +3,8 @@
 // simulator (tests/sim/winrm/cluster: three nodes of a 2022 cluster on their own 127.0.0.x addresses, the account
 // `cluster_read`, Basic over HTTPS with the test CA), he / en at 1280 / 390:
 // - the bind dialog of the cluster's service device offers `windows_failover_cluster` with the seed picker (server
-//   devices with a WinRM binding); the dry run reads the cluster through the seed only: name / FQDN, node count,
-//   functional level, the three nodes with their state and their match by name — the two existing node devices
+//   devices with a WinRM binding); the dry run reads the cluster through the seed only: name (the device's:
+//   MSCluster_Cluster is denied to read-only access), node count, quorum from the witness, the three nodes with their state and their match by name — the two existing node devices
 //   proposed `link`, the missing one `create` —, the group, the optional `windows_server` binding, the set counts;
 // - apply with the node choice → after the first collection the existing devices are linked and the missing node is
 //   created in the chosen group (a per-node override `skip` is honoured); the cluster card lists the nodes;
@@ -137,7 +137,11 @@ for (const [lang, width, skipN2] of [['en', 1280, true], ['he', 390, false]] as 
       cluster: { seed_device_id: dev[N(1)] },
     });
     expect(api.cluster.seed_device_id).toBe(dev[N(1)]);
-    expect(api.cluster.about).toMatchObject({ name: cl!.name, node_count: 3, os_version: '10.0.20348' });
+    // MSCluster_Cluster is denied to the read-only account (owner's DAG preview, finding 1): the name is the cluster
+    // device's, no FQDN / functional level, the quorum from the witness resource; the "Cluster" query is denied
+    expect(api.cluster.about).toMatchObject({ name: cl!.name, fqdn: null, functional_level: null, quorum_type: 'File Share Witness', node_count: 3, os_version: '10.0.20348' });
+    expect(api.queries.find((q: any) => q.id === 'cluster').status).toBe('denied');
+    expect(api.warnings.some((w: string) => w.includes('MSCluster_Cluster'))).toBe(true);
     const proposed = Object.fromEntries(api.cluster.nodes.map((n: any) => [n.name, [n.proposed, n.match?.device_id ?? null]]));
     expect(proposed).toEqual({ [N(1)]: ['link', dev[N(1)]], [N(2)]: ['link', dev[N(2)]], [N(3)]: ['create', null] });
     expect((await admin.get(`/api/devices/${clu}/bindings`)).items ?? []).toEqual([]);
@@ -146,7 +150,7 @@ for (const [lang, width, skipN2] of [['en', 1280, true], ['he', 390, false]] as 
     const dlg = await preview(page, dev[N(1)]);
     const block = dlg.getByTestId('cluster-bind');
     await expect(block).toBeVisible({ timeout: 60_000 });
-    await expect(block.getByTestId('cluster-bind-about')).toContainText(`${cl!.name}.example.test`);
+    await expect(block.getByTestId('cluster-bind-about')).toContainText(cl!.name);
     await expect(block.getByTestId('cluster-bind-about')).toContainText('10.0.20348');
     for (const [name, [prop]] of Object.entries(proposed) as [string, [string, number | null]][]) {
       const row = block.locator(`[data-testid="cluster-node"][data-name="${name}"]`);
@@ -188,7 +192,8 @@ for (const [lang, width, skipN2] of [['en', 1280, true], ['he', 390, false]] as 
     const created = await admin.get(`/api/devices/${n3}`);
     expect(created.group_id).toBe(group);
     expect(created.infra_kind).toBe('server');
-    expect(String(created.host).toLowerCase()).toBe(`${N(3)}.example.test`.toLowerCase());
+    // no cluster FQDN read, and the seed and the cluster device were added by address: no DNS suffix to give it
+    expect(String(created.host).toLowerCase()).toBe(N(3).toLowerCase());
     // the cluster card on the cluster device's page lists the nodes
     await page.goto(`/devices/${clu}`);
     const card = page.getByTestId('cluster-card');
