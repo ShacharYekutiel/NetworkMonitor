@@ -45,6 +45,13 @@ export const normalizeServerTab = (v: unknown): string | null | undefined =>
   typeof v === 'string' && TAB_RE.test(v) ? v : undefined;
 
 /** The device's infra kind while an infra area is ON; null = today's device page. */
+
+/** [1.9] owner round §5: the NetApp ONTAP card shows on a `service` or a `storage` device —
+ * the ONTAP template applies to both (an ONTAP cluster is a storage array). */
+export function showsOntapCard(kind: string | null | undefined): boolean {
+  return kind === 'service' || kind === 'storage';
+}
+
 export function useServerKind(device: object | undefined): InfraKind | null {
   const on = useInfraAreasOn();
   return on && device ? deviceInfraKind(device) : null;
@@ -97,7 +104,7 @@ export function ServerLayout({
       {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device (nothing while the feature is OFF) */}
       {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
       {/* [infra-S2] the NetApp ONTAP card of a cluster device (nothing while the feature is OFF) */}
-      {kind === 'service' && <ClusterCards deviceId={deviceId} />}
+      {showsOntapCard(kind) && <ClusterCards deviceId={deviceId} />}
       {/* [infra-S4] the failover cluster card of a cluster device (nothing while the feature is OFF) */}
       {kind === 'service' && <FailoverClusterCards deviceId={deviceId} />}
       {/* [infra-S3] the Windows server card (nothing while the feature is OFF or without a winrm binding) */}
