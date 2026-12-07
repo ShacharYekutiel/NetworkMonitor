@@ -235,10 +235,15 @@ async def test_vcsim_one_queryperf_for_20_hosts_and_batch_split(vcsim_factory: A
     assert sess.perf_calls == 1  # both queries, 20 hosts: one QueryPerf
     cpu = res.results[0].rows
     assert len(cpu) == 20 and {"moref", "name", "cpu_usage_average"} == set(cpu[0])
-    usage = [r["cpu_usage_average"] for r in cpu]
-    bad = [u for u in usage if u is not None and not 0 <= u <= 100]
-    assert bad == [], bad  # rare on CI (vcsim's random samples): the values are the evidence
-    assert any(r["cpu_usage_average"] for r in cpu)  # hundredths divided by 100
+    # The assertion is about the unit (vSphere reports cpu.usage.average in hundredths of a
+    # percent; the kind divides by 100), not the range: vcsim draws random samples, which can
+    # exceed 100 % (112.09 seen on CI), so a 0..100 bound made this test flaky. Divided values
+    # are non-negative with at most two decimals, and over 20 hosts at least one has a
+    # fraction (an undivided raw sample is always a whole number).
+    usage = [r["cpu_usage_average"] for r in cpu if r["cpu_usage_average"] is not None]
+    assert usage and all(u >= 0 for u in usage), usage
+    assert all(abs(u * 100 - round(u * 100)) < 1e-6 for u in usage), usage
+    assert any(u != int(u) for u in usage), usage  # hundredths divided by 100
     mem = res.results[1].rows
     assert all(r["no_such_average"] is None for r in mem)
     # above the setting: several calls
