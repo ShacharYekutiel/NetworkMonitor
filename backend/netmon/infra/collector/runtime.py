@@ -1658,6 +1658,13 @@ class InfraCollector:
                 }
         if cached:
             result = dataclasses.replace(result, results=[*result.results, *cached])
+            if result.outcome == "failed" and (
+                result.error is None or result.error.step == "query"
+            ):
+                # every query that ran failed, but cached ones answered: the job is partial, not
+                # failed with the failing query's message (owner's ONTAP 9.12.1P5 round,
+                # finding 7: the Cluster sensor showed EMS's 400)
+                result = dataclasses.replace(result, outcome="partial", error=None)
         return result
 
     # ---------------------------------------------------------------- [infra-S7] each_member
