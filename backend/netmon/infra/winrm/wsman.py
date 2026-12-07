@@ -63,6 +63,12 @@ DEFAULT_PORT = {"https": 5986, "http": 5985}
 FAULT_TEXT_MAX = 300
 
 WMI_ACCESS_DENIED = 0x80041003
+# WS-Man's own code for "The WS-Management service cannot process the request. The WMI service
+# returned an 'access denied' error." (ERROR_WSMAN_WMI_SVC_ACCESS_DENIED, 2150859012): how
+# Windows answers a WMI read refused for the caller, e.g. Win32_Service when the Service Control
+# Manager does not let the account enumerate (owner, Server 2025). Same meaning as 0x80041003.
+WSMAN_WMI_SVC_ACCESS_DENIED = 0x80338104
+DENIED_CODES = frozenset({WMI_ACCESS_DENIED, WSMAN_WMI_SVC_ACCESS_DENIED})
 WMI_INVALID_CLASS = 0x80041010
 WMI_INVALID_NAMESPACE = 0x8004100E
 NOT_PRESENT_CODES = frozenset({WMI_INVALID_CLASS, WMI_INVALID_NAMESPACE})
@@ -283,6 +289,25 @@ def _ints(text: str | None) -> list[int]:
     return out
 
 
+def distinct_texts(parts: Iterable[str]) -> list[str]:
+    """The fault's texts without repeats: Windows puts the same sentence in the SOAP Reason and
+    again in the detail's Message (WSManFault / MSFT_WmiError), and the joined text said it twice
+    (owner, Server 2025). A part equal to, or contained in, one already kept is dropped (compared
+    with whitespace collapsed, case-insensitive)."""
+
+    def norm(t: str) -> str:
+        return re.sub(r"\s+", " ", t).strip().casefold()
+
+    kept: list[str] = []
+    for p in parts:
+        n = norm(p)
+        if not n or any(n in norm(k) for k in kept):
+            continue
+        kept = [k for k in kept if norm(k) not in n]  # a longer part replaces one it contains
+        kept.append(p.strip())
+    return kept
+
+
 def fault_of(root: ET.Element, secrets_: Iterable[str] = ()) -> WsmanError | None:
     """The mapped error of a SOAP fault reply (None when the reply holds no fault)."""
     f = root.find(f"{{{NS_SOAP}}}Body/{{{NS_SOAP}}}Fault")
@@ -304,12 +329,12 @@ def fault_of(root: ET.Element, secrets_: Iterable[str] = ()) -> WsmanError | Non
             codes += _ints(el.text)
         elif name == "Message" and (el.text or "").strip():
             messages.append(el.text.strip())
-    text = sanitise(" ".join([reason, *messages]) or "WS-Man fault", secrets_)
+    text = sanitise(" ".join(distinct_texts([reason, *messages])) or "WS-Man fault", secrets_)
     # a provider fault nests the WMI code (0x8004xxxx) inside the WS-Man one (0x8033xxxx)
     wmi = next((c for c in codes if c & 0xFFFF0000 == 0x80040000), None)
     if wmi is None:
         wmi = next((c for c in codes if c >= 0x80000000), None)
-    if WMI_ACCESS_DENIED in codes:
+    if DENIED_CODES.intersection(codes):
         return WsmanError("denied", DENIED_TEXT, code=subcode, wmi_code=WMI_ACCESS_DENIED)
     hit = next((c for c in codes if c in NOT_PRESENT_CODES), None)
     if hit is not None:
