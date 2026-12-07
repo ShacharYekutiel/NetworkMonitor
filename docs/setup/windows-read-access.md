@@ -56,10 +56,10 @@ changes access rights.
 
 The "Automatic services stopped" sensor and the services picker read `Win32_Service`. Behind it, Windows asks the
 **Service Control Manager (SCM)** for the list of services, with the account's own rights. On a default server the
-SCM lets every authenticated user *connect*, but lets only interactive (local) sign-ins *enumerate* the services. A
-remote sign-in such as WinRM, with an account that is not an administrator, therefore gets **access denied**. The
-WinRM connection test and the bind preview say so with "The account may not list the Windows services". CPU, memory,
-volumes and uptime are not affected.
+SCM lets every authenticated user *connect*, but lets only interactive (console or RDP) and service sign-ins
+*enumerate* the services. A remote sign-in such as WinRM, with an account that is not an administrator, therefore
+gets **access denied**. The WinRM connection test and the bind preview say so with "The account may not list the
+Windows services". CPU, memory, volumes and uptime are not affected.
 
 To allow it, add **one access entry (ACE) with read rights only** for the NetworkMonitor account to the SCM's security
 descriptor. Use a domain group that holds the account (for example `NetworkMonitor Readers`), or the account itself.
@@ -73,55 +73,96 @@ descriptor. Use a domain group that holds the account (for example `NetworkMonit
 | `RP` | `SC_MANAGER_QUERY_LOCK_STATUS` | read the SCM's lock status |
 | `RC` | `READ_CONTROL` | read the SCM's security descriptor |
 
+These are exactly the rights the default descriptor already gives interactive and service sign-ins (`IU` and `SU`):
+the entry gives the account no more than a user signed in at the console has.
+
 **Never** put `DC` (create services), `SW` (lock the service database), `WP` (change the boot configuration), `DT`,
 `SD` (delete), `WD` (change permissions), `WO` (change owner), or a generic right (`GA`, `GW`, `GX`, `KA`) in this
-entry. This guide never changes the security of the individual services either: no service can be started,
-stopped or reconfigured through this entry.
+entry. No service can be started, stopped or reconfigured through it.
 
 > **Warning: MERGE the entry into the server's existing descriptor. Never replace the descriptor.** `sc.exe sdset`
 > **replaces the whole descriptor** with the string you give. A string that is missing the existing entries
 > removes the access of Administrators, SYSTEM and the other built-in accounts to the Service Control Manager, and
 > can make the server unmanageable. Always start from the server's own `sdshow` output, and save it first.
 
-On each server, in an **elevated Command Prompt** (in PowerShell, type `sc.exe`, not `sc`: `sc` is the
-`Set-Content` alias there):
+On each server, as an administrator:
 
-1. **Find the SID** of the group or account (read-only):
+1. **Find the SID** of the group or account. *PowerShell* (read-only):
    ```powershell
    (New-Object System.Security.Principal.NTAccount('EXAMPLE\NetworkMonitor Readers')).Translate([System.Security.Principal.SecurityIdentifier]).Value
    ```
    Use the SID (`S-1-5-21-…`) in the entry, not the name.
-2. **Back up the current descriptor** and keep the file:
+2. **Back up the current descriptor** and keep the file. *Command Prompt (cmd.exe), elevated* — not PowerShell:
+   `%COMPUTERNAME%` is a cmd variable, and in Windows PowerShell 5.1 `>` writes the file as UTF-16:
    ```cmd
+   mkdir C:\Admin
    sc.exe sdshow scmanager > C:\Admin\scmanager-sddl-%COMPUTERNAME%.txt
    ```
-   The file holds one line that starts with `D:` (the access list) and usually continues with `S:` (the audit
-   list).
-3. **Build the new string**: copy that line exactly, and insert the new entry at the end of the `D:` part, that is,
-   just before `S:`. If there is no `S:` part, insert it at the end of the line. Only add; change nothing else:
+   (Use any existing folder instead of `C:\Admin` if you prefer.) `sdshow` prints an **empty line first**, then the
+   descriptor: the file's **non-empty line** starts with `D:` (the access list) and usually continues with `S:` (the
+   audit list).
+3. **Build the new string**: copy that non-empty line exactly, and insert the new entry at the end of the `D:` part,
+   that is, just before `S:`. If there is no `S:` part, insert it at the end of the line. Only add; change nothing
+   else:
    ```text
-   before:  D:(A;;CC;;;AU)…(A;;KA;;;BA)S:(AU;FA;KA;;;WD)…
-   after:   D:(A;;CC;;;AU)…(A;;KA;;;BA)(A;;CCLCRPRC;;;S-1-5-21-1111111111-2222222222-3333333333-4444)S:(AU;FA;KA;;;WD)…
+   before:  D:(A;;CC;;;AU)…(A;;KA;;;BA)…S:(AU;FA;KA;;;WD)…
+   after:   D:(A;;CC;;;AU)…(A;;KA;;;BA)…(A;;CCLCRPRC;;;S-1-5-21-1111111111-2222222222-3333333333-4444)S:(AU;FA;KA;;;WD)…
    ```
    (`…` stands for the entries already on your server, which differ by version. Keep all of them exactly.)
-4. **Apply** the whole new string, in quotes, on one line:
+4. **Apply** the whole new string, in quotes, on one line. *Command Prompt (cmd.exe), elevated*:
    ```cmd
    sc.exe sdset scmanager "D:(A;;CC;;;AU)…(A;;CCLCRPRC;;;S-1-5-21-…)S:(AU;FA;KA;;;WD)…"
    ```
-   `sc.exe` answers `[SC] SetServiceObjectSecurity SUCCESS`.
-5. **Check**: `sc.exe sdshow scmanager` shows the new entry exactly once, and every entry from the backup is still
-   there. Then run the connection test in NetworkMonitor again (section 7).
+   `sc.exe` answers `[SC] SetServiceObjectSecurity SUCCESS`. The change is stored by Windows and stays after a
+   restart; it applies at once, with no restart of the WMI or WinRM service.
+5. **Check**: `sc.exe sdshow scmanager` (cmd) shows the new entry exactly once, and every entry from the backup is
+   still there. Then run the connection test in NetworkMonitor again (section 7).
 
-**Rollback:** apply the saved line again:
+**Rollback** (*Command Prompt, elevated*): apply the saved non-empty line again:
 ```cmd
-sc.exe sdset scmanager "<the line from C:\Admin\scmanager-sddl-%COMPUTERNAME%.txt>"
+sc.exe sdset scmanager "<the non-empty line from C:\Admin\scmanager-sddl-%COMPUTERNAME%.txt>"
 ```
 
-**Many servers / Group Policy:** the Group Policy setting *Computer Configuration › Windows Settings › Security
-Settings › System Services* sets the security of **individual services**, not of the Service Control Manager
-itself. We know of no Group Policy setting for the SCM's own descriptor. To roll this out, use your own startup
-script or configuration tool with the steps above (back up, merge, apply), per server: the existing descriptor can
-differ between Windows versions, so do not copy one server's full string to another.
+**Group membership and Kerberos:** if you granted the entry to a group and only now added the account to that group,
+the account's Kerberos ticket still lacks the group until it is renewed. The access can keep failing until then
+(typically up to the ticket's lifetime, 10 hours by default); a new sign-in after the ticket expires picks it up.
+
+**Individual services: start mode and third-party services.** The SCM entry lets the account list the services and
+their state. The **start mode** of each service (which the "automatic services stopped" sensor needs) is read from
+that service's own configuration, which needs `SERVICE_QUERY_CONFIG` on **that service**. Windows' own services
+usually allow it to authenticated users, but services with a default descriptor — typically third-party services —
+often allow it only to interactive and service sign-ins (`IU`, `SU`). For those, a remote non-administrator is
+likely to get the service without its start mode, or not at all. This is expected from the default descriptors but
+**not yet verified** on a lab server: the list may therefore be incomplete for such services even after the SCM
+step.
+
+If you need those services too (optional):
+- per service, merge one read entry into **that service's** descriptor, with exactly the same backup / merge /
+  apply / rollback steps as above (cmd, elevated), using the service's name instead of `scmanager`:
+  ```cmd
+  sc.exe sdshow <ServiceName> > C:\Admin\<ServiceName>-sddl-%COMPUTERNAME%.txt
+  sc.exe sdset <ServiceName> "D:…(A;;CCLCRC;;;S-1-5-21-…)S:…"
+  ```
+  On a **service** object these letters mean: `CC` query configuration, `LC` query status, `RC` read control —
+  never `RP` (start), `WP` (stop), `DT` (pause), `DC` (change configuration), `SD`, `WD`, `WO`;
+- or, for many servers, Group Policy: *Computer Configuration › Windows Settings › Security Settings › System
+  Services* › the service › *Define this policy setting* › *Edit Security*, and allow the group **Read** only. This
+  policy sets the security of individual services (it does **not** cover the SCM itself), and replaces that
+  service's descriptor with the one defined in the policy: start from the service's existing permissions.
+
+**Many servers / Group Policy for the SCM:** we know of no Group Policy setting for the SCM's own descriptor (the
+*System Services* policy above is per service). To roll the SCM entry out, use your own startup script or
+configuration tool with the steps above (back up, merge, apply), per server: the existing descriptor can differ
+between Windows versions, so do not copy one server's full string to another.
+
+**Optional check from another computer** (*PowerShell*, with the monitoring account's credentials; read-only):
+```powershell
+Get-CimInstance Win32_Service -ComputerName srv01.example.com -Credential (Get-Credential EXAMPLE\svc-netmon-read) |
+  Select-Object Name, State, StartMode | Sort-Object Name
+```
+The list should come back without "Access denied", and `StartMode` should be filled in (`Auto`, `Manual`,
+`Disabled`) for the services you monitor. A service missing from the list, or with an empty `StartMode`, is one of
+the per-service cases above.
 
 ## 4. WinRM over HTTPS
 
