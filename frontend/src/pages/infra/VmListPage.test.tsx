@@ -466,6 +466,14 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     expect(typed.get('limit')).toBe('50');
     const opt = await screen.findByTestId('vm-filter-host-option');
     expect(opt).toHaveTextContent('esx1.lab.test');
+    // the menu floats in <body>, outside the filter card (whose overflow: hidden cut it off), a fixed
+    // listbox the field controls
+    const menu = screen.getByTestId('vm-filter-host-list');
+    expect(screen.getByTestId('vm-filters').contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.style.position).toBe('fixed');
+    expect(host).toHaveAttribute('aria-controls', menu.id);
+    expect(host).toHaveAttribute('aria-expanded', 'true');
     fireEvent.mouseDown(opt);
     await waitFor(() => expect(lastVmQuery(calls).get('host')).toBe('host-1'));
     // the chosen host shows by name (from the rows), not by ref
