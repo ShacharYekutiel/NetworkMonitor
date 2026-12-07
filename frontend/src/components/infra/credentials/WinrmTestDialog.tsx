@@ -10,11 +10,13 @@ import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { L10n } from '../../../api/dashboards';
 import {
+  productTypeOf,
   WINRM_REASONS,
   winrmCredApi,
   type WinrmCredentialsInput,
   type WinrmTestInput,
   type WinrmTestResult,
+  winrmAboutOf,
 } from '../../../api/infraServers';
 import { serverText, useInfraT } from '../../../i18n/infra';
 import { DevicePicker } from '../../Dependency';
@@ -51,16 +53,31 @@ export function winrmReasonText(
     : '';
 }
 
-/** "Windows Server 2022 Standard · 10.0.20348 · server" (Caption, Version, ProductType). */
+/**
+ * The words for a `ProductType` (1 workstation, 2 domain controller, 3 server); '' for a missing or
+ * unknown value, so no raw i18n key ever reaches the screen (owner: Server 2025 showed
+ * `infra.s3.productType.undefined`).
+ */
+export function productTypeText(ti: ReturnType<typeof useInfraT>, v: unknown): string {
+  const pt = productTypeOf(v);
+  return pt ? ti(`s3.productType.${pt}`, { defaultValue: '' }) : '';
+}
+
+/**
+ * "Windows Server 2022 Standard · 10.0.20348 · server" (Caption, Version, ProductType); a part
+ * that is missing or unknown is left out with its separator.
+ */
 export function WinrmAboutText({ about }: { about: WinrmTestResult['about'] }) {
   const ti = useInfraT();
-  if (!about) return null;
+  const a = winrmAboutOf(about);
+  if (!a) return null;
+  const os = [a.caption, a.version].filter(Boolean).join(' · ');
+  const pt = productTypeText(ti, a.product_type);
   return (
-    <span data-testid="winrm-about">
-      <bdi dir="ltr">
-        {about.caption} · {about.version}
-      </bdi>{' '}
-      · {ti(`s3.productType.${about.product_type}`)}
+    <span data-testid="winrm-about" data-product-type={a.product_type ?? ''}>
+      {os && <bdi dir="ltr">{os}</bdi>}
+      {os && pt && ' · '}
+      {pt && <span data-testid="winrm-about-product-type">{pt}</span>}
     </span>
   );
 }

@@ -6175,8 +6175,9 @@ change this server (member of Administrators) — accept the risk or use a non-a
 #### IT.8.7 Connection test `winrm` (steps and reason codes)
 
 Steps `resolve`, `connect`, `tls`, `auth`, `identify` (authenticated WS-Man `Identify`: product vendor / version),
-`query` (one `Win32_OperatingSystem` enumerate), `privileges`. `200` with the steps, `about` (`Caption`, `Version`,
-`ProductType`), `privileges: PrivilegeReport`, `certificate_sha256`; `502 winrm_error` with `details[0] = {step,
+`query` (one `Win32_OperatingSystem` enumerate), `privileges`. `200` with the steps, `about` (`{caption, version,
+product_type}` read from `Caption`, `Version`, `ProductType`; `product_type` 1 / 2 / 3, else `null` — the bind
+preview's names; owner fix 2026-12-07, the test sent the WMI names before), `privileges: PrivilegeReport`, `certificate_sha256`; `502 winrm_error` with `details[0] = {step,
 steps, certificate_sha256, reason, message_l10n}` (the S2 shape). Reasons: `ip_address_kerberos`, `kdc_unreachable`,
 `clock_skew`, `kdc_required_with_sso` (IT.8.3), `spn_unknown` (KDC: server not found in database), `realm_unknown`, `ntlm_disabled`,
 `http_not_allowed`, `basic_needs_https`, `auth_failed`, `access_denied` (WinRM refused: not in Remote Management Users),

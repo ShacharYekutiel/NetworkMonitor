@@ -165,10 +165,12 @@ async def test_conntest_200(winrm_sim: Any) -> None:
     ok, body = await conntest.run(winrm_sim.host, _basic(winrm_sim), auth.Policy())
     assert ok, body
     assert [(s["step"], s["ok"]) for s in body["steps"]] == [(s, True) for s in conntest.STEPS]
-    assert body["about"] == {  # api.md / IT.8.7 key names
-        "Caption": "Microsoft Windows Server 2022 Standard",
-        "Version": "10.0.20348",
-        "ProductType": 3,
+    # api.md / IT.8.7: `about` = {caption, version, product_type} (the bind preview's names; owner
+    # finding on Server 2025: the WMI names left the UI's product type undefined)
+    assert body["about"] == {
+        "caption": "Microsoft Windows Server 2022 Standard",
+        "version": "10.0.20348",
+        "product_type": 3,
     }
     assert body["privileges"]["state"] == "read_only" and body["privileges"]["blocking"] is False
     assert (
@@ -289,7 +291,8 @@ async def test_api_test_200_502_nothing_stored(
         and b["privileges"]["blocking"] is True
     )
     assert [e["privilege"] for e in b["privileges"]["excess"]][0].startswith("registry write")
-    assert b["privileges"]["message_l10n"]["en"] and b["about"]["ProductType"] == 3
+    assert b["privileges"]["message_l10n"]["en"] and b["about"]["product_type"] == 3
+    assert set(b["about"]) == {"caption", "version", "product_type"}  # api.md names, not WMI ones
     assert await _counts(rt) == before  # nothing stored
     r = await servers.post(
         "/api/connection-profiles/test",
@@ -423,3 +426,55 @@ async def test_unsaved_values_never_weaken_the_stored_secret(
         url, json={"kind": "winrm", "device_id": d["id"], "credentials": {**stored, **typed}}
     )
     assert r.status_code == 200, r.text
+
+
+# ------------------------------------------------------------------ owner: Server 2025 `about`
+@pytest.mark.parametrize(
+    ("row", "want"),
+    [
+        # Windows Server 2025 Standard (owner's real test): build 26100, ProductType 3
+        (
+            {
+                "Caption": "Microsoft Windows Server 2025 Standard",
+                "Version": "10.0.26100",
+                "ProductType": "3",
+            },
+            {
+                "caption": "Microsoft Windows Server 2025 Standard",
+                "version": "10.0.26100",
+                "product_type": 3,
+            },
+        ),
+        (
+            {
+                "Caption": "Microsoft Windows Server 2025 Datacenter",
+                "Version": "10.0.26100",
+                "ProductType": 2,
+            },
+            {
+                "caption": "Microsoft Windows Server 2025 Datacenter",
+                "version": "10.0.26100",
+                "product_type": 2,
+            },
+        ),
+        # missing / unknown ProductType → null, never a guess
+        (
+            {"Caption": "Microsoft Windows Server 2025 Standard", "Version": "10.0.26100"},
+            {
+                "caption": "Microsoft Windows Server 2025 Standard",
+                "version": "10.0.26100",
+                "product_type": None,
+            },
+        ),
+        (
+            {"Caption": "x", "Version": "10.0.1", "ProductType": "7"},
+            {"caption": "x", "version": "10.0.1", "product_type": None},
+        ),
+        ({"ProductType": "abc"}, {"caption": None, "version": None, "product_type": None}),
+        ({}, {"caption": None, "version": None, "product_type": None}),
+    ],
+)
+def test_conntest_about_of_row_api_names(row: dict[str, Any], want: dict[str, Any]) -> None:
+    from netmon.infra.winrm.conntest import about_of_row
+
+    assert about_of_row(row) == want
