@@ -58,6 +58,11 @@ GOLDEN_DIGESTS = {
     # the volumes set's gated exclude rule and label_alt (a template change); before:
     # 6e78be8cf165768751b0c2515499255bf5477b9282275ae47651f31c16261c58
     "windows_server": "42eb67bc287ed82c7db6a8d2e82b36c392eb9432aab32597f1687418bda1c74d",
+    # owner's DAG preview (real 3-node cluster, read-only account): version 2 — resources read
+    # CoreResource (not IsCoreResource), the quorum sensor reads MSCluster_Node (MSCluster_Cluster is
+    # denied to read-only access; no sensor reads it), cluster_service_stopped gains `visible`
+    # (a template change); before: 7acd0930e12c45e6e686fd30ff0d1c9e4065a87a53b41f44467fc4277b9f8460
+    "windows_failover_cluster": "01e0d47a376ab96026cad439007219e2d050e47d97401b5e5b54ea549b9cf8df",
 }
 
 COUNTERS = {
