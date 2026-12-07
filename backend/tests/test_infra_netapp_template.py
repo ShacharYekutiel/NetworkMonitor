@@ -525,3 +525,71 @@ def test_upgrade_from_v3_changes_lifs_only() -> None:
     assert pv["queries_changed"] == [{"id": "lifs", "change": "changed"}]
     for k in QUIET:
         assert pv[k] == [], (k, pv[k])
+
+
+@requires_db
+async def test_ems_failing_does_not_put_the_cluster_sensor_in_error(
+    rt: Runtime, storage: httpx.AsyncClient, ontap_mock: OntapMock
+) -> None:
+    """Owner finding 7 (9.12.1P5): the "Cluster" sensor showed EMS's error (the 400 on the time
+    filter). Cause: a job whose queries were served from the result cache except EMS ran EMS
+    alone; it failed, so the job's outcome was `failed` with EMS's message, the cached `about`
+    result was appended to that failed result and every target — the Cluster sensor too — read
+    "No data: collection failed (<EMS's error>)". One failing query must not put an unrelated
+    sensor in error: the Cluster sensor stays up, only the EMS sensor is down."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    dev = await _cluster(storage, ontap_mock, "ontap-ems-fail")
+    r = await storage.post(
+        f"/api/devices/{dev}/bindings", json={"template_id": "netapp_ontap", "dry_run": False}
+    )
+    assert r.status_code == 201, r.text
+    binding = r.json()["id"]
+    ontap_mock.set_faults({"fault": "unavailable", "path": "/api/support/ems/events"})
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    await c.load_settings()
+    c.writer.start()
+    old = rt.infra_collector
+    rt.infra_collector = c
+
+    async def sensors() -> dict[str, dict[str, Any]]:
+        async with rt.sessionmaker() as s:
+            return {
+                r.name: dict(r._mapping)  # noqa: SLF001
+                for r in await s.execute(
+                    text("SELECT name, status, status_message FROM sensors WHERE device_id = :d"),
+                    {"d": dev},
+                )
+            }
+
+    try:
+        for _ in range(2):  # every query once (the sensors exist after the first sync)
+            await c.reload()
+            await c.idle()
+            now[0] += 4000
+            await c.reload()
+            await c.run_due()
+            await c.writer.flush()
+            await rt.drain()
+        assert (await sensors())["Cluster"]["status"] == "up"
+        # a job of every unit of the binding within the cache's life: all but EMS are cached
+        units = [u for u in c.plan.units.values() if u.binding_id == binding]
+        gk = (units[0].device_id, units[0].source)
+        result = await c._collect(gk, units)  # noqa: SLF001
+        st = {x.query_id: x.status for x in result.results}
+        assert st["about"] == "ok" and st["ems"] == "error", st
+        assert result.outcome == "partial", (result.outcome, result.error)
+        await c._enqueue(gk, units, result)  # noqa: SLF001
+        await c.writer.flush()
+        await rt.drain()
+        got = await sensors()
+        assert got["Cluster"]["status"] == "up", got["Cluster"]
+        assert "503" not in (got["Cluster"]["status_message"] or ""), got["Cluster"]
+        assert got["EMS events"]["status"] == "down", got["EMS events"]
+        assert "503" in got["EMS events"]["status_message"], got["EMS events"]
+    finally:
+        ontap_mock.clear_faults()
+        rt.infra_collector = old
+        await c.end()
