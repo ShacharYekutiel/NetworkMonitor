@@ -171,17 +171,103 @@ async function geometry(page: Page) {
   });
 }
 
-function expectNothingCut(g: Awaited<ReturnType<typeof geometry>>, what: string) {
+/**
+ * Who makes the page taller (or wider) than the window, read at the moment of a failed geometry check: every element
+ * whose box ends below (or right of) the window and is not inside an overflow-clipping ancestor
+ * (tag, data-testid, class, rect, position, transform), the layout chain from the kiosk page down to the frame
+ * (who pushed the frame down), and the frame's / grid's computed transform, translate, overflow and transition,
+ * with data-offset. Only computed on failure (the message of the failing expect).
+ */
+async function diagnose(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const vh = window.innerHeight;
+    const vw = window.innerWidth;
+    const r = (e: Element) => {
+      const b = e.getBoundingClientRect();
+      return `[t ${b.top.toFixed(1)} b ${b.bottom.toFixed(1)} l ${b.left.toFixed(1)} r ${b.right.toFixed(1)} h ${b.height.toFixed(1)}]`;
+    };
+    const name = (e: Element) => {
+      const tid = e.getAttribute('data-testid');
+      const cls = typeof (e as HTMLElement).className === 'string' ? (e as HTMLElement).className.trim().slice(0, 90) : '';
+      return `<${e.tagName.toLowerCase()}${tid ? ` data-testid=${tid}` : ''}${e.getAttribute('data-widget-id') ? ` data-widget-id=${e.getAttribute('data-widget-id')}` : ''}${cls ? ` class="${cls}"` : ''}>`;
+    };
+    const style = (e: Element) => {
+      const st = getComputedStyle(e);
+      return `position ${st.position} transform ${st.transform} translate ${st.translate}`;
+    };
+    // clipped: an ancestor (below <body>) clips its overflow — the element cannot extend the page past that ancestor,
+    // which is itself listed when it is the one past the window
+    const clippedBy = (e: Element): Element | null => {
+      for (let a = e.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+        const st = getComputedStyle(a);
+        if (st.overflowY !== 'visible' || st.overflowX !== 'visible') return a;
+      }
+      return null;
+    };
+    const out: string[] = [
+      `window ${vw}×${vh}, scrollY ${window.scrollY}; html scrollHeight ${document.documentElement.scrollHeight} scrollWidth ${document.documentElement.scrollWidth}; body scrollHeight ${document.body.scrollHeight} ${r(document.body)}`,
+    ];
+    const offenders: string[] = [];
+    let clipped = 0;
+    for (const e of document.body.querySelectorAll('*')) {
+      const b = e.getBoundingClientRect();
+      if (b.bottom <= vh + 1 && b.right <= vw + 1) continue;
+      if (b.width === 0 && b.height === 0) continue;
+      if (clippedBy(e)) {
+        clipped++;
+        continue;
+      }
+      offenders.push(`  ${name(e)} ${r(e)} ${style(e)}`);
+    }
+    out.push(`elements past the window, not inside an overflow-clipping ancestor (${offenders.length}; ${clipped} more inside one):`, ...offenders.slice(0, 40));
+    if (offenders.length > 40) out.push(`  … ${offenders.length - 40} more`);
+    const fit = document.querySelector('[data-testid=kiosk-fit]');
+    const kiosk = document.querySelector('[data-testid=kiosk]');
+    if (kiosk) {
+      const st = getComputedStyle(kiosk);
+      out.push(`kiosk page ${r(kiosk)} padding ${st.paddingTop} / ${st.paddingBottom} min-height ${st.minHeight}; its children:`);
+      for (const c of kiosk.children) {
+        out.push(`  ${name(c)} ${r(c)} margin-bottom ${getComputedStyle(c).marginBottom}`);
+        // the header wraps when its items do not fit one row: where each of them is
+        if (c.tagName === 'HEADER') for (const h of c.children) out.push(`    ${name(h)} ${r(h)} "${(h.textContent ?? '').trim().slice(0, 60)}"`);
+      }
+    }
+    if (fit) {
+      out.push('ancestors of the frame:');
+      for (let a = fit.parentElement; a && a !== kiosk; a = a.parentElement) {
+        out.push(`  ${name(a)} ${r(a)}`);
+        for (const c of a.children) if (c !== fit && !c.contains(fit)) out.push(`    sibling ${name(c)} ${r(c)}`);
+      }
+      for (const [what, e] of [['frame', fit], ['grid (inner)', fit.firstElementChild]] as const) {
+        if (!e) continue;
+        const st = getComputedStyle(e);
+        out.push(
+          `${what} ${name(e)} ${r(e)} style="${e.getAttribute('style') ?? ''}" transform ${st.transform} translate ${st.translate} overflow ${st.overflowX}/${st.overflowY} ` +
+            `transition ${st.transitionProperty} ${st.transitionDuration} ${st.transitionDelay} offsetHeight ${(e as HTMLElement).offsetHeight}`,
+        );
+      }
+      out.push(`frame data-display ${fit.getAttribute('data-display')} data-tall ${fit.getAttribute('data-tall')} data-scale ${fit.getAttribute('data-scale')} data-offset ${fit.getAttribute('data-offset')}`);
+    } else out.push('no [data-testid=kiosk-fit]');
+    return '\n' + out.join('\n');
+  });
+}
+
+/** expect(actual ≤ limit) with the wall's diagnostics in the message when it does not hold. */
+async function expectAtMost(page: Page, actual: number, limit: number, message: string) {
+  expect(actual, actual <= limit ? message : `${message}${await diagnose(page)}`).toBeLessThanOrEqual(limit);
+}
+
+async function expectNothingCut(page: Page, g: Awaited<ReturnType<typeof geometry>>, what: string) {
   expect(g.ws.length).toBeGreaterThan(0);
   for (const w of g.ws) {
     expect(w.top, `${what}: ${w.id} top`).toBeGreaterThanOrEqual(-1);
-    expect(w.bottom, `${what}: ${w.id} bottom within the window (${g.vh})`).toBeLessThanOrEqual(g.vh + 1);
-    expect(w.bottom, `${what}: ${w.id} not clipped by the frame`).toBeLessThanOrEqual(g.frameBottom + 1);
+    await expectAtMost(page, w.bottom, g.vh + 1, `${what}: ${w.id} bottom within the window (${g.vh})`);
+    await expectAtMost(page, w.bottom, g.frameBottom + 1, `${what}: ${w.id} not clipped by the frame`);
     expect(w.left, `${what}: ${w.id} left`).toBeGreaterThanOrEqual(-1);
-    expect(w.right, `${what}: ${w.id} right within the window (${g.vw})`).toBeLessThanOrEqual(g.vw + 1);
+    await expectAtMost(page, w.right, g.vw + 1, `${what}: ${w.id} right within the window (${g.vw})`);
   }
-  expect(g.docScroll, `${what}: the page does not scroll`).toBeLessThanOrEqual(g.vh + 1);
-  expect(g.docScrollW, `${what}: no horizontal scroll`).toBeLessThanOrEqual(g.vw + 1);
+  await expectAtMost(page, g.docScroll, g.vh + 1, `${what}: the page does not scroll`);
+  await expectAtMost(page, g.docScrollW, g.vw + 1, `${what}: no horizontal scroll`);
 }
 
 /** data-offset of the frame sampled in the page every 100 ms for `seconds`: [ms since start, offset][]. */
@@ -246,7 +332,7 @@ for (const [lang, width, height] of [['en', 1920, 1080], ['he', 1920, 1080], ['e
     await expect(fit).not.toHaveAttribute('data-offset', /.*/);
     await page.waitForTimeout(1500); // settle (auto-height list, fonts)
     const g = await geometry(page);
-    expectNothingCut(g, `${lang} ${width}`);
+    await expectNothingCut(page, g, `${lang} ${width}`);
     // the frame's measured scale: available / content height
     expect(Math.abs(g.scale - g.available / (g.content || 1)), `scale ${g.scale} = ${g.available}/${g.content}`).toBeLessThan(0.01);
     if (width >= 640) {
@@ -282,7 +368,7 @@ test('fit: too tall to fit legibly is still fitted, never clipped (scale below 7
   await expect(page.getByTestId('kiosk-fit')).toHaveAttribute('data-scale', /^0\.\d+$/);
   await page.waitForTimeout(1500);
   const g = await geometry(page);
-  expectNothingCut(g, 'huge');
+  await expectNothingCut(page, g, 'huge');
   expect(g.scale).toBeLessThan(0.75);
   expect.soft(Math.abs(Math.floor(g.scale * 100) - estimate(HUGE_ROWS).pct), `wall ${g.scale} vs estimate ${estimate(HUGE_ROWS).pct} %`).toBeLessThanOrEqual(2);
   await page.screenshot({ path: join(SHOTS, 'i13-fit-huge-en-1920.png') });
@@ -331,11 +417,11 @@ for (const [lang, width, height] of [['en', 1920, 1080], ['he', 390, 844]] as co
     await page.waitForFunction((m) => Number(document.querySelector('[data-testid=kiosk-fit]')!.getAttribute('data-offset')) >= m - 1, max, { timeout: 60_000 });
     const atBottom = await geometry(page);
     const last = atBottom.ws.find((w) => w.id === 'last')!;
-    expect(last.bottom, 'the last widget is fully visible at the bottom').toBeLessThanOrEqual(atBottom.frameBottom + 1);
+    await expectAtMost(page, last.bottom, atBottom.frameBottom + 1, 'the last widget is fully visible at the bottom');
     // the grid's own end (an auto-height list may end above its box) is at the frame's bottom edge
-    expect(Math.abs(atBottom.innerBottom - atBottom.frameBottom), `grid end ${atBottom.innerBottom} vs frame bottom ${atBottom.frameBottom}`).toBeLessThanOrEqual(2);
-    expect(atBottom.docScroll, 'the page itself does not scroll').toBeLessThanOrEqual(atBottom.vh + 1);
-    expect(atBottom.docScrollW).toBeLessThanOrEqual(atBottom.vw + 1);
+    await expectAtMost(page, Math.abs(atBottom.innerBottom - atBottom.frameBottom), 2, `grid end ${atBottom.innerBottom} vs frame bottom ${atBottom.frameBottom}`);
+    await expectAtMost(page, atBottom.docScroll, atBottom.vh + 1, 'the page itself does not scroll');
+    await expectAtMost(page, atBottom.docScrollW, atBottom.vw + 1, 'no horizontal scroll');
     await page.screenshot({ path: join(SHOTS, `i13-scroll-bottom-${lang}-${width}.png`) });
     expect(errors, 'browser console').toEqual([]);
     await page.context().close();
@@ -417,10 +503,14 @@ test('slow scroll with prefers-reduced-motion, ≥ 3.5 screens tall: every page 
   await page.waitForFunction((m) => Number(document.querySelector('[data-testid=kiosk-fit]')!.getAttribute('data-offset')) === m, max, { timeout: 60_000 });
   // the global reduced-motion rule (index.css: transition-duration 0.01ms on every element) makes the jump land one
   // frame after the attribute: read the geometry once it has settled
-  await expect.poll(async () => { const x = await geometry(page); return Math.round(x.innerBottom - x.frameBottom); }, { message: 'the grid ends at the frame bottom on the last page' }).toBe(0);
+  await expect(async () => {
+    const x = await geometry(page);
+    const d = Math.round(x.innerBottom - x.frameBottom);
+    expect(d, d === 0 ? '' : `the grid ends at the frame bottom on the last page${await diagnose(page)}`).toBe(0);
+  }).toPass({ timeout: 15_000 });
   const atEnd = await geometry(page);
-  expect(atEnd.ws.find((w) => w.id === 'last')!.bottom, 'the last widget is fully visible on the last page').toBeLessThanOrEqual(atEnd.frameBottom + 1);
-  expect(atEnd.docScroll, 'the page itself does not scroll').toBeLessThanOrEqual(atEnd.vh + 1);
+  await expectAtMost(page, atEnd.ws.find((w) => w.id === 'last')!.bottom, atEnd.frameBottom + 1, 'the last widget is fully visible on the last page');
+  await expectAtMost(page, atEnd.docScroll, atEnd.vh + 1, 'the page itself does not scroll');
   await page.screenshot({ path: join(SHOTS, 'i13-reduced-many-last-en-1280.png') });
   expect(errors, 'browser console').toEqual([]);
   await page.context().close();
