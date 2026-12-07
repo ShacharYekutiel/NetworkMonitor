@@ -2466,6 +2466,19 @@ info, credential or token. No row when no override changed (unrelated saves, the
 slash) or when the resulting mode is not `default_chain`. No block and no extra role check; the other modes keep
 the re-entry rule above. `assistant.settings_update` is written as before.
 
+**[1.9] Probes with the host's credentials are audited too (owner decision 6).** `POST /api/assistant/test`,
+`POST /api/assistant/models` and `POST /api/assistant/knowledge/test` (admin, session only) send requests signed with
+the host's own credentials to the overrides they use — draft (in the request's `settings`) or saved — without saving
+anything. When the probe's effective `auth_mode` is `default_chain` (for the KB test: the active connection's) and it
+uses at least one override, one audit row `assistant.endpoint_probe` is written per request (entity `assistant` /
+`connection`, or `knowledge_base` for the KB test, `reason: "default_chain_endpoint_override"`):
+`changes: {"<key>": [null, host], "operation": [null, "test" | "models" | "knowledge_test"], "draft": [null, bool],
+"note": [null, "<explanation>"]}`. Only the overrides the operation actually calls are listed: *Test* →
+`endpoint_url`, *List models* → `control_endpoint_url`, KB *Test* → `kb.endpoint_url` (`ra_endpoint_url` is never
+used in `default_chain`); `draft` is true when one of them differs from the stored URL. Hosts only, as above. The row
+is committed before the probe is sent, so it is kept whether the probe succeeds or fails (a request refused with `422`
+/ `429` before that point writes none). No row in other modes or when the operation uses no override.
+
 ### [3b] Ask, stream, conversations
 | Method & path | Request | Response |
 |---|---|---|
@@ -2737,7 +2750,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
 `assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
-`assistant.endpoint_override_change` [1.9],
+`assistant.endpoint_override_change` [1.9], `assistant.endpoint_probe` [1.9],
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`

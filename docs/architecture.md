@@ -3012,7 +3012,10 @@ listener → alert-note worker → digest scheduler; the Telegram `/ask` handler
   resulting mode is `default_chain`, or that switches into it with overrides configured, writes
   `assistant.endpoint_override_change` (pure `config.default_chain_override_changes`: changed keys, old → new
   `scheme://host[:port]` only, an explanation note; never a full URL or a secret). No row on unrelated saves; no
-  role check; the other modes are unchanged. The forms (`connReentry` /
+  role check; the other modes are unchanged. *Test*, *List models* and the KB *Test* in `default_chain` that call an
+  override (draft or saved) write one `assistant.endpoint_probe` row per request (pure
+  `config.default_chain_probe_changes`: the overrides the operation calls, `operation`, `draft`, hosts only), committed
+  before the probe so a failing probe is still recorded. The forms (`connReentry` /
   `kbReentry` in `frontend/src/lib/assistant.ts`, mirror of the server rule) mark the secret field(s) required with a
   short explanation (en + he) and keep *Save* / *Test* / *List models* disabled until they are entered; for Roles
   Anywhere they explain the delete-save-upload order. `proxy_url` is not covered: TLS is verified end to end through
@@ -3439,6 +3442,7 @@ The assistant **requires the `audit` feature** (owner: every question audited in
 | `assistant.conversation_delete` | user | `conversation_id` (or `all: n`) |
 | `assistant.test` | user | `ok`, `error_code`, `steps` (names + ok) |
 | `assistant.endpoint_override_change` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2 "Endpoint change"): per override key `[old_host, new_host]` (`scheme://host[:port]`), `auth_mode` on a switch into `default_chain`, `note` (explanation); `reason` `default_chain_endpoint_override` |
+| `assistant.endpoint_probe` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2): *Test* / *List models* / KB *Test* calling an override (draft or saved): per override used `[null, host]` (`scheme://host[:port]`), `operation` (`test` / `models` / `knowledge_test`), `draft`, `note`; entity `connection` or `knowledge_base`; `reason` `default_chain_endpoint_override`; written before the probe (kept on failure) |
 | `assistant.settings_update` | user | per field (secrets `***`); `assistant.cert_upload` / `assistant.cert_delete` (metadata only); `assistant.csr_create` / `assistant.csr_delete` (subject, key type) |
 | `assistant.explain_alert`, `assistant.diff_explain`, `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft` | user | ids, purpose, usage, status |
 | `assistant.incident_summary`, `assistant.alert_note`, `assistant.digest`, `assistant.report_summary` | system | ids, model, usage, status, skip reason |

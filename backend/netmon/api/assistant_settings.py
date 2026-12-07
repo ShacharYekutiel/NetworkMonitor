@@ -93,6 +93,24 @@ async def _audit_default_chain_overrides(
         )
 
 
+async def _audit_default_chain_probe(
+    session: Any, ctx: Any, name: str, changes: dict[str, Any] | None
+) -> None:
+    """Owner decision 6 (probes): a test / model list that sends the host's own credentials
+    (`default_chain`) to an endpoint override, draft or saved, is audited (hosts only). The row
+    is committed before the probe runs, so it is kept whatever the probe's outcome."""
+    if changes:
+        await audit.record(
+            session,
+            ctx,
+            config.DEFAULT_CHAIN_PROBE_ACTION,
+            audit.entity("assistant", None, name),
+            changes,
+            reason=config.DEFAULT_CHAIN_OVERRIDE_REASON,
+        )
+        await session.commit()
+
+
 def _audit_view(cfg: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in cfg.items() if k not in NOT_AUDITED}
 
@@ -202,6 +220,9 @@ async def test_connection(
     _validation(config.field_errors(cfg, test_mode=svc.test_mode))
     # stored secrets never go to a draft endpoint URL that was not saved with them
     await _check_reentry(session, stored, cfg, fields)
+    await _audit_default_chain_probe(
+        session, ctx, "connection", config.default_chain_probe_changes(cfg, "test", saved=stored)
+    )
     await session.close()
     result = await tc.run_test(svc, cfg, user_id=user.id)
     async with rt.sessionmaker() as s2:
@@ -434,7 +455,7 @@ async def delete_csr(_: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit)
 # ---------------------------------------------------------------- models
 @router.post("/api/assistant/models")
 async def list_models(
-    body: AssistantTestIn, _: Admin, __: SessionUser, rt: RT, session: DB
+    body: AssistantTestIn, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     svc = _svc(rt)
     stored = await config.load(session)
@@ -443,6 +464,9 @@ async def list_models(
     # SSRF: reject disallowed endpoint/proxy targets before any outbound request is built.
     _validation(config.field_errors(cfg, test_mode=svc.test_mode))
     await _check_reentry(session, stored, cfg, fields)
+    await _audit_default_chain_probe(
+        session, ctx, "connection", config.default_chain_probe_changes(cfg, "models", saved=stored)
+    )
     await session.close()
     try:
         client = svc.build_client({**cfg, "model_id": cfg.get("model_id") or "-"}, report=False)
@@ -619,6 +643,15 @@ async def test_knowledge(
     # SSRF: reject disallowed KB endpoint targets before the KB test connects.
     _validation(config.kb_field_errors(kb, test_mode=svc.test_mode))
     await _check_kb_reentry(session, rt, stored, kb, entered)
+    # the Retrieve call is signed with the active connection (svc.client / svc.cfg)
+    await _audit_default_chain_probe(
+        session,
+        ctx,
+        "knowledge_base",
+        config.default_chain_probe_changes(
+            svc.cfg, "knowledge_test", kb=kb, saved=svc.cfg, saved_kb=stored
+        ),
+    )
     await session.close()
     out = await tc.run_kb_test(svc, kb, user_id=user.id)
     async with rt.sessionmaker() as s2:

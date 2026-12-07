@@ -710,6 +710,51 @@ def default_chain_override_changes(
     return out
 
 
+DEFAULT_CHAIN_PROBE_ACTION = "assistant.endpoint_probe"
+DEFAULT_CHAIN_PROBE_NOTE = (
+    "auth_mode default_chain: the server's own AWS credentials (environment, container "
+    "credentials or EC2 IMDSv2) signed the requests this operation sent to these endpoint "
+    "overrides (draft or saved; nothing was saved by the operation)"
+)
+# The overrides each probe operation sends signed requests to in `default_chain` (the Roles
+# Anywhere endpoint is never used there): the connection test calls the runtime endpoint,
+# the model list the control endpoint, the Knowledge Base test the KB endpoint.
+PROBE_KEYS: dict[str, tuple[str, ...]] = {
+    "test": ("endpoint_url",),
+    "models": ("control_endpoint_url",),
+    "knowledge_test": ("kb.endpoint_url",),
+}
+
+
+def default_chain_probe_changes(
+    cfg: dict[str, Any],
+    operation: str,
+    *,
+    kb: dict[str, Any] | None = None,
+    saved: dict[str, Any] | None = None,
+    saved_kb: dict[str, Any] | None = None,
+) -> dict[str, list[Any]] | None:
+    """Owner decision 6 (probes): a connection test / model list / KB test in `default_chain`
+    sends the host's own credentials to the endpoint overrides it uses, draft or saved, without
+    saving anything. `cfg` = the effective connection settings of the probe, `kb` = the
+    effective Knowledge Base settings, `saved` / `saved_kb` = the stored ones (for `draft`).
+    Returns the audit `changes` (`{key: [None, host]}` per override used, `operation`,
+    `draft` = any of them differs from the stored URL, `note`), or None when no row is due.
+    Hosts only (`scheme://host[:port]`), never a full URL or a secret."""
+    if cfg.get("auth_mode") != "default_chain":
+        return None
+    urls = endpoint_urls(cfg, kb)
+    keys = [k for k in PROBE_KEYS[operation] if k in urls]
+    if not keys:
+        return None
+    stored = endpoint_urls(saved or {}, saved_kb)
+    out: dict[str, list[Any]] = {k: [None, endpoint_host(urls[k])] for k in keys}
+    out["operation"] = [None, operation]
+    out["draft"] = [None, any(stored.get(k) != urls[k] for k in keys)]
+    out["note"] = [None, DEFAULT_CHAIN_PROBE_NOTE]
+    return out
+
+
 def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
     return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
 
