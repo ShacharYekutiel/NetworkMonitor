@@ -203,7 +203,10 @@ export function VsphereTestDialog({
         />
         {/* a694d2c: a known cause (e.g. no permission on the vCenter) with its fix in the viewer's
             language; otherwise the plain error */}
-        {run.error && !gate && fail?.message_l10n && serverText('', fail.message_l10n, i18n.language) ? (
+        {run.error &&
+        !gate &&
+        fail?.message_l10n &&
+        serverText('', fail.message_l10n, i18n.language) ? (
           <Notice tone="warning" className="text-[13px]">
             <span data-testid="vsphere-test-reason" data-step={fail.step ?? ''}>
               {serverText('', fail.message_l10n, i18n.language)}
@@ -232,7 +235,7 @@ export function VsphereTestDialog({
                 </bdi>
               </p>
             )}
-            <TestSteps steps={r.steps} testId="vsphere-test-steps" />
+            <TestSteps steps={r.steps} testId="vsphere-test-steps" privileges={r.privileges} />
             <PrivilegeReportView report={r.privileges} />
           </div>
         )}

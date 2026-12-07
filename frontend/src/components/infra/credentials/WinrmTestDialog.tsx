@@ -280,7 +280,7 @@ export function WinrmTestDialog({
                 <WinrmAboutText about={r.about} />
               </p>
             )}
-            <TestSteps steps={r.steps} testId="winrm-test-steps" />
+            <TestSteps steps={r.steps} testId="winrm-test-steps" privileges={r.privileges} />
             <PrivilegeReportView report={r.privileges} source="winrm" />
           </div>
         )}

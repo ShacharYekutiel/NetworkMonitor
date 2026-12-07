@@ -11,7 +11,9 @@ import {
   type HttpApiTestResult,
   type HttpTestStep,
 } from '../../../api/infra';
+import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { useInfraT } from '../../../i18n/infra';
+import { privilegeText } from '../vsphere/PrivilegeReport';
 import { DevicePicker } from '../../Dependency';
 import { ModeRadios } from '../../CredentialModePicker';
 import { StatusGlyph } from '../../Status';
@@ -35,47 +37,114 @@ export const KNOWN_STEP_DETAILS: Record<string, string> = {
   'commands could not be listed': 'commandsUnlisted',
 };
 
+/**
+ * [infra-S3] owner (WinRM on Server 2025): the `privileges` step's detail is the report's `state`
+ * (`read_only` / `excess` / `unknown` / `not_checked`, every kind's conntest writes it so); said in
+ * the reader's language, never as the raw word. `excess` passes (the connection works) but is shown
+ * as a warning: the account should have fewer rights.
+ */
+export const PRIVILEGE_STEP_STATES = ['read_only', 'excess', 'unknown', 'not_checked'] as const;
+type PrivState = (typeof PRIVILEGE_STEP_STATES)[number];
+const isPrivState = (d: string): d is PrivState =>
+  (PRIVILEGE_STEP_STATES as readonly string[]).includes(d);
+/** at most this many excess entries are named in the step line (the full list is in the report) */
+const STEP_EXCESS_MAX = 3;
+
+/** A step that passed but asks for action: excess rights (any kind) or PSRP extra commands. */
+function stepWarns(s: HttpTestStep): boolean {
+  if (!s.ok) return false;
+  if (s.step === 'privileges') return s.detail === 'excess' || s.detail === 'unknown';
+  return KNOWN_STEP_DETAILS[s.detail] === 'commandsMore';
+}
+
 export function TestSteps({
   steps,
   testId = 'http-test-steps',
+  privileges,
 }: {
   steps: HttpTestStep[];
   testId?: string;
+  /** the test's privilege report: its excess entries are named in the `privileges` step */
+  privileges?: PrivilegeReport | null;
 }) {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   return (
     <ol className="m-0 grid list-none gap-1.5 p-0" data-testid={testId}>
-      {steps.map((s, i) => (
-        <li
-          key={`${s.step}-${i}`}
-          className="flex min-w-0 items-start gap-2 text-[13.5px]"
-          data-ok={s.ok}
-        >
-          <span className={cx('mt-0.5', s.ok ? 'text-status-up' : 'text-status-down')}>
-            <StatusGlyph status={s.ok ? 'up' : 'down'} size={14} />
-          </span>
-          <span className="min-w-0">
-            <span className="font-medium">
-              {ti(`f0.test.step.${s.step}`, { defaultValue: s.step })}
-              {': '}
-              {s.ok ? ti('f0.test.passed') : ti('f0.test.failed')}
+      {steps.map((s, i) => {
+        const warn = stepWarns(s);
+        const priv = s.step === 'privileges' && isPrivState(s.detail) ? s.detail : null;
+        const excess = priv === 'excess' ? (privileges?.excess ?? []) : [];
+        return (
+          <li
+            key={`${s.step}-${i}`}
+            className="flex min-w-0 items-start gap-2 text-[13.5px]"
+            data-ok={s.ok}
+            data-warn={warn || undefined}
+          >
+            <span
+              className={cx(
+                'mt-0.5',
+                !s.ok ? 'text-status-down' : warn ? 'text-status-warning' : 'text-status-up',
+              )}
+            >
+              <StatusGlyph status={!s.ok ? 'down' : warn ? 'warning' : 'up'} size={14} />
             </span>
-            {s.detail &&
-              (KNOWN_STEP_DETAILS[s.detail] ? (
-                <span className="block text-xs text-ink-muted" data-testid="test-step-detail" data-detail={KNOWN_STEP_DETAILS[s.detail]}>
-                  {ti(`f0.test.detail.${KNOWN_STEP_DETAILS[s.detail]}`)}
+            <span className="min-w-0">
+              <span className="font-medium">
+                {ti(`f0.test.step.${s.step}`, { defaultValue: s.step })}
+                {': '}
+                {!s.ok
+                  ? ti('f0.test.failed')
+                  : warn
+                    ? ti('f0.test.passedWarn')
+                    : ti('f0.test.passed')}
+              </span>
+              {priv ? (
+                <span
+                  className={cx('block text-xs', warn ? 'text-status-warning' : 'text-ink-muted')}
+                  data-testid="test-step-detail"
+                  data-detail={`priv.${priv}`}
+                >
+                  {ti(`f0.test.privState.${priv}`)}
+                  {excess.length > 0 && (
+                    <>
+                      {': '}
+                      <bdi data-testid="test-step-excess">
+                        {excess
+                          .slice(0, STEP_EXCESS_MAX)
+                          .map((x) => privilegeText(x, i18n.language))
+                          .join(', ')}
+                      </bdi>
+                      {excess.length > STEP_EXCESS_MAX && (
+                        <> {ti('s1.priv.more', { count: excess.length - STEP_EXCESS_MAX })}</>
+                      )}
+                    </>
+                  )}
                 </span>
               ) : (
-                <bdi dir="ltr" className="block break-words text-xs text-ink-muted">
-                  {s.detail}
-                </bdi>
-              ))}
-          </span>
-          <span className="num ms-auto shrink-0 text-xs text-ink-subtle" dir="ltr">
-            {s.ms} ms
-          </span>
-        </li>
-      ))}
+                s.detail &&
+                (KNOWN_STEP_DETAILS[s.detail] ? (
+                  <span
+                    className={cx('block text-xs', warn ? 'text-status-warning' : 'text-ink-muted')}
+                    data-testid="test-step-detail"
+                    data-detail={KNOWN_STEP_DETAILS[s.detail]}
+                  >
+                    {ti(`f0.test.detail.${KNOWN_STEP_DETAILS[s.detail]}`)}
+                  </span>
+                ) : (
+                  <bdi dir="ltr" className="block break-words text-xs text-ink-muted">
+                    {s.detail}
+                  </bdi>
+                ))
+              )}
+            </span>
+            <span className="num ms-auto shrink-0 text-xs text-ink-subtle" dir="ltr">
+              {s.ms} ms
+            </span>
+          </li>
+        );
+      })}
     </ol>
   );
 }

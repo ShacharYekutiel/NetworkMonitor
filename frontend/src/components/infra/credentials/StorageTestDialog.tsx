@@ -306,7 +306,7 @@ export function StorageTestDialog({
                 <AccountScopeText scope={r.account.scope} svm={r.account.svm} />
               </p>
             )}
-            <TestSteps steps={r.steps} testId="storage-test-steps" />
+            <TestSteps steps={r.steps} testId="storage-test-steps" privileges={r.privileges} />
             <PrivilegeReportView report={r.privileges} source="storage" />
           </div>
         )}
