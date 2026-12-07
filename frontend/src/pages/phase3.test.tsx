@@ -177,6 +177,27 @@ describe('[3] NOC kiosk page', () => {
     expect(FakeWs.last?.url).toMatch(/\/ws\/kiosk$/);
     window.history.pushState(null, '', '/');
   });
+  it('the clock and the "updated" time have tabular figures (the header row keeps its width as they tick)', async () => {
+    // CI 2026-12-07: with proportional digits the "updated" time changed width with its digits and
+    // wrapped the header of a long-named screen in the middle of a run
+    window.history.pushState(null, '', `/noc#nmk_${'t'.repeat(43)}`);
+    vi.stubGlobal('WebSocket', FakeWs);
+    mockFetch((url) =>
+      url.startsWith('/api/kiosk/view') ? { status: 200, body: view } : undefined,
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <KioskPage />
+      </QueryClientProvider>,
+    );
+    const updated = await screen.findByTestId('kiosk-updated');
+    expect(updated.textContent).toMatch(/\d:\d\d:\d\d/);
+    const clock = screen.getByTestId('kiosk-clock');
+    expect(clock.textContent).toMatch(/\d:\d\d:\d\d/);
+    // (the clock is .num as well: Inter, tabular; the "updated" line keeps the body font)
+    for (const el of [updated, clock]) expect(el.classList.contains('tabular-nums')).toBe(true);
+    window.history.pushState(null, '', '/');
+  });
   it('shows "not available" on 404', async () => {
     window.history.pushState(null, '', `/noc#nmk_${'z'.repeat(43)}`);
     vi.stubGlobal('WebSocket', FakeWs);

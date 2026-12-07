@@ -451,7 +451,9 @@ export function KioskPage() {
         <h1 className="m-0 text-[34px] font-semibold">{v?.screen.name ?? 'NetworkMonitor'}</h1>
         <span className="flex-1" />
         {st.lastOk && (
-          <span className="text-base text-ink-subtle">
+          // tabular figures: the width does not change with the digits (a header that is just
+          // wide enough would wrap and unwrap as the time changes)
+          <span data-testid="kiosk-updated" className="text-base tabular-nums text-ink-subtle">
             {t('noc.updated', {
               time: new Intl.DateTimeFormat(undefined, {
                 timeStyle: 'medium',
@@ -462,6 +464,7 @@ export function KioskPage() {
         )}
         <span
           dir="ltr"
+          data-testid="kiosk-clock"
           className="num text-[64px] font-light leading-none tracking-[-0.03em] tabular-nums max-sm:text-[40px]"
         >
           {new Intl.DateTimeFormat(undefined, {
