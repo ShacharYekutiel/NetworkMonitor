@@ -40,8 +40,6 @@
   "ha.partners.name",
   "ha.partners.uuid",
   "ha.takeover.state",
-  "ha.takeover_check.reasons",
-  "ha.takeover_check.takeover_possible",
   "location",
   "management_interfaces.ip.address",
   "management_interfaces.name",

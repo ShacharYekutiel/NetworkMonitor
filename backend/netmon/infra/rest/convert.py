@@ -13,7 +13,10 @@
   counted as unconvertible (S2-08 follow-up: names unique only per SVM / node).
 - `first`: the first element of a list.
 - `{pct_of: {whole: <pointer>}}`: 100 × value / whole (pointer into the same record); null
-  when whole ≤ 0 or either is not a number."""
+  when whole ≤ 0 or either is not a number.
+- `{map: {<value>: <result>}}`: a scalar's text (booleans true / false) looked up; a value not
+  listed (or not a scalar) → null, a defined null (owner finding 2026-12-07: ONTAP before
+  `ha.takeover_check` reports `ha.takeover.state` only)."""
 
 from __future__ import annotations
 
@@ -52,6 +55,8 @@ def duration_s(v: Any) -> float | None:
     return int(total) if total.is_integer() else total
 
 
+MAP_MAX = 32
+MAP_TEXT_MAX = 128
 FORMAT_PART = re.compile(r"\{(/[^{}]*)?\}")
 FORMAT_MAX = 200
 FORMAT_POINTERS = 4
@@ -68,6 +73,11 @@ def _scalar_text(v: Any) -> str | None:
     if isinstance(v, bool):
         return "true" if v else "false"
     return str(v)
+
+
+def scalar_text(v: Any) -> str | None:
+    """The text a scalar is matched / printed by (booleans true / false); None otherwise."""
+    return _scalar_text(v)
 
 
 def format_value(fmt: str, value: Any, record: Any) -> str | None:
@@ -124,6 +134,9 @@ def apply(conv: Any, value: Any, record: Any) -> Any:
         return ",".join(items[:JOIN_MAX])
     if isinstance(conv, Mapping) and "format" in conv:
         return format_value(str(conv["format"]), value, record)
+    if isinstance(conv, Mapping) and "map" in conv:
+        key = _scalar_text(value)
+        return None if key is None else conv["map"].get(key)
     if isinstance(conv, Mapping) and "scale" in conv:
         n = _num(value)
         return None if n is None else n * float(conv["scale"])

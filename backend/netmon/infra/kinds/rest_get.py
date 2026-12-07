@@ -87,7 +87,8 @@ DEFAULT_PORT = 443
 # select / server-timeout parameter names)
 MANAGED_PARAMS = ("fields", "max_records", "return_records", "return_timeout", "order_by")
 CONVERTS = ("duration_s", "present", "join", "first")
-# + {scale: n}, {pct_of: {whole: ptr}}, {join: {key: k}}, {format: "...{}...{/ptr}..."}
+# + {scale: n}, {pct_of: {whole: ptr}}, {join: {key: k}}, {format: "...{}...{/ptr}..."},
+# {map: {value: result}}
 
 QUERY_NAME_RE = re.compile(r"^[a-z_][a-z0-9_.]{0,63}$")
 SELECT_RE = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,7}$")
@@ -168,7 +169,8 @@ def _convert(v: Any, path: str) -> Any:
             raise KindFieldError(
                 path,
                 "invalid value: must be duration_s, present, join, first, {scale: n}, "
-                "{pct_of: {whole: pointer}}, {join: {key: k}} or {format: text}",
+                "{pct_of: {whole: pointer}}, {join: {key: k}}, {format: text} or "
+                "{map: {value: result}}",
             )
         return v
     d = mapping(v, path)
@@ -198,7 +200,32 @@ def _convert(v: Any, path: str) -> Any:
         return {"join": {"key": key}}
     if "format" in d:  # [infra-S2] S2-08 follow-up: `{svm}:{name}` labels
         return {"format": _format(d["format"], join(path, "format"))}
+    if "map" in d:  # owner finding 2026-12-07: an enumeration → a value (takeover state)
+        return {"map": _map(d["map"], join(path, "map"))}
     raise KindFieldError(path, f"unknown key: {next(iter(d))}")
+
+
+def _map(v: Any, path: str) -> dict[str, Any]:
+    """`{map: {<value>: <result>}}`: 1-32 entries; a key is the value's text (a boolean key reads
+    true / false), a result a boolean, a number, a text of ≤ 128 characters or null."""
+    from netmon.infra.rest import convert
+
+    d = mapping(v, path)
+    if not 1 <= len(d) <= convert.MAP_MAX:
+        raise KindFieldError(path, f"invalid value: must have 1-{convert.MAP_MAX} entries")
+    out: dict[str, Any] = {}
+    for k, val in d.items():
+        key = convert.scalar_text(k)
+        if key is None or len(key) > convert.MAP_TEXT_MAX:
+            raise KindFieldError(path, "invalid value: keys are texts, numbers or booleans")
+        ok = val is None or isinstance(val, bool | int | float)
+        ok = ok or (isinstance(val, str) and len(val) <= convert.MAP_TEXT_MAX)
+        if not ok:
+            raise KindFieldError(
+                join(path, key), "invalid value: a boolean, a number, a text or null"
+            )
+        out[key] = val
+    return out
 
 
 def _format(v: Any, path: str) -> str:

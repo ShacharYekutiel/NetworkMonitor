@@ -275,3 +275,41 @@ def test_format_and_join_key_normalised() -> None:
     )
     assert ex[0]["convert"] == {"format": "{/svm/name}:{}"}
     assert ex[1]["convert"] == {"join": {"key": "name"}}
+
+
+# ---------------------------------------------- owner finding 2026-12-07: `{map: {...}}`
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        ("not_possible", False),
+        ("not_attempted", True),
+        ("in_takeover", None),  # not listed: null (a defined null, not "unconvertible")
+        (None, None),
+        (True, "yes"),  # a boolean matches its text key
+        (3, "three"),
+        ({"x": 1}, None),  # not a scalar
+    ],
+)
+def test_map(value: Any, want: Any) -> None:
+    conv = {"map": {"not_possible": False, "not_attempted": True, "true": "yes", "3": "three"}}
+    assert convert.apply(conv, value, {}) == want
+    assert not convert.failed(conv, value, convert.apply(conv, value, {}))
+
+
+def test_map_load_and_errors() -> None:
+    from netmon.infra.kinds.base import KindFieldError
+
+    ex = _extract_of(
+        {"field": "p", "json_pointer": "/s", "convert": {"map": {"a": True, True: 1, 2: None}}}
+    )
+    assert ex[0]["convert"] == {"map": {"a": True, "true": 1, "2": None}}
+    for bad, message in (
+        ({"map": {}}, "1-32 entries"),
+        ({"map": {f"k{i}": 1 for i in range(33)}}, "1-32 entries"),
+        ({"map": {"a": [1]}}, "a boolean, a number, a text or null"),
+        ({"map": {"a": "x" * 129}}, "a boolean, a number, a text or null"),
+        ({"map": "a"}, "must be a mapping"),
+    ):
+        with pytest.raises(KindFieldError) as e:
+            _extract_of({"field": "n", "json_pointer": "/name", "convert": bad})
+        assert message in e.value.message, (bad, e.value.message)
