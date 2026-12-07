@@ -912,3 +912,18 @@ visible where you check the login, without blocking anything.
 **Decided by the owner: ב** (b), 2026-12-06. The role stays in the read-access setup; the information line
 (`agent_own_jobs`) is shown in the login's privilege report and in the SQL Server connection test, and the setup guide
 (`docs/setup/sqlserver-read-access.*`) says the same.
+
+## 59. Channels a template drops stay on upgraded bindings (decided; mechanism planned for 1.9.1)
+
+**Question:** when a template version drops a channel, `POST /api/bindings/{id}/upgrade` only adds channels and updates
+the bounds of kept ones; it never deletes. After `windows_failover_cluster` v1 → v2 (owner's DAG preview, § 7) the
+channels `dynamic_quorum`, `witness_weight` and `functional_level` stay on an upgraded v1 binding with no value
+(status unknown; the sensor's status ignores them).
+
+**Options:** a. document it (delete and re-bind to drop them); b. channel removal in the upgrade (`channels_removed` in
+`UpgradePreview`, deletion in `apply_upgrade`, listed in the upgrade dialog; about half a day; first check history keyed
+by channel and alert rules naming a channel); c. a "retired" channel flag (a migration); d. delete and re-bind.
+
+**Decided (network lead for the owner, 2026-12-07): a for 1.9, b in 1.9.1** as the general mechanism, since other
+templates will drop channels too. No production installation has a v1 cluster binding (infra arrives in 1.9). Backlog:
+**1.9.1 — channel removal on template upgrade (option b)**. 1.9 upgrade notes: `docs/upgrade-notes-1.9-infra.md`.
