@@ -6058,7 +6058,9 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
   "scaled to N %", "scrolls slowly … one pass ≈ N s", or — `fit` below the legibility floor **75 %** — "too tall to
   fit legibly … set this screen to slow scroll, or split the dashboard across the rotation". The estimate is the
   layout's height (48 px rows, 16 px gaps; the phone column below 640 px) against the window height less the kiosk
-  page around the grid (213 px at ≥ 640 px); auto-height widgets can only make it taller.
+  page around the grid (213 px at ≥ 640 px; 66 px more when the screen's name is too long to share the header row
+  with the "updated" time and the clock — the header wraps; a name wider than the row adds a line per row; always
+  on a phone); auto-height widgets can only make it taller.
 - **`fit` (default):** the kiosk measures the grid and, when it is taller than the space left, scales it by
   `available / height` (laid out wider by the same factor so it still fills the width; origin at the start edge);
   never clipped, also below the floor (the editor has said so).
