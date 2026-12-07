@@ -124,11 +124,12 @@ sc.exe sdset scmanager "<the non-empty line from C:\Admin\scmanager-sddl-%COMPUT
 ```
 
 **Group membership and Kerberos:** if you granted the entry to a group and only now added the account to that group,
-the account's Kerberos ticket still lacks the group until it is renewed. The access can keep failing until then
-(typically up to the ticket's lifetime, 10 hours by default); a new sign-in after the ticket expires picks it up.
+the account's Kerberos ticket still lacks the group until the account gets a new ticket (a new sign-in, or the
+ticket cache is purged). The access can keep failing until then (typically up to the ticket's lifetime, 10 hours by
+default). With NTLM, the change applies from the next connection.
 
 **Individual services: start mode and third-party services.** The SCM entry lets the account list the services and
-their state. The **start mode** of each service (which the "automatic services stopped" sensor needs) is read from
+their state. The **start mode** of each service (which the "Automatic services stopped" sensor needs) is read from
 that service's own configuration, which needs `SERVICE_QUERY_CONFIG` on **that service**. Windows' own services
 usually allow it to authenticated users, but services with a default descriptor — typically third-party services —
 often allow it only to interactive and service sign-ins (`IU`, `SU`). For those, a remote non-administrator is
@@ -144,11 +145,15 @@ If you need those services too (optional):
   sc.exe sdset <ServiceName> "D:…(A;;CCLCRC;;;S-1-5-21-…)S:…"
   ```
   On a **service** object these letters mean: `CC` query configuration, `LC` query status, `RC` read control —
-  never `RP` (start), `WP` (stop), `DT` (pause), `DC` (change configuration), `SD`, `WD`, `WO`;
+  never `RP` (start), `WP` (stop), `DT` (pause), `DC` (change configuration), `CR` (send custom control codes
+  128–255: a control right, not a read), `SD`, `WD`, `WO`. `LO` (interrogate) is not needed either;
 - or, for many servers, Group Policy: *Computer Configuration › Windows Settings › Security Settings › System
   Services* › the service › *Define this policy setting* › *Edit Security*, and allow the group **Read** only. This
   policy sets the security of individual services (it does **not** cover the SCM itself), and replaces that
   service's descriptor with the one defined in the policy: start from the service's existing permissions.
+  *Define this policy setting* also makes you choose the service's **startup mode** (Automatic / Manual / Disabled),
+  and the policy enforces it. **Choose the service's CURRENT startup mode: otherwise the policy changes the startup
+  mode of the monitored service, or disables it.**
 
 **Many servers / Group Policy for the SCM:** we know of no Group Policy setting for the SCM's own descriptor (the
 *System Services* policy above is per service). To roll the SCM entry out, use your own startup script or
