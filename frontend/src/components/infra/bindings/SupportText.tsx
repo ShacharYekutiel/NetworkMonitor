@@ -5,6 +5,7 @@
 import { useTranslation } from 'react-i18next';
 import type { BindingSupport } from '../../../api/infra';
 import { useInfraT } from '../../../i18n/infra';
+import { REDUCED_PHASES } from './VersionBadge';
 
 /** "2 Apr 2027" for a calendar date (no time of day, no time-zone shift). */
 export function supportDate(d: string, lang: string): string {
@@ -32,22 +33,27 @@ export function SupportText({ support }: { support: BindingSupport | null | unde
     ? ti('s1.support.endedSince', { date: support.support_ends ? date(support.support_ends) : '' })
     : !support.phase
       ? ti('s1.support.supportedPlain')
-      : support.phase === 'technical_guidance' // ESXi finding 5: general support has ended
+      : REDUCED_PHASES.has(support.phase) // reduced support: never "vendor-supported"
         ? support.phase_ends
-          ? ti('s1.support.guidanceUntil', { date: date(support.phase_ends) })
-          : ti('s1.support.guidanceOpen')
+          ? ti('s1.support.reducedUntil', {
+              text: ti(`s1.support.reduced.${support.phase}`),
+              date: date(support.phase_ends),
+            })
+          : ti('s1.support.reducedOpen', { text: ti(`s1.support.reduced.${support.phase}`) })
         : support.phase_ends
           ? ti('s1.support.supportedUntil', {
               phase: phaseName(ti, support.phase),
               date: date(support.phase_ends),
             })
           : ti('s1.support.supportedOpen', { phase: phaseName(ti, support.phase) });
+  const reduced = !support.ended && !!support.phase && REDUCED_PHASES.has(support.phase);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span
-        className="text-[13px] text-ink-muted"
+        className={reduced ? 'text-[13px] text-status-warning' : 'text-[13px] text-ink-muted'}
         data-testid="support-text"
         data-ended={support.ended}
+        data-reduced={reduced || undefined}
       >
         {text}
       </span>

@@ -8005,12 +8005,17 @@ version leaves vendor support"; 0 = no notice) a notice "vendor support ends in 
 `supported`, no best effort, no event) but general support has ended — no new patches — so the UI never calls it
 "vendor-supported": the version badge reads "Technical guidance only (general support ended)" / "הנחיה טכנית בלבד
 (התמיכה הכללית הסתיימה)" in the warning tone (`infra.f0.version.technical_guidance`), and the support line reads
-"technical guidance only (general support ended) — until 2 Apr 2027" (`infra.s1.support.guidanceUntil`; open end:
-`guidanceOpen`). The badge takes the phase from the same object's `support` (every badge that has one: bindings,
-bind previews, the vCenter, ONTAP, Windows server / cluster, SQL, Exchange and SharePoint cards). Checked for every
-shipped phase: Microsoft `mainstream` / `extended` (security updates) and NetApp `full` / `limited` are real vendor
-support and keep "vendor-supported — <phase>"; `self_service` / `paid_esu` are not counted, so already "out of vendor
-support". The Templates page lists per
+"technical guidance only (general support ended) — until 2 Apr 2027" (`infra.s1.support.reducedUntil` with
+`infra.s1.support.reduced.<phase>`; open end: `reducedOpen`). The badge takes the phase from the same object's
+`support` (every badge that has one: bindings, bind previews, the vCenter, ONTAP, Windows server / cluster, SQL,
+Exchange and SharePoint cards).
+**Reduced phases (ONTAP 9.12.1P5 round, finding 5, 2026-12-07).** The same applies to every counted phase that is not
+full support: NetApp `limited` — badge "Limited support (fixes for critical issues only)" / "תמיכה מוגבלת (תיקונים
+לבעיות קריטיות בלבד)", line "limited support (fixes for critical issues only) — until 28 Feb 2028" — and Microsoft
+`extended` — "Extended support (security updates only)" / "תמיכה מורחבת (עדכוני אבטחה בלבד)". Badge and line use
+the warning tone (`data-reduced` on the line). Only `general` / `mainstream` / `full` read "vendor-supported —
+<phase>"; `self_service` / `paid_esu` are not counted, so "out of vendor support". The version status is unchanged
+(`supported`: no best effort, no event). The Templates page lists per
 range its phases with dates and marks "dates unverified at the vendor" while the template's `coverage_note` says so.
 
 **Template header key `coverage_note`** (optional l10n ≤ 300, additive): free text about the source of the dates

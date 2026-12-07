@@ -634,7 +634,9 @@
       "best_effort": "Out of vendor support — best effort",
       "newer": "Newer than this template — partial",
       "unknown": "Version not detected",
-      "technical_guidance": "Technical guidance only (general support ended)"
+      "technical_guidance": "Technical guidance only (general support ended)",
+      "limited": "Limited support (fixes for critical issues only)",
+      "extended": "Extended support (security updates only)"
     },
     "detected": "{{product}} {{version}}",
     "noVersion": "Version unknown",
@@ -1623,8 +1625,13 @@
       "supportedUntil": "vendor-supported — {{phase}} until {{date}}",
       "supportedOpen": "vendor-supported — {{phase}}, no end date announced",
       "supportedPlain": "vendor-supported",
-      "guidanceUntil": "technical guidance only (general support ended) — until {{date}}",
-      "guidanceOpen": "technical guidance only (general support ended), no end date announced",
+      "reducedUntil": "{{text}} — until {{date}}",
+      "reducedOpen": "{{text}}, no end date announced",
+      "reduced": {
+        "technical_guidance": "technical guidance only (general support ended)",
+        "limited": "limited support (fixes for critical issues only)",
+        "extended": "extended support (security updates only)"
+      },
       "endedSince": "out of vendor support since {{date}} — best effort",
       "notice_one": "vendor support ends in {{count}} day",
       "notice_other": "vendor support ends in {{count}} days",

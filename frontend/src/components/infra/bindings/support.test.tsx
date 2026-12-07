@@ -36,10 +36,12 @@ describe('[infra-S1] S1-F7 support text', () => {
   it.each([
     ['general', 'vendor-supported — general support until 11 Oct 2027'],
     ['mainstream', 'vendor-supported — mainstream support until 11 Oct 2027'],
-    ['extended', 'vendor-supported — extended support until 11 Oct 2027'],
+    // ONTAP 9.12.1P5 round, finding 5: every reduced phase has its own line
+    ['extended', 'extended support (security updates only) — until 11 Oct 2027'],
     // ESXi finding 5: general support has ended; the line must not read "vendor-supported"
     ['technical_guidance', 'technical guidance only (general support ended) — until 11 Oct 2027'],
-    ['limited', 'vendor-supported — limited support until 11 Oct 2027'],
+    ['limited', 'limited support (fixes for critical issues only) — until 11 Oct 2027'],
+    ['full', 'vendor-supported — full support until 11 Oct 2027'],
   ])('%s', (phase, text) => {
     render(<SupportText support={sup({ phase, phase_ends: '2027-10-11' })} />);
     expect(screen.getByTestId('support-text')).toHaveTextContent(text);
@@ -138,8 +140,8 @@ describe('ESXi finding 5: technical guidance is not "vendor-supported"', () => {
     rerender(<VersionBadge status="supported" phase="technical_guidance" />);
     expect(b()).toHaveTextContent('הנחיה טכנית בלבד (התמיכה הכללית הסתיימה)');
     await i18n.changeLanguage('en');
-    // every other counted phase keeps "Vendor-supported"; an ended range stays best effort
-    for (const phase of ['general', 'mainstream', 'extended', 'limited', 'full', null]) {
+    // full / general / mainstream support keep "Vendor-supported"; an ended range stays best effort
+    for (const phase of ['general', 'mainstream', 'full', null]) {
       rerender(<VersionBadge status="supported" phase={phase} />);
       expect(b()).toHaveTextContent(/^Vendor-supported$/);
     }
@@ -166,6 +168,68 @@ describe('ESXi finding 5: technical guidance is not "vendor-supported"', () => {
         if (!m[0].includes('phase=')) bad.push(`${f}: ${m[0]}`);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('ONTAP 9.12.1P5 round, finding 5: limited / extended are not "vendor-supported"', () => {
+  it.each([
+    [
+      'limited',
+      'Limited support (fixes for critical issues only)',
+      'תמיכה מוגבלת (תיקונים לבעיות קריטיות בלבד)',
+    ],
+    ['extended', 'Extended support (security updates only)', 'תמיכה מורחבת (עדכוני אבטחה בלבד)'],
+  ])('%s: its own badge in a warning tone, en / he', async (phase, en, he) => {
+    const { rerender } = render(<VersionBadge status="supported" phase={phase} />);
+    const b = () => screen.getByTestId('version-badge');
+    expect(b()).toHaveTextContent(en);
+    expect(b()).toHaveAttribute('data-phase', phase);
+    expect(b().parentElement?.className).toMatch(/status-warning/);
+    await i18n.changeLanguage('he');
+    rerender(<VersionBadge status="supported" phase={phase} />);
+    expect(b()).toHaveTextContent(he);
+  });
+
+  it('the owner\'s 9.12.1 line in Hebrew: no "vendor-supported" anywhere', async () => {
+    await i18n.changeLanguage('he');
+    render(
+      <>
+        <VersionBadge status="supported" phase="limited" />
+        <SupportText support={sup({ phase: 'limited', phase_ends: '2028-02-28' })} />
+      </>,
+    );
+    const line = screen.getByTestId('support-text');
+    expect(line).toHaveTextContent(/^תמיכה מוגבלת \(תיקונים לבעיות קריטיות בלבד\) — עד /);
+    expect(line).toHaveAttribute('data-reduced', 'true');
+    expect(line.className).toMatch(/status-warning/);
+    for (const el of [line, screen.getByTestId('version-badge')]) {
+      expect(el).not.toHaveTextContent('בתמיכת היצרן');
+      expect(el).not.toHaveTextContent('נתמך על ידי היצרן');
+    }
+  });
+
+  it('an open-ended reduced phase; a full phase is not marked reduced', () => {
+    const { rerender } = render(
+      <SupportText support={sup({ phase: 'extended', phase_ends: null, support_ends: null })} />,
+    );
+    expect(screen.getByTestId('support-text')).toHaveTextContent(
+      'extended support (security updates only), no end date announced',
+    );
+    rerender(<SupportText support={sup({ phase: 'full', phase_ends: '2027-10-11' })} />);
+    expect(screen.getByTestId('support-text')).not.toHaveAttribute('data-reduced');
+  });
+
+  it('every counted, non-general phase of SUPPORT_PHASES has its own badge and line text', async () => {
+    const full = new Set(['general', 'mainstream']);
+    const notCounted = new Set(['self_service', 'paid_esu']);
+    for (const lang of ['en', 'he']) {
+      await i18n.changeLanguage(lang);
+      for (const p of SUPPORT_PHASES) {
+        if (full.has(p) || notCounted.has(p)) continue;
+        expect(i18n.t(`infra.f0.version.${p}`)).not.toBe(`infra.f0.version.${p}`);
+        expect(i18n.t(`infra.s1.support.reduced.${p}`)).not.toBe(`infra.s1.support.reduced.${p}`);
+      }
+    }
   });
 });
 
