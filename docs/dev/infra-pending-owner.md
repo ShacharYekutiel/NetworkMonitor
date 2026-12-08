@@ -980,3 +980,21 @@ the Exchange PowerShell (cmdlets) credential, and types the same username and pa
   read-only login) — and the privilege checks of each source keep running against it, so excess rights still show.
 - **Tests (when built):** reference / dereference per protocol, rotation reaching every referrer, delete refused with
   the referrer list, no secret in any API response / log / event / export, and existing profiles unchanged.
+
+## 64. Backlog 1.9.1 — a fixed SPN shown in the login failure, and warned about on a shared profile (owner finding, 2026-12-08)
+
+Not for 1.9; no RC change. **What happened:** WinRM to `sql22-spsen1` failed at the login step with "HTTP 401:
+authentication failed" (141 ms). The connection profile carried a fixed SPN override, the Exchange server's; the
+Kerberos ticket was requested for that other host, so the server refused it. Removing the override fixed it.
+
+**Planned (diagnostics and validation, no toggle: neither is a new feature or a secret):**
+- **(1) The SPN in the login step.** When an SPN override is in effect, the WinRM and SQL Server login step — its
+  result in the check / test and the failure text of the collection state — names the SPN the ticket was requested
+  for, e.g. "401 — ticket requested for HTTP/&lt;other-host&gt; (SPN override)". Same for a derived SPN when Kerberos
+  fails, so the cause is visible without a packet capture. Hebrew and English texts.
+- **(2) A warning in the profile editor.** A fixed SPN names exactly one host: when it is set on a connection profile
+  that more than one device inherits (directly or through a group), the editor warns and lists those devices; the
+  save is allowed (a warning, not a block). The same warning on the device's connection view when it inherits such a
+  profile and its host differs from the SPN's host.
+- **Tests (when built):** the SPN in the step result and the failure text (override and derived), the warning with
+  one / several inheriting devices, and no secret in any of them.
