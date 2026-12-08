@@ -11,7 +11,7 @@ import asyncio
 import json
 import socket
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -673,3 +673,52 @@ async def test_ports_view_status_never_ahead_of_macs(rt, admin, agents, monkeypa
         assert (p7["mac_count"], p7["macs"], p7["first_mac"]) == (0, [], None)
     finally:
         await asyncio.to_thread(restart, agents, "aruba", sims.arubaos_records())
+
+
+async def test_ports_view_next_run_at_from_shown_row(rt, admin, agents, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """[1.9.1] next_run_at is computed from the status row the response shows. A run that
+    commits between the status-row read and the flags read (load_flags, which also reads
+    port_inventory_status.last_run_at) made next_run_at follow the other run (E2E
+    31-ports-refresh:34: next - last = 558 s instead of 600 s)."""
+    from netmon.ports import read
+
+    dev = await _device(admin, agents, "aruba")
+    did = dev["id"]
+    await _refresh(rt, admin, did)
+    url = _plain(rt.settings.database_url)
+    conn = await asyncpg.connect(url)
+    try:  # whole seconds: the API serialises timestamps in seconds
+        shown = await conn.fetchval(
+            "UPDATE port_inventory_status SET last_run_at = date_trunc('second', "
+            "last_run_at) - interval '1 hour' WHERE device_id = $1 RETURNING last_run_at",
+            did,
+        )
+    finally:
+        await conn.close()
+    real = read.load_flags
+    fired = False
+
+    async def racing_load_flags(*a: Any, **kw: Any) -> Any:
+        nonlocal fired
+        if not fired:  # a run of this device commits between the two reads
+            fired = True
+            c = await asyncpg.connect(url)
+            try:
+                await c.execute(
+                    "UPDATE port_inventory_status SET last_run_at = $2 WHERE device_id = $1",
+                    did,
+                    shown + timedelta(minutes=5),
+                )
+            finally:
+                await c.close()
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(read, "load_flags", racing_load_flags)
+    body = (await admin.get(f"/api/devices/{did}/ports")).json()
+    assert fired
+    st, interval = body["status"], body["settings"]["interval_min"]
+    assert interval > 0 and st["running"] is False
+    last = datetime.fromisoformat(st["last_run_at"].replace("Z", "+00:00"))
+    nxt = datetime.fromisoformat(st["next_run_at"].replace("Z", "+00:00"))
+    # whichever run the row shows, next_run_at is that row's last_run_at + the interval
+    assert nxt - last == timedelta(minutes=interval), (st["last_run_at"], st["next_run_at"])

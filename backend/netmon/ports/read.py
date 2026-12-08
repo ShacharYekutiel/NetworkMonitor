@@ -508,7 +508,10 @@ def status_out(
         "duration_ms": row.duration_ms if row is not None else None,
         "error": row.error if row is not None else None,
         "running": running,
-        "next_run_at": iso(next_run_at(flags, now, interval)),
+        # [1.9.1] from the row shown here, not flags.last_run_at (read in another statement)
+        "next_run_at": iso(
+            next_run_at(flags, now, interval, row.last_run_at if row is not None else None)
+        ),
         "sources": sources,
         "fdb_mib": fdb_mib,
         "vlan_mib": vlan_mib,

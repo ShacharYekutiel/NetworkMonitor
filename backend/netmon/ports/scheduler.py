@@ -261,11 +261,15 @@ class PortInventory:
         self._runs.clear()
 
 
-def next_run_at(f: DeviceFlags, now: datetime, interval_min: int) -> datetime | None:
+def next_run_at(
+    f: DeviceFlags, now: datetime, interval_min: int, last_run_at: datetime | None
+) -> datetime | None:
     """last_run_at + interval (now when never run); None when the interval is 0 or nothing is
-    effective."""
+    effective. [1.9.1] `last_run_at` is passed explicitly: the caller gives the value of the
+    status row it shows next to it, not `f.last_run_at`, which `load_flags` read in another
+    statement (a run committing in between skewed next_run_at against last_run_at)."""
     if interval_min <= 0 or not (f.ports or f.arp):
         return None
-    if f.last_run_at is None:
+    if last_run_at is None:
         return now
-    return f.last_run_at + timedelta(minutes=interval_min)
+    return last_run_at + timedelta(minutes=interval_min)
