@@ -14,7 +14,8 @@
   What it reports (one result set per part, column [part]):
     1. the login (type, disabled, default database);
     2. its explicit server roles and server permissions;
-    3. msdb: its user, roles (SQLAgentReaderRole) and the SELECT grant on dbo.backupset;
+    3. msdb: its user, roles (SQLAgentReaderRole) and the SELECT grants on dbo.backupset,
+       dbo.sysjobs and dbo.sysjobhistory;
     4. every online database: its user, roles and database permissions;
     5. the product's own rights check, run AS THE LOGIN (EXECUTE AS LOGIN ... REVERT) with the
        same statements NetworkMonitor sends (architecture IT.10.7): IS_SRVROLEMEMBER,
@@ -27,7 +28,9 @@
   Excess: a fixed server role, a server or database permission outside the read set, or one of
   db_owner, db_ddladmin, db_datawriter, db_securityadmin, db_accessadmin in any database.
   Missing: VIEW SERVER STATE, VIEW ANY DEFINITION, CONNECT ANY DATABASE, the msdb user,
-  SELECT on msdb.dbo.backupset, and (not on Express) SQLAgentReaderRole.
+  SELECT on msdb.dbo.backupset, and (not on Express: no Agent) SELECT on msdb.dbo.sysjobs and
+  msdb.dbo.sysjobhistory (the Agent jobs query reads these tables; SQLAgentReaderRole does not
+  grant SELECT on them) and SQLAgentReaderRole.
 */
 DECLARE @login sysname = N'netmon_ro';   -- <== the login to check (a SQL login or DOMAIN\account)
 
@@ -46,7 +49,8 @@ DECLARE @eff_roles TABLE (role sysname NOT NULL, is_member int NULL);
 DECLARE @eff_server TABLE (permission_name nvarchar(128) NOT NULL);
 DECLARE @eff_dbs TABLE (id int IDENTITY(1, 1) PRIMARY KEY, name sysname NOT NULL);
 DECLARE @eff_db TABLE (database_name sysname NULL, what nvarchar(20) NOT NULL, name nvarchar(256) NULL);
-DECLARE @eff_msdb TABLE (agent_reader int NULL, backupset_select int NULL);
+DECLARE @eff_msdb TABLE (agent_reader int NULL, backupset_select int NULL, sysjobs_select int NULL,
+                         sysjobhistory_select int NULL);
 
 SELECT @sid = sid, @pid = principal_id
 FROM sys.server_principals
@@ -110,11 +114,11 @@ FROM sys.database_principals AS u
 JOIN sys.database_permissions AS p ON p.grantee_principal_id = u.principal_id AND p.class = 0
 WHERE u.sid = ' + @sidhex + N'
 UNION ALL
-SELECT DB_NAME(), N''backupset'', p.permission_name, p.state
+SELECT DB_NAME(), OBJECT_NAME(p.major_id), p.permission_name, p.state
 FROM sys.database_principals AS u
 JOIN sys.database_permissions AS p ON p.grantee_principal_id = u.principal_id
-WHERE u.sid = ' + @sidhex + N' AND DB_NAME() = N''msdb''
-  AND p.class = 1 AND p.major_id = OBJECT_ID(N''dbo.backupset'') AND p.permission_name = N''SELECT'';';
+WHERE u.sid = ' + @sidhex + N' AND DB_NAME() = N''msdb'' AND p.class = 1 AND p.permission_name = N''SELECT''
+  AND p.major_id IN (OBJECT_ID(N''dbo.backupset''), OBJECT_ID(N''dbo.sysjobs''), OBJECT_ID(N''dbo.sysjobhistory''));';
     BEGIN TRY
         INSERT INTO @dbrows (database_name, what, name, state_code) EXEC (@sql);
     END TRY
@@ -129,7 +133,7 @@ SELECT N'3. msdb' AS [part], what, name,
             WHEN what = N'role' AND name IN (N'db_owner', N'db_ddladmin', N'db_datawriter', N'db_securityadmin',
                                              N'db_accessadmin') THEN N'EXCESS'
             WHEN what = N'role' AND name = N'SQLAgentOperatorRole' THEN N'NOTE: more than needed (can start jobs)'
-            WHEN what = N'backupset' AND state_code IN ('G', 'W') THEN N'needed'
+            WHEN what IN (N'backupset', N'sysjobs', N'sysjobhistory') AND state_code IN ('G', 'W') THEN N'needed'
             WHEN what = N'permission' AND state_code = 'D' THEN N'explicitly refused: ok'
             WHEN what = N'permission' AND (name IN (N'CONNECT', N'SELECT', N'SHOWPLAN') OR name LIKE N'VIEW %')
                  THEN N'ok'
@@ -148,7 +152,7 @@ SELECT N'4. database' AS [part], database_name, what, name,
             WHEN what = N'permission' THEN N'EXCESS'
             ELSE N'ok' END AS verdict
 FROM @dbrows
-WHERE database_name <> N'msdb' AND what <> N'backupset'
+WHERE database_name <> N'msdb'
 ORDER BY database_name, what, name;
 
 /* 5. the product's own check, as the login (read-only statements; impersonation ends with REVERT) */
@@ -189,9 +193,11 @@ SELECT DB_NAME(), N''permission'', permission_name FROM fn_my_permissions(NULL, 
     END;
 
     SET @sql = N'USE [msdb];
-SELECT IS_ROLEMEMBER(N''SQLAgentReaderRole''), HAS_PERMS_BY_NAME(N''dbo.backupset'', N''OBJECT'', N''SELECT'');';
+SELECT IS_ROLEMEMBER(N''SQLAgentReaderRole''), HAS_PERMS_BY_NAME(N''dbo.backupset'', N''OBJECT'', N''SELECT''),
+       HAS_PERMS_BY_NAME(N''dbo.sysjobs'', N''OBJECT'', N''SELECT''),
+       HAS_PERMS_BY_NAME(N''dbo.sysjobhistory'', N''OBJECT'', N''SELECT'');';
     BEGIN TRY
-        INSERT INTO @eff_msdb (agent_reader, backupset_select) EXEC (@sql);
+        INSERT INTO @eff_msdb (agent_reader, backupset_select, sysjobs_select, sysjobhistory_select) EXEC (@sql);
     END TRY
     BEGIN CATCH
         INSERT INTO @findings (kind, item) VALUES ('NOTE', N'msdb: the login cannot open it (' + ERROR_MESSAGE() + N')');
@@ -239,6 +245,12 @@ BEGIN
     BEGIN
         INSERT INTO @findings (kind, item)
         SELECT 'MISSING', N'SELECT on msdb.dbo.backupset' FROM @eff_msdb WHERE ISNULL(backupset_select, 0) <> 1;
+        INSERT INTO @findings (kind, item)
+        SELECT 'MISSING', N'SELECT on msdb.dbo.sysjobs' FROM @eff_msdb
+        WHERE @express = 0 AND ISNULL(sysjobs_select, 0) <> 1;
+        INSERT INTO @findings (kind, item)
+        SELECT 'MISSING', N'SELECT on msdb.dbo.sysjobhistory' FROM @eff_msdb
+        WHERE @express = 0 AND ISNULL(sysjobhistory_select, 0) <> 1;
         INSERT INTO @findings (kind, item)
         SELECT 'MISSING', N'msdb role SQLAgentReaderRole' FROM @eff_msdb
         WHERE @express = 0 AND ISNULL(agent_reader, 0) <> 1;

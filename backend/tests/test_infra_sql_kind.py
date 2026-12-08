@@ -252,6 +252,10 @@ def test_grant_text() -> None:
         ).fields
     )
     assert "SQLAgentReaderRole" in g2["en"] and "SQLAgentReaderRole" in g2["he"]
+    # owner finding (error 229): the Agent role does not grant SELECT on the job tables
+    for obj in ("backupset", "sysjobs", "sysjobhistory"):
+        assert f"GRANT SELECT ON dbo.{obj} TO [<login>];" in g2["en"], obj
+        assert f"GRANT SELECT ON dbo.{obj} TO [<login>];" in g2["he"], obj
     assert "GRANT CONNECT ANY DATABASE TO [<login>];" in g2["en"]
 
 

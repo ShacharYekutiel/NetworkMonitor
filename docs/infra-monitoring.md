@@ -1242,8 +1242,9 @@ on Linux containers; 2016 only on Windows, so 2016 is checked on a lab VM):
   newer split permissions `VIEW SERVER PERFORMANCE STATE` / `VIEW SERVER SECURITY STATE` — recollection,
   **unverified**), `VIEW ANY DEFINITION` (metadata of all databases), `CONNECT ANY DATABASE` (2014 and later; on
   2012 a user per database instead);
-- `msdb`: a user with `SELECT` on `dbo.backupset`, `dbo.sysjobs`, `dbo.sysjobhistory` (or the built-in
-  `SQLAgentReaderRole`, which also lets the login see job definitions);
+- `msdb`: a user with `SELECT` on `dbo.backupset`, `dbo.sysjobs`, `dbo.sysjobhistory` (all three are needed: the
+  built-in `SQLAgentReaderRole` does not grant `SELECT` on the `sysjobs` / `sysjobhistory` base tables, owner
+  finding 2026-12; the setup guide keeps the role as well, owner item 58);
 - per-database DMVs (`sys.dm_db_*`) need `VIEW DATABASE STATE`, which `VIEW SERVER STATE` is believed to imply
   (**unverified**; if not, the connection test says which database denied which view);
 - the connection test warns when the login is `sysadmin`, `db_owner` anywhere, or holds write permissions.

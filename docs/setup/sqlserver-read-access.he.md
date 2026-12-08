@@ -47,17 +47,24 @@ GRANT CONNECT ANY DATABASE TO [netmon_ro];  -- פתיחת כל מסד לגודל
 ```sql
 USE [msdb];
 CREATE USER [netmon_ro] FOR LOGIN [netmon_ro];
-ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [netmon_ro];  -- רשימת המשימות וההיסטוריה שלהן (לא ב-Express: אין Agent)
+ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [netmon_ro];  -- תפקיד הקריאה של SQL Agent (לא ב-Express: אין Agent)
 GRANT SELECT ON [dbo].[backupset] TO [netmon_ro];         -- הגיבוי המלא / ההפרשי / של היומן האחרון לכל מסד
+GRANT SELECT ON [dbo].[sysjobs] TO [netmon_ro];           -- רשימת המשימות (לא ב-Express)
+GRANT SELECT ON [dbo].[sysjobhistory] TO [netmon_ro];     -- הריצה האחרונה של כל משימה (לא ב-Express)
 ```
 
-ב-Express מדלגים על שורת `SQLAgentReaderRole`. ‏NetworkMonitor לא שולח את שאילתת המשימות ל-Express.
+ב-Express מדלגים על השורות של `SQLAgentReaderRole`, ‏`sysjobs` ו-`sysjobhistory`. ‏NetworkMonitor לא שולח את שאילתת
+המשימות ל-Express.
+
+שאילתת משימות ה-Agent קוראת ישירות את הטבלאות `msdb.dbo.sysjobs` ו-`msdb.dbo.sysjobhistory`. תפקידי SQL Agent של
+Microsoft (כולל `SQLAgentReaderRole`) **לא** נותנים `SELECT` על הטבלאות האלה (הם קוראים דרך `sysjobs_view` ודרך
+הפרוצדורות `sp_help_job…`), ולכן בלי שתי שורות `GRANT SELECT` קבוצת "משימות Agent" נכשלת עם
+`SQL error 229: The SELECT permission was denied on the object 'sysjobs', database 'msdb', schema 'dbo'.`
 
 לידיעה: התפקיד `SQLAgentReaderRole` של Microsoft כולל את `SQLAgentUserRole`, ולכן הכניסה יכולה גם ליצור ולנהל
 משימות SQL Agent משלה (הן רצות רק בהרשאות של הכניסה עצמה). ‏NetworkMonitor רק קורא: הוא אף פעם לא יוצר משימות ולא
 משנה אותן. בדיקת החיבור (וגם בדיקת ההרשאות של הכניסה) מציגה זאת כשורת **מידע**, לא כאזהרה, וזה אף פעם לא עוצר את
-האיסוף. אם המדיניות שלכם אוסרת גם את זה, פנו לצוות: מתן `SELECT` על `dbo.sysjobs` ועל `dbo.sysjobhistory` במקום
-התפקיד **לא מאומת** לשאילתת המשימות.
+האיסוף. אם המדיניות שלכם אוסרת גם את זה, פנו לצוות לפני שאתם משמיטים את התפקיד.
 
 ## 4. החיבור
 
@@ -101,7 +108,8 @@ NetworkMonitor לא צריך את הנתונים שלכם, ועדיף שלא י�
 ‏`deploy/sqlserver-read-access/check-netmon-login.sql` הוא דוח **לקריאה בלבד**. פותחים אותו ב-SSMS בחיבור של
 מנהל, כותבים את שם הכניסה בשורה `DECLARE @login` שמתחת לכותרת, ומריצים הכול
 כאצווה אחת. הוא:
-- מציג את הכניסה, תפקידי השרת והרשאות השרת שלה, ואת המשתמש, התפקידים וההרשאה על `backupset` ב-`msdb`;
+- מציג את הכניסה, תפקידי השרת והרשאות השרת שלה, ואת המשתמש, התפקידים והרשאות ה-`SELECT` על `backupset`, ‏`sysjobs`
+  ו-`sysjobhistory` ב-`msdb`;
 - מציג בכל מסד פעיל את המשתמש של הכניסה, התפקידים והרשאות המסד;
 - חוזר על הבדיקה של המוצר **בשם הכניסה** (`EXECUTE AS LOGIN … REVERT`, אותן שאילתות ש-NetworkMonitor שולח),
   ומסיים בשורה אחת: `RESULT: READ-ONLY`, ‏`RESULT: EXCESS (…)` או `RESULT: MISSING (…)`
