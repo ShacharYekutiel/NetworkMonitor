@@ -113,6 +113,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 /**
+ * [dash-D1] D1-F11: the NOC wall screen is always dark and has no account to save a theme to:
+ * a fixed theme for the components it shares with the app (the kiosk page sets the dark tokens
+ * on its own root with data-theme; this changes nothing on the document).
+ */
+const KIOSK_THEME: ThemeCtx = Object.freeze({
+  choice: 'dark',
+  dark: true,
+  setChoice: () => undefined,
+});
+export function KioskThemeProvider({ children }: { children: ReactNode }) {
+  return <Ctx.Provider value={KIOSK_THEME}>{children}</Ctx.Provider>;
+}
+
+/**
  * [prefs] Inside the auth / preferences providers: shows the account's theme once signed in
  * (an account without one adopts this browser's old choice once) and saves a change to it.
  */

@@ -4,7 +4,8 @@
 // `next_step`, the next step fetched about 5 s before the dwell ends and shown when it ends); the kiosk principal
 // (only the screen's scope: a sensor outside it is `not_found` and its name never reaches the kiosk; device
 // addresses null unless the screen allows them); no controls or links on the wall; `text` as plain text; a
-// fixed-size widget whose content does not fit says so in a footer; he / en at 1920 px and 390 px.
+// fixed-size widget whose content does not fit says so in a footer; he / en at 1920 px and 390 px. RC §11 D1: a copy of
+// the Overview (every built-in block) in the rotation renders on the wall without a session, no error, no controls.
 // Turns `noc` / `dashboards` on for the spec and restores them; deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid } from '../lib/helpers';
@@ -298,6 +299,64 @@ for (const [lang, width] of [['en', 1920], ['he', 1920], ['en', 390], ['he', 390
       const p2 = await wall(browser, sc.token, width);
       await expect(p2.getByTestId('kiosk-dashboard').locator('[data-widget-id="tbl"]')).toContainText('127.0.0.1', { timeout: 20_000 });
       await p2.context().close();
+    } finally {
+      await admin.del(`/api/kiosk-screens/${sc.id}`).catch(() => undefined);
+    }
+  });
+}
+
+// ---------------------------------------------------------------- RC §11 D1: a copy of the Overview on the wall
+// The wall has no session (no AuthProvider): a "Duplicate the Overview" dashboard holds every built-in home block,
+// whose app components read the session's auth. The wall showed "Error: useAuth outside AuthProvider" instead of
+// the rotation. Now: every block renders its payload, no error panel, no controls or links, through the rotation.
+for (const [lang, width] of [['en', 1920], ['he', 1280]] as const) {
+  test(`wall: a "Duplicate the Overview" dashboard in the rotation renders its blocks, no error — ${lang}, ${width} px`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const overview = ((await admin.get('/api/dashboards')).items as any[]).find((d) => d.owner?.kind === 'builtin');
+    expect(overview, 'the built-in Overview is listed').toBeTruthy();
+    const copy = await admin.post(`/api/dashboards/${overview.id}/duplicate`, { name: `qa-i06 Overview copy ${lang}`, owner: { kind: 'personal' } });
+    dashes.push(copy.id);
+    expect(copy.source?.kind).toBe('duplicate');
+    const sc = await makeScreen({ dashboards: [{ dashboard_id: copy.id, dwell_s: 10 }, { dashboard_id: dashB, dwell_s: 10 }], language: lang });
+    try {
+      // API: the copy holds the Overview's blocks; the ones that broke the wall carry data in this scope
+      const v = await kioskView(sc.token);
+      expect(v.dashboard.id).toBe(copy.id);
+      const blockOf = new Map<string, string>(
+        (v.dashboard.definition.widgets as any[]).filter((w) => w.type === 'builtin').map((w) => [w.bind.builtin.block, w.id]),
+      );
+      for (const b of ['home_header', 'problems', 'acknowledged', 'recent_events', 'status_counts']) expect(blockOf.has(b), `block ${b} in the copy`).toBe(true);
+      const data = (b: string) => v.dashboard.data.widgets[blockOf.get(b)!];
+      expect(data('problems').state).toBe('ok');
+      expect(data('problems').data.problem_sensors.length, 'a problem in the scope').toBeGreaterThan(0);
+      expect(data('acknowledged').data.acknowledged_sensors.length, 'an acknowledged sensor in the scope').toBeGreaterThan(0);
+      expect(data('recent_events').data.recent_events.length, 'events in the scope').toBeGreaterThan(0);
+
+      const page = await wall(browser, sc.token, width);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (m) => {
+        if (m.type() === 'error' && /Provider|useAuth|useTheme/.test(m.text())) errors.push(m.text());
+      });
+      const dash = page.getByTestId('kiosk-dashboard');
+      await expect(dash).toHaveAttribute('data-dashboard-id', String(copy.id), { timeout: 20_000 });
+      await expect(page.getByTestId('app-error-message')).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText('useAuth');
+      await expect(page.locator('body')).not.toContainText('AuthProvider');
+      // the blocks render their payload
+      await expect(dash.getByTestId('kiosk-headline')).toBeVisible();
+      await expect(dash.locator(`[data-widget-id="${blockOf.get('problems')}"]`)).toContainText('QA closed port');
+      await expect(dash.locator(`[data-widget-id="${blockOf.get('acknowledged')}"]`)).toContainText('QA closed port 2');
+      await expect(dash.getByTestId('kiosk-event').first()).toBeVisible();
+      // no controls or links on the wall (acknowledge, explain, context menus, column resizers, links to app pages)
+      await expect(dash.locator('a, button, input, select, textarea, [role=button], [role=link], [tabindex]:not([tabindex="-1"])')).toHaveCount(0);
+      // through the rotation and back: still no error
+      await expect(dash).toHaveAttribute('data-dashboard-id', String(dashB), { timeout: 20_000 });
+      await expect(dash).toHaveAttribute('data-dashboard-id', String(copy.id), { timeout: 20_000 });
+      await expect(dash.getByTestId('kiosk-headline')).toBeVisible();
+      await expect(page.getByTestId('app-error-message')).toHaveCount(0);
+      expect(errors, errors.join('\n')).toEqual([]);
+      await page.context().close();
     } finally {
       await admin.del(`/api/kiosk-screens/${sc.id}`).catch(() => undefined);
     }

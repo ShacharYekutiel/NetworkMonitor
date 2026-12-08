@@ -7,6 +7,8 @@ import type { KioskView, KioskWidget } from '../api/types3';
 import { SEVERITIES, type SeverityCounts } from '../api/severity';
 import { SeverityTag } from '../components/kit';
 import { setLanguage } from '../i18n';
+import { KioskAuthProvider } from '../hooks/auth';
+import { KioskThemeProvider } from '../hooks/theme';
 import {
   isStale,
   KIOSK_TOKEN_KEY,
@@ -401,8 +403,23 @@ function Widget({ w, v, now }: { w: KioskWidget; v: KioskView; now: number }) {
   }
 }
 
-/** [3] NOC wall screen (/noc): no session; token from the URL fragment; dark, large, auto refresh. */
+/**
+ * [3] NOC wall screen (/noc): no session; token from the URL fragment; dark, large, auto refresh.
+ * [dash-D1] D1-F11: a rotation step can be any dashboard (e.g. a copy of the Overview), whose
+ * blocks are the app's own components: they read a read-only auth context (nobody signed in, not
+ * an admin, no session actions) and the always-dark theme here, never a session's.
+ */
 export function KioskPage() {
+  return (
+    <KioskAuthProvider>
+      <KioskThemeProvider>
+        <KioskScreen />
+      </KioskThemeProvider>
+    </KioskAuthProvider>
+  );
+}
+
+function KioskScreen() {
   const { t } = useTranslation();
   const [token] = useState(takeKioskToken);
   const st = useKiosk(token);

@@ -166,6 +166,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
+const noop = () => undefined;
+
+/**
+ * [dash-D1] D1-F11: the NOC wall screen (/noc) has no session. It authenticates with its own
+ * screen token (kiosk view / kiosk WS), never with a session, so the blocks and widgets it shares
+ * with the app read this fixed, read-only answer instead of `AuthProvider`'s: nobody is signed
+ * in, not an admin, and every session action is a no-op (no boot requests, no logout call, no 401
+ * handler). Entry points shown only to admins or signed-in users therefore stay hidden.
+ */
+const KIOSK_AUTH: AuthCtx = Object.freeze({
+  state: 'anonymous',
+  user: null,
+  isAdmin: false,
+  bootError: null,
+  signedIn: noop,
+  setUser: noop,
+  logout: async () => undefined,
+  expire: noop,
+  loggedOut: false,
+  setupRequired: noop,
+  retry: noop,
+});
+
+/** The read-only auth context of the wall screen (see KIOSK_AUTH). */
+export function KioskAuthProvider({ children }: { children: ReactNode }) {
+  return <Ctx.Provider value={KIOSK_AUTH}>{children}</Ctx.Provider>;
+}
+
 async function applyPreLoginLanguage(): Promise<void> {
   const stored = storedLanguage();
   if (stored) {

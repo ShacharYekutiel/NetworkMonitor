@@ -96,10 +96,13 @@ function NodeTile({
   x,
   y,
   labelWidth = MAP_CAPTION_MAX,
+  readOnly = false,
 }: {
   n: OverviewMapNode;
   x: number;
   y: number;
+  /** [dash-D1] D1-F11 the wall screen: a plain tile (no link, no menu, no button) */
+  readOnly?: boolean;
   /** [1.7.0] the room for the name and caption (labelWidths): a longer text ends in an ellipsis */
   labelWidth?: number;
 }) {
@@ -153,6 +156,12 @@ function NodeTile({
   // the full name and caption, also where the visible label is shortened
   const label = `${name}: ${caption} (${t(`status.${n.status}`)})`;
   const style = { left: x, top: y - MAP_TILE / 2 };
+  if (readOnly)
+    return (
+      <div role="img" className={cls} style={style} aria-label={label} data-node={n.id}>
+        {body}
+      </div>
+    );
   if (n.ref)
     return (
       <Link
@@ -184,7 +193,16 @@ function NodeTile({
  * The home hero (BUILD.md § 4): the network as a tree of quiet 64px tiles, problems in words with
  * a status ring, hairline links with slow green dots where healthy, red dashes where broken.
  */
-export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => void }) {
+export function HomeMap({
+  map,
+  onSetup,
+  readOnly = false,
+}: {
+  map: OverviewMap;
+  onSetup?: () => void;
+  /** [dash-D1] D1-F11 the wall screen: tiles without links, menus or buttons */
+  readOnly?: boolean;
+}) {
   const { t } = useTranslation();
   const [ref, width] = useWidth<HTMLDivElement>();
   // Not set up yet (BUILD.md § 6b): only the main groups in a row, no lines, a quiet hint.
@@ -283,7 +301,14 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
           ))}
         </svg>
         {layout.nodes.map((p) => (
-          <NodeTile key={p.node.id} n={p.node} x={p.x} y={p.y} labelWidth={widths.get(p.node.id)} />
+          <NodeTile
+            key={p.node.id}
+            n={p.node}
+            x={p.x}
+            y={p.y}
+            labelWidth={widths.get(p.node.id)}
+            readOnly={readOnly}
+          />
         ))}
       </div>
     </div>

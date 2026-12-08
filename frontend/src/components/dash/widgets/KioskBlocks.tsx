@@ -2,16 +2,18 @@
 // renders its batch payload (api.md § Built-in block payloads) without controls and without any
 // session request: the headline without the site picker, the map read-only, lists without
 // acknowledge / explain buttons; quick actions, the screens list and AI incidents render nothing.
+// RC §11 D1: the maintenance note and the recent events are the wall's own too (the app's banner
+// and events table carry links, the entity menu, column resizers and the AI explain column).
 import { useTranslation } from 'react-i18next';
 import type { BuiltinBlock } from '../../../api/dashboards';
 import type { OverviewMap } from '../../../api/premium';
 import type { Dashboard } from '../../../api/types';
 import { useLocalizeMessage } from '../../../hooks/localize';
 import { HomeMap } from '../../home/HomeMap';
-import { MaintenanceBanner } from '../../home/blocks/MaintenanceBanner';
-import { RecentEvents } from '../../home/blocks/RecentEvents';
 import { Counters } from '../../home/blocks/StatusCounts';
-import { HomeDataOverride, useNow } from '../../home/blocks/shared';
+import { useNow } from '../../home/blocks/shared';
+import { StatusTransition, useEventMessage } from '../../EventList';
+import { WrenchIcon } from '../../icons';
 import { GroupList, GroupTitle } from '../../ui';
 import { Since, StatusDot } from './common';
 import { scopedDashboard } from './Builtin';
@@ -102,6 +104,67 @@ function UnreachableRows({ d }: { d: Dashboard }) {
   );
 }
 
+function MaintenanceNote({ d }: { d: Dashboard }) {
+  const { t } = useTranslation();
+  const m = d.maintenance;
+  if (!m || m.active_window_ids.length === 0) return null;
+  return (
+    <p
+      className="mx-auto mt-6 flex w-fit flex-wrap items-center gap-3 rounded-full bg-accent-soft px-5 py-2.5 text-sm text-ink"
+      data-testid="kiosk-maintenance"
+    >
+      <WrenchIcon size={16} />
+      <span>
+        {t('dashboard.maintenanceActive', { count: m.active_window_ids.length })}
+        {' · '}
+        {t('dashboard.maintenanceDevices', { count: m.device_count })}
+      </span>
+    </p>
+  );
+}
+
+function EventRows({ d }: { d: Dashboard }) {
+  const { t } = useTranslation();
+  const message = useEventMessage();
+  const now = useNow(1000);
+  return (
+    <section>
+      <GroupTitle>{t('dashboard.recentEvents')}</GroupTitle>
+      <GroupList>
+        {d.recent_events.length === 0 && (
+          <li className="px-5 py-3.5 text-[15px] text-ink-muted">{t('events.none')}</li>
+        )}
+        {d.recent_events.map((ev) => (
+          <li
+            key={ev.id}
+            className="flex items-center gap-3.5 px-5 py-3.5"
+            data-testid="kiosk-event"
+          >
+            <StatusTransition ev={ev} />
+            <span className="grid min-w-0 flex-1">
+              <span className="truncate text-[15.5px]">
+                {ev.device_name || ev.sensor_name ? (
+                  <>
+                    {ev.device_name && <bdi>{ev.device_name}</bdi>}
+                    {ev.device_name && ev.sensor_name && ' · '}
+                    {ev.sensor_name && <bdi>{ev.sensor_name}</bdi>}
+                  </>
+                ) : (
+                  t('events.system')
+                )}
+              </span>
+              <span dir="auto" className="truncate text-[13.5px] text-ink-muted">
+                {message(ev)}
+              </span>
+            </span>
+            <Since iso={ev.time} now={now} />
+          </li>
+        ))}
+      </GroupList>
+    </section>
+  );
+}
+
 /** One block on the wall screen (null = renders nothing). */
 export function KioskBlock({
   block,
@@ -117,17 +180,14 @@ export function KioskBlock({
       return <Headline d={d} />;
     case 'home_map': {
       const map = payload.overview_map as OverviewMap | null | undefined;
-      return map && map.nodes.length ? <HomeMap map={map} /> : null;
+      return map && map.nodes.length ? <HomeMap map={map} readOnly /> : null;
     }
     case 'status_counts':
       return <Counters counts={d.sensor_counts} />;
     case 'maintenance_banner':
+      return <MaintenanceNote d={d} />;
     case 'recent_events':
-      return (
-        <HomeDataOverride.Provider value={d}>
-          {block === 'maintenance_banner' ? <MaintenanceBanner /> : <RecentEvents />}
-        </HomeDataOverride.Provider>
-      );
+      return <EventRows d={d} />;
     case 'problems':
       return <SensorRows d={d} kind="problems" />;
     case 'acknowledged':
