@@ -950,3 +950,9 @@ Not for 1.9 (a known issue in the 1.9.0 notes). The project rule is "right-click
 - **(b) Items inside a dashboard** (device / sensor / problem widgets): the same menu that item has elsewhere (reuse
   `treemenu` / `ContextMenu`).
 - **Never on kiosk pages** (wall screens).
+
+## 62. Backlog 1.9.1 — a "Sync now" button (network lead, 2026-12-08)
+
+Not for 1.9. `POST /api/bindings/{id}/sync` (fresh collection, never spread; api.md, IT-X27) has no caller in the
+UI. Add a "Sync now" action in the binding's menu and on its sets card (admin), with the usual success / error toast.
+An applied template upgrade already syncs the binding's sets at the next collection (`after_upgrade`, 1.9).
