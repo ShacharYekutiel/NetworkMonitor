@@ -7030,7 +7030,7 @@ compared with the stored ones in memory; only rows whose `label`, `attributes` o
 per `sync_interval_s` per row (otherwise every collection would rewrite every row). New keys and disappeared keys
 are **not** acted on by the attribute refresh: they wait for the sync (below).
 
-**Sync** (every `sync_interval_s`, at bind and on "sync now"; design § 3.4 rules 1–6, normative): new matching keys
+**Sync** (every `sync_interval_s`, at bind and on "sync now"; also as soon as an answer has instances while the set has none stored — an empty or failed first answer no longer holds a set back a whole interval, 2026-12-08; design § 3.4 rules 1–6, normative): new matching keys
 up to `max_instances` get a sensor (`monitor = 'auto'`, rules matched) or a row only (attributes-only sets, or not
 matching); more than `max_instances` → the rest are rows without sensors and `capped = true` with one warning on the
 set; ≥ 6 additions in one sync → one `infra_sync` event (never one per instance); keys absent → `present = false`,
