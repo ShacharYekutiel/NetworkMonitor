@@ -320,8 +320,11 @@ def status_of(err: SqlError) -> str:
 
 
 def error_text(err: SqlError) -> str:
+    """[infra-owner §8] a Kerberos login failure keeps MIT's own text (sanitised)."""
     head = f"SQL error {err.number}" if err.number else f"{err.step} failed"
-    return clip_message(f"{head}: {err.message}") or head
+    gss = (err.kerberos or {}).get("gss")
+    msg = f"{err.message} (GSS: {gss})" if gss else err.message
+    return clip_message(f"{head}: {msg}") or head
 
 
 # ------------------------------------------------------------------ the session

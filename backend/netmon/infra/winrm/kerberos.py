@@ -12,7 +12,16 @@ from the keytab file; no GSS import here (that is `gss.py`). Collector code.
   `kdc_unreachable`, `realm_unknown`); texts never carry a secret. [infra-S6] `spn_unknown` names
   the principal krb5 actually requested (parsed from MIT's "Server … not found in Kerberos
   database"; `HTTP/<host>` only when that cannot be parsed); every text has its Hebrew
-  (`KerberosError.message_he`)."""
+  (`KerberosError.message_he`).
+- [infra-owner §8] **Diagnosability**: every GSS failure keeps MIT's own major / minor text,
+  sanitised (`gss_text`: no password, no ticket bytes; principal names and realms kept, as the
+  login name is kept by the NL-3 sanitisers), in `KerberosError.gss`, and a finer cause
+  (`KerberosError.cause`, `CAUSE_TEXTS` en / he: `kdc_unreachable`, `realm_unknown`,
+  `client_unknown`, `preauth_failed`, `password_expired`, `keytab_no_key`, `spn_unknown`,
+  `clock_skew`, `etype_unsupported`, `realm_mapping`, `unclassified`). `reason` keeps its IT.8.7
+  value (`auth_failed` stays the back-off class); a `realm_mapping` failure (MIT: "does not
+  specify default realm" for a full DNS name, "Cannot determine realm for host") is
+  `realm_unknown` (was `auth_failed`: a configuration problem never counts for the back-off)."""
 
 from __future__ import annotations
 
@@ -39,6 +48,7 @@ KRB5_KDC_UNREACH = -1765328228
 KRB5_REALM_UNKNOWN = -1765328230
 KRB5_REALM_CANT_RESOLVE = -1765328164
 KRB5_KT_NOTFOUND = -1765328203
+KRB5KDC_ERR_ETYPE_NOSUPP = -1765328370
 
 # [infra-S6] `spn_unknown`: the principal krb5 asked for, and the hint (network lead): a KDC knows a
 # server's SPN under its FQDN only, so the device is entered by its FQDN (the UI's `krb.fqdnHint`)
@@ -157,15 +167,33 @@ class KerberosError(Exception):
     """A Kerberos failure with its IT.8.7 reason (`auth_failed` is the back-off class).
     `message_he`: its Hebrew (from `HE` when not given; None when the text has none)."""
 
-    def __init__(self, reason: str, message: str, message_he: str | None = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        message: str,
+        message_he: str | None = None,
+        *,
+        gss: str | None = None,
+        cause: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.reason = reason
         self.message = message
         self.message_he = message_he if message_he is not None else HE.get(message)
+        self.gss = gss  # [infra-owner §8] MIT's own text, sanitised (`gss_text`)
+        self.cause = cause  # [infra-owner §8] the finer cause (`CAUSE_TEXTS`)
 
     def l10n(self) -> dict[str, str]:
         """`message_l10n` (`he`: the text's own Hebrew, else the reason's, else the English)."""
         return {"en": self.message, "he": self.message_he or reason_he(self.reason) or self.message}
+
+    def details(self) -> dict[str, object] | None:
+        """[infra-owner §8] api.md `KerberosFailure` (None: no GSS failure behind it)."""
+        return failure(self.cause, self.gss, self.l10n())
+
+    def detail_text(self) -> str:
+        """The step detail / log text: the message and MIT's own text."""
+        return with_gss(self.message, self.gss)
 
 
 # MIT's message texts (a SPNEGO context reports mech-local minor codes, so the text decides)
@@ -179,32 +207,189 @@ TEXT_RULES: tuple[tuple[str, int], ...] = (
     ("password has expired", KRB5KDC_ERR_KEY_EXP),
 )
 
+# ---------------------------------------------------------------- [infra-owner §8] the finer cause
+# MIT code → cause (the codes of REASONS, plus the encryption type one)
+CODE_CAUSES: dict[int, str] = {
+    KRB5KRB_AP_ERR_SKEW: "clock_skew",
+    KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN: "spn_unknown",
+    KRB5KDC_ERR_C_PRINCIPAL_UNKNOWN: "client_unknown",
+    KRB5KDC_ERR_PREAUTH_FAILED: "preauth_failed",
+    KRB5KRB_AP_ERR_BAD_INTEGRITY: "preauth_failed",
+    KRB5KDC_ERR_KEY_EXP: "password_expired",
+    KRB5_KT_NOTFOUND: "keytab_no_key",
+    KRB5_KDC_UNREACH: "kdc_unreachable",
+    KRB5_REALM_UNKNOWN: "realm_unknown",
+    KRB5_REALM_CANT_RESOLVE: "realm_unknown",
+    KRB5KDC_ERR_ETYPE_NOSUPP: "etype_unsupported",
+}
+# MIT's texts (lower case) → cause, in this order (the first match wins)
+CAUSE_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"clock skew too great"), "clock_skew"),
+    (re.compile(r"cannot contact any kdc"), "kdc_unreachable"),
+    (re.compile(r"cannot find kdc for (?:requested )?realm"), "realm_unknown"),
+    (re.compile(r"cannot resolve network address for kdc"), "realm_unknown"),
+    # "Server HTTP/x@R not found …" (the SPN), else "Client u@R not found …" (the user)
+    (re.compile(r"\bserver\b.*not found in kerberos database", re.S), "spn_unknown"),
+    (re.compile(r"not found in kerberos database"), "client_unknown"),
+    (re.compile(r"preauthentication failed|decrypt integrity check failed"), "preauth_failed"),
+    (re.compile(r"password has expired"), "password_expired"),
+    (re.compile(r"key table entry not found"), "keytab_no_key"),
+    (re.compile(r"encryption type|\benctype\b"), "etype_unsupported"),
+    (re.compile(r"does not specify default realm|cannot determine realm for host"),
+     "realm_mapping"),
+)  # fmt: skip
+
+ETYPE_TEXT = "the KDC and this server have no encryption type in common for this account"
+REALM_MAPPING = (
+    "the realm of the service principal {principal} cannot be determined: the Kerberos "
+    "configuration has no default realm and no domain-to-realm entry for it"
+)
+HE[ETYPE_TEXT] = "ל-KDC ולשרת הזה אין סוג הצפנה משותף עבור החשבון הזה"
+HE[REALM_MAPPING] = (
+    "לא ניתן לקבוע את התחום של שם השירות \u200e{principal}\u200e: בתצורת Kerberos אין "
+    "תחום ברירת מחדל ואין עבורו מיפוי של דומיין לתחום"
+)
+
+# cause → (IT.8.7 reason, message): the REASONS entries, and the two causes that have none
+CAUSES: dict[str, tuple[str, str]] = {
+    **{c: REASONS[code] for code, c in CODE_CAUSES.items() if code in REASONS},
+    "preauth_failed": REASONS[KRB5KDC_ERR_PREAUTH_FAILED],
+    "realm_unknown": REASONS[KRB5_REALM_UNKNOWN],
+    "etype_unsupported": ("auth_failed", ETYPE_TEXT),
+    "realm_mapping": ("realm_unknown", REALM_MAPPING),
+}
+
+# every cause's own text with its fix (en / he): `KerberosFailure.message_l10n`
+CAUSE_TEXTS: dict[str, dict[str, str]] = {
+    "kdc_unreachable": REASON_TEXTS["kdc_unreachable"],
+    "realm_unknown": {
+        "en": "No KDC can be found for the realm (MIT: \u201ccannot find KDC for realm\u201d): "
+        "enter the realm's KDC in the credential, or check the DNS SRV records "
+        "_kerberos._tcp.<realm>",
+        "he": "לא נמצא KDC לתחום (MIT: \u200e\u201ccannot find KDC for realm\u201d\u200e): יש "
+        "להזין את ה-KDC של התחום בפרטי הגישה, או לבדוק את רשומות ה-DNS SRV "
+        "\u200e_kerberos._tcp.<realm>\u200e",
+    },
+    "client_unknown": {
+        "en": "The KDC does not know this user (MIT: \u201cclient not found in Kerberos "
+        "database\u201d): check the user name and the realm (user@REALM)",
+        "he": "ה-KDC אינו מכיר את המשתמש הזה (MIT: \u200e\u201cclient not found in Kerberos "
+        "database\u201d\u200e): יש לבדוק את שם המשתמש ואת התחום (\u200euser@REALM\u200e)",
+    },
+    "preauth_failed": {
+        "en": "The KDC did not accept the password (pre-authentication failed): check the "
+        "password stored in the credential",
+        "he": "ה-KDC לא קיבל את הסיסמה (האימות המקדים נכשל): יש לבדוק את הסיסמה השמורה בפרטי הגישה",
+    },
+    "password_expired": {
+        "en": "The account's password has expired: set a new password and store it in the "
+        "credential",
+        "he": "תוקף הסיסמה של החשבון פג: יש להגדיר סיסמה חדשה ולשמור אותה בפרטי הגישה",
+    },
+    "keytab_no_key": {
+        "en": "The keytab holds no key for this user: export a keytab for this principal",
+        "he": "בקובץ ה-keytab אין מפתח עבור המשתמש הזה: יש לייצא קובץ keytab עבור שם זה",
+    },
+    "spn_unknown": REASON_TEXTS["spn_unknown"],
+    "clock_skew": REASON_TEXTS["clock_skew"],
+    "etype_unsupported": {
+        "en": "The KDC and this server have no encryption type in common for this account "
+        "(MIT: \u201cencryption type\u201d): allow AES for the account "
+        "(msDS-SupportedEncryptionTypes) and set its password again so that AES keys exist",
+        "he": "ל-KDC ולשרת הזה אין סוג הצפנה משותף עבור החשבון (MIT: \u200e\u201cencryption "
+        "type\u201d\u200e): יש לאפשר AES לחשבון (\u200emsDS-SupportedEncryptionTypes\u200e) "
+        "ולהגדיר את סיסמתו מחדש כדי שייווצרו מפתחות AES",
+    },
+    "realm_mapping": {
+        "en": "The realm of the server cannot be determined (MIT: \u201cdoes not specify default "
+        "realm\u201d): enter the user as user@REALM or the realm in the credential",
+        "he": "לא ניתן לקבוע את התחום של השרת (MIT: \u200e\u201cdoes not specify default "
+        "realm\u201d\u200e): יש להזין את המשתמש בצורה \u200euser@REALM\u200e או את התחום "
+        "בפרטי הגישה",
+    },
+    "unclassified": {
+        "en": "Kerberos authentication failed; the Kerberos library's own message is in the "
+        "step's detail",
+        "he": "\u200fאימות Kerberos נכשל; ההודעה של ספריית Kerberos עצמה מופיעה בפירוט השלב",
+    },
+}
+
+GSS_MAX = 300
+# what could be encoded ticket / key material (base64 / hex): a run of ≥ 64 such characters
+# without a `/` (a DNS label is ≤ 63), or ≥ 128 with `/` (a principal has `.` / `@` / `:` in it)
+_BLOB = re.compile(r"[A-Za-z0-9+=_-]{64,}|[A-Za-z0-9+/=_-]{128,}")
+# MIT's fixed words of GSS_S_FAILURE: the minor text after them says what happened
+_UNSPECIFIED = re.compile(
+    r":\s*Unspecified GSS failure\.\s*Minor code may provide more information", re.IGNORECASE
+)
+
+
+def gss_text(text: object, secrets: tuple[str, ...] | list[str] = ()) -> str | None:
+    """MIT's major / minor text, safe to show and log: each secret given (the password) cut,
+    anything that could be encoded ticket or key bytes cut, control characters and runs of
+    white space folded, ≤ 300 characters. Principal names and realms are kept (the account name
+    is kept by the NL-3 sanitisers too). None when nothing is left."""
+    t = str(text or "")
+    for s in sorted({x for x in secrets if x}, key=len, reverse=True):
+        t = t.replace(s, "***")
+    t = _BLOB.sub("?", t)
+    t = _UNSPECIFIED.sub("", t)
+    t = "".join(c if c.isprintable() else " " for c in t)
+    t = " ".join(t.split())[:GSS_MAX]
+    return t or None
+
+
+def with_gss(message: str, gss: str | None) -> str:
+    return f"{message} (GSS: {gss})" if gss else message
+
+
+def failure(
+    cause: str | None, gss: str | None, own: dict[str, str] | None = None
+) -> dict[str, object] | None:
+    """api.md `KerberosFailure` `{cause, gss, message_l10n}` (None: no cause and no text).
+    `own`: the error's own en / he (it names the principal: `spn_unknown`, `realm_mapping`)."""
+    if cause is None and not gss:
+        return None
+    c = cause or "unclassified"
+    texts = own if own is not None and c in ("spn_unknown", "realm_mapping") else CAUSE_TEXTS[c]
+    return {"cause": c, "gss": gss, "message_l10n": dict(texts)}
+
+
+def cause_of(code: int | None, text: str, spn_host: str = "") -> str | None:
+    """The finer cause of a GSS failure: MIT's code, else its text (None: unclassified)."""
+    if code is not None and code in CODE_CAUSES:
+        return CODE_CAUSES[code]
+    low = (text or "").lower()
+    for rule, cause in CAUSE_RULES:
+        if rule.search(low):
+            if cause == "realm_mapping" and spn_host and "." not in spn_host:
+                # [infra-S6] a short name kept as entered (qualify_shortname = ""): the client
+                # realm's KDC did not know it (referral), and MIT's fallback needs a default
+                # realm the file lacks
+                return "spn_unknown"
+            return cause
+    return None
+
 
 def error_of(
-    code: int | None, text: str, spn_host: str = "", spn: str | None = None
+    code: int | None,
+    text: str,
+    spn_host: str = "",
+    spn: str | None = None,
+    *,
+    secrets: tuple[str, ...] | list[str] = (),
 ) -> KerberosError:
     """`spn`: the full service principal asked for when not `HTTP/<spn_host>` (SQL Server's
-    `MSSQLSvc/<host>:<port>`); `spn_unknown` names the one in MIT's text before either."""
-    if code is not None and code in REASONS:
-        reason, msg = REASONS[code]
-        asked = requested_principal(text) or spn or f"HTTP/{spn_host}"
-        v = {"principal": asked, "service": asked.split("/", 1)[0] if "/" in asked else "HTTP"}
-        return KerberosError(reason, msg.format(**v), HE[msg].format(**v))
-    low = text.lower()
-    if "not found in kerberos database" in low:
-        # "Server HTTP/x@R not found …" (the SPN) or "Client u@R not found …" (the user)
-        which = (
-            KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN if "server " in low else KRB5KDC_ERR_C_PRINCIPAL_UNKNOWN
-        )
-        return error_of(which, text, spn_host, spn)
-    if "does not specify default realm" in low and spn_host and "." not in spn_host:
-        # [infra-S6] a short name kept as entered (qualify_shortname = ""): the client realm's KDC
-        # did not know it (referral), and MIT's fallback needs a default realm the file lacks
-        return error_of(KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN, "", spn_host, spn)
-    for needle, c in TEXT_RULES:
-        if needle in low:
-            return error_of(c, "", spn_host, spn)
-    return KerberosError("auth_failed", "Kerberos authentication failed")
+    `MSSQLSvc/<host>:<port>`); `spn_unknown` names the one in MIT's text before either.
+    [infra-owner §8] `secrets`: cut from MIT's text before it is kept (`gss`)."""
+    gss = gss_text(text, secrets)
+    cause = cause_of(code, text, spn_host)
+    if cause is None:
+        return KerberosError("auth_failed", "Kerberos authentication failed", gss=gss)
+    reason, msg = CAUSES[cause]
+    asked = requested_principal(text) or spn or f"HTTP/{spn_host}"
+    v = {"principal": asked, "service": asked.split("/", 1)[0] if "/" in asked else "HTTP"}
+    return KerberosError(reason, msg.format(**v), HE[msg].format(**v), gss=gss, cause=cause)
 
 
 def is_ip(host: str) -> bool:
