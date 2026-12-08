@@ -155,6 +155,10 @@ async def privileges_withdraw(
 
     sources.require_vsphere(rt)
     b = await sources.vsphere_binding(session, binding_id)
+    # lock order as the writer's: the collection state, then the source row (no deadlock)
+    from netmon.infra.privileges import store
+
+    await store.lock_collection_state(session, b.device_id, "vsphere")
     src = await sources.source_row(session, b.id)
     if src is not None and src.risk_accepted_digest is not None:
         await session.execute(
