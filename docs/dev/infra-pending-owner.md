@@ -941,3 +941,12 @@ Not for 1.9. Recorded so it is planned, not started.
   `Win32_LoggedOnUser` versus the session enumeration) and document any extra right in `docs/setup/windows-read-access.*`.
   Linux: `who` / `loginctl` over SSH (read-only commands).
 - **Out of scope for now:** alerting on a specific user logging on (security / audit).
+
+## 61. Backlog 1.9.1 — right-click context menus on dashboards (owner decision, 2026-12-08)
+
+Not for 1.9 (a known issue in the 1.9.0 notes). The project rule is "right-click everywhere"; dashboards (D1) missed it.
+
+- **(a) The dashboards list:** open, open in a new tab, edit, duplicate, rename, add to a kiosk rotation, delete.
+- **(b) Items inside a dashboard** (device / sensor / problem widgets): the same menu that item has elsewhere (reuse
+  `treemenu` / `ContextMenu`).
+- **Never on kiosk pages** (wall screens).
