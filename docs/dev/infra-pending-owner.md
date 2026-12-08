@@ -956,3 +956,27 @@ Not for 1.9 (a known issue in the 1.9.0 notes). The project rule is "right-click
 Not for 1.9. `POST /api/bindings/{id}/sync` (fresh collection, never spread; api.md, IT-X27) has no caller in the
 UI. Add a "Sync now" action in the binding's menu and on its sets card (admin), with the usual success / error toast.
 An applied template upgrade already syncs the binding's sets at the next collection (`after_upgrade`, 1.9).
+
+## 63. Backlog 1.9.1 — a "Shared account" credential (owner request, 2026-12-08; design recorded)
+
+Not for 1.9. The owner uses the same domain read-only user for WinRM, the Exchange directory (LDAP) credential and
+the Exchange PowerShell (cmdlets) credential, and types the same username and password in three places.
+
+**Design (proposed):**
+- **A new credential object, "Shared account":** a name, a username and a secret, stored once and encrypted like the
+  other secrets; the secret is **never returned by the API** (write-only, as every credential today).
+- **Referenced, not copied:** WinRM, SQL Server (Kerberos), directory (LDAP, Exchange) and Exchange PowerShell
+  connection profiles — and the per-device / per-group credential overrides — may point at a shared account instead
+  of holding their own username / secret. Everything protocol-specific stays on the profile (port, TLS, certificate
+  pinning, authentication method, SPN / realm).
+- **Rotation in one place:** changing the shared account's password applies to every referrer at the next connection;
+  one audit entry (`shared_account.update`, never the secret) plus the list of affected profiles.
+- **Delete refused while referenced:** `409` listing every referrer (profile / override and where it is used).
+- **Additive:** existing profiles keep their own credentials; nothing is migrated or rewritten. A new table and a
+  nullable reference column on the profile / override rows (a schema migration in 1.9.1 is acceptable).
+- **Rights:** the S6 design intends a **dedicated RBAC View-Only** user for the Exchange cmdlets. Sharing must be
+  allowed but **not the default**; when one account is shared, the UI shows which rights it then needs — the union of
+  each use (WinRM read-only groups and WMI / SCM rights, LDAP read, Exchange View-Only Organization Management, SQL
+  read-only login) — and the privilege checks of each source keep running against it, so excess rights still show.
+- **Tests (when built):** reference / dereference per protocol, rotation reaching every referrer, delete refused with
+  the referrer list, no secret in any API response / log / event / export, and existing profiles unchanged.
