@@ -112,7 +112,8 @@ def test_kerberos_spn_and_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gss, "GssKerberos", Fake)
     p = auth.plugin("sql1.example.test", _sec("kerberos", realm="example.test"), port=1433)
     assert p is not None and p.mutual is True
-    assert captured["spn"] == "MSSQLSvc/sql1.example.test:1433"
+    # [infra-owner §8] the SPN carries the client realm (the host is in its DNS domain)
+    assert captured["spn"] == "MSSQLSvc/sql1.example.test:1433@EXAMPLE.TEST"
     assert captured["principal"] == "svc-read@EXAMPLE.TEST"
     assert captured["password"] == "pw-ABC-123"
     # spn_host from the credential
@@ -252,3 +253,91 @@ def test_kerberos_against_the_kdc(kdc: tuple[Path, str]) -> None:
     assert out["target"].startswith("MSSQLSvc/sql1.example.test:1433")
     assert out["complete"] is True
     assert out["bad"] == ["login_failed", False]
+
+
+# ---------------------------------------------------- [infra-owner §8] the product krb5.conf
+# The owner's case: the krb5.conf netmon itself writes (`kerberos_conf.compose`, no SSO) has no
+# `default_realm`. WinRM's host-based `HTTP@<host>` works with it; SQL Server's realm-less
+# principal name `MSSQLSvc/<host>:<port>` failed locally ("Configuration file does not specify
+# default realm") and the test showed only "Kerberos authentication failed".
+PRODUCT_HANDSHAKE = r"""
+import json, sys
+import gssapi
+from netmon.infra.sql import auth
+from netmon.infra.sql.client import SqlError
+pw = sys.stdin.readline().rstrip("\n")
+keytab, host, user, realm = sys.argv[1:5]
+out = {}
+secret = {"auth": "kerberos", "username": user, "password": pw}
+if realm:
+    secret["realm"] = realm
+try:
+    p = auth.plugin(host, secret, port=1433)
+    token = p.create_packet()
+    acc = gssapi.SecurityContext(
+        creds=gssapi.Credentials(usage="accept", store={"keytab": keytab}), usage="accept")
+    reply = acc.step(token)
+    if reply is not None and not p.complete:
+        p.handle_next(reply)
+    p.verify()
+    out = {"ok": True, "initiator": str(acc.initiator_name), "target": str(acc.target_name)}
+except SqlError as exc:
+    out = {"ok": False, "reason": exc.reason, "message": exc.message,
+           "kerberos": getattr(exc, "kerberos", None)}
+print(json.dumps(out))
+"""
+
+
+def _product_conf(d: Path) -> Path:
+    from netmon import kerberos_conf
+
+    port = (d / "port").read_text().strip()
+    comp = kerberos_conf.compose(
+        None, [kerberos_conf.WinrmRealm("EXAMPLE.TEST", (f"127.0.0.1:{port}",))]
+    )
+    assert comp is not None and "default_realm" not in comp.text
+    conf = d / "product-krb5.conf"
+    conf.write_text(comp.text)
+    return conf
+
+
+def _product_login(d: Path, pw: str, host: str, user: str, realm: str = "") -> dict[str, Any]:
+    env = dict(os.environ, KRB5_CONFIG=str(_product_conf(d)), KRB5CCNAME="MEMORY:sqlprod")
+    r = subprocess.run(
+        [sys.executable, "-c", PRODUCT_HANDSHAKE, str(d / "mssql.keytab"), host, user, realm],
+        input=pw + "\n", capture_output=True, text=True, env=env, cwd=BACKEND,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr[-3000:]
+    return dict(json.loads(r.stdout.strip().splitlines()[-1]))
+
+
+@pytest.mark.parametrize(
+    ("user", "realm"), [("svc-read@EXAMPLE.TEST", ""), ("svc-read", "example.test")]
+)
+def test_kerberos_with_the_product_krb5_conf(kdc: tuple[Path, str], user: str, realm: str) -> None:
+    """The owner's §8 finding: user@REALM, the product's own krb5.conf (no default_realm)."""
+    d, pw = kdc
+    out = _product_login(d, pw, "sql1.example.test", user, realm)
+    assert out == {
+        "ok": True,
+        "initiator": "svc-read@EXAMPLE.TEST",
+        "target": "MSSQLSvc/sql1.example.test:1433@EXAMPLE.TEST",
+    }, out
+
+
+def test_kerberos_failures_with_the_product_krb5_conf(kdc: tuple[Path, str]) -> None:
+    """MIT's own text reaches `SqlError.kerberos` (sanitised: never the password), with the
+    cause: an unknown SPN names the principal asked for; a wrong password is
+    `preauth_failed` (reason `login_failed`, the back-off class)."""
+    d, pw = kdc
+    out = _product_login(d, pw, "nosuch.example.test", "svc-read@EXAMPLE.TEST")
+    assert out["ok"] is False and out["reason"] == "spn_unknown", out
+    krb = out["kerberos"]
+    assert krb["cause"] == "spn_unknown"
+    assert "MSSQLSvc/nosuch.example.test:1433@EXAMPLE.TEST" in krb["gss"]
+    assert "not found in Kerberos database" in krb["gss"] and "Minor" in krb["gss"]
+    assert "MSSQLSvc/nosuch.example.test:1433@EXAMPLE.TEST" in out["message"]
+    bad = _product_login(d, pw + "x", "sql1.example.test", "svc-read@EXAMPLE.TEST")
+    assert bad["ok"] is False and bad["reason"] == "login_failed", bad
+    assert bad["kerberos"]["cause"] == "preauth_failed"
+    assert pw not in json.dumps(bad)

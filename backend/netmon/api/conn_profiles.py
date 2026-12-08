@@ -529,7 +529,7 @@ async def _winrm_test(
         kdc_required_with_sso=kerberos_conf.kdc_required_with_sso(plain),
     )
     if not ok:
-        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n", "kerberos")
         raise ApiError(502, "winrm_error", out["message"], [{k: out[k] for k in keys}])
     rep = out["privileges"]
     out["privileges"] = privileges_out(rep, rep["blocking"], True)
@@ -579,7 +579,7 @@ async def _db_test(rt: RT, host: str, plain: Any) -> dict[str, Any]:
         and kerberos_conf.kdc_required_with_sso(plain),
     )
     if not ok:
-        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n", "kerberos")
         raise ApiError(502, "db_error", out["message"], [{k: out[k] for k in keys}])
     rep = out["privileges"]
     out["privileges"] = privileges_out(rep, rep["blocking"], True)

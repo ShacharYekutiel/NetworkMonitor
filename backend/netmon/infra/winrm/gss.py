@@ -67,7 +67,11 @@ class GssKerberos:
         self.principal = principal
         self.spn_host = spn_host
         # [infra-S5] a full service principal (`MSSQLSvc/<host>:<port>`) instead of the WinRM
-        # `HTTP@<spn_host>`: a Kerberos principal name, so the `:port` is not canonicalised
+        # `HTTP@<spn_host>`. [infra-owner §8] With its realm (`…@REALM`) it is imported as a
+        # Kerberos principal name; without one as the host-based name `MSSQLSvc@<host>:<port>`,
+        # whose realm krb5 finds as WinRM's (`[domain_realm]`, else the referral realm). A
+        # realm-less principal name needs `default_realm`, which the product's krb5.conf does
+        # not have: MIT failed "does not specify default realm" before asking for a ticket.
         self.spn = spn
         self._password = password
         self._keytab = keytab
@@ -101,8 +105,11 @@ class GssKerberos:
             | gssapi.RequirementFlag.integrity
             | gssapi.RequirementFlag.confidentiality
         )
-        if self.spn:
+        if self.spn and "@" in self.spn:
             spn = gssapi.Name(self.spn, gssapi.NameType.kerberos_principal)
+        elif self.spn:
+            service, _, host_port = self.spn.partition("/")
+            spn = gssapi.Name(f"{service}@{host_port}", gssapi.NameType.hostbased_service)
         else:
             spn = gssapi.Name(f"HTTP@{self.spn_host}", gssapi.NameType.hostbased_service)
         return gssapi.SecurityContext(
@@ -149,7 +156,13 @@ class GssKerberos:
         except kerberos.KerberosError:
             raise
         except gssapi.exceptions.GSSError as exc:
-            raise kerberos.error_of(_code(exc), str(exc), self.spn_host, self.spn) from None
+            raise kerberos.error_of(
+                _code(exc), str(exc), self.spn_host, self.spn, secrets=self.secrets()
+            ) from None
+
+    def secrets(self) -> tuple[str, ...]:
+        """[infra-owner §8] what is cut from MIT's text before it is kept (the password)."""
+        return (self._password,) if self._password else ()
 
     @property
     def complete(self) -> bool:

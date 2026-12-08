@@ -16,7 +16,14 @@ The plugin is pytds's `AuthProtocol` seam (`create_packet` / `handle_next` / `cl
 first token goes in LOGIN7, the server's SSPI tokens are answered by `handle_next`. Failures
 become `SqlError("login", reason)`: `login_failed` (counts for the F0 back-off) for a refused
 account, else the IT.8.7 Kerberos reason (`clock_skew`, `spn_unknown`, `kdc_unreachable`,
-`realm_unknown`, …). No message carries the password."""
+`realm_unknown`, …). No message carries the password.
+
+[infra-owner §8] The SPN carries the realm (`spn_name`): `MSSQLSvc/<host>:<port>@<REALM>` when the
+SPN host is in the client realm's DNS domain, else the host-based name (`gss.py`: krb5 finds the
+realm through `[domain_realm]` / referrals, as for WinRM). A realm-less principal name needed
+`default_realm`, which the product's krb5.conf never has: every SQL Server Kerberos login failed
+locally ("does not specify default realm") while WinRM with the same user worked. A failure keeps
+MIT's own text and its finer cause (`SqlError.kerberos`, api.md `KerberosFailure`)."""
 
 from __future__ import annotations
 
@@ -36,16 +43,30 @@ def spn(host: str, port: int) -> str:
     return f"{SERVICE}/{host}:{int(port)}"
 
 
+def spn_name(spn_host: str, port: int, client_principal: str) -> str:
+    """The service principal asked for: with the client's realm when the SPN host is in that
+    realm's DNS domain (`sql1.corp.example` and `user@CORP.EXAMPLE`), else without a realm (then
+    imported as a host-based name, `gss.py`)."""
+    base = spn(spn_host, port)
+    realm = client_principal.rpartition("@")[2] if "@" in client_principal else ""
+    domain = realm.lower()
+    if domain and (spn_host == domain or spn_host.endswith("." + domain)):
+        return f"{base}@{realm.upper()}"
+    return base
+
+
 def _login_error(exc: kerberos.KerberosError) -> SqlError:
     reason = "login_failed" if exc.reason == "auth_failed" else exc.reason
-    return SqlError("login", reason, exc.message)
+    err = SqlError("login", reason, exc.message)
+    err.kerberos = exc.details()
+    return err
 
 
 class TdsAuth:
     """pytds `AuthProtocol` over a `gss.GssKerberos` / `ntlm.SpnegoAuth` context."""
 
     def __init__(self, ctx: Any, mechanism: str, *, mutual: bool) -> None:
-        self._ctx = ctx
+        self._ctx = ctx  # its `secrets()` (the password) are cut from a library's error text
         self.mechanism = mechanism
         self.mutual = mutual  # Kerberos: the server must prove its identity
         # recorded when the context completes: pytds calls close() (which resets the context)
@@ -62,11 +83,25 @@ class TdsAuth:
             raise _login_error(exc) from None
         except SqlError:
             raise
-        except Exception as exc:  # noqa: BLE001 - a pyspnego / gssapi failure: no secret in it
-            raise SqlError(
+        except Exception as exc:  # noqa: BLE001 - a pyspnego / gssapi failure
+            # [infra-owner §8] the library's own text kept, sanitised (the password cut)
+            fn = getattr(self._ctx, "secrets", None)
+            cut = tuple(str(x) for x in fn() if x) if callable(fn) else ()
+            gss = kerberos.gss_text(f"{type(exc).__name__}: {exc}", cut)
+            if self.mechanism != "ntlm":  # Kerberos through SSPI: classified as MIT's text
+                kerr = kerberos.error_of(None, str(exc), secrets=cut)
+                if kerr.cause is not None:
+                    kerr.gss = gss
+                    raise _login_error(kerr) from None
+            err = SqlError(
                 "login", "login_failed", f"{self.mechanism} authentication failed "
                 f"({type(exc).__name__})",
-            ) from None  # fmt: skip
+            )  # fmt: skip
+            if self.mechanism == "ntlm":  # not Kerberos: the text in the message only
+                err.message = kerberos.with_gss(err.message, gss)
+            else:
+                err.kerberos = kerberos.failure(None, gss)
+            raise err from None
 
     def create_packet(self) -> bytes:
         return self._step(None)
@@ -140,5 +175,7 @@ def plugin(
             reason = "kerberos_not_installed"
         raise SqlError("login", reason, "Kerberos is not available in this installation")
     name = kerberos.principal(user, secret.get("realm"), sso_realm)
-    ctx = gss.GssKerberos(name, spn_host, password=str(password), spn=spn(spn_host, port))
+    ctx = gss.GssKerberos(
+        name, spn_host, password=str(password), spn=spn_name(spn_host, port, name)
+    )
     return TdsAuth(ctx, "kerberos", mutual=True)

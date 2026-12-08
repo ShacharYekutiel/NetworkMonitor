@@ -220,5 +220,6 @@ async def test_api_failure_is_502_db_error(apps: httpx.AsyncClient, tds_sim_fact
     assert err["code"] == "db_error"
     d = err["details"][0]
     assert (d["step"], d["reason"]) == ("login", "login_failed")
-    assert set(d) == {"step", "steps", "certificate_sha256", "reason", "message_l10n"}
+    assert set(d) == {"step", "steps", "certificate_sha256", "reason", "message_l10n", "kerberos"}
+    assert d["kerberos"] is None  # [infra-owner §8] a SQL login: no Kerberos failure
     assert stub.password not in r.text

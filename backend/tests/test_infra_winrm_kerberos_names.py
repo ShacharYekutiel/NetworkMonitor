@@ -72,9 +72,13 @@ def test_no_default_realm_with_a_short_name() -> None:
     assert (err.reason, err.message) == (
         "spn_unknown", "the KDC does not know the service principal HTTP/exch01"
     )  # fmt: skip
-    # an FQDN (or no host): not this case
-    assert k.error_of(100005, text, "exch01.corp.example").reason == "auth_failed"
-    assert k.error_of(100005, text, "").reason == "auth_failed"
+    # an FQDN (or no host): not this case. [infra-owner §8] the realm of the server cannot be
+    # determined (cause `realm_mapping`): a configuration problem, `realm_unknown` (was
+    # `auth_failed`, which counted for the authentication back-off)
+    for host in ("exch01.corp.example", ""):
+        err = k.error_of(100005, text, host)
+        assert (err.reason, err.cause) == ("realm_unknown", "realm_mapping")
+        assert err.gss and "does not specify default realm" in err.gss
 
 
 def test_every_kerberos_text_has_hebrew() -> None:
