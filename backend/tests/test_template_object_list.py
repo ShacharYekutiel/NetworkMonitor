@@ -62,7 +62,10 @@ GOLDEN_DIGESTS = {
     # CoreResource (not IsCoreResource), the quorum sensor reads MSCluster_Node (MSCluster_Cluster is
     # denied to read-only access; no sensor reads it), cluster_service_stopped gains `visible`
     # (a template change); before: 7acd0930e12c45e6e686fd30ff0d1c9e4065a87a53b41f44467fc4277b9f8460
-    "windows_failover_cluster": "01e0d47a376ab96026cad439007219e2d050e47d97401b5e5b54ea549b9cf8df",
+    # owner's cluster recheck: version 3 — the views name the MSCluster_* enumerations (column
+    # `map`) and show NodeHighestVersion as major.minor (`format: packed_version`) (a template
+    # change); before (v2): 01e0d47a376ab96026cad439007219e2d050e47d97401b5e5b54ea549b9cf8df
+    "windows_failover_cluster": "d388a9407d896564b64d2e49b85bf0bd6ee0848177a5f31783f433086d54cb82",
 }
 
 COUNTERS = {

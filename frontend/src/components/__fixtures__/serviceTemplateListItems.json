@@ -1942,7 +1942,7 @@
   {
     "id": "windows_failover_cluster",
     "schema": 2,
-    "version": 2,
+    "version": 3,
     "vendor": "microsoft",
     "name": {
       "en": "Failover cluster",
@@ -2055,7 +2055,7 @@
     "safety": {
       "template_id": "windows_failover_cluster",
       "schema": 2,
-      "version": 2,
+      "version": 3,
       "source": "builtin",
       "overrides_builtin": false,
       "kinds": [
