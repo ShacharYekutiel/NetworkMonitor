@@ -744,8 +744,31 @@ async def apply_upgrade(
     for src in resolve.sources(snap):
         if await status_sensor(session, device.id, src) is None:
             session.add(build_status_sensor(device.id, src, device.enabled))
+    # A changed set definition (key / label / rules / extract) takes effect at the next
+    # collection, not after the set's `sync_interval_s`: every set of the binding is due
+    # again (owner's ONTAP v2 → v4: the cluster-scoped LIFs a v2 label dropped waited an hour).
+    # The caller then calls `after_upgrade` (fresh collection soon) once committed.
+    from sqlalchemy import update
+
+    await session.execute(
+        update(InfraInstanceSet)
+        .where(InfraInstanceSet.binding_id == b.id)
+        .values(last_sync_at=None)
+    )
     await session.flush()
     return {"preview": pv, "events": events}
+
+
+def after_upgrade(rt: Any, binding_id: int) -> None:
+    """After an applied upgrade is committed: the collector re-reads the plan, the binding's
+    cached query results are dropped (they were read with the old definitions) and its next
+    collection runs at once (never spread), so the sets' due sync uses the new definitions."""
+    collector_changed(rt, binding_id)
+    coll = getattr(rt, "infra_collector", None)
+    cache = getattr(coll, "cache", None)
+    if cache is not None:
+        cache.drop_binding(binding_id)
+    run_soon(rt, binding_id, first=False)
 
 
 def facts_of(probe: Any, previous: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -853,7 +876,7 @@ async def auto_upgrade(rt: Any) -> int:
             await session.commit()
             events_svc.published(rt, res["events"])
             rt.config_changed("binding", bid, "updated")
-            collector_changed(rt, bid)
+            after_upgrade(rt, bid)
             done += 1
     return done
 

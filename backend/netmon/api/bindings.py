@@ -947,7 +947,7 @@ async def upgrade_apply(
     events_svc.published(rt, res["events"])
     rt.config_changed("binding", b.id, "updated")
     rt.config_changed("device", b.device_id, "updated")
-    svc.collector_changed(rt, b.id)
+    svc.after_upgrade(rt, b.id)  # the sets sync with the new definitions at the next collection
     return out
 
 
