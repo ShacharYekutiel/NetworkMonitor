@@ -913,6 +913,23 @@ visible where you check the login, without blocking anything.
 (`agent_own_jobs`) is shown in the login's privilege report and in the SQL Server connection test, and the setup guide
 (`docs/setup/sqlserver-read-access.*`) says the same.
 
+**Reopened, 2026-12-08 (new fact from the owner's server):** the role does **not** let the jobs query run — it reads
+`msdb.dbo.sysjobs` / `dbo.sysjobhistory`, and the role grants no SELECT on those base tables (error 229). The read set
+therefore now holds `GRANT SELECT` on both tables (commit "SQL Server read access grants SELECT on msdb sysjobs /
+sysjobhistory"). With those grants, **no shipped statement needs `SQLAgentReaderRole`** (every msdb reference is in
+`mssql_instance.yaml`: `databases` → `backupset`, `jobs` → `sysjobs` + `sysjobhistory`; the rights check's
+`IS_ROLEMEMBER` only needs the msdb user). The role's only effect left is the ability §58 is about: creating its own jobs.
+
+**New question:** drop the role from the read set?
+- a. Keep it (today): works, and the login can still create its own jobs (shown by `agent_own_jobs`).
+- b. Drop it: the hint, both setup guides and the check script stop asking for it; a login that has it keeps working
+  and keeps the information line (never "excess"). Needs one check on a real server that the two GRANTs alone run the
+  jobs query on 2016–2025 (the stub cannot prove it).
+
+**Recommendation:** b — least privilege; the role adds nothing the product uses.
+**Provisional default:** a (unchanged) until you decide. Reversible either way: text and the check script only; no
+data, no migration, nothing on the monitored server changes by itself.
+
 ## 59. Channels a template drops stay on upgraded bindings (decided; mechanism planned for 1.9.1)
 
 **Question:** when a template version drops a channel, `POST /api/bindings/{id}/upgrade` only adds channels and updates
