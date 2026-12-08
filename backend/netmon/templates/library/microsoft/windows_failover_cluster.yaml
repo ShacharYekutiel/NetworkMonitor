@@ -50,6 +50,17 @@ supported_versions:
 best_effort_below: "10.0.14393"
 version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
 priority_class: availability
+params:
+  # owner's recheck finding 4 (rule "always give all the options"): the cluster's internal groups
+  # (GroupType 124, "User Manager Group" on Server 2025), which Get-ClusterGroup and Failover
+  # Cluster Manager do not list, are left out of the roles set unless asked for
+  - key: include_internal_roles
+    type: boolean
+    default: false
+    label: {en: "Cluster-internal roles", he: "תפקידים פנימיים של האשכול"}
+    help:
+      en: "Also list the cluster's internal groups (such as User Manager Group), which Failover Cluster Manager and Get-ClusterGroup do not show"
+      he: "להציג גם את הקבוצות הפנימיות של האשכול (כמו User Manager Group), ש-Failover Cluster Manager ו-Get-ClusterGroup לא מציגים"
 queries:
   - id: os
     name: {en: "Collection node operating system", he: "מערכת ההפעלה של צומת האיסוף"}
@@ -257,6 +268,11 @@ instance_sets:
     # owner item 16 (provisional): a sensor per role that is not a virtual machine (GroupType 111,
     # unverified) and not the cluster's own core groups; VM roles count in the rollup
     auto_add: [[{field: GroupType, op: ne, value: 111}, {field: IsCore, op: ne, value: true}]]
+    # owner's recheck finding 4: the cluster's internal groups (GroupType 124: not a documented
+    # CLUSGROUP_TYPE; "User Manager Group" on Server 2025) are left out unless the param is on;
+    # an existing instance then goes missing per missing_policy, nothing is deleted
+    exclude:
+      - {field: GroupType, op: equals, value: 124, unless: {param: include_internal_roles}}
     max: 200
     missing_policy: alert
     sensor:
