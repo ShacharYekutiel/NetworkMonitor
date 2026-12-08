@@ -37,3 +37,5 @@ infra line (one component, agreed with the infra lead):
 Scope for this line: devices and sensors, SNMP/SSH credentials, alerting / notifications / grouping, ports / ARP
 refresh, maps, maintenance windows, backups, system settings (including Settings → Operations and the account
 preferences). Priority goes to the settings whose names are not self-explanatory.
+
+Infra screens: docs/dev/infra-pending-owner.md §65.
