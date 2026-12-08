@@ -2109,7 +2109,7 @@
         {
           "query_id": "networks",
           "kind": "wmi_class",
-          "what": "WMI root/MSCluster MSCluster_Network (Name, State, Role) [variant 1: >=6.3]"
+          "what": "WMI root/MSCluster MSCluster_Network (Name, State, Role …) [variant 1: >=6.3]"
         },
         {
           "query_id": "interfaces",

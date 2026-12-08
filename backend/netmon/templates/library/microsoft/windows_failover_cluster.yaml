@@ -147,7 +147,9 @@ queries:
         kind: wmi_class
         namespace: root/MSCluster
         class: MSCluster_Network
-        properties: [Name, State, Role]
+        # Address / AddressMask (owner's recheck finding 5): the network's subnet, as
+        # Get-ClusterNetwork shows it (192.168.5.0 / 255.255.255.0)
+        properties: [Name, State, Role, Address, AddressMask]
   - id: interfaces
     name: {en: "Network interfaces", he: "ממשקי רשת"}
     interval_s: 120
@@ -297,7 +299,7 @@ instance_sets:
     query: networks
     key: Name
     label: Name
-    attributes: [State, Role]
+    attributes: [State, Role, Address, AddressMask]
     max: 64
     missing_policy: warning
   - id: interfaces
@@ -572,6 +574,8 @@ views:
           1: {en: "Cluster only", he: "אשכול בלבד"}
           2: {en: "Client only", he: "לקוחות בלבד"}
           3: {en: "Cluster and client", he: "אשכול ולקוחות"}
+      - {field: attr.Address, title: {en: "Address", he: "כתובת"}, address: true}
+      - {field: attr.AddressMask, title: {en: "Mask", he: "מסכה"}, address: true}
     default_sort: [{field: attr.State, dir: asc}]
     card_fields: [attr.State]
   - id: interfaces
