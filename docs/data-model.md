@@ -7734,6 +7734,14 @@ thresholds…}], list_field?: <attribute or "label"> }` — `unknown set: X`.
 `lookup.attr.<attribute>`, `lookup.label` — `unknown field: X`; `address: true` marks a column hidden on kiosks
 without `show_addresses` (and for `device` columns the device host is never shown there).
 
+**Column display (`map` / `format`, cluster-views).** An `attr.<a>` / `lookup.attr.<a>` column may carry one of:
+`map: {<value>: l10n (1–64)}` (1–64 entries; keys are the value as JSON text: `0`, `-1`, `true`, `Running`) — the
+UI shows the text of a value in the map and any other value as it is (no thousands separator), the raw value in
+the tooltip; or `format: packed_version` — an integer `major << 16 | minor` shown as `major.minor` (786438 →
+`12.6`). Display only: cells, sort, search, rules and rollups keep the raw value. Errors: `X is only for attr.<a>
+columns`, `a column has map or format`, `must be one of packed_version`, `must have 1-64 entries`. The keys are kept
+on the normalised column only when declared (templates without them keep their digest).
+
 **`lookup.on` and YAML (no trap for authors).** YAML 1.1 (PyYAML, `yaml.safe_load`) reads an unquoted `on` (also
 `On` / `ON`, and `yes` / `true`) as the boolean `true`, so `lookup: {set: hosts, key: host_id, on: key}` arrives as
 the key `true`. The schema-2 loader therefore accepts **the boolean key `true` inside `lookup` as `on`**; quoting it

@@ -150,6 +150,7 @@ class Page:
 
 
 # ---------------------------------------------------------------- snapshot helpers
+DISPLAY_KEYS = ("map", "format")  # [cluster-views] view column display
 UNITS_KEY = "_units"  # channel key -> declared unit of the view's set (attached by view_of)
 
 
@@ -175,8 +176,9 @@ def view_of(snapshot: Mapping[str, Any], view_id: str) -> dict[str, Any] | None:
 
 def columns_out(view: Mapping[str, Any]) -> list[dict[str, Any]]:
     units = view.get(UNITS_KEY) or {}
-    return [
-        {
+    out = []
+    for c in view.get("columns") or []:
+        col = {
             "field": c["field"],
             "title": c["title"],
             "address": bool(c.get("address")),
@@ -185,8 +187,13 @@ def columns_out(view: Mapping[str, Any]) -> list[dict[str, Any]]:
             if c["field"].startswith("channel.")
             else None,
         }
-        for c in view.get("columns") or []
-    ]
+        # [cluster-views] additive, only when the template declares them: the display of a raw
+        # value (`map`: value text → l10n; `format`: "packed_version"); cells stay raw
+        for k in DISPLAY_KEYS:
+            if c.get(k) is not None:
+                col[k] = c[k]
+        out.append(col)
+    return out
 
 
 def text_of(v: Any) -> str | None:
