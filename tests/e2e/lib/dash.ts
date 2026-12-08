@@ -483,18 +483,45 @@ export function pngDiff(a: Buffer, b: Buffer, channel = 40): { ratio: number; co
 }
 
 // ---------------------------------------------------------------- the 1.8.0 SPA on the same backend
-// "OFF is today" by direct comparison: the frontend of the branch point with main (git merge-base of HEAD
-// and INFRA_BASE_REF, default origin/main) is built once per run (vite, the shared node_modules, no install)
-// and served to a page through request interception, against the same backend and data as this build.
+// "OFF is today" by direct comparison: the frontend of the base (git merge-base of HEAD and INFRA_BASE_REF)
+// is built once per run (vite, the shared node_modules, no install) and served to a page through request
+// interception, against the same backend and data as this build.
+//
+// The base is main as it was before the infrastructure line was released: `v1.9.0^1`, the first parent of the
+// 1.9.0 release merge (1.8.1 plus its security fixes; neither "My operations" nor infra). OPS_ADDITIONS and the
+// infra deltas of the specs are stated against that base. Before the tag existed the default was origin/main,
+// whose merge-base was the same commit; on main after the release (and on any branch that has merged it) the
+// merge-base with origin/main is HEAD itself — the 1.9 SPA — and the comparison would add ops and infra twice.
+// Without the tag (a shallow checkout without tags) the default falls back to origin/main; a base equal to HEAD
+// always fails with the reason, never a silent pass. INFRA_BASE_REF overrides (any ref; its merge-base is used).
 
 // INFRA_REPO: the git checkout to take the merge-base from when the specs run from an exported copy
 const REPO = process.env.INFRA_REPO ?? join(__dirname, '..', '..', '..');
 let baseDist: string | null = null;
+/** Main before the infrastructure line was released: the first parent of the 1.9.0 release merge. */
+export const PRE_INFRA_REF = 'v1.9.0^1';
+
+function hasRef(ref: string): boolean {
+  try {
+    execSync(`git -C "${REPO}" rev-parse --verify --quiet "${ref}^{commit}"`, { stdio: 'pipe' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function baseSpaDist(): string {
   if (baseDist) return baseDist;
-  const ref = process.env.INFRA_BASE_REF ?? 'origin/main';
+  const ref = process.env.INFRA_BASE_REF ?? (hasRef(PRE_INFRA_REF) ? PRE_INFRA_REF : 'origin/main');
   const sha = execSync(`git -C "${REPO}" merge-base HEAD ${ref}`, { encoding: 'utf8' }).trim();
+  const head = execSync(`git -C "${REPO}" rev-parse HEAD`, { encoding: 'utf8' }).trim();
+  if (sha === head) {
+    throw new Error(
+      `the base SPA (merge-base of HEAD and ${ref}) is HEAD itself (${head.slice(0, 10)}): there is nothing to ` +
+        `compare "OFF is today" against. Set INFRA_BASE_REF to main before the infrastructure line ` +
+        `(${PRE_INFRA_REF}), with the tags fetched.`,
+    );
+  }
   const root = join(__dirname, '..', 'test-results', `base-spa-${sha.slice(0, 10)}`);
   const dist = join(root, 'frontend', 'dist');
   if (!existsSync(join(dist, 'index.html'))) {
