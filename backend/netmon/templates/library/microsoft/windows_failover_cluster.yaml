@@ -5,9 +5,11 @@
 # each node's System log. Every class / property is **unverified** per Windows version (simulator
 # fixtures per version, then the owner's stop); a class a version lacks answers `not_present` for
 # its query only. Set attributes are the WMI property names (no renaming, as in S3).
+# Version 3 (owner's cluster recheck, display only): the views name the MSCluster_* enumerations
+# (`map`, en / he; an unknown value shows its number) and show NodeHighestVersion as major.minor.
 schema: 2
 id: windows_failover_cluster
-version: 2
+version: 3
 vendor: microsoft
 verified: false
 verified_note: "Partly checked on a real 3-node cluster with a read-only account (owner, 2026-12-07): every class answers but MSCluster_Cluster (denied to read-only access); still unverified per Windows version"
@@ -428,10 +430,27 @@ views:
     columns:
       - {field: label, title: {en: "Node", he: "צומת"}}
       - {field: status, title: {en: "Status", he: "מצב"}}
-      - {field: attr.State, title: {en: "State", he: "מצב צומת"}}
-      - {field: attr.NodeDrainStatus, title: {en: "Drain", he: "ריקון"}}
+      # MSCluster_Node.State (CLUSTER_NODE_STATE)
+      - field: attr.State
+        title: {en: "State", he: "מצב צומת"}
+        map:
+          -1: {en: "Unknown", he: "לא ידוע"}
+          0: {en: "Up", he: "פעיל"}
+          1: {en: "Down", he: "מושבת"}
+          2: {en: "Paused", he: "מושהה"}
+          3: {en: "Joining", he: "מצטרף"}
+      # MSCluster_Node.NodeDrainStatus (CLUSTER_NODE_DRAIN_STATUS)
+      - field: attr.NodeDrainStatus
+        title: {en: "Drain", he: "ריקון"}
+        map:
+          0: {en: "Not initiated", he: "לא התחיל"}
+          1: {en: "In progress", he: "בתהליך"}
+          2: {en: "Completed", he: "הושלם"}
+          3: {en: "Failed", he: "נכשל"}
       - {field: attr.DynamicWeight, title: {en: "Vote", he: "קול"}}
-      - {field: attr.NodeHighestVersion, title: {en: "Highest version", he: "הגרסה הגבוהה"}}
+      # MSCluster_Node.NodeHighestVersion: CLUSTER_MAKE_VERSION(major, minor) = major << 16 | minor
+      # (clusapi.h); 786438 → 12.6
+      - {field: attr.NodeHighestVersion, title: {en: "Highest version", he: "הגרסה הגבוהה"}, format: packed_version}
     default_sort: [{field: status, dir: desc}]
     card_fields: [status, attr.State]
   - id: roles
@@ -441,8 +460,51 @@ views:
       - {field: label, title: {en: "Role", he: "תפקיד"}}
       - {field: status, title: {en: "Status", he: "מצב"}}
       - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
-      - {field: attr.State, title: {en: "State", he: "מצב תפקיד"}}
-      - {field: attr.GroupType, title: {en: "Type", he: "סוג"}}
+      # MSCluster_ResourceGroup.State (CLUSTER_GROUP_STATE)
+      - field: attr.State
+        title: {en: "State", he: "מצב תפקיד"}
+        map:
+          -1: {en: "Unknown", he: "לא ידוע"}
+          0: {en: "Online", he: "מקוון"}
+          1: {en: "Offline", he: "לא מקוון"}
+          2: {en: "Failed", he: "נכשל"}
+          3: {en: "Partial online", he: "מקוון חלקית"}
+          4: {en: "Pending", he: "ממתין"}
+      # MSCluster_ResourceGroup.GroupType (CLUSGROUP_TYPE, clusapi.h). Only the values the team is sure
+      # of; any other value (e.g. 124, the cluster-internal "User Manager Group" of Server 2025) shows
+      # its number.
+      - field: attr.GroupType
+        title: {en: "Type", he: "סוג"}
+        map:
+          1: {en: "Cluster group", he: "קבוצת האשכול"}
+          2: {en: "Available storage", he: "אחסון זמין"}
+          3: {en: "Temporary", he: "זמני"}
+          4: {en: "Cluster shared volume", he: "כרך משותף של האשכול"}
+          5: {en: "Storage pool", he: "מאגר אחסון"}
+          100: {en: "File server", he: "שרת קבצים"}
+          101: {en: "Print server", he: "שרת הדפסה"}
+          102: {en: "DHCP server", he: "שרת DHCP"}
+          103: {en: "DTC", he: "DTC"}
+          104: {en: "Message Queuing", he: "Message Queuing"}
+          105: {en: "WINS server", he: "שרת WINS"}
+          106: {en: "Stand-alone DFS", he: "DFS עצמאי"}
+          107: {en: "Generic application", he: "יישום כללי"}
+          108: {en: "Generic service", he: "שירות כללי"}
+          109: {en: "Generic script", he: "סקריפט כללי"}
+          110: {en: "iSNS server", he: "שרת iSNS"}
+          111: {en: "Virtual machine", he: "מכונה וירטואלית"}
+          112: {en: "RD Connection Broker", he: "RD Connection Broker"}
+          113: {en: "iSCSI target server", he: "שרת יעד iSCSI"}
+          114: {en: "Scale-out file server", he: "שרת קבצים Scale-out"}
+          115: {en: "Hyper-V Replica Broker", he: "Hyper-V Replica Broker"}
+          116: {en: "Task scheduler", he: "מתזמן משימות"}
+          117: {en: "Cluster-Aware Updating", he: "Cluster-Aware Updating"}
+          118: {en: "Scale-out cluster", he: "אשכול Scale-out"}
+          119: {en: "Storage Replica", he: "Storage Replica"}
+          120: {en: "Hyper-V Replica coordinator", he: "Hyper-V Replica coordinator"}
+          121: {en: "Cross-cluster orchestrator", he: "מתזמר בין אשכולות"}
+          122: {en: "Infrastructure file server", he: "שרת קבצים של התשתית"}
+          9999: {en: "Unknown", he: "לא ידוע"}
     default_sort: [{field: status, dir: desc}]
     card_fields: [status, attr.OwnerNode]
   - id: resources
@@ -451,7 +513,19 @@ views:
     columns:
       - {field: label, title: {en: "Resource", he: "משאב"}}
       - {field: attr.Type, title: {en: "Type", he: "סוג"}}
-      - {field: attr.State, title: {en: "State", he: "מצב"}}
+      # MSCluster_Resource.State (CLUSTER_RESOURCE_STATE)
+      - field: attr.State
+        title: {en: "State", he: "מצב"}
+        map:
+          -1: {en: "Unknown", he: "לא ידוע"}
+          0: {en: "Inherited", he: "בירושה"}
+          1: {en: "Initializing", he: "מאותחל"}
+          2: {en: "Online", he: "מקוון"}
+          3: {en: "Offline", he: "לא מקוון"}
+          4: {en: "Failed", he: "נכשל"}
+          128: {en: "Pending", he: "ממתין"}
+          129: {en: "Online pending", he: "ממתין למצב מקוון"}
+          130: {en: "Offline pending", he: "ממתין למצב לא מקוון"}
       - {field: attr.OwnerGroup, title: {en: "Role", he: "תפקיד"}}
       - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
     default_sort: [{field: attr.State, dir: desc}]
@@ -461,8 +535,23 @@ views:
     set: networks
     columns:
       - {field: label, title: {en: "Network", he: "רשת"}}
-      - {field: attr.State, title: {en: "State", he: "מצב"}}
-      - {field: attr.Role, title: {en: "Role", he: "תפקיד"}}
+      # MSCluster_Network.State (CLUSTER_NETWORK_STATE)
+      - field: attr.State
+        title: {en: "State", he: "מצב"}
+        map:
+          -1: {en: "Unknown", he: "לא ידוע"}
+          0: {en: "Unavailable", he: "לא זמינה"}
+          1: {en: "Down", he: "מושבתת"}
+          2: {en: "Partitioned", he: "מפוצלת"}
+          3: {en: "Up", he: "פעילה"}
+      # MSCluster_Network.Role (CLUSTER_NETWORK_ROLE)
+      - field: attr.Role
+        title: {en: "Role", he: "תפקיד"}
+        map:
+          0: {en: "None", he: "ללא"}
+          1: {en: "Cluster only", he: "אשכול בלבד"}
+          2: {en: "Client only", he: "לקוחות בלבד"}
+          3: {en: "Cluster and client", he: "אשכול ולקוחות"}
     default_sort: [{field: attr.State, dir: asc}]
     card_fields: [attr.State]
   - id: interfaces
@@ -472,7 +561,15 @@ views:
       - {field: label, title: {en: "Interface", he: "ממשק"}}
       - {field: attr.Node, title: {en: "Node", he: "צומת"}}
       - {field: attr.Network, title: {en: "Network", he: "רשת"}}
-      - {field: attr.State, title: {en: "State", he: "מצב"}}
+      # MSCluster_NetworkInterface.State (CLUSTER_NETINTERFACE_STATE)
+      - field: attr.State
+        title: {en: "State", he: "מצב"}
+        map:
+          -1: {en: "Unknown", he: "לא ידוע"}
+          0: {en: "Unavailable", he: "לא זמין"}
+          1: {en: "Failed", he: "נכשל"}
+          2: {en: "Unreachable", he: "לא נגיש"}
+          3: {en: "Up", he: "פעיל"}
     default_sort: [{field: attr.State, dir: asc}]
     card_fields: [attr.State]
   - id: disks
