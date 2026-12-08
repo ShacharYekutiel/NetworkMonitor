@@ -1010,6 +1010,10 @@ lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
   that shows the explanation in a popover; **no hint line under the field**. The popover opens on click / tap and on
   Enter / Space, closes on Esc and on an outside click; the field is linked to it by `aria-describedby`; its placement
   is RTL-aware; it works at 390 px. The same component on the ops screens (shared with the ops lead).
+  Contract (agreed with the release coordinator): `frontend/src/components/HelpTip.tsx`,
+  `<HelpTip helpKey="help.<area>.<field>" fieldId="<input id>" />`; keys in the he / en catalogs; a vitest helper
+  `expectEveryFieldHasHelp(container)` for the coverage; built first on infra in 1.9.1, its SHA then given to the ops
+  lead, who consumes it without a fork.
 - **Content (he + en, 1–2 sentences):** what it is; the default; its effect and when to change it; where relevant the
   unit and the allowed range (taken from the setting's own definition, never a second copy that can drift); whether
   it is read-only, or write-only (a secret: "stored encrypted, never shown again").
