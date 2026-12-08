@@ -140,6 +140,42 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
   });
 }
 
+// ------------------------------------------------------------------------------------------------ the views (owner's recheck)
+// v3: the MSCluster_* enumerations as words (column `map`), NodeHighestVersion as major.minor (2022: 11 << 16 | 8 →
+// "11.8", never "720,904"), every role's own state (the core groups have no sensor), the networks' address columns
+const WORDS = {
+  en: { up: 'Up', notInit: 'Not initiated', online: 'Online', clusterGroup: 'Cluster group', vm: 'Virtual machine', netUp: 'Up', both: 'Cluster and client', none: 'None' },
+  he: { up: 'פעיל', notInit: 'לא התחיל', online: 'מקוון', clusterGroup: 'קבוצת האשכול', vm: 'מכונה וירטואלית', netUp: 'פעילה', both: 'אשכול ולקוחות', none: 'ללא' },
+} as const;
+for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
+  test(`the views: states as words, the version as major.minor, every role's state — ${lang}, ${width} px`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const roles = await admin.get(`/api/bindings/${bid}/views/roles`);
+    expect(roles.columns.map((c: any) => c.field)).toEqual(['label', 'attr.State', 'attr.OwnerNode', 'attr.GroupType']);
+    expect(roles.columns[1].map['0'].en).toBe('Online');
+    const nets = await admin.get(`/api/bindings/${bid}/views/networks`);
+    expect(nets.columns.filter((c: any) => c.address).map((c: any) => c.field)).toEqual(['attr.Address', 'attr.AddressMask']);
+    const w = WORDS[lang];
+    const { page, errors } = await open(browser, lang, width);
+    await page.goto(`/devices/${clu}?tab=views`);
+    const unit = width < 640 ? 'view-card' : 'view-row';
+    const table = (v: string) => page.locator(`[data-testid="view-table"][data-view="${v}"]`);
+    // the mapped / formatted cells of a row (each keeps its raw value in data-raw)
+    const shown = (v: string, text: string) => table(v).getByTestId(unit).filter({ hasText: text }).locator('bdi[data-raw]');
+    // nodes: State 0 → Up, Drain 0 → Not initiated, highest version 11 << 16 | 8 → 11.8 (not "720,904")
+    for (const i of [1, 2, 3]) await expect(shown('nodes', N(i)), N(i)).toHaveText([w.up, w.notInit, '11.8'], { timeout: 30_000 });
+    await expect(shown('nodes', N(1)).nth(2)).toHaveAttribute('data-raw', String((11 << 16) | 8));
+    // roles: the core Cluster Group (no sensor) shows its state and type in words, not "—"
+    await expect(shown('roles', 'Cluster Group')).toHaveText([w.online, w.clusterGroup]);
+    await expect(shown('roles', 'QA-VM01')).toHaveText([w.online, w.vm]);
+    // networks: state and role in words
+    await expect(shown('networks', 'Cluster Network 1')).toHaveText([w.netUp, w.both]);
+    await expect(shown('networks', 'Cluster Network 3').nth(1)).toHaveText(w.none);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+}
+
 // ------------------------------------------------------------------------------------------------ the order editor
 test('order editor: N3 to the top, saved → stored, the next pass collected via N3 — en, 1280 px', async ({ browser }) => {
   test.setTimeout(300_000);
