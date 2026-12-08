@@ -67,6 +67,20 @@ async def source_row(
     ).first()
 
 
+async def lock_collection_state(session: Any, device_id: int, source: str) -> None:
+    """Lock the (device, source) `infra_collection_state` row (absent: nothing to lock).
+
+    A withdrawal calls it first, before it touches the source row: the writer takes the
+    collection state (`_collection_state`) and then the source row (`apply_report`, FOR
+    UPDATE) in one transaction, and the same order here leaves no deadlock between them."""
+    await session.execute(
+        text(
+            "SELECT 1 FROM infra_collection_state WHERE device_id = :d AND source = :s FOR UPDATE"
+        ),
+        {"d": device_id, "s": source},
+    )
+
+
 async def apply_report(
     session: Any,
     rt: Any,

@@ -313,6 +313,8 @@ async def exchange_withdraw(
 
     _cmdlets_gate(rt)
     b = await xs.org_binding(session, binding_id)
+    # lock order as the writer's: the collection state, then the source row (no deadlock)
+    await store.lock_collection_state(session, b.device_id, xs.src().source)
     src = await store.source_row(session, xs.src(), b.id)
     if src is not None and src.risk_accepted_digest is not None:
         await session.execute(

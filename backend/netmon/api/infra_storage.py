@@ -173,6 +173,8 @@ async def storage_withdraw(
     from netmon.services import settings as settings_svc
 
     b = await st.storage_binding(session, binding_id)
+    # lock order as the writer's: the collection state, then the source row (no deadlock)
+    await store.lock_collection_state(session, b.device_id, pstate.STORAGE.source)
     src = await store.source_row(session, pstate.STORAGE, b.id)
     if src is not None and src.risk_accepted_digest is not None:
         await session.execute(
