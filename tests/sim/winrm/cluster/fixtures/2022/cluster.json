@@ -84,16 +84,22 @@
   "MSCluster_Network": {
    "instances": [
     {
+     "Address": null,
+     "AddressMask": null,
      "Name": "Cluster Network 1",
      "Role": 3,
      "State": 3
     },
     {
+     "Address": null,
+     "AddressMask": null,
      "Name": "Cluster Network 2",
      "Role": 1,
      "State": 3
     },
     {
+     "Address": null,
+     "AddressMask": null,
      "Name": "Cluster Network 3",
      "Role": 0,
      "State": 1
@@ -102,7 +108,9 @@
    "properties": [
     "Name",
     "State",
-    "Role"
+    "Role",
+    "Address",
+    "AddressMask"
    ]
   },
   "MSCluster_NetworkInterface": {
