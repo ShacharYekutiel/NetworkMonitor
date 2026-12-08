@@ -842,6 +842,7 @@ class InfraCollector:
                     plan.clusters[b.device_id] = ClusterPlan(b.id, b.device_id)
             if plan.clusters:
                 await self._plan_clusters(session, plan)
+                feature_off_sensors += self._drop_memberless_clusters(plan, by_binding)
         # IT-X23 (data-model § Collection status sensor): the collection-status sensor of a
         # (device, source) where nothing is collected (no active binding with its feature ON,
         # no detached sensor) reads unknown instead of keeping its last outcome: "Feature off:
@@ -971,6 +972,33 @@ class InfraCollector:
             for d in usable:
                 n = nodes[d]
                 plan.devices.setdefault(d, DeviceRef(n.id, n.name, n.host, n.infra_kind))
+
+    @staticmethod
+    def _drop_memberless_clusters(
+        plan: Plan, by_binding: Mapping[int, list[Any]]
+    ) -> list[tuple[int, str]]:
+        """[infra-S4] A cluster binding with no member node to collect through (none linked yet,
+        or every one disabled) is not collected: its units leave the plan and its sensors read
+        unknown "no data yet" (`cluster.NO_MEMBERS_MESSAGE`) — never a failed collection, which
+        would put them down. Returns (sensor id, message) for `_mark_feature_off`."""
+        from netmon.infra.collector.cluster import NO_MEMBERS_MESSAGE
+
+        out: list[tuple[int, str]] = []
+        for dev_id, cp in list(plan.clusters.items()):
+            if cp.nodes:
+                continue
+            del plan.clusters[dev_id]
+            for key in [k for k, u in plan.units.items() if u.binding_id == cp.binding_id]:
+                del plan.units[key]
+            out += [
+                (s.id, NO_MEMBERS_MESSAGE) for s in by_binding.get(cp.binding_id, []) if s.enabled
+            ]
+            sid = plan.status_sensors.get((dev_id, "winrm"))
+            if sid is not None and not any(
+                u.device_id == dev_id and u.source == "winrm" for u in plan.units.values()
+            ):
+                out.append((sid, NO_MEMBERS_MESSAGE))
+        return out
 
     def install_plan(self, plan: Plan) -> None:
         """Take a new plan: units that existed keep their due time (a reload never makes
@@ -1856,10 +1884,15 @@ class InfraCollector:
         reasons: list[tuple[int, str]] = []
         usable: list[int] = []
         handles: dict[int, Any] = {}
+        uncredentialed: set[int] = set()  # nodes with no usable credential in this pass
         for node in cluster.nodes:
             ngk = (node, "winrm")
+            # resolved afresh at job time (owner finding, RC day): never an earlier answer
+            self._creds.pop(ngk, None)
             handle = await self.resolve_credential(ngk)
             handles[node] = handle
+            if handle is None:
+                uncredentialed.add(node)
             why = cl.node_problem(
                 node,
                 retry_until=self._node_retry.get((cluster.binding_id, node)),
@@ -1886,7 +1919,12 @@ class InfraCollector:
 
         def failed(node: int, res: CollectResult) -> None:
             failed_now[node] = res
-            self._node_retry[(cluster.binding_id, node)] = self.clock() + retry_s
+            if cl.lacks_credential(res):
+                # configuration, not a node failure: asked again at the next pass (no retry
+                # time), so a credential saved meanwhile is used at once
+                uncredentialed.add(node)
+            else:
+                self._node_retry[(cluster.binding_id, node)] = self.clock() + retry_s
             reasons.append((node, cl.reason_of(res)))
 
         if ordinary:
@@ -1925,6 +1963,7 @@ class InfraCollector:
             started=started,
             finished=finished,
             reasons=reasons,
+            no_credentials=bool(reasons) and {n for n, _ in reasons} <= uncredentialed,
         )
         self._job_creds[gk] = handles.get(serving_node) if serving_node is not None else None
         for r in cl.strip_cursor_ids(result.results):
