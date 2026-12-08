@@ -39,3 +39,19 @@ refresh, maps, maintenance windows, backups, system settings (including Settings
 preferences). Priority goes to the settings whose names are not self-explanatory.
 
 Infra screens: docs/dev/infra-pending-owner.md §65.
+
+## § 3 Device template: Lenovo switches running CNOS (ThinkSystem NE series) (owner request)
+
+The owner's device reports sysDescr "Lenovo ThinkSystem NE2552E Flex Switch" (a Flex System chassis I/O module) and
+today can only bind "Generic SNMP device". Wanted, in the usual vendor-neutral template structure:
+
+- Classification by sysObjectID (the owner sends it; the coordinator forwards it) or, failing that, by a probe as
+  `checkpoint_gaia` does.
+- Version and model in the device identity.
+- CPU, memory, temperature, fans / power supplies where the switch exposes them. As a chassis I/O module its fans
+  and power supplies may live on the chassis management module (CMM) instead: the template says so rather than
+  inventing data.
+- Interfaces from the standard MIBs. Ports / LLDP are expected to work through BRIDGE-MIB / LLDP-MIB; evidence
+  of the contrary comes from the coordinator.
+- Every OID verified against Lenovo's published MIBs (CNOS / NE series); none guessed. A template test with a
+  recorded walk of the device if the owner can provide one (no community string in the file).
