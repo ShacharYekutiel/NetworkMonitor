@@ -456,13 +456,16 @@ views:
   - id: roles
     title: {en: "Roles", he: "תפקידים"}
     set: roles
+    # owner's recheck finding 3: no `status` column. A role's status is its instance sensor's, and
+    # by owner item 16 the core groups (Cluster Group, Available Storage) and VM roles have none:
+    # the column read "—" for them (and for every role of a cluster whose only roles are core,
+    # such as an Exchange DAG). The role's own state (MSCluster_ResourceGroup.State) is in every
+    # row; a monitored role's sensor status stays in the row's dot, and roles_failed counts all.
     columns:
       - {field: label, title: {en: "Role", he: "תפקיד"}}
-      - {field: status, title: {en: "Status", he: "מצב"}}
-      - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
       # MSCluster_ResourceGroup.State (CLUSTER_GROUP_STATE)
       - field: attr.State
-        title: {en: "State", he: "מצב תפקיד"}
+        title: {en: "State", he: "מצב"}
         map:
           -1: {en: "Unknown", he: "לא ידוע"}
           0: {en: "Online", he: "מקוון"}
@@ -470,6 +473,7 @@ views:
           2: {en: "Failed", he: "נכשל"}
           3: {en: "Partial online", he: "מקוון חלקית"}
           4: {en: "Pending", he: "ממתין"}
+      - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
       # MSCluster_ResourceGroup.GroupType (CLUSGROUP_TYPE, clusapi.h). Only the values the team is sure
       # of; any other value (e.g. 124, the cluster-internal "User Manager Group" of Server 2025) shows
       # its number.
@@ -505,8 +509,8 @@ views:
           121: {en: "Cross-cluster orchestrator", he: "מתזמר בין אשכולות"}
           122: {en: "Infrastructure file server", he: "שרת קבצים של התשתית"}
           9999: {en: "Unknown", he: "לא ידוע"}
-    default_sort: [{field: status, dir: desc}]
-    card_fields: [status, attr.OwnerNode]
+    default_sort: [{field: attr.State, dir: desc}]  # failed / partial / pending / offline first
+    card_fields: [attr.State, attr.OwnerNode]
   - id: resources
     title: {en: "Resources", he: "משאבים"}
     set: resources
