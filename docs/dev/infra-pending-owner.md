@@ -1006,9 +1006,10 @@ carry a short explanation of what it is. Infra screens are this line's; the netw
 lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
 
 **Spec (proposed):**
-- **One component, everywhere:** each form field and toggle gets a help text from the same component — a one-line
-  hint under the field by default, an (i) popover where the hint would not fit (tables, dense dialogs). Keyboard and
-  screen-reader reachable; the same in RTL.
+- **One component, product-wide (owner decision, 2026-12-08):** every setting gets an (i) button next to its label
+  that shows the explanation in a popover; **no hint line under the field**. The popover opens on click / tap and on
+  Enter / Space, closes on Esc and on an outside click; the field is linked to it by `aria-describedby`; its placement
+  is RTL-aware; it works at 390 px. The same component on the ops screens (shared with the ops lead).
 - **Content (he + en, 1–2 sentences):** what it is; the default; its effect and when to change it; where relevant the
   unit and the allowed range (taken from the setting's own definition, never a second copy that can drift); whether
   it is read-only, or write-only (a secret: "stored encrypted, never shown again").
@@ -1028,4 +1029,5 @@ lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
   5. The kiosk's allowed addresses (if on an infra screen; otherwise ops).
   6. Everything else on infra screens.
 - **Tests (when built):** the coverage test above; a template parameter without a description fails the template
-  lint; snapshots of the hint / popover in he (390 px) and en (1280 px).
+  lint; the popover in he (390 px) and en (1280 px): opened by click and by
+  Enter / Space, closed by Esc and an outside click, `aria-describedby` present, placed inside the viewport.
