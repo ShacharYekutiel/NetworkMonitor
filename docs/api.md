@@ -5762,7 +5762,8 @@ type Instance = { id: number; key: string; label: string; attributes: Record<str
   present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
   monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
 type ViewColumn = { field: string; title: L10n; address: boolean;
-  unit: string | null };                     // ratified d0cbf51, additive (below)
+  unit: string | null;                       // ratified d0cbf51, additive (below)
+  map?: Record<string, L10n>; format?: "packed_version" };  // cluster-views, additive (below)
 type ViewPage = { binding_id: number | null; template: string; view: string; title: L10n; columns: ViewColumn[];
   rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
           status: Status | null; since: string | null;
@@ -5786,6 +5787,9 @@ type ViewPage = { binding_id: number | null; template: string; view: string; tit
 // sensor (`instance_sets[].sensor.channels[].unit`); every other column, and an empty declared unit, → null. Read in
 // the view-definition statement (no extra statement). Lets kiosks (which have no template-detail endpoint) show
 // "87.5%" like signed-in users; dashboard view tables pass it through, column choice included.
+// map / format (additive, cluster-views): present only when the view's column declares them (data-model § `views[]`
+// column display); the UI shows `map[<value as JSON text>]` (any other value as it is, without a thousands
+// separator) or a `packed_version` integer as "major.minor". The cells stay the raw values.
 // cell_forecast (additive, ontap-views): why a `forecast_days` cell (e.g. `channel.days_to_full`) has no value. Always
 // present ({} when nothing applies; absent on an older server). A key is present only for a `channel.<k>` column of the
 // page whose cell is null, whose row has an instance sensor, and whose channel's last forecast evaluation

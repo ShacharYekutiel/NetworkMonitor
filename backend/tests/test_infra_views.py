@@ -96,6 +96,8 @@ views:
     columns:
       - {field: label, title: {en: Copy}}
       - {field: attr.f1, title: {en: F1}}
+      - {field: attr.f2, title: {en: F2}, map: {even: {en: Even, he: זוגי}, 3: {en: Three}}}
+      - {field: attr.f3, title: {en: F3}, format: packed_version}
 dashboards:
   - id: main
     title: {en: Main}
@@ -124,6 +126,55 @@ dashboards:
 
 
 # ---------------------------------------------------------------- pure
+def test_column_map_and_format_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[cluster-views] `map` (value → l10n, keys as JSON text) and `format: packed_version` on
+    `attr.<a>` columns only; kept on the normalised column only when declared."""
+    import yaml
+
+    from tests.schema2_cases import error_of, load
+
+    monkeypatch.setenv("NETMON_LOAD_HARNESS", "1")  # the synthetic kind
+    base = yaml.safe_load(VIEWS_TEMPLATE)
+    col = {"field": "attr.f1", "title": {"en": "F1"}}
+
+    def with_col(**kw: Any) -> dict[str, Any]:
+        d = yaml.safe_load(VIEWS_TEMPLATE)
+        d["views"][2]["columns"][1] = {**col, **kw}
+        return d
+
+    t = load(with_col(map={0: "Up", -1: {"en": "Unknown"}, True: "Yes"}))
+    c = t["views"][2]["columns"][1]
+    assert c["map"] == {
+        "0": {"en": "Up", "he": "Up"},
+        "-1": {"en": "Unknown", "he": "Unknown"},
+        "true": {"en": "Yes", "he": "Yes"},
+    }
+    assert "format" not in c
+    assert load(with_col(format="packed_version"))["views"][2]["columns"][1]["format"] == (
+        "packed_version"
+    )
+    plain = load(base)["views"][2]["columns"][1]
+    assert set(plain) == {"field", "title", "address"}  # other digests unchanged
+    assert error_of(with_col(format="hex")) == (
+        "views[2].columns[1].format",
+        "invalid value: must be one of packed_version",
+    )
+    assert error_of(with_col(map={})) == (
+        "views[2].columns[1].map",
+        "invalid value: must have 1-64 entries",
+    )
+    assert error_of(with_col(map={0: "a"}, format="packed_version"))[0] == (
+        "views[2].columns[1].format"
+    )
+    d = with_col()
+    d["views"][2]["columns"][0] = {"field": "label", "title": {"en": "C"}, "map": {0: "x"}}
+    assert error_of(d) == (
+        "views[2].columns[0].map",
+        "invalid value: map is only for attr.<a> columns",
+    )
+    assert error_of(with_col(map={0: {"en": "x" * 65}}))[0] == "views[2].columns[1].map.0.en"
+
+
 def test_text_of_matches_postgres_text_form() -> None:
     assert engine.text_of(True) == "true" and engine.text_of(False) == "false"
     assert engine.text_of(3) == "3" and engine.text_of(2.5) == "2.5"
@@ -334,6 +385,15 @@ async def test_columns_of_every_field_kind_and_lookup(
     assert cold["cells"]["lookup.label"] is None  # no database "nope"
     # attr of a number keeps its type; the plain view sorts by label by default
     p2 = (await _view(viewer, b, "plain")).json()
+    # [cluster-views] a column's map / format reach the page as declared; the cells stay raw
+    cols = {c["field"]: c for c in p2["columns"]}
+    assert "map" not in cols["attr.f1"] and "format" not in cols["attr.f1"]
+    assert cols["attr.f2"]["map"] == {
+        "even": {"en": "Even", "he": "זוגי"},
+        "3": {"en": "Three", "he": "Three"},
+    }
+    assert cols["attr.f3"]["format"] == "packed_version" and "map" not in cols["attr.f3"]
+    assert {x["cells"]["attr.f2"] for x in p2["rows"]} == {"even", "odd"}
     assert [x["cells"]["attr.f1"] for x in p2["rows"]][:2] == [20, 21]
     assert p2["rows"][-1]["cells"]["label"] == "Copy cold"
     # search: label, key, attr columns and the device name
