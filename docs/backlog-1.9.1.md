@@ -55,3 +55,16 @@ today can only bind "Generic SNMP device". Wanted, in the usual vendor-neutral t
   of the contrary comes from the coordinator.
 - Every OID verified against Lenovo's published MIBs (CNOS / NE series); none guessed. A template test with a
   recorded walk of the device if the owner can provide one (no community string in the file).
+
+## § 4 Flaky test: `test_2b_fixes.py::test_m4_cascade_coalesced_and_indexed` (network line)
+
+- **Seen:** release-infra 1d1d0c9d, job 147495836178, backend shard 2/4 (postgres): `assert len(loads) == 1  # one
+  load for the burst` got 2 (1761 other tests in the shard passed; the TimescaleDB shard passed).
+- **Probable cause (from the test, not reproduced):** the test sets `dependencies.CASCADE_DEBOUNCE_S = 0.2` and then
+  awaits three `persist()` calls one after another, each a DB write. On a slow runner the three writes can take more
+  than 0.2 s, so the "burst" falls into two debounce windows and the cascade loads the inventory twice. The product
+  behaviour (one load per debounce window) is correct; the test assumes three sequential DB writes fit in 0.2 s.
+- **Fix (test only):** make it deterministic instead of widening the window blindly. Hold the cascade's debounce
+  timer until the three persists are done (e.g. a gate on the debounce sleep, or persist the three within one
+  awaited `asyncio.gather` and flush explicitly), then assert one load. Keep the second half (`lonely` → no load)
+  unchanged.
