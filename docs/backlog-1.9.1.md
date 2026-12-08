@@ -68,3 +68,61 @@ today can only bind "Generic SNMP device". Wanted, in the usual vendor-neutral t
   timer until the three persists are done (e.g. a gate on the debounce sleep, or persist the three within one
   awaited `asyncio.gather` and flush explicitly), then assert one load. Keep the second half (`lonely` → no load)
   unchanged.
+
+## § 5 Completion toast over the operation's own open dialog (owner RC round 4.10; frontend)
+
+- **Symptom.** With `operations.toast_own_screen` OFF (the default), device > Sensors > select all > "Set impact…" >
+  Apply, dialog kept open: the dialog shows "succeeded 100%" and at the same moment the toast "Setting impact on
+  18 sensors finished: 18 changed" appears. Same with a tree move ("Moving one item finished"). Both finish almost
+  at once.
+- **Cause (confirmed).** The toast decision (`OperationToasts`, the `operation.update` finish listener, 1.9.0
+  `OperationToasts.tsx:93` `isOwnScreenDialog(op.id)`) only knew the dialog's operation once the progress body had
+  registered it: `useOperationDialog.run` → `onSuccess` → `setOp(r.operation)` (`OperationDialog.tsx:56`) → a
+  render → `DialogProgress` → `OperationProgress` → `useOwnScreen(id)` in a passive effect
+  (`OperationProgress.tsx:425`). A finish frame arriving in that gap (several macrotasks) toasted. It could also
+  arrive before the `POST /api/operations` response itself (the server finishes a small bulk action before its
+  HTTP reply reaches the browser); the frame is still a live finish (`operationsCache.ts` `wasActive`: created
+  after page load and finished just now), and frames carry no `request_id`, so the id cannot be matched before the
+  response.
+- **Fix.** Dialog starts are own-screen starts (`useStartOperation({ ownScreen: true })`, used by
+  `useOperationDialog` and the existing-problems dialog). `beginOwnStart()` counts the start before the POST is
+  sent; while one is in flight, finish decisions wait (`afterOwnStarts`, at most 10 s). When the response arrives
+  the id is held as own screen (`holdOwnScreen`) before the start settles, so a held or later frame is decided as
+  own; the hold ends when the progress body registers the id (`useOwnScreen` takes it over), the dialog closes
+  (`releaseOwn`), the hook unmounts, or after 10 s. After the dialog closes, other operations (and this one after
+  "Continue in background") toast as before. With `operations.toast_own_screen` ON the held finish toasts.
+- **Tests.** `frontend/src/components/operations/Operations.test.tsx`, describe "[ops] 1.9.1 § 5: no toast over
+  the own dialog when the finish beats it": "a finish frame before the POST response: no toast (preference off)",
+  "… a toast with toast_own_screen on", "a finish frame after the response, before the dialog registered: no
+  toast", "after the dialog closed, other operations toast as before". Before the fix three of them failed (a
+  toast was shown / shown twice); the preference-ON case passed before and after.
+
+## § 6 Export file expiry not shown (owner RC round 4.6; frontend)
+
+- **Symptom.** `GET /api/operations/{id}` returns `file.expires_at` (and `file.state` ready / expired / removed;
+  downloading an expired file answers 410 `export_expired`), but the panel card, the history list and detail and
+  the finish toast showed only the file's name and size.
+- **Cause.** `OperationResultActions` (`OperationProgress.tsx`) rendered the download and the expired / removed
+  words but never `expires_at`; the history list's progress cell and the toast text ignored `file`.
+- **Fix.** `OperationFileNote`: "Available until <date time> · in 23 hours" (`formatDateTime` + `formatRelative`,
+  he + en) next to a ready file, used by `OperationResultActions` (panel card, dialog progress body, history
+  detail) and the history list's progress cell; the finish toast of a ready export appends "Available until <date
+  time>" (`fileUntilText`, `operations.finishWithFile`). Expired / removed: "File expired" / "File removed", no
+  download, the reason in the title (`operations.fileExpiredHint` / `fileRemovedHint`). A ready file whose
+  `expires_at` already passed shows as expired (`fileShownState`) before the frame that says so arrives.
+- **Tests.** `frontend/src/components/operations/OperationFile.test.tsx` (ready / expired / removed / passed
+  `expires_at` / toast text, each in en and he; `fileShownState`); `frontend/src/pages/OperationsPage.test.tsx`
+  "1.9.1 § 6: … history list and detail" (list rows en + he, detail with and without download);
+  `Operations.test.tsx` "1.9.1 § 6: a finished export's toast says until when it can be downloaded". i18n parity
+  by the existing locale tests.
+
+## § 7 E2E for cancel and restart in the UI (My operations) (owner RC round 4.7 / 4.8; frontend E2E)
+
+Not written yet. The server side is covered (`test_ops_qa_restart`, the cancel tests); the UI path is not, and the
+owner's round did not test it. In spec 116 or a new spec:
+
+- **Cancel** on a running operation, from its dialog (progress body) and from the panel card: the confirm where the
+  kind asks first, "Cancelling…", then the cancelled state with its counters.
+- **Stopped by a server restart:** restart the server mid-operation; the operation shows the "Stopped by a server
+  restart" label (panel, history detail) after the reconnect.
+- **Run again** from the panel on such an operation: a new operation starts and runs to its end.
