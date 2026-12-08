@@ -57,6 +57,8 @@ ROWS: dict[str, list[dict[str, Any]]] = {
         {"Name": "FS01", "State": "2", "OwnerNode": "NODE2", "GroupType": "100", "IsCore": "false", "Priority": "2000"},
         {"Name": "VM-APP01", "State": "2", "OwnerNode": "NODE2", "GroupType": "111", "IsCore": "false", "Priority": "2000"},
         {"Name": "VM-OFF", "State": "1", "OwnerNode": "NODE1", "GroupType": "111", "IsCore": "false", "Priority": "1000"},
+        # owner's recheck: Server 2025's cluster-internal group, left out by default (finding 4)
+        {"Name": "User Manager Group", "State": "0", "OwnerNode": "NODE2", "GroupType": "124", "IsCore": "false", "Priority": "1000"},
     ],
     "MSCluster_Resource": [
         {"Name": "File Share Witness", "Type": "File Share Witness", "State": "4", "OwnerGroup": "Cluster Group", "OwnerNode": "NODE1", "CoreResource": "true"},
@@ -354,20 +356,25 @@ def test_upgrade_from_v1() -> None:
     it), `resources` asks CoreResource; the quorum sensor's channels change (from MSCluster_Node);
     the resources set and the witness / cluster-service rollups change. Nothing else."""
     old, new, pv = _upgrade_from_v1()
-    assert (old["version"], new["version"]) == (1, new["version"])
-    assert sorted(pv["queries_changed"], key=lambda x: x["id"]) == [
-        {"id": "cluster", "change": "changed"},
-        {"id": "resources", "change": "changed"},
-    ], pv["queries_changed"]
+    assert (old["version"], new["version"]) == (
+        1,
+        3,
+    )  # v2's changes plus v3's (test_upgrade_from_v2)
+    assert sorted(pv["queries_changed"], key=lambda x: x["id"]) == sorted(
+        [{"id": "cluster", "change": "changed"}, {"id": "resources", "change": "changed"}]
+        + [{"id": q, "change": "changed"} for q in V3_QUERIES_CHANGED],
+        key=lambda x: x["id"],
+    ), pv["queries_changed"]
     for k in (
-        "params_added",
         "params_removed",
         "params_changed",
         "dashboards_changed",
     ):
         assert pv[k] == [], (k, pv[k])
-    assert set(pv["views_changed"]) <= set(V3_VIEWS_CHANGED)  # v3's display changes only
-    assert pv["sets_added"] == [] and pv["sets_changed"] == ["resources"]  # CoreResource
+    assert [p["key"] for p in pv["params_added"]] == V3_PARAMS_ADDED
+    assert pv["views_changed"] == V3_VIEWS_CHANGED
+    assert pv["sets_added"] == []
+    assert sorted(pv["sets_changed"]) == sorted({"resources", *V3_SETS_CHANGED})  # CoreResource
     # the quorum sensor is still fed (now by `nodes`); nothing added, no threshold moved
     assert (pv["sensors_added"], pv["sensors_unfed"], pv["thresholds_changed"]) == ([], [], [])
     assert pv["only_adds"] is False  # changed queries / sensors: a manual upgrade
@@ -379,6 +386,9 @@ def test_upgrade_from_v1() -> None:
 
 # ------------------------------------------------------------------ v3: the views name the enumerations (owner's recheck)
 V3_VIEWS_CHANGED = ["nodes", "roles", "resources", "networks", "interfaces"]
+V3_PARAMS_ADDED = ["include_internal_roles"]  # finding 4
+V3_SETS_CHANGED = ["roles"]  # finding 4: the gated exclude rule
+V3_QUERIES_CHANGED: list[str] = []
 
 
 def _column(t: dict[str, Any], view: str, field: str) -> dict[str, Any]:
@@ -486,22 +496,54 @@ def test_roles_view_shows_every_roles_state() -> None:
 
 
 def test_upgrade_from_v2() -> None:
-    """Version 3 (owner's recheck): display only — the views; no query, sensor, set, rollup or
-    threshold changes."""
+    """Version 3 (owner's recheck): the views (findings 1-3), the param include_internal_roles (off)
+    and the roles set's gated exclude rule (finding 4); no sensor, rollup or threshold changes."""
     old, new, pv = _upgrade_from_v1(2)
     assert (old["version"], new["version"]) == (2, 3)
     assert pv["views_changed"] == V3_VIEWS_CHANGED, pv["views_changed"]
+    assert [p["key"] for p in pv["params_added"]] == V3_PARAMS_ADDED
+    assert all(p["default"] is False and not p["needs_value"] for p in pv["params_added"])
+    assert pv["sets_changed"] == V3_SETS_CHANGED
+    assert [q["id"] for q in pv["queries_changed"]] == V3_QUERIES_CHANGED
     for k in (
-        "queries_changed",
         "sensors_added",
         "sensors_unfed",
         "thresholds_changed",
         "sets_added",
-        "sets_changed",
         "dashboards_changed",
-        "params_added",
         "params_removed",
         "params_changed",
     ):
         assert pv[k] == [], (k, pv[k])
     assert old["rollups"] == new["rollups"] and old["sensors"] == new["sensors"]
+
+
+def test_internal_roles_left_out_unless_asked() -> None:
+    """Owner's recheck finding 4: GroupType 124 ("User Manager Group", Server 2025), which
+    Get-ClusterGroup and Failover Cluster Manager hide, is left out of the roles set by default
+    (param include_internal_roles, off); on, it is listed (and auto-added like any role)."""
+    from netmon.infra.bindings import resolve
+
+    t = _tpl()
+    dag = [
+        {"Name": "Available Storage", "State": 1, "OwnerNode": "N1", "GroupType": 2, "IsCore": True, "Priority": 1000},
+        {"Name": "Cluster Group", "State": 0, "OwnerNode": "N1", "GroupType": 1, "IsCore": True, "Priority": 3000},
+        {"Name": "User Manager Group", "State": 0, "OwnerNode": "N2", "GroupType": 124, "IsCore": False, "Priority": 1000},
+    ]  # fmt: skip
+    for on, want_rows, want_added in (
+        (False, ["Available Storage", "Cluster Group"], []),
+        (
+            True,
+            ["Available Storage", "Cluster Group", "User Manager Group"],
+            ["User Manager Group"],
+        ),
+    ):
+        params = resolve.validate_params(t, {} if not on else {"include_internal_roles": True})
+        assert params["include_internal_roles"] is on
+        snap = resolve.resolve(t, params)
+        spec = next(s for s in snap["instance_sets"] if s["id"] == "roles")
+        assert all("unless" not in r for r in spec["exclude"] or [])
+        dropped, kept = classify(spec, dag)
+        assert [c.label for c in kept] == want_rows
+        assert dropped["excluded"] == (0 if on else 1)
+        assert [c.label for c in kept if c.match] == want_added
