@@ -40,6 +40,7 @@ import {
   OperationBar,
   OperationCounters,
   OperationError,
+  OperationFileNote,
   OperationProgressLine,
   OperationStateBadge,
 } from '../components/operations/OperationProgress';
@@ -134,10 +135,18 @@ function ProgressCell({ op }: { op: Operation }) {
       </div>
     );
   const line = countersLine(t, op);
-  return (
+  const text = (
     <span className={cx('text-[13px]', op.failures_total > 0 && 'text-status-down')}>
       {line || progressText(t, op) || '—'}
     </span>
+  );
+  // an export: until when its file can be downloaded, or that it is gone (backlog-1.9.1 § 6)
+  if (!op.file) return text;
+  return (
+    <div className="grid gap-0.5">
+      {text}
+      <OperationFileNote op={op} />
+    </div>
   );
 }
 

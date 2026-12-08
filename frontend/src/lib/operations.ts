@@ -6,12 +6,13 @@ import { isApiError } from '../api/client';
 import {
   isActiveState,
   type Operation,
+  type OperationFile,
   type OperationKind,
   type OperationState,
   type OperationSummary,
 } from '../api/operations';
 import { errorMessage } from './errors';
-import { formatNumber } from './format';
+import { formatDateTime, formatNumber } from './format';
 
 export type OwnScreen =
   /** the operation's result route (api.md "the result route") */
@@ -462,6 +463,29 @@ export function finishText(t: TFunction, op: Operation): string {
   const counters = countersLine(t, op);
   const key = `operations.finish.${op.state}${counters ? 'With' : ''}`;
   return t(key, { title, counters });
+}
+
+/**
+ * An export file as the user sees it now: a `ready` file whose `expires_at` passed is expired
+ * already (its download answers 410 `export_expired`), before the frame that says so arrives.
+ */
+export function fileShownState(
+  file: OperationFile,
+  now: number = Date.now(),
+): OperationFile['state'] {
+  if (file.state === 'ready' && file.expires_at) {
+    const end = Date.parse(file.expires_at);
+    if (!Number.isNaN(end) && end <= now) return 'expired';
+  }
+  return file.state;
+}
+
+/** "Available until <date time>" of a ready file, for plain text (a toast); null without a date. */
+export function fileUntilText(t: TFunction, file: OperationFile): string | null {
+  if (!file.expires_at) return null;
+  return t('operations.fileAvailableUntil', {
+    date: `\u2066${formatDateTime(file.expires_at)}\u2069`,
+  });
 }
 
 /** A number for plain text, isolated left-to-right (U+2066 … U+2069) so it reads right in Hebrew. */

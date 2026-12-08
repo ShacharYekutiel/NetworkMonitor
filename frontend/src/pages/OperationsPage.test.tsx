@@ -7,6 +7,7 @@ import i18n from '../i18n';
 import { ToastProvider } from '../components/toast';
 import { mockFetch } from '../test/v13';
 import { mkOp } from '../test/opsFixtures';
+import { formatDateTime } from '../lib/format';
 import { OPERATION_KINDS } from '../api/operations';
 import en from '../i18n/locales/en.json';
 import he from '../i18n/locales/he.json';
@@ -173,5 +174,70 @@ describe('[ops] history page', () => {
     mount('/operations/99');
     expect(await screen.findByTestId('ops-detail-missing')).toBeTruthy();
     expect(await screen.findByTestId('ops-empty')).toBeTruthy();
+  });
+});
+
+describe('[ops] 1.9.1 § 6: export file availability in the history list and detail', () => {
+  const until = new Date(Date.now() + 23 * 3_600_000).toISOString();
+  const exp = [
+    mkOp(31, 'export.audit_csv', {
+      file: {
+        name: 'audit.csv',
+        media_type: 'text/csv',
+        size: 2048,
+        state: 'ready',
+        expires_at: until,
+      },
+    }),
+    mkOp(30, 'export.audit_csv', {
+      file: {
+        name: 'old.csv',
+        media_type: 'text/csv',
+        size: 10,
+        state: 'expired',
+        expires_at: null,
+      },
+    }),
+  ];
+  function expRoutes() {
+    return mockFetch((m, url) => {
+      if (m === 'GET' && url.startsWith('/api/operations/history'))
+        return { status: 200, body: { items: exp, total: 2, page: 1, page_size: 50 } };
+      if (m === 'GET' && url === '/api/operations/31') return { status: 200, body: exp[0] };
+      if (m === 'GET' && url === '/api/operations/30') return { status: 200, body: exp[1] };
+      if (m === 'GET' && url.includes('/failures'))
+        return { status: 200, body: { items: [], total: 0, page: 1, page_size: 100 } };
+      return undefined;
+    });
+  }
+
+  it.each(['en', 'he'] as const)('list rows and the detail (%s)', async (lang) => {
+    await i18n.changeLanguage(lang);
+    try {
+      expRoutes();
+      mount('/operations');
+      const rows = await screen.findAllByTestId('ops-row');
+      const ready = within(rows[0]).getByTestId('op-file-until');
+      expect(ready).toHaveTextContent(lang === 'en' ? 'Available until' : 'זמין עד');
+      expect(ready).toHaveTextContent(formatDateTime(until));
+      expect(within(rows[1]).getByTestId('op-file-state')).toHaveTextContent(
+        lang === 'en' ? 'File expired' : 'פג תוקף הקובץ',
+      );
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+
+  it('detail: ready shows the download and its date; expired has no download', async () => {
+    expRoutes();
+    const r = mount('/operations/31');
+    const d = await screen.findByTestId('ops-detail');
+    expect(await within(d).findByTestId('op-download')).toBeInTheDocument();
+    expect(within(d).getByTestId('op-file-until')).toHaveTextContent('Available until');
+    r.unmount();
+    mount('/operations/30');
+    const d2 = await screen.findByTestId('ops-detail');
+    expect(await within(d2).findByTestId('op-file-state')).toHaveTextContent('File expired');
+    expect(within(d2).queryByTestId('op-download')).toBeNull();
   });
 });
