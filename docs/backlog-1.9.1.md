@@ -27,7 +27,9 @@ Fixes queued for the 1.9.1 patch release.
 Every setting the user configures gets a short explanation next to it, saying what it is. Shared spec with the
 infra line (one component, agreed with the infra lead):
 
-- An (i) popover or a one-line hint per form field and toggle, in one shared component.
+- **Form (owner decision):** an (i) button next to every setting's label, showing the explanation in a popover; no
+  inline hint line. Opens on click / tap and from the keyboard, closes on Esc and on an outside click;
+  `aria-describedby`; RTL-aware placement; works at 390 px. One product-wide component, the same as the infra line's.
 - he + en, 1–2 sentences: what it is, the default, the effect / when to change it, plus the unit and range where
   relevant. Never a secret value.
 - A coverage test that fails CI when a field has no help key, or no he/en text.
