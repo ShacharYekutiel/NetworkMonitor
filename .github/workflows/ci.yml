@@ -815,8 +815,8 @@ jobs:
   # one-command runner tests/e2e/run.sh (fresh DB, built SPA, netmon serve, simulators on
   # fixed 127.0.0.x addresses). Not a required check. The specs run standalone: the admin
   # is created through the API (lib/helpers.ts ensureSetup) when no earlier spec ran the
-  # wizard. i01/i02 build the SPA of `git merge-base HEAD origin/main` (lib/dash.ts
-  # baseSpaDist), hence the full-history checkout in every shard.
+  # wizard. i01/i02 build the SPA of `git merge-base HEAD v1.9.0^1` (main before the infra line;
+  # lib/dash.ts baseSpaDist), hence the full-history checkout (with tags) in every shard.
   #
   # [infra-S8] Sharded: the serial job outgrew 45 min with i36-i39 (d3076cf was killed at spec
   # 326; 2f47c69's 90-min stopgap is replaced by this). e2e-infra-plan checks the shard plan
