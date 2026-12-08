@@ -331,12 +331,14 @@ def test_snapshot_carries_members_and_each_node() -> None:
 
 
 # ------------------------------------------------------------------ upgrade v1 -> v2 (owner's DAG preview)
-def _upgrade_from_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _upgrade_from_v1(v: int = 1) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     from types import SimpleNamespace
 
     from netmon.infra.bindings import resolve, upgrade
 
-    prev = Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / f"{TID}-v1.yaml"
+    prev = (
+        Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / f"{TID}-v{v}.yaml"
+    )
     old = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")
     params = {p["key"]: p.get("default") for p in old["params"]}
     b = SimpleNamespace(
@@ -352,7 +354,7 @@ def test_upgrade_from_v1() -> None:
     it), `resources` asks CoreResource; the quorum sensor's channels change (from MSCluster_Node);
     the resources set and the witness / cluster-service rollups change. Nothing else."""
     old, new, pv = _upgrade_from_v1()
-    assert (old["version"], new["version"]) == (1, 2)
+    assert (old["version"], new["version"]) == (1, new["version"])
     assert sorted(pv["queries_changed"], key=lambda x: x["id"]) == [
         {"id": "cluster", "change": "changed"},
         {"id": "resources", "change": "changed"},
@@ -361,10 +363,10 @@ def test_upgrade_from_v1() -> None:
         "params_added",
         "params_removed",
         "params_changed",
-        "views_changed",
         "dashboards_changed",
     ):
         assert pv[k] == [], (k, pv[k])
+    assert set(pv["views_changed"]) <= set(V3_VIEWS_CHANGED)  # v3's display changes only
     assert pv["sets_added"] == [] and pv["sets_changed"] == ["resources"]  # CoreResource
     # the quorum sensor is still fed (now by `nodes`); nothing added, no threshold moved
     assert (pv["sensors_added"], pv["sensors_unfed"], pv["thresholds_changed"]) == ([], [], [])
@@ -373,3 +375,111 @@ def test_upgrade_from_v1() -> None:
     new_q = next(x for x in new["sensors"] if x["id"] == "quorum")
     assert (old_q["query"], new_q["query"]) == ("cluster", "nodes")
     assert {c["key"] for c in new_q["channels"]} == {"readable", "node_votes", "configured_votes"}
+
+
+# ------------------------------------------------------------------ v3: the views name the enumerations (owner's recheck)
+V3_VIEWS_CHANGED = ["nodes", "roles", "resources", "networks", "interfaces"]
+
+
+def _column(t: dict[str, Any], view: str, field: str) -> dict[str, Any]:
+    v = next(x for x in t["views"] if x["id"] == view)
+    return next(c for c in v["columns"] if c["field"] == field)
+
+
+def test_views_name_the_enumerations() -> None:
+    """Owner's recheck finding 1 / 2: every MSCluster_* enumeration a view shows has its text (en / he,
+    per the class documentation); an unknown value shows its number (the UI); NodeHighestVersion is
+    major << 16 | minor."""
+    t = _tpl()
+
+    def en(view: str, field: str) -> dict[str, str]:
+        return {k: x["en"] for k, x in _column(t, view, field)["map"].items()}
+
+    assert en("nodes", "attr.State") == {
+        "-1": "Unknown",
+        "0": "Up",
+        "1": "Down",
+        "2": "Paused",
+        "3": "Joining",
+    }
+    assert en("nodes", "attr.NodeDrainStatus") == {
+        "0": "Not initiated",
+        "1": "In progress",
+        "2": "Completed",
+        "3": "Failed",
+    }
+    assert _column(t, "nodes", "attr.NodeHighestVersion")["format"] == "packed_version"
+    assert en("roles", "attr.State") == {
+        "-1": "Unknown",
+        "0": "Online",
+        "1": "Offline",
+        "2": "Failed",
+        "3": "Partial online",
+        "4": "Pending",
+    }
+    types = en("roles", "attr.GroupType")
+    assert (types["1"], types["2"], types["111"], types["114"]) == (
+        "Cluster group",
+        "Available storage",
+        "Virtual machine",
+        "Scale-out file server",
+    )
+    assert "124" not in types  # not documented: the number is shown
+    assert en("resources", "attr.State") == {
+        "-1": "Unknown", "0": "Inherited", "1": "Initializing", "2": "Online", "3": "Offline", "4": "Failed",
+        "128": "Pending", "129": "Online pending", "130": "Offline pending",
+    }  # fmt: skip
+    assert en("networks", "attr.State") == {
+        "-1": "Unknown",
+        "0": "Unavailable",
+        "1": "Down",
+        "2": "Partitioned",
+        "3": "Up",
+    }
+    assert en("networks", "attr.Role") == {
+        "0": "None",
+        "1": "Cluster only",
+        "2": "Client only",
+        "3": "Cluster and client",
+    }
+    assert en("interfaces", "attr.State") == {
+        "-1": "Unknown",
+        "0": "Unavailable",
+        "1": "Failed",
+        "2": "Unreachable",
+        "3": "Up",
+    }
+    # every text has its Hebrew; the maps agree with what the sensors and rollups count
+    for v in t["views"]:
+        for c in v["columns"]:
+            for x in (c.get("map") or {}).values():
+                assert x["en"] and x["he"], (v["id"], c["field"])
+    assert en("resources", "attr.State")["4"] == "Failed"  # resources_failed counts State 4
+    assert en("networks", "attr.State")["3"] == "Up"  # networks_not_up: State != 3
+    assert {
+        k for k, x in en("interfaces", "attr.State").items() if x in ("Failed", "Unreachable")
+    } == {"1", "2"}
+    # NodeHighestVersion of the owner's Server 2025 cluster: 786438 = 12 << 16 | 6
+    assert (786438 >> 16, 786438 & 0xFFFF) == (12, 6)
+
+
+def test_upgrade_from_v2() -> None:
+    """Version 3 (owner's recheck): display only — the views; no query, sensor, set, rollup or
+    threshold changes."""
+    old, new, pv = _upgrade_from_v1(2)
+    assert (old["version"], new["version"]) == (2, 3)
+    assert pv["views_changed"] == V3_VIEWS_CHANGED, pv["views_changed"]
+    for k in (
+        "queries_changed",
+        "sensors_added",
+        "sensors_unfed",
+        "thresholds_changed",
+        "sets_added",
+        "sets_changed",
+        "dashboards_changed",
+        "params_added",
+        "params_removed",
+        "params_changed",
+    ):
+        assert pv[k] == [], (k, pv[k])
+    assert old["rollups"] == new["rollups"] and old["sensors"] == new["sensors"]
