@@ -998,3 +998,34 @@ Kerberos ticket was requested for that other host, so the server refused it. Rem
   profile and its host differs from the SPN's host.
 - **Tests (when built):** the SPN in the step result and the failure text (override and derived), the warning with
   one / several inheriting devices, and no secret in any of them.
+
+## 65. Backlog 1.9.1 — an explanation next to every setting (owner request, 2026-12-08; infra screens)
+
+Not for 1.9.0 unless the owner names specific screens. The owner asked that every setting a user has to configure
+carry a short explanation of what it is. Infra screens are this line's; the network / ops screens are the ops
+lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
+
+**Spec (proposed):**
+- **One component, everywhere:** each form field and toggle gets a help text from the same component — a one-line
+  hint under the field by default, an (i) popover where the hint would not fit (tables, dense dialogs). Keyboard and
+  screen-reader reachable; the same in RTL.
+- **Content (he + en, 1–2 sentences):** what it is; the default; its effect and when to change it; where relevant the
+  unit and the allowed range (taken from the setting's own definition, never a second copy that can drift); whether
+  it is read-only, or write-only (a secret: "stored encrypted, never shown again").
+- **Never a secret:** no secret value and no example that contains one (no sample passwords, tokens or community
+  strings).
+- **Coverage test (CI):** every field of the covered forms has a help key; he / en both present (the i18n parity test
+  extended); a missing key fails CI. Settings from the backend registry: every key has its help text, checked by a
+  backend test as well.
+- **Infra order (today's friction first):**
+  1. Connection profiles / credentials: Kerberos realm, KDC, SPN override — saying that an SPN names **one** host
+     (with §64's warning on a shared profile), authentication method, TLS / certificate pinning, ports.
+  2. The WinRM / SQL Server / ONTAP / vSphere / Exchange test settings (timeouts, the read-only check).
+  3. Template bind dialogs: every set parameter (e.g. `include_internal_roles`, `include_volumes_without_letter`,
+     `infra_winrm_perf_timeout_s`) — the help text from the template's parameter description, so a template
+     carries its own help.
+  4. The instance-set sync interval; the privilege protection and re-check settings; the infra feature toggles.
+  5. The kiosk's allowed addresses (if on an infra screen; otherwise ops).
+  6. Everything else on infra screens.
+- **Tests (when built):** the coverage test above; a template parameter without a description fails the template
+  lint; snapshots of the hint / popover in he (390 px) and en (1280 px).
