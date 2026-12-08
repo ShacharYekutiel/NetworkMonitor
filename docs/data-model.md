@@ -8611,13 +8611,16 @@ Attribute names are the **WMI property names** as read (`State`, `OwnerNode`, �
 properties under their own names and has no rename (a rename would be a field mapping per query — not in the kind,
 IT.8.4), so every S3 / S4 template keys, labels, attributes, rules, rollups and view columns on the WMI names
 (alignment with the as-built template, 7bb27a6). Channel keys (`state`, `used_pct`, …) are the template's own.
+Version 3 (owner's recheck): the views name the enumerations (view column `map`, en / he), show
+`NodeHighestVersion` as major.minor (`format: packed_version`), and the roles view shows each role's `State`
+instead of the sensor status (core groups have no sensor).
 
 | Set | key | label | attributes | sensor |
 |---|---|---|---|---|
 | `nodes` | `Name` | `Name` | `State`, `NodeDrainStatus`, `NodeWeight`, `DynamicWeight`, `NodeHighestVersion` | per node: state (up up; down down; paused warning (owner item 17); joining warning; unknown warning) |
-| `roles` | `Name` | `Name` | `State`, `OwnerNode` (`track: event`), `GroupType`, `IsCore`, `Priority` | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
+| `roles` | `Name` | `Name` | `State`, `OwnerNode` (`track: event`), `GroupType`, `IsCore`, `Priority`; `exclude` GroupType 124 unless `include_internal_roles` (boolean param, off; v3) | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
 | `resources` | `Name` | `Name` | `Type`, `State`, `OwnerGroup`, `OwnerNode`, `CoreResource` | attributes-only (rollups) |
-| `networks` | `Name` | `Name` | `State`, `Role` | attributes-only; rollup `networks_not_up` |
+| `networks` | `Name` | `Name` | `State`, `Role`, `Address`, `AddressMask` (v3) | attributes-only; rollup `networks_not_up` |
 | `interfaces` | `Name` | `Name` | `Node`, `Network`, `State` | attributes-only; rollup `interfaces_failed` |
 | `disks` | `VolumeGuid` | `Path` | `VolumeLabel`, `TotalSize`, `FreeSpace` (MB, as WMI reports them) | per disk: channels `used_pct` 85 / 95, `free`, `days_to_full` (computed from `TotalSize` / `FreeSpace`) |
 
