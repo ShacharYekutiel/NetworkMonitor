@@ -179,9 +179,15 @@ async def test_upgrade_v2_to_v3_keeps_the_instance_sensors(
     )
     assert r.status_code == 200, r.text
     after = {k: (st.last_sync_at, st.n, st.ns) for k, st in (await _sets(rt, dev)).items()}
-    assert after == before  # the upgrade resets no sync and drops no instance
+    # the upgrade drops no instance or sensor, and makes every set due again (a changed set
+    # definition takes effect at the next collection, not after sync_interval_s)
+    assert {k: v[1:] for k, v in after.items()} == {k: v[1:] for k, v in before.items()}
+    assert all(v[0] is None for v in after.values()), after
     await lab.cycle(1)
     await _assert_instance_sensors(rt, dev, False)
+    synced = {k: (st.last_sync_at, st.n, st.ns) for k, st in (await _sets(rt, dev)).items()}
+    assert all(v[0] is not None for v in synced.values()), synced  # synced at that collection
+    assert {k: v[1:] for k, v in synced.items()} == {k: v[1:] for k, v in before.items()}
 
 
 # ------------------------------------------------------------------ an empty first answer
