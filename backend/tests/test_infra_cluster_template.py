@@ -463,6 +463,28 @@ def test_views_name_the_enumerations() -> None:
     assert (786438 >> 16, 786438 & 0xFFFF) == (12, 6)
 
 
+def test_roles_view_shows_every_roles_state() -> None:
+    """Owner's recheck finding 3: the roles view's Status was the instance sensor's status, and the
+    core groups (Cluster Group, Available Storage) have no sensor (owner item 16), so it read "—"
+    for them. The view shows the role's own State (every row has it) and no sensor column."""
+    t = _tpl()
+    v = next(x for x in t["views"] if x["id"] == "roles")
+    fields = [c["field"] for c in v["columns"]]
+    assert fields == ["label", "attr.State", "attr.OwnerNode", "attr.GroupType"]
+    assert not any(f == "status" or f.startswith("channel.") for f in fields)
+    assert v["default_sort"] == [{"field": "attr.State", "dir": "desc"}]
+    assert v["card_fields"] == ["attr.State", "attr.OwnerNode"]
+    # the owner's DAG: both core groups are rows without a sensor, and their State has its text
+    roles = next(s for s in t["instance_sets"] if s["id"] == "roles")
+    dag = [
+        {"Name": "Cluster Group", "State": 0, "GroupType": 1, "IsCore": True},
+        {"Name": "Available Storage", "State": 1, "GroupType": 2, "IsCore": True},
+    ]
+    assert not any(rules.auto_add_matches(roles["auto_add"], None, r) for r in dag)
+    states = _column(t, "roles", "attr.State")["map"]
+    assert [states[str(r["State"])]["en"] for r in dag] == ["Online", "Offline"]
+
+
 def test_upgrade_from_v2() -> None:
     """Version 3 (owner's recheck): display only — the views; no query, sensor, set, rollup or
     threshold changes."""
