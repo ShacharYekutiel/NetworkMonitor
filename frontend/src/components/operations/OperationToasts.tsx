@@ -18,6 +18,7 @@ import {
   useOperationsToastPref,
 } from '../../hooks/operations';
 import {
+  fileUntilText,
   finishText,
   isOnOwnScreen,
   resultRoute,
@@ -85,7 +86,14 @@ export function OperationToasts() {
           : route
             ? { label: c.t('operations.open'), onClick: () => c.navigate(route) }
             : undefined;
-      c.toast.push(toastTone(op.state), finishText(c.t, op), action);
+      // a ready export says until when it can be downloaded (backlog-1.9.1 § 6)
+      const until = op.file?.state === 'ready' ? fileUntilText(c.t, op.file) : null;
+      const text = finishText(c.t, op);
+      c.toast.push(
+        toastTone(op.state),
+        until ? c.t('operations.finishWithFile', { text, until }) : text,
+        action,
+      );
     }
   };
 

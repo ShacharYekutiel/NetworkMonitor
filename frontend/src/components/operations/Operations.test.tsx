@@ -12,6 +12,7 @@ import { AuthProvider } from '../../hooks/auth';
 import { resetOwnScreens, useOwnScreen } from '../../hooks/operations';
 import { applyLiveMessage, InvalidationBatcher } from '../../lib/liveCache';
 import { resetOperationsLive } from '../../lib/operationsCache';
+import { formatDateTime } from '../../lib/format';
 import { adminUser, mockFetch, type Call } from '../../test/v13';
 import { ToastProvider } from '../toast';
 import { OperationsButton } from './OperationsButton';
@@ -443,6 +444,28 @@ describe('[ops] completion toasts', () => {
     frame(running(15));
     frame(op(15, { state: 'failed', error: 'boom' }));
     expect(await screen.findByText('Delete 10 sensors failed: 10 deleted')).toBeInTheDocument();
+  });
+
+  it("1.9.1 § 6: a finished export's toast says until when it can be downloaded", async () => {
+    const until = new Date(Date.now() + 23 * 3_600_000).toISOString();
+    await liveFinish(
+      op(
+        16,
+        {
+          params: {},
+          counters: {},
+          file: {
+            name: 'audit.csv',
+            media_type: 'text/csv',
+            size: 9,
+            state: 'ready',
+            expires_at: until,
+          },
+        },
+        'export.audit_csv',
+      ),
+    );
+    expect(await screen.findByText(/Available until/)).toHaveTextContent(formatDateTime(until));
   });
 
   it('a burst becomes one merged toast', async () => {
