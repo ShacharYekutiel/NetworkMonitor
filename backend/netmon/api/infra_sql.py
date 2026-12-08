@@ -163,6 +163,8 @@ async def sql_withdraw(
     from netmon.services import settings as settings_svc
 
     b = await sql.sql_binding(session, binding_id)
+    # lock order as the writer's: the collection state, then the source row (no deadlock)
+    await store.lock_collection_state(session, b.device_id, SRC.source)
     src = await store.source_row(session, SRC, b.id)
     if src is not None and src.risk_accepted_digest is not None:
         await session.execute(

@@ -265,9 +265,12 @@ async def servers_accept_bulk(
 async def servers_withdraw(
     device_id: int, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
+    from netmon.infra.privileges import store
     from netmon.services import audit
     from netmon.services import settings as settings_svc
 
+    # lock order as the writer's: the collection state, then the source row (no deadlock)
+    await store.lock_collection_state(session, device_id, SRC.source)
     row = await _host_row(session, device_id, lock=True)
     if row is None:
         raise not_found("Server")
