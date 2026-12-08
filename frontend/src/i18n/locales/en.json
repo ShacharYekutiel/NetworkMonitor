@@ -1617,7 +1617,8 @@
     "autoOff": "automatic reading is off",
     "lastError": "last error",
     "hint": {
-      "fdbEmpty": "This switch does not report its MAC table over SNMP.",
+      "fdbEmptySwitch": "This switch reports no MAC address table over SNMP, so connected devices cannot be shown. Check that the device exposes BRIDGE-MIB / Q-BRIDGE-MIB to this SNMP user.",
+      "fdbEmptyOther": "This device reports no MAC address table over SNMP. That is normal for routers and firewalls; on a switch, check that BRIDGE-MIB / Q-BRIDGE-MIB is exposed.",
       "noArp": "No ARP source: IP addresses are not available. Enable “Collect ARP” on a router or firewall.",
       "poeUnmapped": "PoE data could not be matched to ports."
     },

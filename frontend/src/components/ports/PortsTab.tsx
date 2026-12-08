@@ -4,13 +4,13 @@ import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../../api/endpoints';
-import type { Device, DevicePorts, Port } from '../../api/types';
+import type { Device, DeviceClass, DevicePorts, Port } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
 import { errorMessage } from '../../lib/errors';
 import { formatRelative } from '../../lib/format';
 import { onPortsUpdated, refetchIfInvalidated } from '../../lib/liveCache';
 import { portDeviceKind } from '../../lib/ports';
-import { AlertIcon, ListIcon, PanelIcon, RefreshIcon } from '../icons';
+import { AlertIcon, ListIcon, PanelIcon, QuestionIcon, RefreshIcon } from '../icons';
 import { useToast } from '../toast';
 import { Button, cx, ErrorBox, Loading, Notice } from '../ui';
 import { Faceplate, FaceplateLegend } from './Faceplate';
@@ -47,23 +47,40 @@ function StatusLine({ data }: { data: DevicePorts }) {
   );
 }
 
-function Hints({ data }: { data: DevicePorts }) {
+/**
+ * The notices above the port list. An empty FDB (no MAC table over SNMP) is a warning only on a switch:
+ * a router or firewall normally has no bridge table, so there it is a neutral information line.
+ */
+export function Hints({ data, deviceClass }: { data: DevicePorts; deviceClass: DeviceClass }) {
   const { t } = useTranslation();
-  const hints: string[] = [];
+  const hints: { text: string; info?: boolean }[] = [];
   if (data.status.last_run_at && data.status.sources.fdb === 'empty')
-    hints.push(t('ports.hint.fdbEmpty'));
-  if (data.status.arp_sources === 0) hints.push(t('ports.hint.noArp'));
-  if (data.status.sources.poe === 'unmapped') hints.push(t('ports.hint.poeUnmapped'));
+    hints.push(
+      deviceClass === 'switch'
+        ? { text: t('ports.hint.fdbEmptySwitch') }
+        : { text: t('ports.hint.fdbEmptyOther'), info: true },
+    );
+  if (data.status.arp_sources === 0) hints.push({ text: t('ports.hint.noArp') });
+  if (data.status.sources.poe === 'unmapped') hints.push({ text: t('ports.hint.poeUnmapped') });
   if (!hints.length) return null;
   return (
     <ul className="m-0 grid list-none gap-2 p-0" data-testid="ports-hints">
       {hints.map((h) => (
         <li
-          key={h}
-          className="flex items-center gap-2.5 rounded-lg bg-status-warning-soft px-4 py-2.5 text-[13.5px] text-ink"
+          key={h.text}
+          data-kind={h.info ? 'info' : 'warning'}
+          className={
+            h.info
+              ? 'flex items-center gap-2.5 rounded-lg bg-surface-sunken px-4 py-2.5 text-[13.5px] text-ink-muted'
+              : 'flex items-center gap-2.5 rounded-lg bg-status-warning-soft px-4 py-2.5 text-[13.5px] text-ink'
+          }
         >
-          <AlertIcon size={16} className="shrink-0 text-status-warning" />
-          {h}
+          {h.info ? (
+            <QuestionIcon size={16} className="shrink-0 text-ink-muted" />
+          ) : (
+            <AlertIcon size={16} className="shrink-0 text-status-warning" />
+          )}
+          {h.text}
         </li>
       ))}
     </ul>
@@ -227,7 +244,7 @@ export function PortsTab({ device }: { device: Device }) {
               </div>
             </div>
           </div>
-          <Hints data={data} />
+          <Hints data={data} deviceClass={device.effective_class} />
           {data.ports.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-muted">
               {data.status.last_run_at ? t('ports.noPorts') : t('ports.noSnapshot')}

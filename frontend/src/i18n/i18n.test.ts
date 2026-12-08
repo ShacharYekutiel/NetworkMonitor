@@ -323,7 +323,7 @@ describe('i18n', () => {
         'trunk',
         'macCount',
       ].map((l) => `ports.legend.${l}`),
-      ...['fdbEmpty', 'noArp', 'poeUnmapped'].map((h) => `ports.hint.${h}`),
+      ...['fdbEmptySwitch', 'fdbEmptyOther', 'noArp', 'poeUnmapped'].map((h) => `ports.hint.${h}`),
       ...['interval', 'threshold', 'retention', 'reverseDns'].map((k) => `settings.ports.${k}`),
     ];
     for (const k of keys) {
