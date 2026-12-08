@@ -6391,9 +6391,13 @@ exactly today; every [infra-S4] endpoint `409 feature_disabled` (`details: [{"fe
   binding's **node order** (default: the preview's order, editable) whose (device, `winrm`) collection is usable — not
   blocked by its privilege state, not in back-off, reachable. On a connect / TLS / auth / timeout failure the job
   moves to the next node at once (same job deadline); a failed node is skipped for `infra_cluster_node_retry_s` (an
-  in-memory clock — a restart retries every node; `node_failures` is stored for display only). All
-  nodes unusable → the cluster's collection fails with each node's reason listed ("node1: authentication failed (paused
-  1 h); node2: unreachable …"). The node's own credential and privilege state apply — a node whose (device, `winrm`) state
+  in-memory clock — a restart retries every node; `node_failures` is stored for display only). A node that fails only
+  because it has **no usable credential** gets no retry time: it is asked again at the next pass, and each member
+  node's credential is resolved afresh at every pass (owner's DAG recheck, 2026-12-08). All nodes unusable → the
+  cluster's collection fails with each node's reason listed ("node1: authentication failed (paused 1 h); node2:
+  unreachable …"); when every node lacks a credential the failure is `auth` / `no_credentials` (as for a single device,
+  never a back-off). A cluster with **no enabled member node** is not collected: its sensors and status sensor read
+  unknown "No data yet: the cluster has no enabled member node to collect through". The node's own credential and privilege state apply — a node whose (device, `winrm`) state
   is `blocked`, or whose account has unaccepted excess rights while the protection is ON, never serves cluster queries
   (S1 decision 4 holds per node). A failure **inside a cluster pass does not count toward the node's own
   authentication back-off** (only the node's own jobs count), and the cluster device never counts one; a node already
