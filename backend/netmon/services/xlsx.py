@@ -403,3 +403,286 @@ def workbook(
         for i, (xml, _) in enumerate(sheet_parts):
             z.writestr(f"xl/worksheets/sheet{i + 1}.xml", xml)
     return buf.getvalue()
+
+
+# --------------------------------------------------------------------------- streaming
+class StreamWorkbook:
+    """[ops] A workbook written row by row into a file (bounded memory, any number of rows):
+    the sheet XML goes straight into its ZIP entry (`ZIP_DEFLATED`, ZIP64). A sheet holds at
+    most `max_rows` rows (Excel: 1 048 576) including its header; more rows continue on
+    "<name> 2", "<name> 3", … with the header repeated (visible, nothing dropped).
+
+    The cells are written exactly as by `workbook` (types, formula guard, RTL, frozen bold
+    header with an auto filter). Column widths are given or estimated from the first rows
+    written. Blocking file I/O: call `write_rows` / `close` through ``asyncio.to_thread`` for
+    large chunks::
+
+        wb = StreamWorkbook(f, "Audit", header=["Time", "Actor"], rtl=False)
+        for chunk in chunks:
+            wb.write_rows(chunk)
+        wb.close()
+    """
+
+    def __init__(
+        self,
+        target: Any,
+        sheet: str,
+        *,
+        header: Sequence[Any] | None = None,
+        widths: Sequence[float] | None = None,
+        rtl: bool = False,
+        wrap_columns: Sequence[int] = (),
+        title: str | None = None,
+        creator: str | None = None,
+        created: datetime | None = None,
+        max_rows: int = MAX_ROWS,
+    ) -> None:
+        if max_rows < 2:
+            raise ValueError("a sheet needs room for the header and one row")
+        self._zip = zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, allowZip64=True)
+        self.base = sheet or "Sheet"
+        self.header = list(header) if header is not None else None
+        self.widths = list(widths) if widths is not None else None
+        self.rtl = rtl
+        self.wrap = set(wrap_columns)
+        self.title, self.creator, self.created = title, creator, created
+        self.max_rows = min(max_rows, MAX_ROWS)
+        self.ncols = min(MAX_COLS, len(self.header)) if self.header else 0
+        self.names: list[str] = []
+        self.filters: list[str | None] = []
+        self._used: set[str] = set()
+        self._entry: Any = None
+        self._row = 0  # rows written in the open sheet
+        self.rows = 0  # data rows written (without headers)
+        self.closed = False
+
+    # ------------------------------------------------------------ sheets
+    def _open_sheet(self, sample: Sequence[Sequence[Any]]) -> None:
+        n = len(self.names) + 1
+        self.names.append(sheet_name(self.base if n == 1 else f"{self.base} {n}", self._used))
+        if not self.ncols:
+            self.ncols = min(MAX_COLS, max((len(r) for r in sample), default=0))
+        if self.widths is None:
+            rows = ([self.header] if self.header else []) + list(sample[:500])
+            self.widths = estimate_widths(rows) if rows else []
+        self._entry = self._zip.open(f"xl/worksheets/sheet{n}.xml", "w", force_zip64=True)
+        view = ' workbookViewId="0"' + (' rightToLeft="1"' if self.rtl else "")
+        if n == 1:
+            view += ' tabSelected="1"'
+        if self.header:
+            pane = (
+                '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+                '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>'
+            )
+        else:
+            pane = '<selection activeCell="A1" sqref="A1"/>'
+        parts = [
+            _XML,
+            f'<worksheet xmlns="{_NS}" xmlns:r="{_NS_R}">',
+            f"<sheetViews><sheetView{view}>{pane}</sheetView></sheetViews>",
+            '<sheetFormatPr defaultRowHeight="15"/>',
+        ]
+        if self.ncols:
+            parts.append("<cols>")
+            for i in range(self.ncols):
+                w = self.widths[i] if i < len(self.widths) else 10.0
+                parts.append(
+                    f'<col min="{i + 1}" max="{i + 1}" width="{float(w):.2f}" customWidth="1"/>'
+                )
+            parts.append("</cols>")
+        parts.append("<sheetData>")
+        self._row = 0
+        self._entry.write("".join(parts).encode("utf-8"))
+        if self.header:
+            self._entry.write(self._row_xml(self.header, header=True).encode("utf-8"))
+
+    def _row_xml(self, row: Sequence[Any], header: bool = False) -> str:
+        self._row += 1
+        r = self._row
+        cells = "".join(
+            _cell(f"{col_letter(c)}{r}", v, bold=header, wrap=c in self.wrap)
+            for c, v in enumerate(list(row)[: self.ncols])
+        )
+        return f'<row r="{r}">{cells}</row>'
+
+    def _close_sheet(self) -> None:
+        if self._entry is None:
+            return
+        tail = ["</sheetData>"]
+        ref = None
+        if self.header and self.ncols:
+            ref = f"A1:{col_letter(self.ncols - 1)}{max(self._row, 1)}"
+            tail.append(f'<autoFilter ref="{ref}"/>')
+        tail.append(
+            '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" '
+            'footer="0.3"/></worksheet>'
+        )
+        self._entry.write("".join(tail).encode("utf-8"))
+        self._entry.close()
+        self._entry = None
+        self.filters.append(ref)
+
+    # ------------------------------------------------------------ rows
+    def write_rows(self, rows: Sequence[Sequence[Any]] | Any) -> int:
+        """Append data rows; returns how many were written."""
+        rows = list(rows)
+        if self.closed:
+            raise ValueError("the workbook is closed")
+        n = 0
+        buf: list[str] = []
+        for row in rows:
+            if self._entry is None:
+                self._open_sheet(rows[n:])
+            elif self._row >= self.max_rows:
+                self._entry.write("".join(buf).encode("utf-8"))
+                buf = []
+                self._close_sheet()
+                self._open_sheet(rows[n:])
+            buf.append(self._row_xml(row))
+            n += 1
+            if len(buf) >= 1000:
+                self._entry.write("".join(buf).encode("utf-8"))
+                buf = []
+        if buf:
+            self._entry.write("".join(buf).encode("utf-8"))
+        self.rows += n
+        return n
+
+    def add_sheet(self, sheet: Sheet) -> None:
+        """A further, small sheet given in memory (e.g. "About"), after the streamed rows."""
+        if self._entry is None and not self.names:
+            self._open_sheet([])
+        self._close_sheet()
+        n = len(self.names) + 1
+        self.names.append(sheet_name(sheet.name, self._used))
+        xml, ref = _sheet_xml(sheet, False)
+        self._zip.writestr(f"xl/worksheets/sheet{n}.xml", xml)
+        self.filters.append(ref)
+
+    def close(self) -> int:
+        """Finish the file (an empty export still has one sheet with its header); returns the
+        number of data rows."""
+        if self.closed:
+            return self.rows
+        if self._entry is None and not self.names:
+            self._open_sheet([])
+        self._close_sheet()
+        self._write_parts()
+        self._zip.close()
+        self.closed = True
+        return self.rows
+
+    def _write_parts(self) -> None:
+        n = len(self.names)
+        ct = [
+            _XML,
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+            '<Default Extension="rels" '
+            'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+            '<Default Extension="xml" ContentType="application/xml"/>',
+            '<Override PartName="/xl/workbook.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+        ]
+        for i in range(n):
+            ct.append(
+                f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" ContentType="application/'
+                'vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            )
+        ct += [
+            '<Override PartName="/xl/styles.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+            '<Override PartName="/docProps/core.xml" '
+            'ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>',
+            '<Override PartName="/docProps/app.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.extended-properties+xml"/>',
+            "</Types>",
+        ]
+        root_rels = (
+            _XML + f'<Relationships xmlns="{_NS_PKG_R}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/'
+            '2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/'
+            'relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+            '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/'
+            '2006/relationships/extended-properties" Target="docProps/app.xml"/>'
+            "</Relationships>"
+        )
+        wb_rels = [_XML, f'<Relationships xmlns="{_NS_PKG_R}">']
+        for i in range(n):
+            wb_rels.append(
+                f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/'
+                f'officeDocument/2006/relationships/worksheet" '
+                f'Target="worksheets/sheet{i + 1}.xml"/>'
+            )
+        wb_rels.append(
+            f'<Relationship Id="rId{n + 1}" Type="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'
+        )
+        wb = [
+            _XML,
+            f'<workbook xmlns="{_NS}" xmlns:r="{_NS_R}">',
+            '<bookViews><workbookView activeTab="0"/></bookViews><sheets>',
+        ]
+        for i, name in enumerate(self.names):
+            wb.append(f'<sheet name="{xml_attr(name)}" sheetId="{i + 1}" r:id="rId{i + 1}"/>')
+        wb.append("</sheets>")
+        defined = []
+        for i, fref in enumerate(self.filters):
+            if fref:
+                a, b = fref.split(":")
+                quoted = self.names[i].replace("'", "''")
+                abs_ref = f"$A${a[1:]}:${re.sub(r'\d', '', b)}${re.sub(r'\D', '', b)}"
+                defined.append(
+                    f'<definedName name="_xlnm._FilterDatabase" localSheetId="{i}" hidden="1">'
+                    f"{xml_text(chr(39) + quoted + chr(39))}!{abs_ref}</definedName>"
+                )
+        if defined:
+            wb.append("<definedNames>" + "".join(defined) + "</definedNames>")
+        wb.append("</workbook>")
+        stamp = _iso_utc(self.created or datetime.now(UTC))
+        core = (
+            _XML + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/'
+            'metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:dcterms="http://purl.org/dc/terms/" '
+            'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            f"<dc:title>{xml_text(self.title or '')}</dc:title>"
+            f"<dc:creator>{xml_text(self.creator or '')}</dc:creator>"
+            f'<dcterms:created xsi:type="dcterms:W3CDTF">{stamp}</dcterms:created>'
+            f'<dcterms:modified xsi:type="dcterms:W3CDTF">{stamp}</dcterms:modified>'
+            "</cp:coreProperties>"
+        )
+        app = (
+            _XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/'
+            'extended-properties"><Application>NetworkMonitor</Application></Properties>'
+        )
+        z = self._zip
+        z.writestr("[Content_Types].xml", "".join(ct))
+        z.writestr("_rels/.rels", root_rels)
+        z.writestr("docProps/core.xml", core)
+        z.writestr("docProps/app.xml", app)
+        z.writestr("xl/workbook.xml", "".join(wb))
+        z.writestr("xl/_rels/workbook.xml.rels", "".join(wb_rels))
+        z.writestr("xl/styles.xml", _STYLES)
+
+
+def stream_workbook(
+    target: Any,
+    sheet: str,
+    rows_iter: Any,
+    *,
+    header: Sequence[Any] | None = None,
+    chunk: int = 2000,
+    **kw: Any,
+) -> int:
+    """Write `rows_iter` (any iterable of rows) into an .xlsx at `target` (a path or a binary
+    file object) in chunks; returns the number of data rows."""
+    wb = StreamWorkbook(target, sheet, header=header, **kw)
+    batch: list[Sequence[Any]] = []
+    for row in rows_iter:
+        batch.append(row)
+        if len(batch) >= chunk:
+            wb.write_rows(batch)
+            batch = []
+    if batch:
+        wb.write_rows(batch)
+    return wb.close()

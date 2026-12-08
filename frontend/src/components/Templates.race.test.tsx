@@ -41,11 +41,8 @@ describe('ApplyTemplateModal: Apply straight after the preselection', () => {
         };
       if (url.startsWith('/api/devices/7/apply-template/replaces'))
         return { status: 200, body: { items: [] } };
-      if (method === 'POST' && url === '/api/devices/7/apply-template')
-        return {
-          status: 200,
-          body: { created: [], skipped: [], failed: [], warnings: [] },
-        };
+      // [ops] Apply starts one template.apply operation
+      if (method === 'POST' && url === '/api/operations') return { status: 503, body: {} };
       return undefined;
     });
     render(
@@ -62,6 +59,11 @@ describe('ApplyTemplateModal: Apply straight after the preselection', () => {
       apply,
     );
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ template_id: 'hpe_comware' });
+    const body = calls.find((c) => c.method === 'POST')!.body as {
+      kind: string;
+      params: Record<string, unknown>;
+    };
+    expect(body.kind).toBe('template.apply');
+    expect(body.params).toEqual({ device_id: 7, template_id: 'hpe_comware' });
   });
 });

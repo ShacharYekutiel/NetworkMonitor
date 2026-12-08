@@ -13,12 +13,14 @@ from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
+from netmon.schemas.infra_settings import InfraSettingsPut  # [dash-D1] D1-B9
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
 from netmon.schemas.noise import (  # noqa: F401 - re-exported
     BulkEventNoiseIn,
     EventNoiseIn,
     NoiseSettingsMixin,
 )
+from netmon.schemas.operations import OperationsSettingsMixin
 from netmon.schemas.phase3 import (
     ConfigBackupSettingsMixin,
     NewdevSettingsMixin,
@@ -26,6 +28,7 @@ from netmon.schemas.phase3 import (
     SshCredentialsIn,
 )
 from netmon.schemas.phase3c import Phase3CSettingsMixin
+from netmon.schemas.realtime import RealtimeSettingsMixin
 from netmon.schemas.security import SecuritySettingsMixin
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
@@ -108,6 +111,13 @@ class MePatch(_In):
         return None if v is None else validate_patch(v)
 
 
+class MePreferencesPatch(_In):
+    """[1.9] `PATCH /api/auth/me/preferences`: a JSON merge patch of the caller's preferences
+    (validated after the merge, services/preferences.py `merge_patch`). null / {} = no change."""
+
+    preferences: dict[str, Any] | None = None
+
+
 class LogoutIn(_In):
     """[1.4.1] `everywhere`: end every session of the user, not only this one. [1.8.1]
     `revoke_api_tokens` (with `everywhere`, default true): also revoke the user's API tokens."""
@@ -173,7 +183,7 @@ class SnmpIn(_In):
 # ---------------------------------------------------------------- [2b-1] dependencies
 class DependencyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["inherit", "none", "device"]
+    mode: Literal["inherit", "none", "device", "infra"]  # [infra-S1] infra: the VM's host
     device_id: int | None = None
     sensor_id: int | None = None
 
@@ -202,8 +212,10 @@ class TreeMoveIn(BaseModel):
     level for groups: `target_group_id: null`)."""
 
     model_config = ConfigDict(extra="forbid")
-    device_ids: list[int] = Field(default_factory=list, max_length=5000)
-    group_ids: list[int] = Field(default_factory=list, max_length=1000)
+    # [ops] no ceiling here: POST /api/tree/move checks tree_move_sync_max_devices / _groups
+    # (settings); the `tree.move` operation kind has none
+    device_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
     target_group_id: int | None = Field(...)
 
 
@@ -276,6 +288,9 @@ def _if_indexes(v: list[int] | None) -> list[int] | None:
     return sorted(set(v))
 
 
+InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]  # [infra-F0]
+
+
 class DeviceCreate(_In):
     group_id: int
     name: str = Field(min_length=1, max_length=128)
@@ -298,6 +313,7 @@ class DeviceCreate(_In):
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] null = a network device
 
     _h = field_validator("host")(lambda cls, v: _host(v))
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
@@ -325,6 +341,7 @@ class DevicePatch(_In):
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] omitted = unchanged, null = clear
 
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
     _nex = field_validator("newdev_excluded_ports")(lambda cls, v: _if_indexes(v))
@@ -378,7 +395,9 @@ class SensorPatch(_In):
 class BulkImpactIn(_In):
     """[1.3] POST /api/sensors/bulk-impact"""
 
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
     impact: Impact
 
 
@@ -387,7 +406,9 @@ class BulkSeverityIn(_In):
     null clears the override, a level sets it."""
 
     model_config = ConfigDict(extra="forbid")
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
     severity_down: Severity | None = None
     severity_warning: Severity | None = None
 
@@ -395,7 +416,9 @@ class BulkSeverityIn(_In):
 class BulkDeleteIn(_In):
     """POST /api/sensors/bulk-delete"""
 
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
 
 
 class SensorTestIn(_In):
@@ -724,6 +747,9 @@ class SettingsPut(
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
     GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
+    RealtimeSettingsMixin,  # [ws-burst] WebSocket outbox bound and stuck-sender timeout
+    OperationsSettingsMixin,  # [ops] operations, large-action ceilings, exports
+    InfraSettingsPut,  # [dash-D1] / [teams-T] toggles and dashboard limits (D1-B9)
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
@@ -745,6 +771,10 @@ class SettingsPut(
     # [notif-log] notification send log
     notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
     notification_log_unmatched: bool | None = None
+    # [next] configurable ceilings (netmon.services.ceilings; bounds: ceilings.MIN/MAX_VALUE)
+    snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 
@@ -949,7 +979,9 @@ class ImportItem(_In):
 
 class ImportRequest(_In):
     group_id: int | None = None
-    items: list[ImportItem] = Field(min_length=1, max_length=256)
+    # [ops] no ceiling here: the import endpoint checks discovery_import_sync_max_items
+    # (setting); the `discovery.import` operation kind has none
+    items: list[ImportItem] = Field(min_length=1)
 
     @field_validator("items")
     @classmethod
@@ -1026,13 +1058,18 @@ class ProfileTestIn(BaseModel):
     host: str | None = Field(default=None, max_length=255)
     credentials: dict[str, Any] | None = None  # partial, merged over the stored profile
     driver: str | None = Field(default=None, max_length=64)  # SSH only
+    path: str | None = Field(default=None, max_length=512)  # [infra-F0] http_api only
+    port: int | None = Field(default=None, ge=1, le=65535)  # [infra-F0] IT-X16 http_api only
+    instance: str | None = Field(default=None, max_length=128)  # [infra-S5] db only
+    server_device_id: int | None = None  # [infra-S6] psrp only: a member server
 
 
 class ProfileTestNewIn(ProfileTestIn):
     """`POST /api/connection-profiles/test`: a profile not saved yet."""
 
     kind: str = Field(min_length=1, max_length=32)
-    credentials: dict[str, Any]  # type: ignore[assignment]
+    # required, except [infra-S3] kind `winrm` with `device_id`: the device's effective credential
+    credentials: dict[str, Any] | None = None
 
 
 class CopyFromProfileIn(BaseModel):

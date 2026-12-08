@@ -1,5 +1,6 @@
 // Hand-written mirror of docs/api.md. Field names are exact.
 import type { NotificationLogCreated } from './notificationLog';
+import type { Operation, OperationSummary } from './operations';
 import type { Severity, SeverityCounts } from './severity';
 import type {
   BackupMode,
@@ -312,6 +313,8 @@ export type Group = {
   effective_alert_grouping?: EffectiveAlertGrouping | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 export type Device = {
@@ -363,6 +366,8 @@ export type Device = {
   active_device_incident?: DeviceIncidentRef | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 // ---------------------------------------------------------------------------
@@ -528,6 +533,8 @@ export type Sensor = {
   enabled: boolean;
   status: Status;
   status_message: string;
+  /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
+  status_message_l10n?: L10n | null;
   last_check_at: string | null;
   last_status_change_at: string | null;
   primary_channel: string;
@@ -573,7 +580,8 @@ export type EventKind =
   | 'new_device'
   | 'sensor_flapping' // [if-noise] one row per flapping episode of a polled sensor
   | 'alert_grouped' // [grouping] absorbed into a device incident (no separate message)
-  | 'notification_held'; // [grouping] a problem notification is held (why, until when)
+  | 'notification_held' // [grouping] a problem notification is held (why, until when)
+  | 'infra_vendor_event'; // [infra-S2] an event read from a storage array (EMS); offered as a filter only while `infra_storage` is ON
 export const EVENT_KINDS: EventKind[] = [
   'status_change',
   'notification',
@@ -605,6 +613,11 @@ export type NmEvent = {
   old_status: Status | null;
   new_status: Status | null;
   message: string;
+  /**
+   * [infra] the message in both languages where the server can say it so (today
+   * `infra_attr_change`); null for every other event; absent on an older server
+   */
+  message_l10n?: L10n | null;
   /** [2b-1] */
   in_maintenance: boolean;
   /** [severity] stored when written (null while the feature was OFF, and for most kinds) */
@@ -696,6 +709,7 @@ export type TreeSensor = {
   enabled: boolean;
   status: Status;
   status_message: string;
+  status_message_l10n?: L10n | null; // finding 8 (infra sensors)
   primary_channel: string;
   primary_value: number | null;
   primary_unit: string;
@@ -764,7 +778,12 @@ export type TreeMoveResult = {
   target_group_id: number | null;
   moved: { device_ids: number[]; group_ids: number[] };
   skipped: { device_ids: number[]; group_ids: number[] };
+  /** [infra-S7] NL-V 5 (always sent by the move; optional for older servers) */
+  warnings?: MoveWarning[];
 };
+
+/** [infra-S7] NL-V 5: a moved device whose vhost check will not send its HTTP credential's login. */
+export type MoveWarning = { code: 'vhost_credential_not_sent'; device_id: number; device: string };
 
 // Sensor type definitions
 export type ConfigFieldType =
@@ -1139,6 +1158,10 @@ export type Settings = {
   login_user_slowdown_after?: number;
   /** [1.4.1] origins that may embed the app in a frame, besides the app itself */
   frame_ancestors?: string[];
+  /** [ws-burst] frames waiting for one socket before the server sends `resync` (100–100000) */
+  ws_queue_max_frames?: number;
+  /** [ws-burst] a send without progress for this long closes the socket, s (5–600) */
+  ws_send_timeout_s?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */
@@ -1189,6 +1212,7 @@ export type WsMessage =
         device_id: number;
         status: Status;
         status_message: string;
+        status_message_l10n?: L10n | null; // finding 8 (infra sensors)
         last_check_at: string | null;
         status_changed: boolean;
         channels: { key: string; value: number | null; status: ChannelStatus }[];
@@ -1280,6 +1304,8 @@ export type WsMessage =
       data: { loaded_at: string; count: number; error_count: number };
     }
   | { type: 'pong'; ts: string; data: Record<string, never> }
+  // [ws-burst] frames were dropped for this socket: refetch everything shown
+  | { type: 'resync'; ts: string; data: { reason: 'overflow'; dropped: number } }
   // [2b-3]
   | { type: 'subscribed'; ts: string; data: { topics: string[] } }
   | { type: 'syslog.batch'; ts: string; data: { items: SyslogMessage[]; skipped: number } }
@@ -1332,6 +1358,19 @@ export type WsMessage =
       type: 'sensor.pending';
       ts: string;
       data: { id: number; device_id: number; pending_notification: PendingNotification | null };
+    }
+  // [ops] My operations: sent only to the owner's sockets (api.md § [ops] WebSocket)
+  | { type: 'operation.update'; ts: string; data: { id: number; operation: Operation } }
+  | { type: 'operations.summary'; ts: string; data: { user_id: number; summary: OperationSummary } }
+  | {
+      type: 'operation.removed';
+      ts: string;
+      data: { ids: number[] | null; finished_before: string | null };
+    }
+  | {
+      type: 'operations.seen';
+      ts: string;
+      data: { ids: number[] | null; finished_before: string | null };
     };
 
 // ---------------------------------------------------------------------------
@@ -1593,6 +1632,8 @@ export type DeviceTemplate = {
   file?: string;
   /** [template-switch] generic sensor types this template replaces (snmp_cpu, snmp_memory, …) */
   replaces?: SensorType[];
+  /** [infra-F0] absent on a schema-1 template (a schema-2 list item is `ServiceTemplateListItem`) */
+  schema?: 1;
 };
 
 /** [2b-2] */
@@ -1615,7 +1656,34 @@ export type TemplateLibraryStatus = {
   /** admins only, else [] */
   errors: TemplateLoadError[];
 };
-export type DeviceTemplatesResponse = { items: DeviceTemplate[]; library?: TemplateLibraryStatus };
+/**
+ * [infra-F0] A schema-2 (service) item of GET /api/device-templates: exactly `ServiceTemplateListItem`
+ * (api.md) — a summary with NO `entries`, `match`, `priority` or `requires_snmp`. Listed only while its
+ * `requires.feature` is ON. The infra keys are typed in api/infra.ts `ServiceTemplateInfo`.
+ */
+export type ServiceTemplateListItem = Pick<
+  DeviceTemplate,
+  | 'id'
+  | 'name'
+  | 'description'
+  | 'version'
+  | 'verified'
+  | 'verified_note'
+  | 'vendor'
+  | 'source'
+  | 'overrides_builtin'
+  | 'file'
+> & { schema: 2 };
+/** One item of GET /api/device-templates: a schema-1 template, or (infra areas ON) a service summary. */
+export type DeviceTemplateListItem = DeviceTemplate | ServiceTemplateListItem;
+/** A schema-1 template (the only kind "Apply template" can use; a service template is bound). */
+export function isSchema1Template(t: DeviceTemplateListItem): t is DeviceTemplate {
+  return (t as { schema?: unknown }).schema !== 2;
+}
+export type DeviceTemplatesResponse = {
+  items: DeviceTemplateListItem[];
+  library?: TemplateLibraryStatus;
+};
 
 export type SkipReason =
   'exists' | 'probe_failed' | 'snmp_error' | 'max_reached' | 'no_rows' | 'not_applicable'; // [2b-2]
@@ -1722,6 +1790,8 @@ export type ImportResponse = {
     ssh_profile_id?: number | null;
   }[];
   errors: { result_id: number; code: ImportErrorCode; message: string; device_id: number | null }[];
+  /** [infra-S7] NL-V 5 (always sent; [] today: new devices have no binding yet) */
+  warnings?: MoveWarning[];
 };
 
 export type StorageType =
@@ -1746,7 +1816,8 @@ export type Acknowledgement = {
   status: 'down' | 'warning';
 };
 
-export type DependencyMode = 'inherit' | 'none' | 'device';
+/** [infra-S1] `infra`: each VM follows its current host (offered while infra_virtualization is ON) */
+export type DependencyMode = 'inherit' | 'none' | 'device' | 'infra';
 export const DEPENDENCY_MODES: DependencyMode[] = ['inherit', 'none', 'device'];
 export type Dependency = {
   mode: DependencyMode;
@@ -1767,7 +1838,8 @@ export type EffectiveDependency = {
   /** the resolved dependency sensor (null = whole device) */
   sensor_id: number | null;
   sensor_name: string | null;
-  source: 'device' | 'group';
+  /** [infra-S1] `infra`: the VM's current host */
+  source: 'device' | 'group' | 'infra';
   /** set when source = group */
   group_id: number | null;
   parent_down: boolean;
@@ -2513,7 +2585,7 @@ export type SyslogCleanupJob = {
   rule_name: string;
   action: SyslogFilterAction;
   keep_n: number;
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'done' | 'failed' | 'cancelled';
   expected: number;
   deleted: number;
   until: string;

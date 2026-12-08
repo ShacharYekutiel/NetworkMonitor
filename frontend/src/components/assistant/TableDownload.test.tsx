@@ -17,19 +17,41 @@ import { TableDownload } from './TableDownload';
 
 type Call = { url: string };
 let calls: Call[] = [];
+let opsCalls: { url: string; body: unknown }[] = [];
 let saved: string[] = [];
 
 function stubFetch(status = 200, headers: Record<string, string> = {}) {
   calls = [];
+  opsCalls = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       const auth = authRoutes('GET', url);
       if (auth) return new Response(JSON.stringify(auth.body), { status: auth.status });
+      // [ops] the estimate and the background start (My operations)
+      if (url.startsWith('/api/operations')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        opsCalls.push({ url, body });
+        const json =
+          url === '/api/operations/estimate'
+            ? { rows: 12, direct_max: 5000, direct: true }
+            : {
+                operation: { id: 31, file: { name: 'table.xlsx' }, target: null },
+                replayed: false,
+              };
+        return new Response(JSON.stringify(json), {
+          status: url === '/api/operations' ? 202 : 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       calls.push({ url });
       if (url.startsWith('/api/assistant/') && status === 200)
-        return new Response(new Blob(['x']), {
+        // a string body, not `new Blob([...])`: under jsdom `Blob` is jsdom's class while `Response`
+        // is Node's (undici). Node 22's undici takes the foreign Blob for a real one and calls its
+        // missing .stream() (TypeError -> the component's error toast, nothing saved); newer Node
+        // versions stringify it. A string reads the same on every Node version.
+        return new Response('x', {
           status: 200,
           headers: {
             'Content-Disposition': `attachment; filename="netmon-list_problems-20261130-1400.${url.includes('csv') ? 'csv' : 'xlsx'}"`,
@@ -148,6 +170,31 @@ describe('[1.8.0] TableDownload', () => {
     expect(await screen.findByText('The data behind this table is turned off.')).toBeTruthy();
     expect(saved).toEqual([]);
     expect(calls[0].url).toBe('/api/assistant/messages/5/tables/0?format=xlsx');
+  });
+
+  it('[ops] "Prepare in the background" starts export.assistant_table and is remembered', async () => {
+    stubFetch();
+    render(
+      <Wrap>
+        <TableDownload source={{ kind: 'data', ref: 'table/12/3' }} />
+      </Wrap>,
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'CSV' }));
+    fireEvent.click(screen.getByTestId('table-export-menu'));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Prepare in the background/ }));
+    await waitFor(() => expect(opsCalls.some((c) => c.url === '/api/operations')).toBe(true));
+    const start = opsCalls.find((c) => c.url === '/api/operations')!;
+    expect(start.body).toMatchObject({
+      kind: 'export.assistant_table',
+      params: { source: 'data', message_id: 12, seq: 3, format: 'csv' },
+    });
+    expect(typeof (start.body as { request_id: string }).request_id).toBe('string');
+    // a data table's size is unknown before it runs: no estimate asked
+    expect(opsCalls.some((c) => c.url === '/api/operations/estimate')).toBe(false);
+    expect(await screen.findByText(/Preparing table.xlsx/)).toBeTruthy();
+    // the main part now prepares in the background (the choice is kept)
+    expect(screen.getByTestId('table-export').getAttribute('data-mode')).toBe('background');
+    expect(calls).toEqual([]);
   });
 
   it('is labelled in Hebrew', async () => {

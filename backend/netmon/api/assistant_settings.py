@@ -56,6 +56,61 @@ def _validation(errors: list[dict[str, Any]], message: str = "Invalid assistant 
         raise ApiError(422, "validation_error", message, errors)
 
 
+def _require_reentry(missing: list[str]) -> None:
+    """Owner decision: a new or changed endpoint URL never receives requests signed with stored
+    credentials that were not entered again in the same request (field names, never values)."""
+    if missing:
+        raise ApiError(
+            422,
+            config.REENTRY_CODE,
+            "The endpoint URL changed: enter the stored credentials again ("
+            + ", ".join(missing)
+            + ")",
+            config.reentry_details(missing),
+        )
+
+
+async def _check_reentry(session: Any, stored: dict[str, Any], cfg: dict[str, Any],
+                         fields: dict[str, Any]) -> None:  # fmt: skip
+    kb = await config.load_kb(session)
+    host_files = config.host_files() is not None
+    _require_reentry(config.reentry_required(stored, cfg, fields, kb=kb, host_files=host_files))
+
+
+async def _audit_default_chain_overrides(
+    session: Any, ctx: Any, name: str, changes: dict[str, Any] | None
+) -> None:
+    """Owner decision 6: an endpoint override change in `default_chain` (host credentials,
+    nothing to re-enter) is not blocked but audited with an explanation (hosts only)."""
+    if changes:
+        await audit.record(
+            session,
+            ctx,
+            config.DEFAULT_CHAIN_OVERRIDE_ACTION,
+            audit.entity("assistant", None, name),
+            changes,
+            reason=config.DEFAULT_CHAIN_OVERRIDE_REASON,
+        )
+
+
+async def _audit_default_chain_probe(
+    session: Any, ctx: Any, name: str, changes: dict[str, Any] | None
+) -> None:
+    """Owner decision 6 (probes): a test / model list that sends the host's own credentials
+    (`default_chain`) to an endpoint override, draft or saved, is audited (hosts only). The row
+    is committed before the probe runs, so it is kept whatever the probe's outcome."""
+    if changes:
+        await audit.record(
+            session,
+            ctx,
+            config.DEFAULT_CHAIN_PROBE_ACTION,
+            audit.entity("assistant", None, name),
+            changes,
+            reason=config.DEFAULT_CHAIN_OVERRIDE_REASON,
+        )
+        await session.commit()
+
+
 def _audit_view(cfg: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in cfg.items() if k not in NOT_AUDITED}
 
@@ -93,6 +148,7 @@ async def put_settings(
     fields.pop("test_id", None)
     merged = config.merge(current, fields, rt.secret_key)
     _validation(config.field_errors(merged, test_mode=svc.test_mode))
+    await _check_reentry(session, current, merged, fields)
     on_now = rt.features.enabled("assistant")
     want = body.enabled if "enabled" in body.model_fields_set else None
     turning_on = want is True and not on_now
@@ -131,6 +187,13 @@ async def put_settings(
             changes,
             secret_keys=SECRET_FIELDS,
         )
+    kb = await config.load_kb(session)
+    await _audit_default_chain_overrides(
+        session,
+        ctx,
+        "connection",
+        config.default_chain_override_changes(current, merged, kb_before=kb),
+    )
     if turning_on or turning_off:
         await _set_feature(session, ctx, rt, "assistant", bool(want), before=on_now)
     await session.commit()
@@ -155,6 +218,11 @@ async def test_connection(
     cfg = config.merge(stored, fields, rt.secret_key)
     # SSRF: reject disallowed endpoint/proxy targets before the connection test connects.
     _validation(config.field_errors(cfg, test_mode=svc.test_mode))
+    # stored secrets never go to a draft endpoint URL that was not saved with them
+    await _check_reentry(session, stored, cfg, fields)
+    await _audit_default_chain_probe(
+        session, ctx, "connection", config.default_chain_probe_changes(cfg, "test", saved=stored)
+    )
     await session.close()
     result = await tc.run_test(svc, cfg, user_id=user.id)
     async with rt.sessionmaker() as s2:
@@ -387,7 +455,7 @@ async def delete_csr(_: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit)
 # ---------------------------------------------------------------- models
 @router.post("/api/assistant/models")
 async def list_models(
-    body: AssistantTestIn, _: Admin, __: SessionUser, rt: RT, session: DB
+    body: AssistantTestIn, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     svc = _svc(rt)
     stored = await config.load(session)
@@ -395,6 +463,10 @@ async def list_models(
     cfg = config.merge(stored, fields, rt.secret_key)
     # SSRF: reject disallowed endpoint/proxy targets before any outbound request is built.
     _validation(config.field_errors(cfg, test_mode=svc.test_mode))
+    await _check_reentry(session, stored, cfg, fields)
+    await _audit_default_chain_probe(
+        session, ctx, "connection", config.default_chain_probe_changes(cfg, "models", saved=stored)
+    )
     await session.close()
     try:
         client = svc.build_client({**cfg, "model_id": cfg.get("model_id") or "-"}, report=False)
@@ -475,6 +547,15 @@ async def get_knowledge(_: Admin, __: SessionUser, rt: RT) -> dict:
     return svc.kb_out()
 
 
+async def _check_kb_reentry(session: Any, rt: Any, before: dict[str, Any],
+                            after: dict[str, Any], entered: dict[str, Any]) -> None:  # fmt: skip
+    """The KB endpoint receives `Retrieve` calls signed with the assistant's credentials."""
+    cfg = await config.load(session)
+    host_files = config.host_files() is not None
+    _require_reentry(config.kb_reentry_required(before, after, cfg, entered, rt.secret_key,
+                                                host_files=host_files))  # fmt: skip
+
+
 @router.put("/api/assistant/knowledge")
 async def put_knowledge(
     body: KnowledgeSettingsIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
@@ -484,6 +565,7 @@ async def put_knowledge(
     fields = body.model_dump(exclude_unset=True)
     fields.pop("enabled", None)
     fields.pop("test_id", None)
+    entered = {k: fields.pop(k, None) for k in config.SECRET_INPUTS}
     if "knowledge_base_id" in fields and fields["knowledge_base_id"] is None:
         fields["knowledge_base_id"] = ""
     if "description" in fields and fields["description"] is None:
@@ -493,6 +575,7 @@ async def put_knowledge(
             fields.pop(k)
     merged = config.merge_kb(current, fields)
     _validation(config.kb_field_errors(merged, test_mode=svc.test_mode))
+    await _check_kb_reentry(session, rt, current, merged, entered)
     on_now = rt.features.enabled("ai_knowledge")
     want = body.enabled if "enabled" in body.model_fields_set else None
     turning_on = want is True and not on_now
@@ -522,6 +605,15 @@ async def put_knowledge(
             audit.entity("assistant", None, "knowledge_base"),
             changes,
         )
+    conn_cfg = await config.load(session)
+    await _audit_default_chain_overrides(
+        session,
+        ctx,
+        "knowledge_base",
+        config.default_chain_override_changes(
+            conn_cfg, conn_cfg, kb_before=current, kb_after=merged
+        ),
+    )
     if turning_on or turning_off:
         await _set_feature(session, ctx, rt, "ai_knowledge", bool(want), before=on_now)
     await session.commit()
@@ -543,12 +635,23 @@ async def test_knowledge(
         raise ApiError(429, "rate_limited", "Too many connection tests; try again in a few minutes")
     stored = await config.load_kb(session)
     fields = body.settings.model_dump(exclude_unset=True) if body.settings is not None else {}
+    entered = {k: fields.pop(k, None) for k in config.SECRET_INPUTS}
     if fields.get("knowledge_base_id") is None:
         fields.pop("knowledge_base_id", None)
     kb = config.merge_kb(stored, {k: v for k, v in fields.items() if v is not None or k in (
         "region", "endpoint_url")})  # fmt: skip
     # SSRF: reject disallowed KB endpoint targets before the KB test connects.
     _validation(config.kb_field_errors(kb, test_mode=svc.test_mode))
+    await _check_kb_reentry(session, rt, stored, kb, entered)
+    # the Retrieve call is signed with the active connection (svc.client / svc.cfg)
+    await _audit_default_chain_probe(
+        session,
+        ctx,
+        "knowledge_base",
+        config.default_chain_probe_changes(
+            svc.cfg, "knowledge_test", kb=kb, saved=svc.cfg, saved_kb=stored
+        ),
+    )
     await session.close()
     out = await tc.run_kb_test(svc, kb, user_id=user.id)
     async with rt.sessionmaker() as s2:

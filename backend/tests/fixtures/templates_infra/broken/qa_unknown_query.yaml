@@ -1,0 +1,27 @@
+# [infra QA] F0-Q1 broken fixture: a sensor reading a query the template does not declare
+# expected: sensors[0].query: unknown query: nope
+schema: 2
+id: qa_unknown_query
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_unknown_query", he: "בדיקה שבורה qa_unknown_query"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+queries:
+  - id: about
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: 8080
+    path: /api/about
+    extract:
+      - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: nope
+    channels:
+      - {key: major, from: major}

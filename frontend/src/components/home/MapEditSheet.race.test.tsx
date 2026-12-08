@@ -1,5 +1,5 @@
-// Stale-closure race: Save right after the stored home-map settings appear (they are copied into
-// the form in an effect) saves those settings, not the defaults the form started with.
+// Stale-closure race: Save right after the stored home-map settings appear never saves the
+// defaults the form started with. [1.9] Only the changed keys are sent: none here.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import i18n from '../../i18n';
@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 const stored = { mode: 'auto', show_internet: false, backbone_device_ids: [], max_groups: 6 };
 
 describe('home map sheet', () => {
-  it('Save straight after load keeps the stored settings', async () => {
+  it('Save straight after load keeps the stored settings (sends no default values)', async () => {
     const calls = stubFetch((method, url, body) => {
       if (url === '/api/settings/home-map')
         return method === 'PUT'
@@ -35,6 +35,6 @@ describe('home map sheet', () => {
     const save = () => screen.queryByRole('button', { name: i18n.t('common.save') });
     await clickWhenReady(() => internet()?.getAttribute('aria-checked') === 'false', save);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual(stored);
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({});
   });
 });

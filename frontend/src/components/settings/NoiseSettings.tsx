@@ -1,6 +1,5 @@
 // [if-noise] Settings → General: "Sensor event noise" (debounce + flapping, both ON by default)
 // and "Important ports" (which port properties count; the pre-upgrade meaning is a choice).
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
@@ -18,7 +17,9 @@ import {
   normalizeCriteria,
   type NoiseForm,
 } from '../../lib/noise';
-import { useSaveSettings } from '../features/common';
+import { useSettingsForm } from '../features/common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { Button, Card, Checkbox, ErrorBox, Field, Input, Notice } from '../ui';
 
 function formFrom(s: Settings): NoiseForm {
@@ -39,9 +40,9 @@ function Err({ on, text, hint }: { on: boolean; text: string; hint?: string }) {
 
 export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [f, setF] = useState<NoiseForm>(() => formFrom(settings));
-  useEffect(() => setF(formFrom(settings)), [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, formFrom);
+  const f = form.values;
+  const setF = form.setValues;
   const e = noiseFormErrors(f);
   const invalid = Object.values(e).some(Boolean);
   const set = (patch: Partial<NoiseForm>) => setF((x) => ({ ...x, ...patch }));
@@ -55,17 +56,18 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (invalid) return;
-          save.mutate({
-            sensor_event_debounce_enabled: f.debounce,
-            sensor_event_debounce_polls: Number(f.polls),
-            sensor_event_debounce_min_s: Number(f.minS),
-            sensor_event_flap_enabled: f.flap,
-            flap_threshold: Number(f.threshold),
-            flap_window_min: Number(f.windowMin),
-            flap_quiet_min: Number(f.quietMin),
-          });
+          submit((v) => ({
+            sensor_event_debounce_enabled: v.debounce,
+            sensor_event_debounce_polls: Number(v.polls),
+            sensor_event_debounce_min_s: Number(v.minS),
+            sensor_event_flap_enabled: v.flap,
+            flap_threshold: Number(v.threshold),
+            flap_window_min: Number(v.windowMin),
+            flap_quiet_min: Number(v.quietMin),
+          }));
         }}
       >
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('noise.intro')}</p>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="space-y-2 rounded-lg border border-line px-4 py-3.5">
@@ -208,17 +210,14 @@ function autoSensorOf(s: Settings): boolean | undefined {
 
 export function ImportantPortsCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [crit, setCrit] = useState<ImportantCriterion[]>(
-    settings.important_port_criteria ?? ['uplink', 'lag', 'trunk', 'irf'],
-  );
-  const [pattern, setPattern] = useState(settings.important_port_description_pattern ?? '');
-  const [autoSensor, setAutoSensor] = useState(autoSensorOf(settings));
-  useEffect(() => {
-    setCrit(settings.important_port_criteria ?? ['uplink', 'lag', 'trunk', 'irf']);
-    setPattern(settings.important_port_description_pattern ?? '');
-    setAutoSensor(autoSensorOf(settings));
-  }, [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, (s) => ({
+    crit: (s.important_port_criteria ?? ['uplink', 'lag', 'trunk', 'irf']) as ImportantCriterion[],
+    pattern: s.important_port_description_pattern ?? '',
+    autoSensor: autoSensorOf(s),
+  }));
+  const [crit, setCrit] = form.field('crit');
+  const [pattern, setPattern] = form.field('pattern');
+  const [autoSensor, setAutoSensor] = form.field('autoSensor');
   const bad = patternError(pattern);
   const toggle = (c: ImportantCriterion, on: boolean) =>
     setCrit((x) => normalizeCriteria(on ? [...x, c] : x.filter((y) => y !== c)));
@@ -230,13 +229,17 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (!bad)
-            save.mutate({
-              important_port_criteria: crit,
-              important_port_description_pattern: pattern.trim(),
-              ...(autoSensor === undefined ? {} : { [AUTO_SENSOR_KEY]: autoSensor }),
-            } as SettingsInput);
+            submit(
+              (v) =>
+                ({
+                  important_port_criteria: v.crit,
+                  important_port_description_pattern: v.pattern.trim(),
+                  ...(v.autoSensor === undefined ? {} : { [AUTO_SENSOR_KEY]: v.autoSensor }),
+                }) as SettingsInput,
+            );
         }}
       >
+        <ServerChangeNotice form={form} />
         <p className="text-xs text-ink-muted">{t('importantPorts.intro')}</p>
         {legacyCriteria(settings.important_port_criteria) && (
           <div data-testid="important-legacy-notice">

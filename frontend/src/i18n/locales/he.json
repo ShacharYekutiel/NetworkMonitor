@@ -66,10 +66,11 @@
   "live": {
     "open": "מחובר",
     "connecting": "מתחבר…",
-    "closed": "מנותק"
+    "closed": "מנותק",
+    "resync": "משלים עדכונים…"
   },
   "nav": {
-    "dashboard": "לוח בקרה",
+    "dashboard": "סקירה",
     "events": "אירועים",
     "notifications": "התראות",
     "settings": "הגדרות",
@@ -131,7 +132,8 @@
       "operations": "תפעול",
       "admin": "ניהול"
     },
-    "deviceIncidents": "אירועי התקן"
+    "deviceIncidents": "אירועי התקן",
+    "myOperations": "הפעולות שלי"
   },
   "tree": {
     "search": "חיפוש קבוצות, התקנים וחיישנים",
@@ -408,7 +410,8 @@
     "new_device": "התקן חדש",
     "sensor_flapping": "חיישן מהבהב",
     "alert_grouped": "התראה מקובצת",
-    "notification_held": "הודעה מושהית"
+    "notification_held": "הודעה מושהית",
+    "infra_vendor_event": "אירוע יצרן"
   },
   "pagination": {
     "range": "{{from}}–{{to}} מתוך {{total}}",
@@ -590,7 +593,8 @@
       "chatAck": "אישור מהצ'אט",
       "assistant": "עוזר (AI)",
       "connectionProfiles": "פרופילי חיבור",
-      "notificationsGrouping": "התראות › קיבוץ"
+      "notificationsGrouping": "התראות › קיבוץ",
+      "operations": "פעולות וייצוא"
     }
   },
   "users": {
@@ -746,6 +750,7 @@
     "oidc_group_overage": "החשבון שלך חבר ביותר מדי קבוצות ו-Entra ID לא שולח אותן; השתמשו בתפקידי אפליקציה.",
     "inactive": "החשבון הזה מושבת.",
     "assistant_test_required": "יש להריץ קודם בדיקת חיבור מוצלחת.",
+    "credentials_required_for_endpoint_change": "כתובת נקודת קצה השתנתה: יש להזין שוב את פרטי ההזדהות השמורים באותה שמירה או בדיקה.",
     "feature_dependency": "יכולת זו תלויה ביכולת אחרת.",
     "feature_dependency_named": "{{feature}} דורש את {{requires}} — הפעל אותו קודם (או כבה קודם את {{feature}}).",
     "feature_idle": "היכולת פעילה אך ממתינה לתלות.",
@@ -806,7 +811,16 @@
     "syslog": "Syslog",
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
-    "new_mac": "התקנים חדשים"
+    "new_mac": "התקנים חדשים",
+    "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
+    "ssh_query": "שאילתת SSH",
+    "exporter": "Prometheus exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish ‏(BMC)",
+    "ipmi": "IPMI ‏(BMC)",
+    "storage_api": "ממשק ניהול אחסון",
+    "db_query": "שאילתת מסד נתונים",
+    "app_probe": "בדיקת יישום"
   },
   "channel": {
     "latency_ms": "זמן תגובה",
@@ -836,7 +850,9 @@
     "rows": "שורות",
     "matched": "תואמות",
     "unmatched": "לא תואמות",
-    "active": "מצבים פעילים"
+    "active": "מצבים פעילים",
+    "ok": "האיסוף תקין",
+    "duration_ms": "זמן האיסוף"
   },
   "sensorConfig": {
     "ping": {
@@ -1652,7 +1668,8 @@
     "autoOff": "הקריאה האוטומטית כבויה",
     "lastError": "שגיאה אחרונה",
     "hint": {
-      "fdbEmpty": "המתג הזה לא מדווח את טבלת ה-MAC שלו ב-SNMP.",
+      "fdbEmptySwitch": "המתג לא מדווח טבלת כתובות MAC ב-SNMP, ולכן אי אפשר להציג את ההתקנים המחוברים אליו. בדקו שההתקן חושף את BRIDGE-MIB / Q-BRIDGE-MIB למשתמש ה-SNMP הזה.",
+      "fdbEmptyOther": "ההתקן לא מדווח טבלת כתובות MAC ב-SNMP. זה רגיל בנתבים ובחומות אש; במתג, בדקו שהוא חושף את BRIDGE-MIB / Q-BRIDGE-MIB.",
       "noArp": "אין מקור ARP: כתובות IP אינן זמינות. הפעילו „איסוף ARP” בנתב או בחומת אש.",
       "poeUnmapped": "לא ניתן היה להתאים את נתוני ה-PoE לפורטים."
     },
@@ -2776,6 +2793,8 @@
       "acknowledge": "אושר",
       "unacknowledge": "האישור בוטל",
       "settings_update": "ההגדרות שונו",
+      "endpoint_override_change": "כתובת השירות שונתה (פרטי ההתחברות של השרת)",
+      "endpoint_probe": "בדיקת כתובת שירות (פרטי ההתחברות של השרת)",
       "unlink": "הקישור נותק",
       "rule_draft": "טיוטת כלל",
       "template_draft": "טיוטת תבנית",
@@ -4033,7 +4052,13 @@
         "money": "מספר ≥ 0"
       },
       "heroTitle": "העוזר",
-      "usagePage": "דף השימוש"
+      "usagePage": "דף השימוש",
+      "reentry": {
+        "secret": "כתובת נקודת קצה השתנתה: הזן שוב את מפתח הגישה הסודי כדי לשמור או לבדוק.",
+        "sessionToken": "כתובת נקודת קצה השתנתה: הדבק שוב את ה-session token (או נקה אותו) כדי לשמור או לבדוק.",
+        "certificate": "כתובת נקודת קצה השתנתה: המפתח של התעודה השמורה משמש רק מול נקודות הקצה שאיתן נשמר. כבה את העוזר, מחק את התעודה, שמור את שינוי נקודת הקצה, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "csr": "כתובת נקודת קצה השתנתה: המפתח של ה-CSR הממתין משמש רק מול נקודות הקצה שאיתן נוצר. מחק את ה-CSR, שמור את שינוי נקודת הקצה, ואז צור CSR חדש."
+      }
     },
     "cert": {
       "title": "תעודת Roles Anywhere",
@@ -4170,7 +4195,13 @@
       "descriptionHint": "למשל \"נהלי IT ותרשימי רשת\" (עד 300)",
       "invalid": "ערך לא תקין",
       "test": "בדיקת מאגר הידע",
-      "testOk": "{{n}} תוצאות ב-{{ms}} ms"
+      "testOk": "{{n}} תוצאות ב-{{ms}} ms",
+      "reentry": {
+        "secret": "נקודת הקצה השתנתה: הזן שוב את מפתח הגישה הסודי של החיבור (השמור) כדי לשמור או לבדוק.",
+        "sessionToken": "נקודת הקצה השתנתה: הדבק שוב את ה-session token של החיבור (השמור) כדי לשמור או לבדוק.",
+        "certificate": "נקודת הקצה השתנתה: המפתח של תעודת החיבור משמש רק מול נקודות הקצה שאיתן נשמר. כבה את העוזר, מחק את התעודה שלו, שמור את נקודת הקצה הזו, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "csr": "נקודת הקצה השתנתה: המפתח של ה-CSR הממתין של החיבור משמש רק מול נקודות הקצה שאיתן נוצר. מחק את ה-CSR, שמור את נקודת הקצה הזו, ואז צור CSR חדש."
+      }
     },
     "model": "מודל",
     "chatModels": {
@@ -4946,6 +4977,7 @@
       "nothing": "אין שורות שמורות שמתאימות לכלל הזה.",
       "running": "מוחקים שורות שמורות של „{{name}}”",
       "failed": "הניקוי נעצר: {{error}}",
+      "cancelled": "הניקוי בוטל. לפני שנעצר נמחקו {{n}} שורות שמורות; השאר נשארו.",
       "failedTitle": "הניקוי האחרון נעצר",
       "matchDrop": "שורות שמורות שמתאימות לכלל „{{name}}”",
       "matchKeep": "שורות שמורות של „{{name}}” מעבר ל-{{keep}} האחרונות של כל מקור",
@@ -5490,7 +5522,18 @@
     "escalationMessages_one": "הודעת הסלמה אחת",
     "escalationMessages_two": "עד 2 הודעות הסלמה",
     "escalationMessages_other": "עד {{count}} הודעות הסלמה",
-    "updatedTitle": "הכלל „{{name}}” נשמר"
+    "updatedTitle": "הכלל „{{name}}” נשמר",
+    "toastNotifyDone_one": "התראה אחת נכנסה לתור השליחה",
+    "toastNotifyDone_two": "{{count, number}} התראות נכנסו לתור השליחה",
+    "toastNotifyDone_other": "{{count, number}} התראות נכנסו לתור השליחה",
+    "toastNotifyNone": "לא נכנסה אף התראה לתור.",
+    "toastSummaryCount_one": "הסיכום נשלח: הודעה אחת",
+    "toastSummaryCount_two": "הסיכום נשלח: {{count, number}} הודעות",
+    "toastSummaryCount_other": "הסיכום נשלח: {{count, number}} הודעות",
+    "toastFailedCount_one": "לא ניתן היה לשלוח הודעת סיכום אחת (ראה ביומן האירועים)",
+    "toastFailedCount_two": "לא ניתן היה לשלוח {{count, number}} הודעות סיכום (ראה ביומן האירועים)",
+    "toastFailedCount_other": "לא ניתן היה לשלוח {{count, number}} הודעות סיכום (ראה ביומן האירועים)",
+    "toastNothingSent": "לא נשלח דבר."
   },
   "credMode": {
     "label": "פרטי התחברות",
@@ -5558,7 +5601,14 @@
     "intro": "סטים בעלי שם של פרטי התחברות SNMP ו-SSH. קבוצה או התקן יכולים להשתמש בפרופיל במקום בפרטים משלהם; שינוי בפרופיל חל בכל מקום שבו הוא בשימוש, בבדיקה הבאה.",
     "kind": {
       "snmp": "SNMP",
-      "ssh": "SSH"
+      "ssh": "SSH",
+      "http_api": "API ב-HTTPS",
+      "vsphere": "vSphere",
+      "storage_api": "API אחסון",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP ‏(Exchange)",
+      "psrp": "PowerShell של Exchange"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",
@@ -5901,5 +5951,589 @@
     "urlLong": "הכתובת ארוכה מדי (עד 2048 תווים).",
     "headersStoredHint": "שורה אחת לכל \"שם: ערך\". הערכים השמורים מוסתרים: כותרת עם ערך ריק שומרת על הערך השמור, ערך חדש מחליף אותו, ומחיקת השורה מוחקת את הכותרת.",
     "headerNeedsValue": "כותרת חדשה צריכה ערך: {{names}}."
+  },
+  "operations": {
+    "title": "הפעולות שלי",
+    "close": "סגירת הפעולות שלי",
+    "running": "פועלות",
+    "finished": "הסתיימו",
+    "waiting": "ממתינה…",
+    "empty": "אין כאן עדיין כלום. משימות ארוכות שתפעילו — סריקות גילוי, גיבויים, שינויים גורפים, ייצוא — יופיעו כאן, כך שתוכלו להמשיך לעבוד במסכים אחרים.",
+    "loadFailed": "לא ניתן לטעון את הפעולות.",
+    "livePaused": "העדכונים החיים מושהים, מתחבר מחדש…",
+    "showMore": "הצגת עוד",
+    "clearFinished": "ניקוי הפעולות שהסתיימו",
+    "showAll": "הצגת הכול",
+    "open": "פתיחה",
+    "openResult": "פתיחת התוצאה",
+    "resultGone": "התוצאה כבר לא נשמרת",
+    "download": "הורדה",
+    "fileExpired": "פג תוקף הקובץ",
+    "fileRemoved": "הקובץ הוסר",
+    "cancel": "ביטול",
+    "cancelling": "מבטל…",
+    "cancelConfirmTitle": "לבטל את הפעולה?",
+    "cancelConfirmGo": "ביטול הפעולה",
+    "cancelConfirm": {
+      "export": "הקובץ שבהכנה יימחק.",
+      "scan": "הסריקה תיעצר עכשיו. המארחים שנמצאו עד כה יישארו בתוצאות.",
+      "move": "שום דבר לא יועבר: ההעברה מתבצעת במלואה או בכלל לא.",
+      "import": "מארחים שכבר יובאו יישארו; השאר ידולגו.",
+      "generic": "מה שכבר בוצע יישאר."
+    },
+    "continueInBackground": "המשך ברקע",
+    "backgroundHint": "אפשר לסגור את החלון: העבודה ממשיכה, ו\"הפעולות שלי\" יראו מתי היא הסתיימה.",
+    "rerun": "הפעלה מחדש",
+    "dismiss": "הסרה מהרשימה",
+    "dismissOne": "הסרת \"{{title}}\" מהרשימה",
+    "scheduledTag": "מתוזמנת",
+    "details": "פרטים",
+    "errorMore": "הצגת ההודעה המלאה",
+    "errorLess": "הצגת פחות",
+    "elapsed": "זמן שחלף",
+    "seconds_one": "{{count}} שנ׳",
+    "seconds_two": "{{count}} שנ׳",
+    "seconds_other": "{{count}} שנ׳",
+    "failuresCount_one": "אחד נכשל",
+    "failuresCount_two": "{{count, number}} נכשלו",
+    "failuresCount_other": "{{count, number}} נכשלו",
+    "announceMany_one": "פעולה אחת הסתיימה",
+    "announceMany_two": "{{count, number}} פעולות הסתיימו",
+    "announceMany_other": "{{count, number}} פעולות הסתיימו",
+    "finishedMany_one": "פעולה אחת הסתיימה",
+    "finishedMany_two": "{{count, number}} פעולות הסתיימו",
+    "finishedMany_other": "{{count, number}} פעולות הסתיימו",
+    "state": {
+      "queued": "ממתינה",
+      "running": "פועלת",
+      "succeeded": "הצליחה",
+      "partial": "הסתיימה עם בעיות",
+      "failed": "נכשלה",
+      "cancelled": "בוטלה",
+      "interrupted": "נעצרה בגלל הפעלה מחדש של השרת"
+    },
+    "stopped": {
+      "cancelled": "מה שכבר בוצע יישאר.",
+      "cancelledAfter": "בוצעו לפני הביטול: {{what}}; הם יישארו כך.",
+      "restart": "מה שכבר בוצע יישאר.",
+      "restartAfter": "בוצעו לפני העצירה: {{what}}; הם יישארו כך.",
+      "shutdown": "השרת כובה בזמן שהפעולה רצה; מה שכבר בוצע יישאר.",
+      "shutdownAfter": "השרת כובה בזמן שהפעולה רצה. בוצעו לפני העצירה: {{what}}; הם יישארו כך."
+    },
+    "finish": {
+      "succeeded": "{{title}} הסתיימה",
+      "succeededWith": "{{title}} הסתיימה: {{counters}}",
+      "partial": "{{title}} הסתיימה עם בעיות",
+      "partialWith": "{{title}} הסתיימה עם בעיות: {{counters}}",
+      "failed": "{{title}} נכשלה",
+      "failedWith": "{{title}} נכשלה: {{counters}}",
+      "cancelled": "{{title}} בוטלה",
+      "cancelledWith": "{{title}} בוטלה: {{counters}}",
+      "interrupted": "{{title}} נעצרה בגלל הפעלה מחדש של השרת",
+      "interruptedWith": "{{title}} נעצרה בגלל הפעלה מחדש של השרת: {{counters}}"
+    },
+    "aria": {
+      "running_one": "{{count}} פועלת",
+      "running_two": "{{count}} פועלות",
+      "running_other": "{{count}} פועלות",
+      "unseen_one": "{{count}} הסתיימה ולא נראתה",
+      "unseen_two": "{{count}} הסתיימו ולא נראו",
+      "unseen_other": "{{count}} הסתיימו ולא נראו",
+      "unseenFailed_one": "{{count}} מהן נכשלה",
+      "unseenFailed_two": "{{count}} מהן נכשלו",
+      "unseenFailed_other": "{{count}} מהן נכשלו"
+    },
+    "progress": {
+      "of": "{{done}} מתוך {{total}} {{unit}}",
+      "ofPlain": "{{done}} מתוך {{total}}",
+      "doneOnly": "{{done}} {{unit}}"
+    },
+    "unit": {
+      "hosts_one": "מארח",
+      "hosts_two": "מארחים",
+      "hosts_other": "מארחים",
+      "devices_one": "התקן",
+      "devices_two": "התקנים",
+      "devices_other": "התקנים",
+      "sensors_one": "חיישן",
+      "sensors_two": "חיישנים",
+      "sensors_other": "חיישנים",
+      "items_one": "פריט",
+      "items_two": "פריטים",
+      "items_other": "פריטים",
+      "rules_one": "כלל",
+      "rules_two": "כללים",
+      "rules_other": "כללים",
+      "rows_one": "שורה",
+      "rows_two": "שורות",
+      "rows_other": "שורות",
+      "subtrees_one": "תת-עץ",
+      "subtrees_two": "תתי-עצים",
+      "subtrees_other": "תתי-עצים"
+    },
+    "counter": {
+      "found_one": "נמצא {{count, number}}",
+      "found_two": "נמצאו {{count, number}}",
+      "found_other": "נמצאו {{count, number}}",
+      "new_one": "{{count, number}} חדש",
+      "new_two": "{{count, number}} חדשים",
+      "new_other": "{{count, number}} חדשים",
+      "ok_one": "{{count, number}} הצליח",
+      "ok_two": "{{count, number}} הצליחו",
+      "ok_other": "{{count, number}} הצליחו",
+      "failed_one": "{{count, number}} נכשל",
+      "failed_two": "{{count, number}} נכשלו",
+      "failed_other": "{{count, number}} נכשלו",
+      "links_one": "קישור {{count, number}}",
+      "links_two": "{{count, number}} קישורים",
+      "links_other": "{{count, number}} קישורים",
+      "skipped_one": "{{count, number}} דולג",
+      "skipped_two": "{{count, number}} דולגו",
+      "skipped_other": "{{count, number}} דולגו",
+      "deliveries_ok_one": "נמסר {{count, number}}",
+      "deliveries_ok_two": "נמסרו {{count, number}}",
+      "deliveries_ok_other": "נמסרו {{count, number}}",
+      "deliveries_failed_one": "מסירה {{count, number}} נכשלה",
+      "deliveries_failed_two": "{{count, number}} מסירות נכשלו",
+      "deliveries_failed_other": "{{count, number}} מסירות נכשלו",
+      "deleted_one": "נמחק {{count, number}}",
+      "deleted_two": "נמחקו {{count, number}}",
+      "deleted_other": "נמחקו {{count, number}}",
+      "varbinds_one": "נקרא ערך {{count, number}}",
+      "varbinds_two": "נקראו {{count, number}} ערכים",
+      "varbinds_other": "נקראו {{count, number}} ערכים",
+      "created_one": "נוצר {{count, number}}",
+      "created_two": "נוצרו {{count, number}}",
+      "created_other": "נוצרו {{count, number}}",
+      "not_started_one": "{{count, number}} לא התחיל",
+      "not_started_two": "{{count, number}} לא התחילו",
+      "not_started_other": "{{count, number}} לא התחילו",
+      "updated_one": "שונה {{count, number}}",
+      "updated_two": "שונו {{count, number}}",
+      "updated_other": "שונו {{count, number}}",
+      "unchanged_one": "{{count, number}} כבר היה מוגדר",
+      "unchanged_two": "{{count, number}} כבר היו מוגדרים",
+      "unchanged_other": "{{count, number}} כבר היו מוגדרים",
+      "gone_one": "{{count, number}} כבר לא קיים",
+      "gone_two": "{{count, number}} כבר לא קיימים",
+      "gone_other": "{{count, number}} כבר לא קיימים",
+      "skipped_passive_one": "פסיבי {{count, number}} דולג",
+      "skipped_passive_two": "{{count, number}} פסיביים דולגו",
+      "skipped_passive_other": "{{count, number}} פסיביים דולגו",
+      "moved_devices_one": "הועבר התקן {{count, number}}",
+      "moved_devices_two": "הועברו {{count, number}} התקנים",
+      "moved_devices_other": "הועברו {{count, number}} התקנים",
+      "moved_groups_one": "הועברה קבוצה {{count, number}}",
+      "moved_groups_two": "הועברו {{count, number}} קבוצות",
+      "moved_groups_other": "הועברו {{count, number}} קבוצות",
+      "exists_one": "{{count, number}} כבר היה קיים",
+      "exists_two": "{{count, number}} כבר היו קיימים",
+      "exists_other": "{{count, number}} כבר היו קיימים",
+      "removed_one": "הוסר {{count, number}}",
+      "removed_two": "הוסרו {{count, number}}",
+      "removed_other": "הוסרו {{count, number}}",
+      "kept_important_one": "חשוב {{count, number}} נשמר",
+      "kept_important_two": "{{count, number}} חשובים נשמרו",
+      "kept_important_other": "{{count, number}} חשובים נשמרו",
+      "messages_sent_one": "נשלחה הודעה {{count, number}}",
+      "messages_sent_two": "נשלחו {{count, number}} הודעות",
+      "messages_sent_other": "נשלחו {{count, number}} הודעות",
+      "messages_failed_one": "הודעה {{count, number}} נכשלה",
+      "messages_failed_two": "{{count, number}} הודעות נכשלו",
+      "messages_failed_other": "{{count, number}} הודעות נכשלו",
+      "notifications_one": "התראה {{count, number}}",
+      "notifications_two": "{{count, number}} התראות",
+      "notifications_other": "{{count, number}} התראות",
+      "rows_one": "שורה {{count, number}}",
+      "rows_two": "{{count, number}} שורות",
+      "rows_other": "{{count, number}} שורות",
+      "devices_one": "התקן {{count, number}}",
+      "devices_two": "{{count, number}} התקנים",
+      "devices_other": "{{count, number}} התקנים",
+      "capped": "נחתך במגבלת השורות"
+    },
+    "kind": {
+      "discoveryScan": "סריקת גילוי",
+      "discoveryScanNamed": "סריקת גילוי: {{name}}",
+      "topologyRefresh": "רענון מפת הרשת",
+      "configBackupDevice": "גיבוי תצורה: {{name}}",
+      "configBackupMany_one": "גיבוי תצורה של התקן אחד",
+      "configBackupMany_two": "גיבוי תצורה של {{count, number}} התקנים",
+      "configBackupMany_other": "גיבוי תצורה של {{count, number}} התקנים",
+      "portsRefresh": "רענון פורטים",
+      "portsRefreshNamed": "רענון פורטים: {{name}}",
+      "reportRun": "הפקת דוח",
+      "reportRunNamed": "הפקת דוח: {{name}}",
+      "reportPreview": "תצוגה מקדימה של דוח",
+      "reportResend": "שליחה חוזרת של דוח",
+      "reportResendNamed": "שליחה חוזרת של דוח: {{name}}",
+      "syslogCleanup": "ניקוי הודעות שמורות",
+      "syslogCleanupNamed": "ניקוי הודעות שמורות: {{name}}",
+      "templateWalk": "סריקת SNMP לתבנית",
+      "templateWalkNamed": "סריקת SNMP לתבנית: {{name}}",
+      "digest": "תקציר syslog",
+      "digestDay": "תקציר syslog של {{day}}",
+      "incidentSummary": "סיכום אירוע",
+      "incidentSummaryNamed": "סיכום אירוע: {{name}}",
+      "discoveryImport_one": "ייבוא מארח שהתגלה",
+      "discoveryImport_two": "ייבוא {{count, number}} מארחים שהתגלו",
+      "discoveryImport_other": "ייבוא {{count, number}} מארחים שהתגלו",
+      "bulkImpact_one": "הגדרת השפעה לחיישן אחד",
+      "bulkImpact_two": "הגדרת השפעה ל-{{count, number}} חיישנים",
+      "bulkImpact_other": "הגדרת השפעה ל-{{count, number}} חיישנים",
+      "bulkSeverity_one": "הגדרת חומרה לחיישן אחד",
+      "bulkSeverity_two": "הגדרת חומרה ל-{{count, number}} חיישנים",
+      "bulkSeverity_other": "הגדרת חומרה ל-{{count, number}} חיישנים",
+      "bulkEventNoise_one": "הגנה מרעש לחיישן אחד",
+      "bulkEventNoise_two": "הגנה מרעש ל-{{count, number}} חיישנים",
+      "bulkEventNoise_other": "הגנה מרעש ל-{{count, number}} חיישנים",
+      "bulkDelete_one": "מחיקת חיישן אחד",
+      "bulkDelete_two": "מחיקת {{count, number}} חיישנים",
+      "bulkDelete_other": "מחיקת {{count, number}} חיישנים",
+      "createMany_one": "הוספת חיישן אחד",
+      "createMany_two": "הוספת {{count, number}} חיישנים",
+      "createMany_other": "הוספת {{count, number}} חיישנים",
+      "enableRules_one": "הפעלת כלל אירועים אחד",
+      "enableRules_two": "הפעלת {{count, number}} כללי אירועים",
+      "enableRules_other": "הפעלת {{count, number}} כללי אירועים",
+      "disableRules_one": "השבתת כלל אירועים אחד",
+      "disableRules_two": "השבתת {{count, number}} כללי אירועים",
+      "disableRules_other": "השבתת {{count, number}} כללי אירועים",
+      "treeMove_one": "העברת פריט אחד",
+      "treeMove_two": "העברת {{count, number}} פריטים",
+      "treeMove_other": "העברת {{count, number}} פריטים",
+      "templateApply": "החלת תבנית",
+      "templateApplyNamed": "החלת תבנית: {{name}}",
+      "existingProblems": "תקלות קיימות",
+      "existingProblemsNamed": "תקלות קיימות: {{name}}",
+      "exportAudit": "ייצוא יומן הביקורת",
+      "exportConfigAll": "ייצוא תצורות (כל ההתקנים)",
+      "exportConfigNamed": "ייצוא תצורות: {{name}}",
+      "exportPorts": "ייצוא פורטים",
+      "exportPortsNamed": "ייצוא פורטים: {{name}}",
+      "exportAssistant": "ייצוא טבלה מהעוזר",
+      "unknown": "פעולה"
+    },
+    "target": {
+      "moveTo": "אל {{name}}",
+      "moveToTop": "לרמה העליונה",
+      "importTo": "לתוך {{name}}"
+    },
+    "apiError": {
+      "operation_finished": "הפעולה כבר הסתיימה.",
+      "not_cancellable": "אי אפשר לבטל את הפעולה הזו עכשיו.",
+      "not_rerunnable": "אי אפשר להפעיל את הפעולה הזו מחדש.",
+      "operation_not_finished": "הקובץ עדיין בהכנה.",
+      "export_space": "אין כרגע מספיק מקום לייצוא.",
+      "export_space_detail": "אין מספיק מקום לייצוא ({{limit}}): בשימוש {{used}} MB, פנויים {{free}} MB, המגבלה {{max}} MB.",
+      "too_many_operations": "כבר יש לך המספר המרבי של פעולות פעילות. המתינו שאחת מהן תסתיים, או בקשו ממנהל המערכת להגדיל את המגבלה.",
+      "too_many_operations_detail": "כבר יש לך {{active}} פעולות פעילות (המגבלה היא {{max}}). המתינו שאחת מהן תסתיים, או בקשו ממנהל המערכת להגדיל את המגבלה.",
+      "export_expired": "פג תוקף הקובץ.",
+      "export_missing": "הקובץ כבר לא נמצא בשרת."
+    },
+    "spaceLimit": {
+      "max_total_mb": "מגבלת הגודל הכולל של קובצי הייצוא",
+      "min_free_mb": "שטח הדיסק הפנוי המינימלי"
+    },
+    "prefs": {
+      "title": "הפעולות שלי",
+      "intro": "משימות ארוכות שתפעילו מופיעות תחת \"הפעולות שלי\" בסרגל העליון.",
+      "toast": "הודעות סיום",
+      "toastValue": {
+        "all": "כל סיום",
+        "failures": "רק בעיות",
+        "off": "כבוי"
+      },
+      "ownScreen": "גם במסך של הפעולה עצמה",
+      "ownScreenHint": "כברירת מחדל לא מוצגת הודעה כשהמסך או החלון שמציגים את התוצאה פתוחים.",
+      "exports": "ייצוא",
+      "exportsValue": {
+        "direct": "הורדה מיד",
+        "background": "ברקע"
+      },
+      "exportsHint": "\"הורדה מיד\" מוריד ישירות כשהקובץ קטן מספיק; \"ברקע\" תמיד מכין אותו ומוסיף קישור ב\"הפעולות שלי\".",
+      "scheduled": "הצגת גם ההפעלות המתוזמנות שהגדרתי",
+      "scheduledHint": "פרופילי גילוי ודוחות מתוזמנים שאת התזמון שלהם שמרתם."
+    }
+  },
+  "opsHistory": {
+    "title": "הפעולות שלי",
+    "subtitle": "כל פעולה ארוכה שהתחלתם, גם אלה שנוקו מהחלונית, עד שהן נמחקות לפי מדיניות השמירה.",
+    "total_one": "פעולה אחת",
+    "total_two": "2 פעולות",
+    "total_other": "{{count}} פעולות",
+    "col": {
+      "operation": "פעולה",
+      "target": "יעד",
+      "state": "מצב",
+      "progress": "התקדמות / תוצאה",
+      "started": "התחילה",
+      "finished": "הסתיימה",
+      "duration": "משך",
+      "actions": "פעולות"
+    },
+    "filter": {
+      "state": "מצב",
+      "kind": "סוג",
+      "allKinds": "כל הסוגים",
+      "dismissed": "נוקו מהחלונית",
+      "origin": "הופעלה על ידי",
+      "from": "מ-",
+      "to": "עד",
+      "search": "שם היעד",
+      "searchHint": "התקן, קבוצה, פרופיל…",
+      "badRange": "„מ-” מאוחר מ„עד”."
+    },
+    "dismissed": {
+      "include": "להציג",
+      "exclude": "להסתיר",
+      "only": "רק אותן"
+    },
+    "origin": {
+      "all": "הכול",
+      "user": "אני",
+      "schedule": "תזמון"
+    },
+    "dismissedTag": "נוקתה",
+    "openDetails": "פרטים של {{title}}",
+    "empty": "עדיין אין פעולות",
+    "emptyFilter": "אין פעולה שמתאימה לסינון",
+    "emptyFilterHint": "שנו או נקו את הסינון.",
+    "detailTitle": "פעולה",
+    "notFound": "הפעולה הזו כבר לא קיימת (נמחקה לפי מדיניות השמירה) או שאינה שלכם.",
+    "kind": "סוג",
+    "created": "נוצרה",
+    "progress": "התקדמות",
+    "failures_one": "כשל אחד",
+    "failures_two": "2 כשלים",
+    "failures_other": "{{count}} כשלים",
+    "detailsOf": "נשמרים פרטים של {{stored}} מתוך {{total}} כשלים.",
+    "noDetails": "נשמר רק מספר הכשלים (ללא פרטים).",
+    "yes": "כן",
+    "no": "לא",
+    "walkTitle": "תוצאת סריקת SNMP",
+    "walkHint": "כדי לנסח תבנית מהתקן, השתמשו ב„טיוטת תבנית מהתקן”.",
+    "param": {
+      "profile_name": "פרופיל",
+      "hosts": "מארחים",
+      "device_count": "התקנים",
+      "report_name": "דוח",
+      "send": "שליחה",
+      "period_start": "תחילת התקופה",
+      "period_end": "סוף התקופה",
+      "targets": "נמענים",
+      "rule_name": "כלל",
+      "action": "פעולה",
+      "keep_n": "שמירה",
+      "until": "עד",
+      "device_name": "התקן",
+      "subtrees": "תתי-עצים",
+      "day": "יום",
+      "scan_id": "סריקה",
+      "group_name": "קבוצה",
+      "items": "פריטים",
+      "impact": "השפעה",
+      "severity_down": "חומרה כשלא זמין",
+      "severity_warning": "חומרה באזהרה",
+      "sensors": "חיישנים",
+      "debounce": "השהיית שינויים",
+      "flap": "הבהוב",
+      "debounce_polls": "בדיקות אישור",
+      "debounce_min_s": "השהיה מינימלית (שניות)",
+      "type": "סוג",
+      "rules": "כללים",
+      "enabled": "מופעל",
+      "devices": "התקנים",
+      "groups": "קבוצות",
+      "target_group_name": "קבוצת יעד",
+      "template_id": "מזהה תבנית",
+      "template_name": "תבנית",
+      "interfaces": "ממשקים",
+      "remove": "הוסרו",
+      "since": "מ-",
+      "actor": "מבצע",
+      "entity_type": "סוג אובייקט",
+      "entity_id": "מזהה אובייקט",
+      "device_id": "מזהה התקן",
+      "ip": "IP",
+      "source": "מקור",
+      "format": "תבנית קובץ"
+    },
+    "kindName": {
+      "discovery-scan": "סריקת גילוי",
+      "topology-refresh": "רענון מפת הרשת",
+      "config-backup-run": "גיבוי תצורה",
+      "ports-refresh": "רענון פורטים",
+      "report-run": "הפקת דוח",
+      "report-preview": "תצוגה מקדימה של דוח",
+      "report-resend": "שליחה חוזרת של דוח",
+      "syslog-cleanup": "ניקוי הודעות שמורות",
+      "assistant-template-walk": "סריקת SNMP לתבנית",
+      "assistant-digest": "תקציר Syslog",
+      "assistant-incident-summary": "סיכום תקרית",
+      "discovery-import": "ייבוא מגילוי",
+      "sensors-bulk-impact": "הגדרת השפעת חיישנים",
+      "sensors-bulk-severity": "הגדרת חומרת חיישנים",
+      "sensors-bulk-event-noise": "הגנה מרעש לחיישנים",
+      "sensors-bulk-delete": "מחיקת חיישנים",
+      "sensors-create-many": "הוספת חיישנים",
+      "event-rules-enable-many": "הפעלת כללי אירועים",
+      "tree-move": "העברה בעץ",
+      "template-apply": "החלת תבנית",
+      "alert-rule-existing-problems": "בעיות קיימות",
+      "export-audit-csv": "ייצוא יומן הביקורת",
+      "export-config-zip": "ייצוא תצורות",
+      "export-ports-csv": "ייצוא פורטים",
+      "export-assistant-table": "ייצוא טבלת העוזר"
+    },
+    "walkDraft": "טיוטת תבנית מהסריקה הזו",
+    "resultsCapped": "מוצגים {{stored}} מתוך {{total}} פריטים (השאר נספרו ולא נשמרו).",
+    "value": {
+      "mixedTypes": "כמה סוגים"
+    }
+  },
+  "exports": {
+    "choose": "אפשרויות הורדה",
+    "direct": "הורדה עכשיו",
+    "directHint": "הקובץ יורד בחלון הזה.",
+    "directTitle": "הורדה עכשיו",
+    "background": "הכנה ברקע (קישור בפעולות שלי)",
+    "backgroundHint": "כל השורות, כמה שיהיו. אפשר להמשיך לעבוד; הקובץ יחכה בפעולות שלי.",
+    "backgroundTitle": "הכנה ברקע; הקובץ יהיה בפעולות שלי",
+    "inBackgroundShort": "ברקע",
+    "remembered": "הבחירה תישמר לייצוא הבא.",
+    "tooBig": {
+      "rows": "{{rows}} שורות — יותר ממגבלת ההורדה הישירה ({{max}}). הכינו את הקובץ ברקע.",
+      "devices": "{{rows}} התקנים — יותר ממגבלת ההורדה הישירה ({{max}}). הכינו את הקובץ ברקע."
+    },
+    "started": "מכינים את {{name}}… הקובץ יהיה בפעולות שלי.",
+    "startedNoName": "מכינים את הקובץ… הוא יהיה בפעולות שלי.",
+    "show": "הצגה",
+    "space": {
+      "maxTotal": "הייצוא נדחה: קובצי הייצוא כבר תופסים {{used}}MB מתוך {{limit}}MB המותרים. הורידו קבצים או המתינו שקבצים ישנים יפוגו, או בקשו ממנהל להגדיל את המגבלה.",
+      "minFree": "הייצוא נדחה: נותרו רק {{free}}MB פנויים בדיסק השרת, פחות מ-{{limit}}MB שנשמרים פנויים. פנו למנהל."
+    }
+  },
+  "opsSettings": {
+    "range": "טווח",
+    "default": "ברירת מחדל",
+    "card": {
+      "operations": {
+        "title": "הפעולות שלי",
+        "intro": "כמה זמן פעולות שהסתיימו נשארות בפעולות שלי וכמה חיה ההתקדמות שלהן."
+      },
+      "large": {
+        "title": "פעולות גדולות",
+        "intro": "גודל המנה של פעולות מרובות והתקרות של נקודות הקצה הישירות (API). המסכים מריצים פעולות גדולות כפעולות, ללא תקרה."
+      },
+      "exports": {
+        "title": "ייצוא",
+        "intro": "עד המגבלות הישירות קובץ יורד מיד; כל ייצוא אפשר גם להכין ברקע, עם קישור בפעולות שלי."
+      }
+    },
+    "usage": {
+      "title": "קובצי ייצוא כרגע",
+      "used": "בשימוש",
+      "free": "פנוי בדיסק",
+      "minFree": "מינימום",
+      "mb": "MB",
+      "blocked": "ייצואים חדשים נדחים עד שקבצים יפוגו או שמגבלה תוגדל."
+    },
+    "key": {
+      "operations_retention_days": {
+        "label": "שמירת פעולות שהסתיימו (ימים)",
+        "reason": "פעולות שהסתיימו ופרטי הכשלים שלהן נמחקים אחרי מספר הימים הזה; פעולות שפועלות לעולם לא. 30 תואם את יומן ההתראות. ערך קצר יותר עלול למחוק תוצאה לפני שראיתם אותה."
+      },
+      "operations_flush_interval_s": {
+        "label": "שמירת התקדמות כל (שניות)",
+        "reason": "כמה התקדמות חיה עלולה ללכת לאיבוד בקריסת שרת, מול כתיבה אחת למסד הנתונים בכל מרווח לכל הפעולות יחד. מעל 60 שרת שהופעל מחדש יציג התקדמות ישנה במשך דקות."
+      },
+      "operations_frame_interval_ms": {
+        "label": "מרווח עדכון חי (מילישניות)",
+        "reason": "העדכון המהיר ביותר של התקדמות לכל פעולה ושל הסיכום לכל משתמש. ערך נמוך נראה חי יותר אבל שולח יותר הודעות; מתחת ל-100 מילישניות פרץ של 200 פעולות ישלח אלפי הודעות בשנייה."
+      },
+      "operations_failure_details_max": {
+        "label": "פרטי כשלים שנשמרים לכל פעולה",
+        "reason": "פריטים שנכשלו נשמרים עם הסיבה (כ-300 בתים לכל אחד: 1,000 ≈ ‏300KB). הספירה תמיד מדויקת והמסך מציין „פרטים של N מתוך M”. 0 שומר ספירה בלבד."
+      },
+      "operations_sensor_batch_size": {
+        "label": "חיישנים לכל טרנזקציה בפעולות מרובות",
+        "reason": "1,000 הוא מה שנקודות הקצה של פעולות מרובות מריצות בטרנזקציה אחת מאז 1.3 (זמן נעילה ונפח ביקורת מוכחים). ערך קטן יותר אומר נעילות קצרות יותר מול הדוגם ויותר שמירות."
+      },
+      "sensor_bulk_sync_max": {
+        "label": "חיישנים לבקשה ישירה מרובה (API)",
+        "reason": "התקרה של ארבע נקודות הקצה הישירות לחיישנים מרובים (הייתה קבועה 1,000): טרנזקציה אחת בבקשת HTTP אחת צריכה להסתיים לפני תם הזמן של ה-Proxy. המסכים משתמשים בפעולות, שאין להן תקרה."
+      },
+      "tree_move_sync_max_devices": {
+        "label": "התקנים להעברה ישירה בעץ (API)",
+        "reason": "הייתה קבועה 5,000: בקשה אחת וטרנזקציה אחת מחזיקות את נעילת העץ לכל אורכן. המסכים משתמשים בפעולות, שאין להן תקרה."
+      },
+      "tree_move_sync_max_groups": {
+        "label": "קבוצות להעברה ישירה בעץ (API)",
+        "reason": "הייתה קבועה 1,000, מאותה סיבה כמו ההתקנים."
+      },
+      "discovery_import_sync_max_items": {
+        "label": "פריטים לייבוא גילוי ישיר (API)",
+        "reason": "הייתה קבועה 256: הייבוא הישיר נעצר גם אחרי 90 שניות ומדווח על השאר כ„לנסות שוב”, כך שיותר פריטים רק מייצרים יותר ניסיונות חוזרים. לייבוא ברקע אין תקרה ואין מגבלת זמן כוללת."
+      },
+      "discovery_keep_scans": {
+        "label": "סריקות גילוי שהסתיימו שנשמרות",
+        "reason": "הייתה קבועה 20. כל סריקה שומרת שורה לכל מארח שנמצא, כך שיותר סריקות הן יותר שורות. „פתיחת התוצאה” של סריקה ישנה יותר תציין „התוצאה כבר לא נשמרת”."
+      },
+      "existing_problems_notify_max": {
+        "label": "בעיות קיימות: מקסימום התראות",
+        "reason": "הייתה קבועה 10,000: מגינה על הערוצים מהצפה בטעות. חלה על המסך ועל ה-API כאחד. 0 = ללא הגבלה."
+      },
+      "audit_export_direct_max_rows": {
+        "label": "CSV ביקורת: שורות בהורדה ישירה",
+        "reason": "הייתה קבועה 100,000. הקובץ הישיר נשלח בזרימה, אבל בבקשה אחת; מעל הערך הזה המסך מציע רק ייצוא ברקע."
+      },
+      "config_export_direct_max_devices": {
+        "label": "ZIP תצורות: התקנים בהורדה ישירה",
+        "reason": "הייתה קבועה 2,000. קובץ ה-ZIP הישיר נבנה בזיכרון, כך שהזיכרון גדל איתו. הייצוא ברקע נכתב לדיסק בזרימה."
+      },
+      "assistant_export_direct_max_rows": {
+        "label": "טבלאות העוזר: שורות בהורדה ישירה",
+        "reason": "הייתה קבועה 5,000: התוצאה והקובץ נבנים בזיכרון תוך 30 שניות."
+      },
+      "exports_retention_hours": {
+        "label": "שמירת קובצי ייצוא (שעות)",
+        "reason": "קובצי ייצוא הם העתקים של נתונים (תצורות עלולות להכיל שורות לא מוסתרות כשההסתרה כבויה): הם לא צריכים להישאר בדיסק יותר מהנדרש. 72 שעות מכסות סוף שבוע. הפעולה נשארת ברשימה עם „הקובץ פג תוקף”."
+      },
+      "exports_max_total_mb": {
+        "label": "כל קובצי הייצוא יחד (MB)",
+        "reason": "מגינה על תיקיית הנתונים, שמכילה גם את מפתח השרת ואת התבניות: דיסק מלא משבית את השרת. ייצוא שיעבור את הערך נכשל וייצואים חדשים נדחים, עם הסיבה מוצגת."
+      },
+      "exports_min_free_mb": {
+        "label": "מקום פנוי מינימלי בדיסק (MB)",
+        "reason": "מקום פנוי מתחת לערך הזה עוצר ייצואים באותה דרך; נבדק בהתחלה ובכל 16MB שנכתבים. 0 = ללא בדיקה."
+      },
+      "exports_concurrency": {
+        "label": "ייצואים שנבנים בו-זמנית",
+        "reason": "ייצואים ברקע קוראים טבלאות גדולות; שניים בו-זמנית משאירים את מסד הנתונים זמין לדוגם. השאר ממתינים („ממתין…”) בפעולות שלי."
+      },
+      "exports_assistant_max_rows": {
+        "label": "טבלאות העוזר: שורות בקובץ ברקע",
+        "reason": "הקובץ ברקע מריץ שוב את כלי העוזר עם מגבלת השורות הזו; התוצאה נבנית בזיכרון (כ-1KB לשורה: ‏100MB בברירת המחדל). קובץ שנחתך מציין זאת, כמו היום."
+      },
+      "exports_assistant_timeout_s": {
+        "label": "טבלאות העוזר: זמן לקובץ ברקע (שניות)",
+        "reason": "הזמן להרצה חוזרת של כלי העוזר לטבלת נתונים ברקע; ההורדה הישירה נשארת 30 שניות."
+      },
+      "operations_result_details_max": {
+        "label": "פרטי תוצאות שנשמרים לכל פעולה",
+        "reason": "תוצאות לכל פריט שנשמרות לכל פעולה (החלת תבנית, ייבוא מגילוי), כ-300 בתים לכל אחת; מארח מיובא עם חיישנים שדולגו עד כ-20KB. ‏10,000 מכסים החלה על כל מתג וייבוא גדול במלואו; מעל זה הספירה נשארת מדויקת והמסך מציין „מוצגים N מתוך M”. 0 שומר ספירה בלבד."
+      },
+      "operations_active_max_per_user": {
+        "label": "פעולות פעילות לכל משתמש",
+        "reason": "המספר המרבי של פעולות שמשתמש אחד (או אסימון API אחד) יכול להריץ או להמתין להן בו-זמנית; פעולות נוספות נדחות עם הודעה ברורה עד שאחת מסתיימת. כך משתמש אחד לא יכול למלא את תור הייצוא, את זיכרון השרת ואת מקום הדיסק לייצוא עד שפעולות של משתמשים אחרים נדחות. פעולה אחת על אלפי פריטים היא פעולה אחת, כך שעבודה רגילה לא מוגבלת. 0 = ללא הגבלה."
+      }
+    }
+  },
+  "serverForm": {
+    "changed": "מנהל אחר שמר שינוי בהגדרות האלה.",
+    "kept": "מה שהקלדת נשאר בטופס, ובשמירה יישלחו רק השדות ששינית.",
+    "load": "טעינת השינוי",
+    "loadHint": "העריכות שלך יימחקו ויוצגו ההגדרות השמורות."
   }
 }

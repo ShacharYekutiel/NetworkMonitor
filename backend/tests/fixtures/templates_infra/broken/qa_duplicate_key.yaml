@@ -1,0 +1,258 @@
+# [infra QA] F0-Q1 fixture (IT-X11): one defect — a repeated key (`unit`) in a sensor channel, which PyYAML would
+# silently collapse; the loader refuses it with `duplicate key: unit` at the mapping's path.
+schema: 2
+id: qa_duplicate_key
+version: 1
+vendor: null
+verified: false
+verified_note: "Simulator fixture"
+name: {en: "QA appliance", he: "מכשיר בדיקה"}
+description: {en: "Web-managed appliance (test simulator)", he: "מכשיר מנוהל ברשת (סימולטור בדיקות)"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+applies_to: {infra_kind: [service, server]}
+coverage_date: "2026-12-01"
+supported_versions: [">=2.0,<3.0"]
+best_effort_below: "2.0"
+version_probe: {query: about, field: version, parse: dotted, edition_field: edition, platform_field: platform}
+priority_class: availability
+params:
+  - {key: port, type: integer, default: 8080, min: 1, max: 65535, label: {en: "API port", he: "פורט API"}}
+  - key: service_prefix_excluded
+    type: string
+    default: "test_"
+    max_len: 32
+    label: {en: "Ignore services starting with", he: "התעלם משירותים שמתחילים ב"}
+queries:
+  - id: about
+    name: {en: "Product information", he: "פרטי המוצר"}
+    kind: http_get
+    interval_s: 3600
+    timeout_s: 10
+    scheme: http
+    port: {param: port}
+    path: /api/about
+    headers: {Accept: application/json}
+    extract:
+      - {field: version, json_pointer: /version}
+      - {field: edition, json_pointer: /edition}
+      - {field: platform, json_pointer: /platform}
+  - id: health
+    name: {en: "Health", he: "תקינות"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=2.0"}
+        verified: true
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v2/health
+        extract:
+          - {field: state, json_pointer: /status/state}
+          - {field: cpu_pct, json_pointer: /cpu/pct}
+          - {field: mem_pct, json_pointer: /memory/pct}
+          - {field: uptime_s, json_pointer: /uptime_s}
+      - when: {version: ">=1.0,<2.0"}
+        verified: true
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v1/status
+        extract:
+          - {field: state, json_pointer: /state}
+          - {field: cpu_pct, json_pointer: /load/cpu_pct}
+          - {field: mem_pct, json_pointer: /load/mem_pct}
+          - {field: uptime_s, json_pointer: /uptime_s}
+  - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
+    interval_s: 300
+    variants:
+      - when: {version: ">=2.0"}
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v2/volumes
+        rows: /items
+        extract:
+          - {field: id, json_pointer: /id}
+          - {field: label, json_pointer: /label}
+          - {field: capacity, json_pointer: /capacity_bytes}
+          - {field: free, json_pointer: /free_bytes}
+          - {field: mounted_on, json_pointer: /mounted_on}
+          - {field: online, json_pointer: /online}
+      - when: {version: ">=1.0,<2.0"}
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v1/disks
+        rows: /disks
+        extract:
+          - {field: id, json_pointer: /name}
+          - {field: label, json_pointer: /name}
+          - {field: capacity, json_pointer: /size_gb}
+          - {field: free, json_pointer: /free_gb}
+          - {field: online, json_pointer: /state}
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    interval_s: 120
+    variants:
+      - when: {version: ">=3.0"}
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v3/services
+        rows: /services
+        extract:
+          - {field: name, json_pointer: /name}
+          - {field: state, json_pointer: /state}
+          - {field: start_mode, json_pointer: /start_mode}
+      - when: {version: ">=2.0,<3.0"}
+        kind: http_get
+        scheme: http
+        port: {param: port}
+        path: /api/v2/services
+        rows: /items
+        extract:
+          - {field: name, json_pointer: /name}
+          - {field: state, json_pointer: /state}
+          - {field: start_mode, json_pointer: /start_mode}
+  - id: metrics
+    name: {en: "Metrics", he: "מדדים"}
+    kind: http_get
+    interval_s: 60
+    scheme: http
+    port: {param: port}
+    path: /metrics
+    headers: {Accept: text/plain}
+    extract:
+      - {field: volumes_online, regex: 'appliance_volumes_online ([0-9]+)'}
+sensors:
+  - id: health
+    name: {en: "Appliance health", he: "תקינות המכשיר"}
+    query: health
+    channels:
+      - key: state
+        name: {en: "State", he: "מצב"}
+        from: state
+        value_map: {ok: up, degraded: warning, failed: down}
+        value_map_default: warning
+        primary: true
+      - {key: cpu_pct, name: {en: "CPU", he: "מעבד"}, from: cpu_pct, unit: "%", warning_max: 80, down_max: 95}
+      - {key: mem_pct, name: {en: "Memory", he: "זיכרון"}, from: mem_pct, unit: "%", warning_max: 90, down_max: 98}
+  - id: uptime
+    name: {en: "Uptime", he: "זמן פעולה"}
+    query: health
+    channels:
+      - key: uptime_s
+        from: uptime_s
+        unit: s
+        unit: ms
+  - id: volumes_online
+    name: {en: "Online volumes", he: "כרכים מקוונים"}
+    query: metrics
+    channels:
+      - {key: count, from: volumes_online, down_min: 1}
+instance_sets:
+  - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
+    query: volumes
+    key: id
+    label: label
+    attributes: [capacity, free, mounted_on, online]
+    track: [mounted_on]
+    auto_add:
+      - [{field: online, op: equals, value: true}]
+      - [{field: online, op: equals, value: online}]
+    max: 50
+    missing_policy: alert
+    sync_interval_s: 600
+    sensor:
+      name: {en: "Volume {label}", he: "כרך {label}"}
+      channels:
+        - key: used_pct
+          unit: "%"
+          compute: {op: pct_used, total: capacity, free: free}
+          warning_max: 85
+          down_max: 95
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    query: services
+    key: name
+    label: name
+    attributes: [state, start_mode]
+    auto_add:
+      - [{field: start_mode, op: equals, value: auto}]
+    exclude:
+      - {field: name, op: prefix, value: {param: service_prefix_excluded}}
+    max: 100
+    missing_policy: pause_after_days
+    missing_days: 3
+    sensor:
+      name: {en: "Service {label}", he: "שירות {label}"}
+      channels:
+        - key: state
+          compute: {op: value_map, field: state, map: {running: up, stopped: down}, default: warning}
+rollups:
+  - id: stopped_services
+    name: {en: "Stopped services", he: "שירותים שנעצרו"}
+    set: services
+    list_field: label
+    channels:
+      - key: stopped
+        compute: {op: count_where, where: {field: state, op: equals, value: stopped}}
+        warning_max: 0
+views:
+  - id: volumes
+    title: {en: "Volumes", he: "כרכים"}
+    set: volumes
+    columns:
+      - {field: label, title: {en: "Volume", he: "כרך"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: attr.mounted_on, title: {en: "Controller", he: "בקר"}}
+      - {field: device, title: {en: "Appliance", he: "מכשיר"}, address: true}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]
+  - id: services
+    title: {en: "Services", he: "שירותים"}
+    set: services
+    columns:
+      - {field: label, title: {en: "Service", he: "שירות"}}
+      - {field: attr.state, title: {en: "State", he: "מצב"}}
+      - {field: attr.start_mode, title: {en: "Start mode", he: "אופן הפעלה"}}
+      - {field: since, title: {en: "Since", he: "מאז"}}
+dashboards:
+  - id: overview
+    title: {en: "QA appliance", he: "מכשיר בדיקה"}
+    variables:
+      - {key: app, type: binding, label: {en: "Appliance", he: "מכשיר"}, default: null, filter: {template: qa_duplicate_key}}
+    widgets:
+      - id: cpu
+        type: gauge
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: null
+        bind: {template_sensor: {template: qa_duplicate_key, sensor: health, channel: cpu_pct, scope: {var: app}}}
+        options: {min: 0, max: 100}
+      - id: state
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: null
+        bind: {template_sensor: {template: qa_duplicate_key, sensor: health, channel: state, scope: {var: app}}}
+        options: {}
+      - id: volumes
+        type: table
+        x: 0
+        y: 3
+        w: 12
+        h: 6
+        title: null
+        bind: {view: {template: qa_duplicate_key, view: volumes, scope: {var: app}}}
+        options: {}
+    mobile: {order: null, heights: {}}

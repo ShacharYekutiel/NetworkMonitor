@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import type { TFunction } from 'i18next';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -8,8 +7,8 @@ import type { AuditEntry } from '../api/types';
 import { AuditIcon, CogIcon, KeyIcon } from '../components/icons';
 import { ActionRow, Avatar, EmptyState } from '../components/kit';
 import { Pagination } from '../components/Pagination';
+import { ExportButton } from '../components/operations/ExportButton';
 import {
-  buttonClass,
   Button,
   Card,
   cx,
@@ -24,7 +23,13 @@ import {
   TAG_TONE,
 } from '../components/ui';
 import { FeatureOffNotice, useFeatures } from '../hooks/features';
-import { AUDIT_ACTION_PREFIXES, AUDIT_ENTITY_TYPES, auditTone, changeRows } from '../lib/audit';
+import {
+  AUDIT_ACTION_PREFIXES,
+  AUDIT_ENTITY_TYPES,
+  auditActionTitle as actionTitle,
+  auditTone,
+  changeRows,
+} from '../lib/audit';
 import { formatDateTime, formatShortTime } from '../lib/format';
 import { isoToLocal, localToIso } from '../lib/logs';
 
@@ -72,18 +77,6 @@ function Changes({ e }: { e: AuditEntry }) {
       ))}
     </dl>
   );
-}
-
-/** "Alert rules · updated" from "alert_rule.update" (unknown verbs as words). */
-function actionTitle(t: TFunction, action: string): string {
-  const dot = action.indexOf('.');
-  const group = dot > 0 ? action.slice(0, dot) : action;
-  const verb = dot > 0 ? action.slice(dot + 1) : '';
-  // sign-ins read as one word ("Signed in"), the rest as "Alert rules · changed"
-  if (group === 'auth' && verb) return t(`audit.authVerb.${verb}`, { defaultValue: action });
-  const g = t(`audit.actionGroup.${group}`, { defaultValue: group });
-  if (!verb) return g;
-  return `${g} · ${t(`audit.verb.${verb}`, { defaultValue: verb.replace(/_/g, ' ') })}`;
 }
 
 function AuditDetail({ e }: { e: AuditEntry }) {
@@ -194,6 +187,10 @@ export function AuditPage() {
   };
   const set = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
   const settings = useQuery({ queryKey: qk.settings, queryFn: endpoints.settings });
+  // [ops] the background export takes the same filters as the direct CSV (no paging)
+  const exportParams = Object.fromEntries(
+    Object.entries(query).filter(([k, v]) => v !== undefined && k !== 'page' && k !== 'page_size'),
+  );
   const shown = q.data?.items.find((e) => e.id === open) ?? q.data?.items[0];
   if (!loaded) return <Loading />;
   return (
@@ -207,14 +204,14 @@ export function AuditPage() {
         }
         actions={
           features.audit && (
-            <a
-              className={buttonClass()}
-              href={endpoints.auditExportUrl(query)}
-              download
-              data-testid="audit-export"
-            >
-              {t('audit.export')}
-            </a>
+            <ExportButton
+              kind="export.audit_csv"
+              params={exportParams}
+              directHref={endpoints.auditExportUrl(query)}
+              label={t('audit.export')}
+              icon={false}
+              testId="audit-export"
+            />
           )
         }
       />

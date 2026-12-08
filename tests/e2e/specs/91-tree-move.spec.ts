@@ -33,6 +33,15 @@ async function parentOf(id: number): Promise<number | null> {
   return (await admin.get(`/api/groups/${id}`)).parent_id;
 }
 
+/** [ops] the confirmation shows the tree.move operation to its end; then it is closed */
+async function finishMove(page: Page, done?: string) {
+  const dlg = confirmDlg(page);
+  await expect(dlg.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  if (done) await expect(dlg.getByText(done)).toBeVisible();
+  await dlg.getByTestId('op-dialog-close').click();
+  await expect(dlg).toHaveCount(0);
+}
+
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
@@ -101,8 +110,7 @@ test('drag a device onto another group: target highlighted, confirmation, then i
   expect(await groupOf(dev.d1.id)).toBe(A); // nothing moved yet
   await shot(page, 'en-2-confirm');
   await dlg.getByRole('button', { name: 'Move', exact: true }).click();
-  await expect(dlg).toHaveCount(0);
-  await expect(page.getByText('Moved to qa91 Beta')).toBeVisible();
+  await finishMove(page, 'Moved to qa91 Beta');
   await expect.poll(() => groupOf(dev.d1.id)).toBe(B);
   // the tree follows: the device is now listed under Beta
   await expect(dropZone(page, B).locator('xpath=..').locator(`a[href="/devices/${dev.d1.id}"]`)).toBeVisible();
@@ -146,7 +154,7 @@ test('multi-select (Ctrl-click, Shift-click) then "Move to…"', async ({ page }
   await picker.getByTestId('move-picker-next').click();
   await expect(confirmDlg(page).getByRole('heading')).toHaveText('Move 2 devices to qa91 Beta?');
   await confirmDlg(page).getByRole('button', { name: 'Move', exact: true }).click();
-  await expect(confirmDlg(page)).toHaveCount(0);
+  await finishMove(page, 'Moved to qa91 Beta');
   await expect.poll(() => groupOf(dev.d2.id)).toBe(B);
   expect(await groupOf(dev.d3.id)).toBe(B);
   await expect(bar).toHaveCount(0); // the selection is cleared after the move
@@ -174,6 +182,7 @@ test('a group moves with its content; it cannot go into its own child', async ({
   await expect(confirmDlg(page).getByTestId('move-effects-none')).toBeVisible();
   await expect(confirmDlg(page).getByTestId('move-effect-snmp')).toHaveCount(0);
   await confirmDlg(page).getByRole('button', { name: 'Move', exact: true }).click();
+  await finishMove(page, 'Moved to qa91 Beta');
   await expect.poll(() => parentOf(A)).toBe(B);
   expect(await parentOf(A1)).toBe(A);
   expect(await groupOf(dev.a1.id)).toBe(A1);
@@ -229,6 +238,7 @@ test('keyboard only, in the ☰ sheet: Shift+F10 → Move to… → pick → con
   await expect(confirmDlg(page).getByRole('button', { name: 'Move', exact: true })).toBeEnabled();
   await confirmDlg(page).getByRole('button', { name: 'Move', exact: true }).focus();
   await page.keyboard.press('Enter');
+  await finishMove(page, 'Moved to qa91 Alpha child');
   await expect.poll(() => groupOf(dev.d3.id)).toBe(A1);
 });
 
@@ -267,6 +277,7 @@ test('group page: tick rows, "Move to…" the top level', async ({ page }) => {
   await expect(confirmDlg(page).getByRole('heading')).toHaveText('Move 1 group to the top level?');
   await expect(confirmDlg(page).getByTestId('move-effects-none')).toBeVisible();
   await confirmDlg(page).getByRole('button', { name: 'Move', exact: true }).click();
+  await finishMove(page);
   await expect.poll(() => parentOf(A)).toBe(null);
   await expect(sub).toHaveCount(0);
   // and back under P through the API (the rest of the spec expects it there)
@@ -294,6 +305,7 @@ test('Hebrew RTL (dark): drag works, the dialog reads in Hebrew', async ({ page 
     );
     await shot(page, 'he-2-confirm');
     await dlg.getByRole('button', { name: 'העברה', exact: true }).click();
+    await finishMove(page);
     await expect.poll(() => groupOf(dev.d1.id)).toBe(A);
     // multi-select + "Move to…" in Hebrew (screenshot only; cancelled)
     await treeDevice(page, dev.d1.id).click({ modifiers: ['ControlOrMeta'] });

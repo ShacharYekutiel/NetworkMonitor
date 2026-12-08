@@ -1,0 +1,554 @@
+# [infra-S4] S4-03 Windows Server Failover Clustering over WinRM (architecture § IT.9.2 / IT.9.6;
+# data-model § [infra-S4]). Bound on the cluster's service device; read through its member nodes
+# (the collection node runs the ordinary queries, every node its `each_node` queries) — never
+# through the cluster name. Read-only: WMI enumerations of root\MSCluster, the ClusSvc state and
+# each node's System log. Every class / property is **unverified** per Windows version (simulator
+# fixtures per version, then the owner's stop); a class a version lacks answers `not_present` for
+# its query only. Set attributes are the WMI property names (no renaming, as in S3).
+schema: 2
+id: windows_failover_cluster
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Not yet checked against the WS-Man simulator's cluster fixtures (S4-Q0) or a real cluster"
+name: {en: "Failover cluster", he: "אשכול Failover"}
+description:
+  en: "Windows Server Failover Clustering: nodes, roles and their owner node, resources, networks, cluster disks with days to full, the quorum witness, the cluster service on every node and the cluster's System-log events"
+  he: "‏Windows Server Failover Clustering: צמתים, תפקידים והצומת שמחזיק אותם, משאבים, רשתות, דיסקים של האשכול עם ימים עד מילוי, ה-Witness של הקוורום, שירות האשכול בכל צומת ואירועי האשכול ביומן System"
+priority: 0
+match: []
+requires: {source: winrm, feature: infra_servers}
+applies_to: {infra_kind: [service]}
+members: {query: nodes, key: Name, match: name}
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "The cluster feature follows the operating system's lifecycle (Microsoft Lifecycle pages, read 2026-12-02); the version shown is the collection node's"
+  he: "תכונת האשכול עוקבת אחרי מחזור החיים של מערכת ההפעלה (דפי מחזור החיים של Microsoft, נקראו 2026-12-02); הגרסה המוצגת היא של צומת האיסוף"
+supported_versions:
+  - range: ">=10.0.26100,<10.0.26101"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2029-11-13"}
+      - {phase: extended, ends: "2034-11-14"}
+  - range: ">=10.0.20348,<10.0.20349"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2026-10-13"}
+      - {phase: extended, ends: "2031-10-14"}
+  - range: ">=10.0.17763,<10.0.17764"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2024-01-09"}
+      - {phase: extended, ends: "2029-01-09"}
+  - range: ">=10.0.14393,<10.0.14394"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2022-01-11"}
+      - {phase: extended, ends: "2027-01-12"}
+best_effort_below: "10.0.14393"
+version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
+priority_class: availability
+queries:
+  - id: os
+    name: {en: "Collection node operating system", he: "מערכת ההפעלה של צומת האיסוף"}
+    interval_s: 3600
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        class: Win32_OperatingSystem
+        properties: [Caption, Version, ProductType]
+  - id: cluster
+    name: {en: "Cluster", he: "אשכול"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      # 2012 R2: no ClusterFunctionalLevel (it came with rolling upgrades in 2016). Asking for a
+      # property a class lacks fails the whole query, which would turn the quorum sensor red.
+      # Bounded above: the FIRST variant whose `when` matches is chosen (version.choose_variant).
+      - when: {version: ">=6.3,<10.0"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Cluster
+        properties: [Name, Fqdn, QuorumType, QuorumTypeValue, QuorumPath, DynamicQuorumEnabled, WitnessDynamicWeight]
+      - when: {version: ">=10.0"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Cluster
+        properties: [Name, Fqdn, QuorumType, QuorumTypeValue, QuorumPath, DynamicQuorumEnabled, ClusterFunctionalLevel, WitnessDynamicWeight]
+  - id: nodes
+    name: {en: "Nodes", he: "צמתים"}
+    interval_s: 60
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Node
+        properties: [Name, State, NodeWeight, DynamicWeight, NodeDrainStatus, NodeHighestVersion]
+  - id: groups
+    name: {en: "Roles", he: "תפקידים"}
+    interval_s: 60
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_ResourceGroup
+        properties: [Name, State, OwnerNode, GroupType, IsCore, Priority]
+  - id: resources
+    name: {en: "Resources", he: "משאבים"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Resource
+        properties: [Name, Type, State, OwnerGroup, OwnerNode, IsCoreResource]
+  - id: networks
+    name: {en: "Cluster networks", he: "רשתות האשכול"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Network
+        properties: [Name, State, Role]
+  - id: interfaces
+    name: {en: "Network interfaces", he: "ממשקי רשת"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_NetworkInterface
+        properties: [Name, Node, Network, State]
+  - id: disks
+    name: {en: "Cluster disks", he: "דיסקים של האשכול"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_DiskPartition
+        properties: [Path, VolumeLabel, TotalSize, FreeSpace, VolumeGuid]
+  - id: csv_state
+    name: {en: "Cluster shared volumes", he: "כרכים משותפים של האשכול"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_ClusterSharedVolume
+        properties: [Name]
+  - id: cluster_service
+    name: {en: "Cluster service", he: "שירות האשכול"}
+    each_node: true  # every member node's own job (IT.9.1)
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: service_state
+        names: [ClusSvc]
+  - id: cluster_events
+    name: {en: "Cluster events", he: "אירועי האשכול"}
+    each_node: true  # each node's own System log (IT.9.2: the operational channel is not read)
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: event_log
+        log: System
+        types: [error, warning]
+        sources: [Microsoft-Windows-FailoverClustering]
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: node, source: source, prefix: Cluster}
+sensors:
+  - id: quorum
+    name: {en: "Cluster quorum", he: "קוורום האשכול"}
+    query: cluster
+    availability: true
+    channels:
+      - key: readable
+        name: {en: "Cluster answered", he: "האשכול ענה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+      - key: dynamic_quorum
+        name: {en: "Dynamic quorum", he: "קוורום דינמי"}
+        compute: {op: value_map, field: DynamicQuorumEnabled, map: {"1": 1, "true": 1, "0": 0, "false": 0}, default: 0}
+      - key: witness_weight
+        name: {en: "Witness vote", he: "קול ה-Witness"}
+        compute: {op: first, field: WitnessDynamicWeight}
+      - key: functional_level
+        name: {en: "Functional level", he: "רמה פונקציונלית"}
+        compute: {op: first, field: ClusterFunctionalLevel}
+  - id: cluster_events
+    name: {en: "Cluster events", he: "אירועי האשכול"}
+    query: cluster_events
+    channels:
+      - key: errors
+        name: {en: "Errors in the last collection", he: "שגיאות באיסוף האחרון"}
+        compute: {op: count_where, where: {field: type, op: equals, value: error}}
+        warning_max: 0  # owner item 15 (provisional): warning only; red comes from the state sensors
+        primary: true
+      - key: warnings
+        name: {en: "Warnings in the last collection", he: "אזהרות באיסוף האחרון"}
+        compute: {op: count_where, where: {field: type, op: equals, value: warning}}
+instance_sets:
+  - id: nodes
+    name: {en: "Nodes", he: "צמתים"}
+    query: nodes
+    key: Name
+    label: Name
+    attributes: [State, NodeDrainStatus, NodeWeight, DynamicWeight, NodeHighestVersion]
+    auto_add: [[{field: Name, op: ne, value: ""}]]
+    max: 64
+    missing_policy: alert
+    sensor:
+      name: {en: "Node {label}", he: "צומת {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          # 0 up, 1 down, 2 paused (owner item 17, provisional: warning, no maintenance window), 3 joining, -1 unknown
+          compute: {op: value_map, field: State, map: {"0": up, "1": down, "2": warning, "3": warning, "-1": warning}, default: warning}
+          primary: true
+  - id: roles
+    name: {en: "Roles", he: "תפקידים"}
+    query: groups
+    key: Name
+    label: Name
+    attributes: [State, OwnerNode, GroupType, IsCore, Priority]
+    track: [OwnerNode]  # "role moved from node1 to node2"
+    # owner item 16 (provisional): a sensor per role that is not a virtual machine (GroupType 111,
+    # unverified) and not the cluster's own core groups; VM roles count in the rollup
+    auto_add: [[{field: GroupType, op: ne, value: 111}, {field: IsCore, op: ne, value: true}]]
+    max: 200
+    missing_policy: alert
+    sensor:
+      name: {en: "Role {label}", he: "תפקיד {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          # 0 online, 1 offline, 2 failed, 3 partial online, 4 pending
+          compute: {op: value_map, field: State, map: {"0": up, "1": warning, "2": down, "3": warning, "4": warning}, default: warning}
+          primary: true
+  - id: resources
+    name: {en: "Resources", he: "משאבים"}
+    query: resources
+    key: Name
+    label: Name
+    attributes: [Type, State, OwnerGroup, OwnerNode, IsCoreResource]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: networks
+    name: {en: "Cluster networks", he: "רשתות האשכול"}
+    query: networks
+    key: Name
+    label: Name
+    attributes: [State, Role]
+    max: 64
+    missing_policy: warning
+  - id: interfaces
+    name: {en: "Network interfaces", he: "ממשקי רשת"}
+    query: interfaces
+    key: Name
+    label: Name
+    attributes: [Node, Network, State]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: disks
+    name: {en: "Cluster disks", he: "דיסקים של האשכול"}
+    query: disks
+    key: VolumeGuid
+    label: Path
+    attributes: [VolumeLabel, TotalSize, FreeSpace]
+    auto_add: [[{field: TotalSize, op: gt, value: 0}]]
+    max: 128
+    missing_policy: warning
+    sensor:
+      name: {en: "Cluster disk {label}", he: "דיסק אשכול {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: TotalSize, free: FreeSpace}
+          warning_max: 85
+          down_max: 95
+          primary: true
+        - key: free
+          name: {en: "Free (MB)", he: "פנוי (MB)"}
+          unit: MB
+          compute: {op: first, field: FreeSpace}
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: TotalSize, free: FreeSpace}
+          warning_min: 30
+          down_min: 7
+  - id: cluster_services
+    name: {en: "Cluster service per node", he: "שירות האשכול בכל צומת"}
+    query: cluster_service
+    key: node
+    label: node
+    attributes: [State, StartMode]
+    max: 64
+    missing_policy: warning
+rollups:
+  - id: nodes_not_up
+    name: {en: "Nodes not up", he: "צמתים שאינם פעילים"}
+    set: nodes
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not up", he: "לא פעילים"}
+        compute: {op: count_where, where: {field: State, op: ne, value: 0}}
+        warning_max: 0
+        primary: true
+  - id: roles_failed
+    name: {en: "Roles failed", he: "תפקידים שנכשלו"}
+    set: roles
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count_where, where: {field: State, op: equals, value: 2}}
+        down_max: 0
+        primary: true
+  - id: vm_roles_failed
+    name: {en: "Virtual machine roles failed", he: "תפקידי מכונות וירטואליות שנכשלו"}
+    set: roles
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count_where, where: [{field: GroupType, op: equals, value: 111}, {field: State, op: equals, value: 2}]}
+        warning_max: 0
+        primary: true
+  - id: resources_failed
+    name: {en: "Resources failed", he: "משאבים שנכשלו"}
+    set: resources
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count_where, where: {field: State, op: equals, value: 4}}
+        down_max: 0
+        primary: true
+  - id: witness_not_online
+    name: {en: "Quorum witness not online", he: "Witness של הקוורום לא מקוון"}
+    set: resources
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not online", he: "לא מקוון"}
+        compute:
+          op: count_where
+          where:
+            - {field: IsCoreResource, op: equals, value: true}
+            - {field: Type, op: in, value: [File Share Witness, Cloud Witness, Physical Disk]}
+            - {field: State, op: ne, value: 2}
+        down_max: 0
+        primary: true
+  - id: networks_not_up
+    name: {en: "Cluster networks not up", he: "רשתות אשכול שאינן פעילות"}
+    set: networks
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not up", he: "לא פעילות"}
+        compute: {op: count_where, where: [{field: Role, op: ne, value: 0}, {field: State, op: ne, value: 3}]}
+        warning_max: 0
+        primary: true
+  - id: interfaces_failed
+    name: {en: "Cluster network interfaces failed", he: "ממשקי רשת של האשכול שנכשלו"}
+    set: interfaces
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count_where, where: {field: State, op: in, value: [1, 2]}}
+        warning_max: 0
+        primary: true
+  - id: cluster_service_stopped
+    name: {en: "Cluster service stopped", he: "שירות האשכול עצור"}
+    set: cluster_services
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Nodes", he: "צמתים"}
+        compute: {op: count_where, where: {field: State, op: ne, value: Running}}
+        down_max: 0
+        primary: true
+views:
+  - id: nodes
+    title: {en: "Nodes", he: "צמתים"}
+    set: nodes
+    columns:
+      - {field: label, title: {en: "Node", he: "צומת"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.State, title: {en: "State", he: "מצב צומת"}}
+      - {field: attr.NodeDrainStatus, title: {en: "Drain", he: "ריקון"}}
+      - {field: attr.DynamicWeight, title: {en: "Vote", he: "קול"}}
+      - {field: attr.NodeHighestVersion, title: {en: "Highest version", he: "הגרסה הגבוהה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.State]
+  - id: roles
+    title: {en: "Roles", he: "תפקידים"}
+    set: roles
+    columns:
+      - {field: label, title: {en: "Role", he: "תפקיד"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
+      - {field: attr.State, title: {en: "State", he: "מצב תפקיד"}}
+      - {field: attr.GroupType, title: {en: "Type", he: "סוג"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.OwnerNode]
+  - id: resources
+    title: {en: "Resources", he: "משאבים"}
+    set: resources
+    columns:
+      - {field: label, title: {en: "Resource", he: "משאב"}}
+      - {field: attr.Type, title: {en: "Type", he: "סוג"}}
+      - {field: attr.State, title: {en: "State", he: "מצב"}}
+      - {field: attr.OwnerGroup, title: {en: "Role", he: "תפקיד"}}
+      - {field: attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
+    default_sort: [{field: attr.State, dir: desc}]
+    card_fields: [attr.State]
+  - id: networks
+    title: {en: "Cluster networks", he: "רשתות האשכול"}
+    set: networks
+    columns:
+      - {field: label, title: {en: "Network", he: "רשת"}}
+      - {field: attr.State, title: {en: "State", he: "מצב"}}
+      - {field: attr.Role, title: {en: "Role", he: "תפקיד"}}
+    default_sort: [{field: attr.State, dir: asc}]
+    card_fields: [attr.State]
+  - id: interfaces
+    title: {en: "Network interfaces", he: "ממשקי רשת"}
+    set: interfaces
+    columns:
+      - {field: label, title: {en: "Interface", he: "ממשק"}}
+      - {field: attr.Node, title: {en: "Node", he: "צומת"}}
+      - {field: attr.Network, title: {en: "Network", he: "רשת"}}
+      - {field: attr.State, title: {en: "State", he: "מצב"}}
+    default_sort: [{field: attr.State, dir: asc}]
+    card_fields: [attr.State]
+  - id: disks
+    title: {en: "Cluster disks", he: "דיסקים של האשכול"}
+    set: disks
+    columns:
+      - {field: label, title: {en: "Disk", he: "דיסק"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.VolumeLabel, title: {en: "Label", he: "תווית"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: channel.free, title: {en: "Free (MB)", he: "פנוי (MB)"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]
+dashboards:
+  - id: cluster
+    title: {en: "Failover cluster", he: "אשכול Failover"}
+    variables:
+      - {key: cluster, type: binding, label: {en: "Cluster", he: "אשכול"}, default: null, filter: {template: windows_failover_cluster}}
+    widgets:
+      - id: nodes_down
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Nodes not up", he: "צמתים שאינם פעילים"}
+        bind: {template_sensor: {template: windows_failover_cluster, sensor: nodes_not_up, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: roles_failed
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Roles failed", he: "תפקידים שנכשלו"}
+        bind: {template_sensor: {template: windows_failover_cluster, sensor: roles_failed, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: witness
+        type: value
+        x: 6
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Witness not online", he: "Witness לא מקוון"}
+        bind: {template_sensor: {template: windows_failover_cluster, sensor: witness_not_online, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: resources_failed
+        type: value
+        x: 9
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Resources failed", he: "משאבים שנכשלו"}
+        bind: {template_sensor: {template: windows_failover_cluster, sensor: resources_failed, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: nodes
+        type: table
+        x: 0
+        y: 3
+        w: 6
+        h: 6
+        title: {en: "Nodes", he: "צמתים"}
+        bind: {view: {template: windows_failover_cluster, view: nodes, scope: {var: cluster}}}
+        options: {}
+      - id: roles
+        type: table
+        x: 6
+        y: 3
+        w: 6
+        h: 6
+        title: {en: "Roles", he: "תפקידים"}
+        bind: {view: {template: windows_failover_cluster, view: roles, scope: {var: cluster}}}
+        options: {}
+      - id: disks
+        type: table
+        x: 0
+        y: 9
+        w: 6
+        h: 6
+        title: {en: "Cluster disks", he: "דיסקים של האשכול"}
+        bind: {view: {template: windows_failover_cluster, view: disks, scope: {var: cluster}}}
+        options: {}
+      - id: networks
+        type: table
+        x: 6
+        y: 9
+        w: 6
+        h: 6
+        title: {en: "Cluster networks", he: "רשתות האשכול"}
+        bind: {view: {template: windows_failover_cluster, view: networks, scope: {var: cluster}}}
+        options: {}
+      - id: events
+        type: chart
+        x: 0
+        y: 15
+        w: 12
+        h: 4
+        title: {en: "Cluster events (errors per collection)", he: "אירועי האשכול (שגיאות לכל איסוף)"}
+        bind: {template_sensor: {template: windows_failover_cluster, sensor: cluster_events, channel: errors, scope: {var: cluster}}}
+        options: {}
+    mobile: {order: [nodes_down, roles_failed, witness, resources_failed, nodes, roles, disks, networks, events], heights: {}}

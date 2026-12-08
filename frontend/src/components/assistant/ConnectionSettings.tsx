@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qk } from '../../api/endpoints';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
 import { endpoints3b, qk3b } from '../../api/endpoints3b';
 import {
   AUTH_MODES,
@@ -9,6 +11,7 @@ import {
   type AssistantSettings,
   type AssistantTestResult,
   type CertInfo,
+  type KnowledgeSettings,
   type ModelListItem,
 } from '../../api/types';
 import {
@@ -19,6 +22,7 @@ import {
   connInput,
   connKey,
   connMissing,
+  connReentry,
   daysUntil,
   profileScope,
   SUGGESTED_REGIONS,
@@ -43,6 +47,7 @@ import {
   Field,
   FieldGroup,
   Input,
+  Notice,
   Select,
   TAG,
   TAG_TONE,
@@ -467,6 +472,7 @@ function SessionTokenField({
   isSet,
   clear,
   err,
+  reentry,
   onValue,
   onClear,
 }: {
@@ -474,6 +480,8 @@ function SessionTokenField({
   isSet: boolean;
   clear: boolean;
   err?: string;
+  /** an endpoint URL changed: the stored token must be pasted again (or cleared) */
+  reentry?: boolean;
   onValue: (v: string) => void;
   onClear: (v: boolean) => void;
 }) {
@@ -482,15 +490,22 @@ function SessionTokenField({
     <div data-testid="session-token-field" data-set={isSet}>
       <Field
         label={t('assistant.settings.sessionToken')}
+        required={reentry}
         hint={
-          <Hint
-            err={err}
-            hint={
-              isSet
-                ? t('assistant.settings.sessionTokenStored')
-                : t('assistant.settings.sessionTokenHint')
-            }
-          />
+          reentry && !err ? (
+            <span className="text-status-warning" data-reentry="">
+              {t('assistant.settings.reentry.sessionToken')}
+            </span>
+          ) : (
+            <Hint
+              err={err}
+              hint={
+                isSet
+                  ? t('assistant.settings.sessionTokenStored')
+                  : t('assistant.settings.sessionTokenHint')
+              }
+            />
+          )
         }
       >
         <Textarea
@@ -504,6 +519,7 @@ function SessionTokenField({
           spellCheck={false}
           className="font-mono text-[11px]"
           aria-invalid={!!err}
+          aria-required={reentry || undefined}
           data-testid="session-token"
         />
       </Field>
@@ -532,43 +548,28 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const qc = useQueryClient();
   const toast = useToast();
   const errText = useAssistantErrorText();
-  const [f, setF] = useState<ConnForm>(() => connFormFrom(s));
+  // [1.9] refilled only when the stored connection fields change and the form has no unsaved
+  // edits; otherwise the edits are kept and a notice offers the saved values
+  const form = useServerForm<ConnForm>(connFormFrom(s));
+  const f = form.values;
+  const setF = form.setValues;
   const [models, setModels] = useState<ModelListItem[] | null>(null);
   const [testResult, setTestResult] = useState<AssistantTestResult | null>(null);
   const [, force] = useState(0);
-  useEffect(() => {
-    setF(connFormFrom(s));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    s.auth_mode,
-    s.region,
-    s.model_id,
-    s.model_id_light,
-    s.endpoint_url,
-    s.control_endpoint_url,
-    s.proxy_mode,
-    s.proxy_url,
-    s.prompt_caching,
-    s.access_key_id,
-    s.secret_access_key_set,
-    s.session_token_set,
-    s.access_key_created_at,
-    s.ra_region,
-    s.ra_endpoint_url,
-    s.ra_trust_anchor_arn,
-    s.ra_profile_arn,
-    s.ra_role_arn,
-    s.ra_session_seconds,
-  ]);
   const set = <K extends keyof ConnForm>(k: K, v: ConnForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const errs = connErrors(f);
   const invalid = Object.keys(errs).length > 0;
   const missing = connMissing(f, s);
+  // owner decision: a new or changed endpoint URL needs the stored credentials entered again
+  const kb = qc.getQueryData<KnowledgeSettings>(qk3b.knowledge);
+  const reentry = connReentry(f, s, kb?.endpoint_url);
+  const reentryBlocked = reentry.length > 0;
   const key = useMemo(() => connKey(f, certVersion(s.certificate)), [f, s.certificate]);
   const testId = sessionTestFor(key);
   const storedKey = connKey(connFormFrom(s), certVersion(s.certificate));
   const dirty = key !== storedKey;
   const onSaved = (r: AssistantSettings) => {
+    form.reset(connFormFrom(r));
     qc.setQueryData(qk3b.settings, r);
     void qc.invalidateQueries({ queryKey: qk.publicSettings });
     void qc.invalidateQueries({ queryKey: qk.settings });
@@ -609,7 +610,10 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!invalid) save.mutate({ ...connInput(f), ...(testId ? { test_id: testId } : {}) });
+    // only the changed fields: the server merges them over the stored settings (a field another
+    // admin changed meanwhile is kept, and the connection test covers the merged result)
+    if (!invalid && !reentryBlocked)
+      save.mutate({ ...form.diff(connInput), ...(testId ? { test_id: testId } : {}) });
   };
   const accessKeyAge = daysUntil(f.access_key_created_at || null);
   const locked = s.enabled && f.auth_mode === 'roles_anywhere';
@@ -621,6 +625,8 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
       actions={<AssistantStateBadge state={s.state} />}
     >
       <form onSubmit={submit} className="space-y-4" data-testid="assistant-connection">
+        <ServerChangeNotice form={form} />
+
         <p className="text-xs text-ink-muted">{t('assistant.settings.connectionIntro')}</p>
         {s.state_error && (
           <p role="alert" className="text-sm text-status-down">
@@ -661,6 +667,17 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
 
         {f.auth_mode === 'roles_anywhere' && (
           <div className="space-y-3">
+            {(reentry.includes('certificate') || reentry.includes('csr')) && (
+              <Notice tone="warning" className="text-[13.5px]">
+                <span data-testid="reentry-certificate">
+                  {t(
+                    reentry.includes('certificate')
+                      ? 'assistant.settings.reentry.certificate'
+                      : 'assistant.settings.reentry.csr',
+                  )}
+                </span>
+              </Notice>
+            )}
             <CertificateCard s={s} locked={locked} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
@@ -775,6 +792,12 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
                 clear={f.clear_secret}
                 onValue={(v) => set('secret_access_key', v)}
                 onClear={(v) => set('clear_secret', v)}
+                error={
+                  reentry.includes('secret_access_key')
+                    ? t('assistant.settings.reentry.secret')
+                    : undefined
+                }
+                testId="secret-access-key"
               />
               <Field
                 label={t('assistant.settings.keyCreated')}
@@ -804,6 +827,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
               isSet={!!s.session_token_set}
               clear={f.clear_session_token}
               err={errs.session_token}
+              reentry={reentry.includes('session_token')}
               onValue={(v) => set('session_token', v)}
               onClear={(v) => set('clear_session_token', v)}
             />
@@ -858,6 +882,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
                 size="sm"
                 onClick={() => listModels.mutate(connInput(f))}
                 busy={listModels.isPending}
+                disabled={reentryBlocked}
               >
                 {t('assistant.settings.listModels')}
               </Button>
@@ -968,7 +993,11 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
         </div>
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
-          <Button type="submit" busy={save.isPending} disabled={invalid || !dirty}>
+          <Button
+            type="submit"
+            busy={save.isPending}
+            disabled={invalid || !dirty || reentryBlocked}
+          >
             {t('common.save')}
           </Button>
         </div>
@@ -979,7 +1008,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             <Button
               onClick={() => test.mutate({ input: connInput(f), key })}
               busy={test.isPending}
-              disabled={invalid}
+              disabled={invalid || reentryBlocked}
               data-testid="test-connection"
             >
               {t('assistant.settings.test')}

@@ -31,6 +31,13 @@ pytest_plugins = [
     "tests.fixtures_2b3_auth",
     "tests.fixtures_3b_agent",  # [3b] agent / mock
     "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
+    "tests.conftest_vcsim",  # [infra-S1] vcsim + privilege shim fixtures (tests/sim/vcsim)
+    "tests.conftest_ontap",  # [infra-S2] ONTAP REST mock fixtures (tests/sim/ontap)
+    "tests.conftest_winrm",  # [infra-S3] WS-Man (WinRM) simulator fixtures (tests/sim/winrm)
+    "tests.conftest_mssql",  # [infra-S5] `mssql` marker: real SQL Server (nightly), else skip
+    "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
+    "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
+    "tests.conftest_sharepoint",  # [infra-S7] SharePoint HTTP mock + S7 sim data (tests/sim)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
@@ -89,6 +96,20 @@ def _loopback_targets_allowed() -> None:
     from netmon.util import egress
 
     egress.override_loopback(True)
+
+
+@pytest.fixture(autouse=True)
+def _db_mode_restored() -> Any:
+    """[infra-F0] IT-X6 adaptive defaults follow a process-wide DB mode that every
+    `Runtime.start` sets (`services.settings.set_db_mode`). A test that starts a second runtime
+    in the other mode (e.g. a plain-mode fallback runtime in a TimescaleDB suite) must not leave
+    that mode behind for the tests after it: restored after every test."""
+    from netmon.services import settings as settings_svc
+
+    saved = dict(settings_svc._DB_MODE)  # noqa: SLF001
+    yield
+    settings_svc._DB_MODE.clear()  # noqa: SLF001
+    settings_svc._DB_MODE.update(saved)  # noqa: SLF001
 
 
 @pytest.fixture(scope="session")
@@ -231,7 +252,19 @@ async def app(rt: Runtime) -> Any:
 
 @pytest.fixture
 async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
+    await reset_between_tests(rt, app)
+    yield
+
+
+async def reset_between_tests(rt: Runtime, app: Any) -> None:
+    """The `clean` fixture: the shared runtime back to a fresh install between two tests."""
     await rt.drain()
+    if getattr(rt, "operations", None) is not None:
+        # [ops] the throttled summaries / frames an earlier test scheduled go out NOW: after the
+        # TRUNCATE below the user ids restart at 1, and a late summary of that test's user 2..n
+        # reached the next test's hub listeners as another user's frame
+        # (test_ops_qa_sched::test_scheduled_report_run, after test_ops_qa_scale's 20 users)
+        await rt.operations.idle()
     conn = await asyncpg.connect(_plain(rt.settings.database_url))
     try:
         for attempt in range(5):
@@ -245,6 +278,12 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     finally:
         await conn.close()
     rt._has_users = False  # noqa: SLF001
+    # [ops] export files of earlier tests: operation ids restart with the TRUNCATE above
+    exports = rt.settings.data_dir / "exports"
+    if exports.is_dir():
+        for p in exports.iterdir():
+            if p.is_file():
+                p.unlink(missing_ok=True)
     rt._rollup_snapshot = None  # noqa: SLF001
     app.state.login_limiter.clear()
     # [1.4.1] default security policy, no revoked sessions
@@ -283,7 +322,6 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     if rt.maintenance is not None:
         rt.maintenance.reset_state()
         await rt.maintenance.reload()
-    yield
 
 
 @pytest.fixture

@@ -55,7 +55,8 @@ describe('[1.3] D. traps & syslog: trunk ports', () => {
     const body = calls.find((c) => c.method === 'PUT')!.body as Record<string, unknown>;
     expect(body.event_linkdown_include_trunks).toBe(false);
     expect(body.trunk_min_tagged_vlans).toBe(3);
-    expect(body.event_linkdown_scope).toBe('important');
+    // [1.9] only the changed fields are sent
+    expect(body).toEqual({ event_linkdown_include_trunks: false, trunk_min_tagged_vlans: 3 });
   });
 
   it('defaults (true, 2) when an older server omits the keys', () => {

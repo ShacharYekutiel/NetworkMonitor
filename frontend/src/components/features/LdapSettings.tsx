@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
@@ -35,7 +35,9 @@ import {
   td,
   th,
 } from '../ui';
-import { useSaveSettings } from './common';
+import { useSettingsForm } from './common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { InlineFeatureSwitch } from './FeatureToggle';
 import { cardAnchor } from '../../lib/settingsIndex';
 
@@ -231,14 +233,15 @@ function SecretRequiredNotice() {
 export function LdapCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const stored = settings.ldap;
-  const [f, setF] = useState<LdapForm>(() => ldapForm(stored));
+  const sf = useSettingsForm(settings, (s) => ldapForm(s.ldap));
+  const { save } = sf;
+  const f = sf.form.values;
+  const setF = sf.form.setValues;
   const [testUser, setTestUser] = useState('');
   const [testPw, setTestPw] = useState('');
-  useEffect(() => setF(ldapForm(stored)), [stored]);
   const set = (p: Partial<LdapForm>) => setF((x) => ({ ...x, ...p }));
   const errs = ldapFormErrors(f);
   const invalid = Object.keys(errs).length > 0;
-  const save = useSaveSettings();
   // configure-first: the switch unlocks after a successful test of the stored settings
   const [verified, setVerified] = useState<string | null>(null);
   const [testedFull, setTestedFull] = useState<string | null>(null);
@@ -271,17 +274,15 @@ export function LdapCard({ settings }: { settings: Settings }) {
     e.preventDefault();
     if (!invalid) {
       const input = ldapInput(f);
-      save.mutate(
-        { ldap: input },
-        {
-          onSuccess: (r) => {
-            set({ password: '', clearPassword: false });
-            // the saved values are exactly the tested ones -> the stored settings passed the test
-            const savedKey = ldapKey(ldapInput(ldapForm(r.ldap)));
-            setVerified(testedFull === JSON.stringify(input) ? savedKey : null);
-          },
+      // `ldap` is merged field by field by the server: only the changed fields are sent
+      sf.submit((v) => ({ ldap: ldapInput(v) }), {
+        fieldMerged: ['ldap'],
+        onSuccess: (r) => {
+          // the saved values are exactly the tested ones -> the stored settings passed the test
+          const savedKey = ldapKey(ldapInput(ldapForm(r.ldap)));
+          setVerified(testedFull === JSON.stringify(input) ? savedKey : null);
         },
-      );
+      });
     }
   };
   const hint = (k: keyof LdapForm, ok?: string) =>
@@ -293,6 +294,7 @@ export function LdapCard({ settings }: { settings: Settings }) {
     <div className="space-y-6">
       <Card title={t('ldap.title')} anchor={cardAnchor('ldap')}>
         <form onSubmit={submit} className="space-y-4" data-testid="ldap-settings">
+          <ServerChangeNotice form={sf.form} />
           <p className="text-xs text-ink-muted">{t('ldap.intro')}</p>
           {stored?.bind_password_unreadable && (
             <div className="rounded-md bg-status-down-soft px-3 py-2 text-sm text-status-down">

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { premium, qkPremium, type HomeMapMode, type HomeMapSettings } from '../../api/premium';
 import { useTree } from '../../hooks/queries';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { errorMessage } from '../../lib/errors';
 import { allDevices } from '../../lib/tree';
 import { ChevronIcon, XIcon } from '../icons';
@@ -33,15 +35,20 @@ export function MapEditSheet({ open, onClose }: { open: boolean; onClose: () => 
   const toast = useToast();
   const q = useQuery({ queryKey: qkPremium.homeMap, queryFn: premium.homeMap, enabled: open });
   const tree = useTree();
-  const [v, setV] = useState<HomeMapSettings>(DEFAULTS);
-  useEffect(() => {
-    if (q.data) setV(q.data);
-  }, [q.data]);
+  // [1.9] a refetch / another admin's save never replaces the unsaved edits (notice instead);
+  // Save sends only the changed keys (PUT /api/settings/home-map keeps the omitted ones)
+  const form = useServerForm<HomeMapSettings>(q.data ?? DEFAULTS);
+  const v = form.values;
+  const setV = form.setValues;
+  const close = () => {
+    form.load(); // Cancel drops the edits: the sheet opens on the saved settings next time
+    onClose();
+  };
   const save = useMutation({
-    // [race] the body is passed by the Save click: the form is filled in an effect, and a mutation
-    // gets its new function only after that commit's effects
-    mutationFn: (body: HomeMapSettings) => premium.setHomeMap(body),
+    // [race] the body is passed by the Save click
+    mutationFn: (body: Partial<HomeMapSettings>) => premium.setHomeMap(body),
     onSuccess: (r) => {
+      form.reset(r);
       qc.setQueryData(qkPremium.homeMap, r);
       void qc.invalidateQueries({ queryKey: ['overview-map'] });
       toast.push('success', t('home.map.saved'));
@@ -68,16 +75,16 @@ export function MapEditSheet({ open, onClose }: { open: boolean; onClose: () => 
           </span>
         </>
       }
-      onClose={onClose}
+      onClose={close}
       testId="home-map-edit"
       footer={
         <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button onClick={close}>{t('common.cancel')}</Button>
           <Button
             variant="primary"
             busy={save.isPending}
             disabled={!q.data}
-            onClick={() => save.mutate(v)}
+            onClick={() => save.mutate(form.diff((x) => x))}
           >
             {t('common.save')}
           </Button>
@@ -90,6 +97,7 @@ export function MapEditSheet({ open, onClose }: { open: boolean; onClose: () => 
         <ErrorBox error={new Error(t('errors.not_found'))} />
       ) : (
         <div className="grid gap-5">
+          <ServerChangeNotice form={form} />
           <div className="grid gap-1.5">
             <span className="text-[13.5px] text-ink-muted">{t('home.map.mode')}</span>
             <SegmentedControl<HomeMapMode>

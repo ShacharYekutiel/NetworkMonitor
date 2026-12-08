@@ -11,6 +11,7 @@ from netmon.api.common import apply_credentials, commit_or_conflict, flush_or_co
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, conflict, not_found, validation_error
 from netmon.models import Device, Group, Sensor
+from netmon.operations.kinds.existing import too_many
 from netmon.poller.sensor_types import SENSOR_TYPES
 from netmon.schemas import CopyFromProfileIn, GroupCreate, GroupPatch, TreeMoveIn
 from netmon.services import alert_grouping, audit, conn_profiles, secretbox
@@ -19,7 +20,7 @@ from netmon.services import noise_override as noise_ov
 from netmon.services.retention import delete_sensor_measurements
 from netmon.services.serialize import group_out, iso, page
 from netmon.services.status import load_inventory
-from netmon.services.tree_move import plan_move, preview_effects
+from netmon.services.tree_move import apply_move, plan_move, preview_effects
 
 router = APIRouter()
 
@@ -119,6 +120,8 @@ async def create_group(body: GroupCreate, _: Admin, rt: RT, session: DB, ctx: Au
     if body.parent_id is not None and await session.get(Group, body.parent_id) is None:
         raise validation_error(["body", "parent_id"], "parent group does not exist")
     await _check_unique(session, body.parent_id, body.name, None)
+    # [1.9] root first: the parent device(s) FOR KEY SHARE before the new row
+    await deps.lock_dependency_roots(session, [body.dependency], groups=[body.parent_id])
     dep = ("inherit", None, None)
     if body.dependency is not None:
         dep = await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -165,11 +168,19 @@ async def get_group(group_id: int, _: Viewer, rt: RT, session: DB) -> dict:
 async def patch_group(
     group_id: int, body: GroupPatch, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    fields = body.model_fields_set
+    # [1.9] root first: the group, its new parent and the dependency parents (current and new)
+    # FOR KEY SHARE before the row is written (a move flushes it first, and every later write
+    # of the row re-checks its foreign keys, the parent device's included)
+    await deps.lock_dependency_roots(
+        session,
+        [body.dependency if "dependency" in fields else None],
+        groups=[group_id, body.parent_id if "parent_id" in fields else None],
+    )
     g = await session.get(Group, group_id)
     if g is None:
         raise not_found("Group")
     before = await _audit_values(session, g)
-    fields = body.model_fields_set
     new_parent = body.parent_id if "parent_id" in fields else g.parent_id
     new_name = body.name.strip() if "name" in fields and body.name else g.name
     if "parent_id" in fields and new_parent is not None:
@@ -182,6 +193,12 @@ async def patch_group(
         await _check_unique(session, new_parent, new_name, g.id)
     g.parent_id = new_parent
     g.name = new_name
+    warnings: list[dict] = []  # [infra-S7] NL-V 5 move warnings
+    if new_parent != before.get("parent_id"):  # [infra-S7] NL-V 5: what devices inherit
+        from netmon.infra.bindings import vhost_guard
+
+        await session.flush()  # never refused: a warning (the credential is not sent)
+        warnings = await vhost_guard.vhost_move_warnings(session, group_ids=[g.id])
     if "description" in fields and body.description is not None:
         g.description = body.description
     if "sort_order" in fields and body.sort_order is not None:
@@ -215,9 +232,10 @@ async def patch_group(
     if grouping_changed and rt.alerts is not None:  # [grouping] devices below may be off now
         await rt.alerts.grouping_changed(None)
     rt.config_changed("group", g.id, "updated")
-    return group_out(
+    out = group_out(
         g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
     )
+    return {**out, "warnings": warnings}
 
 
 @router.delete("/api/groups/{group_id}", status_code=204)
@@ -336,6 +354,12 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
         session, rt, [s.id for s in sensors if s.status in ("down", "warning")]
     )
     refs = await device_incidents.device_refs(session, devices)
+    # [infra-S1] the vCenter privilege mark: one statement while the feature is ON, none OFF
+    from netmon.infra.inventory.sources import tree_warnings
+
+    infra_warn = await tree_warnings(session, rt)
+
+    from netmon.services.serialize import _message_l10n
 
     def sensor_node(s: Sensor) -> dict:
         tdef = SENSOR_TYPES.get(s.type)
@@ -348,6 +372,7 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "enabled": s.enabled,
             "status": s.status,
             "status_message": s.status_message,
+            **_message_l10n(s),  # finding 8: infra sensors only
             "primary_channel": primary,
             "primary_value": ch.last_value if ch else None,
             "primary_unit": ch.unit if ch else None,
@@ -371,6 +396,8 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "parent_device_id": eff.device_id if (eff := deps.effective_parent(inv, did)) else None,
             "incident": refs.get(did),  # [grouping]
             "sensors": [sensor_node(s) for s in ss],
+            # [infra-S1] present only when not empty
+            **({"infra_warnings": infra_warn[did]} if did in infra_warn else {}),
         }
 
     def group_node(gid: int, depth: int = 0) -> dict:
@@ -424,56 +451,22 @@ async def tree_move_preview(body: TreeMoveIn, _: Admin, session: DB) -> dict:
 async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     """[tree-move] Move devices and groups into one group (groups also to the top level), all
     or nothing. Same effect as the single edits (device `group_id`, group `parent_id`): one
-    audit row per moved item, inherited settings follow the new place (services.tree_move)."""
-    # one move at a time: a concurrent move cannot slip a cycle past the checks below
-    await session.execute(text("SELECT pg_advisory_xact_lock(727004)"))
-    inv = await load_inventory(session)
-    plan = plan_move(inv, body.device_ids, body.group_ids, body.target_group_id)
-    target = plan.target_group_id
+    audit row per moved item, inherited settings follow the new place (services.tree_move).
+    [ops] At most `tree_move_sync_max_devices` / `_groups` ids (settings); the `tree.move`
+    operation kind has no ceiling."""
+    await sync_ceilings(session, body)
+    plan = await apply_move(rt, session, ctx, body.device_ids, body.group_ids, body.target_group_id)
+    return {**_plan_out(plan), "warnings": plan.warnings}  # [infra-S7] NL-V 5
 
-    def gname(gid: int | None) -> str | None:
-        return None if gid is None else str(inv.groups[gid]["name"])
 
-    for gid, old_parent in plan.groups:
-        g = await session.get(Group, gid)
-        assert g is not None  # checked by plan_move under the lock
-        g.parent_id = target
-        await audit.record(
-            session,
-            ctx,
-            "group.move",
-            _entity(g),
-            {"parent_id": [old_parent, target], "parent": [gname(old_parent), gname(target)]},
-        )
-    for did, old_group in plan.devices:
-        d = await session.get(Device, did)
-        assert d is not None
-        assert target is not None  # plan_move: devices always need a group
-        d.group_id = target
-        await audit.record(
-            session,
-            ctx,
-            "device.move",
-            audit.entity("device", d.id, d.name, device_id=d.id),
-            {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
-        )
-    await session.flush()
-    after = await load_inventory(session)
-    for gid, _old in plan.groups:  # belt and braces: the stored tree has no loop
-        if gid in after.ancestors(after.groups[gid]["parent_id"] or 0):
-            raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
-    # a device that inherits its dependency now inherits from the new groups
-    await deps.check_no_cycle(session)
-    await commit_or_conflict(session)
-    if rt.scheduler:
-        for did, _old in plan.devices:
-            await rt.scheduler.reload_device(did)
-    if (plan.devices or plan.groups) and rt.event_noise is not None:
-        await rt.event_noise.release()  # [if-noise] the sensors may inherit other overrides
-    if (plan.devices or plan.groups) and rt.alerts is not None:
-        await rt.alerts.grouping_changed(None)  # [grouping] a move can resolve to `off`
-    for gid, _old in plan.groups:
-        rt.config_changed("group", gid, "updated")
-    for did, _old in plan.devices:
-        rt.config_changed("device", did, "updated")
-    return _plan_out(plan)
+async def sync_ceilings(session: Any, body: TreeMoveIn) -> None:
+    """[ops] The former fixed max_length=5000 / 1000 of TreeMoveIn, now settings."""
+    from netmon.services import settings as settings_svc
+
+    for field, key in (
+        ("device_ids", "tree_move_sync_max_devices"),
+        ("group_ids", "tree_move_sync_max_groups"),
+    ):
+        limit = int(await settings_svc.get(session, key))
+        if len(getattr(body, field)) > limit:
+            raise too_many(["body", field], limit, "tree.move", "items")

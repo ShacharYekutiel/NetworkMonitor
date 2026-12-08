@@ -210,6 +210,97 @@ and the firewall, not from every access switch (≈ 0.4 GB of database per busy 
   requests (≥ 70 s) to `api.telegram.org` (long polling), or lower *Telegram poll timeout* in the settings. SSH,
   SNMP, flows and LDAP never use the proxy.
 
+### Custom script sensors [infra-S8]
+
+Custom script sensors run administrator-provided scripts (Nagios-plugin compatible) on the monitoring server. They are
+**off by default**. The scripts run in a separate **script runner** process with its own identity: it cannot read the
+app's data (`secret.key`, the DB password), has no database access and no capability, and it answers only the app.
+Only an OS administrator puts scripts on the server; nothing in the web UI can add or change one.
+
+| | Docker | Native Linux |
+|---|---|---|
+| Turn on | `docker compose -f deploy/docker-compose.yml --profile scripts up -d` | `sudo systemctl enable --now netmon-script-runner.socket` |
+| Scripts directory | `/etc/netmon/scripts` on the host (another one: `NETMON_SCRIPTS_DIR` in `deploy/.env`), mounted read-only | `/etc/netmon/scripts`, created by `install.sh` |
+| Ownership | root-owned, not writable by group / others (the runner refuses a writable directory) | the same |
+| Runner identity | UID 10002 (`netmon-runner`, no login shell); the app is 10001 | a systemd dynamic user `netmon-script-runner` |
+| Hard totals for all runs together | `mem_limit` (`NETMON_SCRIPTS_MEM_LIMIT`, default 2560m) and `pids_limit` (`NETMON_SCRIPTS_PIDS_LIMIT`, default 512) | `MemoryMax=2560M`, `TasksMax=512` (`systemctl edit netmon-script-runner.service`) |
+| Turn off | `docker compose -f deploy/docker-compose.yml --profile scripts stop script-runner` | `sudo systemctl disable --now netmon-script-runner.socket netmon-script-runner.service` |
+
+- **Hard totals.** The per-run limits (time, memory, processes, how many run at once) are settings in the app; the
+  hard totals above cap all runs together and are enforced by the kernel on the whole runner (container or service),
+  whatever a script does. They are settings too (`deploy/.env`, or a systemd drop-in). The defaults follow from the
+  default app settings: memory 4 runs at once × 512 MB = 2048 MB, plus 512 MB for the runner, its per-run supervisors
+  and interpreter overhead = **2560 MB**; tasks (threads count) 4 × 64 = 256 plus the runner's own, doubled for
+  headroom = **512**. Raise them when you raise `custom_scripts_concurrency`, `custom_scripts_memory_mb` or
+  `custom_scripts_max_processes`; otherwise a run can hit the total before its own limit.
+- **Stopping runs: Docker vs native Linux.** Native Linux (`Delegate=yes`) gives the runner one cgroup per run: a run
+  that times out or exceeds its limits is ended with `cgroup.kill`, which takes every process it started, and the
+  per-run memory / process limits are exact (`memory.max`, `pids.max`). In Docker the container's cgroup is not
+  delegated, so the runner falls back to its **subreaper sweep**: it collects every process a run left behind
+  (including detached ones) and kills them until none is left, with `RLIMIT_DATA` / `RLIMIT_NPROC` as the per-run
+  limits and `mem_limit` / `pids_limit` as the hard totals; the container's init (`init: true`) ends everything when
+  the runner stops. The runner reports which mechanism it uses (`kill_mode`: `cgroup` or `subreaper`, and the
+  process / memory limit modes) in its self-test.
+- **How the app reaches the runner.** One Unix socket, `/run/netmon-runner/runner.sock`. Docker: the runner creates
+  it with mode 0666 in a 0755 directory it owns (UID 10002), in the volume `netmon-runner`, which the app mounts
+  read-only (it can connect, it can never replace the socket). Native: the socket unit creates it root:netmon 0660.
+  **The file mode is not the access control**: it only lets the app's `connect()` reach the socket. The runner reads
+  the connecting process's UID from the kernel (`SO_PEERCRED`, which a client cannot fake) and answers only the
+  app's UID (`NETMON_RUNNER_CLIENT_UID`: 10001 in Docker, the `netmon` user natively); any other UID gets no answer.
+  The app in turn checks the runner's identity before it uses it.
+- **The runner's environment holds no app configuration.** It refuses to run scripts when its own environment
+  contains `DATABASE_URL` or a variable whose name ends in `PASSWORD`, `SECRET`, `TOKEN` or `KEY` (self-check
+  `runner_env_clean`). The image sets two such variables (the app's `DATABASE_URL` and the Python base image's
+  public `GPG_KEY`), and Docker cannot remove a variable an image sets, so the compose service starts the runner
+  through `env -u DATABASE_URL -u GPG_KEY`.
+- **Docker: reserve UID 10002 for the runner on this host.** The per-run process limit counts every process of that
+  UID on the host, so another container or user with UID 10002 would share it.
+- Uninstalling (`uninstall.sh`, or removing the stack) never deletes the scripts directory.
+
+**Network.** A script can reach any host the runner's network allows; the app's outbound filter (egress settings)
+does not apply to what a script does. In Docker the runner has its own network `netmon-scripts`, a bridge with
+outbound access: **by default scripts have the same reach as the app** (owner decision, item 56), because most
+scripts check the same devices the app monitors. It is a separate network so it can be tightened without touching
+the app. Put one of these in `deploy/docker-compose.override.yml` and start with
+`-f deploy/docker-compose.yml -f deploy/docker-compose.override.yml --profile scripts` (after a network change:
+`… --profile scripts down`, then `up -d`):
+
+```yaml
+# 1. internal: no route out of the Docker network
+networks:
+  netmon-scripts:
+    internal: true
+```
+
+Cost: scripts reach no device, no host on your network, no internet and no outside DNS; only checks that need no
+network keep working. Use it when your scripts only compute or check local things.
+
+```yaml
+# 2. a network you created (docker network create ...), e.g. one that routes only to the device VLANs
+networks:
+  netmon-scripts:
+    external: true
+    name: monitoring-net
+```
+
+Cost: you create and maintain that network; scripts reach only what it routes to, so devices outside it fail. With a
+macvlan / ipvlan network the Docker host itself is not reachable from the runner.
+
+```yaml
+# 3. no network at all
+services:
+  script-runner:
+    networks: !reset []
+    network_mode: none
+```
+
+Cost: the strictest; a script cannot open any network connection (only loopback inside the container), so every
+script that checks a device fails. The runner still works: the app reaches it through the socket volume, not the
+network.
+
+Native Linux: restrict the service with `IPAddressDeny=any` and `IPAddressAllow=<networks>` in a drop-in
+(`systemctl edit netmon-script-runner.service`).
+
 ### Backup and restore
 
 The data is in PostgreSQL. Back it up with `pg_dump` in custom format. The data directory holds `secret.key` (if it
@@ -379,10 +470,11 @@ retries with conservative settings. If it still fails:
 | Path | Purpose |
 |---|---|
 | `../Dockerfile` | Multi-stage build: Node builds the SPA, Python installs `netmon`, and the slim runtime runs as uid 10001 |
-| `docker-compose.yml` | Production stack (`init` + `db` + `netmon`) |
+| `docker-compose.yml` | Production stack (`init` + `db` + `netmon`; `script-runner` with `--profile scripts`) |
 | `docker-compose.dev.yml` | Development DB only (localhost:5432, `netmon`/`netmon`) |
 | `.env.example` | Optional compose overrides |
 | `linux/install.sh`, `linux/uninstall.sh`, `linux/netmon.service` | Native Linux |
+| `linux/netmon-script-runner.socket`, `linux/netmon-script-runner.service` | Native Linux script runner (installed disabled) |
 | `windows/install.ps1`, `windows/uninstall.ps1` | Native Windows |
 | `certs/` | Corporate root CA certificates for TLS-inspecting networks (git-ignored; see `certs/README.md`) |
 | `import-ca-certs.sh` | Normalises `certs/*` into the system trust store (used by the Dockerfile and `install.sh`) |
@@ -544,6 +636,28 @@ NetworkMonitor אוסף flow export ב-**UDP 2055** ‏(NetFlow v5/v9 ו-IPFIX),
   `HTTPS_PROXY` / `NO_PROXY` בסביבת התהליך של האפליקציה: ב-Docker ב-`environment:`, בלינוקס `install.sh --https-proxy`
   (או `sudo -E` עם `HTTPS_PROXY`), ב-Windows `install.ps1 -HttpsProxy`. ה-proxy חייב לאפשר בקשות ארוכות (70 שניות
   ומעלה) ל-`api.telegram.org`.
+
+### חיישני סקריפט מותאמים ‏[infra-S8]
+
+סקריפטים של מנהל המערכת (תואמי Nagios plugin) רצים בשרת הניטור, **כבויים כברירת מחדל**. הם רצים בתהליך נפרד
+(script runner) עם זהות משלו: בלי גישה לנתוני האפליקציה (`secret.key`, סיסמת ה-DB), בלי גישה למסד הנתונים ובלי
+capabilities, והוא עונה רק לאפליקציה. רק מנהל מערכת ההפעלה מניח סקריפטים בשרת; אי אפשר להוסיף או לשנות סקריפט מהממשק.
+
+- **Docker:** ‏`docker compose -f deploy/docker-compose.yml --profile scripts up -d`. הסקריפטים ב-`/etc/netmon/scripts`
+  במחשב המארח (מחובר לקריאה בלבד), בבעלות root ולא ניתן לכתיבה ע"י group / others. ה-runner רץ כ-UID 10002 — יש
+  לשמור את ה-UID הזה ל-runner בלבד במחשב המארח.
+- **לינוקס:** ‏`sudo systemctl enable --now netmon-script-runner.socket`. ‏`install.sh` יוצר את `/etc/netmon/scripts`.
+- המגבלות לכל ריצה הן הגדרות באפליקציה; הסכום הקשיח לכל הריצות יחד: ‏`mem_limit` / `pids_limit` ב-Docker,
+  ‏`MemoryMax=` / `TasksMax=` בלינוקס. הסרת ההתקנה לעולם לא מוחקת את תיקיית הסקריפטים.
+- **רשת:** סקריפט יכול להגיע לכל יעד שהרשת של ה-runner מאפשרת; מסנן התעבורה היוצאת של האפליקציה לא חל עליו.
+  ב-Docker ל-runner רשת משלו (`netmon-scripts`, ‏bridge עם יציאה החוצה): **כברירת מחדל לסקריפטים אותו טווח הגעה כמו
+  לאפליקציה** (החלטת הבעלים, סעיף 56). אפשר להדק אותה ב-3 דרכים — `internal: true`, רשת חיצונית שיצרתם, או
+  `network_mode: none` — וכל אחת עולה בסקריפטים שצריכים להגיע למכשירים; פירוט ודוגמאות בחלק האנגלי.
+- **גישה ל-runner:** ה-socket ב-Docker במצב 0666 (בלינוקס root:netmon 0660), אבל לא הרשאות הקובץ קובעות מי מדבר
+  איתו: ה-runner קורא את ה-UID של התהליך המתחבר מהקרנל (`SO_PEERCRED`) ועונה רק ל-UID של האפליקציה.
+- **עצירת ריצות:** בלינוקס (systemd, ‏`Delegate=yes`) לכל ריצה cgroup משלה ו-`cgroup.kill`; ב-Docker אין האצלת
+  cgroup, וה-runner עובר ל-subreaper sweep (אוסף והורג כל תהליך שריצה השאירה). ה-runner מדווח איזה מנגנון פעיל
+  (`kill_mode`).
 
 ### גיבוי ושחזור
 

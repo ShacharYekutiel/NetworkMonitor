@@ -5,7 +5,7 @@ import { Layout } from './components/Layout';
 import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
 import { AccountPage } from './pages/AccountPage';
-import { DashboardPage } from './pages/Dashboard';
+import { DashRoutes, HomeRoute } from './pages/dash/DashRoutes';
 import { DevicePage } from './pages/DevicePage';
 import { DiscoveryPage } from './pages/DiscoveryPage';
 import { ScanPage } from './pages/ScanPage';
@@ -23,6 +23,7 @@ import { TopologyPage } from './pages/TopologyPage';
 import { FindPage } from './pages/FindPage';
 import { LogsPage } from './pages/LogsPage';
 import { AuditPage } from './pages/AuditPage';
+import { OperationsPage } from './pages/OperationsPage';
 import { TokensPage } from './pages/TokensPage';
 import { ConfigBackupsPage } from './pages/ConfigBackupsPage';
 import { FlowsPage } from './pages/FlowsPage';
@@ -36,6 +37,8 @@ import { IncidentPage } from './pages/IncidentPage';
 import { DigestPage } from './pages/DigestPage';
 import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
 import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
+import { VmListRoute } from './pages/infra/VmListPage';
+import { ServersPrivilegesRoute } from './pages/infra/ServersPrivilegesPage';
 
 /** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
 function Forbidden() {
@@ -111,7 +114,9 @@ export function AppRoutes() {
       {/* [3] outside the app shell */}
       <Route path="/ack" element={<AckPage />} />
       <Route element={<Layout />}>
-        <Route index element={<DashboardPage />} />
+        {/* [dash-D1] today's page while `dashboards` is OFF; the builder's routes */}
+        <Route index element={<HomeRoute />} />
+        <Route path="dashboards/*" element={<DashRoutes />} />
         <Route path="groups/:id" element={<GroupPage />} />
         <Route path="devices/:id" element={<DevicePage />} />
         <Route path="sensors/:id" element={<SensorPage />} />
@@ -126,12 +131,19 @@ export function AppRoutes() {
         <Route path="find" element={<FindPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="tokens" element={<TokensPage />} />
+        {/* [ops] My operations: every role, own operations only */}
+        <Route path="operations" element={<OperationsPage />} />
+        <Route path="operations/:id" element={<OperationsPage />} />
         {/* [3] */}
         <Route path="config-backups" element={<ConfigBackupsPage />} />
         <Route path="flows" element={<FlowsPage />} />
         <Route path="new-devices" element={<NewDevicesPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="reports/runs/:id" element={<ReportRunPage />} />
+        {/* [infra-S1] the VM list; the feature-off page while `infra_virtualization` is OFF */}
+        <Route path="infra/vms" element={<VmListRoute />} />
+        {/* [infra-S3] Windows servers whose account rights need attention (bulk accept) */}
+        <Route path="infra/servers" element={<ServersPrivilegesRoute />} />
         {/* [3b] assistant (admins only) */}
         {(['assistant', 'assistant/c/:id'] as const).map((p) => (
           <Route

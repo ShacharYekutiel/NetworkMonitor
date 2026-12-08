@@ -1,4 +1,6 @@
 // Stale-closure race: Save right after the stored SSO settings appear must send what the form shows.
+// [1.9] A save sends only the fields the user changed: straight after the load nothing changed, so
+// the body is empty (never the empty values of the form before the load).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import i18n from '../../i18n';
@@ -75,7 +77,7 @@ function setup(late: 'kerberos' | 'oidc') {
 const submitOf = (el: Element | null) =>
   (el?.closest('form')?.querySelector('button[type="submit"]') as HTMLElement | null) ?? null;
 
-describe('SSO settings: Save straight after load sends the loaded values', () => {
+describe('SSO settings: Save straight after load sends no empty / stale values', () => {
   it('Kerberos keeps the realms and the auto-login choice', async () => {
     const calls = setup('oidc');
     const realms = () => screen.queryByDisplayValue('CORP.EXAMPLE');
@@ -86,7 +88,7 @@ describe('SSO settings: Save straight after load sends the loaded values', () =>
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = calls.find((c) => c.method === 'PUT')!;
     expect(put.url).toBe('/api/sso/kerberos');
-    expect(put.body).toEqual({ realms: ['CORP.EXAMPLE'], auto_login: false });
+    expect(put.body).toEqual({});
   });
 
   it('OIDC keeps tenant, client, role source and role values', async () => {
@@ -99,14 +101,6 @@ describe('SSO settings: Save straight after load sends the loaded values', () =>
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     const put = calls.find((c) => c.method === 'PUT')!;
     expect(put.url).toBe('/api/sso/oidc');
-    expect(put.body).toEqual({
-      tenant_id: oidc.tenant_id,
-      client_id: oidc.client_id,
-      client_secret_expires_at: '2027-06-30',
-      role_source: 'groups',
-      admin_values: ['netmon-admins'],
-      viewer_values: ['netmon-viewers'],
-      button_label: 'Corporate login',
-    });
+    expect(put.body).toEqual({});
   });
 });

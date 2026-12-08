@@ -46,9 +46,9 @@ describe('[1.2.1] repetitive traps card', () => {
     fireEvent.click(save);
     await waitFor(() => expect(f).toHaveBeenCalled());
     const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    // [1.9] only the changed keys (the keep count was not touched)
     expect(JSON.parse(String(init.body))).toEqual({
       trap_collapse_enabled: true,
-      trap_collapse_keep: 10,
       trap_collapse_oids: ['1.3.6.1.2.1.192.0.1'],
     });
   });

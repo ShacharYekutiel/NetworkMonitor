@@ -2,6 +2,8 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
 import he from './locales/he.json';
+import infraEn from './locales/infra.en.json'; // [dash-D1] infra line strings, under `infra.*`
+import infraHe from './locales/infra.he.json';
 import type { Language } from '../api/types';
 
 export const LANG_KEY = 'netmon.lang';
@@ -38,7 +40,10 @@ export function setLanguage(lang: Language, persist = true): void {
 const initial = storedLanguage() ?? 'en';
 
 void i18n.use(initReactI18next).init({
-  resources: { en: { translation: en }, he: { translation: he } },
+  resources: {
+    en: { translation: { ...en, infra: infraEn } },
+    he: { translation: { ...he, infra: infraHe } },
+  },
   lng: initial,
   fallbackLng: 'en',
   interpolation: { escapeValue: false },

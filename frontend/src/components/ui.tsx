@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { ChevronIcon, XIcon } from './icons';
 import { CHECKBOX } from './kit';
-import { errorMessage, type ErrorContext } from '../lib/errors';
+import { errorMessage, remoteErrorL10n, type ErrorContext } from '../lib/errors';
 
 export function cx(...c: (string | false | null | undefined)[]): string {
   return c.filter(Boolean).join(' ');
@@ -268,14 +268,16 @@ export function ErrorBox({
   /** [1.7.0] a custom translation of the error (e.g. `connTestErrorMessage`) */
   format?: (t: TFunction, error: unknown) => string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!error) return null;
   return (
     <div
       role="alert"
       className={cx('rounded-lg bg-status-down-soft px-4 py-3 text-[14.5px] text-ink', className)}
     >
-      {format ? format(t, error) : errorMessage(t, error, context)}
+      {format
+        ? format(t, error)
+        : remoteErrorL10n(error, i18n.language) || errorMessage(t, error, context)}
     </div>
   );
 }
@@ -621,8 +623,13 @@ export const th =
   'whitespace-nowrap border-b border-line px-3.5 pb-2.5 pt-3 text-start text-[12.5px] font-medium text-ink-muted first:ps-5 last:pe-5';
 export const td =
   'border-b border-line px-3.5 py-3 align-middle transition-colors first:ps-5 last:pe-5';
-/** A selected table row (prototype .tbl tr.sel) and a row with an error (tr.bad). */
-export const TR_SELECTED = '[&>td]:bg-chip';
+/**
+ * A selected table row (prototype .tbl tr.sel) and a row with an error (tr.bad). The selection tint
+ * (the translucent --chip) is laid over each cell's own background as an image, never in place of
+ * it: a pinned (sticky, opaque) actions cell stays opaque, so the columns scrolling under it do not
+ * show through its buttons (owner test round, release-infra f4763057: the VM list's Promote).
+ */
+export const TR_SELECTED = '[&>td]:bg-[image:linear-gradient(var(--chip),var(--chip))]';
 export const TR_BAD = '[&>td]:bg-status-down-soft';
 
 /** Left-to-right isolate for numbers, IPs, hostnames and URLs inside RTL text. */
@@ -681,6 +688,17 @@ export function tabClass(on: boolean): string {
 /** The track of a segmented control / tab row. */
 export const SEG_TRACK =
   'inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-[11px] bg-chip p-[3px] [scrollbar-width:none]';
+
+/**
+ * The track of a segmented choice whose options can outnumber its width (e.g. kinds that grow with
+ * the infra switches): the options wrap onto more lines instead of scrolling behind a hidden
+ * scrollbar, so none is ever clipped. Use with `SEG_WRAP_OPTION`.
+ */
+export const SEG_WRAP_TRACK =
+  'inline-flex max-w-full flex-wrap gap-0.5 self-start rounded-[11px] bg-chip p-[3px]';
+/** An option of `SEG_WRAP_TRACK`: moves to the next line whole; only a label wider than the
+ * track breaks inside its own button. */
+export const SEG_WRAP_OPTION = 'h-auto min-h-7 max-w-full whitespace-normal py-1 text-start';
 
 /** A tab of a wrapping tablist (many tabs, e.g. Settings): a chip; the selected one is ink. */
 export function wrapTabClass(on: boolean): string {

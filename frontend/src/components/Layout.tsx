@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
+import { RouteErrorBoundary } from './AppErrorBoundary';
 import { useTranslation } from 'react-i18next';
 import { DOCK_MIN_WIDTH, useMinWidth } from '../hooks/media';
 import { useSensorTypes } from '../hooks/queries';
+import { useAllValuesClaim } from '../hooks/useDashboardData';
+import { declaresOwnValues } from '../lib/dashLive';
 import { useAccountPref } from '../hooks/prefs';
 import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
 import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
+import { LoadBanner } from './infra/LoadBanner';
 import { MenuPanel } from './shell/MenuPanel';
-import { ReportButton } from './shell/ReportButton';
+import { OperationToasts } from './operations/OperationToasts';
+import { FAB_CLEARANCE, ReportButton } from './shell/ReportButton';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
@@ -54,6 +59,9 @@ export function Layout() {
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const [open, setOpen] = useState(false);
+  // [dash-D1] value interest on the shared socket (architecture § IT.2.4): every page but a
+  // dashboard view, and the tree while it is visible, render values they did not declare
+  useAllValuesClaim(!declaresOwnValues(location.pathname) || pinned || open);
   const [tabPref, setTabPref] = useAccountPref<MenuTab>('menu.tab', 'screens', {
     normalize: asMenuTab,
     legacy: { read: () => legacyMenuTab(), write: (t) => writeMenuTab(t) },
@@ -160,20 +168,30 @@ export function Layout() {
             <div className="print:hidden">
               <GlobalMaintenanceBanner />
             </div>
+            {/* [infra-F0] F0-F3 banner slot: monitoring load (admins, while an infra area is ON) */}
+            <div className="px-4 print:hidden sm:px-6">
+              <LoadBanner />
+            </div>
             <div
               ref={pageRef}
               className={cx(
-                'pb-16 pt-2 print:max-w-none print:p-0',
+                // [net-next] the bottom safe area keeps the last actions clear of the report button
+                FAB_CLEARANCE,
+                'pt-2 print:max-w-none print:p-0',
                 // pinned: the column fills the space next to the menu with 36px gutters (§ 6b)
                 pinned ? 'px-9' : 'mx-auto max-w-page px-6',
               )}
             >
-              <Outlet />
+              <RouteErrorBoundary>
+                <Outlet />
+              </RouteErrorBoundary>
             </div>
           </main>
           <TopBar menuId={MENU_ID} menuOpen={open || pinned} onMenu={onMenu} />
           {/* [1.8.1] report a bug / request a feature (under the menu sheet, drawers, toasts) */}
           <ReportButton />
+          {/* [ops] completion toasts of my operations (renders nothing itself) */}
+          <OperationToasts />
           {!pinned && (
             <>
               <div

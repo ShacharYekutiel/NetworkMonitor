@@ -15,6 +15,9 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import text
+
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.ports import runner
 from netmon.ports.eligibility import DeviceFlags, load_flags
 
@@ -106,9 +109,53 @@ class PortInventory:
             "run", device_id, lambda: runner.run_device(self.rt, device_id, trigger), front
         )
 
-    def refresh(self, device_id: int) -> asyncio.Future[Any]:
-        """Manual refresh: queued at the front (RefreshRunningError when one is queued/active)."""
-        return self.submit_run(device_id, "manual", front=True)
+    def refresh(self, device_id: int, op: Any = None) -> asyncio.Future[Any]:
+        """Manual refresh: queued at the front (RefreshRunningError when one is queued/active).
+        [ops] `op`: finished from the run's future (ok -> succeeded, else failed)."""
+        fut = self.submit_run(device_id, "manual", front=True)
+        if op:
+            fut.add_done_callback(lambda f: self.rt.spawn(self._finish_op(op, device_id, f)))
+        return fut
+
+    async def _finish_op(self, op: Any, device_id: int, fut: asyncio.Future[Any]) -> None:
+        if fut.cancelled():  # stopped: the stopping service stores it as interrupted
+            await ops_hooks.finish(op, "failed", error_code="subsystem", error="Cancelled")
+            return
+        payload = fut.result()
+        if isinstance(payload, dict) and payload.get("ok"):
+            await ops_hooks.finish(op, "succeeded")
+            return
+        if payload is None:  # an unexpected error (logged by the job)
+            await ops_hooks.finish(op, "failed", error_code="internal")
+            return
+        error = None
+        try:
+            async with self.rt.sessionmaker() as session:
+                error = (
+                    await session.execute(
+                        text("SELECT error FROM port_inventory_status WHERE device_id = :d"),
+                        {"d": device_id},
+                    )
+                ).scalar_one_or_none()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Cannot read the port inventory error of device %s: %s", device_id, exc)
+        if error is None and not await self._device_exists(device_id):
+            await ops_hooks.finish(op, "failed", error_code="target_gone")
+            return
+        await ops_hooks.finish(
+            op, "failed", error_code="subsystem", error=error or "Port inventory failed"
+        )
+
+    async def _device_exists(self, device_id: int) -> bool:
+        try:
+            async with self.rt.sessionmaker() as session:
+                return (
+                    await session.execute(
+                        text("SELECT 1 FROM devices WHERE id = :d"), {"d": device_id}
+                    )
+                ).first() is not None
+        except Exception:  # noqa: BLE001
+            return True
 
     def mark_due(self, device_id: int) -> None:
         """A flag change makes the device due at once (next pass)."""

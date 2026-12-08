@@ -169,10 +169,12 @@ export function formatRelative(iso: string | null | undefined, now: number = Dat
   const diff = Math.round((t - now) / 1000);
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
   const abs = Math.abs(diff);
-  if (abs < 60) return rtf.format(diff, 'second');
-  if (abs < 3600) return rtf.format(Math.round(diff / 60), 'minute');
-  if (abs < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
-  return rtf.format(Math.round(diff / 86400), 'day');
+  // CLDR's Hebrew one/two patterns carry a literal count ("לפני דקה (1)", "לפני שעתיים (2)"): drop it.
+  const fmt = (v: number, u: Intl.RelativeTimeFormatUnit) => rtf.format(v, u).replace(/\s*\(\d+\)/, '');
+  if (abs < 60) return fmt(diff, 'second');
+  if (abs < 3600) return fmt(Math.round(diff / 60), 'minute');
+  if (abs < 86400) return fmt(Math.round(diff / 3600), 'hour');
+  return fmt(Math.round(diff / 86400), 'day');
 }
 
 /** Used % of an hrStorage row; null (shown as "—") when size or used is unknown or size is 0. */

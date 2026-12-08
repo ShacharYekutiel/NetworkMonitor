@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { endpoints, qk } from '../../api/endpoints';
@@ -35,8 +35,14 @@ import {
 } from '../../lib/treeMove';
 import { AlertIcon, FolderIcon, ServerIcon } from '../icons';
 import { RADIO } from '../kit';
-import { useToast } from '../toast';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from '../operations/OperationDialog';
+import { operationErrorMessage } from '../../lib/operations';
 import { Button, cx, Input, Modal, Spinner } from '../ui';
+import { useMoveWarnings } from '../../hooks/moveWarnings';
 
 /** The drag in progress (dragged in this window; other drags are ignored). */
 export type TreeDrag = { refs: MoveRef[]; over: string | null; ok: boolean };
@@ -104,6 +110,9 @@ function moveError(t: TFunction, e: unknown, ix: MoveIndex): string {
   }
   if (isApiError(e) && e.code === 'validation_error')
     return `${t('treeMove.errors.changed')} ${errorMessage(t, e)}`;
+  // [ops] the operation's own refusals (too_many_operations, …) in their words
+  if (isApiError(e) && t(`operations.apiError.${e.code}`, { defaultValue: '' }))
+    return operationErrorMessage(t, e);
   return errorMessage(t, e, { deviceName: (id) => ix.devices.get(id)?.device.name });
 }
 
@@ -112,7 +121,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
   const tree = useTree();
   const qc = useQueryClient();
-  const toast = useToast();
+  const moveWarnings = useMoveWarnings(); // [infra-S7] NL-V 5, from the tree.move operation
   const [selection, setSel] = useState<ReadonlySet<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [drag, setDragState] = useState<TreeDrag | null>(null);
@@ -229,22 +238,22 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
     revealer.current = fn;
   }, []);
 
-  const move = useMutation({
-    mutationFn: (s: { refs: MoveRef[]; target: number | null }) =>
-      endpoints.treeMove(moveBody(ixRef.current, s.refs, s.target)),
-    onSuccess: (r, s) => {
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: qk.dashboard });
-      void qc.invalidateQueries({ queryKey: ['devices'] });
-      void qc.invalidateQueries({ queryKey: ['device'] });
-      void qc.invalidateQueries({ queryKey: ['groups'] });
-      void qc.invalidateQueries({ queryKey: ['group'] });
-      void qc.invalidateQueries({ queryKey: ['overview-map'] });
-      if (r.target_group_id !== null) revealer.current?.([r.target_group_id]);
+  // [ops] the move is one tree.move operation (all or nothing, no ceiling); the dialog shows its
+  // progress and "Continue in background"; the old onSuccess runs when it finishes
+  const moveTarget = useRef<number | null>(null);
+  const move = useOperationDialog(step?.kind === 'confirm', (op) => {
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: qk.dashboard });
+    void qc.invalidateQueries({ queryKey: ['devices'] });
+    void qc.invalidateQueries({ queryKey: ['device'] });
+    void qc.invalidateQueries({ queryKey: ['groups'] });
+    void qc.invalidateQueries({ queryKey: ['group'] });
+    void qc.invalidateQueries({ queryKey: ['overview-map'] });
+    if (op.state === 'succeeded') {
+      if (moveTarget.current !== null) revealer.current?.([moveTarget.current]);
       setSel(new Set());
-      setStep(null);
-      toast.push('success', t('treeMove.done', { target: targetName(t, ixRef.current, s.target) }));
-    },
+    }
+    moveWarnings(op); // the same notice as a direct move (nothing when it carries none)
   });
 
   const value = useMemo<TreeMoveApi>(
@@ -282,10 +291,7 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  const close = () => {
-    move.reset();
-    setStep(null);
-  };
+  const close = () => setStep(null);
 
   return (
     <Ctx.Provider value={value}>
@@ -304,10 +310,27 @@ export function TreeMoveProvider({ children }: { children: ReactNode }) {
           ix={ix}
           refs={step.refs}
           target={step.target}
-          busy={move.isPending}
+          busy={move.pending}
           error={move.error ? moveError(t, move.error, ix) : null}
           onClose={close}
-          onConfirm={() => move.mutate({ refs: step.refs, target: step.target })}
+          onConfirm={() => {
+            moveTarget.current = step.target;
+            move.run(
+              'tree.move',
+              moveBody(ixRef.current, step.refs, step.target) as unknown as Record<string, unknown>,
+            );
+          }}
+          progress={
+            move.op && (
+              <DialogProgress
+                dialog={move}
+                onClose={close}
+                resultText={() =>
+                  t('treeMove.done', { target: targetName(t, ixRef.current, step.target) })
+                }
+              />
+            )
+          }
         />
       )}
     </Ctx.Provider>
@@ -324,6 +347,7 @@ function MoveConfirm({
   error,
   onClose,
   onConfirm,
+  progress,
 }: {
   ix: MoveIndex;
   refs: MoveRef[];
@@ -332,6 +356,8 @@ function MoveConfirm({
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
+  /** [ops] the started move's progress: replaces the confirmation */
+  progress?: ReactNode;
 }) {
   const { t } = useTranslation();
   const items = normalizeMove(ix, refs);
@@ -344,6 +370,8 @@ function MoveConfirm({
     retry: false,
     staleTime: 0,
     gcTime: 0,
+    // [ops] once the move started the preview is not asked again (the tree changes under it)
+    enabled: !progress,
   });
   const shownError = error ?? (preview.error ? moveError(t, preview.error, ix) : null);
   return (
@@ -356,53 +384,61 @@ function MoveConfirm({
       })}
       onClose={onClose}
       footer={
-        <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button
-            variant="primary"
-            busy={busy}
-            disabled={!preview.data}
-            onClick={onConfirm}
-            data-testid="move-confirm-ok"
-          >
-            {t('treeMove.move')}
-          </Button>
-        </>
+        progress ? (
+          <DialogProgressFooter onClose={onClose} />
+        ) : (
+          <>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={!preview.data}
+              onClick={onConfirm}
+              data-testid="move-confirm-ok"
+            >
+              {t('treeMove.move')}
+            </Button>
+          </>
+        )
       }
     >
-      <ul className="m-0 grid list-none gap-1 p-0 text-sm" data-testid="move-confirm-items">
-        {listed.map((r) => (
-          <li key={refKey(r)} className="flex min-w-0 items-center gap-2">
-            {r.kind === 'group' ? (
-              <FolderIcon size={14} className="shrink-0 text-ink-subtle" />
-            ) : (
-              <ServerIcon size={14} className="shrink-0 text-ink-subtle" />
+      {progress ?? (
+        <>
+          <ul className="m-0 grid list-none gap-1 p-0 text-sm" data-testid="move-confirm-items">
+            {listed.map((r) => (
+              <li key={refKey(r)} className="flex min-w-0 items-center gap-2">
+                {r.kind === 'group' ? (
+                  <FolderIcon size={14} className="shrink-0 text-ink-subtle" />
+                ) : (
+                  <ServerIcon size={14} className="shrink-0 text-ink-subtle" />
+                )}
+                <bdi className="min-w-0 truncate font-medium">{refName(ix, r)}</bdi>
+              </li>
+            ))}
+            {items.length > listed.length && (
+              <li className="text-ink-muted">
+                {t('treeMove.andMore', { count: items.length - listed.length })}
+              </li>
             )}
-            <bdi className="min-w-0 truncate font-medium">{refName(ix, r)}</bdi>
-          </li>
-        ))}
-        {items.length > listed.length && (
-          <li className="text-ink-muted">
-            {t('treeMove.andMore', { count: items.length - listed.length })}
-          </li>
-        )}
-      </ul>
-      <p className="m-0 mt-3 text-[13.5px] text-ink-muted" data-testid="move-confirm-hint">
-        {t('treeMove.inheritHint')}
-      </p>
-      {preview.isLoading && (
-        <p className="m-0 mt-3 flex items-center gap-2 text-[13.5px] text-ink-muted">
-          <Spinner className="h-3.5 w-3.5" /> {t('treeMove.checking')}
-        </p>
-      )}
-      {preview.data && <MoveEffects effects={preview.data.effects} />}
-      {shownError && (
-        <div
-          role="alert"
-          className="mt-3 rounded-lg bg-status-down-soft px-4 py-3 text-[14.5px] text-ink"
-        >
-          {shownError}
-        </div>
+          </ul>
+          <p className="m-0 mt-3 text-[13.5px] text-ink-muted" data-testid="move-confirm-hint">
+            {t('treeMove.inheritHint')}
+          </p>
+          {preview.isLoading && (
+            <p className="m-0 mt-3 flex items-center gap-2 text-[13.5px] text-ink-muted">
+              <Spinner className="h-3.5 w-3.5" /> {t('treeMove.checking')}
+            </p>
+          )}
+          {preview.data && <MoveEffects effects={preview.data.effects} />}
+          {shownError && (
+            <div
+              role="alert"
+              className="mt-3 rounded-lg bg-status-down-soft px-4 py-3 text-[14.5px] text-ink"
+            >
+              {shownError}
+            </div>
+          )}
+        </>
       )}
     </Modal>
   );

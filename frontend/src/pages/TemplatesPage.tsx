@@ -1,16 +1,27 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type { TFunction } from 'i18next';
 import type {
   DeviceTemplate,
+  DeviceTemplateListItem,
   TemplateEntry,
   TemplateLibraryStatus,
   TemplateLoadError,
 } from '../api/types';
+import { isSchema1Template } from '../api/types';
 import { AlertIcon, ChevronIcon, RefreshIcon } from '../components/icons';
-import { TemplateDraftButton } from '../components/assistant/TemplateDraftWizard';
+import {
+  TemplateDraftButton,
+  TemplateDraftWizard,
+  WalkResult,
+} from '../components/assistant/TemplateDraftWizard';
+import { endpoints3b, qk3b } from '../api/endpoints3b';
+import type { SnmpWalk } from '../api/types3b';
+import { useLiveMessages } from '../hooks/live';
+import { useAiFeature } from '../components/assistant/common';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
 import {
   Button,
@@ -20,6 +31,7 @@ import {
   Empty,
   ErrorBox,
   Loading,
+  Modal,
   Notice,
   PageHeader,
   TAG,
@@ -27,6 +39,17 @@ import {
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { formatDateTime } from '../lib/format';
+// [infra-F0] F0-F2 (shared: filter + buttons + the schema-2 card)
+import { serviceInfo } from '../api/infra';
+import { ImportTemplateButton } from '../components/infra/templates/ImportTemplate';
+import { ServiceTemplateCard } from '../components/infra/templates/ServiceTemplateCard';
+import {
+  filterTemplates,
+  hasServiceTemplates,
+  serviceTemplateCount,
+  TemplateFilter,
+  type TemplateFilterValue,
+} from '../components/infra/templates/TemplateFilter';
 import {
   describeEntry,
   describeMatch,
@@ -140,6 +163,9 @@ function entryShort(e: TemplateEntry, lang: string, t: TFunction): string {
 
 /** Template card (prototype templates: name + tag, the sensors in one grey line, version); the
  * match rules and every entry open under "Details". */
+/** Sort key: a schema-2 summary has no `priority` (it sorted as NaN before; now 0, then by id). */
+const prio = (x: DeviceTemplateListItem) => (isSchema1Template(x) ? x.priority : 0);
+
 function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
@@ -238,6 +264,73 @@ function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) 
   );
 }
 
+/**
+ * [ops] `/templates?walk=:id` (the result route of an assistant.template_walk operation): the walk's
+ * result, live while it runs, with its Cancel; Close drops the parameter.
+ */
+export function WalkResultDialog({
+  id,
+  onClose,
+  onDraft,
+}: {
+  id: number;
+  onClose: () => void;
+  /** "Draft a template from this walk" (only offered when the walk can be drafted from) */
+  onDraft?: () => void;
+}) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const walk = useQuery({
+    queryKey: qk3b.walk(id),
+    queryFn: () => endpoints3b.walk(id),
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 2000 : false),
+  });
+  useLiveMessages(['walk.update'], (m) => {
+    if (m.type !== 'walk.update' || m.data.walk.id !== id) return;
+    if (m.data.walk.status === 'running')
+      qc.setQueryData<SnmpWalk>(qk3b.walk(id), (old) => ({ ...old, ...m.data.walk }));
+    else void qc.invalidateQueries({ queryKey: qk3b.walk(id) });
+  });
+  const cancel = useMutation({
+    mutationFn: () => endpoints3b.cancelWalk(id),
+    onSuccess: (w) => qc.setQueryData(qk3b.walk(w.id), w),
+  });
+  const w = walk.data;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('opsHistory.walkTitle')}
+      testId="walk-result-dialog"
+      wide
+      footer={
+        <>
+          {w?.status === 'running' && (
+            <Button variant="danger" busy={cancel.isPending} onClick={() => cancel.mutate()}>
+              {t('tdraft.cancelWalk')}
+            </Button>
+          )}
+          {onDraft && w && (w.status === 'ok' || w.status === 'partial') && (
+            <Button onClick={onDraft} data-testid="walk-draft">
+              {t('opsHistory.walkDraft')}
+            </Button>
+          )}
+          <Button variant="primary" onClick={onClose}>
+            {t('common.close')}
+          </Button>
+        </>
+      }
+    >
+      {walk.isLoading && <Loading />}
+      <ErrorBox error={walk.error ?? cancel.error} />
+      {w && <WalkResult walk={w} />}
+      {w && w.status !== 'running' && !onDraft && (
+        <p className="mt-3 text-xs text-ink-muted">{t('opsHistory.walkHint')}</p>
+      )}
+    </Modal>
+  );
+}
+
 export function TemplatesPage() {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
@@ -256,11 +349,27 @@ export function TemplatesPage() {
       void qc.invalidateQueries({ queryKey: ['deviceTemplate'] });
     },
   });
-  const items = q.data
-    ? [...q.data.items].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+  const [filter, setFilter] = useState<TemplateFilterValue>('all');
+  const all = q.data
+    ? [...q.data.items].sort((a, b) => prio(b) - prio(a) || a.id.localeCompare(b.id))
     : [];
+  const withService = hasServiceTemplates(all);
+  const items = withService ? filterTemplates(all, filter) : all;
   const groups = groupByVendor(items);
   const lib = q.data?.library;
+  // [ops] ?walk=:id reopens a walk's result (from My operations)
+  const [params, setParams] = useSearchParams();
+  const walkId = Number(params.get('walk'));
+  const draftsOn = useAiFeature('ai_template_drafts');
+  const [draftWalk, setDraftWalk] = useState<number | null>(null);
+  const closeWalk = () =>
+    setParams(
+      (p) => {
+        p.delete('walk');
+        return p;
+      },
+      { replace: true },
+    );
 
   return (
     <div className="space-y-4">
@@ -272,6 +381,7 @@ export function TemplatesPage() {
           isAdmin && (
             <>
               <TemplateDraftButton />
+              <ImportTemplateButton />
               <Button busy={reload.isPending} onClick={() => reload.mutate()}>
                 <RefreshIcon size={14} /> {t('templates.reload')}
               </Button>
@@ -279,6 +389,23 @@ export function TemplatesPage() {
           )
         }
       />
+      {isAdmin && Number.isInteger(walkId) && walkId > 0 && (
+        <WalkResultDialog
+          id={walkId}
+          onClose={closeWalk}
+          onDraft={
+            draftsOn
+              ? () => {
+                  setDraftWalk(walkId);
+                  closeWalk();
+                }
+              : undefined
+          }
+        />
+      )}
+      {draftWalk !== null && (
+        <TemplateDraftWizard initialWalkId={draftWalk} onClose={() => setDraftWalk(null)} />
+      )}
       {q.isLoading && <Loading />}
       <ErrorBox error={q.error} />
       <ErrorBox error={reload.error} />
@@ -292,17 +419,24 @@ export function TemplatesPage() {
         </Notice>
       )}
       {lib && isAdmin && <ErrorsPanel errors={lib.errors} />}
+      {/* [infra-S1] S1-F8: the service templates' own count (the library line counts device templates) */}
+      {withService && (
+        <TemplateFilter value={filter} onChange={setFilter} count={serviceTemplateCount(all)} />
+      )}
       {q.data && !items.length && <Empty>{t('templates.none')}</Empty>}
       {/* prototype .three: one grid of cards, by vendor (the vendor above each name) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {groups.flatMap((g) =>
-          g.items.map((tpl) => (
-            <TemplateCard
-              key={tpl.id}
-              tpl={tpl}
-              vendor={g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric')}
-            />
-          )),
+          g.items.map((tpl) => {
+            const vendor = g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric');
+            const info = serviceInfo(tpl);
+            // a schema-2 summary has no entries / match (api.md [infra-F0]): only its own card
+            return isSchema1Template(tpl) ? (
+              <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
+            ) : info ? (
+              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
+            ) : null;
+          }),
         )}
       </div>
     </div>

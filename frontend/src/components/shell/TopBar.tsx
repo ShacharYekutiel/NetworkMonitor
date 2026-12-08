@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/auth';
 import { parseSearchInput } from '../../lib/ports';
 import { LanguageSwitcher, ThemeToggle } from '../Controls';
-import { KeyIcon, LogoutIcon, MenuIcon, SearchIcon, UsersIcon } from '../icons';
+import { ActivityIcon, KeyIcon, LogoutIcon, MenuIcon, SearchIcon, UsersIcon } from '../icons';
+import { OperationsButton } from '../operations/OperationsButton';
 import { cx } from '../ui';
 import { Island } from './Island';
 
@@ -163,6 +164,10 @@ function UserMenu() {
           <Link to="/tokens" role="menuitem" onClick={() => setOpen(false)} className={item}>
             <KeyIcon size={15} /> {t('nav.tokens')}
           </Link>
+          {/* [ops] the history of my operations */}
+          <Link to="/operations" role="menuitem" onClick={() => setOpen(false)} className={item}>
+            <ActivityIcon size={15} className="rtl:-scale-x-100" /> {t('operations.title')}
+          </Link>
           <hr className="mx-1 my-1 border-0 border-t border-line" />
           <button
             type="button"
@@ -209,6 +214,8 @@ export function TopBar({
       <Island />
       <div className="flex items-center gap-0.5 justify-self-end sm:gap-1.5">
         <QuickSearch />
+        {/* [ops] My operations: always shown to every signed-in user */}
+        <OperationsButton />
         <LanguageSwitcher compact />
         <ThemeToggle />
         <button

@@ -52,7 +52,7 @@ test('viewer sees no admin navigation or write buttons', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   await expect(page.getByRole('button', { name: /viewer1/ })).toContainText('Viewer');
   const nav = await menuNav(page);
-  await expect(nav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Overview' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Events' })).toBeVisible();
   for (const name of ['Notifications', 'Settings', 'Users']) {
     await expect(nav.getByRole('link', { name })).toHaveCount(0);

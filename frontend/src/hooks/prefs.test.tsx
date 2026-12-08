@@ -13,7 +13,7 @@ import { AuthProvider, useAuth } from './auth';
 import { useAccountPref, useLogsLive } from './prefs';
 import { THEME_HINT_KEY, THEME_KEY, ThemeProvider, useTheme } from './theme';
 
-type Call = { method: string; body: unknown };
+type Call = { method: string; url: string; body: unknown };
 
 let account: Record<string, unknown>;
 let userId: number;
@@ -34,6 +34,18 @@ const me = () => ({
   },
 });
 
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** RFC 7386, as the server applies it */
+function mergePatch(target: unknown, patch: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = isObj(target) ? { ...target } : {};
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>))
+    if (v === null) delete out[k];
+    else out[k] = isObj(v) ? mergePatch(out[k], v) : v;
+  return out;
+}
+
 function stub() {
   vi.stubGlobal(
     'fetch',
@@ -49,13 +61,17 @@ function stub() {
       if (url.startsWith('/api/setup/status')) return json(200, { setup_required: false });
       if (url.startsWith('/api/auth/logout')) return new Response(null, { status: 204 });
       if (url.startsWith('/api/auth/me')) {
-        calls.push({ method, body });
+        calls.push({ method, url, body });
         if (method === 'PATCH') {
           if (failPatch)
             return json(500, { error: { code: 'internal_error', message: 'x', details: null } });
-          for (const [k, v] of Object.entries((body as { preferences: object }).preferences))
-            if (v === null) delete account[k];
-            else account[k] = v;
+          const p = (body as { preferences: Record<string, unknown> }).preferences;
+          // [1.9] /api/auth/me/preferences: a JSON merge patch; /api/auth/me: a value per key
+          if (url.startsWith('/api/auth/me/preferences')) account = mergePatch(account, p);
+          else
+            for (const [k, v] of Object.entries(p))
+              if (v === null) delete account[k];
+              else account[k] = v;
         }
         return json(200, me());
       }
@@ -476,5 +492,117 @@ describe('[prefs] useAccountPref', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('button')).toHaveTextContent('true');
     expect(localStorage.getItem('netmon.topology.stale')).toBe('true');
+  });
+});
+
+// [1.9] Owner decision 9: a change sends only the changed key, and of an object value only the
+// changed fields (PATCH /api/auth/me/preferences, a JSON merge patch), so another window's change
+// to another key or another field of the same key is never overwritten.
+type LogView = { sort?: { col: string; dir: string }; hidden?: string[] };
+const asView = (v: unknown) => (isObj(v) ? (v as LogView) : undefined);
+
+function ViewProbe() {
+  const [view, setView] = useAccountPref<LogView>(
+    'notification_log.view',
+    {},
+    {
+      normalize: asView,
+    },
+  );
+  const [tree, setTree] = useAccountPref<Record<string, boolean>>(
+    'tree.expanded',
+    {},
+    {
+      normalize: (v) => (isObj(v) ? (v as Record<string, boolean>) : undefined),
+    },
+  );
+  return (
+    <div>
+      <span data-testid="view">{JSON.stringify(view)}</span>
+      <span data-testid="tree">{JSON.stringify(tree)}</span>
+      <button onClick={() => setView((v) => ({ ...v, hidden: [...(v.hidden ?? []), 'channel'] }))}>
+        hide
+      </button>
+      <button onClick={() => setView((v) => ({ hidden: v.hidden }))}>unsort</button>
+      <button onClick={() => setView((v) => ({ ...v }))}>same</button>
+      <button onClick={() => setTree((t) => ({ ...t, g9: true }))}>open</button>
+    </div>
+  );
+}
+
+async function mountView() {
+  render(wrap(<ViewProbe />));
+  await waitFor(() => expect(calls.some((c) => c.method === 'GET')).toBe(true));
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+describe('[1.9] decision 9: only the changed preference is saved', () => {
+  it("sends only the changed field of an object value, and keeps another window's change", async () => {
+    account = {
+      'notification_log.view': { sort: { col: 'time', dir: 'asc' }, hidden: ['rule'] },
+      'tree.expanded': { g1: true },
+      theme: 'dark',
+    };
+    await mountView();
+    // another window changes the sort and the tree meanwhile (this window has not seen it)
+    account = {
+      ...account,
+      'notification_log.view': { sort: { col: 'channel', dir: 'desc' }, hidden: ['rule'] },
+      'tree.expanded': { g1: true, d4: false },
+    };
+    fireEvent.click(screen.getByText('hide'));
+    fireEvent.click(screen.getByText('open'));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].url).toBe('/api/auth/me/preferences');
+    expect(patches()[0].body).toEqual({
+      preferences: {
+        'notification_log.view': { hidden: ['rule', 'channel'] },
+        'tree.expanded': { g9: true },
+      },
+    });
+    // both windows' changes survive, and this window now shows the merged answer
+    expect(account).toEqual({
+      'notification_log.view': {
+        sort: { col: 'channel', dir: 'desc' },
+        hidden: ['rule', 'channel'],
+      },
+      'tree.expanded': { g1: true, d4: false, g9: true },
+      theme: 'dark',
+    });
+    await waitFor(() =>
+      expect(JSON.parse(text('view') ?? '')).toEqual({
+        sort: { col: 'channel', dir: 'desc' },
+        hidden: ['rule', 'channel'],
+      }),
+    );
+    expect(JSON.parse(text('tree') ?? '')).toEqual({ g1: true, d4: false, g9: true });
+  });
+
+  it('a removed field is sent as null; an unchanged value sends nothing', async () => {
+    account = { 'notification_log.view': { sort: { col: 'time', dir: 'asc' }, hidden: ['rule'] } };
+    await mountView();
+    fireEvent.click(screen.getByText('same'));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches()).toEqual([]);
+    fireEvent.click(screen.getByText('unsort'));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ preferences: { 'notification_log.view': { sort: null } } });
+    expect(account).toEqual({ 'notification_log.view': { hidden: ['rule'] } });
+  });
+
+  it('the answer to one request does not clobber a key changed after it was sent', async () => {
+    account = { 'notification_log.view': { hidden: [] } };
+    await mountView();
+    fireEvent.click(screen.getByText('hide'));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    // changed while the first request is in flight: its answer lacks g9
+    fireEvent.click(screen.getByText('open'));
+    expect(JSON.parse(text('tree') ?? '')).toEqual({ g9: true });
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches()[1].body).toEqual({ preferences: { 'tree.expanded': { g9: true } } });
+    expect(JSON.parse(text('tree') ?? '')).toEqual({ g9: true });
+    expect(JSON.parse(text('view') ?? '')).toEqual({ hidden: ['channel'] });
   });
 });

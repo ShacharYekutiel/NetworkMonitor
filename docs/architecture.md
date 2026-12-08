@@ -26,6 +26,9 @@ references in code comments, tests and the other contracts point into both. A "�
 assistant / AI features (or tagged **[3b]**) means Phase 3b; one about sensor impact, important ports, interface
 selection, connected hosts, trunk/LAG alerts, IRF, named value maps or settings search (tagged **[1.3]** /
 **[1.3.1]**) means Release 1.3. New sections continue at § 15.
+**Cross-reference (infrastructure line):** the second team's sections are numbered **§ IT.n** (never colliding with
+the network line's numbers) and tagged **[teams-T]**, **[dash-D1]**, **[infra-F0]**; they are at the end of this file,
+including the work breakdown (§ IT.4).
 
 NetworkMonitor is a license-free, PRTG-like network monitor. One Python process serves the REST API, the
 WebSocket, the built React SPA, and runs the poller and the alert engine. PostgreSQL holds everything, and
@@ -63,13 +66,64 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 | Component | Module | Responsibility |
 |---|---|---|
 | API | `netmon.api.*` | REST endpoints per [api.md](api.md); auth dependency; error envelope |
-| RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. |
+| RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. **[ws-burst]** One bounded outbox and sender task per socket: state frames of one entity are coalesced (latest wins), an overflow drops the waiting state frames and queues one `resync` instead of closing the socket, a send without progress for `ws_send_timeout_s` closes it (1008). Rules: [api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync). |
 | Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
-| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
+| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
+| Operations | `netmon.operations` | **[ops]** One row per user action ("My operations"): progress, owner-only frames, restart sweep, background bulk actions and exports. Rules: [§ 18](#18-my-operations-ops). |
+
+**[next] / [1.9] Lock order of the alerting writers** (docstring of `services.sensors.lock_device_roots`, the single
+reference). The deletes cascade root first — `DELETE groups` → devices → sensors → `alert_state`, `DELETE devices` →
+sensors → `alert_state`, `device_incidents`, `DELETE sensors` (DELETE /api/sensors/{id}, bulk delete) → its
+`alert_state` rows — and every transaction that touches alerting rows takes its locks in the same order:
+
+1. groups, then devices: `FOR KEY SHARE`, ascending ids (`lock_device_roots` / `lock_roots`). **[1.9]** A
+   sensor delete (single, bulk, port unmark, template replace / remove) also locks, each level right after its
+   roots, the groups / devices that **depend on** the deleted sensors (`dependency_sensor_id`, `ON DELETE SET
+   NULL`: the `DELETE` UPDATEs them) `FOR NO KEY UPDATE`, ascending (`dependents=True` / `dependents_of`), and
+   `DELETE /api/devices/{id}` locks its own row `FOR UPDATE` before `reset_dependents` touches its dependents.
+   Before, a device delete of the sensor's device (dependent row, then the device) or a dependency write
+   (dependent row, then the sensor's foreign key) deadlocked with the sensor delete
+   (`tests/test_next_dependency_sensor_lock_order.py`). A device depends on one sensor, so two deletes of
+   different sensors never share a dependent. **[1.9] Dependency writers** (`POST /api/devices/dependencies`,
+   `POST` / `PATCH /api/devices`, `POST` / `PATCH /api/groups`) lock, in this roots step and before they write
+   any row, the parent devices the written rows reference now and will reference (a sensor dependency: the
+   sensor's device), the written devices and the written / target groups `FOR KEY SHARE`, ascending
+   (`services.dependencies.lock_dependency_roots` → `lock_device_roots`). Before, a writer that had updated a
+   dependent of P and then took P's `FOR KEY SHARE` (another row pointed at P, or the same row written a second
+   time: PostgreSQL re-checks every foreign key of a row version the transaction wrote) deadlocked with
+   `DELETE /api/devices/{P}` (P `FOR UPDATE`, then its dependents; `tests/test_next_dependency_parent_lock_order.py`);
+2. sensors, ascending ids, in one statement: `FOR KEY SHARE` for a transaction that only writes rows referencing them
+   (alert engine, existing problems: `lock_sensor_keys`, the sensors whose `alert_state` rows it may lock),
+   `FOR UPDATE` / `FOR NO KEY UPDATE` for one that changes them (acknowledge, chat acknowledge, poller, sensor delete);
+3. `device_incidents` (and their members), `FOR UPDATE` ascending ids (`alerts.incidents.lock_incidents`);
+4. `alert_state` rows (ascending, or `SKIP LOCKED` in the claim);
+5. the `INSERT`s / `UPDATE`s whose foreign keys take `FOR KEY SHARE` on rows of 1–3 (events, device incidents,
+   `alert_state` upserts), which the transaction already holds.
+
+A transaction never goes back up a level. Applied by: the engine status change (`_handle`: device, the sensor, the
+device's incidents, then `apply_event`), the claim (devices, the sensors with `alert_state` rows, their incidents,
+then the claim), the results (devices, sensors, incidents, then the updates; a device or sensor deleted meanwhile gets
+no event), existing problems "notify as new" (the rule, then the candidates' groups, devices and sensors, then their
+`alert_state` rows; before 1.9 the rows came first and deadlocked with `DELETE devices`), the device incident
+(un)acknowledge (device, **every sensor of the device `FOR UPDATE`**, then the incident: the engine holds its sensors'
+`FOR KEY SHARE` when it locks the incidents, so incident first would close a cycle with it), sensor (un)acknowledge /
+chat acknowledge (device, then the sensor) and the sensor deletes (group, device, the sensors `FOR UPDATE` ascending,
+then the `DELETE`), **[1.9]** the port importance mark (`PUT …/ports/{if}/importance`: group, device first, then the
+`port_importance_overrides` row — a child of the device — and the port's sensors `FOR UPDATE` / `DELETE`; before,
+the unmark held the override row and then the sensor while `DELETE devices` / `groups` cascades sensors → override
+rows, `tests/test_next_port_unmark_lock_order.py`), **[1.9]** the "left maintenance" / "left flapping" passes (the
+candidates' devices, their sensors `FOR KEY SHARE`, then the suppressed `alert_state` rows `ORDER BY rule_id,
+sensor_id FOR UPDATE`; before, the rows came first in the plan's order and deadlocked with `DELETE devices` cascading
+sensor by sensor over the same rows, `tests/test_next_left_suppressed_lock_order.py`; `apply_event` locks a sensor's
+rows `ORDER BY rule_id`). Before 1.9 the engine updated a sensor's `alert_state` rows and only then took the sensor's
+`FOR KEY SHARE` (the event's foreign key), the order opposite to `DELETE sensors` (40P01). The engine's own steps are
+also serialized by its in-process lock; the order matters against the API, the poller and the deletes. Reproducers:
+`tests/test_next_delete_alert_lock_order.py`, `test_next_delete_sensor_lock_order.py`,
+`test_next_delete_existing_problems_lock_order.py`.
 
 ### Libraries (fixed)
 FastAPI, uvicorn, SQLAlchemy 2 (async) + asyncpg, Alembic, pydantic v2 + pydantic-settings, PyJWT, argon2-cffi,
@@ -2939,6 +2993,33 @@ listener → alert-note worker → digest scheduler; the Telegram `/ask` handler
   literal `metadata*` hostnames), unspecified or multicast. Ordinary **private** VPC-endpoint IPs (`10.x`/`172.16.x`/
   `192.168.x`) stay allowed, so PrivateLink keeps working. A hostname is best-effort resolved and blocked if any
   address is blocked (validation-time only — a TOCTOU re-resolve is accepted for this admin-gated path).
+- **Endpoint change → stored credentials entered again** (owner decision, the rule of the AWS connections of 1.9.0).
+  *Threat:* an admin without the key points `endpoint_url`, `control_endpoint_url`, `ra_endpoint_url` or the KB
+  `endpoint_url` at their own host and receives requests signed with the stored credentials (a signed Bedrock call,
+  `Retrieve` or Roles Anywhere `CreateSession` can be replayed to AWS within its validity window) and the session
+  token. *Design answer* (`netmon.assistant.config.reentry_required` / `kb_reentry_required`, pure): an endpoint URL
+  added or changed (compared case-insensitively without a trailing slash) — or an `auth_mode` switch onto stored
+  material it did not use while any endpoint URL, the KB one included, is configured — needs the material the mode
+  uses in the same request: `access_key` → `secret_access_key`, `session_token` if stored (`""` clears it);
+  `roles_anywhere` → the uploaded key (delete the certificate, save, upload again) and a pending CSR key (delete the
+  CSR); otherwise `422 credentials_required_for_endpoint_change` naming the fields, never values. Applies to
+  `PUT /api/assistant/settings`, *Test* and *List models* with draft URLs (refused before anything is sent), and to
+  the KB `PUT` / *Test*, which accept the write-only `secret_access_key` / `session_token` and require them to equal
+  the stored ones (the KB has no credentials of its own). Removing URLs only is free. Not covered (host-provided
+  credentials, nothing to re-enter): `default_chain` and the host certificate files. **[1.9] Owner decision 6:**
+  `default_chain` override changes are **audited, not blocked** — the host's own credentials (env / container /
+  IMDSv2) follow an override, so every save that adds, changes or removes an override (KB included) while the
+  resulting mode is `default_chain`, or that switches into it with overrides configured, writes
+  `assistant.endpoint_override_change` (pure `config.default_chain_override_changes`: changed keys, old → new
+  `scheme://host[:port]` only, an explanation note; never a full URL or a secret). No row on unrelated saves; no
+  role check; the other modes are unchanged. *Test*, *List models* and the KB *Test* in `default_chain` that call an
+  override (draft or saved) write one `assistant.endpoint_probe` row per request (pure
+  `config.default_chain_probe_changes`: the overrides the operation calls, `operation`, `draft`, hosts only), committed
+  before the probe so a failing probe is still recorded. The forms (`connReentry` /
+  `kbReentry` in `frontend/src/lib/assistant.ts`, mirror of the server rule) mark the secret field(s) required with a
+  short explanation (en + he) and keep *Save* / *Test* / *List models* disabled until they are entered; for Roles
+  Anywhere they explain the delete-save-upload order. `proxy_url` is not covered: TLS is verified end to end through
+  the proxy, so it never sees the signed request.
 - **Proxy** (`assistant.proxy_mode`): `env` (default) — httpx `trust_env=True`: `HTTPS_PROXY` / `NO_PROXY` from the
   process environment (§ 13.9.1 `app.env`); `direct` — never use a proxy (VPC endpoint over Direct Connect);
   `custom` — `assistant.proxy_url` (`http://host:port`, no credentials in 3b). With `env` and a VPC endpoint, the
@@ -3042,7 +3123,9 @@ call failed with a non-transient code: access/model/auth/network/Roles Anywhere)
 
 #### 14.2.6 Test connection and the bottom switch
 `POST /api/assistant/test` takes the **unsaved form values** merged over the stored settings (secret rules as the
-LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one:
+LDAP test of 2b-3) and runs, with a 45 s budget, steps reported one by one (a draft endpoint URL that is not saved
+needs the stored credentials in the same request, § 14.2.2, else `422 credentials_required_for_endpoint_change`
+before anything is sent):
 1. `config` — required fields for the auth mode, URL syntax, ARN syntax (`arn:aws[-a-z]*:rolesanywhere:…`).
 2. `credentials` — obtain credentials (Roles Anywhere `CreateSession` / key present / chain source found);
    detail: source, expiration, Roles Anywhere `subjectArn`.
@@ -3358,6 +3441,8 @@ The assistant **requires the `audit` feature** (owner: every question audited in
 | `assistant.feedback` | user | `message_id`, `rating` (comments are not audited) |
 | `assistant.conversation_delete` | user | `conversation_id` (or `all: n`) |
 | `assistant.test` | user | `ok`, `error_code`, `steps` (names + ok) |
+| `assistant.endpoint_override_change` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2 "Endpoint change"): per override key `[old_host, new_host]` (`scheme://host[:port]`), `auth_mode` on a switch into `default_chain`, `note` (explanation); `reason` `default_chain_endpoint_override` |
+| `assistant.endpoint_probe` [1.9] | user | `default_chain` only (owner decision 6, § 14.2.2): *Test* / *List models* / KB *Test* calling an override (draft or saved): per override used `[null, host]` (`scheme://host[:port]`), `operation` (`test` / `models` / `knowledge_test`), `draft`, `note`; entity `connection` or `knowledge_base`; `reason` `default_chain_endpoint_override`; written before the probe (kept on failure) |
 | `assistant.settings_update` | user | per field (secrets `***`); `assistant.cert_upload` / `assistant.cert_delete` (metadata only); `assistant.csr_create` / `assistant.csr_delete` (subject, key type) |
 | `assistant.explain_alert`, `assistant.diff_explain`, `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft` | user | ids, purpose, usage, status |
 | `assistant.incident_summary`, `assistant.alert_note`, `assistant.digest`, `assistant.report_summary` | system | ids, model, usage, status, skip reason |
@@ -3585,6 +3670,8 @@ Unless stated otherwise the model is `model_id`; "light" = `model_id_light` when
   URL for a `bedrock-agent-runtime` VPC endpoint, results, min score, a short description the model sees — e.g.
   "IT runbooks and network diagrams") + *Test* (one Retrieve with "test"; shows the number of results and the first
   source) + bottom switch locked until the test succeeded (same `test_id` rule, separate hash of the KB fields).
+  A new or changed KB endpoint URL needs the connection's stored secret (and session token) entered again in the
+  same save or *Test* (§ 14.2.2, `credentials_required_for_endpoint_change`).
 - **What the customer sets up in AWS** (README, § 14.9.5): S3 bucket (or Confluence/SharePoint connector), a
   Knowledge Base with an embeddings model that handles **Hebrew and English** (a multilingual embeddings model), a
   vector store, the data source sync schedule, IAM `bedrock:Retrieve` on the KB for our role, and the
@@ -4229,3 +4316,4654 @@ The interfaces endpoint returns mode, VLANs and "has an LLDP/CDP neighbour" from
 filter runs in the dialog (`frontend/src/lib/noise.ts`) and produces the ifIndex list the apply already accepts, so
 the apply request is unchanged. Without port inventory only the description filter can work (the dialog says so).
 
+
+
+## 18. My operations ([ops])
+
+Contract: [api.md § [ops]](api.md#ops-my-operations); tables, state machine, settings and their reasons:
+[data-model.md § [ops]](data-model.md#ops-my-operations). Design history and the owner's binding decisions:
+[dev/design-my-operations.md](dev/design-my-operations.md) (this section and the two others win where they differ).
+Every `file:line` below was checked on branch `ops` (rel-1.8.1 + `fix-ws-burst`).
+
+### 18.1 Where it sits
+```
+route handler ──(checks; audit ctx)──► rt.operations.start(...) ──► INSERT operations ──► operation.update (owner)
+      │                                       │ Handle
+      ▼                                       ▼
+subsystem (ScanRunner, TopologyRunner,   handle.progress()/fail_item()  (memory, O(1))
+ ConfigBackupRunner, PortInventory,             │
+ ReportService, syslog_cleanup, AI)      flush loop (operations_flush_interval_s): 1 UPDATE for all dirty rows,
+ or a kind handler (bulk, import,               │   1 INSERT for new failures; frame tick (operations_frame_interval_ms)
+ exports) run by the service                    ▼
+      │                                  Hub.send_to_user(owner): operation.update / operations.summary
+      └── await handle.finish(state, …) ──► UPDATE at once ──► frames at once
+```
+
+| Component | Module | Responsibility |
+|---|---|---|
+| Operations | `netmon.operations` (`rt.operations`) | **[ops]** One row per user action (`operations`), the kind registry, the flush loop and throttled owner-only frames, the startup sweep (`interrupted`), retention and export-file expiry, the background kinds' runner (bulk sensor actions, tree move, apply template, existing problems, discovery import, exports) and the export file store under `${NETMON_DATA_DIR}/exports`. Not a feature: always on. |
+
+Package layout (owners in § 18.11): `operations/service.py` (`OperationsService`, `Handle`), `registry.py` (`Kind`
+metadata for every kind: params whitelist, unit, counters, result type, cancel, rerun, permission, session, feature,
+handler path), `sanitize.py`, `files.py` (`ExportStore`), `kinds/*.py` (handlers), `api/operations.py`,
+`schemas/operations.py`, `models/operations.py`.
+
+### 18.2 Service API (`rt.operations`, `netmon/operations/service.py`)
+
+```python
+Terminal = Literal["succeeded", "partial", "failed", "cancelled", "interrupted"]
+
+@dataclass(frozen=True)
+class Target: type: str; id: int | None; name: str | None
+@dataclass(frozen=True)
+class ResultRef: type: str; id: int | None = None; key: str | None = None
+
+class OperationsService:
+    async def start(self, *, user_id: int, kind: str, params: Mapping[str, Any] | None = None,
+                    target: Target | None = None, total: int | None = None,
+                    queued: bool = False, origin: Literal["user", "schedule"] = "user",
+                    request_id: str | None = None, input: Mapping[str, Any] | None = None,
+                    result: ResultRef | None = None, strict: bool = False) -> Handle
+    def get(self, op_id: int) -> Handle | None            # live handles only (this process)
+    def find(self, kind: str, result: ResultRef) -> list[Handle]   # e.g. every op waiting for scan 57
+    def configure(self, values: Mapping[str, Any]) -> None  # settings (start, PUT /api/settings)
+    async def run(self, handle: Handle, coro_fn: Callable[[Handle], Awaitable[None]],
+                  *, slot: Literal["exports"] | None = None) -> None   # background kinds (§ 18.6)
+    async def start_sweep(self) -> None                    # § 18.3
+    async def stop(self) -> None                           # § 18.3
+    async def purge(self) -> dict[str, int]                # retention hook (§ 18.3)
+
+class Handle:
+    id: int | None                                         # None = detached (§ 18.4)
+    @property
+    def cancel_requested(self) -> bool
+    def running(self) -> None                              # queued -> running (sync; written and sent at once)
+    def progress(self, done: int | None = None, total: int | None = None, *, add: int = 0,
+                 counters: Mapping[str, int] | None = None, inc: Mapping[str, int] | None = None) -> None
+    def fail_item(self, *, name: str, code: str, message: str | None = None,
+                  item_type: str | None = None, item_id: int | None = None) -> None
+    def set_result(self, result: ResultRef) -> None
+    def add_result(self, *, outcome: str, name: str, item_type: str | None = None,
+                   item_id: int | None = None, code: str | None = None, message: str | None = None,
+                   detail: Mapping[str, Any] | None = None) -> None   # per-item result (api.md § Item results)
+    def set_target(self, target: Target) -> None
+    def on_cancel(self, fn: Callable[[], Awaitable[None] | None]) -> None   # registers the subsystem's cancel
+    async def finish(self, state: Terminal, *, error_code: str | None = None, error: str | None = None,
+                     counters: Mapping[str, int] | None = None, result: ResultRef | None = None) -> None
+    async def discard(self) -> None                        # the subsystem refused to start: row deleted, operation.removed
+```
+
+Additive to the signatures above (implementation, backend-1): `start(..., file: FileSpec | None = None)` (export
+kinds: download name, media type, extension; the row starts `file_state='building'`, `file_path='<id>.<ext>'`);
+`Handle.outcome()` (succeeded / partial / failed from the failure count), `Handle.block_cancel()` (tree.move once the
+commit starts: cancel → `409 not_cancellable`), `Handle.file_ready(size)` (an export's file is complete; `finish`
+marks it `ready`), `OperationsService.request_cancel(handle)` (used by the API) and `flush()`. `cancel_requested` is
+also true while the server stops, so background kinds stop between batches. Every timestamp the service writes has
+millisecond precision and the API shows milliseconds (`2026-12-03T10:00:00.123Z`), so a `finished_before` sent back
+by a browser matches the row exactly. Handler protocol of the `POST /api/operations` kinds and the "Run again"
+adapters: `netmon/operations/registry.py` module docstring (`StartContext`, `Plan`; the stored `input` is always the
+validated `params`).
+
+Semantics:
+- **`start`** is `async` (one INSERT in its own session and transaction, never in the caller's transaction, so a
+  rollback of the caller cannot leave a frame for a row that does not exist). It validates `kind` against the
+  registry, keeps only whitelisted `params` keys (scalars, strings cut to 200), sanitizes `target.name`, inserts
+  (`state` `queued` or `running`, `started_at` = now for running), sends `operation.update` and schedules the summary.
+  Call order in a route: checks → `start` → hand the subsystem the handle (or start it) → on a subsystem refusal
+  (`ScanRunningError`, `RefreshRunningError`, …) `await handle.discard()` and answer as today.
+  **Per-user limit** (owner decision R5): for `origin = "user"`, `start` takes `pg_advisory_xact_lock(727031,
+  user_id)` in its INSERT transaction, counts the user's queued + running `origin = 'user'` rows and raises
+  `TooManyOperations` (an `ApiError`: `409 too_many_operations`, `details [{max, active}]`) at
+  `operations_active_max_per_user` — whatever `strict` says, so the route answers 409 before the subsystem starts
+  anything (`kinds/existing.start_op` re-raises it). Routes that write an audit row before `start` (report run /
+  resend, syslog cleanup) call `kinds/existing.check_limit` first. Scheduled runs are neither counted nor refused;
+  `POST /api/operations` checks a `request_id` replay before, so a replay is never refused.
+- **`progress` / `fail_item` / `set_result`** are sync and O(1): memory only, mark the handle dirty. `progress` takes
+  absolute values (`done`, `total`, `counters` replace) or increments (`add`, `inc`). Safe from any task on the event
+  loop; never call them from a worker thread (use `loop.call_soon_threadsafe`).
+- **`on_cancel(fn)`**: `POST /api/operations/{id}/cancel` sets `cancel_requested_at` (written and sent at once) and
+  calls `fn` (awaited if a coroutine, errors logged). The handle's state does not change until the subsystem calls
+  `finish("cancelled")`. Kinds without `on_cancel` answer `409 not_cancellable`.
+- **`finish`** is `async`; § data-model "What the service writes when". Idempotent (a second call is ignored with
+  a WARNING). Never raises into the caller. Writes one INFO log line: `operation 812 discovery.scan succeeded` (id,
+  kind, state, error code; never params, input, error text or names).
+- **Flush loop** (one task): every `operations_frame_interval_ms` it sends the due progress frames (an operation
+  whose values changed and whose last frame is older than the interval); every `operations_flush_interval_s` it
+  writes all dirty operations in one `UPDATE operations AS o SET … FROM (VALUES …) v WHERE o.id = v.id AND
+  o.finished_at IS NULL` and their pending failures in one INSERT (capped per operation at
+  `operations_failure_details_max`, `failures_total` exact). A state change wakes it at once.
+- **Summary frames** are computed by one indexed query per user (§ data-model indexes), at most once per user per
+  frame interval (a burst of 1 000 finishes of one user costs one query per interval).
+- **Memory**: one `Handle` per queued / running operation of this process, dropped at `finish`. Nothing per item
+  except the pending failures until the next flush (bounded by the details cap).
+
+### 18.3 Startup, shutdown, retention
+- **Start** (`Runtime.start`, after `_secrets_at_rest()` and the security load, before `TopologyRunner` is created at
+  `runtime.py:208`, i.e. before any subsystem can start work): `self.operations = OperationsService(self)`;
+  `configure(settings)`; `await start_sweep()` (every unfinished row → `interrupted` / `restart`; `.part` files and
+  orphan files deleted; the exports directory created) and start the flush loop. The per-subsystem sweeps that exist
+  (`discovery/runner.py:111`, `topology/refresh.py:126`, `configbackup/runner.py:358`, `assistant/features/
+  templates.py:237`) stay; **new** sweeps for the two subsystems that have none (found in this review):
+  `report_runs` left `running` → `failed` with error "Interrupted by restart", and `assistant_artifacts` (kind
+  `digest`) left `running` → `failed` (§ 18.13).
+- **Stop** (`Runtime.stop`, `runtime.py:362`): first line `self.operations.stopping = True` (a `finish("cancelled" |
+  "failed")` without a cancel request is then stored as `interrupted` / `shutdown`, data-model § State machine);
+  the subsystems stop as today and finish their operations; then, **before** `hub.close_all` (`runtime.py:403`),
+  `await self.operations.stop()`: background kinds are cancelled (a bulk kind stops between batches; an export
+  deletes its `.part`), every operation still unfinished is written `interrupted` / `shutdown`, frames sent, the flush
+  loop ends after a last flush.
+- **Retention**: `services/retention.py` `run_once` gains `out["operations"]`, `out["operation_files_expired"]`,
+  `out["operation_files_orphaned"]` from `await rt.operations.purge()` (own try/except like the others; flat integer
+  counts like every other key of `run_once`): delete finished rows older than `operations_retention_days` in batches of 5 000,
+  expire export files, delete orphan files. Hourly (`retention.loop`, first run 60 s after start). The file
+  download checks `file_expires_at` itself, so expiry is exact even between runs.
+
+### 18.4 Database failure
+- `start` failing (DB down) for an **existing** subsystem (§ 18.5): logs one WARNING and returns a **detached**
+  handle (`id None`, every method a no-op); the route continues and the work runs exactly as before this release;
+  the response says `operation_id: null`. This keeps the monitoring product working when only this record fails.
+- `start(strict=True)` (used by `POST /api/operations` and rerun) raises: the start request fails `500 internal_error`
+  and nothing runs (the background kinds need their row).
+- Flush failures: WARNING at most once a minute, values kept, retried next interval. `finish` failures: § data-model.
+  The frames still go out, so the panel can briefly show a finish that a crash then turns into `interrupted` (the
+  subsystem's own row keeps the real outcome, and the result link shows it).
+
+### 18.5 Existing asynchronous subsystems: hooks
+The route that accepts the work creates the operation (it knows `user.id`) and passes the handle. No adapter on
+`hub.listeners` (it would tie this to the wire format and to dropped frames).
+
+| Kind | Start (route) | Progress | Finish | Cancel | Restart |
+|---|---|---|---|---|---|
+| `discovery.scan` | `api/discovery.py:319` (`run_profile`), `:351` (`create_scan`); `ScanRunner.start` gains `op: Handle \| None`. [ops-sched] `discovery/scheduler.py` for profiles with `configured_by` whose owner has `operations.scheduled` | `ScanRunner._publish_progress` (`runner.py:607`): `op.progress(scanned, total, counters={found,new})` | `_finish` (`runner.py:643`): completed → succeeded, cancelled → cancelled, failed → failed (`subsystem`, the scan's error) | `op.on_cancel(lambda: runner.cancel(scan_id))` | scan `failed: Interrupted by restart` (crash) or `cancelled` (graceful stop: `runner.py:317-324`); operation `interrupted`; the result link opens the partial scan |
+| `topology.refresh` | `api/topology.py:245` → `TopologyRunner.start(…, op=)` | **new**: in `refresh()` after the device list (`refresh.py:293`, `stats["devices_total"]`) `op.progress(0, total)`, then per walked device `op.progress(add=1, inc={ok|failed})` | `_run` end (`refresh.py:220-229`): completed → succeeded; failed → failed (`timeout` / `subsystem`) | no | refresh `failed` ("Cancelled by shutdown" / "Interrupted by restart"), operation `interrupted` |
+| `config_backup.run` | `api/configbackup.py:134` (`run_backups`), `:336` (`backup_now`); a per-operation tracker in `ConfigBackupRunner`: `track(op, device_ids)` | `_attempted` (`runner.py:315`) and `_run_one` (`:539`) call `tracker.attempt(device_id, failed, started_at)`: an attempt counts for an operation when it **started after** the operation was created (a device merged into a running backup waits for the follow-up attempt, as `start_manual` intends). Failures: device name + the status row's error code | the operation's device set is empty → succeeded / partial / failed | no | queue lost (as today), operation `interrupted`, counters show attempted; `_stop_tasks` (`runner.py:198`, feature OFF) finishes open trackers `failed` / `feature_off` (attempted ones keep their results) |
+| `ports.refresh` | `api/ports.py:276` | none (indeterminate) | the future of `rt.ports.refresh(device_id)` (`ports/scheduler.py:109`): `ok` → succeeded, else failed (`subsystem`, the run's error) | no | `interrupted` |
+| `report.run` / `.preview` / `.resend` | `api/reports.py:507`, `:535`, `:390`; `ReportService.start_run` / `resend` gain `op`. [ops-sched] scheduled runs of reports with `configured_by` | none | `ReportService._finish` (`reports/scheduler.py:449`): ok → succeeded, partial → partial, failed → failed; counters from `deliveries` | no | `interrupted`; the run row gets the new startup sweep |
+| `syslog.cleanup` | `api/syslog_filters.py:299` | `syslog_cleanup.run` loop (`ingest/syslog_cleanup.py:108`, after `job["deleted"] += n`): `op.progress(job["deleted"], expected)` | `_finish` / the except branches (`:121-128`) | **new**: `job["cancel"] = True` checked before each batch; ends with `job.state = "cancelled"`, operation cancelled | job dict lost (as today), operation `interrupted` (now visible after a restart) |
+| `assistant.template_walk` | `api/assistant_features.py:326` → `templates.start_walk(…, op=)` | per subtree, where `send_to_user` is called (`assistant/features/templates.py:825`) | walk end: ok → succeeded, partial → partial, failed → failed, cancelled → cancelled | `cancel_walk` (`:563`) | walk `cancelled` by its startup sweep (`:237`), operation `interrupted` |
+| `assistant.digest` | `api/assistant_features.py:286` → `digest.request_run(…, op=)` (`digest.py:191`); the digest row is `assistant_artifacts` kind `digest`, key `digest:<day>`, `created_by` user id (`0010` migration, `digest.py:219-226`) | none | the `run` task end (`digest.py:236`): ok → succeeded, skipped / failed → failed (`subsystem` / `cap_reached`) | no | `interrupted`; artifact gets the new sweep |
+| `assistant.incident_summary` | `api/assistant_features.py:154`; `correlation._maybe_summary` (`correlate.py:558`) gains an `op` passed to `summarize` | none | `summarize` return value (`correlate.py:572`): `ok` → succeeded; `cap` → failed / `cap_reached`; `not_found` → failed / `target_gone`; other → failed / `subsystem` | no | `interrupted` |
+
+Not operations (owner decisions 3 and 4): assistant chat questions (`POST /api/assistant/ask`), the startup
+re-mask of config versions, nightly config backups, the topology schedule, scheduled digests, retries.
+
+### 18.6 Server-side kinds (`POST /api/operations`)
+`api/operations.py` validates the envelope, looks up the kind, checks role / session / feature, validates `params`
+with the kind's request model **without** the sync ceiling, runs the kind's `precheck(rt, session, user, input)` (the
+old endpoint's 4xx checks, raising the same `ApiError`s), then `start(strict=True, input=…, request_id=…)` and
+`rt.operations.run(handle, handler)` (a task in `rt.spawn`; exports take a slot of `exports_concurrency` and start
+`queued`). The old endpoint and the kind share the work function (extracted from the route), so both write the same
+rows and audit rows.
+
+| Kind | Transactions | Partial failure | Cancel | After a restart (`interrupted`) |
+|---|---|---|---|---|
+| `sensors.bulk_*` | ids sorted ascending, batches of `operations_sensor_batch_size`; each batch = today's endpoint body over that batch: `_locked_sensors(batch)` (`api/sensors.py:463`, id order, so concurrent bulks never deadlock), one audit row per changed sensor, commit; then that batch's after-commit work (`config_changed` per device, `severity_svc.reresolve_now` for its changed ids, `after_delete`); `event_noise.release()` once at the end. Ids missing at their batch → `gone` (not a failure) | an exception in a batch rolls that batch back; each of its ids → `fail_item(code="batch_failed", message=<exception class>)`; the next batch runs | before each batch; the rest → `not_started` | committed batches stay applied; `progress.done` = ids of committed batches (flushed ≤ 2 s before the stop); "Run again" re-applies the stored input (idempotent) |
+| `sensors.create_many` | one transaction per item, exactly `POST /api/sensors` (validation, audit `sensor.create`, scheduler upsert, `config_changed`) | per item: `fail_item(name, code=<ApiError code>, message)` | before each item | created ones stay |
+| `event_rules.enable_many` | one transaction per rule, exactly the PATCH path (`api/ingest.py:574`) | per rule | no (seconds) | enabled ones stay |
+| `tree.move` | **all or nothing, one transaction**, exactly `api/groups.py:397` (advisory lock 727004, plan, audit rows, cycle checks, commit). The plan is recomputed under the lock; if it differs from the checked one (an item deleted, a cycle now) → `failed` / `conflict`, nothing moved | none (all or nothing, like the sync path and the preview) | until the commit starts (rollback → `cancelled`, nothing moved); then `409 not_cancellable` | nothing moved (the transaction did not commit) or everything (it did) |
+| `template.apply` | `templates.apply.apply_template` as the sync route (per-device lock, `REFRESH_WAIT_S`); its returned lists become result items (`add_result`, api.md § Item results: created, replaced, removed, kept_important, skipped, in that order) and the counters | counters and items from its result | no | what its transactions committed; items written before the stop are kept |
+| `alert_rule.existing_problems` | `existing_problems.run_summary` / `run_notify` with the same `request_id` (its own idempotency table stays) | `messages_failed` | no | its `alert_rule_existing_actions` row stays `running` and goes stale after `STALE_S` as today; `interrupted` |
+| `discovery.import` | `importer.import_results` (`discovery/importer.py:208`) with `budget_s=None` (no overall budget; each device keeps `APPLY_BUDGET_S`), concurrency 8, per item its own transactions; one `discovery.import` audit row at the end as today; every created host → a `created` result item (the `_import_one` dict: device, template, sensors created / skipped, credential modes and profile names — never the credential), every refused one → a `failed` item and a failure row | per item: the importer's `_error` codes | items not started → `not_started`; started ones finish | created devices stay (each in its own transaction) |
+| `export.*` | read-only; § 18.7 | — | between chunks; the `.part` is deleted | `.part` deleted at start; no file |
+
+Scale: one operation per action whatever the count; per progress update O(1) in memory; database cost one batched
+UPDATE per flush for all operations; frames per operation per interval. A 100 000-sensor bulk delete is 100
+transactions of 1 000 (each as proven by the 1.3 endpoint), 100 000 audit rows (as 100 sync requests would write).
+
+### 18.7 Export files
+- **Where**: `${NETMON_DATA_DIR}/exports/` (data-model § Export files). Checked: the data directory is the one
+  writable place in every installation — Docker: `/data` is the `netmon-data` volume while the root filesystem is
+  read-only (`deploy/docker-compose.yml:28-30`, `deploy/production/compose.yaml:39-41`), `/tmp` is a 64 MB tmpfs
+  (`docker-compose.yml:117`) and must **not** be used (no `tempfile`); Linux: `ReadWritePaths=/var/lib/netmon`
+  under `ProtectSystem=strict` (`deploy/linux/netmon.service:34-35`); Windows: `%ProgramData%\NetworkMonitor`. The
+  database container mounts the same volume read-only at `/run/netmon` with group read on `/data`
+  (`docker-compose.yml:65-68,92`), so `exports/` is `0700` and its files `0600`: PostgreSQL cannot read them.
+- **Streaming, bounded memory**: CSV rows are fetched in chunks (`audit_svc.export_rows` already pages by 2 000,
+  `services/audit.py:460`) and written as they come; the config ZIP fetches devices in keyset pages of 200 and writes
+  each config as one ZIP entry to the file (`zipfile` on the open file, `ZIP_DEFLATED`); the XLSX writer gets a
+  streaming variant (`xlsx.stream_workbook(path, sheet, rows_iter)`: the sheet XML written row by row into the ZIP
+  entry; an XLSX sheet holds at most 1 048 576 rows, so more rows continue on "Sheet 2", "Sheet 3" with the header
+  repeated: visible, nothing dropped). Progress per chunk. Downloads go out with `FileResponse` (chunked reads).
+- **Disk protection** (visible degradation): at start `409 export_space` when `exports_max_total_mb` is used up or
+  free space < `exports_min_free_mb`; while writing, every 16 MB, the same checks plus this file's size against the
+  remaining quota; on a breach the `.part` is deleted and the operation fails `export_space` with the limit named in
+  `error`. The Settings card shows used / free / limits (`GET /api/operations/limits`).
+- **Permissions**: the owner only; at download the kind's role, session and feature are checked again (§ api.md
+  Exports); the path comes from the row (`<id>.<ext>` under the exports directory, resolved and checked to stay
+  inside it), never from the request.
+- **Audit as today**: `config.export` (`{devices, group_id}`) and `assistant.export` (message, source, tool, format,
+  rows, capped) once per file when it is ready; the audit CSV export is not audited today and is not now.
+- **Small exports keep downloading at once** (owner rule "always give all the options"): the direct endpoints stay
+  as they are up to their direct limit (settings), and the user can always choose "in the background" (§ 18.8).
+
+### 18.8 UI behaviour (frontend)
+**Top-bar button** (`components/shell/TopBar.tsx`, in the tools group between `<QuickSearch />` and
+`<LanguageSwitcher compact />`, `TopBar.tsx:211-212`): the `ROUND` 36 px style, a new `ActivityIcon` in
+`components/icons.tsx` (three horizontal bars of decreasing length with a small filled dot at the end of the top bar;
+stroke 1.7, 20 px; **not a bell**, owner decision 5). Always shown for every signed-in user (owner decision 1).
+- Badge: `running + queued` from `operations.summary`; at the inline end top of the button, `num` class, `99+`
+  visually above 99 (the accessible name keeps the exact number). With 0 running and `unseen > 0`: a 8 px dot, red
+  (`status-down`) when `unseen_failed > 0`, amber (`status-warning`) when `unseen_partial > 0`, else ink-muted.
+- Ring: while `running > 0`, a 2 px arc around the button rotating (1.2 s linear); `motion-reduce`: a static full
+  ring. Colours from the theme tokens (light and dark).
+- Accessible name (`aria-label`): "My operations, 2 running, 1 finished not seen" (he: "הפעולות שלי, 2 פועלות, 1
+  הסתיימה ולא נראתה"), `aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` = the panel id.
+- Shortcut: none (no global shortcuts exist in the app today).
+
+**Panel** (`components/operations/OperationsPanel.tsx`): from `sm` up a popover anchored at the inline end under the
+button, 400 px wide, max height `calc(100dvh - header - 24px)` with its own scroll (same pattern as `QuickSearch` /
+`UserMenu`: closes on outside click and Esc, focus returns to the button). Below `sm` a full-width sheet under the top
+bar sliding from the inline end (the `MenuPanel` approach), with a close button; focus trapped while open.
+`role="dialog"`, `aria-label` = "My operations".
+1. **Running** (queued + running, newest first; queued ones say "Waiting…"): title from
+   `operations.kind.<kind>` with `params` (e.g. "Discovery scan: HQ", "Delete 4 210 sensors"), target name, a
+   progress bar (`role="progressbar"`, `aria-valuenow/min/max`; indeterminate when `total` is null; fills from the
+   inline start), "120 of 254 hosts", elapsed time, the counters line. **Cancel** (if `cancellable`; confirmation
+   for destructive kinds; then disabled, "Cancelling…" while `cancel_requested`), **Open** (live screen, if the
+   result route exists while running: scan page, report run, walk).
+2. **Finished** (not dismissed, `finished_at` desc, 20 per page, "Show more"): state icon + text (Succeeded /
+   Finished with problems / Failed / Cancelled / Stopped by a server restart — "interrupted" always says what was
+   done: "Stopped by a server restart after 3 000 of 10 000 sensors; those stay changed"), relative finish time
+   (absolute in `title`), counters line, `error` (expandable, `dir="auto"`), "4 210 failed — details" (→
+   `/operations/:id`), **Open result** or "Result no longer kept" (`available: false`, `reason gone`) / nothing
+   (`forbidden`), **Download** (export `ready`: name and size; `expired` → "File expired"), **Run again**
+   (`rerun`), **Dismiss** (×). Origin `schedule` rows carry a "Scheduled" tag [ops-sched].
+3. **Footer**: "Clear finished" (`dismiss {finished_before: newest finished_at shown}`) and "Show all" →
+   `/operations`.
+- **Seen**: opening the panel (and "Show more") sends `seen {finished_before: newest finished_at shown}`; an operation
+  whose result is shown on its own screen or dialog at its finish is marked seen by that screen (`seen {ids}`).
+- **Empty**: "Nothing here yet. Long tasks you start — discovery scans, backups, bulk changes, exports — appear
+  here, so you can keep working on other screens." **Loading**: two skeleton rows. **Error**: inline message +
+  Retry. **Disconnected**: "Live updates paused, reconnecting…" (`useLiveState`) above the last known values.
+- **Live**: an `aria-live="polite"` region (in the button component, always mounted) announces finishes ("Discovery
+  scan finished: 4 new hosts"), merged, at most one announcement per 2 s.
+
+**Toasts** (`components/operations/OperationToasts.tsx`, mounted once in the layout; `useToast`): when a live
+`operation.update` moves an id from queued/running to a terminal state, per `operations.toast`: `all` → every
+terminal state; `failures` → failed, partial, interrupted; `off` → none. Not shown when the operation's own screen
+(api.md § Kinds "Own screen": a route matcher in `lib/operations.ts`, or a dialog registered with
+`useOwnScreen(opId)` while mounted) is open, unless `operations.toast_own_screen`. Tone: succeeded → success;
+failed / interrupted → error; partial / cancelled → info. Text "<title> finished: <counters line>"; action "Open"
+(result available) or "Download" (export ready). No toast for finishes learned from a refetch (reconnect, resync,
+page load).
+
+**History page** `/operations` and `/operations/:id` (`pages/OperationsPage.tsx`, any role; menu entry in the ☰
+screens list and a "My operations" item in the user menu): a table (column layout via `table.operations`) with
+Operation, Target, State, Progress / result, Started, Finished, Duration; filters state (multi), kind (multi),
+time range, text, "Dismissed: show / hide / only"; paging as every list. The detail view (`/operations/:id`, also a
+side panel from a row): params, counters, timestamps, error, the failures table (paged, `GET …/failures`, "Details of
+1 000 of 4 210 failures are kept" when `failures_stored < failures_total`), for `template.apply` / `discovery.import`
+the result lists (below), and the actions of the panel card.
+
+**Item results on the screens** (`template.apply`, `discovery.import`): when the operation finishes, the apply
+dialog (`Templates.tsx`) and the scan page import summary (`ScanPage.tsx`) read `GET /api/operations/{id}/results`
+(all pages up to `results_stored`) and rebuild the old `ApplyTemplateResult` / `ImportResponse` (api.md § Item
+results), then render them with the **unchanged** old components (`ApplyResult` lists with sensor links and
+`SkippedList`; `ImportSummary` with device links, `CredSaved`, skipped sensors) — the same text, links and test ids as
+before `b34bdf4`. "Showing N of M" when `results_stored < results_total`. The history detail of these two kinds uses
+the same components.
+
+**Walk result** (`/templates?walk=:id`, `TemplatesPage.tsx` `WalkResultDialog`): when the walk is `ok` or `partial`
+(the statuses `POST /api/assistant/template-drafts` accepts), the footer offers **"Draft a template from this
+walk"**: it closes the dialog and opens `TemplateDraftWizard` with `initialWalkId` = the walk, starting on its
+`walk` step with `walkId` set (the wizard's later steps need only `walkId`: `TemplateDraftWizard.tsx:108-113`), so
+"Make a draft" works as after a walk started in the wizard. Not offered for `running` / `failed` / `cancelled` walks
+or without `ai_template_drafts`.
+
+**Screens whose actions became operations** (the dialog keeps its form and confirmation; after confirm it posts
+`POST /api/operations` with a fresh `request_id` (kept for retries of the same confirm) and the dialog body becomes
+`<OperationProgress id>`: bar, counters, Cancel, **"Continue in background"** (closes; the panel and the toast take
+over), and at the end the result text the old toast said, a failures summary with "Details" (→ `/operations/:id`),
+and the invalidations the old `onSuccess` did): `SensorImpact.tsx` (bulk impact), `severity/BulkSeverity.tsx`,
+`noise/NoiseOverride.tsx` (bulk noise), `SensorBulkDelete.tsx`, the tree move dialog (`lib/treeMove.ts` and its
+component), `Templates.tsx` (apply), `alerts/ExistingProblems.tsx`, `SensorForms.tsx` (add interface / disk sensors:
+one `sensors.create_many` instead of the `Promise.allSettled` loop at `:311` / `:702`),
+`features/FeatureToggle.tsx` (`event_rules.enable_many` instead of the loop at `:137`), the discovery import on
+`ScanPage.tsx` (`discovery.import`). The dialog registers itself as the operation's own screen while open. Above the
+old synchronous ceilings nothing changes in the dialog (there is no ceiling any more).
+
+**Exports** (`components/operations/ExportButton.tsx`, used by `AuditPage.tsx` (replaces the `<a download>` at
+`:213`), `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx` (CSV), `assistant/TableDownload.tsx`): a split button. The
+main part does the preselected choice (`exports.mode`); the menu offers both: "Download now" and "Prepare in the
+background (link in My operations)". Before offering "Download now" it calls `POST /api/operations/estimate`; when
+`direct` is false "Download now" is disabled with "12 400 000 rows — more than the direct download limit (100 000).
+Prepare it in the background." (and the main part becomes "Prepare in the background"). Choosing one in the menu
+saves it as `exports.mode`. Background start → toast "Preparing <name>… it will be in My operations" and the panel
+card; the finished card has "Download".
+
+**Settings** (admin): a new Settings tab `operations` ("Operations and exports", `lib/features.ts` `SETTINGS_TABS`,
+`pages/SettingsPage.tsx`, `lib/settingsIndex.ts` entries for search) with three cards: "My operations"
+(retention, flush, frame interval, failure details), "Large actions" (sync ceilings, batch size, keep scans,
+existing-problems limit), "Exports" (direct limits, file retention, max total, min free, concurrency, assistant rows
+and timeout, and the current use from `limits.exports.usage`). Every field shows its range and its reason (from
+data-model § Settings keys) as help text.
+
+**Account** (`pages/AccountPage.tsx`, section "My operations"): completion toasts (every completion / only problems
+/ off), "Also on the operation's own screen", "Exports: download directly when possible / always prepare in the
+background", and [ops-sched] "Also show scheduled runs I configured" (with the note "Scheduled discovery profiles and
+scheduled reports whose schedule you saved").
+
+**Strings**: en and he for everything, i18next plurals (he `_one` / `_two` / `_other`, as `he.json` uses), kind
+titles with interpolation, numbers in `num` spans (LTR digits), device names / IPs / errors `dir="auto"`. RTL: logical
+properties only (`ms/me/ps/pe/start/end`), the bar fills from the inline start, the sheet slides from the inline end.
+Dark mode: theme tokens only, no raw colours.
+
+**Live cache** (`lib/operationsCache.ts`, called from `lib/liveCache.ts` `applyLiveMessage`): query keys
+`['operations','summary']`, `['operations','list','active']`, `['operations','list','finished', page]`,
+`['operations','detail', id]`, `['operations','failures', id, page]`, `['operations','history', filters]`,
+`['operations','limits']`. `operation.update` patches the detail, moves the id between the active and the first
+finished page, invalidates history pages through the `InvalidationBatcher`; `operations.summary` sets the summary;
+`operation.removed` / `operations.seen` patch the lists. None of these keys is added to `NOT_LIVE`, so reconnect
+and `resync` refetch them.
+
+### 18.9 No secrets
+- `params`: per-kind whitelist (api.md § Kinds), applied by the service, scalars only. `input`: never in a response,
+  frame, log or error; validated request models only (§ data-model). Target names are object names.
+- `error` / failure `message`: `operations/sanitize.py` — the notification-log redaction rules (`services/
+  notification_log.py`: URLs reduced to `scheme://host/…`, the assistant's generic secret patterns `key=…`, `token …`,
+  PEM, long base64) plus control characters removed, cut to 1000 / 500. Unexpected exceptions keep only the
+  exception class (`internal`), as `discovery/importer.py:253-259` does.
+- Export files contain what the direct download contains (configs as stored: masked when `config_backup_mask_secrets`
+  is ON; assistant tables pass the assistant redaction) and are protected by mode, owner check and expiry.
+
+### 18.10 [ops-sched] Dropping the "scheduled runs I configured" option
+The owner **approved** the option (scheduled discovery profiles and scheduled reports, OFF by default). It stays
+separable; should it ever be dropped, remove exactly: migration `SCHEDULED_UPGRADE` / `SCHEDULED_DOWNGRADE` (the two
+`configured_by` columns) and the `origin` column with its CHECK; the preference `operations.scheduled` (backend
+whitelist, `lib/prefs.ts`, the Account checkbox and strings); the `configured_by` writes in `api/discovery.py`
+(profile create / patch) and `api/reports.py` (create / patch); the two scheduled hooks (`discovery/scheduler.py`,
+the scheduled branch of `ReportService`); the API field `origin`, the history filter `origin`, the "Scheduled" tag and
+its strings; the QA cases marked [ops-sched]. Nothing else depends on them (no other kind, frame or setting).
+
+### 18.11 File ownership (parallel work)
+Order: **backend-1 foundation lands first** (migration, service, API, frames, settings, preferences, retention,
+export store); the others code against this contract meanwhile and rebase on it. After the foundation, backend-1 and
+backend-2 split the conversions as listed. One owner per file; a shared file has a stated rule.
+
+| Owner | Files |
+|---|---|
+| **backend-1** (foundation) | `migrations/versions/0042_operations.py`; `models/operations.py` (+ one export line in `models/__init__.py`); `operations/__init__.py`, `service.py`, `registry.py` (the whole kind table, handler paths as strings), `sanitize.py`, `files.py`; `api/operations.py`; `schemas/operations.py` (envelope, `OperationsSettingsMixin`); `services/settings.py` (DEFAULTS, `OPERATIONS_KEYS`, `settings_out`); `api/settings.py` (key loop + `rt.operations.configure`); `services/preferences.py`; `realtime/hub.py` (`COALESCE_KEYS`); `runtime.py`; `services/retention.py`; `app.py` (`ROUTERS`); `services/xlsx.py` (streaming writer); tests `tests/test_ops_service.py`, `test_ops_api.py`, `test_ops_ws.py`, `test_ops_retention.py` |
+| **backend-1** (conversions, after) | `operations/kinds/sensors.py` (four bulk kinds, `create_many`), `kinds/event_rules.py`, `kinds/export_audit.py`, `kinds/export_assistant.py`; `api/sensors.py`, `schemas/noise.py` (`BulkEventNoiseIn`), the `Bulk*In` classes in `schemas/__init__.py`; `api/ingest.py` (PATCH path extracted); `api/audit.py`, `services/audit.py`; `api/assistant_export.py`, `assistant/tables.py`; tests `test_ops_bulk.py`, `test_ops_exports_a.py` |
+| **backend-2** (integrations, parallel with the foundation) | `discovery/runner.py`, `discovery/scheduler.py`, `api/discovery.py`; `topology/refresh.py`, `api/topology.py`; `configbackup/runner.py`, `api/configbackup.py`; `ports/scheduler.py`, `api/ports.py`, `schemas/ports.py`; `reports/scheduler.py`, `api/reports.py`; `ingest/syslog_cleanup.py`, `api/syslog_filters.py`; `assistant/features/templates.py`, `digest.py`, `correlate.py`, `api/assistant_features.py`; `operations/kinds/existing.py` (rerun adapters of these kinds); tests `test_ops_integrations.py` |
+| **backend-2** (conversions, after) | `kinds/discovery_import.py` (+ `discovery/importer.py`), `kinds/tree.py` (+ `api/groups.py`, `services/tree_move.py`, `TreeMoveIn`), `kinds/template_apply.py` (+ `api/templates.py`, `ApplyTemplateRequest`), `kinds/existing_problems.py` (+ `api/alerting.py`, `services/existing_problems.py`, `ImportRequest`), `kinds/export_config.py`, `kinds/export_ports.py` (in its own `api/configbackup.py` / `api/ports.py`); tests `test_ops_convert_b.py`, `test_ops_exports_b.py` |
+| **frontend-1** | `components/shell/TopBar.tsx` (the button and the user-menu link only), `components/icons.tsx` (`ActivityIcon`), `components/operations/OperationsButton.tsx`, `OperationsPanel.tsx`, `OperationCard.tsx`, `OperationToasts.tsx`, `OperationProgress.tsx` (the reusable progress body, used by frontend-2's dialogs), `api/operations.ts` (all types and endpoints, written first from api.md), `hooks/operations.tsx` (`useOperationSummary`, `useOperations`, `useOperation(id)`, `useStartOperation`, `useOwnScreen`), `lib/operations.ts` (titles, counters line, routes, own-screen matchers), `lib/operationsCache.ts`, `lib/liveCache.ts` (one `case` delegating), `api/types.ts` (the four `WsMessage` members only), `lib/prefs.ts`, `pages/AccountPage.tsx` (the section), the layout mount of `OperationToasts`; i18n namespace `operations` |
+| **frontend-2** | `pages/OperationsPage.tsx`, `router.tsx` (two routes), `lib/menu.ts` (entry); per-screen: `SensorImpact.tsx`, `severity/BulkSeverity.tsx`, `noise/NoiseOverride.tsx`, `SensorBulkDelete.tsx`, tree move dialog, `Templates.tsx`, `alerts/ExistingProblems.tsx`, `SensorForms.tsx`, `features/FeatureToggle.tsx`, `ScanPage.tsx` (import), `TemplatesPage.tsx` (`?walk=:id` reopens the walk result, "Draft a template from this walk"),
+`assistant/TemplateDraftWizard.tsx` (`initialWalkId` prop, export the wizard); exports: `components/operations/ExportButton.tsx`, `AuditPage.tsx`, `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx`, `assistant/TableDownload.tsx`; settings: `components/settings/OperationsSettings.tsx`, `lib/features.ts` (`SETTINGS_TABS`), `pages/SettingsPage.tsx`, `lib/settingsIndex.ts`; i18n namespaces `opsHistory`, `exports`, `opsSettings` and the changed keys of the screens above |
+
+Shared-file rules:
+- `schemas/__init__.py`: backend-1 adds `OperationsSettingsMixin` to the `SettingsPut` bases (one line) and edits
+  the `Bulk*In` classes; backend-2 edits `TreeMoveIn`, `ImportRequest`, `ApplyTemplateRequest` only (the ceilings
+  leave the models and move to the handlers, which read the settings). Nobody else touches the file.
+- `services/settings.py` / `api/settings.py`: backend-1 alone adds every key of this release (also those whose
+  readers backend-2 writes); backend-2 reads them with `settings_svc.get`.
+- `en.json` / `he.json`: new top-level namespaces are appended at the end of the file in this order: `operations`
+  (frontend-1), then `opsHistory`, `exports`, `opsSettings` (frontend-2); changed keys in existing namespaces only by
+  the owner of that screen; both files in the same commit (the i18n tests check key parity).
+- `api/types.ts`: frontend-1 adds the `WsMessage` members; every other new type lives in `api/operations.ts`.
+- `lib/liveCache.ts`: one `case` group by frontend-1; the logic lives in `lib/operationsCache.ts`.
+- `api/configbackup.py`, `api/ports.py`, `api/discovery.py`: backend-2 only (integration and conversion parts).
+- Deploy (devops): `deploy/production/ops/backup.sh` gains `--exclude ./exports` next to `--exclude ./run`.
+
+### 18.12 Test plan (QA)
+- **Integration, per kind** (all 25): start through the real endpoint → row created, `params` keys ⊆ the whitelist,
+  frames to the owner only (a second user's socket gets nothing), progress moves, finish state and counters match
+  the subsystem's own row, result link resolves, cancel where offered (and `409 not_cancellable` where not), rerun
+  where offered (new id, same audit rows), `operation_id` in the old 202 bodies.
+- **Contract**: every endpoint and error code of api.md § [ops]; paging; `finished_before` seen / dismiss over 5 000
+  rows; `request_id` replay (`replayed: true`) and `409 request_id_conflict`; the old synchronous endpoints unchanged
+  (golden responses from 1.8.1) and their new `422` with `max` / `use_kind` above the setting; settings ranges
+  (`422` outside, applied at once inside); preferences whitelist (`422` unknown value).
+- **Per-user limit** (`operations_active_max_per_user`): at the limit `409 too_many_operations` with `{max, active}`
+  and no row / no subsystem work (also a discovery scan start and "Run again"); admins too; `0` = off; a `request_id`
+  replay passes; two parallel starts at limit − 1: exactly one passes; scheduled runs not counted.
+- **Permissions**: another user's id → 404 on every `{id}` endpoint (also cancel, rerun, file, failures); viewer
+  sees own `export.ports_csv` only and gets 403 on admin kinds; an admin demoted to viewer: `result.available:
+  false`, `reason: "forbidden"`, download 403, cancel 403, the row still listed; API tokens: read own, start
+  non-session kinds, 403 on assistant kinds; feature OFF → `409 feature_disabled` on start / download.
+- **Restart**: kill -9 during each kind → after start `interrupted` / `restart`, the subsystem row consistent (scan
+  `failed`, refresh `failed`, report run and digest `failed` by the new sweeps, walk `cancelled`); graceful stop →
+  `interrupted` / `shutdown` (not `cancelled`, not `failed`); a bulk delete of 10 000 stopped mid-way: the committed
+  batches deleted, `progress.done` matches within one flush interval, "Run again" finishes the rest (`gone` for the
+  deleted); export interrupted → no file, no `.part`, panel shows no Download.
+- **Scale**: 100 000-sensor bulk impact as one operation (memory flat, ≤ 1 frame / 500 ms, one UPDATE per flush);
+  20 000-device tree move; 4 000-device config backup run; 3 000 000-row audit export (constant memory, correct
+  row count, Excel opens it); 1 500 000-row assistant export (two sheets); 200 concurrent operations of 20 users; a
+  stalled socket during a burst (coalescing: one waiting `operation.update` per id, one `operations.summary`, a
+  `resync` refetches the panel); `operations_failure_details_max` smaller than the failures (exact count, text says
+  "details of N of M").
+- **Exports**: disk limits (`export_space` at start and mid-file, `.part` removed, message visible), expiry
+  (`410 export_expired`, file gone after the hourly run), `410 export_missing` after deleting the file by hand,
+  orphan cleanup, file modes `0700` / `0600`, DB container cannot read `/run/netmon/exports`, no use of `/tmp`
+  (64 MB tmpfs) with a 500 MB export, the direct path still works below its limit, estimate correct at the limit
+  boundary, config ZIP direct above the limit now sends `X-Netmon-Truncated`.
+- **Secrets**: a test over every kind that `params` ⊆ whitelist and that no response, frame (`hub.listeners`), log
+  line or export name contains seeded secrets (SNMP community, SSH password, webhook URL token, SMTP password) — errors
+  carrying URLs with tokens are redacted.
+- **UI / E2E** (Playwright, en and he, light and dark, 1280 px and 390 px): start a scan, leave the page, badge and
+  ring, finish toast with "Open", no toast on the scan page, panel seen / dismiss / clear across two browsers, history
+  filters and failure details, bulk dialog "Continue in background", export split button and estimate, Settings tab
+  and Account preferences, keyboard only (Esc, focus return, sheet focus trap), screen reader names and the live
+  region, `prefers-reduced-motion`.
+- **Upgrade from a 1.8.1 database**: migrate a 1.8.1 dump with data (`0030` → `0042`, through the infra chain `0031`–`0041`), the app starts, empty panel,
+  every old endpoint behaves as before; `downgrade` to `0030` and back up again (idempotent); renumbering check at
+  merge.
+- **Item results**: `template.apply` and `discovery.import` give, from `GET …/results`, exactly the lists of the
+  old synchronous responses for the same input (golden comparison against `POST …/apply-template` / `…/import`);
+  `detail` keys ⊆ the whitelist; no credential value in any item; a cap smaller than the items (exact
+  `results_total`, "showing N of M"); the old screens' tests (`ApplyPorts`, `ApplyReplaces`, ScanPage import
+  summary) pass against operation-backed data; "Draft a template from this walk" opens the wizard on the walk.
+- [ops-sched] Preference OFF: no row for scheduled runs; ON: a scheduled profile scan and a scheduled report run of a
+  profile / report the user saved appear with `origin: "schedule"`; a schedule saved before the upgrade (NULL
+  `configured_by`) records nothing.
+
+### 18.13 Facts verified in the code for this contract
+- A synchronous endpoint finishes when the browser goes away: no middleware cancels the handler (`app.py:237` uses
+  `@app.middleware("http")`; Starlette 1.7.0 `BaseHTTPMiddleware.call_next` does not cancel the app task on
+  disconnect, and no endpoint checks `request.is_disconnected()`); the result is only lost to the user. A reverse
+  proxy timeout is the same. QA confirms behind Caddy.
+- `POST /api/discovery/scans/{id}/cancel` writes **no** audit row (`api/discovery.py:399-408`).
+- The digest record is an `assistant_artifacts` row (kind `digest`, key `digest:<day>`, `status` `running|ok|failed|
+  skipped`, `created_by` = user id; `migrations/versions/0010_*.py:141-158`, `assistant/features/digest.py:219-226`).
+  Neither it nor `report_runs` has a startup sweep today (a restart leaves them `running` forever): added in § 18.3.
+- Report runs store `created_by` as a **user name** (`reports/scheduler.py:316,340`), so the operation (not the run
+  row) carries the owner id.
+- The audit CSV cut at 100 000 rows is invisible in the UI today: the header `X-Netmon-Truncated` is sent
+  (`api/audit.py:78-79`) but `AuditPage.tsx:213` downloads with `<a download>`, which cannot read it. The config ZIP
+  cuts at 2 000 devices with no signal at all (`api/configbackup.py:278,288`) and builds the ZIP in memory
+  (`:303-313`). Both fixed by the estimate + background choice and the new header.
+- On this branch a reconnect and a `resync` refetch every live query except `NOT_LIVE` (`lib/liveResync.ts:8-36`),
+  so the operations queries need no registration (the design document's "add both to the refetch list" is moot).
+- More hard-coded ceilings than the design inventory listed: `BackupRunIn.device_ids` `max_length=5000`
+  (`schemas/phase3.py:97`; this release removes it: the run is already asynchronous, the body limit bounds it),
+  `existing_problems.MAX_NOTIFY = 10000` (now a setting), `ApplyTemplateRequest.remove_sensor_ids` `max_length=1000`
+  (`schemas/__init__.py:972`; kept: a device's own sensors), discovery `MAX_HOSTS = 4096`
+  (`discovery/targets.py:9`) and topology `KEEP_REFRESHES = 20` (`topology/refresh.py:37`) — the last two are not in
+  this release's scope (the topology result link goes to `/topology`, not to one refresh, so it never goes stale).
+- No schedule in the product records who configured it (`discovery_profiles`, `reports` have no owner column;
+  the nightly backup time and the topology interval are global settings): hence the `configured_by` columns.
+
+---
+
+## IT. Infrastructure line (second team): teams, dashboard builder, foundations
+
+Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9), **[infra-S5]** (§ IT.10), **[infra-S6]** (§ IT.11). Design: [infra-monitoring.md](infra-monitoring.md)
+(revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
+§ [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
+
+Shared with the network line (rules of infra-monitoring.md § 10.3 apply; every change below is additive and is
+named in the task that makes it):
+
+| Shared piece | What the infra line changes | Guard |
+|---|---|---|
+| `realtime/hub.py`, `api/ws.py` | the `filtered` subscription and id topics; `Hub.send_to_users` | api.md § [dash-D1] WebSocket "what the network line must not break"; tests D1-B6 |
+| `api/dashboard.py` | body moved to `services/home_dashboard.py`; response unchanged | golden test (D1-B5) |
+| `pages/Dashboard.tsx` | split into shared block components; page renders identically | Vitest snapshot + E2E parity (D1-F2, D1-Q2) |
+| `pages/KioskPage.tsx`, `api/kiosk.py` | rotation and dashboard rendering when rotation rows exist and the feature is ON | spec 59-noc unchanged + D1-Q4 |
+| `api/auth.py` (`DELETE /api/users/{id}`), `auth/ldap.py`, `auth/oidc.py` | dashboards choice on user delete; team refresh at login (feature `user_teams` ON only) | existing auth tests unchanged; T-B3 tests |
+| `services/features.py`, `services/preferences.py`, `poller/sensor_types.py`, events kind CHECK | append-only entries | merge rule § 10.3; CHECK-vs-list test |
+| `templates/library.py` | accepts `schema: 2` and dispatches; schema-1 path byte-for-byte unchanged | golden fixture (F0-01) + 2b-1 identity test |
+| `poller/scheduler.py` | lag measurement (observation only) | existing poller tests; F0-09 |
+| `frontend/src/api/ws.ts`, `lib/liveCache.ts` | value-interest claims; dashboard query keys | ws.test.ts extended; liveCache untouched except new keys |
+
+### IT.1 [teams-T] Teams
+
+- **Modules (new):** `models/teams.py`, `schemas/teams.py`, `services/teams.py` (CRUD, membership, the predicate "my
+  teams"), `services/team_sync.py` (pure decision `plan_sync(current, directory_result) -> (add, remove)` + the DB
+  write), `api/teams.py`. Feature `user_teams` in `services/features.py`.
+- **Login refresh:** `team_sync.refresh_ldap(conn, user_dn, teams, deadline)` is called from `auth/ldap.py`
+  `authenticate_sync` / `lookup_sync` with the already-open connection (no second bind, same deadline) and returns
+  the results; the async caller writes them in the login transaction. OIDC: `team_sync.refresh_oidc(claims, cfg,
+  teams)` after `validate_claims`. All three are no-ops while `user_teams` is OFF (one settings lookup).
+- **Simulators:** the existing `tests/sim/ldap` (nested groups) and the OIDC simulator gain fixtures for two team
+  groups (one nested) and a `groups` claim with overage.
+
+### IT.2 [dash-D1] Dashboard builder
+
+#### IT.2.1 Components (backend, all new unless marked)
+
+| Module | Responsibility |
+|---|---|
+| `netmon/dashboards/definition.py` | pure validator / normaliser of the definition document (data-model § Definition); no DB, no I/O; exhaustive table-driven tests |
+| `netmon/dashboards/builtin.py` | the Overview constant and the block registry (names, scope support, kiosk behaviour) |
+| `netmon/dashboards/access.py` | visibility / edit / delete predicates as SQL (list) and Python (single object) — one definition, tested for equality |
+| `netmon/dashboards/store.py` | CRUD, revisions (write + prune), duplicate, transfer, Overview re-sync at start |
+| `netmon/dashboards/data/` | the batch data engine: `engine.py` (budget, concurrency, cache, size cap), `principal.py` (`Principal` = user or kiosk screen; scope filter; address hiding), one module per widget type (`value.py`, `gauge.py`, `selector.py`, `table.py`, `chart.py`, `top_n.py`, `builtin.py`) |
+| `netmon/dashboards/transfer.py` | export (ids → refs) and import (matching, preview digest, apply) |
+| `netmon/services/home_dashboard.py` | **moved** body of `api/dashboard.py` (`build(session, rt, principal, scope=None)`); `api/dashboard.py` calls it (shared) |
+| `netmon/api/dashboards.py`, `netmon/schemas/dashboards.py` | the routes of api.md § [dash-D1] |
+| `realtime/hub.py`, `api/ws.py` (shared) | per-socket `filtered`, id sets, overflow; `send_to_users` |
+| `api/kiosk.py` (shared) | rotation rows, `step`, dashboard payload with the kiosk principal |
+
+The data engine reads through the same services the existing endpoints use (`services/status.load_inventory`,
+`services/history`, `services/sensors`) — no second query path for sensor values, so a widget shows exactly what the
+sensor page shows. History for charts uses the existing downsampling of `GET /api/sensors/{id}/history` (raw /
+hourly rollup by range).
+
+#### IT.2.2 Request flow of one dashboard view
+
+1. `GET /api/dashboards/{id}` → definition + rights.
+2. `POST /api/dashboards/{id}/data` with the viewer's variables (from `dashvars.<id>`) → per-widget results and
+   `subscribe`.
+3. Client: `LiveSocket.declareValues({sensors, devices})` (§ IT.2.4) → `subscribe filtered + sensors:… + devices:…`
+   when allowed.
+4. Live frames patch widgets; `pending` widgets are re-requested after `retry_after_ms`; `config.changed` triggers
+   per-widget refetches; reconnect → refetch everything.
+
+#### IT.2.3 Frontend contract
+
+**Routes** (in `router.tsx`, inside the app shell; all show the feature-off page while `dashboards` is OFF, except `/`):
+
+| Route | Page | Notes |
+|---|---|---|
+| `/` | feature ON: `DashboardView` of the home dashboard; OFF: today's `DashboardPage` | `dashboard.home` preference |
+| `/dashboards` | list + "New", "Import" | grouped: Overview, mine, per team, shared with everyone |
+| `/dashboards/:id` | `DashboardView` | variables bar, "Edit" (if `can_edit`), "Duplicate", menu (share, team edit, export, revisions, set as home, delete) |
+| `/dashboards/:id/edit` | `DashboardEditor` | guarded: `can_edit` else redirect to view with a toast |
+| `/dashboards/new` | name + owner picker → editor of the new dashboard | |
+| `/dashboards/import` | upload → mapping preview → owner → apply | |
+| `/noc` | `KioskPage` (outside the shell, unchanged route) | renders a rotation when the view carries `dashboard` |
+
+Menu: "Dashboards" / "לוחות מחוונים" in the ☰ screens list (feature ON only).
+
+**Editor states** (one reducer, `pages/dash/editorState.ts`, pure and unit-tested):
+
+| State | Entered by | Leaves to |
+|---|---|---|
+| `viewing` | opening the view | `editing` (Edit) |
+| `editing` (draft = the saved definition + local changes; `dirty` flag) | Edit | `saving` (Done), `viewing` (Discard: confirm when dirty) |
+| `dragging` / `resizing` (pointer or keyboard "grabbed") | handle | `editing` (drop / Escape) |
+| `configuring` (a widget's settings sheet open) | widget menu → Settings | `editing` |
+| `saving` | Done | `viewing` (200), `conflict` (409), `editing` with field errors (422, `details[].loc` mapped to widgets) |
+| `conflict` | 409 `dashboard_changed` | choices: **Reload theirs** (discard mine), **Save mine as a copy** (duplicate with my draft), **Overwrite** (re-PUT with their revision; confirm naming who changed it and when) |
+
+Leaving with a dirty draft (route change, tab close) asks first. The app uses `BrowserRouter` (not a data router),
+so `useBlocker` is not available and the router is **not** migrated for this (shared, network-wide change).
+`hooks/useUnsavedGuard(dirty, message)` instead: (1) `beforeunload` while dirty (tab close, reload, typed URL);
+(2) a **capture-phase** `click` listener on `document` that, while dirty, intercepts clicks on same-origin `<a href>`
+elements (react-router `Link` renders one) that would navigate — ignoring modified clicks (Ctrl / Meta / Shift / middle
+button), `target="_blank"`, `download` and hash-only links — calls `preventDefault()`, asks with the app's confirm
+dialog and, on "Leave", calls `navigate(href)`; (3) browser Back / Forward: on becoming dirty push one sentinel history
+entry with the same URL (`history.pushState`); a `popstate` while dirty re-pushes the sentinel and asks; "Leave" then
+calls `history.go(-2)` (or `-1` when the sentinel was already consumed); on clean / unmount the sentinel is removed with
+`history.back()` only if it is still the current entry; (4) programmatic navigations inside the editor (Done,
+Discard, conflict "Reload") clear `dirty` first. Shell actions that navigate by code (menu items) are links and
+covered by (2); any that is not is listed in the task and wrapped with `guardedNavigate`. Vitest covers each path. The draft is kept in memory only (owner rule:
+nothing in browser storage). The editor previews unsaved widgets through `POST /api/dashboards/data-preview`.
+
+**Empty and error states** (each with a test id): no dashboards yet ("Create your first dashboard" / "Duplicate the
+Overview"); empty dashboard in edit mode (palette open); widget `not_found` → "Not found — edit or remove" with
+both buttons (edit only with `can_edit`; viewers see "Not found"); `misconfigured` → the reason and "Edit"; `pending`
+→ skeleton; `unavailable / feature_off` → "Needs the feature *X*" (+ link for admins); `error / too_large` → "Too
+much data — narrow the selection"; a whole-call failure → the standard `ErrorBox` with Retry; a dashboard that
+disappeared while open (404) → "This dashboard no longer exists" with a link to the list; socket down → the stale
+banner with "updated hh:mm:ss".
+
+**Hebrew / English terms:** infra-monitoring.md § 6.8 (2.1 rows). Strings live in `i18n/locales/infra.{en,he}.json`
+under `infra.dash.*` and `infra.teams.*`.
+
+**RTL rules (in addition to conventions.md § Frontend):** widget positions are logical (`x` from the start edge;
+CSS grid mirrors them); handles sit at logical corners (`start-*` / `end-*` utilities); arrow keys follow the screen
+(§ IT.2.6); free-text titles render with `dir="auto"` (a Hebrew title on an English UI and vice versa); sensor
+values, units, hosts, IPs, paths and regexes in `<bdi>` / `dir="ltr"`; chart time axes left-to-right in both
+languages (existing chart convention); `status_grid` tiles flow from the start edge; the import mapping table keeps
+the wanted reference (`dir="ltr"` for host / path parts) next to the match. E2E checks the mirrored position of a
+widget at `x = 0` in Hebrew.
+
+**Phone (< 640 px):** one column (§ IT.2.6), the variables bar collapses into one "Filters" button opening a sheet,
+`table` widgets become cards (name, status and the first two other chosen columns), charts full width with the legend
+below, the editor's palette and settings open as bottom sheets, the kiosk rotation editor is a reorderable list.
+
+#### IT.2.4 Live updates and the shared socket
+
+`LiveSocket` (shared, `frontend/src/api/ws.ts`) gains a value-interest registry:
+
+- `claimAllValues(): release` — a consumer that renders sensor values it did not declare (the docked inventory tree,
+  sensor lists, the sensor page, today's home page) holds this claim while mounted. In D1 the tree holds it whenever
+  it is visible (`menu.pinned`), and `Layout` holds it for every route that is not a dashboard route.
+- `declareValues({sensors, devices}): release` — a dashboard view declares its `subscribe` lists.
+- **Confirmed reading:** a user dashboard that contains a `builtin` widget answered with `client_source` (an unscoped
+  home block reading today's live cache) holds `claimAllValues()` while it is mounted, instead of (not in addition
+  to) relying on its `subscribe` lists — those blocks patch today's queries from every value frame. Scoped blocks,
+  `group_tiles` and `topology_map` read the batch payload and declare their deps like other widgets. The Overview at
+  `/` is today's page and holds the claim too.
+- The socket is `filtered` exactly when no "all" claim is held and at least one declaration exists; the union of
+  declarations is sent as id topics (diffed: only changes are sent; re-sent after reconnect). Overflow (server
+  `overflow: true`) → stays unfiltered until the next declaration change.
+- Unit tests (`ws.test.ts`): claims and declarations in every order produce the right subscribe / unsubscribe
+  messages; reconnect re-sends; overflow handling.
+
+#### IT.2.5 Overview parity
+
+Task D1-F2 moves each block of `pages/Dashboard.tsx` into `components/home/blocks/<Block>.tsx` (same markup, test
+ids and queries) and makes `DashboardPage` a composition of them — no visual change (Vitest snapshot of the page
+before / after; E2E specs of the home page unchanged). **The unmodified built-in Overview is rendered by that same
+composition, not by the dashboard grid** (data-model § [dash-D1] "How the Overview renders"): `DashboardView` checks
+`owner.kind === "builtin"` and renders `HomeBlocksLayout` (the body of today's `DashboardPage`: two columns from
+1024 px, today's gaps and margins, no title bar at `/`). The 12-column grid with its 16 px gap, 48 px rows and the
+640 px breakpoint applies to user dashboards (including a duplicated Overview) and to the kiosk. Reason: the owner's
+decision D13 is that the Overview *is* today's page; a near copy on different breakpoints would change the home page
+people know the moment the feature is turned on. The `builtin` widget still renders the same block components inside
+the grid for user dashboards. Blocks that render nothing collapse (§ IT.2.6). Parity E2E (D1-Q2): the same
+browser, same data, feature OFF then ON — the ordered list of block test ids, every visible text and link target of
+each block, and the live behaviour (a sensor goes down → the problems block updates without reload) compared, in he
+and en, at 1280 px and 390 px — plus, because the Overview now uses today's composition, a pixel comparison of the
+page body (screenshot diff, tolerance for anti-aliasing only) at 1280 px, 1100 px (between the 640 / 1024
+breakpoints) and 390 px.
+
+#### IT.2.6 Grid, drag and resize (decision D19: own implementation, no new package)
+
+**Grid model.** 12 columns at ≥ 640 px; row unit 48 px, gap 16 px (design tokens `--dash-row`, `--dash-gap`).
+CSS grid: `grid-template-columns: repeat(12, minmax(0, 1fr))`, each widget `grid-column: <x+1> / span <w>; grid-row:
+<y+1> / span <h>`. Because CSS grid places column 1 at the **start** edge, the layout mirrors in Hebrew with no code.
+View mode: `grid-auto-rows: minmax(var(--dash-row), auto)` for the rows, so auto-height types (`status_list`,
+selector `table`, `builtin`, `text`) grow with their content, as today's page does; fixed types (`value`, `gauge`,
+`chart`, `status_grid`, `top_n`) fill exactly their box and scroll inside. A `builtin` block that renders nothing
+sets `display: none` and its empty rows collapse to zero (rows that contain only collapsed widgets get
+`grid-template-rows` 0 — computed from the layout, `lib/dashGrid.ts` `collapsedRows`). Edit mode: every row is exactly
+one unit, every widget exactly its box (content scrolls), so pointer math is exact; a badge marks a widget whose view
+content is taller than its box.
+
+**Pure layout functions** (`frontend/src/lib/dashGrid.ts`, Vitest, no DOM):
+`normalize(layout)` (sort by y, x), `overlaps(a, b)`, `moveTo(layout, id, x, y)` (place, push every overlapped widget
+down by the minimum rows, cascade, then `compactUp`), `resizeTo(layout, id, w, h)` (clamp `x + w ≤ 12`, `1 ≤ h ≤ 48`,
+push down, compact), `compactUp(layout)` (each widget moves up while no overlap: the classic vertical compaction),
+`cellFromPoint(gridRect, point, dir)` (RTL: x measured from the right edge), `preset(layout, id, "full" | "half" |
+"third" | "quarter")`, `mobileOrder(definition)`, `moveInOrder(order, id, toIndex)`, `collapsedRows`. Property tests:
+after any sequence of operations the layout has no overlap and every widget is inside the grid.
+
+**Pointer dragging (desktop and phone).** `hooks/useGridDrag.ts`: `pointerdown` on a handle → `setPointerCapture`;
+`pointermove` → the ghost follows the pointer, the target cell is `cellFromPoint` (with the logical-x conversion in
+RTL); the layout preview is `moveTo` / `resizeTo` of the original layout (never cumulative, so a cancelled drag leaves
+no trace); `pointerup` → commit; `pointercancel` / Escape → restore. Auto-scroll when the pointer is within 48 px of
+the viewport top / bottom (speed ∝ distance). Handles have `touch-action: none` and a 44 × 44 px hit area; nothing
+else does, so on a touch screen the page scrolls everywhere except on a handle (**no long-press**: it conflicts with
+scrolling and text selection, and a visible handle is discoverable).
+
+**Phone (< 640 px).** One column. Order = `mobile.order` or reading order; height = `mobile.heights[id]` or `h`;
+`value` and `gauge` widgets that are adjacent in the order pair up two per row. Edit mode on a phone: the top handle
+drags the widget up / down in the order (`moveInOrder`; drop indicator between widgets); a bottom-edge handle drags
+the height (rows). Writes only `definition.mobile`. Desktop editing writes only `x, y, w, h`. Width presets are hidden
+on a phone (meaningless in one column); the widget menu offers "Move up / down", "Taller / Shorter".
+
+**Keyboard (both widths) and buttons.** The drag handle is a `<button>` (`aria-roledescription` "draggable widget",
+label = widget title). Space / Enter = pick up (`aria-pressed=true`), arrows = move one cell (Left / Right are
+**screen** directions: in RTL ArrowLeft increases logical x), Shift + arrows = resize, Space / Enter = drop, Escape =
+cancel; on a phone ArrowUp / ArrowDown move in the order and Shift + ArrowUp / Down change the height. Every
+pick-up / move / drop / cancel is announced in a visually hidden `aria-live="polite"` region in the UI language
+("Widget Ping, column 4, row 2, width 3, height 2"). The widget menu (kebab, keyboard reachable) has the same actions
+as buttons: move up / down / to start / to end, wider / narrower, taller / shorter, size presets. Focus stays on the
+handle after a move. E2E covers a complete keyboard-only edit (D1-Q3).
+
+#### IT.2.7 Security
+
+`text` widget: `markdown-it` (existing dependency, MIT) with `html: false`, `linkify: false`, images disabled
+(renderer rule returns the alt text), links only `http:` / `https:` (others rendered as text) with
+`rel="noopener noreferrer" target="_blank"`; titles and names always as text nodes. The definition never reaches the
+DOM as HTML. Import files are parsed as JSON only (`JSON.parse` / pydantic), size-capped, validated by the same
+validator. Data calls are bounded (budget, size, selector cap, cache). Visibility is enforced server-side; hidden
+dashboards are 404.
+
+### IT.3 [infra-F0] Foundations
+
+#### IT.3.1 Package layout (new)
+
+`netmon/infra/` — `kinds/` (registry, one module per kind: `http_get.py`, `synthetic.py`), `collector/`
+(`interface.py`, `runtime.py`, `sessions.py`, `cache.py`, `writer.py`), `denylist.py`, `sqlcheck.py` (statement
+tokeniser for S5), `bindings/` (`resolve.py` snapshot, `preview.py`, `upgrade.py`, `version.py`), `sets/` (`sync.py`,
+`attrs.py`, `rollups.py`), `views/engine.py`, `credentials.py` (resolver bridge, back-off), `load.py`, `harness/`.
+`netmon/templates/schema2.py` (validator). `netmon/api/infra.py`, `netmon/api/bindings.py`, `netmon/schemas/infra.py`.
+
+#### IT.3.2 Collector interface (normative; enables scale-out later)
+
+```python
+@dataclass(frozen=True)
+class CollectJob:                       # JSON-serialisable (dataclasses.asdict → json.dumps round-trips)
+    job_id: str                         # uuid4 hex
+    source: str                         # "http", "winrm", …
+    device: DeviceRef                   # {id, name, host, infra_kind}
+    binding_ids: list[int]              # bindings served by this job (same device and source)
+    queries: list[ResolvedQuery]        # {binding_id, query_id, kind, fields (params substituted), variant,
+                                        #  timeout_s, cursor: dict | None}
+    credential: CredentialHandle        # {kind, ref ("profile:5" | "node:9" | …), version} — never a secret
+    deadline_s: float
+    previous_facts: dict | None         # last detected version facts
+
+@dataclass(frozen=True)
+class QueryResult:
+    query_id: str; binding_id: int
+    status: Literal["ok", "denied", "not_present", "unsupported_version", "timeout", "error"]
+    rows: list[dict[str, str | int | float | bool | None]]   # capped: infra_query_max_rows, cells ≤ 1 KiB text
+    truncated: bool; message: str | None                     # sanitised
+    cursor: dict | None; duration_ms: int
+
+@dataclass(frozen=True)
+class CollectResult:
+    job_id: str; source: str; device_id: int
+    started_at: str; finished_at: str                         # ISO UTC
+    outcome: Literal["ok", "partial", "failed"]
+    error: CollectError | None                                # {step, cls, message} (sanitised)
+    auth_failed: bool
+    results: list[QueryResult]
+    facts: dict | None                                        # version probe output when the probe query ran
+```
+
+- **Collector code** (`netmon.infra.kinds.*`, `netmon.infra.collector.sessions`) **must not import** `netmon.db`,
+  `netmon.models`, `sqlalchemy`, `asyncpg` or `netmon.runtime`; `tests/test_infra_import_rules.py` scans the imports
+  (AST) and fails otherwise. Collectors get the secret by calling `credentials.open(handle)` (an injected function;
+  in one process it calls the resolver; a remote collector later receives per-job secrets over an authenticated
+  channel — that design belongs to the scale-out slice).
+- The runtime (`collector/runtime.py`) builds jobs from bindings (one job per (device, source) per due time, all due
+  queries of that device and source in it), runs them with `infra_collect_concurrency` and `infra_sessions_per_target`,
+  and hands results to `writer.py`. Scheduling stays sensor-based for the poller; binding sensors are driven by
+  their query's schedule through the runtime (a binding sensor's own `interval_s` is the query interval it reads).
+- Cache: a query's result is reused by every sensor of that binding within `min(interval)/2` (10–300 s); single-flight
+  per (device, source, query).
+- `KindExecutor`: `async def execute(session: SourceSession, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult`;
+  `SourceSession`: `async open(device, secret) / close()`; sync libraries run in a bounded thread pool per source.
+
+#### IT.3.3 Processing results (`collector/writer.py`)
+
+The batch writer (one transaction per ≤ 500 results / 1 s) turns results into: channel values of scalar sensors
+(through the same `measurements` insert the poller uses, batched), instance attribute refresh (batched UPDATE),
+rollup sensor values, sensor statuses with the existing threshold evaluation (`poller/thresholds` functions, pure,
+reused), `sensor.update` frames through `Hub.broadcast`, events through `services/events`. Status changes go through
+the existing alert-engine entry (`alerts.engine.apply_event`), so rules, grouping, maintenance, debounce and severity
+apply unchanged (D6).
+
+#### IT.3.4 Kind registry, safety classes, deny-lists
+
+As data-model § [infra-F0] Safety. The registry is the single place a template validator asks "may this file use
+this kind, with these fields". Run-time defence in depth: the executor re-checks deny-listed fields on the returned
+rows (drops them) and the host (always the bound device's resolved address through the egress guard).
+
+#### IT.3.5 Loader (`templates/schema2.py`)
+
+`library.validate_template` dispatches on `schema`: `1` → the existing function untouched; `2` →
+`schema2.validate(data, stem, ctx)` where `ctx` carries the file's source (shipped / user / community) and the
+`infra_user_sql_allowed` value at load time. Cross-reference resolution after per-key validation; the first error
+rejects the file (as schema 1), with the path in the schema-1 style (`queries[3].variants[1].when.version`).
+Template list items gain the schema-2 keys of api.md. Reload re-validates user files when `infra_user_sql_allowed`
+changes (a user SQL template becomes an error when it is turned off, with that message; its bindings keep their
+snapshots but their `sql_query` queries are skipped with "user SQL is turned off").
+
+#### IT.3.6 Bindings, snapshot, previews
+
+- Snapshot = the normalised template restricted to what the binding uses, params substituted into typed fields;
+  `resolved_digest` = SHA-256 of the canonical JSON of the whole normalised template (sorted keys, UTF-8).
+- **Dry run** (`preview.py`): resolve snapshot → run each query once (variants by a version probe first) with a 60 s
+  overall deadline → apply set rules and caps to the returned rows → the `BindingPreview`. Nothing is written.
+- **Upgrade preview** (`upgrade.py`): a structural diff of old and new snapshots (queries by id, sensors by id,
+  channels by key, thresholds by value, sets / views / dashboards by id); `only_adds` when nothing changed or was
+  removed. `templates_auto_upgrade` applies `only_adds` upgrades at registry reload (actor `system`).
+- **Version** (`version.py`): parsing (`dotted` / `semver` / regex), range matching, `variant_choice`,
+  `version_status` (data-model § Version detection).
+
+*[infra-S4] note:* `detected_facts` may also hold booleans set by a template's declared `facts` (§ IT.9.3, S4-04).
+
+#### IT.3.7 Instance sets, attributes, rollups
+
+`sets/attrs.py`: compare-and-batch-write per collection; `sets/sync.py`: the § 3.4 rules (pure planner
+`plan_sync(stored_rows, result_rows, rules, policy, caps) -> SyncPlan` + executor); `sets/rollups.py`: rollup
+values from the current rows. Pure planners are exhaustively unit-tested (every rule of data-model § Sync).
+
+#### IT.3.8 Views engine
+
+`views/engine.py`: evaluates a view over one binding, a service device and its members (S1+), or aggregated over a
+group subtree; columns from instance rows, attributes, sensor channel latest values (one query joining
+`infra_instances` → `sensors` → latest values), optional lookup into another set of the same binding (hash join in
+memory per page); server-side sort / filter / keyset paging (cursor = last sort key + instance id); capped at
+`infra_view_max_rows` (`capped: true`). Address columns are blanked for kiosk principals without `show_addresses`.
+
+#### IT.3.9 Credentials, back-off, collection status
+
+`credentials.py` extends `conn_profiles.resolve` for `node_credentials` kinds (registry flag `node_table`), keeps the
+back-off state machine (pure: `next_state(state, outcome, now, settings)`), writes `infra_collection_state`, maintains
+the collection-status sensor and the member statuses of data-model § Collection status.
+
+#### IT.3.10 Load harness (`netmon/infra/harness/`, CLI `netmon infra-harness`)
+
+**What it does.** Starts against a throw-away database (refuses a database that has users) with
+`NETMON_LOAD_HARNESS=1`; creates N synthetic devices with bindings of a synthetic template (kind `synthetic`: rows,
+latency, failure rate, churn configurable) plus optionally M ordinary `ping` sensors against `127.0.0.1`; opens K
+WebSocket clients (half `filtered` with a 20-sensor subscription, half unfiltered) and one client that calls the
+dashboard data endpoint every 10 s on a 20-widget dashboard; runs for a warm-up then a measured period.
+
+**Profiles** (defaults; every number is a CLI option): small (2 000 sensors, 5 sockets), medium (10 000, 20), large
+(20 000 = the design target, 50), xlarge (40 000, 100). Each in TimescaleDB mode and plain-PostgreSQL mode.
+
+**What it measures and reports** (JSON + a Markdown table written to the given directory; the architect copies the
+results into the docs and the release notes "tested up to"):
+
+| Measure | Source |
+|---|---|
+| sensor runs / s achieved vs due; lag p50 / p95 / max (scheduled → started) | scheduler lag histogram (F0-09) |
+| measurement rows / s written; write batch latency p95; result-queue depth max; `write_failures` | writer metrics |
+| database: size growth per hour, WAL / s, CPU of the PostgreSQL process | `pg_database_size`, `pg_stat_wal`, `/proc` |
+| NetworkMonitor process: CPU %, RSS, event-loop lag p95 | `/proc/self`, loop probe |
+| WebSocket: frames / s per socket, filtered vs unfiltered; slow-client drops | client counters |
+| API: dashboard data call latency p50 / p95; `GET /api/tree` latency | harness client |
+| degradation: time to `degraded`, stretched sensors, recovery time after load drops | `infra.load` |
+
+**Pass criterion (the D20 trigger).** "Holds" a profile = for 30 minutes: lag p95 ≤ `infra_lag_warning_s` (30 s), no
+`write_failures`, event-loop lag p95 ≤ 200 ms, dashboard data p95 ≤ the budget. The **one-server ceiling** = the
+largest held profile on the reference machine (8 vCPU, 32 GB, SSD, PostgreSQL 16 + TimescaleDB, same host). If that
+is below the design target (large = 20 000 sensors / ≈ 250 rows/s), the architect reports to the owner before S1
+(infra-monitoring.md § 3.9, D20). This dev box is **not** the reference machine (2.5 GB disk free): here the harness
+runs only the small profile as a smoke test; the reference run needs a machine the owner provides — an explicit open
+item in F0's done definition.
+
+**Status (2026-12-02, F0-10 landed, 117430c).** Built as above, with these readings ratified: the harness's own
+clients run inside the server process, so "process CPU" includes them (stated in the report notes); recovery time
+after a load drop is not measured in this version (`recovery_s: null`, said so in the report); write latency, queue
+depth and write failures come from the in-process collector (no new API); `infra/load.py` keeps cumulative
+`runs_total` / `rows_total` counters so a measured period is exact (the API's 5-minute window would include the
+warm-up). Results: `docs/dev/infra-load-results.md` Run 1 — a 900 s **smoke run** of `small` on the development
+container, both modes: criteria met at that size, **no ceiling claimed**. What it proves and does not, and what it
+changed (tasks IT-X27, IT-X28): infra-monitoring.md § 3.9 "D20 status". **D20 stays open and gates S1** until the
+reference run (after IT-X27 / IT-X28) is made on the owner's machine; the recovery phase and the event-loop stall
+profile (≈ 0.5 s max) are to be added to that run. **Superseded 2026-12-03 (owner, D20):** S1 starts without the
+reference run; the run is deferred (no date), so no "tested up to" figure is published and the design target stays
+an estimate (§ IT.6).
+
+#### IT.3.11 Server page skeleton (frontend)
+
+`DevicePage` (shared) renders `ServerDeviceLayout` when `device.infra_kind` is set and an infra feature is ON: header
+strip (kind, detected product / version of the bindings, collection status per source, last success), health strip
+(one item per binding, worst status), tabs *Overview* (existing sensor charts), **Views** (every view of every binding,
+`ViewPage` tables, cards on a phone), **Bindings** (list, bind dialog with the dry-run preview, upgrade preview,
+unbind choices, version status badges "vendor-supported" / "out of vendor support — best effort" / "newer than this
+template — partial"), *Sensors*, *Timeline* (existing). Tabs collapse into a select on a phone.
+**As built and confirmed (F0-F1):** the tab bar is **today's device tabs + Views + Templates** (the bindings tab is
+labelled "Templates" / "תבניות": it lists the templates bound to the device); there is **no separate Overview tab** in
+F0 — today's Sensors tab is the overview until a slice adds main-sensor charts. Today's tab bodies are unchanged.
+**Tab choice:** in the account preference `infra.server.tab` (owner rule: preferences in the account), value a tab id
+`^[a-z][a-z0-9_-]{0,31}$` (an unknown id → the first tab), added by task IT-X3; `?tab=` in the URL still works for
+deep links and wins over the preference; choosing a tab writes the preference and updates the URL.
+
+#### IT.3.12 Templates page additions
+
+**Infrastructure protections in Settings.** Settings › Features › "Infrastructure and dashboards" gains a subheading
+**"Protections"** (shown while any `infra_*` toggle is ON) with switches: `infra_user_sql_allowed` (OFF) — warning
+text: "Allows imported and admin-written templates to send their own SQL statements to monitored databases.
+NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the
+database login's rights — use a login with read-only rights only." / "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות
+SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא
+ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד."; `templates_auto_upgrade` (OFF);
+`infra_auth_backoff_enabled` (ON); `infra_unknown_on_collection_failure` (ON) — help text: "When collecting from a
+device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of
+“down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one
+grouped message." / "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים)
+במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת." Turning `infra_user_sql_allowed` on asks
+for confirmation repeating the warning; every change is audited (`settings.update`). An import refused for user SQL
+links to this switch (admins). Task IT-X4 (frontend; the backend keys are already writable through D1-B9's mixin).
+
+Schema-2 filter "Service templates", the safety summary per template, per-query variant coverage and `verified`
+marks, bound / update-available counts, **Import** (upload → safety summary → confirm → saved) and **Export** per
+template (admins).
+
+#### IT.3.13 Vendor-lifecycle register
+
+Each shipped schema-2 template's `coverage_date` review (at every template version) re-checks the vendor lifecycle
+pages and updates `supported_versions` (with support phases and their end dates, S1 decision 6 — a version then leaves
+"supported" by date alone) / `best_effort_below`. F0 adds `tests/test_template_coverage.py`: every shipped
+schema-2 template has `coverage_date` within 400 days of the build date (warning, not failure, so an old release still
+builds; the release checklist turns it into a task).
+
+#### IT.3.14 Lock order: root first (normative; `netmon/infra/inventory/locks.py`)
+
+Every infra transaction takes its row locks in the direction of the foreign keys, from the root to the leaves, one
+set per level, each set in ascending id order, never interleaved:
+
+1. `groups` — `FOR KEY SHARE`;
+2. `devices` — `FOR KEY SHARE` (`services.sensors.lock_device_roots` / `lock_roots`, the network line's "root
+   first"); a delete that removes devices itself (an unbind with `devices=delete`) takes **all** the operation's
+   devices in this one step, `FOR UPDATE` for those it deletes and `FOR KEY SHARE` for the rest;
+3. `template_bindings` — the binding **root** (a via-binding's `via_binding_id`, else the binding) for **every**
+   template: `FOR KEY SHARE` for a writer (a collector batch takes every binding it writes for, their roots and the
+   vSphere sources of its results), `FOR NO KEY UPDATE` for a writer that updates the root row (probe / support pass,
+   upgrade, params), `FOR UPDATE` for the binding delete;
+4. the leaves: `sensors` (`FOR UPDATE`), the `infra_*` rows, alert rows — and only then the rows whose foreign key
+   points at a device or group (events, device incidents), whose `INSERT` takes `FOR KEY SHARE` on that root.
+
+Why: every leaf cascades from its device (`ON DELETE CASCADE`), so `DELETE FROM devices` locks device →
+template_bindings → leaves. A writer that locks a leaf and then inserts an event takes leaf → device: a cycle (40P01).
+Root first, the delete waits at the device (or binding) row while holding nothing else. The foreign keys that fix the
+order (migrations 0026–0041): `devices.group_id` → groups; `sensors.device_id`, `template_bindings.device_id`,
+`infra_collection_state`, `infra_instance_sets`, `infra_relations` (both device ends), `infra_objects.source_device_id`,
+`infra_winrm_hosts` → devices; `template_bindings.via_binding_id` → the root binding; `infra_instance_sets`,
+`infra_query_cursors`, `infra_relations`, `infra_objects`, `infra_inventory_conditions`, `infra_promotion_rules` and
+the per-source rows (`infra_vsphere_sources`, `infra_storage_sources`, `infra_sql_sources`, `infra_cluster_sources`,
+`infra_exchange_orgs`, `infra_sharepoint_farms`) → template_bindings; `infra_instances` → infra_instance_sets
+(all `ON DELETE CASCADE`; the `SET NULL` references — `infra_objects.device_id`, `infra_instances.sensor_id`, … — are
+updates of the child in the same cascade order). A binding is below its device: binding → device is the inverted order.
+The helpers (`lock_batch`, `lock_for_delete`, `lock_binding_roots` / `lock_binding_root`, `share_sources`,
+`share_binding`) take steps 1–3 themselves; their callers take nothing before them.
+
+An unbind whose plan names devices (a vCenter / ESXi source, a cluster; `locks.lock_unbind`) runs a **bounded loop**:
+each round reads the plan and locks the devices not yet locked (groups, then those devices ascending; `FOR UPDATE` for
+those a `devices=delete` unbind removes) — a later round still locks devices before the binding and the leaves, so
+it stays within the order; once a read names no new device the binding row is locked `FOR UPDATE` and the plan read
+once more. When the plan moved — more than 3 device rounds in one attempt, or a device appearing after the binding
+lock (e.g. a VM promotion that held the binding's `KEY SHARE` commits its new device while the unbind waits for the
+binding) — the attempt **rolls back** (every lock released) and the whole attempt **restarts from scratch** inside
+the request: the binding, its device and the plan are read again (`expire_all` / `expunge_all`, no ORM object
+reused; only plain values cross a restart: the bounds, the binding id and the actor — `AuditCtx` holds scalars, the
+request's `User` row is not used after the loop), after a backoff of 50 / 100 / 200 ms. Only when the **3 restarts**
+(4 attempts) run out: `409 unbind_plan_changed` ("try again"; nothing deleted; logged as a warning, each restart at
+info). It never falls back to locking a device after the binding. The bounds are settings (data-model § [infra-F0]
+Settings keys): `infra_unbind_max_rounds` (3 device rounds per attempt, 1–20), `infra_unbind_max_restarts` (3, 0–5)
+and `infra_unbind_backoff_ms` (50, 0–1000, doubled per restart). The waits are inside the request but after the
+rollback (no lock, no transaction): at most `backoff_ms × (2^restarts − 1)` = 1000 × 31 ms = 31 s.
+
+Cost (timescaledb, one collector batch with N bindings of one sensor each, median of 5 after 2 warm-ups, before →
+after): N = 1: 13.5 → 24.8 ms (min 11.4 → 14.3 ms); N = 100 / 1 000 / 5 000: 275 → 291 ms, 2 985 → 2 813 ms,
+15.6 → 16.6 s — the totals are within noise. Reproducer:
+`tests/test_infra_delete_lock_order.py` (a collector batch against `DELETE /api/devices`, against a binding delete,
+and against a vCenter unbind with `devices=delete`).
+
+**Dependents of deleted sensors / devices ([1.9], network-line rule of net-next 73bfdd0b).** A group or device can
+depend on a sensor (`dependency_sensor_id`) or a device (`dependency_device_id`), both `ON DELETE SET NULL`. Every
+infra path that deletes sensors or devices therefore locks those dependents FOR NO KEY UPDATE **right after their
+roots** (groups → group dependents, devices → device dependents), the same rule as `services.sensors.lock_roots(...,
+dependents=True)` / `lock_device_roots(..., dependents_of=...)`: an unbind with `sensors=delete` (any binding,
+`lock_for_delete`; vCenter / ESXi / cluster, `lock_unbind(doomed=...)`, re-read each round), with `devices=delete`
+(`lock_devices_for_delete` locks the dependents of the devices it deletes and of their sensors), a host's via-binding
+(`lock_binding_root`), the source's collection-status sensor deleted with its last binding, and `PATCH
+/api/bindings/{id}` with `removed_items=delete` (which also re-takes its root lock after the dry-run probe's
+rollback). After the binding lock, `locks.seal_dependents` locks the sensors to delete FOR UPDATE (no new dependent
+can point at them) and takes a dependent that appeared since the roots step with SKIP LOCKED; one held elsewhere
+rolls back and restarts through the bounded loop above. Paths that only pause sensors, purge sensor-less instances
+or delete `infra_relations` / `infra_objects` / promotion-rule rows need none of this. Reproducer:
+`tests/test_infra_dependency_sensor_lock_order.py` (each case against `POST /api/devices/dependencies`, 40P01 before).
+Known residual, network side: a writer that updates one dependent and then points another device at a device being
+deleted waits FOR KEY SHARE on a row the delete holds FOR UPDATE; the fix belongs in `bulk_dependencies` (lock the
+referenced parent devices FOR KEY SHARE, ascending, before any dependent row).
+
+### IT.4 Work breakdown
+
+**Roles:** B1 = backend 1, B2 = backend 2, FE = frontend, QA, AR = architect. One task ≈ one developer session
+(S ≈ ½ session, M ≈ 1, L would be split). "Files" = what the task **owns** (creates or is the only one editing in that
+period); "shared" = a network-line file, change limited to what the task describes, flagged in the commit message. Tests listed
+are required; every task also runs its targeted tests in both DB modes when it touches the database, and ruff /
+`tsc -p tsconfig.app.json --noEmit` / eslint clean.
+
+**Done (every task):** contract followed (deviations reported to AR before merge, never silent); listed tests green
+in both DB modes (backend) and at 1280 px and 390 px in he and en (E2E); feature OFF path proved unchanged where the
+task touches a shared path; no new dependency; docs updated if behaviour differs; committed directly to `infra` with explicit paths (no PRs), the commit
+message listing contract readings / deviations; AR (contract) and QA (tests) review the commit afterwards.
+
+#### IT.4.1 D1 — dashboard builder
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| D1-B1 | B2 | Migration `0032_infra_dashboards`, ORM models, Overview constant (first version), start-up re-sync | T-B1 | `migrations/versions/0032_infra_dashboards.py`, `models/dashboards.py`, `models/__init__.py` (one import line, shared), `dashboards/builtin.py`, `dashboards/store.py` (re-sync only), `runtime.py` (one call at start, shared) | `tests/test_infra_migration_dashboards.py`: up / down / up in both modes, constraints (owner CHECK, builtin flags), Overview row inserted once, re-sync bumps revision only on change; upgrade from a 0027 DB with data changes nothing else | tables exist as data-model; downgrade clean |
+| D1-B2 | B2 | Definition validator / normaliser (pure) | — | `dashboards/definition.py`, `tests/test_dash_definition.py` | table-driven: every error code of data-model § Definition at least once, every default filled, overlap detection, mobile order rules, size / nesting caps, `view` / `template_sensor` refused before F0 | every reason code of data-model § Definition is produced by at least one test case — asserted by a test that compares the set of codes produced across the case table with the module's code constant (no coverage tool is installed here) |
+| D1-B3 | B2 | CRUD API: list, create, get, PUT with `If-Match` / 409, PATCH flags / owner, delete (kiosk confirm), duplicate, revisions + restore, limits, audit, `config.changed` to the right users | D1-B1, D1-B2, T-B2 (team owner checks; until merged, team paths return `409 feature_disabled`) | `api/dashboards.py`, `schemas/dashboards.py`, `dashboards/access.py`, `dashboards/store.py`, `services/features.py` (`dashboards`, shared one line), `services/settings.py` (limit keys, shared) | `tests/test_dash_api.py`: the permission table of api.md row by row (viewer, admin, team member, non-member, team_can_edit), 404 for invisible, concurrent PUT → 409 with details, revisions pruning at the setting, limits → 409 with setting name, audit rows, `config.changed` recipients; feature OFF → 409 everywhere | api.md § [dash-D1] Endpoints implemented exactly |
+| D1-B4 | B2 | Batch data engine part 1: principal, budget / pending, cache, size cap; widgets `value`, `gauge`, `status_grid`, `status_list`, `text`, `builtin` (session: `client_source`) | D1-B2 (B3 for the route; can be built on the service layer first) | `dashboards/data/engine.py`, `principal.py`, `value.py`, `gauge.py`, `selector.py`, `builtin.py`, route in `api/dashboards.py` (coordinate with D1-B3) | `tests/test_dash_data.py`: payload shapes per type, `not_found` for deleted targets, `misconfigured` reasons, variables (set, unset, invalid), selector truncation, budget → pending (slow widget injected), size cap → too_large, cache hit / revision change / variables change | api.md § Batch data for these types |
+| D1-B5 | B2 | Data engine part 2: `table` (selector), `chart`, `top_n`, `data-preview`; move `api/dashboard.py` body to `services/home_dashboard.py`; scoped builtin blocks | D1-B4 | `dashboards/data/table.py`, `chart.py`, `top_n.py`, `services/home_dashboard.py`, `api/dashboard.py` (shared: becomes a wrapper) | golden: `GET /api/dashboard` JSON identical before / after for a fixture inventory (both modes; with severity ON and OFF); chart downsampling ranges; table paging cursors; top_n order | endpoint unchanged; all widget types served |
+| D1-B6 | B1 | WebSocket subscription: `filtered`, id topics, overflow, `subscribed` keys, `Hub.send_to_users` | — (**start now**) | `realtime/hub.py` (shared), `api/ws.py` (shared), `tests/test_ws_subscription.py` | unfiltered socket receives every frame (unchanged); `syslog` / `trap` subscribe does not filter; filtered socket: value frames only for subscribed sensors / devices, status-changed and acknowledged frames always; unsubscribe `filtered` clears; overflow → unfiltered + `overflow: true`; malformed topics ignored; existing 2b-3 subscription tests pass unchanged | api.md § [dash-D1] WebSocket implemented; network tests untouched and green |
+| D1-B7 | B2 | Export / import with mapping preview and digest | D1-B3 | `dashboards/transfer.py`, routes in `api/dashboards.py` | round-trip export → import on the same install maps every ref; ambiguous / unresolved; `import_digest_mismatch`; invalid files; refs never contain ids, values or user names (asserted on the JSON) | api.md § Import / export |
+| D1-B8 | B2 | Kiosk: rotation rows API, `step`, dashboard payload with the kiosk principal (scope, address hiding, plain text, no controls), `kiosk.refresh` on dashboard changes; user-delete dashboards choice | D1-B4, D1-B5 | `api/kiosk.py` (shared), `kiosk/` service module (shared), `api/auth.py` user delete (shared), `tests/test_dash_kiosk.py`, `tests/test_dash_user_delete.py` | kiosk with no rows → `KioskView` identical except the two null keys; rotation steps modulo; out-of-scope fixed widgets → not_found; addresses null without `show_addresses`; feature OFF → fixed widgets even with rows; user delete 409 / delete / transfer | api.md § Kiosk screens; spec 59-noc green |
+| D1-B9 | B1 | Wiring left open by D1-B3 (shared files): include the dashboards router in `create_app` (`app.py`); a `SettingsPut` mixin `InfraSettingsPut` (`schemas/infra_settings.py`) with `feature_dashboards_enabled`, `feature_user_teams_enabled` and the [dash-D1] limit keys (ranges of data-model § Limits), handled by the existing feature loop and one new call for the limit keys in `api/settings.py`; update `tests/test_3_features.py::test_registry` to the new count | D1-B3 (and T-B2 for `teams`) | `schemas/infra_settings.py`, `schemas/__init__.py` (shared: one mixin in `SettingsPut`), `api/settings.py` (shared: one call), `app.py` (shared: one `include_router`), `tests/test_infra_settings.py` | PUT / GET of each key incl. ranges (422 outside); toggling `dashboards` emits `features.changed`; network settings tests unchanged | toggles and limits writable through `PUT /api/settings` |
+| D1-B10 | B2 | Preference keys `dashboard.home`, `dashboard.order`, `dashvars.*` in `services/preferences.py` exactly as data-model § [dash-D1] Preferences (append-only: entries added at the end, nothing existing changed) | — (**start now**) | `services/preferences.py` (shared, append-only), `tests/test_infra_preferences.py` | each key valid / invalid; family cap 30 → 422 with nothing applied; eviction in one PATCH (add + `null`) succeeds at the cap; 32 KiB cap still applies; existing `test_user_preferences.py` unchanged | the UI's PATCHes are stored |
+| IT-X1 | B1 | **Feature-count split (blocking T-B2; do first).** Network tests that assert the number of registered features (`tests/test_3b_conn_api.py::test_feature_registration_and_dependencies`, `tests/test_3_features.py::test_registry`, any other found by `grep -rn "len(FEATURES)"`) are changed **once** to count only network features: `services/features.py` gains `INFRA_FEATURES: tuple[str, ...]` (append-only: `dashboards`, `user_teams`, later `infra_*`, `custom_scripts`) and the tests assert on `[f for f in FEATURES if f not in INFRA_FEATURES]`; infra features are asserted exactly in `tests/test_infra_features.py`. From then on neither line breaks the other's count. Shared change, noted in the commit for the network architect | — | `services/features.py` (shared: the tuple), the two network tests (shared: the filter only), `tests/test_infra_features.py` | both suites green; adding an infra feature changes only the infra test | — |
+| IT-X2 | B1 + FE | **Rename `teams` → `user_teams`** in landed code (data-model § [teams-T] "Why `user_teams`"): backend `services/features.py` registry entry and `INFRA_FEATURES`, `schemas/infra_settings.py` (`feature_user_teams_enabled`), `api/dashboards.py` (`enabled("user_teams")`, `feature_error("user_teams")`), tests `test_infra_settings.py`, `test_dash_api.py` (`details` feature name), `test_infra_off.py` (feature list and route table; keep its legacy `feature_teams_enabled = true` row and assert `user_teams` OFF); frontend `lib/infraFeatures.ts` (`INFRA_FEATURE_NAMES`), `hooks/infraFeatures.ts` (`InfraFeature` type), `components/teams/UsersTeamsTabs.tsx` (`useInfraFeature('user_teams')`), `components/infra/settings/InfraFeatureSection.test.tsx`, the `infra.features.*` strings (display "User teams" / "צוותי משתמשים", help text from data-model), `tests/e2e/lib/dash.ts` | IT-X1 | the files listed | the upgrade test with a legacy `feature_teams_enabled = true` row → `user_teams` OFF | no `"teams"` feature name left (`grep`) |
+| IT-X3 | B2 | Preference key `infra.server.tab` in `services/preferences.py` (append-only, as D1-B10): value `^[a-z][a-z0-9_-]{0,31}$`; frontend F0-F1 follow-up (FE) reads / writes it, `?tab=` wins | — | `services/preferences.py` (shared, append-only), `tests/test_infra_preferences.py` (extend) | valid / invalid values; existing preference tests unchanged | the server page remembers the tab per account |
+| IT-X4 | FE | "Protections" subheading in the Infrastructure section of Settings › Features (§ IT.3.12): four switches, warning + confirm for user SQL, link from the import refusal | D1-F12 | `components/infra/settings/InfraProtections.tsx`, `InfraFeatureSection.tsx` | Vitest: defaults, confirm dialog, PUT bodies, he / en texts | an admin can allow user SQL knowingly |
+| IT-X5 | B1 (hub, owner of D1-B6) + FE | **Filter fix (QA defect):** drop the `"acknowledged" in data` pass condition in `Hub` (`realtime/hub.py` `wants`); FE: `lib/dashLive.ts` applies `sensor.ack` to dashboard widgets (acknowledged marks in status lists / grids / tables) | — (**now**) | `realtime/hub.py`, `tests/test_ws_subscription.py`; `lib/dashLive.ts` (+ test) | QA's case: filtered + `sensors:A`, run B → no B frame; B status change → frame; ack / unack of B → `sensor.ack` on the filtered socket; unfiltered socket frames byte-identical (existing tests); i02 green | the filter saves value frames |
+| IT-X6 | B2 | Register every [infra-F0] settings key with range, default (adaptive ones computed at start: concurrency from CPUs, write batch from the DB mode) and reason (data-model § Settings keys); `null` → automatic | — | `services/settings.py` (shared, append-only), `schemas/infra_settings.py`, `tests/test_infra_settings.py` | each key: default, range edges, strict parsing, `null` → automatic | collector reads registered keys only |
+| IT-X7 | FE | "Limits and tuning" (collapsed Advanced subsection) in the Infrastructure section, every Limits key with its reason as help, "automatic (N)" display; protections wording for `infra_unknown_on_collection_failure` per data-model (mentions alert grouping) | IT-X6, IT-X4 | `components/infra/settings/InfraLimits.tsx` | Vitest: ranges, automatic, he / en | — |
+| IT-X8 | B2 | Upgrade with params (`params_added` / `removed` / `changed` in the preview, `params` on apply, `needs_value` blocks auto-upgrade); `right_to_grant` as l10n (built-in en / he text per kind in `infra/kinds/<kind>` `grant_text(fields) -> L10n`, overridden by a query's `grant`); paused binding → sensors `unknown` "Template binding paused" | F0-07b | `infra/bindings/upgrade.py`, `preview.py`, `api/bindings.py`, `infra/kinds/*` (grant texts only; B1 does not edit kinds in its current tasks), tests | upgrade with a new required param: preview `needs_value`, apply without → 422, with → applied; auto-upgrade skips it; Hebrew grant text in a he preview; paused binding status | — |
+| IT-X9 | B2 | **Automatic signal** (gap after IT-X6, api.md § [infra-F0] Settings): `Settings` gains the read-only `settings_automatic` `{key: {value, active}}` for exactly the keys of `ADAPTIVE`, always present (features OFF too). `services/settings.py`: `automatic_keys(session) -> set[str]` (adaptive keys with no stored row / a null row) and `settings_out(values, secret_key, automatic=None)` adds `settings_automatic` (value from `ADAPTIVE[key]()` at call time, `active = key in automatic`); `api/settings.py` passes it at its two `settings_out` calls (GET and the PUT answer, after the commit). No other key changes; nothing written | IT-X6 | `services/settings.py` (shared, append-only), `api/settings.py` (shared: the two call sites only), `tests/test_infra_settings.py` | fresh DB (both modes): both entries `active: true`, `value` = top-level value (`write_batch_max` 500 / 250 by mode); PUT N → `active: false`, top-level N, `value` unchanged; PUT N equal to `value` → `active: false`; PUT `null` → `active: true`; PUT answer = following GET; `settings_automatic` in a PUT body ignored (200, nothing changed); a dummy key added to `ADAPTIVE` (monkeypatch) appears with no other change; no `ADAPTIVE` key is in `secretbox.SEALED_SETTINGS` or ends with an audit `SECRET_NAMES` name; `test_infra_off.py` green with QA's entry | the UI can tell "automatic (N)" from an admin's N |
+| IT-X10 | FE | "Limits and tuning" reads the signal (api.md § [infra-F0] Settings "UI"): a key is automatic iff it is in `settings_automatic` (drop the `<key>_automatic` reading and the hard-coded `adaptive` flag as the source of truth; `def: null` stays for the help text only); `active: true` → empty field, placeholder and line "automatic (N)"; `active: false` → the admin value, help "automatic: N", "Use automatic" button empties the field; empty → `null` in the PUT; the response type is local to the component (no change to the shared `api/types.ts`); strings `infra.limits.useAutomatic` / `infra.limits.automaticIs` (next to the existing `infra.limits.automaticN`) in `infra.{en,he}.json` | IT-X9 (contract-mocked before), IT-X7 | `components/infra/settings/InfraLimits.tsx`, `InfraLimits.test.tsx`, `i18n/locales/infra.{en,he}.json` | Vitest: `active` true / false rendering, "Use automatic" → PUT `{key: null}`, unchanged automatic field → not in the PUT body, a third key in `settings_automatic` is shown as automatic with no code change, missing `settings_automatic` → plain number; he / en | an admin sees which limits are automatic and can return one to automatic |
+| IT-X11 | B1 | **YAML without traps in schema-2 files** (data-model § `views[]` "`lookup.on` and YAML"): inside `views[].lookup` the boolean key `true` is read as `on` (both spellings → `duplicate key: on`); the normalised template always holds the string `on`; a schema-2 YAML file is parsed a second time with a `yaml.SafeLoader` subclass refusing repeated keys (`duplicate key: X`), a schema-2 JSON file with an `object_pairs_hook` doing the same; a boolean key anywhere else → `unknown key: true (YAML reads an unquoted on / off / yes / no as true / false; put the key in quotes)`; a boolean value where a string is required gets the same hint. Schema-1 parse and messages untouched | — | `templates/schema2.py`, `templates/library.py` (shared: at most one call so the schema-2 path gets the file text for the strict re-parse; keep F0-M's condition), `tests/test_template_schema2_part2.py`, fixtures with QA | `lookup: {set, key, on: key}` loads and normalises to `"on"`; `On:` / `yes:` the same; `"on"` quoted loads; `on:` + `"on":` → duplicate; two `name:` lines in a schema-2 file → `duplicate key: name` with path; the same duplicate in a schema-1 file loads as today (golden test green); `off:` in a lookup → hint message; `values: [on, off]` → hint; JSON duplicate key → error; `yaml.safe_dump` of a normalised template with a lookup re-loads identically | a public author's natural `on: key` works; every other YAML boolean / duplicate surprise is an error that says what to do |
+| IT-X12 | B1 | **Per-cell channel status** (api.md `ViewPage.rows[].cell_status`): additive map, always present; `channel.<k>` columns of the page only; the channel's stored status when the row's sensor status is up / warning / down and the cell is not blanked; read in the channel-values statement | F0-06 | `infra/views/engine.py`, `infra/views/widgets.py` (pass-through for the view `table`), `tests/test_infra_views.py` | volume view with two channel columns, one channel `down` → only that key `down`; sensor paused / unknown → `{}`; row without sensor → `{}`; kiosk `address` channel column → no key; statement count per page unchanged (7 at 5 040 rows); `cells` and row `status` byte-identical to before for the same data | the one red column is in the payload at no extra query |
+| IT-X13 | B1 (D1-B7's file, landed; B2 informed) | **Binding references in dashboard export / import** (api.md § [dash-D1] Import / export, "[infra-F0] Binding references"): `natural` / `candidates` / `_label` / `valid_target` for `binding`; preview `used_by`, `reason`, `templates`; the three warning lines replace "not available" | F0-06 | `dashboards/transfer.py`, `api/dashboards.py` (preview pass-through only), `tests/test_dash_transfer.py` | round trip on one install: a `{binding_id}` scope and a binding variable default re-map to the same binding; export JSON holds no binding / device id (asserted); unresolved `no_device` / `not_bound`; two devices with the same name → ambiguous; `instance_key` case differs → unresolved; template not installed → `templates[].state = not_installed` and the widget renders `not_found` after apply; feature OFF → `feature_off`, matched, renders `unavailable / feature_off`; mapping to a binding of another template / an invisible device → `422`; `used_by` lists widgets and `var:<key>`; infra features all OFF → import still stores the dashboard; non-infra exports byte-identical to before | a dashboard built on bindings moves between installs with every unmatched widget named before apply |
+| IT-X14 | FE | **Cell status in view tables**: `ViewPageRows` (server Views tab, dashboard view `table`, phone cards) marks a cell with its `cell_status` (status colour **and** an icon / text for colour-blind users and screen readers: "Free space: down"); no key → no mark; a response without `cell_status` → no marks (older server). Type addition in `api/infra.ts` | IT-X12 (contract-mocked before) | `components/infra/server/ViewsTab.tsx`, `components/dash/widgets/Table.tsx`, `api/infra.ts` (the `ViewPage` type), their tests, `infra.{en,he}.json` | Vitest: down / warning / unknown marks, no mark without key, phone card, RTL; he / en | the red column is visible in he / en and at phone width |
+| IT-X15 | B1 | **`track: event` episodes are never lost silently** (data-model § `infra_instances` "Correction (`track: event` across a restart)"): opening event at the 4th confirmed change within 1 h; closing event as before; graceful stop writes the closing event of every open episode that suppressed a change | F0-05 | `infra/sets/attrs.py`, `infra/sets/executor.py`, the writer's stop path in `infra/collector/writer.py` (F0-03 file: the one stop hook), `tests/test_infra_sets.py` | 5 changes in 1 h → events: 3 single + 1 opening + 1 closing (after 1 h quiet) with N = 5; restart simulation (new tracker) after the opening event → no duplicate opening, the next changes counted afresh; graceful stop with an open episode → closing event written once; ≤ 3 changes → exactly as before | an operator always sees that an attribute was flapping |
+| IT-X16 | B2 (+ FE in the `http_api` test form) | **Connection test port** (api.md `POST /api/connection-profiles/…/test`): optional `port` 1–65535, default 443, HTTPS only, echoed in the answer; FE: a port field (empty = 443) in the `http_api` test dialog | F0-08 | `infra/http_test.py`, `schemas/__init__.py` (shared: the optional key on `ProfileTestIn`, as F0-08), `tests/test_infra_credentials.py`; FE `components/infra/credentials/*` (+ test) | test against the local TLS server on a random port passes with `port`, fails `connect` without it; `port: 0` / 70000 → `422`; no `port` → 443 (asserted on the dialled address); `certificate_sha256` present in 200 and 502; he / en field label | an appliance on 8443 can be tested |
+| IT-X17 | B2 | **`devices_effective` for node-table kinds** (data-model § [profiles] Deleting a profile, [infra-F0] correction): inherited `http_api` use counted with the resolver's chain, one set-based query per kind | F0-08 | `services/conn_profiles.py` (shared: the usage count for node-table kinds only), `infra/credentials.py`, `tests/test_infra_credentials.py` | profile on a group with 3 devices below (one overriding with a manual row, one in a subgroup) → 2 effective; direct device assignment counted once; SNMP / SSH usage numbers byte-identical (existing tests); statement count independent of device count | an admin editing an `http_api` profile is told how many devices it really affects |
+| IT-X18 | FE | **Import wizard: infra references** (api.md § [dash-D1] Import / export): binding refs in the mapping step (picker of bindings of that template, label as the server's), each unresolved / ambiguous ref with its `reason` and the titles of the widgets in `used_by`; a "Templates" block from `templates` (not installed / feature OFF with the widget titles); the three warning lines | IT-X13 (contract-mocked before), D1-F10 | `pages/dash/ImportWizard.tsx`, `ImportWizard.test.tsx`, `infra.{en,he}.json` | Vitest: each `reason`, each template `state`, `used_by` → widget titles (and variable labels), binding picker sends the mapping id; preview without the new keys (older server) renders as today; he / en, phone | before apply the user sees every infra widget that will not work and why |
+| F0-04c | B1 | Schema-2 human texts and params (data-model § `params[]` "Params never hold secrets", "Human-facing texts"): enum labels, `unit`, `required` semantics, secret-name refusal, query `name` / `description`, set `name` (required) / `description`, shipped = en + he required, user files one language with fallback; list items trimmed to `ServiceTemplateListItem` with `maturity` (`shipped` / `community` / `user`), full template on `GET /api/device-templates/{id}`; the preview set counts with `dropped` and the invariants (computed by the sync planner in `infra/sets/`, B1; F0-07a's `preview.py` (B2) only passes them through — one coordinated change) | F0-04b | `templates/schema2.py`, `api/templates.py`, `infra/sets/` planner counts; fixtures with QA | every new error message once; a Hebrew-only user file loads with English fallback; a shipped file without `he` fails; preview-count invariants on the HTTP sim | the bind dialog can be built from the data alone |
+| F0-F2b | FE | Bind dialog from the params definition: typed fields (text, tags, number with min / max / unit, switch, select with enum labels), required marks, defaults, help; names instead of ids for queries, sets, views; preview set lines with the reason for every difference; Templates page reads coverage from the detail endpoint | F0-04c | `components/infra/bindings/*`, `components/infra/templates/*` | Vitest per field type and the preview lines | no free "name = value" textarea left |
+| D1-F1 | FE | Foundations: `infra.{en,he}.json` + i18n merge, API types and endpoints (`api/dashboards.ts`), routes, feature-off page, menu entry | — (**start now**, from the contract) | `api/dashboards.ts`, `i18n/locales/infra.*.json`, `i18n/index.ts` (shared, 2 lines), `router.tsx` (shared: routes), `pages/dash/DashFeatureOff.tsx`, menu entry in the screens list (shared one entry) | Vitest: i18n keys present in both files (same key set), routes guarded by the feature | builds; OFF shows nothing new except the feature-off page |
+| D1-F2 | FE | Extract today's home blocks into `components/home/blocks/*`; `DashboardPage` composes them; no visible change | — (**start now**) | `pages/Dashboard.tsx` (shared), `components/home/blocks/*.tsx` | Vitest snapshot of `DashboardPage` before / after (same DOM); existing home E2E specs green | zero visual / behavioural change |
+| D1-F3 | FE | Pure grid library `lib/dashGrid.ts` | — (**start now**) | `lib/dashGrid.ts`, `lib/dashGrid.test.ts` | every function of § IT.2.6; property test (random operation sequences keep no-overlap and bounds); RTL `cellFromPoint` | every exported function has its own test cases; the property test runs ≥ 1 000 random sequences (fixed seed) |
+| D1-F4 | FE | View renderer: grid (view mode), widgets `value`, `gauge`, `text` (markdown-it rules § IT.2.7), `builtin` (blocks from D1-F2), widget states, variables bar, phone single column | D1-F1, D1-F2, D1-F3 (data from D1-B4, or mocked) | `pages/dash/DashboardView.tsx`, `components/dash/widgets/{Value,Gauge,Text,Builtin}.tsx`, `components/dash/WidgetFrame.tsx`, `components/dash/VariablesBar.tsx`, `hooks/useDashboardData.ts` | Vitest per widget and state; markdown sanitising cases (html, javascript: links, images) | views render with mocked data in he / en / phone |
+| D1-F5 | FE | Widgets `status_grid`, `status_list`, `table` (selector; cards on a phone), `chart` (ECharts, LTR time axis), `top_n` | D1-F4 | `components/dash/widgets/{StatusGrid,StatusList,Table,Chart,TopN}.tsx` | Vitest per widget incl. truncated / empty / not_found | all types render |
+| D1-F6 | FE | Live updates and the shared socket: value-interest claims in `LiveSocket`; `lib/dashLive.ts` applying frames to widget data; pending refetch; polling fallback | D1-F4, D1-B6 (server; can use the WS mock) | `api/ws.ts` (shared), `api/ws.test.ts` (shared, extended), `lib/dashLive.ts`, `components/Layout.tsx` (shared: the "all values" claim) | `ws.test.ts` claims / declarations matrix; `dashLive` patching per type | api.md § Live updates; existing ws tests unchanged |
+| D1-F7 | FE | Editor part 1: edit mode, drag / resize with pointer (desktop and phone), keyboard, buttons, live-region announcements, phone order / height | D1-F3, D1-F4 | `pages/dash/DashboardEditor.tsx`, `pages/dash/editorState.ts`, `hooks/useGridDrag.ts`, `hooks/useGridKeyboard.ts`, `components/dash/EditFrame.tsx` | Vitest: editorState transitions; pointer simulation (pointerdown / move / up) incl. RTL; keyboard sequences | § IT.2.6 behaviour complete |
+| D1-F8 | FE | Editor part 2: add-widget palette, per-type settings sheets, binding pickers (sensor / channel, selector builder with regex validation, builtin block list), variables editor, data-preview of unsaved changes | D1-F7 | `components/dash/palette/*`, `components/dash/settings/*`, `components/dash/pickers/*` | Vitest per form: validation messages from `details[].code` | every widget type configurable without typing ids |
+| D1-F9 | FE | Save / conflict / revisions: `If-Match`, 409 dialog (reload / copy / overwrite), 422 mapping to widgets, revisions list + restore, leave-with-changes guard `useUnsavedGuard` (§ IT.2.3: `beforeunload`, capture-phase link interception, history sentinel — no `useBlocker`) | D1-F7, D1-B3 | `components/dash/ConflictDialog.tsx`, `components/dash/Revisions.tsx`, `hooks/useDashboardSave.ts`, `hooks/useUnsavedGuard.ts` | Vitest: conflict choices; restore; guard: link click, modified click passes, back button, reload prompt registered only while dirty | IT.2.3 editor states complete |
+| D1-F10 | FE | List, switcher, home preference, new / duplicate / owner picker (teams via `/api/teams/mine`), share and team-edit toggles, delete with kiosk confirm, import wizard with mapping preview, export, user-delete dialog choice | D1-F1, D1-B3, D1-B7 | `pages/dash/DashboardList.tsx`, `pages/dash/ImportWizard.tsx`, `components/dash/OwnerPicker.tsx`, `pages/UsersPage.tsx` (shared: the delete dialog) | Vitest for the wizard steps and the delete dialog | api.md flows reachable from the UI |
+| D1-F4b | FE | The unmodified built-in Overview renders today's composition (`HomeBlocksLayout` = the body of `DashboardPage`), not the grid (§ IT.2.5): at `/` no title bar, at `/dashboards/<id>` the title bar above the identical body; duplicates and the kiosk keep the grid | D1-F4, D1-F2 | `components/home/HomeBlocksLayout.tsx`, `pages/Dashboard.tsx` (shared: renders `HomeBlocksLayout`; no DOM change, the D1-F2 snapshots stay green), `pages/dash/DashboardView.tsx` | D1-F2 snapshots unchanged; Vitest: Overview → composition, duplicate → grid | `/` identical with the feature ON and OFF |
+| D1-F5b | FE | `group_tiles` and `topology_map` blocks in a session: render from the batch payload (api.md § Built-in block payloads), reusing the kiosk's tile and map renderers moved out of `KioskPage.tsx` into `components/home/blocks/GroupTiles.tsx` / `TopologyMapBlock.tsx` (KioskPage imports them; no visual change on the kiosk). **Until this task lands**, a session shows these two blocks in the widget state `unavailable` with the text "This block is not available here yet" and the palette does not offer them | D1-F4, D1-B5 | the two block files, `pages/KioskPage.tsx` (shared: imports only) | Vitest per block; spec 59-noc green | — |
+| D1-F11 | FE | Kiosk: rotation editor in the kiosk-screen form (pick dashboards, order, seconds); `KioskPage` renders the dashboard of the step, prefetches the next, plain-text `text`, no controls | D1-F4, D1-B8, D1-F5b | kiosk screen form component (shared), `pages/KioskPage.tsx` (shared), `components/dash/KioskDashboard.tsx` | Vitest: rotation timer and prefetch | api.md § Kiosk |
+| D1-F12 | FE | Settings › Features: section "Infrastructure and dashboards" with switches for `dashboards` and `user_teams` (later the `infra_*` toggles), from its own list `INFRA_FEATURE_NAMES`; the feature-off page's link opens that section; strings `infra.features.*` | D1-B9 | `components/infra/settings/InfraFeatureSection.tsx`, `lib/infraFeatures.ts`, the Features tab (shared: **one** mount line after the network rows) | Vitest: section renders both switches OFF by default, PUT body; the network Features rows unchanged (existing tests untouched) | an admin can turn both toggles on and off in the UI |
+| D1-Q0 | QA | E2E helpers: create dashboards / teams / users through the API, fixture inventory with the HTTP sim | — (**start now**) | `tests/e2e/lib/dash.ts` | — | used by Q1–Q4 |
+| D1-Q1 | QA | **OFF is today**: spec `i01-dash-off.spec.ts` (he / en, desktop / phone): `/` is the old page, no menu entry, `/dashboards` feature-off page, kiosk with stored rotation rows shows fixed widgets; backend: upgrade from a 0027 database, all features OFF, full suite green | D1-B1, D1-F1, D1-B8 | `tests/e2e/specs/i01-dash-off.spec.ts`, `backend/tests/test_infra_off.py` | as listed | passes on every later D1 merge |
+| D1-Q2 | QA | **Overview parity**: `i02-dash-overview-parity.spec.ts` (§ IT.2.5) | D1-F2, D1-F4, D1-F6 | `tests/e2e/specs/i02-dash-overview-parity.spec.ts` | he / en × 1280 / 390; live update case | owner can switch the feature on without noticing a difference |
+| D1-Q3 | QA | Editing: build a dashboard with every widget type; mouse drag and resize; touch drag at phone width (Playwright touch); keyboard-only edit; RTL mirroring (a widget at x = 0 is at the right in Hebrew); conflict between two browsers; revisions restore; "not found — edit or remove" after deleting a sensor | D1-F7…F9, D1-B3…B5 | `tests/e2e/specs/i03-dash-edit.spec.ts`, `i04-dash-phone.spec.ts` | he / en, 1280 / 390 | — |
+| D1-Q4 | QA | Visibility and sharing (viewer, admin, team member / non-member, shared-all, team_can_edit), import / export mapping, kiosk rotation with scope and address hiding, WebSocket: a filtered dashboard socket receives no value frames of other sensors (frame count), user delete choice | D1-B6…B8, D1-F10, D1-F11, T-B2 | `tests/e2e/specs/i05-dash-sharing.spec.ts`, `i06-dash-kiosk.spec.ts` | he / en; kiosk at 1920 and 390 | — |
+
+**Can start now in parallel:** D1-B2 (B2), D1-B6 (B1), D1-F1, D1-F2, D1-F3 (FE, in that order or interleaved),
+D1-Q0 (QA). D1-B1 starts as soon as T-B1 is merged (both small, B2).
+
+#### IT.4.2 T — teams
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| T-B1 | B2 | Migration `0031_infra_teams` + models + `tests/infra_helpers.py` (`revision_of(slug)`) | — (**start now**; first task: it fixes the chain) | `migrations/versions/0031_infra_teams.py`, `models/teams.py`, `models/__init__.py` (one line, shared), `tests/infra_helpers.py`, `tests/test_infra_migration_teams.py` | up / down / up both modes; columns, defaults and CHECKs exactly per scoped-permissions § 9.1 (a test compares the column list with that section's SQL); unique `lower(name)` | merged before D1-B1 / F0-M |
+| T-B2 | B1 | Teams API, feature `user_teams`, settings key, audit, `config.changed` `team`, `/api/teams/mine` | T-B1 | `api/teams.py`, `schemas/teams.py`, `services/teams.py`, `services/features.py` (shared, one line), `services/settings.py` (shared: `TEAMS_SETTINGS` key list), `app.py` (shared: one `include_router`), `tests/test_teams_api.py` | endpoint table row by row; permissions; `team_directory_managed`; delete with / without dashboards (after D1-B3: `team_has_dashboards`); OFF → 409 and `/mine` empty | api.md § [teams-T] |
+| T-B3 | B1 | Membership refresh at login: LDAP (nested, same connection and deadline, rotation over `teams_ldap_max_groups_per_login`), Kerberos, OIDC (groups / roles, overage); `directory_missing` on DN / SID mismatch; directory test endpoint | T-B2 | `services/team_sync.py`, `auth/ldap.py` (shared: one call each in `authenticate_sync` / `lookup_sync`), `auth/oidc.py`, `api/auth.py` and `api/sso.py` (shared: pass the teams in, write the result in the sign-in transaction; one call each), `tests/test_team_sync.py`, LDAP / OIDC sim fixtures | pure `plan_sync` cases; LDAP sim: nested member added, removed member dropped, unresolvable DN, SID change; OIDC: claim match via `role_source` (overage path: unit test of the pure function — unreachable with `role_source = groups`, data-model § Membership refresh); feature OFF → no LDAP search issued (asserted on the sim's log); a refresh error never fails a login | data-model § Membership refresh |
+| T-F1 | FE | Settings → Users → **Teams** tab: list, create / edit (source, directory reference with "test with a user name"), members (local: user picker; directory: read-only list with origin and last sync), `directory_missing` badge, delete with the dashboards choice | T-B2 (contract-mocked earlier) | `components/teams/*`, `pages/UsersPage.tsx` (shared: the tab), `api/teams.ts` | Vitest for forms and the delete dialog | he / en, phone |
+| T-Q1 | QA | E2E: admin creates local and LDAP teams, LDAP login refreshes membership (sim), a team dashboard is visible to members only, team deletion moves dashboards to personal; viewer cannot open Teams | T-B3, T-F1, D1-B3 | `tests/e2e/specs/i07-teams.spec.ts` | he / en, 1280 / 390 | — |
+
+**Can start now:** T-B1 (B2). T-F1 can start on the contract with mocked responses once D1-F1 created the infra i18n
+files.
+
+#### IT.4.3 F0 — foundations
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| F0-01 | B1 | Golden fixture of every schema-1 template's normalised form, generated from the **current** loader and committed; test comparing it | — (**start now**; must merge before any loader change) | `tests/fixtures/templates_schema1_golden.json`, `tests/test_templates_schema1_golden.py` | the comparison itself; the 2b-1 identity test still green | fixture merged |
+| F0-02 | B1 | Kind registry, collector interface dataclasses (JSON round-trip), `http_get` and `synthetic` executors, deny-lists, SQL statement tokeniser, import-rule test | — (**start now**) | `infra/kinds/*`, `infra/collector/interface.py`, `infra/denylist.py`, `infra/sqlcheck.py`, `tests/test_infra_kinds.py`, `tests/test_infra_import_rules.py`, `tests/test_infra_sqlcheck.py` | `http_get` against a local aiohttp server: extraction by pointer / regex, rows, status expectations, no redirects, size cap, egress guard refusal; synthetic determinism; deny-list cases; tokeniser: every forbidden token inside / outside strings and comments; interface round-trip | data-model § Safety; architecture § IT.3.2 |
+| F0-M | B1 | Migration `0033_infra_foundations`, models, sensor types registration (`binding_only`, `source`), event kinds, `devices.infra_kind`, `Device` / `SensorType` / `Sensor` API additions, `422 binding_only_sensor_type` | D1-B1 (chain), F0-02 | `migrations/versions/0033_infra_foundations.py`, `models/infra.py`, `poller/sensor_types.py` (shared, append), `api/devices.py` + `schemas` for `infra_kind` (shared, additive), `api/sensors.py` guard (shared), `tests/test_infra_migration_foundations.py`, `tests/test_sensor_types_check.py` | up / down / up both modes (downgrade deletes binding sensors and new-kind events); CHECK equals `SENSOR_TYPES_ORDER`; existing sensor tests green; `infra_kind` validation | data-model § [infra-F0] tables exist |
+| F0-04a | B1 | Schema-2 loader part 1: dispatch, top-level keys, `requires`, `applies_to`, versions / ranges, `version_probe`, `params`, `queries` + variants + kind field validation, safety-class rules per file source, deny-lists | F0-01, F0-02 | `templates/schema2.py`, `templates/library.py` (shared: dispatch + accept 2; **already contains B1's F0-M condition that a schema-1 template still refuses binding-only sensor types with the unchanged schema-1 message — keep it**), `tests/test_template_schema2_part1.py` | **every error message** of data-model § Service template file format for these keys (table-driven, one case each); golden schema-1 test still green | — |
+| F0-04b | B1 | Loader part 2: `sensors` / `compute`, `instance_sets`, `rollups`, `views`, `dashboards` (via D1's validator), cross-references; template list items; import (dry run + digest + apply) / export with the safety summary | F0-04a, D1-B2 | `templates/schema2.py` (continues), `infra/safety.py`, `schemas/infra_templates.py` (SafetySummary / import shapes — not `schemas/infra.py`, which F0-07a owns), `api/templates.py` (shared: list item keys, import / export routes), `tests/test_template_schema2_part2.py`, `tests/test_template_import.py` | every remaining error message; safety summary contents for a fixture per kind class; import refuses R2 / X in user files and user SQL while the switch is OFF; digest mismatch; override of a built-in needs `replace` | a fixture schema-2 template loads; a broken one reports path + message |
+| F0-03 | B1 | Collector runtime: job building per (device, source), sessions and single-flight cache, concurrency limits, result queue + batch writer with back-pressure, status / threshold / alert-engine integration (channels, units and thresholds of binding sensors come from the binding's snapshot; channel rows were created by F0-07a from it, history writes use those channel keys), `sensor.update` frames | F0-M, F0-02, F0-04a | `infra/collector/runtime.py`, `sessions.py`, `cache.py`, `writer.py`, `runtime.py` (shared: start / stop of the component), `tests/test_infra_collector.py` | synthetic source: one job serves many sensors (call counter); queue full → producers wait, no result lost (counter equality); batch failure retry then `write_failures`; a down channel alerts through the engine (rule fires once); grouping applies | IT.3.2–3.3 |
+| F0-07a | B2 | Bindings: snapshot resolve, create (dry-run preview with live queries, apply), PATCH params / state, delete with the three choices (detached sensors), collection-status sensor creation (with `config` per data-model and its **channel rows created from the snapshot** — keys, units, thresholds — so thresholds, history and charts work like any sensor), fill `Sensor.binding`, `infra_kind` offer | F0-03, F0-04b (both B1) | `infra/bindings/resolve.py`, `preview.py`, `api/bindings.py`, `schemas/infra.py`, `tests/test_infra_bindings.py` | preview against the HTTP test server: ok / denied (401) / not_present (404) per query; apply creates exactly the previewed sensors; `binding_exists`; unbind keep / pause / delete (history kept / deleted); feature OFF → 409 and bindings not collected | api.md § Bindings rows |
+| F0-07b | B2 | Upgrades (preview, apply, skip, auto-upgrade of add-only previews), version detection, variant selection, `version_status`, `infra_binding_version` events | F0-07a | `infra/bindings/upgrade.py`, `version.py`, `tests/test_infra_upgrade.py`, `tests/test_infra_version.py` | diff cases (added / removed / changed, user-edited thresholds kept unless `take_new_defaults`); auto-upgrade only when `only_adds`; version parsing (dotted, semver, regex), range matching, newer / best-effort / unknown; version change switches variants and writes one event | data-model § Version detection |
+| F0-05 | B1 | Instance sets: sync planner + executor (all § 3.4 rules), attribute refresh batching, `track: event` debounce / collapse, rollups, set PATCH API, instances API, monitor on / off / auto, `infra.instances` WS | F0-03, F0-07a | `infra/sets/*`, `api/infra_sets.py` (own router, so F0-07a's `api/bindings.py` is not shared), `tests/test_infra_sets.py` | planner table tests (cap, ≥ 6 additions → one event, missing policies, whole-set disappearance = collection failure, renamed labels vs user-renamed sensors); one UPDATE per collection (statement counter); rollup values; audit actor `system` | data-model § Sync |
+| F0-06 | B1 | Views engine and the two view endpoints; address blanking for kiosk principals | F0-05 | `infra/views/engine.py`, `api/infra_views.py`, `tests/test_infra_views.py` | columns of every field kind, lookup, sort / filter / keyset paging stability, cap → `capped`, aggregated over a group subtree | api.md § views rows |
+| F0-08 | B1 | `node_credentials`, kind `http_api` (profile + node + test), back-off state machine and cross-target pause, collection state API + retry, member statuses on collection failure (grouping on / off) | F0-03 | `infra/credentials.py`, `services/conn_profiles.py` (shared: registry entry + node-table branch), `api/infra.py`, `tests/test_infra_credentials.py`, `tests/test_infra_backoff.py` | resolver: node row active / dormant / profile, inherit through groups; secrets write-only and sealed (AAD owner); rekey covers the table; back-off: 2 failures → 1 h, doubling, cap, 6 targets in 10 min → paused everywhere, edit / retry clears; timeouts never back off; grouping ON → one incident message; OFF → members unknown | data-model § Collection state |
+| F0-09 | B1 | Lag measurement (scheduler observation), load state machine, `GET /api/infra/load`, `infra.load` WS, system events, interval stretching of binding sensors only, health-page entry | F0-03 | `infra/load.py`, `poller/scheduler.py` (shared: two timestamps per run), `tests/test_infra_load.py` | lag histogram correctness with the test clock; state transitions with hysteresis; stretching only for `priority_class` inventory / capacity / certificate binding sensors; network sensors never stretched | data-model § Lag … back-pressure |
+| F0-10 | B1 + QA | Load harness (CLI), profiles, report; smoke run of the small profile here in both modes | F0-09, F0-05, D1-B6, D1-B4 | `infra/harness/*`, `cli.py` (shared: one sub-command), `docs/dev/infra-load-results.md` (results) | the harness's own unit tests (report schema); smoke run passes | **report the measured ceiling; if the reference run is below the target → AR reports to the owner before S1 (D20)**; reference-machine run is an explicit open item until the owner provides the machine — **landed 117430c (smoke run only; the reference run is open, S1 gated)** |
+| F0-11 | B2 | Template dashboards: list and copy endpoints, `source.newer_version` | F0-04b, D1-B3 | routes in `api/templates.py` (shared, additive), `tests/test_infra_template_dashboards.py` | copy to personal / team; newer template version shows `newer_version` | api.md rows |
+| F0-F1 | FE | Server page skeleton (§ IT.3.11): header / health strips, Views tab, Bindings tab with bind dialog + preview, upgrade preview, unbind choices, version badges, device form `infra_kind` | F0-07a (mock earlier), D1-F1 | `components/infra/server/*`, `components/infra/bindings/*`, `pages/DevicePage.tsx` (shared: one branch), device form (shared: one field), `api/infra.ts` | Vitest per component (preview states, unbind dialog) | he / en, phone (tabs → select, tables → cards) |
+| F0-F2 | FE | Templates page additions (§ IT.3.12), import with safety summary, export | F0-04b | `components/infra/templates/*`, `pages/TemplatesPage.tsx` (shared: filter + buttons) | Vitest: summary rendering for R1 / R2 / X, refusal messages | — |
+| F0-F3 | FE | Node credentials UI for `http_api` (group / device credential section, profile kind), collection status on the device page, load banner for admins | F0-08, F0-09 | `components/infra/credentials/*`, `components/infra/LoadBanner.tsx`, `components/Layout.tsx` (shared: banner slot) | Vitest | — |
+| F0-Q1 | QA | Simulator and fixtures: an HTTP JSON "appliance" sim with versioned responses (for `http_get`, variants and version detection), a fixture schema-2 template using it | — (**start now**) | `tests/sim/httpapp/*`, `backend/tests/fixtures/templates_infra/*` | — | used by F0-07, F0-Q2 |
+| F0-Q2 | QA | E2E: enable `infra_applications`, bind the fixture template to the sim (preview shows ok / denied), sensors and a set appear, a view shows rows, upgrade preview after swapping the fixture version, unbind with each choice; all infra toggles OFF → nothing infra visible (`i08-infra-off.spec.ts`) | F0-07b, F0-06, F0-F1, F0-F2 | `tests/e2e/specs/i08-infra-off.spec.ts`, `i09-infra-bind.spec.ts` | he / en, 1280 / 390 | — |
+| F0-Q3 | QA | Collection failure E2E: wrong credential → collection-status sensor down, members unknown (grouping OFF) / one incident message (grouping ON), back-off message, retry | F0-08 | `tests/e2e/specs/i10-infra-collection-failure.spec.ts` | he / en | — |
+| F0-14 | AR | Vendor lifecycle check at the vendor for vSphere (Broadcom) and ONTAP (NetApp), from a network or account that can reach them; update infra-monitoring.md § 4.7 / § 12 | — | `docs/infra-monitoring.md` | — | dates verified or a stated reason why not |
+
+**Can start now in parallel (F0):** F0-01 then F0-02 (B1, after D1-B6), F0-Q1 (QA), F0-14 (AR). F0-04a starts
+when F0-01 and F0-02 are merged; F0-M when D1-B1 is merged.
+
+#### IT.4.4 Order and what starts today
+
+| Developer | First tasks, in order |
+|---|---|
+| B1 | D1-B6 → F0-01 → F0-02 → IT-X1 → IT-X2 → T-B2 → D1-B9 → T-B3 → F0-M → F0-04a → F0-04b (all landed) → **F0-04c → IT-X5 → F0-05 → F0-06** (F0-06 turns `INFRA_BINDINGS_AVAILABLE` on) |
+| B2 | … D1-B8 → IT-X3 → F0-03 → F0-07a → F0-07b → F0-11 → IT-X6 (all landed) → **IT-X8 → IT-X9 → F0-08 → F0-09 → F0-10** (F0-10 with QA; needs F0-05 / F0-06 from B1) |
+| FE | D1-F1 → D1-F3 → D1-F2 → D1-F4 → D1-F5 → D1-F7 → **D1-F4b** → **D1-F12** → D1-F6 → D1-F8 → **D1-F5b** → D1-F9 → D1-F10 → D1-F11 → T-F1 → F0-F1 → F0-F2 → F0-F3; **IT-X10** after IT-X7 (against the contract; IT-X9 lands the server side) |
+| QA | D1-Q0 → F0-Q1 → D1-Q1 → D1-Q2 → D1-Q3 → T-Q1 → D1-Q4 → F0-Q2 → F0-Q3 → F0-10 (with B1); **now**, before IT-X9 lands: `settings_automatic` entry in `NEW_SETTINGS` of `backend/tests/test_infra_off.py` (api.md § [infra-F0] Settings) |
+| AR | reviews; F0-14; renumbering at each main merge; the D20 report after F0-10 |
+
+**Contract pass after F0-05 / F0-06 / F0-08 / IT-X8 (architect, 2026-12-02).** New tasks, after each developer's
+current task: **B1** IT-X11 → IT-X12 → IT-X13 → IT-X15; **B2** IT-X16 → IT-X17 (after F0-09 / F0-10 if those are
+under way); **FE** IT-X14 and IT-X18 (contract-mocked; after F0-F3, whose `http_api` test form takes IT-X16's port
+field). Readings ratified as built are recorded where they apply: data-model § `infra_instances` "Readings confirmed
+(F0-05)", § `views[]`, § Collection status sensor, § `template_bindings` (IT-X8), `params[]` (`grant` 1–300);
+api.md § [infra-F0] Endpoints "Readings confirmed (F0-05 / F0-06)". Ownership: IT-X13 edits `dashboards/transfer.py`
+(D1-B7, landed, B2's) — B1 takes it because it reuses F0-06's `InfraIndex`; B2 has no open task on that file.
+
+**Starting today, in parallel:** T-B1 then D1-B2 (B2); D1-B6 then F0-01 / F0-02 (B1); D1-F1, D1-F3, D1-F2 (FE);
+D1-Q0, F0-Q1 (QA); F0-14 (AR). File ownership has no overlap among them: the only shared files touched today are
+`realtime/hub.py` / `api/ws.py` (D1-B6), `models/__init__.py` (T-B1, one line), `i18n/index.ts` / `router.tsx`
+(D1-F1) and `pages/Dashboard.tsx` (D1-F2).
+
+**Ownership check (assignment of 2026-12, team lead):** B1 — F0-04c (`templates/schema2.py`, `api/templates.py`,
+sync-planner counts in `infra/sets/`), IT-X5 (`realtime/hub.py`), F0-05 (`infra/sets/*`, `api/infra_sets.py`), F0-06
+(`infra/views/*`, `api/infra_views.py`, `dashboards/definition.py` flag). B2 — IT-X6 (`services/settings.py`,
+`schemas/infra_settings.py`), IT-X9 (`services/settings.py` `settings_out` / `automatic_keys`, the two `settings_out` calls in `api/settings.py`), IT-X8 (`infra/bindings/*`, `api/bindings.py`, grant texts in `infra/kinds/*`), F0-08
+(`infra/credentials.py`, `services/conn_profiles.py`, `api/infra.py`, collection-state parts of
+`infra/collector/writer.py`), F0-09 (`infra/load.py`, `poller/scheduler.py`, stretching in
+`infra/collector/runtime.py`), F0-10 (`infra/harness/*`, `cli.py`). **No file is owned by both.** Touch points that
+are dependencies, not overlaps: F0-05 reads IT-X6's `infra_set_max_instances` (until IT-X6 lands, the documented
+default); F0-04c's preview counts are produced in `infra/sets/` (B1) and passed through `preview.py` (B2) — already
+done in 0fad395; F0-10 needs F0-05 / F0-06 / F0-09.
+
+#### IT.4.5 F0 completion pass (architect, 2026-12-02, at 117430c)
+
+Readings of the F0 commits since 26afef4 are folded into the contracts where they apply: api.md § [infra-F0] Types
+(`ViewColumn.unit`, `ViewPage.rows[].present`, `cell_status` readings, `InfraLoad` window, `CollectionState`
+`_l10n`, "Server-written texts"), Endpoints ("`GET /api/bindings`", "Ratified at the F0 completion pass", sync now
+fresh, connection-test `port`), WebSocket, Health details; data-model § `instance_sets[]` (rule values and YAML
+booleans), § `views[]` (IT-X11 as built), § `template_bindings` (last area OFF), § `infra_instances` (IT-X15), §
+Collection status sensor (nothing collected), § Lag measurement (load state as built, first-collection spread),
+§ Settings keys (two keys); infra-monitoring.md § 3.9 "D20 status". IT-X11 … IT-X18 and the QA fixes 27998b8,
+52b0ef0, cc8193b, 2e54e4d are ratified as built (with the completions named in the tasks below).
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| IT-X19 | FE | **Node saved, credential not saved — never a second node** (api.md "Node credentials saved after the node"): after the node's `POST` / `PATCH` succeeded, the form keeps the saved node (so a second "Save" sends a `PATCH` of the node or only the failed `PUT`, never a second `POST`); the error reads "The device was saved. Its HTTPS API credentials were not saved: <reason>" (group: "The group was saved. …") and the typed values stay in the form | F0-F3 | `components/EntityForms.tsx` (shared: the two `mutationFn` bodies, lines 128-135 and 316-322), `components/infra/credentials/*` (the section hook), their tests, `infra.{en,he}.json` (`infra.f0.creds.nodeSavedCredsFailed`) | Vitest: new device, `POST` 201 then `PUT` 500 → the message, a second Save issues **no** `POST` (asserted on the mock), the `PUT` succeeds and the dialog closes; the same for a group; edit path and the OFF path (no section, bodies unchanged) as before; he / en | retrying a failed credential save never creates a duplicate device or group |
+| IT-X20 | B1 (route in B2's `api/bindings.py`, one route appended; B2 informed) | **`GET /api/bindings`** exactly as api.md ("`GET /api/bindings` — bindings by template"): filters, visibility through F0-06's `InfraIndex` / principal, `label` as the import matcher's `_label`, keyset paging, `total`, `ids` | F0-06, IT-X13 (label helper) | `api/bindings.py` (one route), `schemas/infra.py` (`BindingListItem`, additive), `tests/test_infra_bindings_list.py` | each filter alone and combined; `q` on name / host / `instance_key`; `ids` with a missing and an invisible id → absent; three pages with ties in device name stable (no item twice or lost); a cursor from other filters → first page; label in he and en; two instances on one device → two items; a template's feature OFF with another area ON → listed `feature_on: false`; every area OFF → `409 feature_disabled`; unknown `group_id` → `404`; `limit` 0 / 201 → `422`; statement count per page fixed (same at 10 and 1 000 bindings); kiosk refused as on `GET /api/devices/{id}/bindings` | the picker and the finder can list a template's bindings in one call |
+| IT-X21 | FE | **Pickers on `GET /api/bindings`**: the dashboard binding-variable picker lists bindings of the variable's `filter.template` (within its group filter, `q` search, paged), every instance its own choice (label from the server); the variables bar and the import wizard read current labels with `ids=`; the import wizard's "find a binding of this template" uses the same list (device step removed). A server without the endpoint (`404` / `405`) → today's device-then-bindings flow | IT-X20 (contract-mocked before), IT-X18 | `components/dash/VariablesBar.tsx`, `components/dash/pickers/*`, `pages/dash/ImportWizard.tsx`, `api/infra.ts` (type), their tests | Vitest: two instances on one device → two choices, choosing one stores its id; feature-off item disabled with the feature's name; older-server fallback; paging; he / en, phone | a device with several instances of a template is selectable |
+| IT-X22 | B2 | **`infra_load` in `GET /api/health/details`** (api.md § [infra-F0] Health details): the state word only, absent while every infra area is OFF, `status` unchanged | F0-09 | `api/health.py` (shared: one conditional key), `tests/test_infra_load.py` | key absent with all areas OFF (answer byte-identical to the same build before the change — compare the JSON keys); present with one area ON and follows the state; no sensor / device name in the answer; `status` unchanged while `overloaded`; QA: `test_infra_off.py` health entry | operators' checks see a late collector |
+| IT-X23 | B2 | **Collection-status sensor when nothing is collected** (data-model § Collection status sensor, completed): "Feature off: <features>" (sorted, ", ") when no binding of the source has its feature ON; "Template binding paused" when features are ON and every binding paused; detached sensors of the source count as collected | 2e54e4d | `infra/collector/runtime.py` (the plan-reload marking), `tests/test_infra_upgrade_params.py` | two bindings of different features both OFF (a third area ON) → one message naming both; one feature-off + one paused → "Feature off"; all paused with an active detached sensor → the sensor reports the detached collections (not unknown); resume → real status at the next collection; no alert in any case | the status sensor never claims a failure or a success for what is not collected |
+| IT-X24 | B1 (B2's resize path in `runtime.py`: one call changed; B2 informed) | **Explicit final stop of the result writer** (data-model § `infra_instances`, IT-X15 interim reading): `ResultWriter.stop(final: bool = False)`; only `InfraCollector.end()` passes `final=True`; the episode flush runs only then; the identity / `running` test is removed | IT-X15, F0-09 | `infra/collector/writer.py`, `infra/collector/runtime.py` (`end()` and the queue-resize call), `infra/sets/executor.py`, `tests/test_infra_sets.py` | existing IT-X15 tests green; a queue resize while running → no closing event; `end()` → closing event once, second `end()` nothing; a writer stopped by any other path → nothing | episodes are closed by the one path meant to close them |
+| IT-X25 | B2 (the session building it now; the `warnings_l10n` part in `dashboards/transfer.py`, IT-X13's file, with B1 informed) | **Localised server-written texts**, shape ratified (api.md `CollectionState.error_l10n` / `credential_l10n`, `DashboardImportPreview.warnings_l10n`, "Server-written texts") | F0-08, IT-X13 | `infra/texts.py` (new), `infra/credentials.py`, `infra/backoff.py`, `infra/collector/writer.py` (frame), `api/infra.py`, `dashboards/transfer.py`, `api/dashboards.py` (preview pass-through), `tests/test_infra_texts.py`, `tests/test_dash_transfer.py` | every text function returns non-empty `en` and `he` (one test enumerates them); a back-off text at two moments states two remaining times; a target's own message → `error_l10n: null`; REST and `infra.collection` frame carry the same keys; `warnings_l10n` has the length and order of `warnings`; texts built with a credential whose name contains a host and a password-like string hold neither; existing English fields byte-identical | a Hebrew user reads collection errors and import warnings in Hebrew |
+| IT-X26 | FE | **Read the `_l10n` keys**: collection status (device page strip, server header) shows `error_l10n[lang]` / `credential_l10n[lang]`, the import wizard's notes `warnings_l10n[i][lang]`; absent / null → the plain field (older server) | IT-X25 (contract-mocked before) | `components/infra/credentials/CollectionStatus.tsx`, `pages/dash/ImportWizard.tsx`, `api/infra.ts`, `api/dashboards.ts` (types), their tests | Vitest: he shows the Hebrew text, en the English; null and missing key → plain field; RTL with mixed-direction names isolated (`<bdi dir="auto">`) | — |
+| IT-X27 | B2 (+ FE: the two Limits rows) | **First-collection spread** (data-model § Lag measurement "First-collection spread"; settings `infra_first_collection_spread_s`, `infra_first_collection_burst`) — corrects the reading "spread every first collection over min(interval, 60 s)": the 60 s is a setting, a user's single bind stays immediate, sync now / retry never wait | F0-03, IT-X6 | `infra/collector/runtime.py` (first-due computation, burst counter), `services/settings.py` (shared, append-only: two keys), `schemas/infra_settings.py`, `tests/test_infra_collector.py`, `tests/test_infra_settings.py`; FE `components/infra/settings/InfraLimits.tsx`, `infra.{en,he}.json` | with the test clock: collector start with 400 bindings → every first due in `[0, min(I, spread)]` and no 1-s bucket above 3× the mean (fixed seed); each binding's first result within one interval; one bind on a quiet collector → due now; the 11th bind within the window → spread; `sync` / `retry` → due now even during a burst; `spread = 0` → all due now; settings ranges / defaults; harness re-run of the burst (400 binds in a minute, small profile): 0 slow-client drops, recorded as Run 2 in `docs/dev/infra-load-results.md` | binding many devices at once drops no screen and every first value still arrives within an interval |
+| IT-X28 | B2 | **Lag counts runs that are due and not started** (data-model § Lag measurement "A minute without runs") | F0-09 | `infra/load.py`, `infra/collector/runtime.py` (waiting units' due times), `poller/scheduler.py` (shared, **observation only**: the scheduled starts of sensors past due and not started, including those waiting for a concurrency slot), `tests/test_infra_load.py` | collector with concurrency 1 and a hung job → `degraded` after 5 evaluated minutes, `slowest` names the waiting sensors; one slow target among 100 on-time → `ok`; network scheduler with every slot busy → samples counted; scheduling unchanged (existing scheduler and 2b-1 tests green, `run_soon` order unchanged); OFF: no event / frame (as F0-09) | a stalled collector is visible as late |
+
+**Order (after each developer's current task).** **B2:** IT-X25 (under way) → IT-X27 (under way) → IT-X28 → IT-X23
+→ IT-X22. **B1:** IT-X20 → IT-X24. **FE:** IT-X19 (a defect: first) → IT-X21 (contract-mocked until IT-X20) → IT-X26
+→ the IT-X27 Limits rows. **QA:** the reference-run preparation (a run script and the report layout for the owner's
+machine, with the recovery phase), then i10's open incident step (0563e9f); `test_infra_off.py` entries for
+`infra_load` (absent) and the two new settings keys. **AR:** the D20 report after the reference run; reviews.
+
+**For the owner (decisions that change what a user sees by default; architect's recommendation in brackets).**
+Open from earlier, unchanged:
+1. Instance sensor names are written in the language of the user who created the binding (English when that user
+   is gone). [Keep: names are stored data that users can rename; a per-viewer name would need a second name column.]
+2. A flapping attribute (`track: event`) writes two events per episode: one when it starts flapping, one summary
+   when it calms down. [Keep: nothing is lost on a restart and the operator learns at once.]
+3. In view tables, healthy (`up`) cells get no colour mark; only warning / down / unknown are marked. [Keep: a
+   healthy table stays readable; the row's status dot still shows up.]
+New from this pass:
+4. Server-written messages stored in shared tables — sensor status messages ("Template binding paused", "Feature off:
+   …", collection errors on the sensor) and event texts ("Monitoring is running late …") — stay **English** in the
+   Hebrew UI, as the network line's own messages do today. The infra screens' own texts (collection strip, import
+   warnings, banners) are Hebrew. [Accept for F0; ask the network architect for one shared mechanism (a message key
+   + parameters stored next to the English text) so both lines become Hebrew together.]
+5. After a server start, or when many bindings are created at once, first values arrive spread over up to a minute
+   (each within its interval) instead of all at once; a single bind from the UI is still immediate. [Accept; the
+   spread is a setting, 0 restores "all at once".]
+6. The load state ("ok / degraded / overloaded") appears in `/api/health/details` (readable by every role and API
+   tokens) while an infra area is ON — the word only, no sensor names. [Accept.]
+7. The dashboard variable picker lists bindings of the template across all visible devices (every instance its own
+   entry) instead of device first. [Accept.]
+
+### IT.5 Dependencies of later slices (not needed by T, D1 or F0)
+
+F0, D1 and T need **no new package** (PyYAML, google-re2, httpx, ldap3, markdown-it are already dependencies). Later
+slices, each imported lazily inside its collector module only (`source.installed = false` without it), so the rest of
+the suite never imports them. Versions and licences read from PyPI on 2026-12-02:
+
+| Package | Version (latest) | Licence | Slice | Use |
+|---|---|---|---|---|
+| `pyvmomi` | 9.1.2.0 (2026-11-25; re-read 2026-12-03, unchanged) | Apache-2.0 | S1 | vSphere SOAP API — proposed as a main dependency (§ IT.6.11) |
+| `psrpcore` | 0.3.1 (2024-11-11) | MIT | S6b (PSRP) | sans-IO PSRP over our own WS-Man shell transport (§ IT.11.6). **Corrected by S6-AR0:** the earlier `pypsrp` row is not used (synchronous on `requests`; S3 has its own WS-Man client, S6b uses psrpcore) |
+| `pyspnego` | 0.12.4 (2026-10-06) | MIT | S3 | Kerberos / NTLM / SSPI for WinRM |
+| `python-tds` | 1.17.1 (2025-09-13) | MIT | S5 | SQL Server (TDS) |
+| `PyMySQL` | 1.2.4 (2026-11-09) | MIT | later | MySQL / MariaDB |
+| `pyghmi` | 1.6.19 (2026-07-13) | Apache-2.0 | later (IPMI, OFF) | IPMI |
+| `pywbem` | 1.9.1 (2026-08-31) | LGPL-2.1-or-later (used unmodified as a library) | later, on request | SMI-S |
+| `impacket` | 0.13.1 (2026-05-19) | "Apache modified" (Apache-1.1-style) | later, on request | WMI over DCOM |
+| `gssapi` | 1.12.0 (2026-08-26) | ISC | already an optional extra (`kerberos`) | Kerberos initiator for WinRM |
+| vcsim (govmomi) | v0.56.2 (Go module proxy, 2026-10-26; needs Go ≥ 1.25) | Apache-2.0 (**verified** 2026-12-03: `LICENSE.txt` of the module archive) | S1, CI only | vSphere simulator (§ IT.6.9) |
+
+npm: **none** for D1 (own drag implementation; `markdown-it` present). No later slice is known to need one.
+
+### IT.6 [infra-S1] VMware vCenter / ESXi
+
+Tag **[infra-S1]**. Design: infra-monitoring.md § 2.4, § 3.3–3.7, § 4.2–4.9, § 4.7 / § 4.7.1, § 6.1–6.2, § 7.3, § 8,
+§ 9, § 10.1, § 11 and the owner decisions of 2026-12-03 (D20 no longer gates S1; S1 decisions 2–5). Data model:
+data-model.md § [infra-S1]; API: api.md § [infra-S1]. Feature toggle: the existing `infra_virtualization` (OFF by
+default; OFF = exactly today, data-model § [infra-S1] "OFF is today"). D20: the reference load run is deferred (owner,
+2026-12-03); S1 publishes no "tested up to" figure and the design target stays an estimate.
+
+Shared with the network line (each change additive, named in its task, flagged in the commit for the network
+architect):
+
+| Shared piece | What S1 changes | Guard |
+|---|---|---|
+| `services/dependencies.py`, `services/status.py` (`Inventory`) | `infra` mode: parent = the VM's `runs_on` host; `Inventory.runs_on: dict[int, int]` loaded with the inventory (one query) | existing 2b-1 dependency tests unchanged; new cases (S1-12) |
+| `services/maintenance.py` | follow windows (`infra_follow = 'host'`) also cover devices whose `runs_on` points at the window's device | existing maintenance tests unchanged; S1-12 cases |
+| `api/devices.py`, `api/groups.py` dependency validation, `schemas` | `mode: "infra"` accepted (feature ON), ids must be null | network dependency tests unchanged |
+| `api/maintenance.py` (window out) | `infra_follow` key present only when set | maintenance API golden unchanged |
+| `Device` serialisation | `infra_source`, `infra_warnings` present only when set | QA OFF golden (`test_infra_off.py`) |
+| `poller/processor.py` | none (the cascade reads the effective parent as today) | — |
+
+#### IT.6.1 Package layout and the lazy import
+
+```
+netmon/infra/vsphere/            collector code (no database, no runtime: tests/test_infra_import_rules.py covers it)
+  __init__.py                    imports nothing from pyVmomi
+  client.py                      the ONLY module that imports pyVmomi, inside functions (import_pyvmomi() -> module
+                                 or raises NotInstalled); SmartConnect replacement, login / logout / relogin
+  tls.py                         NameBoundContext (connect to the checked IP, SNI + hostname check against the
+                                 configured name), CA / verify / pin from the credential (tlspin semantics)
+  session.py                     VsphereSession(SourceSession): one SOAP session per vCenter, a lock that serialises
+                                 calls, the thread pool, about / version facts
+  mirror.py                      the inventory waiter: own PropertyCollector + ContainerView + filter,
+                                 WaitForUpdatesEx polling, the in-memory mirror, InventoryDelta
+  perf.py                        counter-id map, QueryPerf batching
+  alarms.py                      triggered alarm rows from the mirror + alarm definitions cache
+  privileges.py                  pure: privilege universe, read set, batching plan, digest; + the call wrapper
+  poweroff.py                    pure: classification of an on → off change from tasks / events / guest state
+  conditions.py                  pure: per-object condition states from attributes + params + maintenance facts
+  attrs.py                       pure: ATTRIBUTES per type, flattening of property values, derived attributes
+  tags.py                        vSphere tagging over the F0 egress-guarded httpx client (kinds/tlspin.client)
+netmon/infra/kinds/vsphere.py    kind registry entry: field schema (pure), describe, grant_text, executor → session
+netmon/infra/inventory/          database side (not collector code)
+  writer.py                      applies InventoryDelta in the F0 batch writer: infra_objects, relations, events,
+                                 condition sensors, follow windows, housekeeping (retention purge)
+  hosts.py  promote.py  rules.py  sources.py (privilege state, block / accept)
+netmon/api/infra_vsphere.py, netmon/api/infra_objects.py, netmon/schemas/infra_vsphere.py
+netmon/templates/library/vmware/vmware_vcenter.yaml, vmware_esxi_host.yaml
+```
+
+**Missing pyvmomi = "collector not installed", never an import error.** `kinds.REGISTRY["vsphere"]` is built without
+importing pyVmomi; its `installed` flag is `importlib.util.find_spec("pyVmomi") is not None`, evaluated once at start
+(`GET /api/infra/kinds` → `installed: false`). Every pyVmomi use goes through `client.import_pyvmomi()`; `NotInstalled`
+makes the job fail with `error_step: connect`, `error_class: not_installed` (a new listed value of the F0 column;
+never counts for back-off; checked before the credential check — a session's `open()` raising `NotInstalled`, a
+`collector.interface.CollectFailure`, gives the same result) and the message "Collector not installed: the vSphere library (pyvmomi) is missing from
+this installation" (en / he in `infra/texts.py`); the bind preview reports every query `error` with that message;
+the Templates page shows the two VMware templates with "collector not installed". The test suite runs with and
+without the package (`tests/test_infra_vsphere_notinstalled.py` hides it with an import hook).
+
+#### IT.6.2 Kind `vsphere` (R1, user-authorable; data-model § [infra-F0] Safety)
+
+Typed fields only — our code builds the property specs; nothing in a template reaches vCenter as text:
+
+| `mode` | Fields | Rows |
+|---|---|---|
+| `objects` | `type` (allow-list: `HostSystem`, `VirtualMachine`, `Datastore`, `ClusterComputeResource`, `ComputeResource`, `Datacenter`, `ResourcePool`, `Folder`), `fields: {<row field>: <property path>}` (1–32; path `^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){0,7}$`), `list: <path>?` (one list property expanded into one row per element, e.g. `runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo`, with `item_fields: {<row field>: <path within an element>}` (1–32) — required with `list`, refused without; the list path and `list.<item path>` are deny-checked as one path); row field names may not be `moref` / `name` / `parent` (`duplicate field: X`) | one row per object (+ `moref`, `name`, `parent`) — read from the **mirror**, no remote call |
+| `perf` | `entity_type` (`HostSystem`, `VirtualMachine`, `ClusterComputeResource`, `Datastore`), `counters` (1–32, `group.name.rollup`, e.g. `cpu.usage.average`), `instance` (`""` aggregate \| `"*"`), `interval` (`realtime` 20 s \| `historical` 300 s); a counter is a string (its row field = snake case of the counter: `cpu.usage.average` → `cpu_usage_average`, `disk.maxTotalLatency.latest` → `disk_max_total_latency_latest`) or `{field, counter}` (needed when the derived name is not a valid field name, > 32 characters) | one row per entity (per entity and instance with `"*"`, row field `instance`): `moref`, `name`, one field per counter (the average of the samples since the last collection) |
+| `alarms` | `exclude: string_list \| {param: key}` | one row per triggered alarm state (data-model § vCenter alarms rollup) — from the mirror (`triggeredAlarmState` of every entity type is part of the filter), alarm definitions cached per alarm moref |
+| `about` | — | one row: `version`, `build`, `api_type`, `api_version`, `product_line`, `instance_uuid` (the version probe: `parse: dotted`, `platform_field: api_type`) |
+
+- Scope: a binding with `object_ref` (a host via its vCenter) sees only that object (`objects` / `perf` / `alarms`
+  restricted to it; VMs of an object view: `host_ref = object_ref`).
+- **Deny-list** (code, `netmon.infra.denylist.VSPHERE_PROPERTIES`, applied at load and to returned data):
+  `config.extraConfig`, `config.vAppConfig`, `vAppConfig` (guest variables and OVF properties can hold passwords),
+  `config.annotation`, `summary.config.annotation` (free text), any path segment containing `password`, `secret` or
+  `key` except the allow-list `keyId`; refusal `property X is on the deny-list`. A listed path also denies every path
+  below it; case-insensitive. Run time: `denylist.vsphere_filter_properties` drops denied paths from the collector's
+  `{path: value}` and `attrs.read_path` never reads one (S1-01).
+- Value flattening of a **data object** (not a scalar, enum, moref, datetime or list) gives `null`, never its text
+  (nested values could carry what the deny-list keeps out); a template reads a scalar path instead (S1-01).
+- Value flattening (`attrs.py`): enums → their string, morefs → their value, datetimes → ISO UTC, booleans and
+  numbers as they are, lists → `,`-joined (≤ 16 items) unless `list:` expands them; cells ≤ 1 KiB (F0).
+- `grant_text`: "Grant the account the Read-only role on the vCenter object (or the folders / clusters to monitor),
+  propagated to children" (en / he).
+
+#### IT.6.3 Session, thread pool, egress guard, TLS
+
+- **One session per vCenter**: the F0 session pool is keyed by (device, source); via-bindings (host devices) map to
+  their vCenter's device, so their queries join the vCenter's job (`CollectJob.device` = the vCenter; each query keeps
+  its own `binding_id`; the writer derives the host device from the binding and mirrors the vCenter's collection state
+  onto the host device's (device, `vsphere`) row with the text "via vCenter <name>: …").
+- **Thread pool** (design § 2.4): `ThreadPoolExecutor(max_workers=infra_collect_threads_vsphere,
+  thread_name_prefix="netmon-vsphere")`, rebuilt on a settings change (running calls finish). Every pyVmomi call is
+  `await loop.run_in_executor(pool, …)` under the session's lock (calls of one session never overlap; pyVmomi's stub
+  is not shared between concurrent calls). Each call has the query's timeout as the socket timeout; the job deadline
+  bounds the whole job. No fork, no process pool (Windows Proactor loop compatible, design § 2.11).
+- **Egress guard** (design § 2.4, § 8.4): before every connect, `util.egress.checked_addresses(host, port)` resolves
+  and checks the configured name (at save time the device host already passed `netguard`); pyVmomi connects to the
+  **first allowed IP** with `tls.NameBoundContext(base_ctx, server_name=<configured host>)` — an `ssl.SSLContext`
+  subclass whose `wrap_socket` passes the configured name as `server_hostname`, so SNI and the hostname check use the
+  name while the socket goes to the checked IP. No redirect is followed (SOAP has none; the tagging client is the F0
+  guarded httpx client with redirects off).
+- **TLS** from the `vsphere` credential, with exactly the guarantee of `infra/kinds/tlspin.py` (**correction from
+  S1-Q0, f9297d1 — security**): verify mode uses our own context (`tlsutil.client_ssl_context()`, or the
+  `tlspin.tls_context` form with `ca_pem`) wrapped in `NameBoundContext`; **the pin is checked by our code**, in
+  `tls.py`'s context / socket wrapper, right after the handshake: SHA-256 of the peer's DER certificate compared with
+  `pinned_sha256`; on mismatch the socket is closed and the connect fails (`error_step: tls`) **before the first SOAP
+  request** — no request byte and no credential is sent. A pin set with `verify_tls: true` is checked as well (both
+  must pass); `verify_tls: false` only with a pin. **pyVmomi's `thumbprint` argument is never used**: in pyVmomi
+  9.1.2.0 it is only a fallback after chain verification fails and is not checked on `SmartConnect`'s first request,
+  so with a non-verifying context a wrong pin would never be noticed (found by QA in S1-Q0). Test (S1-02): wrong pin →
+  no request reaches the simulator (the privilege shim's call log is empty) and the error names the fingerprint
+  mismatch; right pin → login works; verify mode with the test CA → works, without it → `tls` failure.
+- Login (`SessionManager.Login`); `vim.fault.InvalidLogin` → `auth_failed` (F0 back-off); `NotAuthenticated` on a
+  call → one silent re-login, then the call is retried once. **Logout** on close, on shutdown and after every
+  connection test / preview (vCenter session limits). The session cookie lives in memory only.
+- `Host` header: pyVmomi sends the connect address; whether a vCenter reverse proxy needs the name there is
+  **unverified** (open question IT.6.12-2). Verified on vcsim (S1-02 test): the header is `<checked ip>:<port>`.
+- **As built (S1-02, accepted):** `NameBoundContext` **delegates** to the credential's context instead of
+  subclassing `ssl.SSLContext` — the verifying context is the process-wide cached `tlsutil.client_ssl_context()`,
+  which must not be copied or changed; it overrides only `wrap_socket` (configured name as `server_hostname`, the pin
+  check after the handshake, `PinMismatch` before any byte is written). The SmartConnect replacement discovers the API
+  version from `/sdk/vimServiceVersions.xml` over that same connection with a timeout (pyVim's discovery has none).
+  Error step / class at open: blocked target → `connect` / `refused`; name not resolvable → `resolve` / `refused`;
+  pin → `tls` / `tls` ("certificate fingerprint does not match the pinned certificate"); chain or name →
+  `tls` / `tls` ("certificate verify failed: …"); `InvalidLogin` → `auth` / `auth_failed` ("vSphere authentication
+  failed"; counts for the back-off: a `collector.interface.CollectFailure` of class `auth_failed` sets
+  `CollectResult.auth_failed`); no `vimServiceVersions.xml` → `connect` / `protocol`; a secret without a username →
+  `auth` / `no_credentials`. Every call runs under an asyncio lock **and** a thread lock (a caller that timed out
+  never lets the next call overlap the running one).
+- **Via-bindings:** the session pool needs no mapping (it is keyed by `CollectJob.device`, the vCenter); grouping a
+  via-binding's units under the vCenter's (device, `vsphere`) key is the planner's job (`collector/runtime.py`) and
+  lands with S1-10's via-bindings. `Mirror.rows(only=…)` / `alarms.rows(only=…)` give the `object_ref` scope.
+
+#### IT.6.4 Inventory: one waiter per vCenter, `WaitForUpdatesEx` (design § 2.4, § 4.7.1)
+
+- At session open the waiter creates **its own** `PropertyCollector` (`CreatePropertyCollector`, so no other filter
+  of the account interferes), a recursive `ContainerView` over the root folder for the seven inventory types, and one
+  filter whose property set is the union of the code's `INVENTORY_PATHS` (data-model attributes, `triggeredAlarmState`)
+  and the property paths of every `objects`-mode query of the bindings served by the session. A change of that union
+  (bind, upgrade, unbind) rebuilds the filter and does a full read.
+- **One waiter per vCenter** (govmomi: one caller per PropertyCollector at a time — verified in revision 2): exactly one
+  coroutine owns the collector and its `version`. It calls `WaitForUpdatesEx(version, maxWaitSeconds=0,
+  maxObjectUpdates=1000)` every `infra_vsphere_update_interval_s` (15 s), looping while `truncated`. **Why not a
+  long poll:** a call parked for minutes would hold one pool thread per vCenter, so threads would have to grow with
+  the number of vCenters (rule (a)); with `maxWaitSeconds = 0` each call returns at once with only what changed
+  (verified on vcsim: initial read, then a single `modify` of `runtime.powerState` after a power-off). Latency of a
+  change = the interval.
+  **As built (S1-03, accepted):** the waiter is not a free-running coroutine — the collector stays "job in, result
+  out". Any `vsphere` query of the vCenter's job refreshes the mirror when `infra_vsphere_update_interval_s` has
+  passed (one incremental call, under the session lock in the pool), and the delta rides on that job's
+  `CollectResult.inventory` (a delta not yet handed over is merged with the next, never lost). Latency of a change =
+  the longer of the interval and the shortest query interval of the bound templates, so the `vmware_vcenter`
+  template has one cheap query at the update interval (S1-06). The path union only grows during a session (a removed
+  query's paths stay until the session reopens). A path the server refuses (`InvalidProperty`) is dropped from the
+  filter and the queries that asked for it answer `property X is not valid for TYPE on this server`. A change of a
+  list element (`guest.net["4000"]`) is not applied in place: the next update re-reads in full. vcsim accepts
+  unknown paths and never raises `InvalidCollectorVersion`; both are tested with a stand-in collector.
+- The mirror (`ref → {type, props}`) applies `enter` / `modify` / `leave`; flattened attributes are diffed and an
+  **`InventoryDelta`** `{full: bool, added: [obj], changed: [{ref, attrs}], removed: [ref], poweroff: {ref:
+  {source, user}}, counts, tags_available}` is attached to the job's result — a new optional field
+  `CollectResult.inventory` (additive to the normative interface; JSON round-trip test extended). As built (S1-01,
+  `collector/interface.py`): `added` = `InventoryObject {ref, type, name, parent_ref, uuid, attributes}`;
+  `changed` = `InventoryChange {ref, attrs, name?, parent_ref?}` (`name` / `parent_ref` set only on a rename / move);
+  `poweroff` = `PowerOff {source: user | guest | unknown, user}`; `tags_available: bool | null` (null = tags not read
+  in this collection); `partial: bool` + `partial_reason` (1d671d0, the writer's flood-guard signal "the session
+  saw an error": set when an update round reported property faults (`missingSet`) or a re-login happened during the
+  read — the read then restarts in full; a read that cannot complete gives no delta at all; a later full read
+  replaces an earlier partial one). Derived attributes as built: `folder_path` = `/Prod/Web` below the datacenter's
+  VM folder, `/` for a VM in that folder, null for a VM in a vApp; a standalone host's `ComputeResource` is a
+  `cluster` row (ha / drs / admission_control null). `full: true` after a (re)connect,
+  `InvalidCollectorVersion`, a filter rebuild or the daily `infra_vsphere_resync_interval_s`; the writer reconciles a
+  full delta against the stored rows (removal with the flood guard of data-model § `infra_objects`).
+- More than `infra_vsphere_inventory_max_objects` objects → the collection fails "inventory too large (N objects;
+  setting …)"; nothing is half-applied.
+- `objects` / `alarms` / `about` queries read the mirror snapshot (no remote call); so 30 sensors over hosts,
+  datastores and clusters cost **no** extra request — only the incremental call per interval.
+- **Power-off lookup** (as built, S1-04, accepted): for the `on → off` changes of a delta, one
+  `EventManager.QueryEvents` (types `VmPoweredOffEvent`, `VmGuestShutdownEvent`, `VmResettingEvent`) and one
+  `TaskManager` task collector for the window `infra_vsphere_poweroff_lookback_s`, both filtered locally to the VMs
+  (fewer calls than per VM at any count). Tasks counted: `VirtualMachine.powerOff` / `shutdownGuest` / `reset`; the
+  newest evidence with a user name wins. `poweroff.py` classifies (user / guest / unknown); the guest state seen
+  before the change (`guest.guestState` = `shuttingDown`) counts as a guest shutdown. Maintenance (rule (b)) is
+  decided on the database side: `poweroff.condition(p, in_maintenance=…, alert_every_power_off=…)` takes it as a
+  flag (S1-11; detail "powered off during maintenance"). On vcsim the event's user is the session user and the
+  task's reason user is `vcsim`.
+- **Tags** (`tags.py`): every `infra_vsphere_tags_interval_s`, list tags and their attached VM objects over the
+  tagging REST endpoints (variants: `/api/cis/tagging/…`, `/rest/com/vmware/cis/tagging/…`, **unverified**); results
+  go into the delta as `tags` attribute changes; failure → `tags_available: false`, never a collection error.
+  As built (S1-04): `/api` is tried first, a 404 falls back to `/rest/com/vmware/cis` (the only family vcsim
+  v0.56.2 serves); a server with no tag at all → no association call; while tags cannot be read the last known
+  `tags` attributes are kept.
+- **Collector hooks** (S1-03 / S1-04, additive in `collector/sessions.py`; a session without them is unchanged):
+  `prepare_job(queries, ctx)` runs before a job's queries (the inventory update and the job's `QueryPerf` calls),
+  `take_inventory()` hands the delta to the job's result. The vSphere limits reach the collector as `ExecCtx` fields
+  (`vsphere_update_interval_s`, `…_resync_interval_s`, `…_inventory_max_objects`, `…_perf_batch`,
+  `…_poweroff_lookback_s`, `…_tags_interval_s`), read by the runtime from the settings.
+
+#### IT.6.5 Performance: `QueryPerf` batching (design § 2.4)
+
+One `QueryPerf` call per vCenter per interval kind (realtime 20 s samples read at the query interval, historical 300 s)
+for **all** entities that have a `perf` query due in that job, ≤ `infra_vsphere_perf_batch` entities per call
+(several calls above that). Counter ids are resolved once per session from `perfManager.perfCounter`
+(`group.name.rollup` → key; verified on vcsim: 560 counters incl. `cpu.usage.average`, `mem.usage.average`, and
+`QueryPerf` with `intervalId = 20`). Rows carry the average of the samples since the previous collection (`maxSample`
+derived from the interval). Units: percentages in vSphere's hundredths are divided by 100 (`cpu.usage.average`
+`3279` → 32.79 %; per-version units **unverified**). As built (S1-04, accepted): the batch covers every `perf`
+query of the job (`prepare_job`); a counter is divided by 100 when vCenter's own `perfCounter` unit is `percent`
+(no hand-written unit table); the first collection of an entity reads one sample, later ones the samples newer than
+the previous collection (`maxSample` from the elapsed time, ≤ 1 h); a counter the server does not know gives a null
+field (all unknown → `not_present`); `instance: "*"` lists every instance the server returns, the aggregate `""`
+included.
+
+#### IT.6.6 Database side: writer, relations, conditions, hosts, promotion
+
+- `inventory/writer.py` runs inside the F0 batch writer (same queue, same back-pressure, same retry / `write_failures`
+  accounting): upserts `infra_objects` (one batched statement per batch), relations, `infra_object_change` events
+  (debounce / collapse as IT-X15), the condition evaluation (`vsphere/conditions.py`, pure) and the condition
+  sensors' values through the F0 status path (alert engine, grouping, maintenance, acknowledge unchanged), follow
+  windows (`maintenance.request()` after a change), `infra.inventory` frames (debounced), `inventory_counts`.
+- Actions that create devices — host auto-add, promotion rules — are **queued** by the writer and run by
+  `inventory/hosts.py` / `rules.py` in their own transactions (≤ 100 devices each) through the device service, so a
+  write batch never waits on device creation and device creation follows every network rule (names, audit,
+  `config.changed`).
+- Housekeeping (hourly, in the writer's loop): purge removed objects past retention (data-model), extend follow
+  windows, close follow windows whose host left maintenance or whose source is gone.
+- **Privilege state** (`inventory/sources.py`): the collector reports the check's result in `CollectResult.facts`
+  (`{"privileges": {...}}`); the source row is updated; `blocked` is decided there and read by the runtime before a
+  job is built (a blocked source gets only "login, check, logout" jobs at the check interval or on demand).
+
+#### IT.6.7 Loader and views additions (schema 2, additive)
+
+- `views[].objects: "vm" | "host" | "cluster" | "datastore"` instead of `set` (exactly one of the two — `a view
+  needs exactly one of set / objects`); only in templates with `requires.source: vsphere` (`object views need a
+  vsphere template`). Columns: `label` (name), `key` (ref), `status` (worst condition), `since`, `device`,
+  `attr.<attribute of the type>` (data-model attributes; `unknown field: X`), `condition.<id>`, `host.name`,
+  `cluster.name`. `lookup` is not allowed on object views. The F0 engine (`infra/views/engine.py`) gains an object
+  row source with the same sort / filter / keyset paging / cap / address blanking (`attr.ip`, `attr.ips`,
+  `attr.mgmt_ip`, `attr.hostname` are address columns, blanked on kiosks without `show_addresses`). Dashboard `view`
+  widgets work on object views unchanged; `status_grid` / `status_list` over an object view list promoted objects
+  only (rows with a device's sensors), as F0 does for rows without an instance sensor.
+- `sensors[].availability: bool` (data-model § `dependency_mode = 'infra'`).
+- vsphere kind fields (IT.6.2).
+- **As built (S1-05 readings):**
+  - The normalised keys appear only when used: `objects` on object views, and `availability: true` on sensors. As a
+    result, the F0 templates' digests are unchanged.
+  - Object-view rows: `since` is that of the worst condition, `device_id` is the object's own device (promoted VM or
+    host device), and `prev_cursor` is null. Removed objects are not rows. Sorting by `attr.*` follows jsonb order.
+  - Object views have **no row filter**: a view can sort and page, but not filter its rows.
+  - Object views of a via-binding (a host device's `vmware_esxi_host` collected through its vCenter) show only that
+    host, or the VMs on it.
+  - `GET /api/infra/objects` resolves its scope from the binding itself, so a vSphere source with no inventory yet
+    answers an empty `stale` page. Its fixed statement count per page is six, whatever the inventory size: scope,
+    page, count, facets, names and sources.
+
+#### IT.6.8 Templates (`templates/library/vmware/`)
+
+Both files: `schema: 2`, `vendor: vmware`, `requires: {source: vsphere, feature: infra_virtualization}`, `verified:
+false` (true only after a real-environment stop, infra-monitoring.md § 11, which can verify only the version it has),
+`coverage_date: 2026-12-03`, `supported_versions` **with support phases** (S1 decision 6, owner 2026-12-03;
+data-model § [infra-S1] Support phases): `>=7.0,<8.0` general → 2025-10-02, technical guidance → **2027-04-02**;
+`>=8.0,<9.0` general → 2027-10-11 (its technical-guidance end is not known here — F0-14 adds it before 2027-10-11);
+`>=9.0,<9.1` general → 2027-09-17; `>=9.1,<9.2` general → 2028-08-12; `best_effort_below: "7.0"` (6.7 and older best
+effort); `coverage_note` "dates from a secondary source (endoflife.date, read 2026-12-02); not yet checked at the
+vendor" — **unverified at the vendor**, F0-14. So 7.0 is `supported` until 2027-04-02 and `best_effort` from
+2027-04-03 with no change to the file or the code, `version_probe: {query: about, field: version, parse: dotted, platform_field: api_type}`, `priority_class`
+per query family. **Variants:** every query whose properties or counters are known to differ by version carries
+variants `>=9.0`, `>=8.0`, `>=7.0` — none is known today, so the first version holds one variant per
+query with `when: {version: ">=7.0"}` and `verified: false`; S1-06 records in its commit which properties it checked
+against the vSphere API reference per version (each **unverified** until tested). vcsim reports `about.version 6.5.0`
+whatever `-api-version` says (verified on vcsim), so the variant tests use the per-version vcsim models of S1-Q0.
+**As built (S1-06 readings):**
+- The F0 loader has no per-query `priority_class`, so each template has **one** class.
+- The vCenter `about` query runs every 15 s; it is the inventory pulse.
+- ESXi hardware health reads `healthState.key`, which the vsphere deny-list allows as an exact segment (lead ruling).
+- Via-bindings: their queries run on the vCenter's job, restricted to the host (`object_ref`).
+
+| Template | Bound to | Contents (headline; thresholds as design § 4.7) |
+|---|---|---|
+| `vmware_vcenter` | service device (`applies_to: [service]`) | params `alarm_exclude` (the default list of data-model); queries `about`, `clusters`, `hosts`, `datastores`, `alarms`; sets `clusters` (sensor per cluster: HA, DRS, admission control, effective / total hosts, overall status), `hosts` (attributes-only), `datastores` (sensor per datastore: `used_pct` 85 / 95 %, `free`, `accessible`), `alarms` (attributes-only); rollups `alarms` (red → down, yellow → warning, exclusions applied), `hosts_not_connected` (down > 0), `datastores_inaccessible` (down > 0); the condition sensors (code, data-model); views `clusters`, `hosts`, `datastores`, `alarms`, `vms` (object view), `snapshots` (object view sorted by snapshot age, oldest first — object views have no row filter, S1-06 reading 4); dashboard **"VMware overview"** |
+| `vmware_esxi_host` | hypervisor device (`applies_to: [hypervisor]`) — via a vCenter or standalone | queries `about` (standalone) / host `version` (via vCenter: `summary.config.product.version`), `state`, `perf` (`cpu.usage.average`, `mem.usage.average`, `disk.maxTotalLatency.latest`, `net.usage.average`), `hardware` (`list:` numeric sensor info); sensors `state` (`availability: true`; connection / power / overall value maps, maintenance 0 / 1 without threshold, uptime), `cpu` (80 / 95 %), `memory` (85 / 95 %), `disk_latency`, `network`; set `hardware` (attributes-only) + rollup `hardware_not_green`; view `hardware`, `vms` (object view: VMs on this host) |
+
+**"VMware overview" dashboard** (template `dashboards[]`, D1 definition; references only `vmware_vcenter`; variable
+`vcenter` of type `binding`):
+- Row 1: `value` widgets for alarms (red / yellow) and hosts not connected.
+- Row 2: a `table` over view `datastores`, with a used % column carrying cell status.
+- Row 3: a `table` over view `vms`, sorted by status so VMs with a condition come first, and a `table` over view
+  `alarms`.
+- Row 4: a `table` over view `clusters` and one over `snapshots`.
+
+**As built (S1-06 reading 5)**, three differences from the original plan:
+- There is no `top_n` widget, because `top_n` takes only selectors.
+- There are no per-condition `value` widgets. The condition sensors are made by code (S1-11), not by the template, so
+  a template widget cannot name them.
+- The VM table is sorted by status, not filtered to problems, because object views have no row filter. Phone order: values, VMs with a condition, alarms,
+datastores. Copied to the user per D16 (personal / team / shared at apply time).
+
+#### IT.6.9 Simulator strategy: vcsim (govmomi)
+
+**What was checked on this machine (2026-12-03).**
+- GitHub release assets cannot be read from here: `github.com` answers **403** through the agent proxy and the GitHub
+  API has no access to the `vmware/govmomi` repository in this session. So the release tarball
+  (`vcsim_Linux_x86_64.tar.gz`) and its `checksums.txt` could **not** be fetched or checked here.
+- The **Go module proxy** works (`proxy.golang.org`): govmomi **v0.56.2** (2026-10-26, commit `10a792ca`) is the latest
+  tag; its `LICENSE.txt` is **Apache-2.0** (verified in the module archive — the IT.5 row was a recollection). vcsim is
+  a nested module (`github.com/vmware/govmomi/vcsim`, untagged pseudo-versions, with `replace … => ../`), so `go
+  install …/vcsim@<version>` is refused; it builds from the two module archives placed side by side.
+- Go **1.24.7** is installed system-wide here; govmomi v0.56.2 needs **Go ≥ 1.25**. With `GOTOOLCHAIN=go1.25.5` Go
+  downloaded its own toolchain into a scratch `GOPATH` (no system-wide install, nothing outside the scratchpad).
+  Result: `vcsim` built with `CGO_ENABLED=0 go build -trimpath` — a 37 MB static binary,
+  `/tmp/claude-0/-home-user-NetworkMonitor/49a22c3e-3499-5658-9366-a0a71341b974/scratchpad/vcsim/bin/vcsim`,
+  SHA-256 `11849909234410e28650d894bcd6616d83cb0f9f7ccfa49b4a81c50aed532dda` (a local build; not comparable to the
+  release's checksum). pyvmomi 9.1.2.0 was installed into a **scratch** venv only (not into `backend/.venv`).
+- Smoke run against it (pyvmomi 9.1.2.0): login, `about` (`VirtualCenter`, version **6.5.0** even with
+  `-api-version 8.0`), `WaitForUpdatesEx` initial + incremental, power-off task with `TaskReasonUser` + user name,
+  `QueryPerf` (realtime), host `EnterMaintenanceMode`, datastore summary, `HasPrivilegeOnEntities` all **work**;
+  `FetchUserPrivilegeOnEntities` answers too — **correction from S1-Q0 (f9297d1):** it returns the Admin role's 482
+  privilege ids for **any** user (the architect's first smoke call reported `MethodNotFound`; QA's harness shows the
+  method answering, and QA's reading stands); **vcsim does not model privileges**: `privilegeList` is empty,
+  `HasPrivilegeOnEntities` answers "granted" for any id and a user with the `ReadOnly` role may power off a VM. Every
+  "cannot read" case (method missing, refused) comes from the shim's profiles, never from vcsim itself. Default
+  alarms: only `alarm.HostErrorAlarm`, `alarm.VmErrorAlarm`.
+
+**Strategy.**
+- **CI (pinned, checksummed):** job `vsphere-sim` downloads `vcsim_Linux_x86_64.tar.gz` of govmomi **v0.56.2** from the
+  GitHub release and verifies it against a SHA-256 **committed in the repository** (`tests/sim/vcsim/VERSION`: tag +
+  SHA-256 of the tarball; DevOps takes the value from the release's `checksums.txt` on a machine that can reach
+  GitHub and records where it came from). Fallback when the release asset is unavailable: build from the Go module
+  proxy as above (module archives are verified by Go's checksum database), with the toolchain pinned by
+  `GOTOOLCHAIN=go1.25.5`. No Docker image is needed (the `vmware/vcsim` image would also do, but adds a registry).
+- **Dev box:** the scratch build above; `tests/sim/vcsim/run.sh` (S1-Q0) starts it on a free port with a test CA
+  certificate (`-tlscert` / `-tlskey`), the model size flags (`-dc`, `-cluster`, `-host`, `-vm`, …) and prints the
+  URL. Tests that need it are marked `vcsim` and skipped with a reason when the binary is missing (never failing a
+  developer's run for a missing tool).
+- **Per-version models:** vcsim's `-load <dir>` loads a saved model; S1-Q0 saves the default model once (`govc
+  object.save`, built the same way) and keeps three variants that differ in `about` (7.0.3, 8.0.3, 9.1.0 — version
+  strings only; the API behaviour stays vcsim's) for the variant / version-status tests.
+- **Privileges** cannot be tested on vcsim: a small Python **SOAP shim** in `tests/sim/vcsim/privshim.py` (standard
+  library only, in front of vcsim; see `tests/sim/vcsim/README.md`) answers `privilegeList` / `HasPrivilegeOnEntities` / `FetchUserPrivilegeOnEntities` from a
+  fixture (read-only, excess, method missing) and passes everything else through. No hook in product code.
+- **Scale:** `-vm 800 -host 20 -standalone-host 0` (800 VMs on 20 hosts, ≈ 35 s to start; without
+  `-standalone-host 0` vcsim adds a standalone host and its VMs: 1 600 VMs / 21 hosts) feeds the S1 inventory tests (statement counts, delta sizes) — a functional
+  check, not the D20 reference run.
+
+#### IT.6.10 Screens (frontend)
+
+- **VM list** (`/infra/vms`; menu entry **under Equipment** while `infra_virtualization` is ON — until an
+  Infrastructure menu section exists, then it moves there; reading S1-F1, 9b838dd; design § 6.2): server
+  side filtering / sorting / paging (`GET /api/infra/objects`), own windowed rows (`hooks/useWindowedRows.ts`, fixed
+  row height, no new package), column chooser `table.infra-vms`, filters (source = binding id, cluster, host, folder, tag, power,
+  condition, status, promoted, removed hide / include / only) and hidden columns kept in `infra.vms.view` (everything
+  but the search text; data-model § [infra-S1] Preferences), host / cluster pickers as server-side typeahead (api.md
+  "Typeahead"), condition badges per row (status colour **and**
+  text), "no longer exists" rows greyed, per-row **Promote** and multi-select bulk promote (≤ 100), live refresh on
+  `infra.inventory` frames; phone: cards with name, power, host, worst condition, Promote. Hebrew RTL with LTR
+  isolation for names / addresses (`<bdi dir="auto">`).
+- **Bind dialog** for `vmware_vcenter` (extends F0-F1): privilege report (and, for `excess`, the explicit "I accept the
+  risk" step with the warning text; without it the binding is created blocked), host preview (group picker, per-host
+  link / create / skip, cap line), conditions with "would flag now" counts and switches.
+- **vCenter device page** (server layout, `infra_kind = service`): a "VMware" card — version and status, privilege
+  state with accept / withdraw, host devices summary with "confirm hosts" dialog, conditions settings, promotion rules
+  (list, editor with RE2 validation, preview before enable), link to the VM list filtered to this vCenter. Warning
+  mark (`infra_warnings`) in the device header and as an icon in the tree.
+- **Promoted VM / host device**: "source object" strip (vCenter, power, host, tools; "no longer exists" with keep /
+  pause / delete).
+- Device / group dependency form: mode "Infrastructure: each VM follows its current host" (shown while the feature is
+  ON). Settings: the two protections and the Limits rows of data-model § [infra-S1] Settings keys.
+
+#### IT.6.11 Dependencies (new)
+
+| Package | Version (PyPI, read 2026-12-03) | Licence | Where |
+|---|---|---|---|
+| `pyvmomi` | **9.1.2.0** (uploaded 2026-11-25; one `py3-none-any` wheel, 1.5 MB; classifiers Python 3.10–3.14) | Apache-2.0 (PyPI classifier "Apache Software License"; `license_expression` not set in the metadata) | **proposed: a main dependency** in `backend/pyproject.toml` `[project] dependencies`: `"pyvmomi>=9.1.2.0",` with the comment `# [infra-S1] vSphere SOAP API (Apache-2.0); imported lazily by netmon.infra.vsphere.client only` |
+
+Why main and not an optional extra: it has **no** runtime dependencies (its `requires_dist` lists only the `sso`
+extra's `cryptography` / `lxml`, which we do not use), is pure Python (≈ 11 MB installed), and the native installers
+install the package **without** extras (`deploy/windows/install.ps1` installs `$pkg`; `deploy/linux/install.sh` adds only
+`[kerberos]`), so an extra would leave vSphere "not installed" on native Windows / Linux installs. The image
+(`Dockerfile`: `pip install "/src/backend[kerberos]"`) and CI (`pip install -e ".[dev,kerberos]"`) then get it with no
+other change. The lazy import (IT.6.1) stays, so a development environment not yet reinstalled still starts. The
+architect does not edit `pyproject.toml`; task S1-D1 (DevOps) does, together with the third-party licence list.
+vcsim: CI only, never in the image.
+
+#### IT.6.12 Open technical questions (not product questions)
+
+1. **Privilege check on a Read-only session** — whether `HasPrivilegeOnEntities` (for the session's own key) or
+   `FetchUserPrivilegeOnEntities` is callable by a Read-only account on 7.0 / 8.0 / 9.x, and whether the privilege
+   universe is `privilegeList` (vcsim: empty) — unverifiable here; first evidence at the real-environment stop (infra-monitoring.md § 11). Until
+   then the code treats "cannot call" as `unknown` (warning only), as decided.
+2. **`Host` header** — pyVmomi sends the connect address (the checked IP); a vCenter (envoy) reverse proxy may route by
+   name. If it does, `client.py` sets the header to the configured name (pyVmomi `customHeaders`, **unverified** that
+   it overrides `Host`) or connects through a socket factory. To be tried first against vcsim (which ignores it) and
+   then at the real-environment stop (infra-monitoring.md § 11).
+3. **Power-off sources** — which tasks / events (and user names) vCenter writes for a guest-initiated shutdown, an HA
+   action, a vSphere Client power-off and an API power-off; until known, unknown = alert (decision 3).
+4. **Alarm system names** for the default exclude list (data-model) — unverified; vcsim has two.
+5. **`days_to_full` on datastores** (design § 4.7 / § 7.1) needs the forecast computation (a ring of daily maxima in
+   `sensors.state`), which F0 did not build and which S2 (NetApp) also needs. Proposed as its own small contract
+   shared by S1 / S2 (task S1-15, after the S1 core); the S1 templates ship without the channel until then.
+6. **Perf units per counter and version** (hundredths of a percent, KB vs MB) — from the vSphere API reference per
+   version, unverified; covered by fixtures once recorded at the real-environment stop (infra-monitoring.md § 11).
+7. **Maintenance window rows for follow windows** — `maintenance_windows` gains `infra_follow` (a network-line table);
+   the network architect is asked to confirm the additive column and the coverage rule (alternative considered: an
+   in-memory coverage overlay in `MaintenanceTracker` — rejected because reports and the timeline read the stored
+   windows / events).
+   **Answer (network-line lead, 2026-12-03): confirmed, with conditions:** (1) additive and NULL by default — every
+   existing network-line row, report and timeline reads exactly as before; (2) with the infra features OFF no row carries
+   it and `MaintenanceTracker` coverage is unchanged — a case in `tests/test_infra_off.py`; (3) the network-line
+   maintenance UI / API must not let a user edit a follow window into an inconsistent state — **chosen (infra lead):
+   follow windows are read-only for edit (`PATCH` → `409 infra_follow_window`, the edit form is not offered), clearly
+   labelled "Opened by VMware maintenance follow" in the list and detail, and may be ended early by delete (with a
+   confirmation that says it will not be re-opened for this maintenance period)**; (4) migration numbers stay
+   provisional, renumbered after 1.8.1 (0028–0030) and the ops line (`0042_operations` at the 1.9.0 integration) land. No other network-line
+   table changes without asking the network lead first. Affects S1-12 (backend) and S1-F6 (frontend label / read-only).
+
+#### IT.6.13 Work breakdown
+
+Roles as IT.4 (B1, B2, FE, QA, AR, **DevOps**). Effort relative: **S** small, **M** medium, **L** large (L tasks are
+split where a split point exists). "Done (every task)" of IT.4 applies; in addition every S1 task: feature
+`infra_virtualization` OFF → nothing new happens (asserted where the task touches a shared path), backend tests in
+both DB modes (TimescaleDB is installed on the development machine now), tests that need vcsim skip with a reason
+without it, and nothing under `netmon/infra/vsphere/` imports the database layer (import-rule test).
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|---|
+| S1-M | B2 | Migration `0035_infra_vmware` + ORM models (all data-model § [infra-S1] tables / columns / CHECKs) | — (**start now**) | `migrations/versions/0035_infra_vmware.py`, `models/infra_vmware.py`, `models/__init__.py` (one line, shared), `tests/test_infra_migration_vmware.py` | up / down / up in both modes (revision by slug); every CHECK and unique index (a `runs_on` duplicate refused, `via_binding_id` without `object_ref` refused, `dependency_mode = 'infra'` accepted, old values still accepted); downgrade turns `infra` into `none`, `blocked` into `failed`, deletes condition sensors / follow windows / new-kind events; upgrade of a populated `0034` DB changes no row | M |
+| S1-01 | B1 | Kind `vsphere`: registry entry, field schema for the four modes, deny-list, describe / grant text, `installed` via `find_spec`; interface additions (`CollectResult.inventory: InventoryDelta \| None`, dataclasses with JSON round-trip); `client.import_pyvmomi()` + `NotInstalled` path; `error_class` `not_installed` | — (**start now**) | `infra/kinds/vsphere.py`, `infra/kinds/__init__.py` (one entry), `infra/denylist.py` (the vSphere list), `infra/collector/interface.py` (additive), `infra/vsphere/__init__.py`, `client.py` (import part), `attrs.py`, `tests/test_infra_vsphere_kind.py`, `tests/test_infra_vsphere_notinstalled.py` | every field error message once (table-driven); deny-listed paths refused at load and dropped at run time; round-trip of `InventoryDelta`; with pyVmomi hidden: the app starts, `GET /api/infra/kinds` → `installed: false`, a job fails `not_installed` without back-off, no `ImportError` anywhere; import-rule test covers `infra/vsphere/` | M |
+| S1-Q0 | QA | vcsim harness: `tests/sim/vcsim/` (`VERSION` with tag + SHA-256, `fetch.sh` (release tarball + checksum; module-proxy build fallback with pinned toolchain), `run.sh` (free port, test CA, model flags), per-version models 7.0.3 / 8.0.3 / 9.1.0, `privshim.py`), pytest fixture `vcsim` (skip with reason when missing) | — (**start now**) | `tests/sim/vcsim/*`, `backend/tests/conftest_vcsim.py` (fixture module, imported from conftest by one line, shared) | the fixture starts / stops vcsim in < 5 s, a login works with the test CA (verify ON) and with a pin; the shim answers read-only / excess / method-missing fixtures; skip text names the missing binary and `fetch.sh` | M |
+| S1-D1 | DevOps | `pyvmomi>=9.1.2.0` as a main dependency (IT.6.11) + third-party licence list; CI job `vsphere-sim` (fetch pinned vcsim, verify SHA-256, run the `vcsim`-marked tests in both DB modes); confirm the image and both native installers contain pyvmomi (an import check in the image smoke test) | — (**start now**) | `backend/pyproject.toml`, `.github/workflows/ci.yml` (new job), licence notice file, image smoke test | CI green with the job; `docker run … python -c "import pyVmomi"` passes; Windows / Linux installer dry runs list pyvmomi | S |
+| S1-F1 | FE | VM list page, contract-mocked: route, menu entry, windowed list, filters, column chooser, `infra.vms.view` preference, condition badges, removed rows, phone cards, he / en strings (`infra.s1.*` in `infra.{en,he}.json`) | — (**start now**, mocks from api.md) | `pages/infra/VmListPage.tsx`, `components/infra/vsphere/*` (list parts), `hooks/useWindowedRows.ts`, `api/infraVsphere.ts`, `router.tsx` (shared: one route), menu entry (shared: one line), `infra.{en,he}.json` | Vitest: windowing renders only visible rows (1 000 mocked), every filter builds the right query, sort / cursor paging, preference read / write, RTL, phone cards | M |
+| S1-02 | B1 | `VsphereSession`: egress-checked connect, `NameBoundContext`, verify / CA / **own pin check after the handshake (never pyVmomi's `thumbprint`)**, login / relogin / logout, thread pool (resizable), session lock, `about`; F0 session-pool mapping of via-bindings to the vCenter's session | S1-01, S1-Q0 | `infra/vsphere/session.py`, `tls.py`, `client.py`, `infra/collector/sessions.py` (the session-key mapping only; shared with B2's F0 file — B2 informed), `tests/test_infra_vsphere_session.py` | vcsim: login with verify + test CA, with pin; **a wrong pin → no login request reaches the sim (the shim's call log is empty), verify mode and pin mode alike**; egress-blocked host refused before connect; `InvalidLogin` twice → F0 back-off; `NotAuthenticated` → one relogin; logout on close (session count on vcsim back to 0); pool resize while calls run | M |
+| S1-03 | B1 | Inventory waiter: own PropertyCollector, ContainerView, filter from `INVENTORY_PATHS` ∪ template paths, `WaitForUpdatesEx` polling + truncation + version, mirror, flattening, `InventoryDelta` (full / incremental), filter rebuild, object cap; `objects` / `about` executors from the mirror | S1-02 | `infra/vsphere/mirror.py`, `attrs.py` (derived attributes), `tests/test_infra_vsphere_mirror.py` | vcsim (`-vm 800 -host 20 -standalone-host 0`: 800 VMs / 20 hosts): first delta `full` with every object; power-off / vMotion / rename / VM destroy → one incremental delta each with exactly the changed attributes; `InvalidCollectorVersion` → full; object cap → failure message; `objects` query of 30 sensors issues no remote call (call counter) | L |
+| S1-04 | B1 | `QueryPerf` batching + units; `alarms` mode (triggered states from the mirror, definitions cache, `exclude`); tags reader; power-off lookup + `poweroff.py` classification | S1-03 | `infra/vsphere/perf.py`, `alarms.py`, `tags.py`, `poweroff.py`, `tests/test_infra_vsphere_perf.py`, `tests/test_infra_vsphere_poweroff.py` | one `QueryPerf` per interval for 20 hosts (call counter), batch split above the setting; units; alarm rows with `excluded`; classification table: user task / guest shutdown / host in maintenance flag / nothing → unknown / `alert_every_power_off`; vcsim power-off by user → `user`; tags unavailable → `tags_available: false` | M |
+| S1-07b | B2 | **Preference validators** (readings S1-F1): `table.infra-vms` needs nothing new (existing `table.` family); `infra.vms.view` one-key family exactly as data-model § [infra-S1] Preferences (filters incl. `source` binding id, tri-state `removed`, `host` / `cluster` / `folder` / `tag` / `status`; `sort`; `hidden` with the `_table_view` column-id rules), append-only | — (**start now**, small; before S1-F1's preference writes reach a real server) | `services/preferences.py` (shared, append-only), `tests/test_infra_preferences.py` (extend) | every key valid / invalid, wrong types, unknown key → 422, 2 KiB cap; existing preference tests unchanged | S |
+| S1-07 | B2 | Settings keys (data-model table; `infra_object_picker_max` included; `infra_collect_threads_vsphere` automatic), Protections, feature gating helper for [infra-S1] routes, credential kind `vsphere` (node table, TLS rules, test endpoint shell), `Device.infra_source` / `infra_warnings` serialisation (present only when set) | S1-M | `services/settings.py` (shared, append-only), `schemas/infra_settings.py`, `services/conn_profiles.py` (shared: one `NODE_KINDS` entry), `infra/credentials.py` (vsphere fields), `api/devices.py` serialisation (shared: two conditional keys), `tests/test_infra_vsphere_settings.py`, `tests/test_infra_vsphere_credentials.py` | each key default / range / strict parsing; automatic entry in `settings_automatic`; `verify_tls: false` without pin → 422; secrets write-only and sealed; rekey covers it; device JSON byte-identical for a network device; QA's OFF golden updated in the same commit (`NEW_SETTINGS`, third automatic key) | M |
+| S1-08 | B2 | Inventory writer: apply deltas (objects, flood guard, reappearance, uuid re-registration), relations (`runs_on` / `member_of` / `uses_storage`), `infra_object_change` events (debounce / collapse), `inventory_counts`, retention purge, `infra.inventory` frames, via-binding collection-state mirroring | S1-M, S1-01 (delta type) | `infra/inventory/writer.py`, `infra/collector/writer.py` (the one dispatch to it; F0 file, B2's), `tests/test_infra_inventory_writer.py` | synthetic deltas (no vcsim needed): one statement per batch at 800 objects (statement counter); zero-object full resync → collection failure, nothing deleted; reappear clears `deleted_at`; vMotion moves `runs_on` and calls `run_soon` once; retention purge skips rows with a device; events debounced (a change reverted within the debounce writes nothing) and collapsed after 3 / h; frames debounced per binding | L |
+| S1-09 | B2 | Privilege state: `privileges.py` (pure plan + digest) with B1's call wrapper, source row update, **block** in the runtime, accept / withdraw / check endpoints, connection test `vsphere` with steps and privilege report, audit, warning marks | S1-07, S1-02 | `infra/vsphere/privileges.py`, `infra/inventory/sources.py`, `api/infra_vsphere.py` (privilege routes), `infra/collector/runtime.py` (the "blocked → check-only job" branch; F0 file, B2's), `tests/test_infra_vsphere_privileges.py` | via the shim: read-only → collects; excess → blocked, status sensor down with the text, no query beyond login / check / logout (shim log); accept with the right digest → collects at once; wrong digest → 409; a new privilege later → blocked again; subset → stays accepted; withdraw → blocked; protection OFF → warning only; method missing → `unknown`, warning only; test endpoint never stores | M |
+| S1-10 | B2 | Host devices: preview (matching by name / address, ambiguity), confirm (≤ 100 per transaction), cap, later auto-add, removal mark, `vmware_esxi_host` via-bindings, vCenter unbind `devices` choice | S1-08, S1-06 (template), S1-07 | `infra/inventory/hosts.py`, `api/infra_vsphere.py` (host routes), `api/bindings.py` (the `devices` choice on unbind; shared with F0 routes, B2's), `tests/test_infra_vsphere_hosts.py` | nothing created before confirm; link vs create vs skip; ambiguous never linked; cap 3 with 5 hosts → 3 devices + one warning event; a host added on vcsim → device + one `infra_sync` event; a removed host → `infra_source.exists = false`, nothing paused / deleted; unbind keep / pause / delete applied to host and promoted devices, linked devices only unlinked | M |
+| S1-05 | B1 | Loader: `views[].objects`, `sensors[].availability`, vsphere kind fields in schema 2; views engine object row source (sort / filter / paging / cap / address blanking); `GET /api/infra/objects` + `/{id}` with every filter (`removed` tri-state), facets, `datastores` resolved, `tags` as an array, host / cluster typeahead (prefix first, `infra_object_picker_max`), statement-count guarantee | S1-01, S1-M | `templates/schema2.py`, `infra/views/engine.py`, `api/infra_objects.py`, `schemas/infra_vsphere.py` (object types), `tests/test_infra_object_views.py`, `tests/test_infra_objects_api.py` | every new loader message; object view paging stable with ties; statement count per page equal at 50 and 5 000 objects; `capped` total; kiosk blanking of address attributes; visibility; feature OFF → 409; schema-1 golden green | L |
+| S1-06 | B1 | Template files `vmware_vcenter.yaml`, `vmware_esxi_host.yaml` (+ "VMware overview" dashboard), en + he texts, version probe and variants as IT.6.8; the commit lists the properties checked per version | S1-05, S1-04, S1-16 | `templates/library/vmware/*.yaml`, `tests/test_infra_vmware_templates.py` | both load in every file-source context; bind preview against vcsim (each per-version model): every query `ok`, `version_status` 7.0.3 → `supported` (S1 decision 6), 8.0.3 → `supported`, 9.1.0 → `supported`, 9.2 model → `newer`; with the clock frozen at 2027-04-03 the 7.0.3 binding → `best_effort` and `support.ended` (no file change); a 6.7 model string → `best_effort`; the dashboard copies and renders data for one vCenter | M |
+| S1-11 | B1 | Conditions: `conditions.py` (pure), condition sensors (creation with the binding, values through the F0 status path, pause on off), conditions API, objects' `conditions` column, maintenance / host-maintenance exclusions | S1-08, S1-04 | `infra/vsphere/conditions.py`, `infra/inventory/writer.py` (the condition step only — coordinate with B2, who owns the file; the step is a function call into B1's module), `api/infra_vsphere.py` (condition routes), `tests/test_infra_vsphere_conditions.py` | pure table: every condition × state × params; maintenance excludes; templates excluded; sensor text lists ≤ 10 names; switching off pauses and sends no recovery; params change re-evaluates; an alert rule on the condition sensor fires once for two VMs (grouping as F0) | M |
+| S1-12 | B2 | `dependency_mode = 'infra'` (shared `dependencies.py`, `status.py` Inventory, device / group API validation) and host-maintenance follow windows (shared `maintenance.py`, `api/maintenance.py` key) | S1-08 | the shared files listed in IT.6 "Shared", `infra/inventory/writer.py` (follow-window step), `tests/test_infra_dependency_infra.py`, `tests/test_infra_maintenance_follow.py` | VM device with `infra`: host down → VM sensors `unreachable` with the host name; vMotion → new parent without user action; group `infra` → each VM its own host, a physical device below → no parent; feature OFF → as `none`; host enters maintenance → one window covering host + VMs, `maintenance` events, report rows; leaves → `ends_at = now`; user deletes the window → not reopened until the next maintenance period; horizon expiry when vCenter is silent; all 2b-1 dependency and maintenance tests unchanged | M |
+| S1-13 | B2 | Promotion: manual promote (dry run, link, templates, ping, `runs_on`), rules CRUD, previews with digest, evaluation in the writer's action queue, cap with one event, group-deleted disable | S1-10, S1-05 | `infra/inventory/promote.py`, `rules.py`, `api/infra_vsphere.py` (rule routes), `api/infra_objects.py` (the promote route; B1's file — one route, B1 informed), `tests/test_infra_vsphere_promote.py` | promote 3 VMs → 3 devices with `infra` mode, ping, `runs_on`; already / template / removed skipped; rule saved disabled; enable without preview → 409; definition change of an enabled rule without preview → 409, unchanged; cap 2 with 5 matches → 2 + one event, repeat run → no second event; RE2 refused patterns; tags unavailable → preview says so; deleting a rule leaves devices | M |
+| S1-14 | B1 | Bind preview `vsphere` block + apply body (conditions, hosts, `accept_risk_digest`), `VsphereSource` GET endpoints | S1-09, S1-10, S1-11 | `infra/bindings/preview.py` (the vsphere block; F0 file, B2's — one hook, B2 informed), `api/infra_vsphere.py` (GET routes), `tests/test_infra_vsphere_bind.py` | dry run against vcsim + shim: about, privileges, host preview, condition counts in ≤ 60 s; apply with hosts and acceptance → binding active, host devices created, audit rows; stale digest → 409, nothing created; standalone ESXi (`vcsim -esx`) → `hosts: null` | M |
+| S1-15 | AR → B1 | Forecast contract (`days_to_full`, design § 7.1) shared by S1 datastores and S2, then the implementation (open question 5) | S1-06 | contract in data-model / api; then `infra/sets/forecast.py` | (contract first) | M |
+| S1-F2 | FE | Bind dialog `vsphere` block: privilege report, explicit accept step, host preview with group picker and per-host choice, conditions switches with counts | S1-F1 (shared strings), contract-mocked until S1-14 | `components/infra/bindings/VsphereBindBlock.tsx` (+ test), `components/infra/vsphere/*` | Vitest: each privilege state, accept sends the digest + confirm literal, 409 `privileges_changed` re-reads the preview, host choices → body, cap line; he / en, phone | M |
+| S1-F3 | FE | vCenter device "VMware" card: status, privileges accept / withdraw (confirm dialog), hosts summary + confirm dialog, conditions settings, promotion rules list / editor / preview-before-enable | S1-F2, contract-mocked until S1-09 / S1-11 / S1-13 | `components/infra/vsphere/VcenterCard.tsx`, `PromotionRules*.tsx`, `ConditionsSettings.tsx`, `components/infra/server/*` (one mount in the server layout; F0-F1 file, FE's) | Vitest: enable button disabled until a preview of the current definition, 409 `preview_required` handled, RE2 errors shown, withdraw confirm, condition params ranges; he / en, phone | M |
+| S1-F4 | FE | Promote dialog (single + bulk, group, templates, ping, link suggestions, cap line), source-object strip on promoted / host devices with keep / pause / delete, `infra_warnings` icon in tree and header | S1-F1, contract-mocked until S1-13 | `components/infra/vsphere/PromoteDialog.tsx`, `SourceObjectStrip.tsx`, tree icon (shared: one conditional icon in the tree row) | Vitest: dry-run result rendering, skipped reasons, removed-source strip actions; tree unchanged for network devices | M |
+| S1-F5 | FE | `vsphere` credential form (profile kind and node credentials) + connection test with steps, certificate pin offer and privilege report | S1-07 (contract-mocked before) | `components/infra/credentials/*` (vsphere parts) | Vitest: pin only with verify off, steps rendering, excess list; he / en | S |
+| S1-F6 | FE | Dependency mode "Infrastructure" option in the device / group dependency forms (shared, shown only while the feature is ON), Protections and Limits rows for the S1 keys | S1-07 / S1-12 (contract-mocked before) | dependency form component (shared: one option), `components/infra/settings/InfraProtections.tsx`, `InfraLimits.tsx` | Vitest: option hidden with the feature OFF, sends `mode: "infra"` with null ids; settings rows; network form tests unchanged | S |
+| S1-16 | B1 | **Support phases in the loader** (S1 decision 6; data-model § [infra-S1] Support phases): `supported_versions` map items `{range, phases}`, phase names, date order, open last phase, `coverage_note`; normalised form; `ServiceTemplateListItem.support_phases`; the IT.3.13 coverage warning lists ranges without phases | — (**start now**, small) | `templates/schema2.py`, `api/templates.py` (list item key), `tests/test_template_schema2_part1.py` (extend), `tests/test_template_coverage.py` | every new loader message once; string items load exactly as before (F0 fixtures and digests unchanged for files without maps); `counted` per phase in the list item | S |
+| S1-17 | B2 | **Date-driven `version_status`** (S1 decision 6): `version_status(meta, version, today)` with `COUNTED_PHASES`; daily support pass (00:05 local + at start, no remote call, one `infra_binding_version` event per change); `Binding.support` / preview / list item computed at read time; setting `infra_support_end_notice_days` | S1-16 | `infra/bindings/version.py`, `infra/bindings/service.py`, `infra/collector/runtime.py` (the daily pass hook), `schemas/infra.py` (additive), `services/settings.py` (shared, append-only), `tests/test_infra_version.py` (extend) | test clock: 7.0.3 supported on 2027-04-02, best effort on 2027-04-03 with one event; open last phase never ends; `paid_esu` / `self_service` not counted; a string range behaves exactly as before; time zone at the day boundary; no remote call in the pass (call counter); `days_left` / `notice` at the setting | S |
+| S1-F7 | FE | Support badge texts (current phase and end, "out of vendor support since", notice "ends in N days") on the binding header / Templates tab / bind preview; Templates page phase table with the coverage note | S1-17 (contract-mocked before) | `components/infra/bindings/*` (badge), `components/infra/templates/*`, `infra.{en,he}.json` | Vitest: each phase label, ended, notice, older server without `support` → today's badge; he / en, phone | S |
+| S1-Q1 | QA | Backend end-to-end against vcsim (`-vm 800 -host 20 -standalone-host 0` = 800 VMs / 20 hosts, per-version models, shim): bind → inventory → conditions → host devices → promote → vMotion → host maintenance → power-off sources → privilege block / accept; both DB modes | S1-14, S1-12, S1-13 | `backend/tests/test_infra_vmware_e2e.py` | the listed flow green in both modes; statement counts recorded | L |
+| S1-Q2 | QA | **OFF is today** + E2E specs: `i14-vmware-off.spec.ts` (feature OFF: no menu entry, routes feature-off page, `infra` mode absent, endpoints 409), `i15-vmware-bind.spec.ts` (bind with privilege report and acceptance, host preview / confirm), `i16-vm-list.spec.ts` (filters, paging, promote, removed rows, phone cards), `i17-vmware-dependency.spec.ts` (host down → VM unreachable, maintenance follow) — he / en, 1280 / 390; `test_infra_off.py` entries for every new key / setting | S1-F1…F6, S1-Q1 | `tests/e2e/specs/i14…i17`, `backend/tests/test_infra_off.py` | as listed; E2E through the suite lock, vcsim started by the spec's setup | L |
+| S1-Q3 | QA + AR | Real-environment stop script (infra-monitoring.md § 11): read-only role check, privilege method, `Host` header, power-off sources, alarm system names, perf units; results recorded in infra-monitoring.md § 12 | S1-Q1 | `docs/dev/infra-s1-stop.md` (script + result form) | the unverified items of IT.6.12 answered or stated as still open | S |
+| S1-AR | AR | Contracts (this section); review of every S1 commit; F0-14 vendor lifecycle check still open; renumbering at main merges | — | docs | — | — |
+
+**Starting now, in parallel (no file overlap):** S1-M (B2), S1-01 (B1), S1-Q0 (QA), S1-D1 (DevOps), S1-F1 (FE).
+**S1 decision 6 (owner, 2026-12-03):** new rows S1-16 (B1, loader; next after B1's current task), S1-17 (B2, after
+S1-16), S1-F7 (FE, contract-mocked); S1-06's acceptance now expects 7.0.3 → `supported` until 2027-04-02.
+**Readings S1-F1 (9b838dd; lead's rulings 2026-12-03)** folded into data-model § [infra-S1] Preferences / Settings
+keys / attributes and api.md `InfraObject` / VM list / Typeahead: new row **S1-07b** (B2, preference validators;
+fits before S1-07); **S1-05** (B1) scope extended (`removed` tri-state, `datastores`, `tags` array, typeahead);
+**S1-07** registers `infra_object_picker_max`; FE follow-up in S1-F1's owner's next task (S1-F5 slot): switch the
+host / cluster pickers to the typeahead and the removed filter to the tri-state `removed` query name, save
+`hidden` in `infra.vms.view`, and move the menu entry when an Infrastructure section exists.
+Their shared touch points: `models/__init__.py` (S1-M, one line), `infra/kinds/__init__.py` (S1-01, one entry),
+`router.tsx` / menu (S1-F1, one line each), `pyproject.toml` / `ci.yml` (S1-D1).
+
+**Order after that.** **B1:** S1-01 → S1-02 → S1-03 → S1-04 → S1-05 → S1-06 → S1-11 → S1-14 → S1-15. **B2:** S1-M →
+S1-07b → S1-07 → S1-08 → S1-09 → S1-10 → S1-12 → S1-13. **FE:** S1-F1 → S1-F5 → S1-F2 → S1-F3 → S1-F4 → S1-F6. **QA:** S1-Q0 →
+(fixtures for B1 / B2 as they need them) → S1-Q1 → S1-Q2 → S1-Q3. **DevOps:** S1-D1. Critical path: S1-01 → S1-02 →
+S1-03 → S1-05 → S1-06 → S1-10 → S1-14 → S1-Q1 → S1-Q2.
+
+**File ownership notes.** B2 owns the F0 files `infra/collector/writer.py`, `runtime.py`, `sessions.py`,
+`infra/bindings/preview.py`, `api/bindings.py`; B1's S1-02 / S1-14 touch them with one named hook each (B2 informed in
+the commit). B1 owns `api/infra_objects.py`; S1-13 adds one route to it (B1 informed). `infra/inventory/writer.py` is
+B2's; S1-11 adds one call into B1's pure module. `api/infra_vsphere.py` is shared by route group (privileges and
+hosts: B2; conditions and GET: B1; rules: B2) — each task appends its routes in its own block.
+
+### IT.7 [infra-S2] NetApp ONTAP
+
+Tag **[infra-S2]**. Design: infra-monitoring.md § 2.5, § 3.4–3.7, § 4.2–4.9, § 4.4 (`rest_get`), § 4.7 (NetApp row),
+§ 4.7.2, § 7.1, § 8, § 9.4, § 10.1 (row S2), § 11 / § 12 (NetApp rows), the decisions D1–D20 and the S1 decisions
+4, 6 and 7 (owner, 2026-12-03), which S2 applies unchanged to ONTAP. Data model: data-model.md § [infra-S2]; API:
+api.md § [infra-S2]. Work breakdown: `docs/dev/infra-s2-plan.md`; the product questions S2 leaves to the owner:
+`docs/dev/infra-pending-owner.md` (S2 is built behind the provisional defaults stated there; each is reversible
+without a migration).
+
+**Feature toggle:** the existing area toggle **`infra_storage`** (`feature_infra_storage_enabled`, OFF by default,
+also after an upgrade; F0 § 9.1). OFF = exactly today: no `storage_api` collection, no privilege check, no vendor
+event written; stored sets, sources and cursors are **kept** and shown stale where shown at all; every [infra-S2]
+endpoint answers `409 feature_disabled` (`details: [{"feature": "infra_storage"}]`); `netapp_ontap` is not listed,
+suggested or bindable (the F0 rule for a template whose `requires.feature` is OFF). A test proves it (S2-Q2,
+`test_infra_off.py` entries). S1 chose the same pattern with `infra_virtualization`.
+
+**What S2 reuses, and what it adds.** S2 is "one template plus one kind" on top of F0 / S1, as design § 4.1 intended.
+Nothing below is a parallel mechanism:
+
+| Machinery (where it was built) | S2 use |
+|---|---|
+| F0 collector interface, runtime, batch writer, back-off, collection-status sensor | unchanged; source `storage_api`, sensor type `storage_api` (both registered since F0) |
+| F0 `http_get` session pattern + `infra/kinds/tlspin.py` (verify / CA / **pin checked after the handshake, before any byte**) + `util.egress` guard, redirects off | `rest_get`'s session is the same construction (`tlspin.client(..., follow_redirects=False, trust_env=False)`); no new TLS code |
+| F0 `node_credentials` + connection-profile kinds (as `http_api`, S1 `vsphere`) | new node kind **`storage_api`**, same shape and TLS rules as `vsphere` (below) |
+| F0 schema-2 loader: variants by version, version probe, params, sets, rollups, views, dashboards | `netmon.templates.library/netapp/netapp_ontap.yaml`; three small additive loader keys (IT.7.7) |
+| S1 support phases (S1 decisions 6 / 7) and the daily support pass | ONTAP support phases per release; one additive phase name `full` (NetApp's own term), counted |
+| F0 instance sets + views engine + rollups (`infra_instances`) | the whole ONTAP inventory (IT.7.5) |
+| S1-15 forecast `forecast_days` (`infra/sets/forecast.py`) | `days_to_full` on aggregates and volumes — template only, no code |
+| S1 privilege check / block / accept / withdraw (`infra_vsphere_sources`, `inventory/sources.py`) | the decision logic moves into one pure shared module and gains an ONTAP reader (IT.7.6); S1 behaviour and tests unchanged |
+| S1 service-device model (`infra_kind = service`, warning marks `infra_warnings`) | the ONTAP cluster is a service device bound at its cluster-management address |
+| F0 `ResolvedQuery.cursor` / `QueryResult.cursor` (in the interface since F0, never stored) | stored now (`infra_query_cursors`), used by EMS; S3's `event_log` reuses it |
+
+Shared with the network line (each additive, named in its task, flagged in the commit for the network architect):
+
+| Shared piece | What S2 changes | Guard |
+|---|---|---|
+| `events_kind_check`, event list filters | append-only kind `infra_vendor_event` | QA OFF golden; event-list tests unchanged |
+| `services/conn_profiles.py` `NODE_KINDS` | one entry `storage_api` | profile tests unchanged |
+| `services/settings.py` | append-only keys (data-model § [infra-S2] Settings keys) | OFF golden `NEW_SETTINGS` |
+| `GET /api/tree` / `Device.infra_warnings` | the ONTAP cluster device can carry the S1 marks | network devices byte-identical (S1 test extended) |
+
+#### IT.7.1 Package layout
+
+```
+netmon/infra/kinds/rest_get.py      kind registry entry: field schema (pure), describe, grant_text, executor, RestSession
+netmon/infra/kinds/rest_login.py    login styles (S2: `basic` only) — the one place a new style is added later (§ 4.4.1)
+netmon/infra/rest/                  collector code (no database: tests/test_infra_import_rules.py covers it)
+  __init__.py
+  paging.py                         pure: next-link validation, page planning, row cap, cursor value
+  convert.py                        pure: field conversions (duration_s, pct_of, scale, present, join, format)
+  ontap_privileges.py               pure: account / role documents → PrivilegeReport (read set, excess list, digest)
+                                    + the call plan (which GETs the check sends)
+  conntest.py                       the `storage_api` connection test (steps connect, tls, auth, about, privileges)
+netmon/infra/privileges/state.py    pure, shared S1 / S2: block decision, subset rule, digest compare, warning marks
+netmon/infra/storage/               database side
+  sources.py                        `infra_storage_sources` rows, apply_report (via privileges/state.py), StorageSource out
+  bind.py                           the bind preview `storage` block and the apply body
+  events.py                         vendor events → `infra_vendor_event` rows (cap, summary, redaction)
+netmon/api/infra_storage.py, netmon/schemas/infra_storage.py
+netmon/templates/library/netapp/netapp_ontap.yaml
+tests/sim/ontap/                    the ONTAP REST mock server and recorded responses (IT.7.10)
+```
+
+No new Python package: httpx, the standard library and the F0 modules cover everything (design D2: agentless, free
+libraries only; NetApp's own `netapp-ontap` client library is **not** used — it would add a dependency for what is a
+handful of GETs, and it follows redirects and builds URLs itself, which the egress and redirect rules forbid).
+
+#### IT.7.2 Kind `rest_get` (R1, user-authorable; vendor-neutral)
+
+A GET of a vendor REST API on the **bound device's own host** (the template never names a host), with the login style
+of the device's `storage_api` credential. Typed fields only; our code builds the URL and the query string.
+
+| Field | Type | Rules |
+|---|---|---|
+| `path` | string | starts with `/`, ≤ 512, the `http_get` path grammar (segments may be `{param: key}`, percent-encoded as one segment); **path deny-list** below |
+| `query` | map name → value | ≤ 20; name `^[a-z_][a-z0-9_.]{0,63}$`; value: string ≤ 256, integer, boolean, list of strings (joined with the `list_separator`, default `\|` — ONTAP's OR), or `{param: key}`; the names the kind manages itself (`fields`, `max_records`, `return_records`, `return_timeout`, `order_by` and the paging / cursor parameter names of this query) → `query parameter X is set by the kind` |
+| `select` | list of field paths | 1–64, each `^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,7}$`; sent as `select_param` (default `fields`) joined with `,`; **no wildcards** (`*`, `**`: expensive on the target and they would read fields nobody reviewed); every path deny-checked |
+| `rows` | JSON pointer \| null | the list of records (ONTAP: `/records`); null = one row from the document |
+| `extract` | list | 1–32 `{field, json_pointer, convert?}` (no regex: REST answers are JSON); `convert` ∈ `duration_s` (ISO 8601 duration `P…T…` → seconds), `scale: <number>` (e.g. 0.001 for µs → ms), `present` (true when the pointer resolves to a non-null value), `join` (a list of scalars → `,`-joined ≤ 16 items, as S1), `join: {key: <name>}` (the member `<name>` of a list of objects → `,`-joined ≤ 16, e.g. a FlexGroup's `aggregates[].name`), `first` (first element of a list), `pct_of: {whole: <pointer>}` (100 × value / whole, null when whole ≤ 0), `map: {<value>: <result>}` (1–32 entries; the value's text — booleans `true` / `false` — looked up; a result is a boolean, number, text ≤ 128 or null; a value not listed → null, not counted as unconvertible), `format: "<text>"` (a text built from the record: `{}` is the field's own value, `{/pointer}` a value of the same record, ≤ 4 pointers, ≤ 200 characters, deny-checked; every part a present scalar, else null and counted as unconvertible — e.g. `{/svm/name}:{}` for labels unique per SVM only; a **list of 1–3 formats** is tried in order, the first that resolves wins, unconvertible only when none does — e.g. `["{/svm/name}:{}", "{}"]` for LIFs, owner's 9.12.1P5 round) |
+| `paging` | `none` \| `{style: next_link, link: <pointer>, page_size_param?: name}` | ONTAP: `{style: next_link, link: /_links/next/href, page_size_param: max_records}` |
+| `cursor` | `{param: name, field: <row field>, op: ">" , format: iso8601}` \| null | a "since" cursor (EMS): the request carries `param=<op><last value>`; the first collection (or a lost cursor) uses now − `infra_rest_cursor_lookback_s`; the value is always sent as `YYYY-MM-DDThh:mm:ssZ` (UTC, **seconds precision**: ONTAP 9.12.1P5 answers 400 to a fractional second; a stored value with a fraction or offset is rewritten so, floored) |
+| `server_timeout_param` | name \| null | ONTAP: `return_timeout`; the value sent is `min(timeout_s, infra_rest_server_timeout_s)` |
+| `login` | `basic` | the login style (`rest_login.py`); S2 knows only `basic` (`unknown login style: X`) |
+| `expect_status` | list | default `[200]` |
+
+**Run time (normative).**
+- URL = `https://<device host>:<credential port, default 443><path>?<query>&<select_param>=<select>&<page size>`;
+  **HTTPS only** (no `scheme` field: Basic credentials are never sent in clear text). Egress guard on every connect
+  (`util.egress`, the checked address pinned), `follow_redirects=False` — a 3xx is `error` "HTTP 30x: redirect not
+  followed" (as `http_get`).
+- **TLS** exactly as S1 / `http_get` (`tlspin`): verify with the system store + `ca_pem`, or `verify_tls: false` only
+  with `pinned_sha256`; the pin is compared right after the handshake, **before any HTTP byte**, so a credential is
+  never sent to an unpinned server (test: the mock's request log stays empty on a wrong pin).
+- **Login `basic`:** HTTP Basic on every request of the session's keep-alive connection (httpx `BasicAuth`); no
+  session token, no login or logout call (nothing to leak or leave open on the target). `401` → `denied` +
+  `auth_failed` (F0 back-off: two failures pause the pair, so a changed password never locks the account); `403` →
+  `denied` with the query's grant text. Whether ONTAP accepts Basic on every release is **unverified** in the
+  register (design § 12); the mock and the 9.12 stop settle it.
+- **Paging (`next_link`):** page size = `infra_rest_page_size` (sent as `page_size_param`). The next link is followed
+  only when it is a **relative** reference whose path equals the request's path (`/api/storage/volumes?...`); any
+  scheme, host, `//`, different path or a link longer than 2 048 characters → `error` "next link leaves the queried
+  path" (the target cannot steer a request anywhere else). Pages stop at `infra_query_max_rows` rows → `truncated`
+  (the F0 rule: visible on the set, nothing marked missing). Each page is capped at `infra_response_max_bytes`
+  (`error` "response larger than N bytes" — never a silently short list). A page loop that repeats a link already
+  followed → `error` "paging loop".
+- **Empty or short pages are not proof of absence.** ONTAP may end a page early when `return_timeout` passes (a
+  NetApp knowledge-base issue reports a timed-out page with zero records and no next link — read 2026-12-03 from the
+  KB's public summary only). The F0 sync rule already treats "zero rows where rows were stored" as a collection
+  failure, never as "all missing"; in addition the executor marks the result `truncated` when the last page's
+  `num_records` is 0 but an earlier page of the same collection had records.
+- **Cursor:** the result's `cursor` = `{"value": <max field value of the rows>}`; the writer stores it (data-model
+  § `infra_query_cursors`) and the runtime puts it into the next `ResolvedQuery.cursor`. A failed or truncated
+  collection does not advance it (the same events are read again rather than lost).
+- **Deny-lists** (code, `netmon.infra.denylist.REST_PATHS` / `REST_FIELDS`, applied at load and again to the
+  returned records, case-insensitive): paths under `/api/security/`, `/api/private/` (the CLI pass-through) and any
+  path segment containing `password`, `secret`, `key-manager`, `key_manager`, `token` or `credential` (`path X is on the
+  deny-list`); field segments containing `password`, `passphrase`, `secret`, `token`, `private_key`, `community`,
+  `key` (allow-list: `key_id`) (`field X is on the deny-list`). At run time denied keys are dropped from every record
+  before extraction. The privilege check (IT.7.6) reads two `/api/security/` paths — that is **code**, not a template
+  query, and its answers are reduced to role names and privilege entries before they leave the collector.
+- Cells ≤ 1 KiB (F0); untrusted text is never rendered as HTML (F0 views rule).
+- `grant_text`: "Read-only access (role `readonly`, or a custom role with `readonly` access) to GET <path> for the
+  account of the device's storage API credential (storage_api)" (en / he).
+- `describe`: `REST GET /api/storage/volumes (name, state, space.size …; paged)`.
+
+`QueryKindInfo` lists `rest_get` with its field help (`installed: true` always: no package needed).
+
+#### IT.7.3 Credential kind `storage_api` and the session
+
+`{"auth": "basic", "username": str (1–256), "password": secret, "port": 1–65535 (default 443), "verify_tls": true,
+"ca_pem": str | null, "pinned_sha256": str | null}` — registered in `NODE_KINDS` exactly like `vsphere` (profiles,
+node credentials, inherit / manual / profile, sealing, write-only, rekey, "copy into manual", usage counts). `auth`
+has one value in S2; `token` (other vendors) is a later additive value. **Deviation from the F0 note** "S2's
+`rest_get` login style `basic` uses `http_api`": a separate kind keeps the storage account apart from any
+`http_api` credential the same device may use for web checks, carries the privilege report in its connection test,
+and matches design § 3.7's `storage_api`. No credential resolved → `error_step: auth`, `error_class:
+no_credentials` ("No storage API credentials"), no back-off.
+
+`RestSession` (in `rest_get.py`): one httpx client per (device, `storage_api`) from the F0 session pool,
+`infra_sessions_per_target` (default 1) concurrent requests per array — the array is never hammered; closed on
+unbind, credential change, feature OFF and shutdown. `prepare_job(queries, ctx)` (the S1 hook) runs the privilege
+check when due (IT.7.6) before the job's queries.
+
+#### IT.7.4 What is read from ONTAP (template `netapp_ontap`; every path and field **unverified per release** until S2-Q0 fixtures and the 9.12 stop)
+
+ONTAP REST exists from 9.6 (design § 4.7.2, verified by NetApp's per-version REST documentation sites). Paths and
+fields below are from the team's recollection of the ONTAP REST reference; docs.netapp.com answers HTTP 403 from this
+machine, so they are **unverified**; every one is exercised by S2-Q0's recorded responses and confirmed at the owner's
+stop (S2-Q3). Risky fields sit in **separate small queries**, so a field one release refuses makes only that query
+`not_present` ("not supported on this version", F0) and never breaks the main inventory.
+
+| Query id | Path (paged where a list) | `select` (headline) | Becomes |
+|---|---|---|---|
+| `about` | `/api/cluster` | `name`, `uuid`, `version.full`, `version.generation`, `version.major`, `version.minor` | version probe: `field: version_full`, `parse: {regex: …}` `NetApp Release (\d+\.\d+(?:\.\d+)?)` (gives `9.8`, `9.12.1`); facts `cluster_uuid`, `cluster_name` → `infra_storage_sources` |
+| `nodes` | `/api/cluster/nodes` | `name`, `uuid`, `state`, `model`, `serial_number`, `uptime`, `ha.enabled`, `ha.partners.name` (`join`), `ha.takeover.state`, `ha.giveback.state` | set `nodes`, a sensor per node |
+| `takeover_check` | `/api/cluster/nodes` | variants (template v3, owner's 9.12.1P5 round): `>=9.14.1` `name`, `ha.takeover_check.takeover_possible` (release of appearance unverified; 9.12.1P5 answers 400); `>=9.6` `name`, `ha.takeover.state` → `takeover_possible` by `map` (`not_possible` → false, `not_attempted` → true, anything else → null) | attributes of `nodes` via a view lookup; rollup `takeover_not_possible` |
+| `node_health` | `/api/cluster/nodes` | `name`, `controller.over_temperature`, `controller.failed_fan.count`, `controller.failed_power_supply.count` | rollups `nodes_hardware` (fans / PSUs / temperature) |
+| `aggregates` | `/api/storage/aggregates` | `name`, `uuid`, `state`, `node.name`, `space.block_storage.size`, `.used`, `.available` (+ `metric.*` in the `>=9.10.1` variant, decision 4 of the owner list) | set `aggregates`, a sensor per aggregate (state, `used_pct` 80 / 90 %, `free`, `days_to_full`) |
+| `volumes` | `/api/storage/volumes` | `name`, `uuid`, `svm.name`, `state`, `type`, `style`, `is_svm_root`, `space.size`, `space.used`, `space.available`, `aggregates.name` (`join: {key: name}`), `snapmirror.is_protected` (+ `metric.*` as aggregates) | set `volumes` (key `uuid`, label `svm:name` via `format`; LUNs and LIFs the same — a cluster-scoped LIF (cluster, node management, intercluster, `cluster_mgmt`: no `svm`) is labelled by its name alone and kept, template v4 — ports `node:name`): sensor per data volume by the auto-add rules (owner list decision 1), state, `used_pct` 85 / 95 %, `free`, `days_to_full`; attribute `used_pct` (`pct_of`) on **every** row so rollups cover volumes without a sensor |
+| `luns` | `/api/storage/luns` | `name`, `uuid`, `svm.name`, `location.volume.name`, `space.size`, `space.used`, `status.state`, `status.mapped`, `status.read_only`, `os_type`, `serial_number` | set `luns`: sensor per **mapped** LUN (state) |
+| `disks` | `/api/storage/disks` | `name`, `state`, `container_type`, `node.name`, `type`, `class`, `model`, `serial_number`, `shelf.uid`, `bay`, `usable_size` | set `disks` attributes-only; rollups `disks_broken` (down ≥ 1), `disks_spare` (warning at 0), `disks_reconstructing`, `disks_unassigned` |
+| `svms` | `/api/svm/svms` | `name`, `uuid`, `state`, `subtype` | set `svms` attributes-only; rollup `svms_not_running` (excluding `subtype = dp_destination`, stopped by design in SVM DR) |
+| `ports` | `/api/network/ethernet/ports` | `name`, `uuid`, `node.name`, `state`, `enabled`, `type`, `speed`, `mtu`, `broadcast_domain.name` (and `present` → `in_domain`) | set `ports` attributes-only; rollup `ports_down` (enabled, in a broadcast domain, state down) |
+| `lifs` | `/api/network/ip/interfaces` | `name`, `uuid`, `svm.name`, `state`, `enabled`, `ip.address`, `location.is_home`, `location.home_node.name`, `location.node.name`, `location.port.name` | set `lifs` attributes-only; rollups `lifs_down` (down ≥ 1), `lifs_not_home` (warning ≥ 1); `ip.address` an address column |
+| `snapmirror` | `/api/snapmirror/relationships` (query `list_destinations_only: true` — **unverified** name) | `uuid`, `source.path`, `destination.path`, `state`, `healthy`, `unhealthy_reason` (`first` → message), `lag_time` (`duration_s`), `transfer.state`, `policy.name`, `policy.type` | set `snapmirror`, a sensor per relationship (healthy, state, `lag_s` with thresholds from params `lag_warning_h` 24 / `lag_down_h` 48) |
+| `ems` | `/api/support/ems/events` (query `message.severity: [emergency, alert, error]`, cursor on `time`) | `index`, `time`, `node.name`, `message.name`, `message.severity`, `log_message` | sensor `ems` (counts per collection) + vendor events (IT.7.9) |
+| `cluster_perf` | `/api/cluster` (`>=9.10.1` variant only) | `metric.iops.total`, `metric.latency.total` (`scale: 0.001`, µs → ms, **unverified** unit), `metric.throughput.total`, `metric.status` | sensor `performance` (no thresholds by default; owner list decision 4) |
+
+Intervals: `about` 3600 s (the F0 probe also runs daily and after "not found" failures), `nodes` / `takeover_check` /
+`node_health` / `ems` / `cluster_perf` 60 s, `ports` / `lifs` 120 s, capacity and inventory sets 300 s. Every query has
+`timeout_s` 60; the job deadline bounds the whole job. Load on the array: with 5 000 volumes and the default page size
+(1 000), the volumes query is 5 GETs every 5 minutes.
+
+**Account scope.** A cluster-scoped account reads everything above. An **SVM-scoped** account (bound at an SVM
+management LIF) reads only SVM-level paths (volumes, LUNs, LIFs, SnapMirror of that SVM); cluster paths answer `403`
+or empty, so those queries are `denied` per query and the bind preview says "SVM account: nodes, aggregates, disks
+and ports are not visible" — a partial binding, never a failing one. `infra_storage_sources.account_scope` records it.
+
+#### IT.7.5 Inventory: instance sets carry the ONTAP inventory; `infra_objects` / `infra_relations` are not written in S2
+
+**Decision (architect, technical).** The ONTAP inventory is held in the **F0 instance sets** of the binding, not in
+S1's `infra_objects`:
+- instance sets already give everything the NetApp row of design § 4.7 asks for: stable keys, attributes refreshed at
+  every collection (one batched statement), per-instance sensors by auto-add rules with a cap, rollups over **all**
+  rows (also those without a sensor), views with server-side sort / filter / paging, `track: event`, and the D17 rule
+  "disappearance is shown and alerted per policy, never silently removed" (`missing_policy`) — which D17 names for
+  NetApp volumes explicitly;
+- `infra_objects` exists for **code-built** inventories (the vSphere mirror's `InventoryDelta`) whose objects are
+  promoted to devices and linked by relations (VMs, hosts). Nothing in ONTAP is promoted to a device in S2 (owner list
+  decision 6: nodes stay rows), so writing the same rows twice would only add a second store, a second retention and a
+  second change-event path for the same facts;
+- no new mechanism is needed: the template is data.
+
+**Mapping** (key = the ONTAP `uuid` where the object has one, else the name path; label = what an operator calls it):
+
+| ONTAP object | Set | key | label | Sensor per instance | Relations |
+|---|---|---|---|---|---|
+| node | `nodes` | `uuid` | `name` | yes (all) | none in S2 (with owner decision 6 = "devices": `member_of` node device → cluster device, the S1 shape) |
+| aggregate (local tier) | `aggregates` | `uuid` | `name` | yes (all) | — |
+| volume | `volumes` | `uuid` | `svm.name:name` | by rule (decision 1) | — |
+| LUN | `luns` | `uuid` | `name` (the path) | mapped LUNs | — |
+| disk | `disks` | `name` | `name` | no (rollups) | — |
+| SVM | `svms` | `uuid` | `name` | no (rollup) | — |
+| Ethernet port | `ports` | `uuid` | `node.name:name` | no (rollup) | — |
+| IP interface (LIF) | `lifs` | `uuid` | `svm.name:name` | no (rollups) | — |
+| SnapMirror relationship | `snapmirror` | `uuid` | `destination.path` | yes (all) | — |
+
+The relation design § 3.5 names for storage, `backed_by` (vSphere datastore → ONTAP volume / LUN), cannot be stored in
+`infra_relations` as contracted (`from_device_id` is a device; a datastore is an object) and is **not part of S2's
+acceptance**. Its later form is a view **lookup across bindings** (datastore `url` = NFS `<LIF address>:<junction
+path>` ↔ volume; VMFS LUN NAA id ↔ LUN `serial_number`), task S2-15 (stretch, after QA green), no table change.
+
+**Two additive loader keys for sets** (F0 file format, schema 2; IT.7.7): `purge_missing` (rows of a set **without a
+sensor** that have been missing longer than `infra_inventory_removed_retention_days` are deleted by the sync — the S1
+retention rule for removed VMs applied to sets that opt in; volumes, LUNs, LIFs and SnapMirror relationships churn,
+and F0's "missing rows are never deleted" would grow without bound there; rows with a sensor follow `missing_policy`
+and stay until the user decides) and the kind-level `pct_of` conversion that gives every volume row a `used_pct`.
+
+#### IT.7.6 Least-privilege check (S1 decision 4 applied to ONTAP) and the shared privilege state
+
+**Rule (the S1 decision, mirrored):** the connection test, the bind preview, the first connect of a session and then
+every `infra_storage_privilege_check_interval_s` read the account's role; an account that can **change** the system
+blocks collection (protection `infra_storage_block_excess_privileges`, ON) until an admin accepts the risk for that
+cluster ("I accept the risk", audited, a permanent warning mark on the cluster device, withdrawable); where the role
+cannot be read the behaviour is warning-only (`unknown`) and the owner is told.
+
+**The check (code, `infra/rest/ontap_privileges.py`; calls through the session, R1 GETs only):**
+1. `GET /api/security/accounts?name=<username>&fields=owner,role,applications,locked` — the record whose `owner` is
+   the cluster (cluster account) or the bound SVM (SVM account). `403` / not found → `unknown`, method `none`.
+2. Role names: the account's `role.name` and, where a release reports roles per application, every
+   `applications[].role` (both shapes accepted; **unverified** which releases use which).
+3. Predefined roles: **read set** `readonly`, `vsadmin-readonly`, `none` → nothing beyond read; every other
+   predefined role (`admin`, `backup`, `autosupport`, `vsadmin`, `vsadmin-volume`, `vsadmin-protocol`,
+   `vsadmin-backup`, `vsadmin-snaplock`, …) → one excess entry `role <name> (predefined)`. Predefined roles cannot be
+   modified (verified, design § 12), so the name is enough.
+4. A custom role: `GET /api/security/roles/<owner uuid>/<role>?fields=privileges` → every privilege whose `access` is
+   not `readonly` / `none` is an excess entry `role <name>: <path> <access>` (paths are REST paths or CLI command
+   directories; `query` restrictions are shown, not interpreted). `403` → `unknown`.
+5. `digest` = SHA-256 of the sorted entries (newline-joined), method `ontap_role`; `privileges_excess` as S1's shape
+   (`[{privilege: <entry>, entities: [<application names>], more: 0}]`).
+6. **Broad read** (owner list decision 5): with the predefined `readonly` role the account can also read the cluster's
+   security configuration (accounts, roles, certificates). That is not a change right and does **not** block; the
+   report carries `notes: ["broad_read"]` and the UI shows an information line with the custom-role recipe.
+7. Locked account, expired password: an `auth` failure, not a privilege state.
+
+**Shared state (`infra/privileges/state.py`, pure; S2-07).** The decision logic of S1's `inventory/sources.py`
+(`blocked` when `excess` and not accepted and the protection ON; subset keeps the acceptance with a recomputed digest;
+a new excess set blocks again; withdraw blocks at once; warning marks `excess_privileges` / `excess_privileges_accepted`
+/ `privileges_unknown`) moves into this module, parameterised by a small `PrivilegeSource` record (table name, source,
+protection key, audit prefix). S1 calls it unchanged in behaviour — S1's privilege tests (`test_infra_vsphere_privileges.py`)
+run unmodified as the refactor's proof. The runtime's "blocked → check-only job" branch (S1-09) is keyed by source:
+for `storage_api` a blocked job runs only the privilege GETs. Tree / device marks read both source tables (one `UNION
+ALL`, the S1 statement count kept).
+
+#### IT.7.7 Template `netapp_ontap` (`templates/library/netapp/netapp_ontap.yaml`)
+
+`schema: 2`, `vendor: netapp`, `requires: {source: storage_api, feature: infra_storage}`, `applies_to: {infra_kind:
+[service, storage]}` (the cluster-management address; design § 4.2; `storage` added after the owner's S2 round § 5 —
+a device already marked "storage array" gets no kind prompt; a device of no / another kind is offered `service`, the
+first), `verified: false` (true only for what the 9.12 stop
+passes, and only for 9.12), `version_probe: {query: about, field: version_full, parse: {regex: 'NetApp Release
+(\d+\.\d+(?:\.\d+)?)'}}` (F0's one-group regex form; the `>=9.10.1` variant is listed before `>=9.6`, first match wins), `coverage_date: 2026-12-03`.
+
+**Support phases (product rule (b), S1 decisions 6 / 7).** Source: NetApp knowledge-base article "What are the ONTAP
+Software Version Support dates" (`kb.netapp.com`, read 2026-12-03 — the **vendor's** table of end of full / limited /
+self-service support; read through a page summariser, so S2-08 re-reads it and F0-14 signs it off). It agrees with the
+secondary source (endoflife.date, whose dates are the end of **full** support — so revision 2.1's question "which
+stage do these dates end?" is answered: full support). NetApp's policy as stated there: full support 3 years, then
+limited support, then self-service; limited support counts (S1 decision 6), self-service does not (S1 decision 7).
+New counted phase name **`full`** (NetApp's term; additive to the S1 list, counted — one constant line and one loader
+list entry, S2-03). `coverage_note`: "Dates from NetApp's support-dates knowledge-base article, read 2026-12-03;
+re-checked at every template version".
+
+| Range | full ends | limited ends (last counted) | self_service ends (not counted) | Status on 2026-12-03 |
+|---|---|---|---|---|
+| `>=9.19.1,<9.20` | 2029-07-31 | 2031-07-31 | 2034-07-31 | supported |
+| `>=9.18.1,<9.19` | 2029-01-31 | 2031-01-31 | 2034-01-31 | supported |
+| `>=9.17.1,<9.18` | 2028-09-30 | 2030-09-30 | 2033-09-30 | supported |
+| `>=9.16.1,<9.17` | 2028-02-26 | 2030-01-31 | 2033-01-31 | supported |
+| `>=9.15.1,<9.16` | 2027-07-31 | 2029-07-31 | 2032-07-31 | supported |
+| `>=9.14.1,<9.15` | 2027-01-31 | 2029-01-31 | 2032-01-31 | supported |
+| `>=9.13.1,<9.14` | 2026-06-30 | 2028-06-30 | 2031-06-30 | supported (limited) |
+| `>=9.12.1,<9.13` | 2026-02-28 | 2028-02-28 | 2031-02-28 | supported (limited) — the owner's test system |
+| `>=9.11.1,<9.12` | 2025-07-31 | 2027-07-31 | 2030-07-31 | supported (limited) |
+| `>=9.10.1,<9.11` | 2025-01-31 | 2027-01-31 | 2030-01-31 | supported (limited) **until 2027-01-31**, then best effort by date |
+| `>=9.9.1,<9.10` | 2024-06-30 | 2026-06-30 | 2029-06-30 | best effort (self-service only) |
+| `>=9.8,<9.9` | 2023-12-31 | 2025-12-31 | 2028-12-31 | best effort |
+| `>=9.7,<9.8`, `>=9.6,<9.7` | 2023-07-31 / 2022-06-30 | 2025-07-31 / 2024-06-30 | 2028-07-31 / 2027-06-30 | best effort |
+
+`best_effort_below: "9.6"` (below 9.6 there is no REST API: the connection test says "ONTAP REST is available from
+9.6; this system cannot be read with NetworkMonitor" — not covered, never a failure of other bindings). A release newer
+than 9.19.1 is `newer` (partial, F0). The table above replaces revision 2.1's provisional "9.14.1 onward"
+(infra-monitoring.md § 4.7.2 is updated): **9.10.1 to 9.19.1 are vendor-supported today.**
+
+**Variants.** Two families: `>=9.10.1` (every supported release; adds the `metric.*` fields) and `>=9.6` (best
+effort; the same paths without `metric.*`). `node_health` has one variant and relies on the per-query `not_present` path; `takeover_check`
+(template v3) has `>=9.14.1` (the check itself) and `>=9.6` (derived from `ha.takeover.state`), so 9.12.1 no longer
+gets a 400 each cycle. Each variant `verified: false`; S2-08's commit lists which fields it checked in which
+recorded release.
+
+**Sets, sensors, rollups (headline; thresholds per design § 4.7, all channel thresholds user-adjustable):**
+- `nodes` sensor: `state` (`up` → up; `down`, `taken_over` → down; `booting`, `waiting_for_giveback`, `degraded`,
+  `unknown` → warning; default warning), `takeover_state`, `giveback_state` value maps (failed → down), `uptime`
+  (no threshold); `availability: true` on the cluster-level `cluster` sensor (below).
+- `aggregates` sensor: `state` (online up; offline, failed → down; others warning), `used_pct` (`pct_used` over
+  `size` / `available`) 80 / 90, `free` bytes, `days_to_full` (`forecast_days`, total `size`, free `available`;
+  S1-15 contract unchanged), perf channels (decision 4).
+- `volumes` sensor: `state` (online up; offline down; restricted, mixed → warning), `used_pct` 85 / 95, `free`,
+  `days_to_full`; `auto_add`: `type equals rw` AND `is_svm_root equals false` (provisional default of decision 1);
+  `max: 500` (clamped to `infra_set_max_instances`; more volumes → rows without sensors, `capped` with one warning,
+  rollups still cover them); `missing_policy: warning` (provisional default of decision 2); `purge_missing: true`.
+- `luns` sensor: `state` (online up, offline down, `nvfail` / `space_error` → down, others warning); `auto_add`
+  `mapped equals true`; `missing_policy: warning`; `purge_missing: true`.
+- `snapmirror` sensor: `healthy` (false → down), `state` (`snapmirrored`, `in_sync` up; `broken_off`, `paused`,
+  `uninitialized` → warning), `lag_s` (params `lag_warning_h` 24, `lag_down_h` 48); `missing_policy: warning`;
+  `purge_missing: true`.
+- Scalar sensors: `cluster` (from `about`; reachable / version; `availability: true`), `ems` (IT.7.9), `performance`
+  (decision 4).
+- Rollups: `volumes_full` (count of rows with `used_pct` ≥ 85 warning / ≥ 95 down — covers volumes without a sensor),
+  `aggregates_full`, `takeover_not_possible`, `nodes_hardware`, `disks_broken`, `disks_spare`, `disks_reconstructing`,
+  `disks_unassigned`, `svms_not_running`, `ports_down`, `lifs_down`, `lifs_not_home`, `snapmirror_unhealthy`
+  (each status text lists ≤ 10 labels, F0).
+- Views: `nodes` (with `lookup` into `takeover_check`), `aggregates`, `volumes` (sorted by `used_pct` desc), `luns`,
+  `disks`, `svms`, `ports`, `lifs`, `snapmirror` (sorted by lag desc).
+
+**Loader additions (schema 2, additive; S2-03):** phase name `full` (counted); `instance_sets[].purge_missing: bool`
+(default false — every existing template's digest unchanged, F0 identity); the `rest_get` field schema; the query key
+`events` (IT.7.9). Nothing else in the format changes.
+
+#### IT.7.8 "NetApp cluster" dashboard (template `dashboards[]`, D1 definition; D16: copied, never live-linked)
+
+Variable `cluster` of type `binding` (`netapp_ontap`). Row 1: `value` widgets — nodes not up, takeover not possible,
+broken disks, SnapMirror unhealthy, EMS critical in the last collection. Row 2: `table` over `aggregates` (used %,
+days to full, cell status) and `table` over `volumes` (top by used %, status-sorted). Row 3: `table` over `snapmirror`
+(lag) and over `lifs` (not home first). Row 4 (decision 4): cluster IOPS / latency / throughput charts over the
+`performance` sensor. Phone order: values, aggregates, volumes, SnapMirror, LIFs. No `top_n` widget (selectors only,
+as S1 found). He / en titles.
+
+#### IT.7.9 EMS events: counted in a sensor, written as vendor events
+
+- Query `ems` (cursor on `time`, IT.7.2) returns only events newer than the stored cursor, filtered on the array by
+  severity. The sensor `ems` has channels `critical` (`count_where` severity in emergency / alert; down ≥ 1) and
+  `errors` (severity error; warning ≥ 1), counted over **this collection's** new events, and a status text with the
+  last ≤ 10 message names and nodes. Message names on the binding's `ems_exclude` param (default list: owner list
+  decision 3) are not counted (they duplicate NetworkMonitor's own sensors) but are still written as events.
+- Schema-2 query key **`events`** (additive, any row-returning kind; F0 loader, S2-03):
+  `{time: <row field>, level: <row field>, level_map: {<vendor value>: info | warning | critical}, name: <row field>,
+  text: <row field>, subject: <row field>?}`. The writer (`infra/storage/events.py`, S2-06) writes one
+  `infra_vendor_event` per new row: `device_id` = the cluster device, `message` = `EMS <level> <name> on <subject>:
+  <text>` (≤ 300 characters, control characters stripped, passed through the secret-pattern redaction before it is
+  stored), `new_status` from `level_map`, severity resolved by the existing [severity] rules. At most
+  `infra_vendor_events_max_per_poll` per collection; the rest is **counted** in one summary event ("EMS: 340 more
+  events in this collection, not stored individually — see the array's event log") — never a silent drop.
+- Duplicate safety: the cursor value is the newest `time` seen; the request uses `>` that value. Events with the same
+  second as the cursor that arrive later are missed — documented; ONTAP's per-node `index` would be exact but is per
+  node (open question IT.7.13-3).
+
+#### IT.7.10 Simulator strategy: an ONTAP REST mock (`tests/sim/ontap/`)
+
+No NetApp simulator can run here (ONTAP Simulate is a licensed VM image); design § 10.1 already chose "recorded ONTAP
+REST responses per version (9.8, 9.12, latest), static mock server". S2-Q0 builds it with the **standard library only**:
+- `server.py`: HTTPS on a free port with the test CA (`tests/sim` test certificates), Basic authentication against a
+  fixture user list, routes `GET` only (any other method → 405 and a log line), `fields` honoured (records reduced to
+  the requested fields; an unknown field → ONTAP-style `400` with an error body), `max_records` + `_links.next.href`
+  paging, the severity / `time` filters EMS needs, `return_timeout` quirk (a configurable empty last page), and a
+  request log the tests read (asserts "no request after a pin mismatch", "no write method ever").
+- `fixtures/<release>/` for **9.8**, **9.12.1** and **9.19.1** (the newest release in NetApp's table today): a small
+  cluster (2 nodes, 4 aggregates, 40 volumes, 10 LUNs, 24 disks, 3 SVMs, ports, LIFs, 3 SnapMirror relationships, EMS
+  events) and a scale profile generated by a script (`gen_scale.py`: 5 000 volumes, 2 000 LUNs) for statement-count and
+  paging tests. **The fixtures are authored from NetApp's REST reference as remembered and marked synthetic** in their
+  `README.md`; responses recorded on the owner's 9.12.1 at the stop (S2-Q3, sanitised by S2-Q4's capture tool) replace
+  the 9.12.1 set.
+- Profiles: accounts `ro` (role `readonly`), `custom_ro` (custom role, readonly privileges), `admin` (excess),
+  `custom_rw` (one `read_create_modify` path), `svm_ro` (SVM-scoped), `no_role_read` (`403` on `/api/security/*`).
+- Faults: redirect (`302` to another host), next link to another host / path, oversized page, slow page, 401, 503.
+
+#### IT.7.11 Screens (frontend)
+
+- **`storage_api` credential form** (profile and node credentials) + connection test with steps, certificate pin
+  offer (only with verify off) and the privilege report (reuses S1-F5's parts; `components/infra/credentials/*`).
+- **Bind dialog `storage` block** (extends F0-F1 / S1-F2): about (cluster name, version, support badge), account scope
+  (SVM account → the partial-data line), privilege report with the explicit "I accept the risk" step, broad-read
+  information line, per-set counts with the cap line for volumes.
+- **ONTAP cluster device card** (server layout, `infra_kind = service`): version and support phase, privilege state
+  with accept / withdraw, counts, links to the views; the S1 warning marks in header and tree.
+- Event list: the `infra_vendor_event` kind label and filter option (shared page: one option, one i18n key).
+- Settings: the S2 Protections and Limits rows. Templates page: phase label "full support" / "תמיכה מלאה".
+- Everything else (views tab, dashboards, set settings, forecast text) is generic F0 / D1 / S1 UI — no S2 work.
+
+#### IT.7.12 Dependencies
+
+None. httpx (present), the standard library; the mock server is standard library only.
+
+#### IT.7.12a S2-15 `backed_by`: datastore → ONTAP volume / LUN (stretch; contract settled 2026-12-04)
+
+B1's proposal, checked against the F0 views engine (`infra/views/engine.py`), api.md `ViewPage` and data-model
+`views[]`, is accepted with the rulings below. Nothing is stored: the link is computed per page at read time,
+like F0's `lookup`, but across bindings of **another** template.
+
+- **File format** (schema 2, additive; data-model § [infra-S2] Schema-2 additions): `views[].backed_by: {template:
+  <template id>, match: nfs | vmfs_naa}`. These are named matchers only: no expressions, no field names in the file.
+  It is allowed only on **set** views (`backed_by is not allowed on object views`), at most one per view, and
+  `backed_by` and `lookup` may coexist. The loader checks the template id's syntax and the matcher name
+  (`unknown matcher: X`). It also checks that this view's set declares the matcher's source attributes
+  (`backed_by nfs needs attributes nas_host, nas_path on set X`). The target template is another file, so the loader
+  does not check it; at read time a missing or unbound target gives `null` cells, never an error.
+- **Matchers** (code, `netmon.infra.views.backed_by`, pure parts unit-tested):
+  - `nfs`. Source attributes `nas_host`, `nas_path`. Target sets `lifs` (`address`, `svm`) and `volumes` (`svm`,
+    `junction_path`).
+    1. Find the LIF rows whose `address` equals `nas_host`. Addresses are normalised (IPv6 compressed, lower case);
+       only an IP literal can match, so a host **name** in `nas_host` gives no match (open question IT.7.13-7).
+    2. Among the volumes of the same binding and the same `svm`, take the one whose `junction_path` is the
+       **longest segment-wise prefix** of `nas_path` (trailing `/` ignored). The query uses an exact `IN` over the
+       ≤ 32 segment prefixes of each page row's path, never a `LIKE`.
+  - `vmfs_naa`. Source attribute `naa` (the datastore's extent device names, `,`-joined). Target set `luns`
+    (`serial`). Each `naa.600a0980<hex>` id is decoded into an ONTAP LUN serial by one fixed function (the hex is the
+    ASCII serial; NetApp's NAA prefix `600a0980` is **unverified**, recollection — fixture + stop). Ids of other
+    vendors are ignored. The first extent that matches wins.
+- **Columns:**
+  - `backed_by.label`: the target row's label.
+  - `backed_by.device`: the target binding's device **name**, never its host. This is the same rule as the F0
+    `device` column, so it is not blanked on kiosks; ruling (b).
+  - `backed_by.status`: the target instance sensor's status, `null` without a sensor.
+  - `backed_by.attr.<a>`: an attribute of the target row. The column's `address: true` flag blanks it on kiosks
+    without `show_addresses`, as any column.
+  - The source `nas_host` column of the datastores view is flagged `address`.
+  - `backed_by.*` columns are **neither sortable nor searchable** (as `lookup.*`; a sort on one → `422`).
+- **Several matches** → the first by instance id. The row gets **`backed_by_ambiguous: true`** (an additive row key,
+  present only on views with `backed_by`), and the UI marks the cell "several candidates". **No match** → the cells
+  are `null` and the flag is `false`.
+- **Scope, ruling (a):** the candidates are the target template's bindings whose device the **requesting principal can
+  see**, by the same visibility predicate as `GET /api/views` / `GET /api/bindings/{id}/views/{view}`. That covers:
+  - a signed-in user: what his permissions show him;
+  - a dashboard: the **viewer's** principal, as every widget, so a shared dashboard never widens anything;
+  - a kiosk: the screen's `scope_group_id` subtree.
+
+  The scope is **not** the view's own group subtree, because storage and vCenter normally sit in different groups,
+  so a group-limited search would almost never match. A device the principal cannot see is never a candidate, so no
+  cell, flag or count can reveal it (test: a volume outside a kiosk's scope gives `null`, not `ambiguous`). The
+  target's feature (`infra_storage`) must be ON, else every `backed_by.*` cell is `null`.
+- **Cost:** only when the page's columns include a `backed_by.*` field. `nfs` adds **2** statements per page (the
+  LIFs for the page's hosts, then the volumes for the found SVMs × path prefixes); `vmfs_naa` adds **1** (the LUNs
+  for the page's serials). The visibility predicate, the sets and the device names and statuses are joined inside
+  those statements, so there are no per-row statements and no extra statement for visibility (asserted with the
+  statement counter at 50 and 5 000 rows). There is no cache.
+- **Template changes:**
+  - `vmware_vcenter`: the `datastores` query reads `info.nas.remoteHost` → `nas_host`, `info.nas.remotePath` →
+    `nas_path`, and `info.vmfs.extent.diskName` → `naa`. The datastores set gains those three attributes (8 of 16),
+    and the `datastores` view gains `backed_by: {template: netapp_ontap, match: …}`. It uses one view per matcher,
+    since a view has one `backed_by`: the existing `datastores` view takes `nfs`, and a new view `datastores_vmfs`
+    takes `vmfs_naa`. Template version bump, so the binding upgrade only adds things.
+  - The vSphere kind must read a scalar **through a list of data objects** (`info.vmfs.extent.diskName` → the list
+    of names, `,`-joined, ≤ 16). That is an additive change of `vsphere/attrs.py` `read_path`. Today such a path
+    gives `null`, because data objects flatten to `null`. The deny-list still applies per segment.
+  - `netapp_ontap`: volumes gain `junction_path` ← `nas.path` (**unverified** field name). The LUNs' `serial` already
+    exists. Template version bump.
+- **Not in S2-15:** the reverse column (an ONTAP volume → the datastores on it), names in `nas_host`, NFS 4.1
+  multi-host datastores (`info.nas.remoteHostNames`: the first host only), and storing `infra_relations` rows
+  (`backed_by` stays unstored: the relation table's `from_device_id` must be a device).
+
+#### IT.7.13 Open technical questions (not product questions)
+
+1. **Basic authentication on every supported release** (design § 12 "unverified") — mock first, then the 9.12 stop;
+   if a release needs a session login, a login style `ontap_session` is added in `rest_login.py` (design § 4.4.1:
+   a new login style is code).
+2. **Whether a `readonly` account may read `/api/security/accounts` and `/api/security/roles` for itself** — if not,
+   the state is `unknown` (warning only), as S1 decided for the vSphere equivalent.
+3. **EMS cursor exactness** — `time` with `>` may miss same-second events; ONTAP's `index` is per node. If the stop
+   shows the filter `index=>N` works per node, the cursor becomes `{node: index}` (cursor is a JSON document already).
+4. **Field availability per release** — `ha.takeover_check.takeover_possible`, `controller.*`, `metric.*`,
+   `space.*` semantics (does `space.size` exclude the snapshot reserve?), the name `list_destinations_only`, volume
+   listing of FlexGroup constituents and node root volumes. Separate queries keep a refusal local; fixtures + stop.
+5. **Latency unit** of `metric.latency.*` (µs assumed) — fixture + stop.
+6. **ASA r2 / unified "storage units"** systems (newer platforms may expose block storage differently) and Cloud
+   Volumes ONTAP — read best effort with the same paths; whatever does not answer is `not_present`.
+7. **NFS datastores mounted by host name** (`backed_by` `nfs`, IT.7.12a) — matching needs the LIF's DNS name
+   (ONTAP `dns_zone`?) or a resolution at collection time; neither is in S2-15. Until then such datastores show no
+   backing (null, not an error).
+
+#### IT.7.14 Work breakdown
+
+The task list with owners, files and done criteria is `docs/dev/infra-s2-plan.md` (S2-M, S2-01 … S2-15, S2-F1 … F4,
+S2-Q0 … Q4, S2-AR). The migration is **`0036_infra_netapp`** (provisional, after `0035_infra_vmware`; renumbered with
+the chain at the next main merge). "Done (every task)" of IT.4 and the S1 additions apply: feature `infra_storage` OFF
+→ nothing new happens; backend tests in both DB modes; nothing under `netmon/infra/rest/` imports the database layer.
+
+### IT.8 [infra-S3] Windows servers over WinRM
+
+Tag **[infra-S3]**. Design: infra-monitoring.md § 2.2, § 2.11, § 3.1–3.4, § 4.4 (kinds `wmi_class`, `perf_counter`,
+`event_log`, `wmi_method_read`, `service_state`, `process`), § 4.4.2 (`windows_app_generic`), § 4.7 (Windows row),
+§ 4.7.3, § 6.1 (server page), § 6.5 (AD computer import), § 7.5, § 8.1–8.6, § 8.8, § 10.1 (row S3), § 11 / § 12
+(Windows rows); decisions D2 (agentless, free libraries), D6, D16, D18, S1 decisions 4, 6 and 7. Data model:
+data-model.md § [infra-S3]; API: api.md § [infra-S3]. Tasks: `docs/dev/infra-s3-plan.md`. Product questions:
+`docs/dev/infra-pending-owner.md` items 9–13 (built behind reversible provisional defaults).
+
+**Feature toggle:** the existing area toggle **`infra_servers`** (`feature_infra_servers_enabled`, OFF by default,
+also after an upgrade). OFF = exactly today: no WinRM connection, no AD import, no privilege check; stored hosts,
+cursors and sets are kept; every [infra-S3] endpoint answers `409 feature_disabled` (`details: [{"feature":
+"infra_servers"}]`); the two templates are not listed, suggested or bindable; the credential kind `winrm` is written
+only while `infra_servers` is ON (the per-kind area gate of 0f3ddbb: `KIND_FEATURE["winrm"] = "infra_servers"`).
+
+**Reuse (nothing parallel):**
+
+| Built by | S3 use |
+|---|---|
+| F0 collector, runtime, writer, back-off (§ 8.6 lockout protection incl. the cross-target credential pause), collection-status sensor, sensor type `win_query`, source `winrm` | unchanged |
+| F0 node credentials + the per-kind area gate (0f3ddbb) + the stored-secret rule of node-table kinds' profile tests (eccdae2 / api.md) | credential kind **`winrm`** — the third node-table kind under these rules |
+| `infra/kinds/tlspin.py` + `util.egress` | the WS-Man client's httpx transport is built by `tlspin.client(...)` (verify / CA / pin after the handshake, before any byte), redirects off, egress-checked address |
+| S2 shared privilege state (`infra/privileges/`) | the WinRM excess-rights check, keyed per **device** (a `key_column` added to `PrivilegeSource`) |
+| F0 instance sets, rollups, views, S1-15 forecast | volumes (with `days_to_full`), services, NICs |
+| S2 `infra_query_cursors` + `queries[].events` + vendor events (`infra_vendor_event`, cap, summary, redaction) | the Windows event log (System, Application), cursor = record number per log |
+| S2-Q4 capture tool (`netmon infra-capture`) | extended to `winrm` bindings (WS-Man answers → simulator fixtures, sanitised) |
+| S1 / S2 support phases (`mainstream`, `extended`; `paid_esu` not counted — S1 decision 7) | Windows Server lifecycle dates |
+| F0 server page skeleton (IT.3.11) | header strip and the *Logs* tab get their data |
+| existing `tests/sim/kdc` (MIT KDC, phase 3) and `ldap3` | Kerberos initiator tests; AD computer import |
+
+Shared with the network line (additive, flagged for the network architect):
+
+| Shared piece | Change | Guard |
+|---|---|---|
+| `auth/kerberos.py` (SSO acceptor writes the process-wide `krb5.conf` and sets `KRB5_CONFIG`) | the file is written by one new composer, `netmon/kerberos_conf.py`, that joins the SSO realm and every WinRM realm into one `krb5.conf`; SSO calls it instead of writing its own text | SSO tests unchanged (`tests/test_sso_kerberos*.py`); with `infra_servers` OFF the composed file is byte-identical to today's |
+| `services/conn_profiles.py` `NODE_KINDS`, `services/settings.py`, `services/features.py` (no change), discovery menu | one kind, append-only keys, one menu entry "Import from Active Directory" | as S1 / S2 |
+| `backend/pyproject.toml` | one dependency (IT.8.12) | DevOps task |
+
+#### IT.8.1 Package layout
+
+```
+netmon/infra/winrm/              collector code (no database; import-rule test)
+  wsman.py                       async WS-Man client on httpx: Identify, Enumerate (+ WQL filter), Pull, Release,
+                                 Invoke (allow-listed read-only methods only); SOAP built by our code, values escaped;
+                                 replies parsed with xml.etree after refusing any DOCTYPE / entity declaration
+  auth.py                        scheme selection, Basic, client certificate, the MS-WSMV encrypted-body framing
+                                 (IT.8.12); calls gss.py (Kerberos on Linux / container) or ntlm.py
+  gss.py                         the ONLY module that imports `gssapi` (lazily): krb5-only SPNEGO context, wrap_iov /
+                                 unwrap_iov (QA ruling 2026-12-04, option b)
+  ntlm.py                        the ONLY module that imports `pyspnego` (lazily): NTLM (pure Python), and on the
+                                 native Windows install the SSPI provider (Kerberos + service_identity)
+  kerberos.py                    initiator credentials: password → in-memory ccache (gssapi acquire_cred_with_password),
+                                 keytab → materialised under <data>/run only while used, 0600; realm / KDC / SPN rules
+  session.py                     WinrmSession(SourceSession): one per (device, winrm); shell / command URIs never built
+  wql.py                         pure: typed where-terms → WQL text with escaping; identifier syntax
+  catalog.py                     pure: the reference-only method catalog (registry reads, CheckAccess)
+  privileges.py                  pure: CheckAccess answers + local-group membership → PrivilegeReport
+  conntest.py                    the `winrm` connection test (steps and reason codes, IT.8.7)
+netmon/infra/kinds/wmi_class.py, perf_counter.py, event_log.py, wmi_method_read.py, service_state.py, process.py
+netmon/infra/servers/            database side: hosts.py (infra_winrm_hosts, privilege store via infra/privileges),
+                                 adimport.py (AD computer import: preview / import)
+netmon/kerberos_conf.py          shared krb5.conf composer (SSO + WinRM realms)
+netmon/api/infra_servers.py, netmon/schemas/infra_servers.py
+netmon/templates/library/microsoft/windows_server.yaml, windows_app_generic.yaml
+docs/setup/windows-read-access.md (+ .he.md)     the GPO / WMI-ACL guide (owner item 10)
+deploy/windows-read-access/Test-NetmonReadAccess.ps1   read-only check script (owner item 10)
+tests/sim/winrm/                 the WS-Man simulator (IT.8.10)
+```
+
+#### IT.8.2 The WS-Man client (`infra/winrm/wsman.py`) — read-only by construction
+
+- **Operations sent:** `Identify`, `Enumerate` (with `wsman:Filter` dialect WQL, `OptimizeEnumeration`,
+  `MaxElements`), `Pull`, `Release`, and `Invoke` of a method **only** when its resource URI + method are in
+  `catalog.py` (code; IT.8.4). The code has no builder for `Create`, `Put`, `Delete`, `Subscribe`, the `cmd` /
+  PowerShell shell URIs or `Command` / `Send` / `Signal`; a test scans the module for those action URIs and the
+  simulator's request log asserts none ever arrives.
+- **Resource URI** `http://schemas.microsoft.com/wbem/wsman/1/wmi/<namespace>/*` (class in the filter) or
+  `…/<namespace>/<class>` for an `Invoke`. Namespace and class come from validated template fields (identifier
+  syntax), never from row data.
+- **Limits:** `MaxEnvelopeSize` = `infra_winrm_max_envelope_bytes` (sent; the server's own `MaxEnvelopeSizekb` may be
+  smaller — its `EncodingLimit` fault is reported as "answer larger than the server allows; lower
+  infra_winrm_max_envelope_bytes"); `MaxElements` = `infra_winrm_max_elements`; `OperationTimeout` = the query's
+  timeout; every answer ≤ `infra_response_max_bytes`; rows ≤ `infra_query_max_rows` (then `truncated` and `Release`).
+- **XML safety:** replies are parsed by `xml.etree.ElementTree` only after a byte scan refuses `<!DOCTYPE` and
+  `<!ENTITY` (no entity expansion, no external fetch); no new XML package.
+- **Transport:** `https` (default, port 5986) or `http` (5985) — HTTP only when `infra_winrm_https_only` (protection,
+  ON) is OFF **and** the credential's auth is Kerberos or NTLM with message encryption (MS-WSMV encrypted bodies via
+  our MS-WSMV framing over gssapi `wrap_iov` / `unwrap_iov`, or pyspnego for NTLM / SSPI — IT.8.12); Basic and client-certificate auth over HTTP are refused (`422` at save, `error`
+  at run time). Redirects never followed; egress guard on every connect; TLS / pin through `tlspin`.
+- **Faults:** `wsman:AccessDenied` / HTTP 401 with sent credentials → `auth_failed` (F0 back-off); a WMI
+  `0x80041003` (access denied on the namespace / class) → query `denied` with the grant text; `0x80041010` / invalid
+  class → `not_present` (triggers the F0 version re-probe); other faults → `error` with the fault's sanitised text
+  (≤ 300; usernames may appear, passwords never).
+
+#### IT.8.3 Authentication and credentials (`winrm` node kind)
+
+`{"auth": "kerberos" | "ntlm" | "basic" | "certificate" | "service_identity", "username": str | null (1–256;
+`user`, `DOMAIN\user` or `user@REALM`), "password": secret | null, "realm": str | null, "kdc": [host] (≤ 4) | null,
+"spn_host": str | null, "keytab": secret | null (base64, ≤ 64 KiB), "client_cert_pem": str | null, "client_key_pem":
+secret | null, "transport": "https" | "http" (default https), "port": 1–65535 | null (default 5986 / 5985),
+"verify_tls": true, "ca_pem": str | null, "pinned_sha256": str | null}` — registered in `NODE_KINDS`, area
+`infra_servers`; sealing, write-only, rekey, "copy into manual", usage counts, the stored-secret rule of profile
+tests (secret fields `password`, `keytab`, `client_key_pem`).
+
+| auth | How | Rules |
+|---|---|---|
+| `kerberos` (**default**) | Linux / container: raw `gssapi` (the existing `kerberos` extra, ISC, MIT krb5 — in the image and built by the native Linux installer), a SPNEGO context restricted to the krb5 mech; native Windows: pyspnego's SSPI provider (no gssapi there) — IT.8.12 | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV — **only while SSO Kerberos is off** (see the composed configuration below: with SSO on, DNS KDC lookup is off for the whole process and the KDC must be entered in the credential) |
+| `ntlm` | pyspnego NTLM (pure Python; never touches pyspnego's Kerberos provider, so the `krb5` package is not needed) | only while `infra_ntlm_allowed` (protection OFF = NTLM refused; design § 8.8) |
+| `basic` | HTTP Basic | HTTPS only; local accounts; needs Basic enabled on the server's WinRM service by its admin (the guide says so) |
+| `certificate` | TLS client certificate mapped to a local account on the server | HTTPS only; the key is a sealed secret, held in memory |
+| `service_identity` | native Windows install only: SSPI with the NetworkMonitor service's own identity (a gMSA) — no stored password | elsewhere `422 not_available_here` |
+
+**One `krb5.conf` for the process** (`netmon/kerberos_conf.py`, as built in 97c0950, network lead agreed): MIT krb5 reads
+one configuration per process (`KRB5_CONFIG`, set by the SSO acceptor today), and `dns_lookup_kdc`, `rdns`,
+`dns_canonicalize_hostname`, `dns_lookup_realm` and `udp_preference_limit` exist **only in `[libdefaults]`** (one value
+for the process), so:
+- **SSO Kerberos ON:** SSO's `[libdefaults]` are kept **unchanged** (byte-identical to today's file, including its
+  `dns_lookup_kdc = false` and `default_realm`); the composer only appends a `[realms]` / `[domain_realm]` entry per
+  WinRM realm. **Limitation:** KDCs are then **not** found through DNS for WinRM realms — a `kerberos` credential must
+  name its KDC(s) (`kdc`); without one the credential save answers with a non-blocking warning
+  (`warnings: ["kdc_required_with_sso"]` on the credential response) and the connection test / collection fail at step
+  `auth` with reason **`kdc_required_with_sso`** ("Kerberos sign-in for the NetworkMonitor web login is on, so domain
+  controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential"). Documented in
+  `docs/setup/windows-read-access.md`.
+- **SSO Kerberos OFF:** a WinRM-only file with its own `[libdefaults]`: `dns_lookup_kdc = true`, `dns_lookup_realm =
+  false`, `rdns = false`, `dns_canonicalize_hostname = false` (the SPN is the configured name),
+  `udp_preference_limit = 0`, **no `default_realm`**; plus the realms entries (KDCs named in a credential are listed
+  there, DNS SRV otherwise).
+- Rewritten on a credential or SSO change (MIT re-reads a changed profile for new contexts — **unverified** per krb5 version, tested
+against `tests/sim/kdc`). Clock skew → test reason `clock_skew` ("time differs by more than 5 minutes"). No
+credential cache, keytab or password is ever logged; `KRB5_TRACE` is never set by the product.
+
+#### IT.8.4 Kinds (all source `winrm`, sensor type `win_query`)
+
+| Kind | Class | User-authorable | Typed fields (no free text reaches the server) |
+|---|---|---|---|
+| `wmi_class` | R1 | yes | `namespace` (`^root(/[A-Za-z0-9_]{1,64}){0,6}$`), `class` (`^[A-Za-z_][A-Za-z0-9_]{0,127}$`), `properties` (1–32 identifiers; F0 WMI deny-list), `where` (≤ 8 terms `{property, op: eq ne lt gt le ge prefix in, value: scalar \| list ≤ 50 \| {param}}`), `key_property?` |
+| `perf_counter` | R1 | yes | `provider`, `object` (identifiers → `Win32_PerfFormattedData_<provider>_<object>` or `…PerfRawData…` with `raw: true`), `counters` (1–32), `instances` (`all` \| `total` \| a name list ≤ 50); raw rows add `Timestamp_PerfTime`, `Frequency_PerfTime` for the F0 `rate` op |
+| `event_log` | R1 | yes | `log` (`System`, `Application`, or a classic log name declared in the template's `event_logs:` list, `^[A-Za-z0-9 ._-]{1,128}$`), `types` (`error` 1, `warning` 2, `information` 3, `audit_failure` 5; default error + warning), `event_ids` (≤ 50), `sources` (≤ 20, exact), `max_rows` (1–`infra_query_max_rows`, default 200), message ≤ 1 KiB; **cursor** `{"log": "<name>", "record": <RecordNumber>}`; first run and a lost cursor: `TimeWritten` ≥ now − `infra_eventlog_lookback_s`; a newest record below the cursor (log cleared) → restart from the look-back, one status note |
+| `wmi_method_read` | R1 (catalog in code) | reference only | `ref` ∈ `registry.enum_key`, `registry.get_dword`, `registry.get_string`, `registry.get_multi_string` with `args.key` from the catalog's allowed roots (pending reboot: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing`, `…\WindowsUpdate\Auto Update`, `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager` value `PendingFileRenameOperations`, `HKLM\SOFTWARE\Microsoft\Updates`), `args.value` names from the catalog; `registry.check_access` is **code-only** (privilege check, never in a template); **`registry.pending_reboot`** (B1, 02e85ff; no `args`, usable in shipped templates): the three fixed pending-reboot reads in one query, one row `{component_servicing, windows_update, file_rename_operations, pending}` (0 / 1 each; a missing key or value counts 0; access denied on any of the three → the query is `denied`, never a partial row) — composite because a sensor reads exactly one query and a rollup cannot combine sensors |
+| `service_state` | R1 | yes | shorthand for `wmi_class` `Win32_Service` (`Name`, `DisplayName`, `State`, `StartMode`, `DelayedAutoStart`, `ProcessId`) with an optional `names` filter (≤ 64 exact names or one RE2 applied **locally**, never sent) |
+| `process` | R1 | yes | shorthand for `Win32_Process` (`Name`, `ProcessId`, `WorkingSetSize`, `HandleCount`, `ThreadCount`; `CommandLine` and `ExecutablePath` are never read) with `names` (≤ 64) |
+
+**WQL is built by our code** (`wql.py`): `SELECT <properties> FROM <class> [WHERE …]`; strings in double quotes with
+`\` and `"` escaped; `prefix` → `LIKE "abc%"` with `%`, `_`, `[` escaped as `[%]`, `[_]`, `[[]`; numbers as
+literals; booleans `TRUE` / `FALSE`; a param value is typed by its declaration. An instance name or any row value is
+never put into a request. Deny-lists of F0 apply at load and to returned rows.
+
+#### IT.8.5 Templates (`templates/library/microsoft/`)
+
+Both `schema: 2`, `vendor: microsoft`, `requires: {source: winrm, feature: infra_servers}`, `applies_to:
+{infra_kind: [server]}`, `verified: false`, `coverage_date: 2026-12-04`, `coverage_note` "Microsoft Lifecycle pages
+(learn.microsoft.com), read 2026-12-02".
+
+**Version probe** `{query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}`
+(`Version` = `10.0.<build>`; `ProductType` 1 = workstation, 2 = domain controller, 3 = server).
+
+**Supported versions** (rule (b); counted phases `mainstream`, `extended`; ESU not counted, S1 decision 7). Additive
+loader key (S3-03): a `supported_versions` item may carry **`platform: [..]`** — it then matches only a binding whose
+detected platform is listed, because Windows 11 24H2 and Server 2025 share build 26100:
+
+| Range (`Version`) | platform | Product | mainstream ends | extended ends | Status 2026-12-04 |
+|---|---|---|---|---|---|
+| `>=10.0.26100,<10.0.26101` | `["2","3"]` | Server 2025 | 2029-11-13 | 2034-11-14 | supported |
+| `>=10.0.20348,<10.0.20349` | `["2","3"]` | Server 2022 | 2026-10-13 | 2031-10-14 | supported (extended) |
+| `>=10.0.17763,<10.0.17764` | `["2","3"]` | Server 2019 | 2024-01-09 (**recollection**) | 2029-01-09 | supported (extended) |
+| `>=10.0.14393,<10.0.14394` | `["2","3"]` | Server 2016 | 2022-01-11 (**recollection**) | **2027-01-12** | supported until 2027-01-12, then best effort by date (owner item 13) |
+
+`best_effort_below: "10.0.14393"` (2012 R2 `6.3.9600` and older: best effort). Any other build (Server semi-annual /
+annual channel builds, Windows 10 / 11 clients with `ProductType` 1) falls into a gap → `best_effort` (F0 rule); a
+build above every range → `newer`. Desktops: owner item 12. Extended-support end dates verified at Microsoft
+(design § 12); the two mainstream dates are recollection and change no status.
+
+**Variants:** one family `>=6.3` for every query (the classes used exist since Server 2012 R2 — **unverified** per
+class; the WS-Man simulator fixtures per version and the stop check them); a class a version lacks answers
+`not_present` per query, never failing the binding.
+
+**`windows_server`** (design § 4.3 example, § 4.7 row):
+- queries: `os` (`Win32_OperatingSystem`: Caption, Version, BuildNumber, ProductType, LastBootUpTime,
+  TotalVisibleMemorySize, FreePhysicalMemory, NumberOfProcesses), `cpu` (`perf_counter` PerfOS Processor `_Total`
+  `PercentProcessorTime`, 60 s), `memory_perf` (PerfOS Memory: `PagesPersec`, `AvailableMBytes`, `CommittedBytes`,
+  `CommitLimit`), `volumes` (`Win32_Volume` where `DriveType eq 3`: `DeviceID`, `Name`, `Label`, `FileSystem`,
+  `Capacity`, `FreeSpace`; 300 s), `services` (`service_state`, 120 s), `nics` (`perf_counter` Tcpip NetworkInterface
+  `BytesTotalPersec`, `CurrentBandwidth`, `PacketsReceivedErrors`, `PacketsOutboundErrors` + `Win32_NetworkAdapter`
+  where `NetEnabled eq true` for names and speed), `pending_reboot` (`wmi_method_read` ref `registry.pending_reboot`, 3600 s),
+  `eventlog_system` / `eventlog_application` (`event_log`, error + critical-mapped, 300 s, `events` declaration →
+  vendor events with prefix `System` / `Application`, owner item 11);
+- sensors: `cpu` (80 / 95 %), `memory` (`pct_used` 85 / 95 %, commit %), `uptime` (`age_s` of LastBootUpTime, no
+  threshold; `availability: true`), `pending_reboot` (0 / 1 warning, reason in the status text), `eventlog`
+  (counts per collection; warning ≥ 1 by default, owner item 11);
+- sets: `volumes` (key `DeviceID` — the volume GUID path, stable across drive-letter changes; label `Name`; sensor
+  `used_pct` 85 / 95, `free`, `days_to_full` (S1-15 `forecast_days`); `missing_policy: warning`), `services` (key
+  `Name`; auto-add `StartMode equals Auto` minus the design's exclude regex and `DelayedAutoStart equals true`, plus
+  param `critical_services`; `max: 64`; sensor `state` value map; `missing_policy: pause_after_days`), `nics`
+  (attributes-only + per-NIC sensor for enabled adapters: throughput, errors);
+- rollups: `auto_stopped` (automatic services not running, warning ≥ 1 — design § 4.3), `volumes_full`;
+- views: `volumes`, `services`, `nics`; dashboard **"Windows server"** (variable `server`: gauges CPU / memory, volumes
+  table with days to full, stopped services, last event-log errors, uptime / pending reboot values).
+
+**`windows_app_generic`** (design § 4.4.2; contract settled 2026-12-04 after B1's S3-05 reading — the first version
+shipped by S3-05 is the reduced one: `services`, `processes`, one Application `event_log` with sources / ids; the full
+form below is task S3-11). Params `services` (names or one RE2), `processes` (names), **`counters`** and
+**`event_logs`** (list-of-objects params, IT.8.5a), each expanding to one query + one sensor per item; `tcp_ports`
+waits for S6's `probe` kind. URLs are **not** in this template: they are the companion template `http_paths`
+(IT.8.5a (c)). The bind dialog reads the services list live (one `services` query in the dry run) so the user picks
+names. Dashboard **"Service on Windows"** (with `http_paths` as a companion).
+
+#### IT.8.5a List-of-objects params and per-item expansion; companion templates (decided 2026-12-04)
+
+**(b) User-chosen counters / event logs → a new param type that expands at bind time** (not fixed slots: slots would
+be a hard-coded ceiling and leave empty sensors).
+- **Param type `object_list`:** `{key, type: object_list, item_key: <field>, fields: [{key, type: string | integer |
+  number | boolean | enum | string_list, required?, default?, min?, max?, max_len?, values?, max_items?, label,
+  help?}] (1–12, no nesting), max_items?, default?: [], label, help?}`. `item_key` names a required `string` field
+  whose value is the item's **stable id** (`^[a-z][a-z0-9_]{0,23}$`; the bind dialog proposes a slug from the first
+  text field; unique within the list — `duplicate item id: X`). Each item is validated against `fields` (the existing
+  per-type rules); errors at `["body","params","<key>",<index>,"<field>"]`.
+- **No hard-coded count:** `max_items` in the file is optional; the effective cap is `min(max_items,
+  infra_param_list_max_items)` (setting, default **64**, range 1–10 000, reason "each item becomes one query and one
+  sensor collected from the monitored server"); a longer list → `422` naming the setting (as the S2 `SetCap` rule:
+  the user is told what to raise).
+- **`for_each: <param key>`** on a query and on a sensor (nowhere else): one copy per item, id **`<id>__<item id>`**
+  (≤ 32 + 2 + 24 characters; the F0 id regex is widened for expanded ids only). An expanded sensor must read the
+  expanded query of the **same** param (`for_each sensor X reads query Y of another list`). Inside a `for_each`
+  entry, **`{item: <field>}`** may stand wherever `{param: key}` may (typed kind fields) and also in channel `unit`
+  and threshold values (`warning_max` …, typed number) and sensor / channel names (`{item.<field>}` placeholders);
+  the loader checks the field exists and its type fits the target (`item field X is a string, a number is
+  required here`). A `for_each` entry with no `{item}` use is refused (`for_each without an item reference`).
+- **Expansion happens in the binding snapshot** (`resolved`, F0 § 4.8), not in the file: the template's digest is
+  that of the file (unchanged by any user list) and the snapshot records the expanded queries / sensors. Every
+  expanded query is validated by its kind's field schema at bind (dry run lists per item `ok` / the kind's message).
+  The F0 file counts (queries ≤ 40, sensors ≤ 100) apply to the **file**; the expanded snapshot is bounded by the
+  list setting and by `infra_binding_snapshot_max_bytes` (a larger snapshot → `422` naming that setting).
+- **History follows the item id:** an item renamed (label) keeps its sensor; an item **removed** by a params change
+  offers the unbind choices for its sensors (`removed_items: keep | pause | delete`, default `pause` — owner rule 4
+  "give the choice"); a new item adds its query and sensor. Changing an item's id = remove + add (said in the dialog).
+- **Collection cost:** the `perf_counter` executor **coalesces** expanded queries of one job that read the same class
+  with the same instance filter into one WS-Man enumeration (asserted with the simulator's request count: 10 counters
+  of one object = 1 `Enumerate`). `perf_counter` gains `counters: [{counter, field}]` so an expanded query can name
+  its row field `value` whatever the counter.
+- **`event_logs`** items `{id, log, sources, event_ids, types}`: the template declares `event_logs: [any_classic]`
+  (a new token: any classic log name by the IT.8.4 syntax **except `Security`**, which is never read); without the
+  token only the listed names, as before.
+
+**(c) URLs → a companion template, not multi-source templates.** `requires.source` stays single (one collector, one
+credential, one collection state per binding — the F0 model). A new small template **`generic/http_paths.yaml`**
+(`requires: {source: http, feature: infra_servers}`, `applies_to: {infra_kind: [server, service]}`): param `paths`
+(`object_list`: `{id, path, port?, expect_status?, keyword?}`) → `for_each` `http_get` query + sensor (status,
+response time, keyword found). It is bound **beside** `windows_app_generic` on the same device (the bind dialog of
+`windows_app_generic` offers "also check web addresses on this server", which creates the second binding in the same
+request — two bindings, each its own preview and audit row).
+- **Dashboards over both:** a template dashboard may declare **`companions: [<template id>]`** (≤ 4); its widgets may
+  then reference those templates too (the F0 rule "only this template" becomes "this template and its companions"),
+  with the new D1 scope **`{"device_of": "<binding var>"}`** = the device of the binding chosen in that variable. A
+  companion not bound on that device → the widget is `unavailable` with reason `not_bound` ("Not set up on this server"; the existing D1 state, one new reason) — never an
+  error, never data of another device.
+
+Tasks: S3-11 (B1: loader, expansion, coalescing, `http_paths`, full `windows_app_generic`), S3-12 (B2: params change
+with removed items, the list setting, D1 `device_of` scope), S3-F6 (FE: list editor, removed-items choice, companion
+offer, `not_bound` widget) — `docs/dev/infra-s3-plan.md`.
+
+#### IT.8.6 Excess rights (S1 decision 4 applied to Windows) — per device
+
+**Rule (the S1 decision, mirrored):** an account that can **change** the server blocks collection on that server
+(protection `infra_winrm_block_excess_privileges`, ON) until an admin accepts the risk (audited, permanent mark,
+withdrawable); where the rights cannot be read → `unknown`, warning only.
+
+**The check** (`winrm/privileges.py`, R1 calls; at the connection test, the bind preview, the first connect of a
+session, then every `infra_winrm_privilege_check_interval_s`):
+1. **Effective write access** — `StdRegProv.CheckAccess` (an `Invoke` of a read-only method that only *answers*
+   whether the caller holds an access right) for `KEY_SET_VALUE | KEY_CREATE_SUB_KEY` on
+   `HKLM\SYSTEM\CurrentControlSet\Services` and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` (both writable
+   only by Administrators / SYSTEM by default). Granted → excess entry `registry write: <key>`. This sees nested
+   domain groups (Domain Admins) because it is evaluated on the account's own token — **unverified** that the WMI
+   provider evaluates it with the remote caller's impersonated token on every version (simulator + stop).
+2. **Direct membership** of privileged local groups by well-known SID — Administrators (S-1-5-32-544), Server
+   Operators (549), Backup Operators (551), Print Operators (550), Account Operators (548), Hyper-V Administrators
+   (578): `Win32_GroupUser` restricted by `GroupComponent` to those groups (each found by `Win32_Group WHERE
+   LocalAccount = TRUE AND SID = …`), compared with the account's `DOMAIN\name` → excess entry `member of <group>`.
+   This catches a **local** administrator whose remote token UAC filters (step 1 would say "no write").
+3. Both unreadable (`0x80041003`) → `unknown`, method `none`; else method `check_access`.
+4. Digest, subset rule, block / accept / withdraw, marks: the shared `infra/privileges` rules; the state lives in
+   `infra_winrm_hosts` keyed by **device** (all bindings of the device's `winrm` source share it — one session, one
+   account). `PrivilegeSource` gains `key_column` (`binding_id` for S1 / S2, `device_id` here); S1 / S2 tests run
+   unmodified.
+5. **Bulk accept** (owner item 9, provisional default): `POST /api/infra/servers/privileges/accept-bulk` takes a list
+   of `{device_id, digest}` from a preview of blocked servers (≤ 500 per call); each is accepted exactly as a single
+   acceptance (per-server audit rows). No acceptance covers a server that is not in the list (future servers block on
+   their own).
+
+A blocked server's job runs only the privilege calls. Status sensor text: "Collection blocked: the Windows account can
+change this server (member of Administrators) — accept the risk or use a non-admin account".
+
+#### IT.8.7 Connection test `winrm` (steps and reason codes)
+
+Steps `resolve`, `connect`, `tls`, `auth`, `identify` (authenticated WS-Man `Identify`: product vendor / version),
+`query` (one `Win32_OperatingSystem` enumerate), `privileges`. `200` with the steps, `about` (`{caption, version,
+product_type}` read from `Caption`, `Version`, `ProductType`; `product_type` 1 / 2 / 3, else `null` — the bind
+preview's names; owner fix 2026-12-07, the test sent the WMI names before), `privileges: PrivilegeReport`, `certificate_sha256`; `502 winrm_error` with `details[0] = {step,
+steps, certificate_sha256, reason, message_l10n}` (the S2 shape). Reasons: `ip_address_kerberos`, `kdc_unreachable`,
+`clock_skew`, `kdc_required_with_sso` (IT.8.3), `spn_unknown` (KDC: server not found in database), `realm_unknown`, `ntlm_disabled`,
+`http_not_allowed`, `basic_needs_https`, `auth_failed`, `access_denied` (WinRM refused: not in Remote Management Users),
+`wmi_access_denied` (namespace ACL), `envelope_too_large`, `tls`, `unreachable`, `timeout`, or `null`. Nothing is
+stored; the stored-secret rule applies.
+
+#### IT.8.8 AD computer import (design § 6.5 item 2)
+
+- **Source:** a domain controller the admin names (host, checked by `netguard` at request time and by the egress guard
+  at connect), **LDAPS (636) or StartTLS (389) only** (protection; plain LDAP refused), TLS verify / CA / pin as
+  `tlspin`; bind = **simple bind with the `winrm` credential's UPN** (`user@realm`) over that TLS (ldap3, already a
+  dependency — the same identity a domain user may use to read computer objects; NTLM and SASL binds are not used:
+  ldap3's NTLM needs MD4, which current OpenSSL builds disable). Only `kerberos` / `ntlm` / `basic` credentials with a
+  password qualify.
+- **Read:** paged search (`infra_ad_import_page_size`) under a base DN (the user picks an OU from an OU tree read the
+  same way) of `(&(objectCategory=computer)(objectClass=computer)<filter terms>)`; attributes `name`, `dNSHostName`,
+  `operatingSystem`, `operatingSystemVersion`, `userAccountControl`, `lastLogonTimestamp`, `distinguishedName`,
+  `objectGUID` — nothing else (the F0 LDAP deny-list applies). Filter terms typed: OS contains "Server" (default ON),
+  skip disabled (UAC bit 2, default ON), skip stale (`lastLogonTimestamp` older than N days, default 90), name RE2
+  applied locally. All values escaped by RFC 4515 in our code. At most `infra_ad_import_max` objects per preview; more
+  → `capped: true` with the count, "narrow the OU or the filter" — never a silent cut.
+- **Preview** (nothing stored): per computer the proposed device (name, host = `dNSHostName`; a computer **without** `dNSHostName` is still proposed `create` with its computer name as the host, resolved through the server's DNS search domain — b1df793; the preview shows that host so the admin can choose `skip`), match against existing
+  devices (by DNS name, else name; ambiguous never linked — the S1 host-preview rules), proposed action `create` /
+  `link` / `skip`.
+- **Import:** into a chosen group, with chosen templates bound **with their defaults and no per-device dry run** (as built in c940da6, the S1 host-import rule: a dry run against up to 100 servers per transaction would hold the import for minutes; each binding's product version is detected at its first collection, and a query a server denies shows on that binding as usual), ≤ 100 devices per
+  transaction (the S1 rule), audited `infra_servers.ad_import` (counts, OU, filter — no credential). Devices get
+  `infra_kind = server`. The import is one-off (no sync); re-running it offers only what is not a device yet.
+
+- **Second source (lead, 2026-12-04): the AD login settings' connection** (`source: "login_settings"`): their
+  servers (or DNS SRV of their domain), TLS, bind account and stored password, through the login code's own connection
+  helper (`auth/ldap.py`, called, not changed). The request carries no connection field at all, so the stored login
+  password can reach **only** the login settings' own servers (the stored-secret rule, api.md). Availability is read by
+  the wizard from `GET /api/discovery/ad-import/sources` (admin; no bind identity in it).
+
+#### IT.8.9 Server page (frontend; F0 skeleton)
+
+Header strip: OS caption and version with the support badge, last boot / uptime, pending-reboot badge, collection
+state of `winrm` (or its blocked / failed step). *Logs* tab: `infra_vendor_event` rows of the device (24 h default,
+filters level / log / source), from the existing events endpoint. *Views*, *Bindings*: generic. Privilege card
+(accept / withdraw) as S2's cluster card. AD import dialog under Discovery.
+
+#### IT.8.10 Simulators
+
+- **WS-Man simulator** `tests/sim/winrm/` (S3-Q0), standard library + gssapi / pyspnego already needed by the
+  product: HTTPS (test CA) and HTTP listeners; auth Basic, NTLM (pyspnego acceptor with a test credential file),
+  Kerberos (gssapi acceptor with the `HTTP/<name>` keytab from `tests/sim/kdc/setup_kdc.sh`), client certificate;
+  HTTP message encryption (the IT.8.12 framing: gssapi `wrap_iov` / `unwrap_iov` for Kerberos, pyspnego for NTLM); `Identify`, `Enumerate` with WQL (a small evaluator for the WHERE
+  forms our builder emits — eq / ne / lt / gt / le / ge / LIKE prefix / OR lists), `Pull` with `MaxElements`,
+  `Release`, `Invoke` of the catalog methods (registry fixtures, `CheckAccess` answers per profile); every other
+  action → a SOAP fault **and** a log line (the "never sent" assertion). Fixtures per version **2016 / 2019 / 2022 /
+  2025** (and a 2012 R2 and a Windows 11 `ProductType 1` fixture for the best-effort cases), synthetic and marked so in
+  `README.md`; profiles `nonadmin` (read OK), `local_admin` (UAC-filtered: CheckAccess denied, member of
+  Administrators), `domain_admin` (CheckAccess granted), `no_wmi_acl` (`0x80041003` on `root\cimv2`), `no_rmu`
+  (WinRM 401 / AccessDenied); faults: envelope too large, slow, invalid class, cleared event log, oversized answer,
+  DOCTYPE in a reply.
+- **KDC:** the existing `tests/sim/kdc/setup_kdc.sh` gains a `winrm` principal set (`HTTP/winrm.example.test`, user
+  `svc-read`) — additive; skipped with a reason when `krb5kdc` is missing (exit 3, as today).
+
+#### IT.8.11 Limits and settings (data-model § [infra-S3] Settings keys) — every limit a setting with a reason
+
+`infra_winrm_https_only`, `infra_ntlm_allowed`, `infra_winrm_block_excess_privileges` (Protections);
+`infra_collect_threads_winrm` (automatic; Kerberos ticket and gssapi calls are synchronous),
+`infra_winrm_max_envelope_bytes`, `infra_winrm_max_elements`, `infra_winrm_privilege_check_interval_s`,
+`infra_eventlog_lookback_s`, `infra_winrm_perf_timeout_s` ([win-preview]: the minimum timeout of a `perf_counter` query; a larger template value is kept), `infra_ad_import_page_size`, `infra_ad_import_max` (Limits). Reused: response / row caps,
+set ceilings, vendor events cap, back-off keys.
+
+#### IT.8.12 Dependencies and the authentication paths (revised 2026-12-04, QA finding, lead ruling option (b))
+
+**QA finding:** pyspnego 0.12.4 cannot do Kerberos, or Negotiate with Kerberos, without the separate Python `krb5`
+package (`spnego/_gss.py` imports `gssapi` and `krb5` together). **Ruling:** the WinRM Kerberos path is written on
+**raw `gssapi`**; pyspnego stays for NTLM (pure Python) and for SSPI on the native Windows install. **No new native
+dependency**: neither `krb5` (pykrb5) nor anything beyond what the image and installers already carry.
+
+| Package | Version | Licence | Where |
+|---|---|---|---|
+| `pyspnego` | **0.12.4** (2026-10-06; 0.13.0 of 2026-12-02 is taken once ≥ 2 weeks old) | MIT | **main dependency** `"pyspnego>=0.12.4,<1"` (pure Python, needs `cryptography`, present; on Windows `sspilib` 0.6.0, MIT). Used only for NTLM and Windows SSPI; imported lazily by `infra/winrm/ntlm.py` |
+| `gssapi` | 1.12.0 (as SSO) | ISC | **unchanged**: the existing optional extra `kerberos`, built in the Docker image and by the native Linux installer when the system has MIT krb5 development files (the installer warns otherwise, design § 2.11); imported lazily by `infra/winrm/gss.py` only |
+
+**Which path handles what.**
+- The **credential's `auth` decides the mechanism, never the server's offer**; there is no automatic fallback from
+  Kerberos to NTLM (a Kerberos failure is reported with its reason, never silently downgraded — the downgrade would also
+  defeat `infra_ntlm_allowed`).
+- **`kerberos`, Linux / container:** `gssapi.SecurityContext(name=HTTP@<spn host>, mech=SPNEGO, usage=initiate,
+  flags=mutual | sequence | confidentiality | integrity)` with the SPNEGO mech list restricted to krb5
+  (`gssapi.raw.set_neg_mechs`, MIT ≥ 1.13 — present in every supported image / distribution, **unverified** per
+  distribution; where it is missing the context uses the bare krb5 mech OID instead, still under the `Negotiate`
+  scheme, which Windows accepts — **unverified**, simulator + stop). Sent as `Authorization: Negotiate <token>`; if the
+  server's `WWW-Authenticate` offers only `Kerberos`, the same token goes under `Kerberos`. When the server offers
+  `Negotiate` **and** `Kerberos` (the WinRM default), `Negotiate` is used. The server's final token (mutual
+  authentication) is verified before any reply is trusted. Credentials: password → `acquire_cred_with_password` into a
+  `MEMORY:` ccache (MIT extension); keytab → `acquire_cred_from` with the materialised keytab (IT.8.3).
+- **`kerberos` / `service_identity`, native Windows:** pyspnego's SSPI provider (`protocol="kerberos"` /
+  `"negotiate"` with the krb5 package not involved — SSPI is Windows' own), same scheme rules.
+- **`ntlm`:** pyspnego `protocol="ntlm"` (pure Python), sent under `Negotiate` (Windows accepts raw NTLMSSP there);
+  only while `infra_ntlm_allowed` is ON. Its import never reaches pyspnego's Kerberos module (test: NTLM works with
+  `gssapi` and `krb5` both hidden).
+- **`basic`, `certificate`:** no GSS library at all.
+
+**Kerberos not available** (no `gssapi` — e.g. a native Linux install built without the extra — or `gssapi` without
+the password extension for a password credential):
+- the collection fails at **`error_step: auth`, `error_class: not_installed`** (never counts for back-off), message
+  en "Kerberos is not available in this installation: the Python package gssapi (the 'kerberos' extra) is missing —
+  install it, or use NTLM, a client certificate or Basic over HTTPS" / he "Kerberos אינו זמין בהתקנה זו: חבילת
+  ה-Python ‏gssapi (התוספת 'kerberos') חסרה — יש להתקין אותה, או להשתמש ב-NTLM, באישור לקוח או ב-Basic על גבי HTTPS";
+  for the missing password extension: "…this system's Kerberos library cannot obtain a ticket from a password; use a
+  keytab" (reason `password_extension_missing`);
+- the connection test fails at step `auth` with reason `kerberos_not_installed` / `password_extension_missing`;
+- `GET /api/infra/kinds` → `capabilities.winrm_kerberos: {"available": bool, "reason": "gssapi_missing" |
+  "password_extension_missing" | null}` (next to `winrm_service_identity`), so the credential form says it before a
+  save; saving a `kerberos` credential is still allowed (the install may be fixed later).
+
+**HTTP with message encryption (MS-WSMV § 2.2.9.1 framing)** — only on `transport: http` with the protection
+`infra_winrm_https_only` OFF; built in `auth.py`, the same for both mechanisms except the protocol string:
+- HTTP header `Content-Type: multipart/encrypted;protocol="application/HTTP-Kerberos-session-encrypted";boundary="Encrypted Boundary"`
+  (NTLM: `application/HTTP-SPNEGO-session-encrypted`); the body:
+  ```
+  --Encrypted Boundary\r\n
+  \tContent-Type: application/HTTP-Kerberos-session-encrypted\r\n
+  \tOriginalContent: type=application/soap+xml;charset=UTF-8;Length=<plaintext byte length>\r\n
+  --Encrypted Boundary\r\n
+  \tContent-Type: application/octet-stream\r\n
+  <uint32 little-endian length of the signature><signature><encrypted SOAP bytes>
+  --Encrypted Boundary--\r\n
+  ```
+- **Kerberos:** `gssapi.raw.wrap_iov(ctx, [HEADER (allocate), DATA (the SOAP bytes), PADDING (allocate)],
+  confidential=True)`; the signature = the HEADER buffer; the encrypted part = DATA followed by PADDING (empty for the
+  AES enctypes Windows uses; an RC4 key — refused unless the KDC still issues it — would carry padding). Reply:
+  split at the length prefix, `unwrap_iov([HEADER, DATA])`, then check the decrypted length equals `OriginalContent`'s
+  `Length` (mismatch → `error` "encrypted reply length mismatch"). The context must have been established with
+  confidentiality; a server that answers a plain body on an encrypted request → `error` (never accepted).
+- **NTLM:** pyspnego's `wrap_winrm` / `unwrap_winrm` give the same signature / data split; the framing is ours.
+- The framing is **unverified** against Windows (taken from MS-WSMV and the MIT-licensed pypsrp implementation as
+  reference, code not copied); the simulator implements it independently from the same text, and the stop (S3-Q3)
+  checks one encrypted HTTP collection when the owner's servers have an HTTP listener.
+
+Not used: `pypsrp` (synchronous on `requests`), `pywinrm`, `impacket`, `krb5` / pykrb5 (QA ruling: no new native
+dependency).
+
+#### IT.8.13 Open technical questions (not product questions)
+
+1. `StdRegProv.CheckAccess` evaluated with the remote caller's token on every supported version (simulator cannot
+   prove it; stop).
+2. `Win32_NTLogEvent` cost on large logs with `RecordNumber > N` filters (WMI may scan the log); if slow, the event
+   query interval rises and `max_rows` falls — stop measurement.
+3. Operational (crimson) channels (`Microsoft-Windows-*/Operational`) are **not** in `Win32_NTLogEvent`; S4's cluster
+   events need another path (e.g. `MSFT_*` classes or a cmdlet) — recorded for the S4 contract.
+4. Whether `Identify` answers unauthenticated on default listeners (design § 6.5) — used only by discovery later.
+5. MIT krb5 re-reading the composed `krb5.conf` for new contexts after a rewrite (test against `tests/sim/kdc`).
+6. `DelayedAutoStart` on `Win32_Service` (Server 2016+?) and its absence on 2012 R2 (best effort).
+
+#### IT.8.14 Work breakdown
+
+`docs/dev/infra-s3-plan.md` (S3-M, S3-01 … S3-12, S3-F1 … F5, S3-Q0 … Q4, S3-D1, S3-AR). Migration **`0037_infra_windows`**
+(provisional, after `0036_infra_netapp`). Done criteria: IT.4 + S1 / S2 additions; nothing under `netmon/infra/winrm/`
+imports the database layer; the WS-Man request log of every test shows only the allowed actions.
+
+### IT.9 [infra-S4] Windows Server Failover Clustering
+
+Tag **[infra-S4]**. Design: infra-monitoring.md § 2.4 (Hyper-V and failover clusters), § 3.5 (`member_of`), § 4.2
+(service device), § 4.5 ("collected once"), § 4.7 (Failover Cluster row), § 4.7.4, § 6.1, § 7.5, § 8, § 10.1 row S4,
+§ 11 / § 12 (cluster rows); S1 decisions 2 and 4 (applied by analogy, see owner items), S3 (IT.8). Data model:
+data-model.md § [infra-S4]; API: api.md § [infra-S4]; tasks: `docs/dev/infra-s4-plan.md`; owner items 14–17 of
+`docs/dev/infra-pending-owner.md` (reversible provisional defaults).
+
+**Feature toggle:** **`infra_servers`** (the WinRM area, OFF by default; the cluster is read with S3's collector and
+credentials, so it cannot run without that area). Design § 9.1 listed "cluster" under virtualization when the cluster
+was part of Hyper-V; revision 2 made it its own template, independent of Hyper-V, so it follows its collector. OFF =
+exactly today; every [infra-S4] endpoint `409 feature_disabled` (`details: [{"feature": "infra_servers"}]`).
+
+**Reuse:**
+
+| Built by | S4 use |
+|---|---|
+| S3 WinRM stack (WS-Man client, auth, `wmi_class`, `event_log`, `infra_winrm_hosts` privilege state, capture tool, simulator) | every cluster read; no new kind, no new library |
+| F0 service device (`infra_kind = service`), bindings, instance sets, rollups, views (`scope=service` = the device and its `member_of` members), `track: event` | the cluster device, its sets, "role moved to another node" events |
+| S1 `infra_relations` `member_of`, the host-device preview rules (match by name / address, ambiguous never linked, create / link / skip), "source object no longer exists" | cluster nodes ↔ server devices |
+| S1-15 forecast | CSV / cluster disk `days_to_full` |
+| S2 / S3 vendor events + `infra_query_cursors` | cluster events from each node's System log |
+| shared privilege state (`infra/privileges`, per device since S3) | each node's own state decides whether it may serve the cluster's queries |
+
+#### IT.9.1 How a cluster is reached: through its member nodes (never the cluster name)
+
+- **Why not the cluster name.** WinRM to the cluster's network name lands on whichever node owns the core group, and
+  a Kerberos ticket for `HTTP/<cluster name>` is encrypted for the cluster name object, which the node's WinRM
+  service cannot decrypt (**unverified**, widely reported — and clusters without an administrative access point, such
+  as many Exchange DAGs, have no name at all). The `root\MSCluster` provider answers the **whole** cluster's state on
+  any member node, so the cluster is read through its nodes.
+- **The cluster device** (`infra_kind = service`) keeps the cluster name (or an address) as its host for display and
+  an optional `ping` sensor; **no WinRM connection is ever made to it**, and it needs no credential of its own.
+- **Collection node.** The binding's ordinary queries run in **one member node's** WinRM job: the first node in the
+  binding's **node order** (default: the preview's order, editable) whose (device, `winrm`) collection is usable — not
+  blocked by its privilege state, not in back-off, reachable. On a connect / TLS / auth / timeout failure the job
+  moves to the next node at once (same job deadline); a failed node is skipped for `infra_cluster_node_retry_s` (an
+  in-memory clock — a restart retries every node; `node_failures` is stored for display only). A node that fails only
+  because it has **no usable credential** gets no retry time: it is asked again at the next pass, and each member
+  node's credential is resolved afresh at every pass (owner's DAG recheck, 2026-12-08). All nodes unusable → the
+  cluster's collection fails with each node's reason listed ("node1: authentication failed (paused 1 h); node2:
+  unreachable …"); when every node lacks a credential the failure is `auth` / `no_credentials` (as for a single device,
+  never a back-off). A cluster with **no enabled member node** is not collected: its sensors and status sensor read
+  unknown "No data yet: the cluster has no enabled member node to collect through". The node's own credential and privilege state apply — a node whose (device, `winrm`) state
+  is `blocked`, or whose account has unaccepted excess rights while the protection is ON, never serves cluster queries
+  (S1 decision 4 holds per node). A failure **inside a cluster pass does not count toward the node's own
+  authentication back-off** (only the node's own jobs count), and the cluster device never counts one; a node already
+  in back-off from its own jobs is skipped (runtime rules 2–3, 7a5c911). The cluster pass runs **no privilege check of
+  its own**: each node's check runs in its own `windows_server` jobs. The cluster device's collection state
+  mirrors the serving node's with "via node <name>" (the S1 via-binding pattern).
+- **`each_node` queries** (new schema-2 key, IT.9.3): run in **every** member node's own job (each node's own
+  session); used for what exists per node only — the node-local System log (cluster events) and the cluster service
+  state. Rows gain the field `node` (the node device's name); cursors are kept per node. One **merged** result per
+  pass (every node's rows); a node that failed only its `each_node` query makes the pass `partial`, its name in the
+  query's message (runtime rule 5).
+- **Planner** (`collector/runtime.py`): a cluster binding contributes its ordinary queries to the collection node's
+  job and its `each_node` queries to every member node's job (the S1 rule "queries of one target ride one job", in the
+  other direction); results carry the cluster `binding_id`, so the writer attributes them to the cluster.
+
+#### IT.9.2 What is read (`root\MSCluster`; every class / property **unverified** per Windows version — simulator fixtures per version + the stop)
+
+| Query | Class / source | Fields (headline) | Becomes |
+|---|---|---|---|
+| `os` | `Win32_OperatingSystem` on the collection node | `Version`, `ProductType`, `Caption` | version probe (S3 ranges, IT.8.5) |
+| `cluster` | `MSCluster_Cluster` | `Name`, `Fqdn`, `QuorumType`, `ClusterFunctionalLevel` (2016+) — **denied as a whole to a `Grant-ClusterAccess -ReadOnly` account** (owner's 3-node cluster, 2026-12-07: "The WMI provider returned an 'access denied' error"; `-Property Name` alone is denied too); query status `denied` with its own `grant` text | the bind only (`about`, `infra_cluster_sources` facts) when readable; **no sensor, set or rollup** (so never collected). Read-only: the bind derives what it can — name = the cluster device's (preview), quorum type = the core witness resource's type (`File Share Witness`, `Cloud Witness`, `Disk Witness`, or `No witness (node majority)`), FQDN / functional level `null`; a created node's DNS suffix comes from the seed's (else the cluster device's) DNS name |
+| `nodes` | `MSCluster_Node` | `Name`, `State` (−1 unknown, 0 up, 1 down, 2 paused, 3 joining), `NodeWeight`, `DynamicWeight`, `NodeDrainStatus`, `NodeHighestVersion` | set `nodes` (sensor per node), member matching |
+| `groups` | `MSCluster_ResourceGroup` | `Name`, `State` (−1 unknown, 0 online, 1 offline, 2 failed, 3 partial online, 4 pending), `OwnerNode`, `GroupType` (CLUSGROUP_TYPE: 1 cluster group, 2 available storage, … 111 virtual machine, …; 124 = the cluster-internal "User Manager Group" of Server 2025, undocumented), `IsCore`, `Priority` | set `roles` (sensor per role by the auto-add rules, owner item 16; GroupType 124 excluded unless the param `include_internal_roles`, off — v3, owner's recheck), `track: event` on `OwnerNode` → "role SQL01 moved from node1 to node2" |
+| `resources` | `MSCluster_Resource` | `Name`, `Type`, `State` (−1 unknown, 0 inherited, 1 initializing, 2 online, 3 offline, 4 failed, 128 pending, 129 online pending, 130 offline pending), `OwnerGroup`, `OwnerNode`, `CoreResource` | set `resources` attributes-only; rollups `resources_failed`, `witness_not_online` (core resources of a witness type) |
+| `networks` | `MSCluster_Network` | `Name`, `State` (−1, 0 unavailable, 1 down, 2 partitioned, 3 up), `Role` (0 none, 1 cluster only, 2 client only, 3 cluster and client), `Address`, `AddressMask` (the subnet; v3) | set `networks`; rollup `networks_not_up` (role ≠ 0) |
+| `interfaces` | `MSCluster_NetworkInterface` | `Name`, `Node`, `Network`, `State` (−1 unknown, 0 unavailable, 1 failed, 2 unreachable, 3 up) | set `interfaces`; rollup `interfaces_failed` |
+| `disks` | `MSCluster_DiskPartition` | `Path`, `VolumeLabel`, `TotalSize`, `FreeSpace` (MB), `VolumeGuid` | set `disks` (sensor per disk / CSV: `used_pct` 85 / 95, `free`, `days_to_full`); 0 rows on a cluster without shared storage (an Exchange DAG) is expected |
+| `csv_state` | `MSCluster_ClusterSharedVolume` (`Name`, scalar state properties only; the embedded `SharedVolumeInfo` is a data object our kind never flattens) | **unverified** which scalar properties carry the redirected / fault state; a version without them answers `not_present` for this query only | rollup `csv_redirected` where readable |
+| `cluster_service` (`each_node`) | `service_state` `ClusSvc` | `State`, `StartMode` | rollup `cluster_service_stopped` (+ channel `visible`: nodes where ClusSvc is listed, warning below 1). `Win32_Service` omits a service whose **own** security descriptor gives the account no read ACE — 0 rows, no fault (owner's DAG preview, finding 3); the bind preview then says so with the `sc.exe sdset ClusSvc` fix (read-access guide § 8) |
+| `cluster_events` (`each_node`) | `event_log` **System**, `sources: [Microsoft-Windows-FailoverClustering]`, types error + warning | — | sensor `cluster_events` + vendor events (prefix `Cluster`, subject = node). 0 rows in a preview is normal on a healthy cluster (first look-back `infra_eventlog_lookback_s`, 900 s); without *Event Log Readers* the System log also answers 0 rows, silently |
+
+**Cluster events — decided (read-only).** The operational channel `Microsoft-Windows-FailoverClustering/Operational`
+is **not** read: `Win32_NTLogEvent` covers classic logs only, and the other ways (WS-Man `Subscribe` to the
+`MSCluster_Event*` notification classes, `Get-WinEvent` through PowerShell) are a subscription or a shell — both
+outside the read-only operation set of IT.8.2. The cluster service writes its significant events (resource failures,
+node removal, quorum loss, network loss) to the classic **System** log with source
+`Microsoft-Windows-FailoverClustering` on the node where they happen (**unverified** that every event of interest is
+mirrored there — the stop compares both); so S4 reads System on **every** node (`each_node`), filtered to that source.
+
+#### IT.9.3 Schema-2 additions (additive; S4-01)
+
+- `queries[].each_node: true` — only in templates with `applies_to: [service]` and `requires.source: winrm`
+  (`each_node needs a cluster template`); run per member node (IT.9.1); rows gain `node`; a `cursor` is stored per node
+  as `query_id` `<query id>@<node device id>` (`infra_query_cursors.query_id` widened to 64).
+- `template.members: {query: <query id>, key: <field>, match: name}` — names the query whose rows are the member nodes
+  (S4: `nodes`, field `Name`), so the runtime and the node preview know them; at most one per template.
+- **`facts: [{fact, query, op: rows}]`** (S4-04, 305ed05): code-known fact names (`schema2.FACT_NAMES`, today
+  `cluster_member`, `sql_host_info`, `sql_ag_listeners` — the last two declared by `mssql_instance` v2, B6 c9ad096); `infra/bindings/facts.py` `facts_from(declared, results, previous)` returns the new
+  `detected_facts` or `None` when nothing changed; only an ok, not-truncated result sets a fact (rows > 0 → true,
+  0 → false); error / timeout / denied / not_present / unsupported_version / truncated / not run keep the previous value
+  and never flip it to false; the planner runs fact queries every 3600 s even when no sensor uses them. Normative text:
+  data-model § [infra-S4] Schema-2 additions; the binding snapshot (§ IT.3.6) carries `facts` / `members` only when
+  declared.
+- Nothing else; per-class numeric states use the existing `value_map`.
+
+#### IT.9.4 Nodes ↔ devices (`member_of`)
+
+- **Bind preview** (`cluster` block): the admin picks a **seed node** — a device with a usable `winrm` credential that
+  is a member (`MSCluster_Cluster` readable there; else `422 seed_not_cluster_node`). The preview reads the cluster
+  once through it and lists every node with its match to an existing device — **by name only** (`MSCluster_Node` has no
+  address; DNS name / short name compared case-insensitively; ambiguous never linked), proposed `link` / `create` /
+  `skip`. Created node devices get `infra_kind = server`, the chosen group, `host` = the node name plus the cluster's
+  DNS suffix when known, and **optionally** a `windows_server` binding **with its defaults and no per-device dry run**
+  (as the AD import; S4-06, 3aa257a) — their WinRM credential is inherited from the group as usual (nothing copied).
+  The cluster records which devices it **created** (`created_nodes`) so an unbind's delete / pause touches only those.
+- **Relations:** each linked / created node device gets `member_of` → the cluster device (`to_device_id`; source
+  **`winrm`** — the `infra_relations.source` CHECK gains it). `scope=service` views of the cluster show its members.
+- **Later changes** (announced once each, `node_notices`; only after the first confirm): a node added to the cluster later → one `infra_sync` event and a "new node" line on the cluster
+  card with "add / link" (owner item 14 provisional default: **not** created automatically); a node evicted → the
+  `member_of` row is kept with the node marked "no longer a member" (the device is never deleted or paused
+  automatically; keep / unlink is the user's choice), mirroring S1's "source object no longer exists".
+- **No dependency change:** nodes do not depend on the cluster device; a cluster role does not get a parent.
+
+#### IT.9.5 Excess rights for a cluster account
+
+Per node, the S3 check stands (registry write access, privileged local groups). **In addition** (S4-02), **in that
+node's own privilege check** (its `windows_server` jobs — the cluster pass itself runs none, runtime rule 3), a member
+node reads the cluster's security descriptor (`MSCluster_Cluster.Security_Descriptor`, a byte array —
+**unverified** property name per version) and parses it in pure code: an ACE granting the account (by its SID, read
+once from `Win32_UserAccount` with an exact `Domain` + `Name` filter) **full** cluster access → an excess entry
+`cluster full access` on the **collection node's** privilege state (so it blocks there and, by the rule of IT.9.1, the
+cluster is read only by a node whose state allows it — with full cluster access granted cluster-wide, every node then
+blocks until accepted; acceptance per node, S3 bulk accept). Nested group grants are not resolved (no token there):
+read-only access granted through a group is the expected setup; full access through a group is reported only as the
+note `cluster_access_via_group_unknown`. Unreadable → note `cluster_access_unknown` (warning-free: the node-level
+check already decided).
+
+#### IT.9.6 Template `windows_failover_cluster` (`templates/library/microsoft/`)
+
+`schema: 2`, `requires: {source: winrm, feature: infra_servers}`, `applies_to: {infra_kind: [service]}`, `members:
+{query: nodes, key: Name, match: name}`, `version_probe` and `supported_versions` exactly as `windows_server`
+(IT.8.5; the cluster feature follows the OS lifecycle), plus attribute `functional_level` (mixed-version clusters
+during a rolling upgrade show it; the version is the **collection node's** — the cluster card lists each node's OS
+version from its own `windows_server` binding when present). Variants `>=6.3` (classes since 2012 R2, best effort
+there). Sensors: `quorum` (`availability: true`; from `MSCluster_Node`, readable read-only: `readable` = nodes listed, `node_votes` = Σ `DynamicWeight`, `configured_votes` = Σ `NodeWeight`; the witness state is the rollup `witness_not_online`; dynamic quorum on/off, the witness's own vote and the functional level are `MSCluster_Cluster` properties, not read — owner's DAG preview, template v2), `cluster_events`
+(counts per collection: warning ≥ 1 by default, owner item 15). Sets / rollups as IT.9.2. Views: `nodes`, `roles`
+(sorted by status), `resources`, `networks`, `interfaces`, `disks`. Dashboard **"Failover cluster"**: values (nodes
+not up, roles failed, witness, resources failed), tables (nodes, roles with owner node, disks with days to full,
+networks), last cluster events.
+
+#### IT.9.7 Settings (every limit a setting with a reason)
+
+`infra_cluster_node_retry_s` (300, 60–86 400): "a node that failed to serve the cluster's queries is tried again after
+this time; meanwhile the next node in the order collects". No node cap: Windows limits a cluster to 64 nodes
+(**verified**: Microsoft's failover-clustering scale limits — recollection, marked **unverified** until re-read), and
+the preview creates only what the admin confirms; the existing set ceilings apply to roles / resources.
+
+#### IT.9.8 Simulator, capture
+
+- **WS-Man simulator** (S4-Q0, additive to S3-Q0): namespace `root/MSCluster` with the classes of IT.9.2, **one
+  cluster model shared by N simulator instances** (one per node, each on its own 127.0.0.x address and port, a JSON
+  state file) so a failover (`groups[].OwnerNode` change), a node down (that instance refuses connections), a
+  paused node, a failed resource and a lost witness can be scripted; each node's own System log with
+  FailoverClustering events; profiles: cluster read granted, no cluster access (`0x80041003` on `root\MSCluster`
+  only), full cluster access in the security descriptor; fixtures per OS version (2016 / 2019 / 2022 / 2025, plus a
+  2012 R2 best-effort one), synthetic and marked so.
+- **Capture** (S4-Q4): `netmon infra-capture` on a cluster binding captures every node's answers (per node), with the
+  S3 sanitising (node, cluster, domain, role and resource names, SIDs, GUIDs, paths, addresses replaced consistently
+  across nodes) and the security-descriptor bytes dropped.
+
+#### IT.9.9 Open technical questions
+
+1. Kerberos to the cluster name (CNO) — confirms the "through the nodes" choice; tried at the stop for information.
+2. Which scalar `MSCluster_ClusterSharedVolume` properties carry the redirected / fault state per version.
+3. Whether every significant operational-channel event has a System-log counterpart.
+4. `Security_Descriptor` property name and format per version; whether a read-only cluster user may read it —
+   **answered (no)**: the whole `MSCluster_Cluster` class is denied to a read-only cluster account (owner's
+   cluster, 2026-12-07), so the expected setup always gets the note `cluster_access_unknown`.
+5. `ClusterFunctionalLevel` values per version (rolling upgrade).
+
+#### IT.9.10 Work breakdown
+
+`docs/dev/infra-s4-plan.md` (S4-M, S4-01 … S4-08, S4-F1 … F4, S4-Q0 … Q4, S4-AR). Migration **`0038_infra_cluster`**
+(provisional, after `0037_infra_windows`).
+
+### IT.10 [infra-S5] SQL Server
+
+Tag **[infra-S5]**. Design: infra-monitoring.md § 2.7 (MS SQL Server), § 4.4 (`sql_query`, R2), § 4.5 ("collected
+once"), § 4.7 (SQL Server row), § 4.7.5, § 8.3, § 10.1 row S5, § 11 (version **unconfirmed**). Plan and tasks:
+`docs/dev/infra-s5-plan.md` (accepted: b946364, be6d86d, cf4846a). Data model: data-model.md § [infra-S5]; API: api.md
+§ [infra-S5]. Owner items 19–23 (`infra-pending-owner.md`): their provisional defaults are **settings** here (IT.10.11),
+so an answer is a settings change.
+
+**Feature toggle:** the existing area **`infra_applications`** (OFF by default; design § 9.1 lists `sql_query` there).
+OFF = exactly today: no SQL connection, no privilege check, no AG device; stored rows kept; every [infra-S5] endpoint
+`409 feature_disabled` (`details: [{"feature": "infra_applications"}]`); the credential kind `db` is written only
+while the area is ON (per-kind gate, `KIND_FEATURE["db"] = "infra_applications"`).
+
+**Reuse:** F0 collector / writer / back-off / status sensor, sensor type `db_query`, source `db` (since F0); F0
+`sqlcheck` (shipped, tested); S2 / S3 credential and stored-secret rules; the shared `infra/privileges` state; S3's
+raw-gssapi module (`infra/winrm/gss.py`) for Kerberos; S1-15 forecast; S2-15 cross-binding view matchers (for the FCI
+owner node); S4 cluster template (never re-read); the capture tool.
+
+#### IT.10.1 Package layout
+
+```
+netmon/infra/kinds/sql_query.py   kind registry entry (R2, user_authorable "switch"), field schema, describe / grant
+netmon/infra/sql/                 collector code (no database; import-rule test)
+  client.py                       the ONLY module importing pytds (lazily) → NotInstalled
+  session.py                      one connection per query; session settings; caps; error sanitising (NL-3)
+  tls.py                          TLS inside TDS: verify / CA / pin checked before LOGIN7 (IT.10.3)
+  connect.py                      egress-checked addresses, try-each-on-connect-failure (NL-2)
+  browser.py                      optional SQL Browser (UDP 1434) lookup of a named instance's port
+  auth.py                         SQL login; Kerberos via infra/winrm/gss.py; NTLM via pyspnego; SSPI (native Windows)
+  privileges.py                   pure classification + call plan (IT.10.7)
+  conntest.py                     the `db` connection test
+netmon/infra/sql/store.py, ag.py  database side (privilege rows, AG devices) — B2
+netmon/api/infra_sql.py, netmon/schemas/infra_sql.py
+netmon/templates/library/microsoft/mssql_instance.yaml
+tests/sim/tds/                    TDS stub server (S5-Q0)
+docs/setup/sqlserver-read-access.md (+ .he.md)   the login and its grants (S5-AR)
+deploy/sqlserver-read-access/check-netmon-login.sql   read-only check script; static test
+                                  backend/tests/test_sqlserver_read_access_script.py keeps it read-only
+                                  and in step with privileges.py (S5-AR)
+```
+
+#### IT.10.2 Kind `sql_query` (R2; user-authorable only behind `infra_user_sql_allowed`, OFF)
+
+Fields: `engine: "mssql"` (only value in S5; `postgres` / `mysql` later), `database: <identifier ≤ 128> | {param} |
+null` (null = the login's default database; an identifier is validated, never interpolated: the session switches
+context through the TDS login's database field or our own quoted `USE [x]` sent by code), `statement: <text>`,
+`columns: {<row field>: <result column name>}` (1–32), `max_rows?: 1–infra_query_max_rows`, **`instance?` /
+`port?`** (as built, S5-04: the instance this query reads — a name or a string `{param: key}`; a port or an integer
+`{param: key}`; null = the credential's; one target and one privilege report per (instance, port) in a device's
+session). **`cursor` is refused** (`invalid value: sql_query has no cursor yet`; reversible default — a later slice
+may add it). The statement is plain text **only in shipped files** (or user files while the switch is ON) and must pass
+`sqlcheck.check(statement, dialect="mssql")` — the loader error is the checker's message. No parameter substitution
+into the text except **typed numeric params** written `{param: key}` (validated integer / number, rendered by our
+code); strings never. **Statements reading other sessions' SQL text** (`sys.dm_exec_sql_text`,
+`sys.dm_exec_input_buffer`, `sql_handle`, `most_recent_sql_handle`, …) **are refused in every file**, shipped ones
+included (NL-3; reversible default, as built). `describe` (as built): `SQL (mssql)[ [<database>]] — <first 60
+characters of the statement with literals replaced by ?>` — **no query id**: the kind sees only its fields; the
+safety-summary row (and every other place that names a query) carries the query id beside it (NL-3). `grant_text`: the GRANT the DBA runs (per query, from the template's `grant`).
+
+#### IT.10.3 Connection, TLS, egress (NL-2, normative)
+
+- **NL-2 — egress filter on every connection.** The configured host (and the SQL Browser host) is resolved and every
+  address checked by `util.egress` **at request time** (bind preview, connection test, each job) and **again at
+  connect** (the socket is opened by our `connect.py` to a checked address and handed to pytds — no connect by name
+  inside the library). If a connect attempt **fails** (refused, unreachable, timeout before TLS), the next checked
+  address is tried, in resolver order (the 09c9638 rule). A TLS failure, a pre-login answer or a login failure is that
+  server's answer: no further address is tried, so the password is never sent twice. No checked address / all blocked
+  → `error_step: connect`, `error_class: refused`. The Browser's UDP datagram goes only to a checked address
+  (`open_checked_connection`).
+- **TLS version:** our pyOpenSSL context pins **TLS 1.2** (min = max) in the TDS handshake, as pytds's own context
+  (reversible default, as built in `infra/sql/tls.py`; TLS 1.3 inside TDS 7.x pre-login is not attempted).
+- **pytds 1.17.1 facts (verified by DevOps' source review, be126b1):** TLS requires **pyOpenSSL** (added as a
+  dependency, be126b1); pytds verifies a chain **only against a CA file** (`cafile`), with **TLS 1.2 fixed**, and has
+  **no pinning**; it has **no TDS 8 / strict** encryption.
+- **TLS** (protection: encryption always on). Only `encrypt: "mandatory"` (TDS 7.x pre-login negotiation, TLS inside
+  TDS packets, TLS 1.2). `strict` is refused: at save `422 strict_not_supported`, and a server that accepts only
+  strict / TDS 8 fails at `error_step: tls` with reason **`strict_not_supported`** ("this server requires TDS 8 strict
+  encryption, which the SQL Server client library used by NetworkMonitor does not support"). Encryption "off" / "not
+  supported" by the server → reason `encryption_required`.
+  - **Verify mode** (`verify_tls: true`): pytds gets `cafile` = a CA bundle file our code writes under `<data>/run`
+    (the system trust store plus the credential's `ca_pem`; public certificates only, 0644, rewritten on change).
+  - **Pin mode** (`verify_tls: false` + `pinned_sha256`): no chain check; the pin is ours.
+  - In both modes **our own pyOpenSSL verify callback** checks the server name against the configured host (our own
+    name check: pytds's `validate_host` is **not** used — it crashes on pyOpenSSL 26.4 for SAN-only certificates,
+    verified by QA4's stub tests, `test_infra_tds_sim.py`) and, when set, the SHA-256 pin of the leaf certificate; a failure aborts the
+    handshake, so **the LOGIN7 packet (and the password) is never sent** — the stub's log proves it. SNI / name = the
+    configured host; the socket goes to the checked IP.
+- **We do not call `pytds.connect()`** (as built, B5 b01a23a). Verified pytds 1.17.1 behaviour (QA4,
+  `test_infra_tds_sim.py`): `disable_connect_retry=True` does **not** stop pytds's login retry loop (a failed login
+  would be retried, sending the password again), and login errors other than the first come back as a `TimeoutError`
+  with the server's error number only in `__cause__`. So `infra/sql/session.py` drives pytds's login steps itself
+  (pre-login, TLS, LOGIN7, the login answer) **once**, on **our** egress-checked socket, with our own TLS name / pin
+  check, and maps the server's error number directly (18456 → `auth_failed`). The rules that the earlier
+  "mandatory client settings" stated still hold: no name resolution or connect inside pytds; **explicit `port`
+  always**, pytds's own SQL Browser lookup never used (our `browser.py` resolves a named instance's port first,
+  below); exactly one login attempt; a **routing ENVCHANGE** (read-only routing / redirection to another server) is
+  **refused** — the connection is closed with reason `routing_refused` (it would send the login to a host the egress
+  check never saw); **never `enc_login_only`** (the whole session stays encrypted).
+- Named instances: the query's / credential's `port`; **a named instance without a port needs `use_browser`** (else
+  `error_step: resolve`, reason `instance_not_found`, "this instance needs a port (the binding's port, or the SQL
+  Browser)"; reversible default, as built) unless it is the credential's own instance; `use_browser: true` → **our** one UDP request to 1434 on a checked
+  address (timeout `infra_sql_browser_timeout_ms`) for the instance's TCP port, then the egress-checked TCP connect
+  with that explicit port.
+
+#### IT.10.4 Credentials (`db` node kind) and the stored-secret gate (NL-1, normative)
+
+`{"auth": "sql" | "kerberos" | "ntlm" | "service_identity", "username", "password": secret | null, "realm", "kdc",
+"spn_host", "port": 1–65535 (default 1433), "instance": str | null, "use_browser": false, "encrypt": "mandatory"
+(`"strict"` → `422 strict_not_supported`), "verify_tls": true, "ca_pem", "pinned_sha256"}`. Kerberos: SPN `MSSQLSvc/<spn_host or host>:<port>` (or
+`:<instance>` when the Browser is used — **unverified** which form a named instance registers), ticket via S3's
+`gss.py` (KDC rules of IT.8.3, `kdc_required_with_sso` included). **`netmon/kerberos_conf.py` also collects realms /
+KDCs from `db` credentials while `infra_applications` is ON** (B5); with the infra areas OFF the SSO-only file is
+unchanged (byte-identical, as IT.8.3). NTLM only while `infra_ntlm_allowed`.
+
+- **NL-1 — the stored-secret gate.** Every use of a stored `db` secret goes through `conn_profiles.device_may_use` /
+  `resolve_device`, exactly as the other node-table kinds: the secret goes **only** to a device whose *effective* `db`
+  credential it is. A typed host, another device, or **a change of how the secret travels** — host, port, instance /
+  Browser use, auth method, encryption mode or TLS trust (`verify_tls` / `ca_pem` / pin) differing from the stored
+  credential — needs the secret entered again: `422 secret_required` (`loc: ["body","credentials","password"]`), and
+  **no connection is made**. Applies to the connection test, the bind preview, the AG preview and any lookup.
+
+#### IT.10.5 Read-only by construction (NL-4, normative; data-model § [infra-F0] Safety, "SQL")
+
+1. **The login is the real control**: the setup guide's read-only grants; the excess-rights check (IT.10.7) blocks
+   any login that can change the server (protection ON).
+2. **`sqlcheck`** (dialect `mssql`) runs at template load and **again immediately before each send**, on the exact
+   bytes sent; a refusal never reaches the socket.
+3. **Only catalog statements**: shipped templates; user SQL only behind `infra_user_sql_allowed` (OFF).
+4. **Session discipline**, sent by our code (never template text): `SET LOCK_TIMEOUT <infra_sql_lock_timeout_ms>`,
+   `SET DEADLOCK_PRIORITY LOW`, `SET NOCOUNT ON`; `ApplicationIntent=ReadOnly` at login; one statement per connection;
+   statement timeout `infra_sql_statement_timeout_s`; rows ≤ `infra_query_max_rows`, cells ≤ 1 KiB.
+
+#### IT.10.6 No SQL text or connection secrets outside the request (NL-3, normative)
+
+Logs, events, audit values, exports, capture files, API answers and WebSocket frames never carry: a statement's text
+with its literals, a connection string, the password, or pytds's connection parameters. Statements are named by their
+template **query id** (plus the binding's template digest); `describe` replaces literals with `?`; server error texts
+are sanitised (string and numeric literals cut, ≤ 300 characters, the login name kept; a permission-denied error 229
+keeps its object, database and schema names only when the statement sent names all three itself, and a query's 229 /
+230 message ends with `(query <id>, which reads <db.schema.object>, …)`, the other-database objects of its own
+statement). Shipped queries never read
+`sys.dm_exec_sql_text`, `sys.dm_exec_input_buffer` or `sql_handle` text: blocking rows carry session ids, wait type,
+wait time and database only. A leak test (`tests/test_infra_sql_no_leak.py`) runs the full flow with a password and a
+literal marker and greps every output listed.
+
+#### IT.10.7 Excess rights (S1 decision 4), per instance binding
+
+Read at the connection test, the bind preview, the first connect of a session and every
+`infra_sql_privilege_check_interval_s` (all `SELECT`s, R2 by nature but fixed in code):
+- `IS_SRVROLEMEMBER(<role>)` for `sysadmin`, `serveradmin`, `securityadmin`, `setupadmin`, `processadmin`,
+  `diskadmin`, `dbcreator`, `bulkadmin`;
+- `fn_my_permissions(NULL, 'SERVER')` — excess = any permission outside the **read set**: `CONNECT SQL`,
+  `CONNECT ANY DATABASE` and **every permission whose name starts with `VIEW `** (as built; a reversible default —
+  one prefix rule instead of a list, so the 2022 split names `VIEW SERVER PERFORMANCE STATE`, `VIEW SERVER SECURITY
+  STATE`, `VIEW ANY SECURITY DEFINITION`, `VIEW ANY PERFORMANCE DEFINITION` and any later `VIEW …` permission count as
+  read);
+- per online database, in batches of `infra_sql_privilege_db_batch`: `IS_ROLEMEMBER('db_owner' | 'db_ddladmin' |
+  'db_datawriter' | 'db_securityadmin' | 'db_accessadmin')` and `fn_my_permissions(NULL, 'DATABASE')` beyond
+  `CONNECT`, `SELECT`, `SHOWPLAN` and **every `VIEW …` permission** — including the public defaults present in every
+  database since 2016 (`VIEW ANY COLUMN ENCRYPTION KEY DEFINITION`, `VIEW ANY COLUMN MASTER KEY DEFINITION`) and the
+  2022 split names (`VIEW DATABASE PERFORMANCE STATE`, `VIEW DATABASE SECURITY STATE`) → excess entry `<db>:
+  <permission>`. (A `VIEW` permission reads metadata or state; none can change anything.)
+- **[infra-owner] (owner item 58, decided ב (b); 68b24b14)** in `msdb` only, run after our existing `USE msdb` of the
+  per-database step (statement id **`agent_roles`**): `IS_ROLEMEMBER('SQLAgentUserRole' | 'SQLAgentReaderRole' |
+  'SQLAgentOperatorRole')` (follows nesting) → if any is 1, the **information note `agent_own_jobs`** (the role also lets
+  the login create and run its own Agent jobs, which run with its own rights). Never an excess entry, not in the digest,
+  never blocking. Not sent when `msdb` is skipped by the item-40 rule `infra_sql_privilege_skip_dbs` (no `USE`, no
+  note); a refused or failed read gives no note. Shown in the `db` connection test result and the bind dialog's report.
+Other notes: `database_unreadable: <db>`, `databases_skipped: <count>` (item 40). Each excess entry's en / he text
+(`excess[].privilege_l10n`, api.md [infra-S1] Types) is derived at read time from the stored English entry
+(`infra/privileges/entries.py`, tables in `sql/privileges.py` `ENTRIES`); stored entries and digests unchanged.
+Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_sql_sources`, key
+`binding_id`), protection `infra_sql_block_excess_privileges` (ON). Unreadable → `unknown` (warning only).
+
+#### IT.10.8 Template `mssql_instance` — what is read (every query **unverified** per version: design § 4.7.5 is recollection; the TDS stub fixtures, the nightly containers 2017–2025 and the owner's stop check each)
+
+| Query id | Source | Oldest version (unverified) | Becomes |
+|---|---|---|---|
+| `about` | `SERVERPROPERTY('ProductVersion' / 'ProductLevel' / 'Edition' / 'EngineEdition' / 'IsClustered' / 'IsHadrEnabled' / 'InstanceName' / 'MachineName')` | 2012 | version probe (`parse: dotted`, `edition_field: Edition`, `platform_field: EngineEdition`); facts |
+| `host` | `sys.dm_os_host_info` | 2017 | attribute host OS (variant `>=14.0`; older → "Windows") |
+| `databases` | **one joined query per version variant** (a schema-2 instance set reads one query): `sys.databases` (`name`, `state_desc`, `recovery_model_desc`, `log_reuse_wait_desc`, `is_read_only`, `database_id`) + `sys.master_files` / `sys.dm_os_volume_stats` (size, volume free) + log used % from `sys.dm_db_log_stats` (variant `>=13.0.5026`) or `sys.dm_os_performance_counters` 'Log File(s) Size / Used' (older variant) + `msdb.dbo.backupset` (last `backup_finish_date` per database for `type` D / I / L) | 2008 R2 SP1 (volume stats); log stats 2016 SP2 / older variant | set `databases`: state, size / volume free (`forecast_days`), log used %, backup ages (item 19) |
+| `jobs` | `msdb.dbo.sysjobs` + `sysjobhistory` (last outcome per job, step 0) | all; **skipped on Express** (`EngineEdition` 4) | set `jobs` attributes-only + rollup `jobs_failed` (item 21) |
+| `blocking` | `sys.dm_exec_requests` where `blocking_session_id <> 0` (session id, blocker id, `wait_type`, `wait_time`, `database_id`; **no SQL text**, NL-3) | 2005 | rollup `blocked_sessions` (count, longest wait) |
+| `long_tx` | `sys.dm_tran_active_transactions` + `sys.dm_tran_session_transactions` (begin time, session id) | 2005 | rollup `long_transactions` |
+| `perf` | `sys.dm_os_performance_counters` (Page life expectancy, Batch Requests/sec, Buffer cache hit ratio + base, User Connections) | 2005 | sensor `performance` (per-second counters: `rate` over two samples) |
+| `services` | `sys.dm_server_services` (`servicename`, `status_desc`, `startup_type_desc`) | 2008 R2 SP1 | sensor `services` |
+| `ag_replicas` | `sys.availability_groups` + `sys.dm_hadr_availability_replica_states` (+ `sys.availability_replicas`) | 2012 | set `ag_replicas` (role, `synchronization_health_desc`, connected state) |
+| `ag_databases` | `sys.dm_hadr_database_replica_states` (`synchronization_state_desc`, `log_send_queue_size`, `redo_queue_size`) | 2012 | set `ag_databases` |
+| `ag_listeners` | `sys.availability_group_listeners` (`dns_name`, `port`) | 2012 | the AG device offer (item 22) |
+
+Sets: `databases` (key `name`; sensor per database by auto-add — user databases + `master` / `msdb`, excluding the
+names of `infra_sql_backup_skip_databases` from backup channels; `max` from `infra_sql_database_sensor_max`;
+`missing_policy` `warning` (item 20); channels state, log used %, size, `days_to_full`, `full_backup_age_h`,
+`log_backup_age_h` (log only for FULL / BULK_LOGGED)), `jobs`, `ag_replicas`, `ag_databases`. Thresholds of the backup
+channels are **setting-backed bounds** (IT.10.11): `{setting: <settings key>, param: <integer param key>}`. Dashboard "SQL Server instance".
+
+#### IT.10.9 Topologies
+
+- **Default / named instance:** one binding per instance (`params.instance`; unique `(device, template, instance)`,
+  F0).
+- **FCI:** bound to the instance's virtual network name (the device's host). The **owner node is not read from SQL**
+  (as built, 4f562b5): the instance's one-row set over `about` has a view with `backed_by: {template:
+  windows_failover_cluster, match: cluster_role}` (S2-15 engine). Matcher **`cluster_role`**: source attribute
+  `machine_name` (the VNN) ↔ the S4 cluster binding's `resources` set — the resource of type **`Network Name`**
+  whose name is the VNN or `… (<VNN>)` (the default naming — **unverified** until the owner's stop);
+  case-insensitive, DNS suffix ignored; several → the first by instance id, marked ambiguous. The owner node is that
+  resource's `OwnerNode`, shown as the view column **`backed_by.attr.OwnerNode`** (`backed_by.attr.<name>` may name
+  a WMI property name of the target row) and on the API as `SqlSource.fci_owner_node` (FCI topologies only). One
+  statement per page; the reader's principal visibility (IT.7.12a) joined in; cluster feature OFF or no cluster →
+  null.
+- **Always On AG:** each replica's own binding reads its local `sys.dm_hadr_*`. An **AG service device** (host = the
+  listener DNS name) is offered from a bound replica's `ag_listeners` rows (owner item 22: `infra_sql_ag_device_auto`
+  false = offer, admin confirms; true = created after the first collection that finds it, one `infra_sync` event).
+  Replica devices get `member_of` → the AG device (relation source **`db`**). The AG device has **no binding that
+  connects**: its views are `scope=service` views over the members' sets (each replica's rows once). No TDS connection
+  to the listener is ever made (stub log assertion).
+
+#### IT.10.10 Versions (rule b; Microsoft Lifecycle, verified 2026-12-02 in design § 12; re-read at template version)
+
+`supported_versions` with phases `mainstream` / `extended` (counted), `paid_esu` (not counted, S1 decision 7):
+2025 `>=17.0,<18.0` (major number 17 **verified** from the 2025 container image metadata, DevOps S5-D1) mainstream 2031-01-06, extended 2036-01-06; 2022 `>=16.0,<17.0`
+2028-01-11 / 2033-01-11; 2019 `>=15.0,<16.0` 2025-02-28 / 2030-01-08; 2017 `>=14.0,<15.0` 2022-10-11 (**recollection**)
+/ **2027-10-12**; 2016 `>=13.0,<14.0` extended 2026-07-14 + `paid_esu` 2029-07-17 → best effort; `best_effort_below:
+"13.0"`. Linux editions follow the same table. Azure SQL (`EngineEdition` 5 / 8) is out of scope: best effort, said
+in the preview.
+
+#### IT.10.11 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_sql_block_excess_privileges` | **true** | Protections | a SQL login that can change the server collects nothing until an admin accepts the risk (S1 decision 4); OFF = warning only |
+| `infra_sql_statement_timeout_s` | 30 (1–600) | Limits | longest a monitoring query may run on the server |
+| `infra_sql_lock_timeout_ms` | 5000 (0–60 000) | Limits | a monitoring read gives up instead of waiting on the server's own locks; 0 = never wait |
+| `infra_sql_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the login's rights are re-checked |
+| `infra_sql_privilege_db_batch` | 100 (1–10 000) | Limits | databases checked per call of the per-database rights check |
+| `infra_sql_browser_timeout_ms` | 2000 (100–30 000) | Limits | how long to wait for the SQL Browser's answer |
+| `infra_sql_backup_full_warning_h` | 168 (1–8760) | Limits | **owner item 19 default**: a database whose last full / differential backup is older turns yellow |
+| `infra_sql_backup_full_down_h` | 336 (1–8760; ≥ warning) | Limits | item 19: … turns red |
+| `infra_sql_backup_log_warning_h` | 4 (1–8760) | Limits | item 19: last log backup age (FULL / BULK_LOGGED only) for yellow |
+| `infra_sql_backup_log_down_h` | 24 (1–8760; ≥ warning) | Limits | item 19: … for red |
+| `infra_sql_backup_skip_databases` | `["model","tempdb"]` (≤ 100 names) | Limits | item 19: databases whose backups are never checked |
+| `infra_sql_database_sensor_max` | 500 (1–100 000; clamped to `infra_set_max_instances`) | Limits | **item 20**: databases per instance with their own sensor; the rest are rows covered by rollups |
+| `infra_sql_job_failed_status` | `warning` (`warning` \| `down`) | Limits | **item 21**: status of "jobs whose last run failed"; jobs in a binding's `critical_jobs` param are always `down` |
+| `infra_sql_ag_device_auto` | **false** | Limits | **item 22**: false = an AG device is only offered; true = created automatically with one event |
+
+**Values that follow a setting (how items 19–21's settings take effect without a rebind;** data-model § Schema 2
+`sensors[]`, normative there). A channel bound may be written `{setting: <settings key>, param: <integer param key>}`;
+it is normalised to the **number** (the setting's default) plus `bounds_from: {<bound>: {setting, param | null}}`. At
+evaluation: the per-sensor channel override wins; else the binding's param when set and not null / 0; else the
+setting's current value. Beside it: `max_from: {setting}` on a set (`max` stays an integer), `skip_when: {field,
+in_setting}` on set / rollup channels, `status_from: {setting}` on rollup channels — each only when used.
+`mssql_instance` uses all four: backup bounds (e.g. `warning_max: {setting: infra_sql_backup_full_warning_h, param:
+backup_full_warning_h}`), `databases` `max_from: {setting: infra_sql_database_sensor_max}`, backup channels
+`skip_when: {field: name, in_setting: infra_sql_backup_skip_databases}`, `jobs_failed` `status_from: {setting:
+infra_sql_job_failed_status}`. B5 does the loader, B6 the evaluation.
+
+#### IT.10.12 Simulators
+
+TDS stub `tests/sim/tds/` (S5-Q0; standard library + the product's TLS code under test): pre-login with encryption
+required, TLS inside TDS, LOGIN7 (SQL) and SSPI token exchange (Kerberos via `tests/sim/kdc`, NTLM), SQL batch →
+recorded result sets for **exactly the shipped statements** (a statement outside the catalog → error + violation log
+line), packet log (which address, pre-login / TLS / LOGIN7 / batch); fixtures 2016 / 2017 / 2019 / 2022 / 2025 and
+Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linux containers 2017 / 2019 / 2022 / 2025
+(free dev / test edition; CI only, pinned by digest). AG / FCI only at the owner's stop.
+
+#### IT.10.13 Open technical questions
+
+1. *(answered, be126b1)* pytds needs pyOpenSSL for TLS.
+2. *(answered)* pytds has no TDS 8 / strict: `strict_not_supported`. Open: whether the owner's 2022 / 2025 servers are set to require strict.
+3. Kerberos SPN form for named instances (`:port` vs `:instance`).
+4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version. *(Classification settled: every `VIEW …` counts as read.)*
+5. Every query's oldest version (IT.10.8).
+6. *(answered)* The 2025 major version is 17 (image metadata).
+7. The FCI's `Network Name` resource naming (the VNN or `… (<VNN>)`) per Windows version (owner's stop).
+
+#### IT.10.14 Work breakdown
+
+`docs/dev/infra-s5-plan.md` (NL-1…4 table; S5-01…06, S5-M, S5-07…09, S5-D1, S5-F1…F4, S5-Q0…Q4, S5-AR). Migration
+**`0039_infra_sql`** (provisional, after `0038_infra_cluster`).
+
+### IT.11 [infra-S6] Exchange Server (option A) and management cmdlets (S6b)
+
+Tag **[infra-S6]**. Design: infra-monitoring.md § 2.7 (Exchange / mail flow), § 4.4 (`ldap_read`, `probe`,
+`mgmt_cmdlet`), § 4.5 ("collected once"), **§ 4.6** (management cmdlets; owner decision D9: option A always, option B
+for Exchange only, OFF by default, opted in per organisation), § 4.7.6, § 8.3, § 9.1, § 10.1 rows S6 / S6b, § 11
+(Exchange SE at the owner's site). Plan and tasks: `docs/dev/infra-s6-plan.md` (accepted: bb3894e; stop draft
+d668f5b). Data model: data-model.md § [infra-S6]; API: api.md § [infra-S6]. Owner items 24–29
+(`infra-pending-owner.md`): their provisional defaults are **settings** here (IT.11.13), so an answer is a settings
+change (item 29 is documentation only).
+
+**Feature toggles.**
+- **`infra_applications`** (existing area, OFF): option A — templates `exchange_server`, `exchange_endpoints`,
+  `exchange_org`, kinds `ldap_read` and `probe`, credential kind `ldap` (`KIND_FEATURE["ldap"] =
+  "infra_applications"`).
+- **`infra_mgmt_cmdlets`** (existing toggle `feature_infra_mgmt_cmdlets_enabled`, OFF, design § 9.1): option B —
+  collector `psrp`, kind `mgmt_cmdlet`, credential kind `psrp` (`KIND_FEATURE["psrp"] = "infra_mgmt_cmdlets"`).
+  Option B runs only while **both** toggles are ON **and** the organisation's own opt-in (`cmdlets_opt_in`, IT.11.9)
+  is ON.
+- OFF = exactly today: no LDAP, probe or PSRP connection, no privilege check, no member notice; stored rows kept;
+  every [infra-S6] endpoint `409 feature_disabled` (`details: [{"feature": "infra_applications"}]`; the cmdlets
+  endpoints name `infra_mgmt_cmdlets` when only that one is OFF). With `infra_mgmt_cmdlets` OFF (or the opt-in OFF)
+  after sensors fed by cmdlets exist, those sensors are `unknown` "Management cmdlets are off" / "פקודות הניהול
+  כבויות" (design § 9.1 "stopped; dependent sensors unknown") and **no PSRP connection is made**.
+
+**Reuse:** F0 collector / writer / back-off / status sensor / instance sets / rollups / views; sensor types
+`app_probe` and `win_query` (F0 table: `ldap` → `ldap_read`, `http` → `probe`, `psrp` → `mgmt_cmdlet`); S3's WinRM
+stack (unchanged) for `exchange_server`; S3's `infra/winrm/gss.py`, auth and MS-WSMV encryption framing **imported,
+not edited**; S3's AD-import LDAP connection rules and its `login_settings` second source; S1-15 forecast; S2-15
+cross-binding view matchers; S4's cluster template for the DAG's cluster (never re-read); the S4 member pattern;
+the shared `infra/privileges` state; the S5 setting-backed bounds `{setting, param}`; the capture tool.
+
+**Correction to the plan:** the plan's "source `probe`" for the `probe` kind is the F0 source **`http`** (data-model
+§ [infra-F0] Sensor types already lists `probe (S6)` under `http`): no new source, sensor type `app_probe`.
+
+#### IT.11.1 Package layout
+
+```
+netmon/infra/kinds/ldap_read.py     kind entry (R1, user-authorable), field schema, describe
+netmon/infra/kinds/probe.py         kind entry (R1, user-authorable), modes tcp / tls_cert / smtp / ldap_rootdse / dns
+netmon/infra/kinds/mgmt_cmdlet.py   kind entry (R2, reference_only, never in user files)
+netmon/infra/ldap/                  connect.py (egress-checked sockets, LDAPS / StartTLS, tlspin), filter.py (RFC 4515
+                                    builder), search.py (paged search only), srv.py (DNS SRV of the domain's DCs)
+netmon/infra/probe/                 tcp.py, tls_cert.py, smtp.py, rootdse.py, dns.py
+netmon/infra/psrp/                  transport.py (WS-Man shell client for the Exchange endpoint only), client.py
+                                    (psrpcore runspace; Command objects only), catalog.py (THE allow-list),
+                                    clixml.py (property reduction), privileges.py (Get-Command excess), conntest.py
+netmon/infra/exchange/              org.py (preview, members), join.py (mounted-on join, IT.11.8), store.py (B2)
+netmon/api/infra_exchange.py, netmon/schemas/infra_exchange.py
+netmon/templates/library/microsoft/exchange_server.yaml, exchange_org.yaml
+netmon/templates/library/generic/exchange_endpoints.yaml
+tests/sim/psrp/, tests/sim/ldap/exchange.yaml, tests/sim/winrm/exchange/, tests/sim/smtp_sink.py (QA)
+```
+
+Import rule (test): only `infra/psrp/client.py` and `clixml.py` import `psrpcore` (lazily → `NotInstalled`,
+`source.installed = false`); only `infra/ldap/*` imports `ldap3` for monitoring reads.
+
+#### IT.11.2 Kind `ldap_read` (source `ldap`, R1, user-authorable)
+
+Fields: `naming_context: "configuration" | "domain" | "schema" | "rootdse"`, `base: <relative DN ≤ 512> | ""` (RDN
+syntax checked, values escaped by RFC 4514 in our code; appended to the naming context read from the RootDSE —
+never an absolute DN from the file), `scope: "base" | "one" | "sub"`, `object_class: <identifier>` (required unless
+`naming_context: rootdse`), `filter: [{attribute, op: "eq" | "present" | "ge" | "le" | "bit_and", value?}]` (≤ 8,
+AND-ed; values literals or `{param: key}`; **every value escaped by RFC 4515 in `filter.py`** — no filter text from
+any file), `attributes: [<name>]` (1–32; the F0 LDAP deny-list refused at load and stripped again from every
+answer), `max_rows?` (≤ `infra_query_max_rows`). Paged search (`infra_ldap_page_size`), time limit
+`infra_ldap_timeout_s`; referrals **not followed**; binary attributes returned as hex (GUID / SID formatted).
+`describe`: `LDAP <naming context>/<object class> <query id>`. Rows: one per entry, fields = attributes plus `dn`
+(relative to the naming context).
+
+**Only `search` is ever sent** (plus bind, StartTLS, unbind): `infra/ldap/` has no call of ldap3's `add`, `modify`,
+`modify_dn`, `delete`, `compare` or `extended` (except the StartTLS extended operation inside ldap3's `start_tls`) —
+a static test scans the package (NL-4).
+
+#### IT.11.3 Kind `probe` (source `http`, R1, user-authorable)
+
+Always to the **bound device's own host** (as `http_get`); no credential is ever sent by a probe. `mode`:
+
+| Mode | Fields | What is sent | Rows |
+|---|---|---|---|
+| `tcp` | `port` | a TCP connect, then close | `connect_ms` |
+| `tls_cert` | `port`, `starttls: none \| smtp` | TLS handshake (after SMTP `EHLO` + `STARTTLS` when `smtp`), close | `subject_cn`, `issuer_cn`, `not_after`, `days_left`, `san` (≤ 32, joined), `sha256`, `chain_ok`, `name_ok` — **nothing else** of the certificate |
+| `smtp` | `port`, `starttls: bool` | read the 220 banner; `EHLO <name>` (`HELO` only after a 5xx to EHLO); `STARTTLS` + TLS + `EHLO` again when offered and asked; `QUIT` | `banner_ok`, `banner_ms`, `capabilities` (keywords only, ≤ 32), `starttls_offered`, `tls_ok`, plus the `tls_cert` fields when TLS ran |
+| `ldap_rootdse` | `port`, `security: ldaps \| starttls \| none` | an anonymous base search of the RootDSE (attributes `defaultNamingContext`, `dnsHostName`, `supportedLDAPVersion`, `currentTime` only) | those attributes |
+| `dns` | `name`, `rtype: A \| AAAA \| MX \| SRV \| TXT \| CNAME` | one query **to the device's host as the DNS server** (dnspython, UDP then TCP on truncation) | `rcode`, `answers` (≤ 32), `ms` |
+
+- **SMTP is never used to send mail (NL-4):** `infra/probe/smtp.py` can send exactly `EHLO`, `HELO`, `STARTTLS` and
+  `QUIT` — **never** `MAIL`, `RCPT`, `DATA`, `BDAT`, `AUTH`, `VRFY`, `EXPN`, `ETRN` or `RSET`. A static test asserts
+  the command set; the SMTP sink's log asserts it at run time. The EHLO name is the NetworkMonitor host's FQDN
+  (`socket.getfqdn()`, never a user value). The banner and replies are **not stored** (NL-3): only the fields above.
+- TLS: the handshake goes through `tlspin` (pin / CA checked before any further byte); a probe **reports** a chain or
+  name failure (`chain_ok` / `name_ok` false) instead of failing, because the point is to see the certificate.
+- Every connect is egress-checked (NL-2); response caps `infra_response_max_bytes`; timeout `infra_probe_timeout_s`.
+- The end-to-end **mail-flow** probe (design § 2.7, sends mail) is **not** part of S6.
+
+#### IT.11.4 Credential kinds `ldap` and `psrp` (node table) and the stored-secret gate (NL-1, normative)
+
+- **`ldap`** (organisation device or its group): `{"source": "credential" | "login_settings", "hosts": [host] (1–4)
+  | null, "domain": str | null, "security": "ldaps" | "starttls" (default ldaps), "port": 1–65535 | null (636 / 389),
+  "username": UPN | null, "password": secret | null, "verify_tls": true, "ca_pem", "pinned_sha256"}`.
+  `credential`: `hosts` or `domain` (DNS SRV `_ldap._tcp.dc._msdcs.<domain>`, our query, each target egress-checked);
+  a **simple bind with the UPN over TLS** (the S3 AD-import rule; no NTLM / SASL). `login_settings`: no connection
+  field at all; the AD login settings' servers, TLS, bind account and stored password through `auth/ldap.py`'s
+  helper (called, not changed). Plain LDAP is refused (`422 plain_ldap_refused`; the S3 protection, no switch).
+- **`psrp`** (organisation device or its group; **a dedicated account**, never the S3 server account — it is the one
+  with the custom Exchange role): `{"username": UPN, "password": secret | null, "keytab": secret | null, "realm",
+  "kdc": [host] (≤ 4) | null, "transport": "https" | "http" (default https), "port": 1–65535 | null (443 / 80),
+  "verify_tls": true, "ca_pem", "pinned_sha256"}` — **Kerberos only** (the Exchange `/PowerShell` endpoint's own
+  default; no NTLM, Basic or certificate). Kerberos exactly as S3 IT.8.3 (`MEMORY:` ccache, keytab rules, SPN
+  `HTTP/<server DNS name>`, `kdc_required_with_sso`, `clock_skew`, `ip_address_kerberos`); `netmon/kerberos_conf.py`
+  also collects `psrp` realms / KDCs while `infra_mgmt_cmdlets` is ON (byte-identical file otherwise). A pin is one
+  value for every server of the organisation (fits a shared SAN certificate; otherwise use `ca_pem` — the guide says
+  so). `transport: http` → IT.11.6 (item 28).
+- **NL-1 — the stored-secret gate.** Every use of a stored `ldap` or `psrp` secret goes through
+  `conn_profiles.device_may_use` / `resolve_device`:
+  - a stored `ldap` secret goes **only** to that credential's own `hosts`, or to the DNS-SRV result of its own
+    `domain` — never a typed host; the `login_settings` source reaches **only** the login settings' own servers;
+  - a stored `psrp` secret is used **only** for the KDCs of its realm and for servers that are Exchange server devices
+    `member_of` (source `ldap`) the organisation device whose *effective* `psrp` credential it is; a typed host or a
+    non-member → refused;
+  - a typed host, another device, or **a change of how the secret travels** — hosts / domain, port, security /
+    transport, realm / KDC, TLS trust (`verify_tls` / `ca_pem` / pin) — differing from the stored credential →
+    `422 secret_required` (`loc: ["body","credentials","password"]`), and **no connection is made**. Applies to the
+    connection tests, the bind preview, the members confirm and any lookup.
+  - The S3 `winrm` credential of each Exchange server is used by `exchange_server` under S3's own gate, unchanged.
+
+#### IT.11.5 Egress (NL-2, normative)
+
+Every connection — LDAP (and each SRV target), every probe connect (TCP / UDP / SMTP / TLS / RootDSE / DNS), the
+`http_get` endpoint checks and the PSRP shell — resolves the host and checks every address by `util.egress` **at
+request time** (preview, connection test, each job) **and again at connect** (our socket to a checked address,
+handed to ldap3 / httpx / the probe; no connect by name inside a library). On a failed **connect** only (refused,
+unreachable, timeout before TLS), the next checked address is tried in resolver order (the 09c9638 rule); a TLS
+failure, a bind / auth answer or a PSRP fault is the server's answer and stops, so a password is never sent twice.
+Probes reach the bound device's own host only. Nothing checked / all blocked → `error_step: connect`, reason
+`refused`.
+
+#### IT.11.6 Option B: the PSRP collector (S6b) — read-only by construction (NL-4, normative)
+
+- **Library:** `psrpcore` 0.3.1 (MIT; sans-IO; depends on `cryptography` only — S6-D1 records the source review), as
+  a main dependency, imported lazily. `pypsrp` is **not** used (IT.5 row corrected).
+- **Transport** `infra/psrp/transport.py` (httpx, `tlspin`, the egress guard): a WS-Man **shell** client for
+  exactly one resource URI, `http://schemas.microsoft.com/powershell/Microsoft.Exchange`, at
+  `<transport>://<server DNS name>:<port>/PowerShell/`. Operations: `Create` (the shell / runspace pool, with
+  psrpcore's creation XML), `Command`, `Send`, `Receive`, `Signal` (stop / terminate) and `Delete` (**of the shell
+  only**: closing our own session). These create and delete only our session object on the server, never a
+  configuration item. Any other resource URI or action → a code error (static test). **S3's `infra/winrm/wsman.py` is
+  not touched and stays read-only by construction** (its own static test still passes).
+- **Authentication:** Kerberos via S3's `gss.py` (SPNEGO, krb5 mech only). Redirects never followed.
+- **Transport security (owner item 28).** `transport: https` (default) — the protection
+  `infra_exchange_psrp_https_only` (**ON**). With it OFF, `transport: http` is allowed **only** with Kerberos
+  **message encryption** via S3's MS-WSMV framing (`wrap_iov` / `unwrap_iov`); an unencrypted body is never sent or
+  accepted. With the protection ON, an `http` credential → `422 https_required` at save, `error_step: tls` reason
+  `https_required` at run time.
+- **The allow-list** (`infra/psrp/catalog.py`, code, reviewed like code, never extended by a template; design § 4.6):
+
+  | Ref | Cmdlet | Typed parameters (only these) | Properties kept (everything else dropped) |
+  |---|---|---|---|
+  | `exchange.copy_status` | `Get-MailboxDatabaseCopyStatus` | `Server` (member name) \| `Identity` (database name) \| none | `Name`, `DatabaseName`, `MailboxServer`, `Status`, `ContentIndexState`, `CopyQueueLength`, `ReplayQueueLength`, `LastInspectedLogTime`, `ActivationPreference`, `ActiveDatabaseCopy` |
+  | `exchange.database_status` | `Get-MailboxDatabase` | switch `Status` (always) | `Name`, `Server`, `MountedOnServer`, `Mounted`, `DatabaseSize`, `AvailableNewMailboxSpace`, `LastFullBackup`, `LastIncrementalBackup`, `MasterServerOrAvailabilityGroup`, `ActivationPreference` |
+  | `exchange.dag_status` | `Get-DatabaseAvailabilityGroup` | switch `Status` (always) | `Name`, `Servers`, `OperationalServers`, `PrimaryActiveManager`, `WitnessServer`, `WitnessShareInUse` |
+  | `exchange.servers` | `Get-ExchangeServer` | — | `Name`, `Fqdn`, `AdminDisplayVersion`, `Edition`, `ServerRole`, `Site` |
+  | `exchange.component_state` | `Get-ServerComponentState` | `Identity` (member name, required) | `Component`, `State` |
+  | `exchange.queues` | `Get-Queue` | `Server` (member name) | `Identity`, `DeliveryType`, `Status`, `MessageCount`, `NextHopDomain` (no `LastError`: it can carry addresses) |
+  | `exchange.certificates` | `Get-ExchangeCertificate` | `Server` (member name) | `Thumbprint`, `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `Services`, `Status`, `IsSelfSigned`, `CertificateDomains` — **never** `PrivateKey`, `RawData`, `HasPrivateKey`-derived export data |
+
+  plus **`Get-Command`** (properties `Name`, `CommandType`), used **only** by the excess check (IT.11.7) and never
+  referable from a template. These eight are the complete set of commands the code can send. Every property list is
+  **unverified** per version (CLIXML fixtures per version + the stop).
+- **Command objects only.** Each run is one psrpcore pipeline of one `Command(<cmdlet name>)` with named parameters
+  — **never script text**: no `AddScript`, no `Invoke-Expression`, no script block, no `-Filter` string, no pipeline
+  of more than one command. Static test: `infra/psrp/` contains no `add_script` / `AddScript` / `is_script=True` /
+  `Invoke-Expression` / `ScriptBlock`. The PSRP stub logs every pipeline and the tests assert only allow-listed
+  commands with typed parameters arrive.
+- **Parameter values** are only identifiers from our own reads (server names from the organisation's LDAP rows,
+  database names likewise), each matched against a strict syntax (server: `^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`;
+  database: `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`) and sent as typed string arguments — never from a file or the API.
+- **Output:** CLIXML deserialised by psrpcore and reduced to the kept properties in `clixml.py` (enum and
+  `ByteQuantifiedSize` values rendered as numbers / strings by fixed code); objects per run ≤ `infra_psrp_max_objects`
+  (then `truncated`); each answer ≤ `infra_response_max_bytes`. The XML scan of IT.8.2 (no DOCTYPE / ENTITY) runs
+  first.
+- **Session discipline:** one runspace pool per organisation pass, opened on **one member server** (the first in the
+  organisation's server order with a usable state, the S4 "through the members" rule; a connect / TLS / auth /
+  timeout failure moves to the next at once; a failed server is skipped for `infra_exchange_psrp_server_retry_s`),
+  all the pass's commands run in it, then the pool is **closed** (`Delete`) — always, also on error. Operation
+  timeout `infra_psrp_operation_timeout_s`.
+- **Never user-authorable:** `mgmt_cmdlet` is `reference_only` (`ref` + `args`); user and community files are
+  refused (`mgmt_cmdlet queries are allowed only in shipped templates`).
+
+#### IT.11.7 Excess rights for the cmdlet account (S1 decision 4, mirrored), per organisation
+
+- Read at the `psrp` connection test, the opt-in, the first runspace of a process and every
+  `infra_exchange_privilege_check_interval_s`: **`Get-Command`** in the opened RBAC session lists the commands the
+  account can actually run there (Exchange's RBAC session exposes only the role's cmdlets plus its proxy commands —
+  **unverified** that `Get-Command` is always present).
+- **Excess** = any returned name outside the 7 allow-listed cmdlets and the **proxy set** (code constant:
+  `Get-Command`, `Get-FormatData`, `Get-Help`, `Select-Object`, `Measure-Object`, `Out-Default`, `Exit-PSSession` —
+  the exact set **unverified**, recorded at the stop). A missing allow-listed cmdlet is **not** excess: it is
+  `missing` (the query using it is `denied` with the grant text).
+- Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_exchange_orgs`, key
+  `binding_id`, `privilege_method = "exchange_rbac"`), protection **`infra_mgmt_cmdlets_block_excess` (ON)**: excess
+  blocks every PSRP run of that organisation until an admin accepts the risk; OFF = warning only. `Get-Command`
+  unreadable → `unknown` (warning only, runs continue).
+- Option A needs no such check: its accounts are the S3 server account (S3's own check) and an LDAP bind that only
+  ever searches.
+
+#### IT.11.8 Templates (what is read; every class / counter / attribute / property **unverified** per version unless marked)
+
+**`microsoft/exchange_server`** (`applies_to: [server]`, `requires.source: winrm`, `requires.feature:
+infra_applications`; bound on each Exchange server device; companion offer `exchange_endpoints`):
+
+| Query id | Kind / source | Becomes |
+|---|---|---|
+| `exch_setup` | `wmi_method_read` ref **`registry.exchange_setup`** (new catalog entry, B1): `HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup` values `MsiProductMajor`, `MsiProductMinor`, `MsiBuildMajor`, `MsiBuildMinor` — composite, one row, like `registry.pending_reboot`; key missing → `not_present` | version probe (`15.2.2562.17` form) |
+| `exch_services` | `service_state`, names `MSExchange*` per variant (list in the file) | sensor `services` + set |
+| `transport_queues` | `perf_counter` `MSExchangeTransport Queues(_total)`: aggregate delivery, submission, unreachable, retry-mailbox-delivery, poison queue lengths | sensor `queues` (item 24 bounds) |
+| `replication` | `perf_counter` `MSExchange Replication(*)`: `CopyQueueLength`, `ReplayQueueLength` | set `copy_queues` (per passive copy; key `Name` = the counter instance; attributes as built `CopyQueueLength`, `ReplayQueueLength`) |
+| `mounted` | `perf_counter` variants: SE / 2019 (`>=15.2`) `MSExchangeActiveManager` counter `DatabaseMounted`; 2016 (`>=15.1,<15.2`) `MSExchangeISStore` counter `ActiveMailboxes` (its instances are the mounted databases) | set `mounted_databases` (key `Name` = the database; attributes as built `DatabaseMounted`, `ActiveMailboxes` — one of the two per variant) |
+| `exch_events` | `event_log` Application, sources `MSExchange*` (list in the file), error + warning, cursor | sensor `events` + vendor events (prefix `Exchange`, subject = server) |
+
+**`generic/exchange_endpoints`** (companion; `requires.source: http`): `smtp` probes on 25 and 587 (`starttls:
+true`), `tls_cert` on 443, `http_get` of `/owa/`, `/EWS/Exchange.asmx`, `/autodiscover/autodiscover.xml` with
+`expect_status: [200, 302, 401]` (alive without authentication; redirects never followed). Channel `days_left` per
+certificate with item 25 bounds `warning_min: {setting: infra_exchange_cert_warning_days, param:
+cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}`.
+
+**`microsoft/exchange_org`** (`applies_to: [service]`, `requires.source: ldap`; one binding per organisation device;
+"Exchange organisation" dashboard):
+
+| Query id | Source | Becomes |
+|---|---|---|
+| `org` | `ldap_read` configuration NC, `CN=Microsoft Exchange,CN=Services`, class `msExchOrganizationContainer`, scope one | organisation name (version probe of the org: the highest server version seen) |
+| `servers` | `ldap_read` class `msExchExchangeServer`, sub: `name`, `networkAddress` (DNS name from `ncacn_ip_tcp:<fqdn>`), `serialNumber`, `msExchCurrentServerRoles`, `objectGUID` | set `servers`; the member preview (IT.11.10) |
+| `dags` | `ldap_read` class `msExchMDBAvailabilityGroup` (class **verified**, attributes unverified): `name`, `msExchMDBAvailabilityGroupIPv4Addresses`, `objectGUID`; members by the servers' back-link | set `dags` |
+| `databases` | `ldap_read` class `msExchPrivateMDB`: `name`, `msExchOwningServer`, `msExchMasterServerOrAvailabilityGroup`, `objectGUID` | set `databases` |
+| `db_copies` | `ldap_read` class `msExchMDBCopy`: parent database, `msExchHostServerLink`, `msExchActivationPreference` | joined into `databases` (`preferred_server` = preference 1) and set `copies` |
+| option B (`requires_opt_in: mgmt_cmdlets`; as built) | `copy_status` (`exchange.copy_status`, **`for_each_member: true`** — without `-Server` the cmdlet answers only the serving server's copies), `database_status` (`exchange.database_status`, once), `component_state`, `cmdlet_queues`, `certificates` (`exchange.component_state` / `.queues` / `.certificates`, each `for_each_member: true`) | sets `copy_status` (key `Name` = `<database>\<server>`; sensor rollup **`copies_unhealthy`**: `count_where Status not_in [Healthy, Mounted]`, `warning_max: 0`, list field label), `database_status` (key `Name`; read by the join: `mounted_on` from `MountedOnServer`, `mounted`, `size_mb`, `last_full_backup_at`), `component_state` (key `state_key`), `cmdlet_queues` (key `Identity` = `<server>\<queue>`), `certificates` (key `cert_key`) |
+
+- **Version from LDAP `serialNumber`:** format believed `Version 15.2 (Build 32562.17)`, the build carrying a leading
+  `3` (`3xxxx`) to subtract — **unverified**; parsed by fixed code; the server binding's own `exch_setup` wins when
+  present.
+- **Derived row fields — the organisation join (code, `infra/exchange/join.py`; as built by B9, S6-04 1380b32 /
+  fbf7ca6 / d768e55 / f8995ea; accepted by the lead as the reversible default).** Several `exchange_org` set
+  attributes exist in no LDAP row. `join.enrich` is called from `writer.apply_batch` **before the set sync** and adds
+  them to the rows of the batch's `exchange_org` results, using **at most 3 statements per batch** (find those
+  bindings, then the stored sets it needs — never per row):
+  - `servers`: `dns_name` (from `networkAddress` `ncacn_ip_tcp:<fqdn>`), `version` (from `serialNumber`), `roles`
+    (the `msExchCurrentServerRoles` bits, `,`-joined), `dag` (the DAG's name);
+  - `dags`: `servers` (member count), `ipv4` (`,`-joined);
+  - `db_copies`: `database`, `server`, `activation_preference`;
+  - `databases`: `owning`, `dag`, `copies`, `preferred_server`, `mounted_on`, `on_preferred` and, while option B
+    ran, `mounted`, `size_mb`, `last_full_backup_at` (from `database_status`);
+  - option B: `component_state` gains the key field **`state_key`** = `<server>/<Component>`, `certificates` the key
+    field **`cert_key`** = `<server>/<Thumbprint>` (one certificate is often installed on every server).
+
+  The loader accepts these field names **only on the shipped `exchange_org`** (`schema2.derived_row_fields(template_id,
+  file_source)`, which returns `join.DERIVED` for that file and nothing for any other template or a user / community /
+  imported copy), so a set or channel naming them elsewhere is `unknown field`.
+- **Mounted-on (part of the join, nothing read twice).** `databases.mounted_on` comes from the **stored**
+  `mounted_databases` rows of the member servers' `exchange_server` bindings, or — when option B ran in that pass —
+  from `MountedOnServer` (this pass's `database_status` rows, else the stored `database_status` set), which wins. Then
+  `on_preferred = (mounted_on == preferred_server)`; null when either is unknown. **Name forms (as built, QA8):**
+  `mounted_on` is stored as the server's **short name in lower case** (from either source), while `preferred_server`
+  keeps the server name **as Exchange reports it** (the copy's `msExchHostServerLink` CN, e.g. `EX2`); the comparison
+  takes the short name of both (the part before the first dot) and is **case-insensitive**, so `ex2` equals `EX2` and
+  `ex2.example.com`. Rollup `databases_not_preferred`
+  (`count_where on_preferred = false`, list field `name`, message "DB03 on EX2") has `status_from: {setting:
+  infra_exchange_db_not_preferred_status}` (item 26; the S5 item-21 pattern).
+- **Maintenance (item 27):** as built, **only** option B rows with `Component = ServerWideOffline`, `State =
+  Inactive` count a server as "in maintenance". A `Paused` S4 cluster node (through `dag_cluster`) is **not** counted
+  yet — a later revision (it needs a cross-binding rollup, which views cannot feed). Rollup
+  `servers_in_maintenance` has `status_from: {setting: infra_exchange_maintenance_status}` (default `warning`, no
+  maintenance window — the window is a later addition decided with item 17).
+- **Queue bounds (item 24):** `queues` channels `warning_max: {setting: infra_exchange_queue_warning, param:
+  queue_warning}`, `down_max: {setting: infra_exchange_queue_down, param: queue_down}`; the poison channel
+  `warning_max: {setting: infra_exchange_poison_warning, param: poison_warning}`. The params' default is **0 =
+  follow the setting** (not null: the loader refuses a null `integer` default); so a binding that wants poison 0
+  while the setting is higher uses the per-sensor override.
+- **Cross-binding view matchers** (S2-15 engine, `infra/views/backed_by.py`, read time, principal visibility of
+  IT.7.12a): **`exchange_db_mount`** (org `databases` row ↔ the `exchange_server` binding of the `mounted_on` server:
+  link, live copy / replay queue; the server is matched by the **device name** only, short names, case-insensitive),
+  **`exchange_queue`** (org `servers` row ↔ that server's `queues` sensor values; the row's label or `dns_name` is
+  matched to the device's short **name**, falling back to the short **host**),
+  **`dag_cluster`** (org `dags` row ↔ the S4 `windows_failover_cluster` binding whose cluster name equals the DAG name;
+  none for a DAG without an administrative access point → `null` cells). Statement count per page fixed.
+- **Option-B variants** in `exchange_org`: queries marked `requires_opt_in: mgmt_cmdlets` (new schema-2 key, IT.11.11)
+  are resolved into the snapshot only while both toggles and the opt-in are ON; turning them OFF makes their sensors
+  `unknown` (feature-off text above), never deleted.
+
+#### IT.11.9 Option-B opt-in (per organisation)
+
+`PUT /api/infra/exchange/{binding}/cmdlets` (admin; `infra_mgmt_cmdlets` must be ON to enable; a `psrp` credential must
+resolve) sets `infra_exchange_orgs.cmdlets_opt_in` with `_by` / `_at`, audited `infra_exchange.cmdlets_on` /
+`.cmdlets_off`. Enabling runs the privilege check first (IT.11.7) and re-resolves the binding (the F0 params-change
+path) so the option-B sets / sensors appear; disabling stops PSRP for that organisation at once (no further runspace)
+and leaves the sensors `unknown`. The runtime builds a `psrp` job only when area toggle, cmdlets toggle and opt-in all
+allow it — a test asserts zero PSRP traffic otherwise (stub log). **While the organisation is `blocked`** (excess
+rights, protection ON; lead's ruling, reversible — the S2 / S5 behaviour) the shared check-only privilege job keeps
+running at `infra_exchange_privilege_check_interval_s` (or when forced): one runspace on a member server that sends
+only `Get-Command` — the read-only privilege read itself — and no other pipeline; between checks nothing is sent. Its
+report is stored like any other (`infra_exchange.unblocked` when it no longer blocks), so an organisation unblocks
+once its account's rights are reduced (test: `tests/test_infra_exchange_notices.py`).
+
+#### IT.11.10 Organisation device and members (`member_of`, source `ldap`)
+
+- **Bind preview** (`exchange` block): read once through the organisation device's effective `ldap` credential: org
+  name, servers (DNS name, version, roles), DAGs, database count, version status. Each server is matched to an
+  existing device by DNS name, then short name (case-insensitive; ambiguous never linked — the S1 / S4 rules), proposed
+  `link` (one device) / `skip` (ambiguous, or **no device**: owner decision 2026-12-07, a server is added only when the
+  admin chooses `create` on its row). Nothing is created before the confirm.
+- **Confirm** (`POST …/members`): linked / created server devices get `member_of` → the organisation device (source
+  **`ldap`**; the `infra_relations.source` CHECK gains it), `infra_kind = server`, and optionally `exchange_server`
+  (+ `exchange_endpoints`) bound with defaults and no per-device dry run (the AD-import rule); created devices recorded
+  in `created_members`. ≤ 100 devices per transaction.
+- **Later changes** (announced once each, `member_notices`): after each `exchange_org` collection whose `servers` read
+  is `ok`, complete (not truncated) and non-empty, and once the organisation has members: a server matching no member
+  (name / DNS name, full or short, case-insensitive) → one `infra_sync` event naming the server and "add / link" on
+  the card (not created automatically — the S4 item 14 pattern); a member matching no server → one event, `member_of`
+  kept, marked "no longer in the organisation" (the `removed` notice: `infra_relations` has no `attributes` column);
+  never deleted or paused automatically — the admin decides through the members confirm. A notice leaves the list
+  when its condition ends (the server became a member / is back); its event stays in the event log.
+- The organisation device's host is for display and an optional ping only; **no connection is made to it** (LDAP goes
+  to the credential's DCs, PSRP to member servers).
+
+#### IT.11.11 Schema-2 additions (additive; S6-01 / S6-04 / S6-07)
+
+- `queries[].requires_opt_in: mgmt_cmdlets` — only on `mgmt_cmdlet` queries, and **required** there
+  (`mgmt_cmdlet queries need requires_opt_in: mgmt_cmdlets`); elsewhere `requires_opt_in is only for mgmt_cmdlet
+  queries`.
+- `queries[].for_each_member: true` — only on `mgmt_cmdlet` queries of a template with `requires.source: ldap` whose
+  catalog entry declares a member parameter (`ref X takes no member parameter`); run once per member server in the
+  same runspace; rows gain `server`.
+- New kinds' field schemas (IT.11.2, IT.11.3) and the reference-only `mgmt_cmdlet` (`ref` ∈ the catalog; `args` only the
+  entry's typed parameters).
+
+#### IT.11.12 No secrets, no command text with literals (NL-3, normative)
+
+Logs, events, audit values, exports, capture files, API answers and WebSocket frames never carry a password, keytab,
+ticket, a bind DN's password, an LDAP filter with its values, an SMTP transcript or banner, a PSRP command line or
+CLIXML text. Cmdlet runs are recorded by **allow-list ref** and a **parameter count**; LDAP searches by query id;
+probes by mode and port. Server fault texts (WS-Man, PSRP error records, LDAP result messages) are sanitised (string
+and numeric literals cut, ≤ 300 characters, user names kept). Leak test `tests/test_infra_exchange_no_leak.py`: the
+whole A + B flow with a password and a literal marker; grep every output listed.
+
+#### IT.11.13 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_mgmt_cmdlets_block_excess` | **true** | Protections | a cmdlet account that can run more than the 7 approved `Get-*` cmdlets collects nothing until an admin accepts the risk (S1 decision 4); OFF = warning only |
+| `infra_exchange_psrp_https_only` | **true** | Protections | **owner item 28 default**: the cmdlet connection uses HTTPS (the server's identity checked by its certificate); OFF allows HTTP **only** with Kerberos message encryption |
+| `infra_ldap_page_size` | 500 (1–1000) | Limits | entries per LDAP page; AD's default page limit is 1000 (recollection, **unverified**) |
+| `infra_ldap_timeout_s` | 30 (1–300) | Limits | longest an LDAP search may take |
+| `infra_probe_timeout_s` | 10 (1–120) | Limits | longest a TCP / TLS / SMTP / DNS probe waits |
+| `infra_psrp_operation_timeout_s` | 60 (5–600) | Limits | longest one management cmdlet may run on the Exchange server |
+| `infra_psrp_max_objects` | 5000 (1–100 000; clamped to `infra_query_max_rows`) | Limits | objects kept from one cmdlet's output |
+| `infra_exchange_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the cmdlet account's commands are re-checked |
+| `infra_exchange_psrp_server_retry_s` | 300 (60–86 400) | Limits | a server that failed to serve the cmdlets is tried again after this time; meanwhile the next server serves |
+| `infra_exchange_queue_warning` | 100 (0–1 000 000) | Limits | **owner item 24**: a transport queue longer than this turns yellow |
+| `infra_exchange_queue_down` | 500 (0–1 000 000; ≥ warning) | Limits | item 24: … turns red |
+| `infra_exchange_poison_warning` | 0 (0–1 000 000) | Limits | item 24: the poison queue turns yellow above this many messages (0 = from the first) |
+| `infra_exchange_cert_warning_days` | 60 (1–3650) | Limits | **owner item 25**: a certificate expiring within this many days turns yellow (time to coordinate a replacement) |
+| `infra_exchange_cert_down_days` | 14 (0–3650; ≤ warning) | Limits | item 25: … turns red |
+| `infra_exchange_db_not_preferred_status` | `warning` (`warning` \| `down` \| `off`) | Limits | **owner item 26**: status when a database runs on a server other than its preferred one; `off` = shown only |
+| `infra_exchange_maintenance_status` | `warning` (`warning` \| `down` \| `off`) | Limits | **owner item 27 default**: status of a server in maintenance (no maintenance window until item 17 / 27 are decided) |
+
+Cross-key rules: `infra_exchange_queue_down` below `_warning` → `422` at the down key; `infra_exchange_cert_down_days`
+above `_warning_days` → `422` at the down key. Owner item 29 (role script vs steps) is documentation
+(`docs/setup/exchange-read-access.md`, S6-AR), not a setting.
+
+#### IT.11.14 Versions (rule b; Microsoft Lifecycle and build list, read 2026-12-04)
+
+`supported_versions` (build tuples from `exch_setup` / `serialNumber`):
+- **SE** `>=15.2.2562`: `phases: [{phase: mainstream, ends: null}]` (Modern Lifecycle, in support since 2025-07-01) →
+  **supported**. Build floor **verified**: SE RTM is 15.2.2562.17 (2025-07-01) and every SE update is 15.2.2562.x;
+  2019 CU15 is 15.2.1748.x (Microsoft Learn, *Exchange Server build numbers and release dates*, updated 2026-11-10,
+  read 2026-12-04). The same page states that every version other than SE is out of support.
+- **2019** `>=15.2,<15.2.2562`: extended ended **2025-10-14** → best effort; the build list shows 2019 CU15 security
+  updates into 2026 (paid extended updates; **not counted**, S1 decision 7). Full variants, `verified: false`.
+- **2016** `>=15.1,<15.2`: ended 2025-10-14 → best effort, full variants, `verified: false`.
+- `best_effort_below: "15.1"` (2013 and older: no dedicated variants).
+
+#### IT.11.15 Simulators, capture
+
+- **LDAP sim** (`tests/sim/ldap/exchange.yaml`, S6-Q0): configuration-NC Exchange objects per version (SE / 2019 /
+  2016), LDAPS / StartTLS, simple bind; logs every operation (the static "search only" rule checked at run time too).
+- **WS-Man sim** additions (`tests/sim/winrm/exchange/`): services, counters, Application log per version.
+- **SMTP sink** (additive): banner, EHLO, STARTTLS; logs every command; any `MAIL` / `RCPT` / `DATA` → a violation.
+- **PSRP stub** (`tests/sim/psrp/`, S6-Q5): psrpcore server side over the WS-Man sim's shell resource,
+  `Microsoft.Exchange`, Kerberos via `tests/sim/kdc`; recorded CLIXML per cmdlet and version; `Get-Command` profiles
+  `exact` / `excess` / `missing`; **every pipeline logged; any script text → violation**; faults.
+- **Capture** (S6-Q4): `exchange_server`, `exchange_org` and PSRP answers (LDAP entries, WS-Man answers, CLIXML reduced)
+  with organisation, server, database, DAG and user names, addresses and certificate subjects replaced consistently.
+
+#### IT.11.16 Open technical questions (not product questions)
+
+1. Exchange's `/PowerShell` endpoint on SE: shell URI, Kerberos only, behaviour with psrpcore (lab + stop step 10).
+2. The RBAC session's proxy command set and `Get-Command`'s presence (IT.11.7).
+3. Exchange's serialized-data signing (added by the November 2023 security update, recollection): whether it affects
+   a psrpcore client reading CLIXML.
+4. LDAP attribute names of IT.11.8 (DAG, database, copy, `serialNumber` build format).
+5. Perf counter names (`MSExchange Active Manager`, `MSExchangeTransport Queues`) and MSExchange* service / event
+   source names per version.
+6. Whether an ordinary domain user can read the Exchange container of the configuration NC under common hardening.
+
+#### IT.11.17 Work breakdown
+
+`docs/dev/infra-s6-plan.md` (NL-1…4 table; S6-01…10, S6-M, S6-D1, S6-F1…F4, S6-Q0…Q5, S6-AR). Migration
+**`0040_infra_exchange`** (provisional, after `0039_infra_sql`).
+
+### IT.12 [infra-S7] SharePoint Server
+
+Tag **[infra-S7]**. Design: infra-monitoring.md § 2.7 (services and applications), § 4.5 ("collected once"), § 4.6
+(SharePoint option B is **not** in S7: owner decision of 2026-12-02, "no cmdlets for SharePoint"), § 4.7 (rows
+`sharepoint_server` / `sharepoint_farm`), **§ 4.7.7**, § 8.3, § 8.4, § 9.1, § 10.1 row S7, § 11 (SharePoint SE at
+the owner's site; 2016 / 2019 not on real equipment). Plan and tasks: `docs/dev/infra-s7-plan.md`; owner stop:
+`docs/dev/infra-s7-stop.md`. Data model: data-model.md § [infra-S7]; API: api.md § [infra-S7]. Owner items 30–39
+(`infra-pending-owner.md`): each provisional default is a **setting** or a param default here (IT.12.12), so an
+answer is a settings change.
+
+**Feature toggle:** the existing area **`infra_applications`** (OFF by default). **No new toggle**: S7 adds no
+connection type, credential kind, write path or remote-execution path — it reads with S3's WinRM stack (R1), plain
+unauthenticated HTTP GETs and TLS handshakes (R1), and rows the S5 SQL binding already stored. Option B (SharePoint
+cmdlets) would have needed its own toggle; it is not built. OFF = exactly today: no WinRM query of the SharePoint
+templates, no web-application request, no member notice; stored rows kept; every [infra-S7] endpoint `409
+feature_disabled` (`details: [{"feature": "infra_applications"}]`). `sharepoint_server` also needs its collector's
+area as every WinRM template (`infra_servers` runs the WinRM collector; S6 rule).
+
+**Hard rule — the SharePoint databases are never read with SQL.** Microsoft does not support reading SharePoint
+databases directly (design § 4.7.7; the configuration database in particular). S7 therefore has **no `sql_query` at
+all**: the § 4.7 table row's "`sql_query` (not the configuration database)" is narrowed to "no SQL from S7"; content
+database size, state and backups are the **rows the `mssql_instance` binding already stores** (S5: server-level
+catalog views and `msdb` only, run in `master` / `msdb` context), shown through a foreign view (IT.12.8). Nothing is
+read twice (§ 4.5). A test asserts that no shipped template's `sql_query` has a `database` other than null / `master`
+/ `msdb`, and the TDS stub logs a violation for any statement in another database's context.
+
+**Reuse:**
+
+| Built by | S7 use |
+|---|---|
+| S3 WinRM stack (`wmi_class`, `perf_counter`, `event_log`, `service_state`, `wmi_method_read`, privilege state, simulator, capture) | `sharepoint_server`; one new composite catalog entry `registry.sharepoint_setup` |
+| F0 `http_get` + `tlspin` + egress guard; S6 `probe` (`tls_cert`) | web-application checks; two additive fields (`vhost`, response-header extract) |
+| S3-11 `object_list` params, `for_each` expansion, companions | the farm's list of web applications with per-URL settings |
+| S4 service device read **through its members**, `member_of` (source `winrm`), member preview / confirm / notices, `each_node` | the farm device; `each_member` (the HTTP counterpart of `each_node`) |
+| S5 `mssql_instance` `databases` set; S5 setting-backed bounds (`bounds_from`, `max_from`, `skip_when`, `status_from`) | content databases (foreign view); every owner-item threshold |
+| F0 views engine ("a list of bindings of the view's template", chosen by the caller); S2-15 visibility rule | foreign views: the farm shows its members' and its SQL instances' rows without storing them again |
+| S6 vendor events (prefix), `infra_sync` member notices, capture sanitiser | SharePoint event-log errors; farm notices |
+
+#### IT.12.1 Package layout
+
+```
+netmon/infra/kinds/http_get.py        + `vhost`, `extract[].header`, `expect_status: {item}` (B1, additive)
+netmon/infra/kinds/probe.py           + `tls_cert.vhost` (B1, additive)
+netmon/infra/kinds/wmi_method_read.py + catalog `registry.sharepoint_setup` (B1)
+netmon/infra/sharepoint/              farm.py (seed read, member preview / confirm, notices, farm-id lock),
+                                      builds.py (SE public-update build → release month table, data only),
+                                      store.py (B2), checks.py (each_member planning, cap)
+netmon/infra/views/foreign.py         foreign views: binding selection + row filter + cell bounds (B1)
+netmon/api/infra_sharepoint.py, netmon/schemas/infra_sharepoint.py
+netmon/templates/library/microsoft/sharepoint_server.yaml, sharepoint_farm.yaml
+tests/sim/winrm/sharepoint/, tests/sim/sharepoint_http.py, tests/sim/tds/fixtures/sharepoint_*.json (QA)
+```
+
+No new library. Import rule unchanged (httpx only in `infra/kinds/*` and `infra/rest`, pywinrm-free WS-Man as S3).
+
+#### IT.12.2 Kinds used (no new kind)
+
+| Kind (source) | Used for | S7 change |
+|---|---|---|
+| `wmi_method_read` (`winrm`) | version, MinRole, farm identity from the registry | catalog entry `registry.sharepoint_setup` (IT.12.4) |
+| `service_state` (`winrm`) | SharePoint, IIS and search services | — |
+| `perf_counter` (`winrm`) | IIS application pools (`APP_POOL_WAS`), IIS sites (`Web Service`), ASP.NET, SharePoint counters | — |
+| `event_log` (`winrm`) | Application log, SharePoint sources | — |
+| `http_get` (`http`) | web applications: through the farm's published address and on each member server | `vhost`, response-header extract, `expect_status` from an item list |
+| `probe` `tls_cert` (`http`) | certificate per web application | `vhost` |
+| `wmi_class` (`winrm`) | not used for IIS: `root\WebAdministration` is **not** read (IT.12.6) | — |
+
+**`http_get.vhost`** (additive; R1 unchanged):
+- `vhost: <DNS name> | {param: key} | {item: field}` — RFC 1123 host name, ≤ 253, at least one dot or a single
+  label; IP literals refused (`vhost must be a host name`); lower-cased.
+- **The destination does not change**: the connection still goes only to the bound device's own host (or, with
+  `each_member`, a member device's host, IT.12.7), resolved and egress-checked as always. `vhost` only sets the TLS
+  **SNI**, the certificate **name check**, and the `Host` header (`vhost[:port]`). A request can therefore never
+  reach an address the egress guard did not check, whatever name a binding holds (NL-2).
+- **No credential with a vhost (NL-1, by construction):** `http_auth` is forced false; no `Authorization` header and
+  no client certificate are ever sent, and the device's `http_api` secret is never resolved for such a query. The
+  device's `http_api` credential, when one exists, contributes **trust only** (`ca_pem`, `pinned_sha256`).
+- **TLS is reported, not fatal, and never relaxed** (NL-V 3; S7-01 as built, lead 2026-12-04): the verify step runs
+  as usual (system store + the credential's `ca_pem`, or its pin); a certificate failure **is the result**: the query
+  is `ok` with one row `tls_ok: 0`, `tls_error: chain | name | expired | pin`, `alive: 0`, `status_code: null`, and
+  **no GET is sent** (never over an unverified connection). With no vhost the F0 rule (failure aborts) is unchanged.
+- With `vhost`, `http_get` rows gain `alive` (1 when the status is in `expect_status`), `status_code`, `ms`, `tls_ok`,
+  `tls_error`; any HTTP answer is the row (a status outside the list is `alive: 0`, a 3xx is never followed), never a
+  query failure. Each vhost request uses a client of its own (the credential's trust only), so no pooled TLS
+  connection is reused across vhosts (with the egress guard's per-name pools, ff1d173). Without vhost: unchanged.
+- **NL-V 5 at save, both directions:** binding / params change of a template with a vhost check on a device whose
+  effective `http_api` credential would authenticate (`auth` basic / bearer, or a user name / password / token) →
+  `422` at `["body","template_id"]`; saving such a credential (device, group, a chosen profile, a profile edit) that
+  reaches a device with a vhost binding → `422` at `["body","credentials"]`; the transaction is rolled back. A
+  device / group **move** that makes such a credential reach it is never refused: the move answers a
+  `vhost_credential_not_sent` warning (api.md `MoveWarning`; network lead, option b).
+  Trust only (CA / pin) is allowed. The save checks are the UX layer; **at send time** a credential that would apply
+  is never sent with a vhost (a client of its own, no auth) and the query message says `credential not sent: vhost
+  set` (never the credential).
+- **S7-D1 check (2026-12-04, verified; no new dependency):** httpx 0.29.0, httpcore 1.0.9, h11 0.16.0, Python
+  3.14.6, OpenSSL 3.5.7 (`backend/tests/test_infra_http_sni.py`, a local TLS server recording the SNI and `Host`). The
+  vhost goes as httpcore's `sni_hostname` request extension plus an explicit `Host: vhost[:port]` header, the URL host
+  staying the device's address; the client is `tlspin.client` (egress-guarded, `trust_env=False`, no redirects).
+  httpcore passes `sni_hostname` to `start_tls(server_hostname=…)`, and Python's `ssl` uses that one name for both
+  the SNI and the certificate name check, so `tlspin` needs no change for the name: **(NL-V 2)** the socket goes to the
+  device's checked address and nothing resolves the vhost (a resolver failing on every other name: no lookup of it);
+  **(NL-V 3)** with `verify_tls` the certificate is checked against the vhost (another name → `Hostname mismatch`
+  before any HTTP byte; an unknown chain still fails); with `verify_tls: false` + pin the name is not checked (as
+  today) and the fingerprint still is (`_PinStream.start_tls` sees the vhost as `server_hostname`; a wrong pin fails
+  before any HTTP byte); verify + pin needs both. **One gap for S7-01:** `egress.GuardedTransport` (mode PIN)
+  replaces the request's `sni_hostname` with the URL host on the pinned request when the device's host is a **name**
+  (`{**request.extensions, "sni_hostname": host}`), so the vhost is lost there (an IP-literal host passes the
+  request unchanged and works). The guard must keep a given `sni_hostname` (only S7-01's vhost sets one); checked in
+  memory to work, recorded as a strict xfail in the test.
+
+**`http_get.extract[].header`** (additive): `{field, header: <name>}` returns the response header's value (first
+occurrence, ≤ 256 characters, control characters stripped). **Only names on a code allow-list** (`denylist.py`,
+`HTTP_RESPONSE_HEADERS_READABLE`): `Server`, `Content-Type`, `MicrosoftSharePointTeamServices`, `SPRequestDuration`,
+`SPIisLatency`, `X-SharePointHealthScore`; any other → `response header X is not readable`. `Set-Cookie`,
+`WWW-Authenticate`, `Location` and every other header are never read (NL-3). A file can add no name.
+
+**`http_get.expect_status`** may also be `{item: field}` of a `string_list` item field whose values are status codes
+100–599 (`expect_status item X holds a value that is not a status code`).
+
+**`probe` `tls_cert.vhost`**: as above (SNI and name check; destination unchanged).
+
+#### IT.12.3 Topology: devices, bindings, membership
+
+| Device | `infra_kind` | Bindings | Connections |
+|---|---|---|---|
+| each SharePoint server | `server` | `windows_server` (S3), **`sharepoint_server`** | WinRM to the server (S3 credential and gate) |
+| the farm | `service` | **`sharepoint_farm`** | HTTP GET / TLS handshake to the farm device's host (the **published address**: the load balancer's name / VIP, or the one server of a single-server farm) and, with `each_member`, to each member server's host — never a credential |
+| each SQL Server instance of the farm | `server` (as S5) | `mssql_instance` (S5, unchanged) | S5 only; S7 opens none |
+
+**How membership is found without the configuration database (decided):**
+1. **Farm identity from each server's own registry** (WinRM, R1): `registry.sharepoint_setup` reads the value `Id`
+   (a GUID) under `HKLM\SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0\Secure\ConfigDb` — the
+   configuration database's identity as the server knows it, **not** its content and **not** the connection string.
+   Servers whose `sharepoint_server` binding stores the same `farm_id` belong to the same farm. Key, value name and
+   whether the S3 non-admin account may read the `Secure` key are **unverified** (the key's ACL may be restricted to
+   administrators / `WSS_ADMIN_WPG` — IT.12.15 question 1). The `dsn` value beside it (the connection string, which
+   may carry a SQL password) is **never read**: the catalog entry names exactly the value `Id`, and a static test
+   asserts the catalog can address no other value under `…\Secure\…`.
+2. **The admin confirms** (the S4 / S6 pattern): bind preview with a **seed server**, candidates = every device whose
+   stored `sharepoint_server` `setup` row has the seed's `farm_id`, proposed `link`; plus **add by name** (typed DNS
+   names matched as in S6: one device → `link`, none → `skip` until the admin chooses `create` — owner decision
+   2026-12-07 —, then with `windows_server` + `sharepoint_server` bound with defaults, the AD-import rule). Nothing is
+   created before the confirm.
+3. **Fallback:** a farm whose servers cannot read `farm_id` (step 1 denied or `not_present`) is still bindable; the
+   preview says "farm identity not readable — add the servers by hand", and membership is manual only (no notices).
+
+Rejected sources, with the reason: the **configuration database** (unsupported by Microsoft); **cmdlets**
+(`Get-SPServer`; owner decision, no cmdlets for SharePoint); **SQL client sessions** (`sys.dm_exec_sessions.host_name`
+of connections to the farm's databases: client-supplied names, reads other sessions' metadata, and S5 never reads
+sessions); **HTTP** (no unauthenticated topology endpoint; Central Administration pages need an authenticated account —
+design § 4.7.7 keeps that for a later revision); the **AD service connection point** (optional and admin-created,
+recollection — **unverified**).
+
+**Relations:** `member_of` server device → farm device, source **`winrm`** (in the CHECK since S4: the membership
+evidence is a WinRM read), `binding_id` = the farm binding. **Later changes** (the S4 item 14 / S6 pattern, owner
+item 35): after a member's `sharepoint_server` collection whose `sp_setup` read is `ok`: a server **not** a member
+that reports this farm's `farm_id` → one `infra_sync` event and "add / link" on the farm card (provisional default:
+**offer**; `infra_sharepoint_member_auto` true links it automatically, one event); a member whose `farm_id` is now
+**different** (an `ok` read with another GUID) → one event, `member_of` kept, marked "no longer in this farm". An
+unreadable / missing value never changes membership. Never deleted or paused automatically.
+
+**Farm identity lock:** `infra_sharepoint_farms.farm_id` is set from the seed at bind; one `sharepoint_farm` binding
+per `farm_id` (a second → `409 sharepoint_farm_bound` naming the device). A null `farm_id` (fallback) is not unique.
+
+#### IT.12.4 Catalog entry `registry.sharepoint_setup` (B1; composite, one row, like `registry.exchange_setup`)
+
+| Row field | Read (`StdRegProv`, `HKLM`) | Status |
+|---|---|---|
+| `version` | `GetStringValue` `SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0`, value `Version` (e.g. `16.0.20326.20278`) | **unverified** (key and value name recollection); fallback variant below |
+| `server_role` | `GetStringValue` `…\16.0\WSS`, value `ServerRole` (MinRole: `WebFrontEnd`, `Application`, `DistributedCache`, `Search`, `Custom`, `SingleServerFarm`, the `…WithDistributedCache` forms) | **unverified** (2016+ MinRole names recollection) |
+| `farm_id` | `GetStringValue` `…\16.0\Secure\ConfigDb`, value `Id` only (GUID; normalised lower case without braces; anything not a GUID → null) | **unverified**; `dsn` never read |
+| `present` | 1 when the `…\16.0` key exists | — |
+
+- Key `…\16.0` missing → `not_present` (not SharePoint 2016 / 2019 / SE: 2013 is `15.0`, best effort below).
+  Access denied on `version` → the query is `denied` (grant text: the S3 guide's registry read). Access denied on
+  `farm_id` alone → the row with `farm_id: null` and the status note `farm_id_unreadable` (not a failure: the fallback
+  of IT.12.3).
+- **`Win32_Product` is never read** (its enumeration triggers an MSI consistency check that can reconfigure
+  products — a side effect; recollection, widely documented): a static test keeps it off every shipped file and the
+  F0 WMI deny-list gains the class (additive).
+- Fallback variant of the version probe (`when: {}` order 2): `wmi_class` `CIM_DataFile` with `Name eq
+  "C:\\Program Files\\Common Files\\microsoft shared\\Web Server Extensions\\16\\ISAPI\\Microsoft.SharePoint.dll"`,
+  property `Version` — an exact-name read of one file's metadata (**unverified** that the file version equals the
+  product build; the stop compares both). Used only when `version` is null.
+
+#### IT.12.5 Versions (rule b; Microsoft Lifecycle verified 2026-12-02 in design § 12; builds read 2026-12-04)
+
+All three are major / minor `16.0`, told apart by build (**verified**, Microsoft Learn *SharePoint updates*,
+`learn.microsoft.com/officeupdates/sharepoint-updates`, page date 2026-11-10, read 2026-12-04: 2016 builds 16.0.4366
+(April 2016) … 16.0.5565 (August 2026); 2019 builds 16.0.10338 (November 2018) … 16.0.10417 (August 2026); SE builds
+16.0.14326.20620 (December 2021) … **16.0.20326.20278 (November 10, 2026)**; SE RTM **16.0.14326.20450** of
+2021-11-02 **verified** on Microsoft Learn *Updated product servicing policy for SharePoint Server Subscription
+Edition*). Ranges put their edges in the gaps between the families:
+
+| Range | Product | Phases | Status 2026-12-04 |
+|---|---|---|---|
+| `>=16.0.14000` | Subscription Edition | `[{phase: mainstream, ends: null}]` (Modern Lifecycle, in support since 2021-11-02) | **supported** |
+| `>=16.0.10000,<16.0.14000` | 2019 | `[{phase: extended, ends: "2026-07-14"}]` | best effort, full variants, `verified: false` |
+| `>=16.0.4000,<16.0.10000` | 2016 | `[{phase: extended, ends: "2026-07-14"}]` | best effort, full variants, `verified: false` |
+
+`best_effort_below: "16.0.4000"` (2013 = 15.0: the `16.0` key is absent → `not_present`, the preview says
+"SharePoint 2013 or older: not supported by these templates"). The update list shows 2016 / 2019 builds released
+after 2026-07-14 (July and August 2026); they are **not counted** as support (S1 decision 7: only mainstream /
+extended count), and the reason is not stated on the page (**unverified** whether they are paid extended updates).
+
+**SE per-build servicing (verified, same servicing-policy page):** since the January 2023 update each SE public
+update build is supported for **one year** from its release (to the second Tuesday of the same month a year later);
+a farm on an older build may be asked to update before Microsoft support helps. The product status stays
+`supported` (the F0 phases are per product); `infra/sharepoint/builds.py` (data only: SE build prefix → release
+month, copied from the update page, refreshed at each template version like the vendor-lifecycle register IT.3.13)
+lets the card and the server views show **"build released <month>; older than 12 months"**. Whether that should turn
+anything yellow is owner item **37** (provisional default: shown only).
+
+**Mixed builds:** every server of a farm is expected on the same build. The farm card shows the builds of its members
+(`builds: [{build, servers}]`) and marks more than one; owner item **38** (provisional: shown only).
+
+#### IT.12.6 Template `microsoft/sharepoint_server` (what is read; every class / counter / value / source **unverified** per version unless marked)
+
+`schema: 2`, `requires: {source: winrm, feature: infra_applications}`, `applies_to: {infra_kind: [server]}`,
+`verified: false`, `coverage_date: 2026-12-04`, `version_probe: {query: sp_setup, field: version, parse: dotted,
+edition_field: server_role}`, ranges of IT.12.5. Bound beside `windows_server` (CPU, memory, disks, Windows events
+stay there — never read twice).
+
+**Every query feeds a sensor, a set or a fact, or it never runs** (the planner schedules only queries something
+reads — QA4's S5 finding; a version-probe use alone does not schedule a query). So in both S7 templates each query's
+"Becomes" column names at least one sensor or set: `sp_setup` feeds the one-row set `setup` (which also carries the
+farm-membership evidence `farm_id` — it must stay a set attribute, not only a probe field); `web_app_cert` feeds its
+sensors; nothing is declared "for the card only". A loader-level test (S7-04) asserts, for both files, that every
+query id is read by a sensor, a set or a `facts` entry.
+
+| Query id | Kind | Reads | Becomes |
+|---|---|---|---|
+| `sp_setup` (3600 s) | `wmi_method_read` `registry.sharepoint_setup` (variant 2: `CIM_DataFile` version) | IT.12.4 | version probe; one-row set `setup` (`version`, `server_role`, `farm_id`, `build_month` from `builds.py`); farm membership evidence |
+| `sp_services` (120 s) | `service_state` `names:` per variant: SE / 2019 / 2016 `SPTimerV4`, `SPAdminV4`, `SPTraceV4`, `SPWriterV4`, `SPSearchHostController`, `OSearch16`, `W3SVC`, `WAS`, `IISADMIN`, `c2wts`; 2016 / 2019 also `AppFabricCachingService`, `SPUserCodeV4`; SE the Distributed Cache service name of SE (**unverified**: AppFabric was replaced in SE by a SharePoint caching service — the name is a stop step) | set `services` (S3 shape; key `Name`) + rollup `services_stopped` (StartMode `Auto` and State ≠ `Running`; services that MinRole leaves Manual / Disabled are therefore not alarms) |
+| `app_pools` (60 s) | `perf_counter` provider `APPPOOLCountersProvider` object `APPPOOLWAS` (`Win32_PerfRawData_…` with `raw: true`), instances `all`: `CurrentApplicationPoolState`, `CurrentApplicationPoolUptime`, `TotalWorkerProcessFailures`, `TotalApplicationPoolRecycles`, `CurrentWorkerProcesses` | set `app_pools` (key = instance = pool name) |
+| `iis_sites` (120 s) | `perf_counter` provider `W3SVC` object `WebService`, instances `all` except `_Total`: `CurrentConnections`, `ServiceUptime` | set `iis_sites` attributes-only + rollup `sites_stopped` (`ServiceUptime` = 0 — **unverified** that a stopped site keeps an instance with uptime 0; else it vanishes and the set's `missing_policy: warning` shows it) |
+| `aspnet` (60 s) | `perf_counter` provider `ASPNET` object `ASPNET`: `RequestsQueued`, `RequestsRejected`, `RequestWaitTime`, `ApplicationRestarts`, `WorkerProcessRestarts` | sensor `aspnet` (queued, rejected — `warning_max: 0` on rejected per interval via `delta`) |
+| `sp_counters` (60 s) | `perf_counter` of the SharePoint Foundation object (provider / object identifiers **unknown**: written in the file from the stop's class list, IT.12.13; until then the query is shipped with the best guess and answers `not_present` when the class is missing, never failing the binding) — `Executing Time/Page Request`, `Executing Sql Queries`, `Active Threads` (names **unverified**) | sensor `sharepoint_requests` (no default thresholds) |
+| `sp_events` (300 s) | `event_log` Application, `sources:` per variant (`SharePoint Foundation`, `SharePoint Server`, `SharePoint Server Search`, `SharePoint Foundation Search`, `Office Server Search` — **unverified** list; ≤ 20), error + warning, cursor | sensor `sp_events` (warning ≥ 1, the S3 item 11 pattern) + vendor events (prefix `SharePoint`, subject = server) |
+
+**Why IIS is read from performance counters, not `root\WebAdministration` (decided, technical):** the WMI provider
+needs the IIS "Management Scripts and Tools" feature on every server (a target-side prerequisite, design § 4.7.7), its
+namespace is commonly administrators-only (**unverified**), and an application pool's state is a **method**
+(`GetState`) on a class whose other methods are `Start` / `Stop` / `Recycle` — not a property read. The WAS counters
+give state, uptime, failures and recycles as plain reads under the S3 performance-counter grant (**unverified** per
+version: IT.12.15 question 2).
+
+**`app_pools` set:** sensor per pool by auto-add (all pools; names in the setting `infra_sharepoint_app_pools_ignore`
+skipped — `skip_when` — owner item 36, default `["SharePoint Web Services Root"]`, the pool SharePoint leaves
+stopped, **unverified**), `max_from: {setting: infra_sharepoint_app_pool_sensor_max}`, `missing_policy: warning`.
+Channels: `state` (`value_map`: 3 Running ok; 1 Uninitialized / 2 Initialized / 4 Disabling warning; 5 Disabled /
+6 Shutdown pending / 7 Delete pending down — codes **unverified**), `uptime_s`, `failures` (`delta` of
+`TotalWorkerProcessFailures`, `warning_max: 0`), `recycles` (`delta`, no threshold). Rollup `app_pools_not_running`
+(`count_where state ≠ 3`, `list_field: label`, `status_from: {setting: infra_sharepoint_app_pool_stopped_status}` —
+item 36, default `down`; skipped names left out).
+
+Views: `setup` (one row: version, role, build month, farm), `services`, `app_pools`, `iis_sites`. No dashboard of its
+own: its views appear on the server page and in the farm dashboard (IT.12.8).
+
+#### IT.12.7 Template `microsoft/sharepoint_farm` — web applications (per-URL settings)
+
+`schema: 2`, `requires: {source: http, feature: infra_applications}`, `applies_to: {infra_kind: [service]}`,
+`verified: false`, **no `version_probe`** (the farm's version and support are computed from its members' `setup`
+rows: the **lowest** member build decides, IT.12.10), dashboard **"SharePoint farm"**.
+
+**Params:**
+- `web_apps` — `object_list` (S3-11), `item_key: id`; effective cap `infra_param_list_max_items` (S3, default 64).
+  Item fields (each a per-URL setting):
+
+  | Field | Type, default | Meaning |
+  |---|---|---|
+  | `id` | string (slug) | stable item id (history follows it) |
+  | `host` | string, required, ≤ 253 | the web application's published host name (`vhost`); the UI fills it from a pasted URL |
+  | `path` | string, default `/` | path checked (`http_get` path grammar) |
+  | `scheme` | enum `https` \| `http`, default `https` | |
+  | `port` | integer, empty = the scheme's | |
+  | `expect_status` | `string_list`, default `["200","302","401"]` | statuses that count as **alive**: an unauthenticated request to a SharePoint site normally answers 401 (Windows authentication) or 302 (to a sign-in page) — recollection, **unverified** per authentication setup |
+  | `keyword` | string ≤ 256, default "" | literal text the body must contain (only meaningful with a 200 page) |
+  | `via_farm` | boolean, default true | check through the farm device's host (the published address) |
+  | `via_members` | boolean, default **true** (owner item 31) | check on **each member server** too (bypasses the load balancer: finds the one server that fails) |
+  | `cert` | boolean, default true | read the certificate (`tls_cert`) when `https` |
+  | `warning_ms` / `down_ms` | integer, 0 = the setting | response-time bounds for this URL (owner item 30) |
+
+- `sql_instances` — **`binding_list`** (new param type, IT.12.11): the `mssql_instance` bindings that hold this
+  farm's databases (picked by the admin in the bind dialog / card; ≤ 16).
+- `content_db_pattern` — string (RE2 ≤ 200), default `(?i)content` (owner item 33): which databases of those instances
+  are the farm's content databases.
+
+**Queries** (all source `http`, no credential ever):
+
+| Query id | Kind, fields | Runs against | Becomes |
+|---|---|---|---|
+| `web_app` (`for_each: web_apps`, `for_each_when: via_farm`, 60 s) | `http_get` `vhost: {item: host}`, `scheme` / `port` / `path` / `expect_status` from the item, `extract`: `keyword` (`contains: {item: keyword}`), `health_score` (`header: X-SharePointHealthScore`), `sp_version` (`header: MicrosoftSharePointTeamServices`), `server_ms` (`header: SPRequestDuration`) | the farm device's host | sensor `web_app__<id>`: `alive` (status in the list: 1 / 0, down at 0), `ms` (bounds `{setting: infra_sharepoint_web_app_warning_ms, item: warning_ms}` / `…_down_ms`), `health_score` (`{setting: infra_sharepoint_health_score_warning}` / `_down`), `server_ms`, `tls_ok` (down at 0), `keyword` |
+| `web_app_members` (`for_each: web_apps`, `for_each_when: via_members`, **`each_member: true`**, 120 s) | as `web_app` | **each member server's host**, same `vhost` | set `web_app_servers` (union of the copies, key `item` + `member`): per row sensor with `alive`, `ms`, `health_score`, `tls_ok`; rollup `web_app_server_failures` (`count_where alive = 0`, `list_field: label` = "intranet on SP-WFE2") |
+| `web_app_cert` (`for_each: web_apps`, `for_each_when: cert`, 3600 s) | `probe` `tls_cert`, `port` from the item (443 default), `vhost: {item: host}` | the farm device's host | sensor `cert__<id>`: `days_left` (bounds `{setting: infra_sharepoint_cert_warning_days}` / `_down_days`, owner item 32), `chain_ok`, `name_ok` |
+
+- **`X-SharePointHealthScore`** is **verified** as a SharePoint protocol header with a value 0–10 (0 = low load,
+  10 = the server is throttling requests; Microsoft Learn open specification MS-WSSHP § 3.1.5.19, read 2026-12-04).
+  Whether SharePoint sends it on a 401 / 302 answer is **unverified** (null when absent; no status from a null).
+  `MicrosoftSharePointTeamServices` (the build) and `SPRequestDuration` (server time, ms) are **unverified**
+  (secondary sources only); null when absent.
+- **Response body:** never stored; only the `keyword` flag is kept. Redirects are never followed (a 302 is an
+  answer). Body cap `infra_response_max_bytes`.
+- **Cost:** per pass, `web_app` = items, `web_app_members` = items × members. The planner caps the member checks of
+  one farm pass at **`infra_each_member_requests_max`** (default 400): the first items in list order are checked; the
+  rest are **not** checked and the query status says so, naming the setting (no silent loss). Requests to one member
+  run sequentially (one connection at a time per server; `infra_http_member_concurrency` is **not** added — the
+  existing per-source thread count bounds the farm pass).
+- A web application that is not reachable through one shared address (several VIPs): `via_farm: false` and
+  `via_members: true` checks it on each server only; or a separate farm-like service device is not offered (one
+  farm, one device). Open question IT.12.15-6.
+
+#### IT.12.8 Farm views and dashboard: members and content databases without reading anything twice
+
+**Foreign views** (new, read-time, nothing stored; `infra/views/foreign.py`): a view of `sharepoint_farm` may name
+**another template's set** and which of its bindings to show — the F0 engine already evaluates "a view over a list
+of bindings of that template, chosen by the caller"; the foreign view only chooses the list:
+
+```yaml
+views:
+  - id: content_dbs
+    title: {en: "Content databases", he: "מסדי תוכן"}
+    foreign: {template: mssql_instance, set: databases, bindings: {param: sql_instances}}
+    row_filter: {field: label, regex: {param: content_db_pattern}}
+    cell_bounds:
+      - {field: attr.size_mb, divide_by: 1024,
+         warning_max: {setting: infra_sharepoint_content_db_warning_gb},
+         down_max: {setting: infra_sharepoint_content_db_down_gb}}
+    columns: [label, device, status, attr.state_desc, attr.size_mb, attr.volume_free_mb, attr.full_backup_at, attr.log_backup_at]
+  - id: servers
+    foreign: {template: sharepoint_server, set: setup, bindings: members}
+    columns: [device, status, attr.version, attr.server_role, attr.build_month]
+  - id: services   # foreign: sharepoint_server / services, bindings: members (only rows not Running with StartMode Auto by default sort)
+  - id: app_pools  # foreign: sharepoint_server / app_pools, bindings: members
+  - id: web_app_servers   # the farm's own set (not foreign)
+```
+
+- `bindings: members` = the `sharepoint_server` bindings of the farm's `member_of` devices; `bindings: {param: X}` =
+  the binding ids in the farm binding's `binding_list` param X (bindings of that template only; a removed binding is
+  skipped and the card says "a linked SQL instance binding no longer exists").
+- **Visibility:** rows of bindings whose device the **reader** can see (the S2-15 ruling (a) predicate, joined in the
+  page query; kiosk = its scope group): a farm viewer who may not see the SQL device sees no content-database rows
+  ("rows hidden: not visible to you" count, never names). The target template's feature must be ON (S5 / S3
+  templates: `infra_applications`), else the view is empty with `feature_off`.
+- **`row_filter`** (`label` or an `attr.*` field; RE2 ≤ 200 from a string param; case as written) and **`cell_bounds`**
+  (a numeric column's read-time cell status: `divide_by` 1–1 048 576, bounds numbers or `{setting}`; `down_*` 0 = no
+  red) — read time only: **no sensor, no alert** (owner item 34: provisional "shown in the table"). The content
+  databases' own **alerts** stay where they are collected: the `mssql_instance` per-database sensors (state, log
+  used, backups, `days_to_full` — S5 items 19–20).
+- Cost: the F0 view statements (count + page + channel values), the binding list and visibility in the page query;
+  no per-row statement (statement counter at 50 / 5 000 rows). `foreign` views are neither `lookup` nor `backed_by`
+  hosts (`foreign views take no lookup or backed_by`).
+- Template dashboard **"SharePoint farm"** (variable `farm`, binding of `sharepoint_farm`): values (web applications
+  down, member failures, certificates expiring, servers with stopped services, application pools not running —
+  counts from the foreign views, read time), tables `web_apps` (the per-item sensors via a selector on the template),
+  `web_app_servers`, `servers`, `app_pools` (not running first), `content_dbs` (largest first), last SharePoint
+  events (selector over `sp_events` vendor events of members). Widgets reference only the farm's own views and
+  sensors (the F0 "only this template" rule holds: foreign views are the farm's views).
+
+#### IT.12.9 Read-only, egress, no secrets (NL-1…NL-4, normative)
+
+- **NL-1 (stored-secret gate):** `sharepoint_server` uses the server's S3 `winrm` credential under S3's gate,
+  unchanged; the seed read of the bind preview uses the **seed device's** effective `winrm` credential through
+  `resolve_device` (a typed host or another device → `422 secret_required`, no connection). The farm's HTTP queries
+  carry **no credential** (`vhost` forces it, IT.12.2); the farm device needs none and the bind dialog offers none.
+  No SQL connection exists in S7.
+- **NL-2 (egress):** every web-application request and certificate handshake resolves its destination (the farm
+  device's host, or each member device's host) and checks every address by `util.egress` **at request time** (preview,
+  each pass) **and at connect** (our socket to a checked address; the vhost changes only SNI / Host); on a failed
+  **connect** the next checked address is tried (09c9638); a TLS or HTTP answer stops. A member device whose host is
+  blocked → that row `refused`, the other members still checked. WinRM: S3 rules.
+- **NL-3 (no secrets / command text):** the registry `dsn` value is never read (catalog); response headers only from
+  the allow-list; bodies never stored; logs / events / audit / capture / API name queries by id and requests by
+  vhost + path (configuration, not secrets — `host` is flagged `address: true` in views so kiosks without
+  `show_addresses` blank it). Server error texts sanitised as S3. Leak test `tests/test_infra_sharepoint_no_leak.py`
+  (a `dsn` value with a marker password in the WS-Man sim; the marker appears nowhere).
+- **NL-4 (read-only):** WinRM R1 reads only (S3 operation set; `StdRegProv` `Get*Value` of the catalog only; no
+  `root\WebAdministration`, no `Win32_Product`); HTTP **GET only**, unauthenticated, no redirects; TLS handshakes;
+  **no SQL**; nothing in SharePoint, IIS or SQL Server can change through S7.
+
+#### IT.12.10 Farm card (API `SharePointFarm`, read time)
+
+Version / support (the lowest member build → the IT.12.5 ranges; SE build month and the 12-month note), builds
+(mixed marked, item 38), members (role, version, removed / new notices), web applications (status, ms, health
+score, members failing), certificates expiring, content databases (count, largest, over the size setting, from the
+foreign view under the reader's visibility), linked SQL instances (with "binding missing"), counts of stopped
+services and pools not running across members. Each count is computed per request with the reader's visibility,
+in a fixed number of statements.
+
+#### IT.12.11 Schema-2 additions (additive; S7-02 loader, normative text data-model § [infra-S7])
+
+1. Kind fields: `http_get.vhost`, `http_get.extract[].header`, `http_get.expect_status: {item}`; `probe.tls_cert.vhost`.
+2. `queries[].each_member: true` — only in `applies_to: [service]` templates with `requires.source: http`
+   (`each_member needs a service template over http`); runs once per device that is `member_of` this binding's device
+   **through this binding** (`infra_relations.binding_id`); rows gain `member` (the device name); never with a
+   credential. (S4's `each_node` stays WinRM-only and unchanged.)
+3. `queries[].for_each_when: <boolean item field>` (and the same on the `for_each` sensor of that query) — copies only
+   the items whose field is true (`for_each_when needs for_each` / `item field X is not a boolean`).
+4. An **instance set may read a `for_each` query**: it reads the union of the expanded copies' rows, each row
+   gaining `item` (the item id); `key` may name `item` (`sets over for_each queries`).
+5. Bounds `{setting: <key>, item: <integer item field>}` inside `for_each` entries (the S5 `{setting, param}` form with
+   an item field instead of a param; item value null / 0 = follow the setting).
+6. Param type **`binding_list`**: `{key, type: binding_list, template: <template id>, max_items?: 1–64 (default 16),
+   label, help?}`; value = a list of binding ids; at bind / params change each must exist, be of that template and be
+   visible to the admin (`binding N is not a <template> binding`); stored as ids; shown with the binding labels.
+7. `views[].foreign: {template, set, bindings: members | {param: <binding_list key>}}` (then `set` of the view is
+   absent; columns are checked at read time against the target, unknown → null), `views[].row_filter`,
+   `views[].cell_bounds` (IT.12.8). Only on `applies_to: [service]` templates.
+8. `wmi_method_read` catalog `registry.sharepoint_setup`; F0 WMI deny-list + `Win32_Product`.
+
+**As built (S7-01…05; lead's acceptance 2026-12-04, reversible):**
+- A set's `key` / `label` may list 2–4 row fields (`key: [item, member]`): the values joined with `/` (key) and ` / `
+  (label); a row missing one has no key.
+- `{setting, item}` bounds stand in `for_each` **sensors** only (a set over a `for_each` query uses `{setting}` bounds);
+  the copy carries the item's value, `effective_thresholds.source: "item"`.
+- `row_filter` / `cell_bounds` only on foreign views (`X is only for foreign views`); `row_filter` runs as a SQL
+  condition of the page (PostgreSQL `~` on a pattern checked as a safe RE2 subset; `(?i)` at its start).
+- `registry.sharepoint_setup` row: `version`, `server_role`, `farm_id`, **`farm_id_note`** (`unreadable` |
+  `not_present` | null), `present`, `build_month`; the `setup` set's key is `present` (one row), label `version`.
+- `sharepoint_server` `app_pools` set attributes are the counter names (`CurrentApplicationPoolState`, …); its sensor's
+  channels carry the short names (`state`, `uptime_s`, `failures`, `recycles`); `_Total` is excluded.
+- The `CIM_DataFile` version fallback of IT.12.4 is not shipped (a variant is chosen by version, it cannot stand in
+  for a null version); a stop step.
+- `web_app_cert` follows the item's `cert` (default true) whatever the scheme: an `http` item should set it false.
+
+#### IT.12.12 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_sharepoint_web_app_warning_ms` | 2000 (1–600 000) | Limits | **owner item 30**: a web application slower than this turns yellow |
+| `infra_sharepoint_web_app_down_ms` | 10 000 (1–600 000; ≥ warning) | Limits | item 30: … turns red |
+| `infra_sharepoint_health_score_warning` | 6 (0–10) | Limits | item 30: SharePoint's own load score (0–10) **above** this turns yellow (above 6 = 7–10 yellow; bounds are crossed by `>`) |
+| `infra_sharepoint_health_score_down` | 9 (0–10; ≥ warning) | Limits | item 30: … above this red (above 9 = 10 red: the server is throttling requests) |
+| `infra_sharepoint_cert_warning_days` | 60 (1–3650) | Limits | **owner item 32**: a web application's certificate expiring within this many days turns yellow |
+| `infra_sharepoint_cert_down_days` | 14 (0–3650; ≤ warning) | Limits | item 32: … red |
+| `infra_each_member_requests_max` | 400 (1–10 000) | Limits | requests one farm pass may send to member servers (web applications × servers); the rest are reported as not checked |
+| `infra_sharepoint_app_pool_sensor_max` | 100 (1–100 000; clamped to `infra_set_max_instances`) | Limits | application pools per server with their own sensor; the rest are rows covered by the rollup |
+| `infra_sharepoint_app_pools_ignore` | `["SharePoint Web Services Root"]` (≤ 100 names) | Limits | **owner item 36**: pools left stopped on purpose, never alarmed |
+| `infra_sharepoint_app_pool_stopped_status` | `down` (`warning` \| `down`) | Limits | item 36: status of "application pools not running" |
+| `infra_sharepoint_content_db_warning_gb` | 200 (1–1 000 000) | Limits | **owner item 34**: content databases larger than this are marked yellow in the farm's table (Microsoft's general guidance, **unverified**) |
+| `infra_sharepoint_content_db_down_gb` | 0 (0–1 000 000; 0 = none, else ≥ warning) | Limits | item 34: … marked red |
+| `infra_sharepoint_member_auto` | **false** | Limits | **owner item 35**: false = a newly seen server of the farm is offered; true = linked automatically with one event |
+
+Cross-key rules: each `_down` below its `_warning` (or `cert_down_days` above `cert_warning_days`) → `422` at the
+down key; `content_db_down_gb` checked only when > 0. Owner item 31 is the `via_members` item default (a template
+value), items 33 / 37 / 38 / 39 are a param default, display rules or information. **No new protection switch**: the
+read-only and no-credential rules are by construction; the S3 WinRM protections (`infra_winrm_block_excess_privileges`,
+HTTPS only, NTLM off) apply to `sharepoint_server` unchanged.
+
+#### IT.12.13 Simulators, capture
+
+- **WS-Man sim overlays** (`tests/sim/winrm/sharepoint/{se,2019,2016}/`, S7-Q0): `StdRegProv` keys of IT.12.4
+  (including a `dsn` value carrying a marker password, and an ACL profile where `Secure\ConfigDb` is denied), services
+  per version, `Win32_PerfRawData_APPPOOLCountersProvider_APPPOOLWAS` (a stopped and a disabled pool),
+  `…_W3SVC_WebService`, `…_ASPNET_ASPNET`, a SharePoint Foundation counter class (guessed name, marked synthetic),
+  Application-log events per source; `CIM_DataFile` for the fallback; logs every registry value read (the test asserts
+  `dsn` is never asked for). Two- and three-server farms share one `farm_id`; one server of another farm.
+- **HTTP mock** (`tests/sim/sharepoint_http.py`, S7-Q1; standard library + `ssl`): one listener per simulated server
+  and one "load balancer" listener; routes by SNI and `Host`; per vhost a certificate (valid / expiring / wrong name /
+  self-signed); answers 200 / 302 / 401 / 503 with `X-SharePointHealthScore`, `MicrosoftSharePointTeamServices`,
+  `SPRequestDuration` per version, `Set-Cookie` and `WWW-Authenticate` too (never read); faults (slow, refuse, reset);
+  **logs method, SNI, Host and whether an `Authorization` header arrived** (asserted never).
+- **TDS stub fixtures** (`tests/sim/tds/fixtures/sharepoint_*.json`, S7-Q2): the `mssql_instance` answers of an
+  instance holding `SharePoint_Config`, `WSS_Content_*`, `SP_Content_*` and service-application databases; the stub's
+  violation log covers any statement in a non-`master` / `msdb` context.
+- **Capture** (S7-Q5): `netmon infra-capture` on `sharepoint_server` and `sharepoint_farm` bindings (WS-Man answers,
+  HTTP status / allowed headers / TLS fields), server / farm / web-application host names, GUIDs and addresses
+  replaced consistently. The stop's **class list** step (a read-only `Get-CimClass` one-liner run by the owner's admin,
+  stop step 2) gives the exact performance-counter class names, which go into the template at its next version.
+
+#### IT.12.14 Excess rights
+
+No new check: `sharepoint_server` reads through the S3 account, whose excess-rights check (registry write, privileged
+groups) already blocks a server account that can change the server (S3 protection ON). The farm uses no account. SQL:
+S5's own check on the `mssql_instance` binding.
+
+#### IT.12.15 Open technical questions (not product questions)
+
+1. The registry key / values of IT.12.4 per version, and whether the S3 non-admin account may read
+   `…\16.0\Secure\ConfigDb` (if not: membership is manual — the fallback — or the setup guide adds a read ACE on that
+   one key; decided after the stop, guide text only).
+2. Performance-counter class names (`APPPOOLWAS`, `W3SVC_WebService`, `ASPNET`, SharePoint Foundation / Search) and
+   whether a stopped pool / site keeps its instance; the state codes of `CurrentApplicationPoolState`.
+3. Service names per version, in particular SE's Distributed Cache service.
+4. SharePoint event sources in the Application log per version.
+5. Which SharePoint headers come with a 401 / 302 answer; `MicrosoftSharePointTeamServices` value format.
+6. Web applications reachable only on separate addresses (several VIPs): checked per server only, or a second
+   published address per item later (`via` host list) — decided after the owner's stop.
+7. httpx `sni_hostname` with a pinned-address request and `tlspin`'s name check against a vhost (S7-D1).
+8. Whether `CIM_DataFile.Version` of `Microsoft.SharePoint.dll` equals the product build.
+
+#### IT.12.16 Work breakdown
+
+`docs/dev/infra-s7-plan.md` (NL-1…4 table; S7-01…08, S7-M, S7-D1, S7-F1…F4, S7-Q0…Q6, S7-AR). Migration
+**`0041_infra_sharepoint`** (provisional, after `0040_infra_exchange`).
+
+
+### IT.13 [infra-S8] Custom script sensor
+
+Tag **[infra-S8]**. Design: infra-monitoring.md **§ 4.11** and decision **D11 (Q11)** of 2026-12-02, § 8.8 row
+"Custom script sensors", § 9.1 row `feature_custom_scripts_enabled`, § 10.1 row S8 (depends on F0). Plan and tasks:
+`docs/dev/infra-s8-plan.md`; owner stop: `docs/dev/infra-s8-stop.md`. The network lead approved the plan (OFF by
+default) on 2026-12-04 with seven conditions; they are normative here (IT.13.10, NL-5…NL-10). Data model:
+data-model.md § [infra-S8]; API: api.md § [infra-S8]. Owner items 41–56 (`infra-pending-owner.md`): each provisional default is a **setting**, a code
+constant or a deployment default here (IT.13.11), so an answer never needs a migration.
+
+Marker: lines that change a network-line (shared) file or rule carry **[needs NL approval]**; IT.13.12 lists them all.
+
+**Feature toggle:** **`custom_scripts`** (new, OFF by default, also after an upgrade; not an area:
+`NON_AREA_FEATURES`). It **requires `audit`** (`FEATURE_REQUIRES`, owner item 42; the
+dependency **approved** by the network lead on 2026-12-04 with the `infra_mgmt_cmdlets` pattern, below). OFF = exactly today: no connection to the runner, no scan, `custom_script` absent from
+`GET /api/sensor-types`, existing script sensors `unknown` "feature off", files / approvals / sensors / sealed secrets
+/ grants kept; every [infra-S8] endpoint `409 feature_disabled` (`details: [{"feature": "custom_scripts"}]`) except
+`GET /api/custom-scripts/runner`, which answers while OFF with `state: "feature_off"` and the platform's start
+command, **without** contacting the runner.
+
+**Feature dependency `custom_scripts` → `audit`** (owner item 42; network lead, 2026-12-04: approved with the
+`infra_mgmt_cmdlets` pattern):
+- `PUT /api/settings` turning `feature_custom_scripts_enabled` ON while `audit` is (or turns) OFF → `422
+  feature_dependency` (`details: [{"feature": "custom_scripts", "requires": "audit"}]`), nothing applied.
+- Turning `audit` OFF while `custom_scripts` stays stored ON is allowed after a **confirm** on the Features page:
+  title "Turn off the audit log?", text "Custom scripts is on and needs the audit log: script sensors stop now and
+  resume automatically when the audit log is turned back on." (en + he, the existing `offTitle` / `offResume`
+  pattern). Custom scripts is then **inactive**: no connection to the runner, no scan, no run; every script sensor
+  `unknown` with the reason naming the cause: "Custom scripts inactive: the audit log is off (custom scripts require
+  it)".
+- The Features page shows the `custom_scripts` row as **"Inactive — requires the audit log"** (en + he), derived from
+  the stored toggles (`feature_custom_scripts_enabled` ON and `feature_audit_enabled` OFF).
+- Audit: the `feature.disable` row of `audit` carries `"inactive": [null, ["custom_scripts"]]`, and the
+  `feature.enable` row `"reactivated": [null, ["custom_scripts"]]` when custom scripts is stored ON (the audit toggle
+  itself is always recorded, `AuditCtx.enabled_or_toggling`).
+- Test `tests/test_infra_scripts_feature_dependency.py::test_custom_scripts_inactive_round_trip` (as
+  `test_cmdlets_inactive_round_trip`): ON with audit OFF → 422; audit OFF while scripts ON → inactive, no run planned,
+  sensors `unknown` with the reason, audit `inactive`; audit ON again → audit `reactivated`, runs planned again.
+
+**D11, the approved form — binding; nothing in this section widens it:**
+
+| D11 | Contract |
+|---|---|
+| files placed by an OS administrator in a directory the application cannot write | the directory is an **environment variable of the runner only** (`NETMON_SCRIPTS_DIR`, set by the installer); never a web setting, never in the app's configuration; the app process has no write path to it (Docker: not mounted in the app container; native: root / Administrators-owned); the runner's self-test fails when the directory is writable by the app's identity or by the runner (IT.13.9) |
+| run locally under a separate runner identity | the runner process (IT.13.2), checked by the app on every connection |
+| OFF by default | the toggle; the runner installed but **not started** on all three platforms (owner item 41) |
+| admin only | every [infra-S8] endpoint needs a system administrator (`Admin`); scoped administrators (later) get no script permission |
+| audited (file name, hash, parameters; never secret values) | IT.13.10 audit actions; enabling requires `audit` |
+| Nagios-plugin-compatible | IT.13.7 (JSON also accepted, § 4.11 (3)) |
+| a changed file stops until re-approved | the runner hashes the opened file before every run and refuses any hash other than the approved one; **no off switch in S8** (owner item 43) |
+| a "custom script" badge everywhere | `Sensor.custom_script` (api § [infra-S8]), one badge component, report / export column, notification marker (owner item 50) |
+| not allowed: scripts pasted in the web UI; scripts run on targets | no endpoint takes script text or a file upload; the runner executes only files it lists from its own directory; `infra/scripts/` and `scriptrunner/` import no remote-execution client (static test, NL-4′) |
+
+**The one exception — stated plainly.** Every native sensor and template query is read-only by construction (§ 4.4).
+A script is code: NetworkMonitor runs it but **cannot know what it does**. This is **the one place where "the system
+never changes the configuration of monitored systems" cannot be guaranteed** (§ 4.11 (4)). The product's promise,
+shown in the approve dialog, the runner card, the setup guide and the stop round (en + he): *"NetworkMonitor never
+sends a write by itself; custom scripts are code that your OS administrator installed, run under his responsibility,
+and every script sensor is marked as such."* **Egress, stated plainly:** `util.egress` cannot cover a script — **a script can reach any host
+the runner's network allows**. The UI never claims egress protection for scripts; the only check is that a run whose
+`{host}` placeholder the egress filter blocks does not start (IT.13.6), which limits nothing the script does itself.
+In Docker the runner has its own network with documented settings the admin can tighten (IT.13.2, owner item 56).
+
+#### IT.13.1 Package layout
+
+```
+netmon/scriptrunner/            the runner (B1; Python standard library only)
+  protocol.py                   frames, request / response dataclasses, version
+  server.py                     Unix-socket / named-pipe server, peer check, one request per connection
+  listing.py                    directory walk, file checks, SHA-256, caps
+  selftest.py                   `hello`: identity and isolation probes
+  exec_posix.py, exec_windows.py   executors and limits
+  masking.py                    secret masking of captured output
+netmon/infra/scripts/           the app side (B1: contract.py; B2: the rest)
+  contract.py                   Nagios / JSON parser (pure)
+  client.py                     runner client, `hello` verdict cache
+  approvals.py                  scan loop, file states, approve / revoke
+  runtime.py                    scheduler, placeholders, egress check, runs, skip counter
+  secrets.py                    secret resolution under the gate (NL-1)
+netmon/infra/collector/writer.py  + `apply_script_result()` (new function; no change to existing ones)
+netmon/api/custom_scripts.py, netmon/schemas/custom_scripts.py
+netmon/models/infra_scripts.py
+deploy/docker-compose.yml (service `script-runner`, profile `scripts`), deploy/linux/netmon-script-runner.{service,socket},
+deploy/windows/install.ps1 (service `NetMonScriptRunner`)            [needs NL approval: shared deploy files]
+tests/sim/scripts/ (fixtures), tests/sim/script_runner.py (fake runner)
+```
+
+**Import rules** (in their own file `tests/test_scriptrunner_import_rules.py`, as built by B1 — not in the shared
+`tests/test_infra_import_rules.py`, so no shared-file change; B2 adds the `netmon.infra.scripts.*` half there):
+- `netmon.scriptrunner.*` must not import anything from `netmon` outside `netmon.scriptrunner`, nor `sqlalchemy`,
+  `asyncpg`, `httpx`, `cryptography`: the runner cannot reach the database, the sealing key or the app's
+  configuration even by mistake.
+- `netmon.infra.scripts.*` and `netmon.scriptrunner.*` must not import `paramiko`, `asyncssh`, `pypsrp`, `psrpcore`,
+  `spnego`, `netmon.infra.winrm`, `netmon.infra.psrp` (no remote execution, NL-4′).
+
+No new library: `hashlib`, `socket`, `subprocess`-free `os.fork`/`os.execve` (POSIX), `ctypes` (Windows Job Objects,
+named-pipe security), `json`, `struct`.
+
+#### IT.13.2 Processes and identities
+
+| Platform | Runner | Identity | Scripts directory | Socket | Started |
+|---|---|---|---|---|---|
+| Docker | service `script-runner`, same image, command `python -I -m netmon.scriptrunner` behind `env -u DATABASE_URL -u GPG_KEY` (the image's `DATABASE_URL` and the Python base image's `GPG_KEY` would fail `runner_env_clean`; Docker cannot unset an image ENV), **`init: true`** (tini as PID 1, exits with the server) | `user: 10002:10002` (app: 10001; account `netmon-runner` with marker, IT.13.5); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
+| native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/python -I -m netmon.scriptrunner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `Delegate=yes`, `KillMode=control-group`, `RuntimeDirectory=netmon-runner/state` + `RuntimeDirectoryPreserve=yes` (state dir, IT.13.5: it must survive a server crash so the start sweep can read it; nested on purpose: systemd hands a RuntimeDirectory tree to the dynamic user when its owner differs, which would take the socket in `/run/netmon-runner`, root:netmon 0660 from the socket unit, away from the app's group; only `state/` is the runner's, `NETMON_RUNNER_STATE=/run/netmon-runner/state`), `User=netmon-script-runner`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; in its delegated cgroup the runner first **moves itself into a `runner` leaf** (cgroup v2 no-internal-process rule), enables `pids` / `memory` in the root's `cgroup.subtree_control`, and creates per-run siblings `run-<run_id>` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
+| native Windows | service `NetMonScriptRunner`: **NSSM for the process** (`<venv>\Scripts\python.exe -I -m netmon.scriptrunner`) | virtual account `NT SERVICE\NetMonScriptRunner`, set with **`sc.exe`**: `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (NSSM 2.24 cannot set a virtual account — it passes an empty password instead of NULL; verified on `windows-latest`, IT.13.13 (5)); fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, then CIM `Win32_Service.Change`; verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
+
+The app finds the runner at `NETMON_SCRIPT_RUNNER_SOCKET` (default per platform as above); an absent socket =
+runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remove the runner's service / units and
+**never** the scripts directory. The production GitOps stack (`deploy/production`) is not changed (owner item 55).
+
+#### IT.13.3 Runner protocol (normative)
+
+- Transport: the socket / pipe of IT.13.2; **one request per connection**; frame = 4-byte big-endian length + UTF-8
+  JSON object; request ≤ 1 MiB; in a `run` reply **each stream is cut to its cap + 16 KiB** (room for JSON escaping)
+  and flagged `*_truncated` when cut, so a reply is ≤ `stdout_max` + `stderr_max` + 2 × 16 KiB + 64 KiB; anything
+  larger closes the connection (`protocol_error`).
+- Every request carries `{"protocol": 1, "op": …}`; a runner of another major protocol answers
+  `{"error": "protocol_mismatch", "protocol": n}` and the app shows it on the runner card.
+- **Peer check, both directions:**
+  - runner: POSIX `SO_PEERCRED`; the peer UID must be `NETMON_RUNNER_CLIENT_UID` (Docker 10001; native Linux the
+    `netmon` user's UID, written by `install.sh`) — else the connection is closed without an answer and logged
+    (`peer refused: uid N`); Windows: the pipe's DACL and `GetNamedPipeClientProcessId` → token SID must be SYSTEM or
+    the SID in `NETMON_RUNNER_CLIENT_SID`;
+  - app: the peer of the socket must **not** be the app's own UID / SID (`SO_PEERCRED` / `GetNamedPipeServerProcessId`)
+    → else runner state `not_isolated: same_identity`.
+  - **Identity comes from the kernel, never from `hello`** (S8-D1 (2)): `SO_PEERCRED` works across UIDs and a client's
+    own user namespace cannot fake it; a server inside a user namespace sees an unmapped peer as **65534**. Both sides
+    compare the UID **as seen in their own namespace** and **fail closed on 65534** (and on 0): runner — `peer refused:
+    unmapped uid`; app — `not_isolated: peer_unmapped`. Test: a peer reported as 65534 is refused on both sides (NL-S,
+    the lead's condition 3).
+- Operations:
+
+| op | Request | Response |
+|---|---|---|
+| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{details: {<check>: "<short reason, no secret, no path outside scripts_dir>"}, lost_runs: [{run_id \| null, cause: "runner_restarted" \| "uid_sweep", swept, survivors, processes: [{pid, comm}]}], protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
+exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "job_object", process_limit_mode: "cgroup" \| "rlimit" \| "job_object", memory_limit_mode: "cgroup" \| "rlimit_data" \| "job_object"}` — probes in IT.13.9 |
+| `list` | `{max_files, max_depth, max_file_bytes, follow_symlinks, require_admin_owned, windows_powershell}` | `{error: "scripts_dir_missing"}` when the directory is absent, else `{files: [{path, sha256 \| null, size, mtime, kind: "exec" \| "py" \| "ps1", state: "ok" \| "not_executable" \| "not_admin_owned" \| "writable_by_others" \| "symlink" \| "too_large" \| "unsupported_type", detail}], more: n}` — `path` is relative, `/`-separated; hidden entries skipped; never content. Depth: a file directly in `scripts_dir` is level 1. An unreadable file → `not_executable` with a detail; a path over 512 characters → `unsupported_type`, `path` cut to 512 with detail `path_too_long` (the app stores no row for it — the `path` column is ≤ 512 and unique — and shows the count "N files with paths over 512 characters" on the files list) |
+| `read` | `{path, sha256, max_bytes, follow_symlinks, require_admin_owned}` — only sent while `custom_scripts_show_content` is ON (owner item 51) | `{text, truncated, binary: bool}` (binary → no text); never stored by the app |
+| `run` | `{run_id: "<uuid4 hex, from the app>", path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes, concurrency, kill_grace_s, kill_deadline_s, max_file_bytes, sealed_suspect_ms}, require_sealed_copy, require_admin_owned, follow_symlinks, windows_powershell, mask: [str]}` — the four policy flags are the settings of IT.13.11 sent per run; **absent = the safe side** (`true`, `true`, `false`, `false`); `limits.sealed_suspect_ms` (= `custom_scripts_sealed_suspect_ms`) is optional, absent = 100, 0 = no `sealed_exec_suspect` hint | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes" \| "supervisor_lost", survivors: n, leftover_killed: n, orphans_killed: n, supervisor_signal: n \| null, notes: [{code, n, run_id}], duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
+
+- `stdout` / `stderr` are decoded UTF-8 with replacement and **already masked** (IT.13.6). Concurrency is the app's
+  semaphore (`custom_scripts_concurrency`, the app is the only client); `run.limits` carries it as `concurrency` and the
+  runner answers `busy` when more runs than that are open at once (a second line of defence, no ceiling of its own).
+- **Policy per request:** `list`, `read` and `run` carry the policy settings they depend on; the runner holds no
+  settings of its own, and a missing flag is read as the protective value.
+- **`hello.details`** maps each failing (or informative) check to a short reason for the runner card (e.g.
+  `sealed_copy_available: "vm.memfd_noexec = 2"`); never a secret or a path outside `scripts_dir`.
+- **Peer-check failure** (either direction) is handled as an isolation failure (IT.13.9): a visible system event and
+  every script sensor `unknown` with the reason. **Never** a fallback to running a script in the app's own process:
+  the app contains no executor (static test: no `os.execve`, `subprocess`, `asyncio.create_subprocess_*`,
+  `os.system`, `os.spawn*` under `netmon/infra/scripts/`).
+- **Runner log** (stderr, journald / Docker / NSSM log): op, `path`, first 12 hex of `sha256`, duration, exit code,
+  refusal reason, peer refusals. **Never** argv values, env, stdin, `mask`, stdout or stderr.
+- The runner keeps **nothing** between requests (no cache of secrets, outputs or approvals); approvals live only in
+  the app's database, the expected hash travels in each `run`.
+
+#### IT.13.4 Files, states, integrity
+
+- **Listing** (`list`): walk `scripts_dir` to `custom_scripts_max_depth` levels (owner item 53), entries sorted by
+  path, at most `custom_scripts_max_files` (more → `more: n`, shown "N more not listed: custom_scripts_max_files").
+  Regular files only; a symlink is reported `symlink` and not runnable unless `custom_scripts_follow_symlinks` is ON,
+  then the **target** is checked and hashed. Files over `custom_scripts_max_file_mb` → `too_large` (not hashed, not
+  runnable).
+- **Runnable types:** Linux — any regular file with an execute bit; it runs by its own `#!` line or ELF header (the
+  runner never picks an interpreter). Windows — by extension: `.exe` direct; `.py` with the runner's own
+  `python.exe` (`-I -B`); `.ps1` only while `custom_scripts_windows_powershell` is ON (owner item 45: OFF), with
+  `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <path> <args…>`; **`.bat` / `.cmd`
+  never** (`unsupported_type`: cmd.exe re-parses arguments, an argument-injection class; not an owner choice); all
+  other extensions `unsupported_type`.
+- **Owner check** (protection `custom_scripts_require_admin_owned`, ON): Linux — the file and every directory from it
+  up to `scripts_dir` owned by UID 0 and not group- / other-writable; Windows — no write / modify / full-control ACE
+  for any SID other than SYSTEM, Administrators, TrustedInstaller. Fails → `not_admin_owned` / `writable_by_others`.
+- **App-side states** (`custom_script_files.state`), from each scan (`custom_scripts_scan_interval_s`, only while ON)
+  and each `run` refusal:
+
+| State | Meaning | Runnable |
+|---|---|---|
+| `unapproved` | listed, never approved | no |
+| `pending_second` | approved by one admin while `custom_scripts_two_admin_approval` is ON (owner item 52); a **different** admin must confirm the same hash | no |
+| `approved` | listed hash = approved hash | yes |
+| `changed` | listed hash ≠ approved hash | no — sensors `unknown` "script changed — approve again" |
+| `missing` | approved, no longer listed | no — "script file missing" |
+| `not_runnable` | listed with a non-`ok` file state (detail kept) | no — the detail, e.g. "not owned by an administrator" |
+| `revoked` | approval withdrawn by an admin | no |
+
+  A `changed` / `missing` file going back to the approved hash returns to `approved` by itself (same bytes, same
+  approval), audited with actor `system`.
+- **Integrity at run time (S8-D1 (1), lead's condition 2):** re-opening the path after hashing is **never** used
+  (unsafe). Linux:
+  - **`sealed_copy` (default):** open the file (`O_RDONLY | O_NOFOLLOW` unless links are allowed), copy it (≤
+    `custom_scripts_max_file_mb`) into `memfd_create(name, MFD_ALLOW_SEALING | MFD_EXEC)` — **without `MFD_CLOEXEC`**,
+    because for a `#!` script the interpreter opens `/proc/self/fd/<n>` after `exec` — then `fcntl(fd, F_ADD_SEALS
+    (1033, not in Python's `fcntl`), F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)`, hash **the memfd**,
+    compare with `run.sha256`, and `execve("/proc/self/fd/<memfd>")` with the memfd inherited (`pass_fds`). No window:
+    what runs is exactly what was hashed. **The memfd is named exactly the script's basename** (e.g. `check_disk`),
+    truncated to the 249-byte memfd name limit (at a UTF-8 character boundary): a program that checks its own
+    executable name (`/proc/self/exe` → `/memfd:<name> (deleted)`) sees at least its own name in it. **CI answer
+    (e1f0325, ubuntu-26.04):** this is not enough for Ubuntu 26.04's Rust coreutils (an Ubuntu patch): they compare
+    the whole file name (`memfd:echo (deleted)`) and refuse to run from the sealed copy whatever the memfd is named.
+    Such programs get the `sealed_exec_suspect` hint below and run through the `#!` wrapper route; the CI test checks
+    exactly that (refused + hint + no fallback, then success through the wrapper). Blocked only by `vm.memfd_noexec = 2`; `hello` reads
+    `/proc/sys/vm/memfd_noexec` and does one sealed exec of a two-line `#!/bin/sh` test script → `sealed_copy_available`.
+  - **`open_fd` (fallback):** hash the opened descriptor and `execve("/proc/self/fd/<n>")` with it inherited (not
+    close-on-exec). An **in-place write to the same inode** after the hash still gets in. Used only when
+    `sealed_copy_available` is false **and** the protection `custom_scripts_require_sealed_copy` is OFF; with it ON
+    (default) the runner verdict is `not_isolated: sealed_copy_unavailable`. The runner card always shows the active
+    mode. Turning `custom_scripts_require_sealed_copy` OFF is audited (`custom_scripts.settings`, old / new value) and
+    the runner card shows a **visible warning** for as long as it is OFF ("sealed copy not required: a change to a
+    script after its hash can get into a run").
+  - **`sealed_exec_suspect` (a hint, never a status change):** an ELF program run from the sealed copy that exits
+    non-zero within `custom_scripts_sealed_suspect_ms` with no stdout gets the run note "this program may refuse to run
+    from a sealed copy; see the guide". The status follows the contract as usual; there is **never** a silent fallback
+    to the open-fd mode. The remedy (setup guide, S8-AR) is the `#!` wrapper route: a small approved script
+    `#!/bin/sh` + `exec /usr/bin/<program> "$@"` in the scripts directory — the wrapper is sealed and hashed, the
+    program runs from its own path (like an interpreter, not hashed). Test: a fixture ELF that checks its executable
+    name and exits 1 at once → the note, status per contract, no fallback; with the setting 0 → no note.
+  - **`argv[0]`:** the runner execs `/proc/self/fd/<n>` (sealed copy or inherited fd) with **`argv[0]` = the script's
+    file name** (the last path component, e.g. `check_disk`), so multi-call binaries that dispatch on `argv[0]` work.
+    `NETMON_SCRIPT_PATH` carries the real path.
+  - **Effects for script authors (setup guide, S8-AR):** for a `#!` script the kernel hands the interpreter the exec
+    path, so inside the script `$0` (shell) / `sys.argv[0]` (Python) is still `/proc/self/fd/<n>` and a script that
+    finds sibling files through `$0` breaks; use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` (IT.13.5) instead. An ELF
+    binary sees `argv[0]` = its file name. Only the
+    script file is hashed: **the interpreter binary named in `#!`, and any sibling file or module the script reads, are
+    not hashed** (they live in OS-administrator-owned locations).
+  - Tests: a `#!` script runs through the sealed copy; an in-place write after the hash does not change what runs
+    (sealed) and is documented as getting in (`open_fd`); a changed file → `refused: script_changed`.
+  - Windows: open with `FILE_SHARE_READ` only (no write / delete sharing), hash the handle, `CreateProcess` by path,
+    and **hold the handle through the whole run** so the file cannot be written meanwhile.
+  Mismatch → `refused: script_changed`, nothing run; the app moves the file to `changed` immediately (not at the next
+  scan).
+
+#### IT.13.5 Execution
+
+- **No shell, ever:** POSIX `fork` + `execve(path, argv)`; Windows `CreateProcessW` with a command line built by the
+  MSVCRT quoting rules from the argument list (for `.exe` / `.py` / `.ps1 -File`; tested with quotes, backslashes,
+  spaces, `%`, `^`, `&`, newlines).
+- **Environment — an allow-list, never the runner's own environment:** the child gets exactly `PATH` (fixed: `/usr/local/bin:/usr/bin:/bin`; Windows `%SystemRoot%\System32;
+  %SystemRoot%;<runner python dir>`), `LANG=C.UTF-8`, `TZ=UTC`, Windows also `SystemRoot`, `TEMP` / `TMP` (= the run's
+  directory), then the `NETMON_ARG_*`, `NETMON_SECRET_*`, `NETMON_PROFILE_*` variables of IT.13.6 and `NETMON_HOST`,
+  `NETMON_SENSOR_ID`, `NETMON_TIMEOUT_S`, `NETMON_SCRIPT_PATH` (absolute path of the approved file) and
+  `NETMON_SCRIPT_DIR` (its directory) — a `#!` script's `$0` is not the file's path (IT.13.4). Nothing else; a test asserts the child's environment equals the allow-list
+  with a marker variable set in the runner's own environment.
+- **The runner's own environment carries no app secret:** its service / container definition sets only
+  `NETMON_SCRIPTS_DIR`, `NETMON_SCRIPT_RUNNER_SOCKET`, `NETMON_RUNNER_CLIENT_UID` / `_SID`, `LANG`, `TZ`, `PATH`;
+  `hello` reports check `runner_env_clean` (no variable named `DATABASE_URL`, `NETMON_DATABASE_URL`, `NETMON_SECRET_KEY`,
+  or matching `(?i)(password|secret|token|key)$` other than its own allow-list) — false fails the isolation verdict.
+- **Working directory:** a fresh directory under the runner's private temp (`PrivateTmp` / container `/tmp` /
+  `%TEMP%` of the virtual account), mode 0700, removed after the run (also after a kill).
+- **stdin:** the JSON object of IT.13.6 when any value passes by stdin, else `/dev/null` / `NUL`; written then closed.
+- **Limits** (each a setting, IT.13.11):
+  - **Per-run supervisor (POSIX):** the runner forks one supervisor per run; it sets
+    `prctl(PR_SET_CHILD_SUBREAPER)` (unprivileged; **per run**, never shared), applies the limits, and forks the script
+    with `setsid()`. Readers stop storing at the caps but keep draining so the child never blocks.
+  - **Leftovers after a normal end:** when the script's main process exits, every process it left running is killed
+    with the same mechanism as a timeout (`cgroup.kill` or the sweep); the count is reported (`leftover_killed`) and
+    shown as the run note "N processes left running by the script were stopped" — never silent.
+  - **Supervisor death — every layer, never silent (network lead, 2026-12-04):** a supervisor can itself be killed
+    (OOM killer, a stray signal), and its run's processes would re-parent upward. All of these apply together:
+    1. **`cgroup.kill`** of the run's cgroup wherever a delegated cgroup exists;
+    2. **the runner server is a subreaper too** (`PR_SET_CHILD_SUBREAPER` at start) — the fallback that is always
+       present. The server forks only supervisors, so any other child it acquires is an orphan of a dead supervisor.
+       When `waitpid` reports a supervisor ended without delivering its result (by a signal, or with no result frame),
+       the server runs the sweep (TERM, `kill_grace_s`, SIGKILL loop over `/proc/self/task/*/children` minus live
+       supervisors, until none is left, bounded by `kill_deadline_s`) and attributes the count to the run(s) whose
+       supervisor died since the last sweep;
+    3. **`PR_SET_PDEATHSIG(SIGKILL)`** on each process the supervisor forks (set in the child before `exec`, followed
+       by a `getppid()` check so a parent that died first is caught), and on the supervisor itself with respect to the
+       server — an extra layer, not relied upon alone (it covers direct children only).
+    The server still answers that run's request: `result: "ran"`, `killed_reason: "supervisor_lost"`,
+    **`supervisor_signal`** (the signal that ended the supervisor, from `waitpid`; null if it exited without a result
+    frame). The field is in **every** run reply: null whenever the supervisor delivered the reply itself, the output so far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
+    a failure (`custom_scripts_failure_status`) with the message "the run's supervisor stopped unexpectedly (signal N);
+    M processes of run <run_id> were stopped" (+ survivors, if any). **Every orphan sweep writes a visible run note with
+    the count and the run id**; the runner log records it too.
+  - **Runner server restart:** each run is recorded **before** the script starts in a runner-owned state directory
+    (native Linux `/run/netmon-runner/state`, `RuntimeDirectory=netmon-runner/state`, IT.13.2; Docker `/tmp/runner-state` in the runner container's own tmpfs — **not** the socket volume shared with the app; mode 0700, runner identity only): `run_id`,
+    supervisor pid + its start time (field 22 of `/proc/<pid>/stat`, against pid reuse), the script's session id,
+    the cgroup path if any; the record is removed when the run's reply is sent. At **server start**, before accepting
+    connections, every remaining record is swept: `cgroup.kill` + `rmdir` of `run-<run_id>` if it exists, then a scan
+    of `/proc` for processes of the runner's UID with the recorded session id and a start time ≥ the recorded one
+    (SIGKILL, loop until none, bounded by `kill_deadline_s`); leftover `run-*` cgroups without a record are killed and
+    removed too. The results are kept in `lost_runs` (state file) until the next `hello` delivers them to the app.
+  - **UID sweep at start (subreaper mode gap; network lead, 2026-12-04):** a `setsid` grandchild of a run is in no
+    recorded session, so the record sweep cannot attribute it. Because the runner's account is **dedicated**, every
+    process of the runner UID at start — other than the server's own PID, its threads (`/proc/self/task`) and **its
+    ancestors** (walked through `PPid` in `/proc/<pid>/status`; in Docker the init, tini as PID 1, runs as the runner
+    UID) — is an orphan of a script. Order at start, all **before `accept()`**:
+    1. the `uid_dedicated` check (below). **Not dedicated → no sweep at all** (never kill a foreign process); the
+       server still starts so `hello` can report `not_isolated: uid_not_dedicated` with the reason in `details`, and
+       every `run` is refused;
+    2. the record sweep above (attributes processes to their `run_id`);
+    3. the UID sweep of what remains: TERM, `kill_grace_s`, SIGKILL loop until none, bounded by `kill_deadline_s`;
+       reported in `lost_runs` as one entry with `run_id: null`, `cause: "uid_sweep"`, the count, and per process its
+       **PID and `comm` (≤ 15 characters) only — never arguments or environment**; the app shows the note "N processes
+       left by an earlier runner were stopped" on the runner card (and the `custom_script_runner` event of the
+       restart carries it).
+  - **`uid_dedicated` (POSIX), fails closed when any of these holds:** the runner UID is 0; it equals the app's UID
+    (from `hello`), the database's UID (`NETMON_RUNNER_DB_UID` set by the installer / compose — Docker 70 —, and the
+    `postgres` passwd entry's UID if present) or the UID of any account whose passwd entry has a real login shell; the
+    runner's own passwd entry has a real login shell (anything other than `nologin` / `false`); or the **installer
+    marker** is missing or does not name the runner's account.
+  - **Account lookups and `DynamicUser`:** the checks read accounts with `getpwnam` / `getpwall` (so nss-systemd's
+    dynamic users are seen; under `DynamicUser=` there is no `/etc/passwd` entry). The dynamic UID **can change across
+    restarts**, so a UID sweep after a change misses processes of the old UID — which is why the UID sweep is only one
+    layer: `KillMode=control-group` (the unit's whole cgroup dies with the server) and the record sweep (by recorded
+    session id / cgroup, independent of the UID) cover that case.
+  - **Installer marker (all three platforms):** a file `script-runner.identity` holding one line, the runner's account
+    name, **owned by root / Administrators and writable by nobody else**. The check covers **the file and its parent
+    directory** (both root / Administrators-owned, neither group- nor other-writable; Windows: no write ACE for any SID
+    other than SYSTEM, Administrators, TrustedInstaller) and **fails closed on a symlink** (or reparse point) at either
+    (`lstat` / `O_NOFOLLOW`; Windows `FILE_FLAG_OPEN_REPARSE_POINT`):
+    - native Linux: `/etc/netmon/script-runner.identity` = `netmon-script-runner`, written by `install.sh`; the unit
+      uses `DynamicUser=yes` with `User=netmon-script-runner`, so the name is stable while the UID is allocated by
+      systemd (nss-systemd gives it the shell `nologin`);
+    - Docker: `/etc/netmon/script-runner.identity` = `netmon-runner` in the image, plus `useradd --system --uid 10002
+      --shell /usr/sbin/nologin --comment "NetworkMonitor script runner" netmon-runner` — a `Dockerfile` change
+      **[needs NL approval]**;
+    - Windows: `%ProgramFiles%\NetworkMonitor\script-runner.identity` = `NT SERVICE\NetMonScriptRunner`, written by
+      `install.ps1`. **Mapping on Windows:** a virtual account is per service, so dedication is a SID check — the runner
+      token's user SID must be the service SID of `NetMonScriptRunner` (`S-1-5-80-…`, derived from the service name),
+      not SYSTEM / LocalService / NetworkService, not a member of Administrators, ≠ the app's SID, and the marker must
+      name it. No UID sweep on Windows: each run's Job Object (`KILL_ON_JOB_CLOSE`, handle held by the server) already
+      ends with the server.
+  - **Tests:** subreaper mode, the server SIGKILLed mid-run with a `setsid` grandchild ignoring TERM → at restart the
+    grandchild is swept before the first `accept()` and reported (`run_id: null`, count, PID, `comm`, no arguments);
+    **a decoy process under another UID survives the sweep**; **a shared UID** (the marker missing, a login shell, or
+    the app's UID) → `not_isolated: uid_not_dedicated` with **no sweep at all** (the decoy of that UID survives); UID 0
+    refused.
+  - **Outer layers:** native Linux `KillMode=control-group` kills the whole unit cgroup when the server stops or
+    crashes; Docker runs the server under an **init as PID 1** (`init: true`, tini), which exits with the server and so
+    ends every process of the container; on Windows each run's Job
+    Object has `KILL_ON_JOB_CLOSE` and its handle is held by the server, so the server's exit kills the run (no
+    supervisor process on Windows).
+    **Reporting to the app:** the app's connection for an in-flight run breaks → that run is a failure with the message
+    "script runner restarted during the run" (`killed_reason: "runner_restarted"`), the runner verdict goes
+    `not_reachable` → `ok` (two `custom_script_runner` events); the next `hello`'s `lost_runs` adds the note "N
+    processes of run <run_id> were stopped after a runner restart" (+ survivors) to that sensor's last run.
+  - **Tests (all POSIX tests in both kill modes, cgroup and subreaper):** SIGKILL the supervisor mid-run with a
+    `setsid` grandchild ignoring TERM → no process of the run left, reply `supervisor_lost` with `orphans_killed ≥ 1`
+    and the note carrying the run id; a script that leaves a background process at a normal end → killed,
+    `leftover_killed = 1`, note; PDEATHSIG: SIGKILL the supervisor while the sweep is disabled in the test → the
+    direct child dies; server restart: kill the server (SIGKILL) mid-run, start it again → the run's processes are gone
+    before the first connection is accepted, the next `hello` lists the run in `lost_runs`, the app shows the failure
+    and the note; a recycled pid with a different start time is not killed.
+  - **Memory (S8-D1 (3), lead's condition 4):** `custom_scripts_memory_mb` sets **`RLIMIT_DATA`**; `RLIMIT_AS` stays
+    unlimited (512 MiB of address space breaks Go, ~1.7 GiB, and Java, ~4.3 GiB by default; `RLIMIT_DATA` lets them
+    start and still stops a 1 GiB allocation). With a delegated cgroup the run's `memory.max` is set too. **The hard
+    total for all runs together comes from the container or the service:** Docker `mem_limit`, systemd `MemoryMax=`
+    (IT.13.2); the docs say so.
+  - **Processes (S8-D1 (4)):** with `RLIMIT_NPROC` a refused `fork` is visible only to the script (`EAGAIN`), not to
+    the runner, so `killed_reason: "processes"` comes **only** from cgroup `pids` events (`pids.events` `max`); in
+    `rlimit` mode the runner card says "process-limit refusals are not reported in this mode". `RLIMIT_NPROC` counts every task of the UID system-wide, threads included, so it is a
+    budget shared by concurrent runs. With a **delegated cgroup v2** (systemd `Delegate=yes`): one cgroup per run with
+    `pids.max = custom_scripts_max_processes` (exact per run). Otherwise `RLIMIT_NPROC = max_processes × concurrency +
+    the runner's own tasks`, with Docker `pids_limit` / `TasksMax=` as the hard total (in Docker the per-UID count
+    spans the host: UID 10002 must not be used by another container). The mode is reported (`process_limit_mode`).
+  - **Other rlimits:** `RLIMIT_CPU` = `cpu_s`, `RLIMIT_CORE` = 0, `RLIMIT_FSIZE` = `stdout_max` × 16.
+  - **Timeout kills the whole tree (S8-D1 (7), lead's condition 1):** a grandchild that calls `setsid()` and ignores
+    TERM survives `killpg`, so: with a **delegated cgroup v2**, write `1` to the run's `cgroup.kill`; otherwise the
+    **subreaper sweep** — `SIGTERM` to the group, wait `custom_scripts_kill_grace_s`, then loop: `SIGKILL` every pid in
+    `/proc/self/task/*/children` (recursively, orphans re-parent to the supervisor), reap, repeat **until no child is
+    left** (this catches a fork racing the sweep), bounded by `custom_scripts_kill_deadline_s`; anything still alive
+    at the deadline → `killed_reason: "timeout"` plus the run note "N processes survived the kill
+    (custom_scripts_kill_deadline_s)" on the sensor and the runner card, never silent. `hello` reports `kill_mode`;
+    the runner card shows it. Tests: a `setsid` grandchild ignoring TERM is gone after the timeout (both modes); a
+    fork loop racing the sweep ends with no child left; a process made unkillable in the test (stopped in an
+    uninterruptible sleep fixture where available, else simulated) yields the survivor note.
+  - Windows: **one Job Object per run**, never `JOB_OBJECT_LIMIT_BREAKAWAY_OK` / `SILENT_BREAKAWAY_OK`, with
+    `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, `…_JOB_TIME` (CPU), `…_ACTIVE_PROCESS`, `…_KILL_ON_JOB_CLOSE`,
+    `…_DIE_ON_UNHANDLED_EXCEPTION`; the process is created suspended, assigned, resumed; timeout →
+    `TerminateJobObject` (grandchildren are in the job). Verified on `windows-latest` (S8-D6, IT.13.13 (6)): tree kill,
+    breakaway refused, memory, process count, CPU. A per-process CPU-limit stop shows as exit status `0xC0000044`
+    (`STATUS_QUOTA_EXCEEDED`, pinned by a test because Microsoft documents it only for the job-wide limit): the runner
+    reports `killed_reason: "cpu"` ("stopped: CPU limit 60 s (custom_scripts_cpu_seconds)") instead of an exit code.
+  - **Output cap:** output beyond `stdout_max` / `stderr_max` is cut **visibly**: `stdout_truncated: true`, sensor note
+    "output cut at 65 536 bytes (custom_scripts_stdout_max_bytes)"; values that were in the cut part are reported
+    missing, never silently dropped.
+- **Network:** whatever the runner has — **a script can reach any host the runner's network allows**. Docker: the
+  runner's own network `netmon-scripts`, by default the same reach as the app, tightened by the admin (owner items 47,
+  56); no `NET_RAW` (unprivileged ICMP through the sysctl, as the app). Native: the host's. Not filtered by
+  NetworkMonitor.
+
+#### IT.13.6 Arguments, placeholders, secrets, masking
+
+- **Arguments** (sensor config `args`, ≤ `custom_scripts_max_args`): ordered list of `{name, type, value, pass}`:
+  - `type: text` (≤ 1 024 characters, no NUL), `number`, `placeholder` (`{host}`, `{device_name}`, `{device_id}`,
+    `{sensor_id}`, `{interval_s}`, `{timeout_s}`; a text value may also contain them, substituted literally), `secret`;
+  - `pass: argv` (in list order), `env` (`NETMON_ARG_<NAME>`; secrets `NETMON_SECRET_<NAME>`), `stdin` (key `<name>`
+    under `args` / `secrets`);
+  - `name`: `^[A-Za-z][A-Za-z0-9_]{0,31}$`, unique per sensor; env names upper-cased;
+  - **`secret` with `pass: argv` → `422 secret_in_argv`** (also through a text value referencing a profile field —
+    there is no such reference syntax).
+- `{host}` is the device's `host` as stored (validated host name / IP: never starts with `-`); the runtime egress-checks
+  it before every run (NL-2, protection `custom_scripts_check_host_egress`).
+- **Secret sources** (owner item 44): (a) `type: secret` arguments typed on the sensor, sealed per sensor in
+  `custom_script_sensor_secrets` (`credentials.seal(…, owner="custom_script_sensor:<id>")`); (b) the sensor's
+  `profile_id`, allowed only for a profile listed in `custom_script_profile_grants` (empty by default). A granted
+  profile's fields are passed as `NETMON_PROFILE_<FIELD>` (non-secret fields) and `NETMON_SECRET_PROFILE_<FIELD>`
+  (secret fields of the kind's schema), or under `profile` on stdin, following the file approval's `secret_mode`.
+- **Gate (NL-1):** secrets are resolved only by `runtime.py` for a **saved** sensor whose file approval has
+  `secret_mode` ≠ `none`, whose profile (if any) is still granted; resolved per run, never cached, passed in exactly one
+  `run` frame. A sensor with a secret on a `none` approval → `422 script_takes_no_secrets` at save; a run after the
+  approval changed to `none` → `unknown` "the approved script takes no secrets". A test run of an **unsaved** sensor
+  takes typed secrets only; a stored one (profile, or `"set": true` of an existing sensor) → `422 secret_required`.
+- **Redaction (NL-3, NL-7):** `mask` = every secret value passed to the run; the runner replaces, in stdout and
+  stderr **before returning them** (so before any parse, store, log, event or display; the perf data and long text are
+  part of stdout), every
+  occurrence of each value and of its URL-encoded, JSON-escaped and base64 forms; for a credential with a user name
+  and a password the **app** adds the string `user:password` to `mask` (so the runner masks it and its base64, the
+  HTTP Basic form); a user name alone is not a secret and is not added. Every match is replaced with `********`
+  (longest first). The app masks the returned text again before parsing /
+  storing, and the parser runs only on the masked text, so a perf label or message holding a secret is stored masked.
+  Test (`tests/test_infra_scripts_redaction.py`): a fixture prints the marker secret in the message, in a perf label,
+  in long text, on stderr, as base64 and URL-encoded; the marker is absent from the sensor, channels, events, audit,
+  logs, WS frames and the last-run API. Values shorter than 4 characters are masked too (the output may become harder to read; never a leak). A
+  script that transforms a secret otherwise cannot be caught: stated in the guide; full output is admin-only (owner
+  item 49).
+
+#### IT.13.7 Result contract and status
+
+- **Format** (`config.format`): `auto` (JSON when stdout, trimmed, starts with `{` and parses as the object below;
+  else Nagios), `nagios`, `json`.
+- **Exit code, both formats:** 0–3 accepted; any other code (≥ 4 or < 0), and any signal, is a failure (below) for
+  Nagios **and** JSON output (S8-01 Q5). For JSON the `status` field sets the script status; the exit code is only
+  checked for that range.
+- **Nagios** (Nagios plugin guidelines): exit 0 / 1 / 2 / 3 = up / warning / down / unknown; the first non-blank line
+  up to `|` = message (≤ 500 characters; blank lines before it are skipped, S8-01 Q7); performance data after `|` on the first line and after `|` in the long text (lines
+  after the first); long text kept for admins only. Perf item `'label'=value[UOM];[warn];[crit];[min];[max]`; UOM `s`,
+  `ms`, `us`, `%`, `B`, `KB`, `MB`, `GB`, `TB`, `c` (counter: stored as is, unit `#`); any other UOM of ≤ 16 characters
+  is **kept as written** (`unit_known: false`, shown "unit not recognised"; not counted as not understood); a UOM over
+  16 characters (the `sensor_channels.unit` width) makes the item not understood; `U` = no value; an item that does
+  not parse is skipped and counted ("2 performance values not understood"). A warn / crit / min / max field that
+  cannot be read is ignored and counted in its own note ("1 warning / critical / min / max field not understood and
+  ignored"), the value itself is kept.
+- **JSON:** `{"status": "up|warning|down|unknown", "message": "…", "channels": [{"key", "value", "unit"?, "warn"?,
+  "crit"?}]}`; extra keys ignored; a wrong type → unparseable. `warn` / `crit` as a **string** = a Nagios range;
+  as a **number** N = the Nagios range `N` (outside 0..N) — **full Nagios semantics for both formats** (network lead,
+  2026-12-04, S8-01 Q2 / Q4). A negative number is therefore an invalid range (start 0 > end N): not applied, counted
+  in the visible note "1 warning / critical / min / max field not understood and ignored"; the value is kept.
+- **Unparseable** → the failure status (below), message "unparseable output: <first 200 characters, masked>".
+- **JSON depth guard:** the runtime (S8-08) passes the setting `custom_scripts_json_max_depth` on every parse; the
+  parser's own default of 64 is only for direct calls (tests). Before `json` parsing, a **non-recursive** pre-scan counts the nesting depth of `{` / `[`
+  (outside strings, honouring escapes); deeper than `custom_scripts_json_max_depth` → failure `unparseable` with detail
+  `too_deep` and the run note "output nested deeper than 64 levels (custom_scripts_json_max_depth)", without parsing,
+  so the result never depends on the interpreter's recursion limit. The range stops at 1 000 because some Python builds
+  hit their own recursion limit below 10 000; should the parser still raise `RecursionError` within the limit, that is
+  also reported as `too_deep` (never a crash). In `auto` mode, deeply nested output that starts with `{` is treated as
+  JSON and so fails visibly as `too_deep`, while deep `[`…`]` output stays Nagios text (`auto` picks JSON only for a
+  `{` start). Test: depth = limit parses; limit + 1 and 100 000 levels give `too_deep` with the note and no
+  `RecursionError`; a forced `RecursionError` within the limit → `too_deep`; a 100 000-level `[` output in `auto` mode
+  is parsed as Nagios text.
+- **Failure status** (owner item 48): timeout, killed by a limit, exit code > 3 or < 0, a signal, unparseable output,
+  empty output → `custom_scripts_failure_status` (`unknown`), per-sensor `on_failure: default | unknown | down`.
+  Messages name the cause and its setting: "timed out after 30 s (custom_scripts_timeout_s)", "stopped: memory limit
+  512 MB (custom_scripts_memory_mb)", "exit code 4".
+  **Who writes which message (S8-01 Q6):** the runtime (S8-08) handles `timed_out` and `killed_reason` from the
+  runner's reply **first** and does not call the parser for those runs (a timeout kill also carries a signal; the
+  timeout message wins). The parser receives `exit_code` and `signal` only and produces "exit code N", "stopped by
+  signal N", "unparseable output …" and "no output".
+- **Channels:** perf label / JSON key → channel key (S8-01 Q3):
+  - base key: NFKD, ASCII-folded, lower-case, runs of other characters → `_`, trimmed, ≤ 64; a label with no ASCII
+    letter or digit (Hebrew, `/`) → `c_<first 8 hex of SHA-256(label)>` — stable across runs;
+  - **stable assignment**, independent of output order: the sensor keeps `state.custom_script.labels` (`{key:
+    label}`); a label already in it keeps its key; new labels are assigned in **sorted label order** after all known
+    labels; a new label gets its base key when that key is free (not a known key, not taken in this run), else
+    `<base, trimmed to 55>_<first 8 hex of SHA-256(label)>`. So two colliding labels never swap keys between runs, and
+    a label's key never changes once assigned;
+  - first seen = created, unit from the UOM; at most `custom_scripts_max_channels` per sensor — more → not stored, status note
+  "N values not stored: channel limit (custom_scripts_max_channels)". A channel not reported in a run gets no value
+  (gap), never deleted automatically; the sensor page offers "remove channel".
+- **Thresholds (S8-01 Q2 — full Nagios range semantics, decided by the network lead 2026-12-04; nothing approximated):** `warn` → `warning_min` /
+  `warning_max`, `crit` → `down_min` / `down_max` (the `sensor_channels` columns: status when `value < min` or
+  `value > max`, i.e. "outside min..max", which is Nagios' default alert sense):
+
+  | Nagios range | Alert when | Mapped to |
+  |---|---|---|
+  | `N` (= `0:N`) | < 0 or > N | `min = 0`, `max = N` |
+  | `N:` | < N | `min = N` |
+  | `~:N` | > N | `max = N` |
+  | `N:M` (N ≤ M, any N) | < N or > M | `min = N`, `max = M` |
+  | `~:` | never | nothing |
+  | `@N:M`, `@N`, `@N:`, `@~:N` (inverted: alert **inside**) | inside the band | **not applied**: the data model's rule is "outside min..max" only and an inside band cannot be expressed; never approximated. The channel gets no default for that limit, the range text is shown on it, and the run carries the visible note "1 range alerting inside a band not applied" (code `inverted_range`). Script output is not user input, so this is a note, not a `422` |
+
+  **Alerting still works for `@` ranges:** the sensor's status for that output still comes from the script's **exit
+  code** (0 / 1 / 2 / 3 → up / warning / down / unknown; JSON: its `status`), which the plugin computed with its own
+  `@` range; only the per-channel default thresholds are missing. An admin can set thresholds by hand on such a
+  channel (the setup guide, S8-AR, says so; the channel shows the script's range text next to the threshold fields).
+  | anything unreadable (`5:3`, `abc`, `~`, `@`) | — | not applied; note `invalid_limit` (as today) |
+
+  **Tests (S8-01):** one table-driven case per form — `10`, `0:10`, `10:`, `~:10`, `5:10`, `-5:10`, `~:`, `@5:10`,
+  `@10`, `@10:`, `@~:10`, `5:3`, `abc`, JSON number `10`, JSON number `-1`, JSON string `"5:10"` — asserting the four
+  columns (or null) and the notes; and a status test that a value of `-1` with `warn = "10"` is `warning`.
+
+  These are **defaults** (source `script`): the runtime writes them into the columns only while the columns still
+  equal the script defaults it last wrote (`state.custom_script.script_thresholds[key]`, the four values) or are all
+  null; once an admin changed any of the four (they differ), the runtime never overwrites them and the source is
+  `admin`. Range text of each item is kept in `state.custom_script.ranges[key]` for display.
+- **Sensor status** = worst of the script's status and the channel threshold statuses; `unknown` from the script is
+  kept as `unknown` (not "worst-ed" away by an up channel). Message: the script's message unless a NetworkMonitor
+  threshold set the status (then the breach text, as other sensors).
+
+#### IT.13.8 Scheduling and writing
+
+- The poller never schedules `custom_script` (`UNSCHEDULED_TYPES`) **[needs NL approval]**; `infra/scripts/runtime.py`
+  does, while the feature is ON and the runner verdict is `ok`: due sensors (enabled, device enabled, not paused) by
+  `interval_s`, effective interval = `max(interval_s, custom_scripts_min_interval_s)` (shown "runs every 60 s: interval
+  floor (custom_scripts_min_interval_s)" when raised; saving below the floor → `422 interval_below_floor`).
+- Concurrency: one semaphore of `custom_scripts_concurrency`; one run per sensor at a time; a run that has waited
+  longer than its effective interval is **skipped and counted** (`state.skipped_runs`, shown "N runs skipped:
+  concurrency limit (custom_scripts_concurrency)" on the sensor and the runner card); never silent.
+- Maintenance: runs continue (status shown as maintenance, as native sensors); paused: no run.
+- **Writing:** `writer.apply_script_result(rt, sensor_id, outcome)` — one transaction: channel upsert, measurements
+  through the poller's `_measurements` insert, status with `unknown` support, dependency handling (`down` of a child
+  of a down parent → `unreachable`), maintenance, noise, the alert engine entry — the same paths as binding sensors.
+  `sensor.update` WS frames as for any sensor. `sensors.state.custom_script` holds the last run (IT.13.10 / data-model).
+- Status messages for the runner itself: "feature off", "script runner not installed", "script runner not reachable",
+  "script runner not isolated: <check>", "script runner protocol N, expected 1".
+
+#### IT.13.9 Runner isolation (NL-S)
+
+`hello` probes, all must be true for the verdict `ok`:
+
+| Check | POSIX | Windows |
+|---|---|---|
+| `separate_identity` | runner `getuid()` ≠ the app's UID sent in `hello`, and ≠ 0 | runner token SID ≠ the app's SID, not SYSTEM / LocalService / an administrator |
+| `data_dir_unreadable` | `open(data_dir)` / `os.listdir` and `open(data_dir/secret.key)` fail with `EACCES` / `ENOENT` | `CreateFile` on the directory and `secret.key` → access denied / not found |
+| `scripts_dir_not_writable_by_runner` | `os.access(dir, W_OK)` false and a create of a random name fails | `CreateFile(…, CREATE_NEW)` fails |
+| `scripts_dir_not_writable_by_app` | owner / mode check: owner 0, not group- or other-writable, and the app's GID is not the group with write | no write ACE for the app's SID or a group it is in |
+| `scripts_dir_present` | the directory exists and is a directory | same |
+| `runner_env_clean` | IT.13.5: no app secret variable in the runner's own environment | same |
+| `uid_dedicated` | IT.13.5: not 0, not the app's / DB's / a login user's UID, no login shell, installer marker names the account — checked at start, before any sweep | SID is the `NetMonScriptRunner` service SID, not a built-in or administrator account, marker names it |
+| `sealed_copy_available` | IT.13.4: `vm.memfd_noexec` ≠ 2 and one sealed `#!` test exec works; counts only while `custom_scripts_require_sealed_copy` is ON | always true (handle held) |
+| `peer_ok` (app side) | `SO_PEERCRED` UID ≠ app's, ≠ 0, ≠ **65534** | client SID check |
+
+Reported for display, not a check: `exec_mode`, `kill_mode`, `process_limit_mode`, `memory_limit_mode` — the runner
+card shows each (en + he), so a weaker mechanism is never silent.
+
+The app additionally checks the peer identity (IT.13.3). The verdict is cached for 60 s and re-checked after any
+connection failure. Not `ok` → no `list`, `read` or `run` is sent; **a visible system event** (kind
+`custom_script_runner`, no device, message "Script runner not isolated: data directory readable" / "… peer identity
+refused" / "… scripts directory writable" / "… runner environment holds an app secret"; one event per verdict change,
+and one when it returns to `ok`); **every script sensor `unknown`** with that reason; **never** a fallback to running
+in-process; approve
+/ create / test → `409 script_runner_unavailable` (`details: [{"state", "check"}]`). **No off switch in S8** (owner
+item 43).
+
+#### IT.13.10 Network-lead conditions (normative)
+
+| # | Condition | Status |
+|---|---|---|
+| NL-1 | Stored-secret gate as IT.13.6; test runs of unsaved sensors take typed secrets only | carried over (adapted) |
+| NL-2 | `{host}` egress-checked before every run (protection ON); the script's own traffic is **not** filtered — stated in the UI and guide | carried over (adapted) |
+| NL-3 | Secrets never in argv, logs, events, audit, WS frames, API, exports, reports, capture, test output; masking in the runner and the app; runs named by sensor id, file path and hash prefix | carried over (adapted) |
+| NL-4′ | No write path from NetworkMonitor itself: the app never writes the scripts directory; no endpoint takes script text or uploads; no remote-execution import under `infra/scripts/` / `scriptrunner/`; the badge | **accepted** by the network lead 2026-12-04 (replaces NL-4 "read-only by construction", which cannot hold for a script) |
+| NL-S | Runner isolation as IT.13.2 / IT.13.3 / IT.13.9, on all three platforms, with the CI Docker job and the stop round as evidence | **accepted** 2026-12-04 |
+| NL-5 | A failed peer check, or a runner reporting a bad identity, a readable data directory, a writable scripts directory (or an unclean environment) → a visible system event (`custom_script_runner`) **and** every script sensor `unknown` with that reason; never a silent fallback to running in-process (IT.13.3, IT.13.9) | lead's condition 1 |
+| NL-6 | `util.egress` cannot cover a script: the docs say "a script can reach any host the runner's network allows"; the UI never claims egress protection for scripts; Docker runner on its own documented network the admin can tighten (owner item 56) | lead's condition 2 |
+| NL-7 | Secrets by env / stdin only (`422 secret_in_argv`); every secret value of a run redacted from stdout, stderr and perf data before anything is stored, logged, evented or shown (test); the script's environment an allow-list; the runner's own environment free of app secrets (IT.13.5, IT.13.6) | lead's condition 3 |
+| NL-8 | Limits are settings with reasons, no hard-coded ceilings (timeout, output bytes cut visibly, concurrency, …); timeout kills the whole process group / Job Object, with a grandchild test (IT.13.5, IT.13.11) | lead's condition 4 |
+| NL-9 | Migration `0042`: `sensors_type_check` and `events_kind_check` re-added `NOT VALID` then `VALIDATE CONSTRAINT`; downgrade split as `0036`: refused with a clear count while `custom_script` **sensors** exist (never deleted); `custom_script_runner` **events** (history) deleted with the exact count printed and logged (data-model § [infra-S8] Migration) | lead's condition 5; split approved 2026-12-04 |
+| NL-11 | Audit dependency with the `infra_mgmt_cmdlets` pattern: "Inactive — requires the audit log" label, the audit-OFF confirm text, audit `inactive` / `reactivated`, sensors `unknown` naming the cause, round-trip test | approved 2026-12-04 |
+| NL-10 | Shared files: the FE badge is one small shared component and each shared FE file changes only by its usage line — that diff goes to the network lead **before committing**; each shared backend hunk (`sensor_types`, `scheduler`, `api/sensors`, `serialize`, `features`, `cli`, `settings`) goes to the lead for review **before pushing**; the CI job has no secrets, `permissions: contents: read`, and runs the runner as a distinct non-root UID (IT.13.12) | lead's conditions 6, 7 |
+
+**Audit** (all through `services/audit.py`; `custom_scripts` requires `audit` ON): `custom_scripts.file_approve`
+(path, sha256, size, secret_mode, note), `.file_confirm` (second admin, owner item 52), `.file_revoke`,
+`.file_state` (actor `system`: from → to, old / new sha256), `.file_view` (path, sha256: the content view of owner
+item 51; never the content), `.sensor_create` / `.sensor_update` / `.sensor_delete` (device, path, sha256, the
+argument list with every secret value replaced by `***`, profile name), `.test_run` (path, sha256, outcome, exit
+code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-toggle and settings audit.
+
+#### IT.13.11 Settings (every limit a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `custom_scripts_timeout_s` | 30 (1–3 600; ≤ `timeout_max_s`) | Limits | default run time of a script sensor; a hung script holds a runner slot |
+| `custom_scripts_timeout_max_s` | 120 (1–3 600) | Limits | highest per-sensor timeout an admin may set |
+| `custom_scripts_concurrency` | 4 (1–64) | Limits | scripts running at the same time; each is a process on the monitoring server |
+| `custom_scripts_min_interval_s` | 60 (10–86 400) | Limits | interval floor; a script started too often loads the monitoring server and its target |
+| `custom_scripts_stdout_max_bytes` | 65 536 (1 024–4 194 304) | Limits | output read and parsed per run; more is cut with a note |
+| `custom_scripts_stderr_max_bytes` | 8 192 (0–1 048 576) | Limits | error output kept for the debug log (masked); 0 = discarded |
+| `custom_scripts_cpu_seconds` | 60 (1–3 600) | Limits | CPU time per run |
+| `custom_scripts_memory_mb` | 512 (32–65 536) | Limits | data memory (heap) per run (`RLIMIT_DATA`, cgroup `memory.max` where delegated, Job Object on Windows); the total for all runs is the container's / service's memory limit |
+| `custom_scripts_max_processes` | 64 (1–65 536) | Limits | tasks a run may have — **threads count** (a JVM on 4 CPUs needs about 32); stops fork loops. Without a delegated cgroup the runner's `RLIMIT_NPROC` is this × `custom_scripts_concurrency` + its own tasks |
+| `custom_scripts_kill_grace_s` | 2 (0–60) | Limits | time between TERM and KILL on a timeout, so a script can clean up |
+| `custom_scripts_kill_deadline_s` | 10 (1–600) | Limits | longest kill sweep after the grace time; survivors past it are reported on the sensor |
+| `custom_scripts_max_args` | 32 (1–256) | Limits | arguments per sensor |
+| `custom_scripts_max_channels` | 50 (1–500) | Limits | channels created from a script's values per sensor |
+| `custom_scripts_scan_interval_s` | 300 (30–86 400) | Limits | how soon a changed or missing file shows before its next run |
+| `custom_scripts_max_files` | 1 000 (1–100 000) | Limits | files listed from the scripts directory |
+| `custom_scripts_max_depth` | 4 (1–16) | Limits | **owner item 53**: subfolder levels listed |
+| `custom_scripts_max_file_mb` | 64 (1–4 096) | Limits | largest file hashed (hashing cost per scan and run) |
+| `custom_scripts_sealed_suspect_ms` | 100 (0–10 000; 0 = off) | Limits | a hint for programs that check their own executable name and refuse to run from the sealed copy |
+| `custom_scripts_json_max_depth` | 64 (1–1 000) | Limits | deeply nested output is rejected before parsing, so the result never depends on the interpreter's recursion limit |
+| `custom_scripts_content_view_max_bytes` | 262 144 (1 024–4 194 304) | Limits | largest content shown in the approve dialog when owner item 51 is ON |
+| `custom_scripts_failure_status` | `unknown` (`unknown` \| `down`) | Limits | **owner item 48**: status of a timeout / crash / unknown exit / unparseable output; per-sensor override |
+| `custom_scripts_check_host_egress` | **true** | Protections | a run whose `{host}` placeholder the egress filter blocks does not start; this does **not** limit what a script connects to (UI and guide text say so; never labelled "egress protection for scripts") |
+| `custom_scripts_require_sealed_copy` | **true** | Protections | a script runs only from a sealed in-memory copy, so a write to the file after the hash cannot get in; OFF allows the open-file fallback (an in-place write after the hash can get in) where the kernel forbids executable memfds (`vm.memfd_noexec = 2`); the runner card shows the mode, and a warning while OFF; turning it OFF is audited |
+| `custom_scripts_require_admin_owned` | **true** | Protections | a file (and its folders) not owned by root / Administrators, or writable by others, is not runnable |
+| `custom_scripts_follow_symlinks` | **false** | Protections | **owner item 53**: links in the scripts directory are not followed; ON hashes and checks the target |
+| `custom_scripts_show_content` | **false** | Protections | **owner item 51**: a script's content is not shown in the approve dialog (it may hold a hard-coded password); ON shows it to system admins, never stored |
+| `custom_scripts_two_admin_approval` | **false** | Protections | **owner item 52**: OFF = one admin approves; ON = a second, different admin must confirm the same hash |
+| `custom_scripts_windows_powershell` | **false** | Protections | **owner item 45**: `.ps1` files are not run on Windows (D11: no Windows cmdlets); ON runs them under the runner's low-privilege account |
+| `custom_scripts_badge_in_notifications` | **true** | Limits | **owner item 50**: alert texts of script sensors start with "[custom script]" |
+
+Cross-key: `timeout_s ≤ timeout_max_s` → `422 settings_conflict` at `custom_scripts_timeout_s`; a sensor's `timeout_s`
+above `timeout_max_s` → `422` at save; lowering `timeout_max_s` below existing sensors' values clamps them at run time
+with a note ("timeout 90 s limited to 60 s: custom_scripts_timeout_max_s"), stored values unchanged. Lowering
+`max_channels` stores no new channel over the cap; existing channels stay. **Not switchable in S8 (owner item 43):**
+the changed-file stop and the isolation verdict. Owner item 49 (who sees output), 41 / 46 / 47 / 55 / 56 (deployment) and
+54 (examples in docs only) are not settings.
+
+#### IT.13.12 Shared-file contract points [needs NL approval]
+
+| File / rule | Contract point |
+|---|---|
+| `services/features.py` | `custom_scripts` appended to `FEATURES`, `INFRA_FEATURES`, `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` (dependency approved 2026-12-04, NL-11; the hunk itself still goes to the lead before pushing) |
+| Features page (shared row of `audit`) | the audit-OFF confirm and the "Inactive — requires the audit log" label of `custom_scripts`, through the existing `FEATURE_REQUIRES` texts (NL-11) [needs NL approval: usage only] |
+| `poller/sensor_types.py` | `SENSOR_TYPES_ORDER` += `custom_script`; `SCRIPT_TYPES = ("custom_script",)`; `SensorTypeDef("custom_script", False, "", [], [], source="script")` with `binding_only=False` [needs NL approval] |
+| `poller/scheduler.py` | `UNSCHEDULED_TYPES` += `SCRIPT_TYPES` [needs NL approval] |
+| `api/sensors.py` | `POST /api/sensors`, `POST /api/sensors/test` with `custom_script`, and `PATCH` of its `type` / `config` → `422 custom_script_sensor_type`; `GET /api/sensor-types` lists it only while `custom_scripts` is ON; `PATCH` of name, interval (floor applies), paused, enabled, thresholds, impact, noise as any sensor [needs NL approval] |
+| `services/serialize.py` | `custom_script` key on script sensors only (other sensors' objects byte-identical) [needs NL approval] |
+| migration `0042` | rewrites `sensors_type_check` with the full list (§ 10.3 merge rule) and appends `custom_script_runner` to `events_kind_check`, both `ADD CONSTRAINT … NOT VALID` + `VALIDATE CONSTRAINT`; downgrade refuses on sensors, deletes runner events with the count logged (NL-9) [approved 2026-12-04] |
+| event kind `custom_script_runner` | runner isolation / reachability changes, no device (NL-5); listed in the event log like other system events [approved 2026-12-04] |
+| notification texts (alert engine message builder) | "[custom script] " prefix on script sensors' alert texts while `custom_scripts_badge_in_notifications` is ON [needs NL approval] |
+| reports / CSV exports | a `custom_script` column (`yes` / empty) in sensor tables; PDF: the badge text next to the sensor name [needs NL approval] |
+| kiosk view, shared frontend sensor / device / alert / search / report components | one `CustomScriptBadge` use each [needs NL approval] |
+| `services/preferences.py`, `services/settings.py`, router, `models/__init__.py`, `cli.py` | append-only: preference family `infra.scripts.view`, the keys of IT.13.11, the router, the model, the `script-runner` subcommand [needs NL approval: shared append-only lists] |
+| `deploy/docker-compose.yml`, `deploy/README.md`, `deploy/linux/*`, `deploy/windows/*` | IT.13.2 [needs NL approval] |
+| `.github/workflows/ci.yml` | one new job `script-runner-isolation`: no secrets, `permissions: contents: read`, the runner as a distinct non-root UID (10002) beside the app (10001) [needs NL approval] |
+| `Dockerfile` | the runner account (`useradd --system --uid 10002 --shell /usr/sbin/nologin --comment "NetworkMonitor script runner" netmon-runner`) and the root-owned marker `/etc/netmon/script-runner.identity` (`uid_dedicated`, IT.13.5) [needs NL approval] |
+| `netmon infra-capture` | refuses script-sensor bindings: "custom script sensors are not captured" (infra file, listed for completeness) |
+
+**Review flow (NL-10):** the shared FE diff (the component plus one usage line per shared file) is sent to the network
+lead before it is committed; each shared backend hunk listed above is sent for review before any push. One new event
+kind (`custom_script_runner`); no connection-profile kind or column, no `util.egress` change.
+
+#### IT.13.13 Spike results (S8-D1, `b5f1cd3`; accepted by the network lead with five conditions, 2026-12-04)
+
+Tested on Ubuntu 24.04, kernel 6.18, Python 3.14 / 3.13, go1.24.7, OpenJDK 21 (`backend/tests/test_scriptrunner_spikes.py`).
+
+1. **Hash-then-run:** re-opening the path is unsafe; fd exec works for ELF and `#!` only with the fd inherited, sets
+   `argv[0]` to `/proc/self/fd/N` unless the runner passes the file name (it does, IT.13.4), and lets an in-place write
+   to the inode in; a **sealed memfd** has no window
+   (blocked only by `vm.memfd_noexec = 2`). → IT.13.4 `sealed_copy` default, `open_fd` fallback behind
+   `custom_scripts_require_sealed_copy`; `NETMON_SCRIPT_PATH` / `_DIR`; Windows handle held through the run.
+2. **Peer credentials:** `SO_PEERCRED` works across UIDs and cannot be faked from a client user namespace; unmapped
+   peers read 65534. → IT.13.3 compare in the own namespace, fail closed on 65534 (and 0), test.
+3. **Memory:** `RLIMIT_AS` 512 MiB breaks Go / Java; `RLIMIT_DATA` 512 MiB does not and still stops 1 GiB. →
+   `RLIMIT_DATA`; hard total from `mem_limit` / `MemoryMax=`.
+4. **Processes:** `RLIMIT_NPROC` is per UID, system-wide, threads included; `pids.max` in a per-run cgroup is exact. →
+   cgroup when delegated, else the multiplied `RLIMIT_NPROC`; default 64 tasks.
+5. **Windows account (verified on `windows-latest`, S8-D6):** `sc.exe config <svc> obj= "NT SERVICE\<svc>"` without
+   `password=` works. NSSM 2.24 (Chocolatey) **cannot** set a virtual account: `nssm set <svc> ObjectName "NT
+   SERVICE\<svc>" ""` fails with "ChangeServiceConfig(): The account name is invalid or does not exist" (it passes an
+   empty password, not NULL); `test_spike5_nssm_cannot_set_a_virtual_account` asserts the refusal and fails if NSSM ever
+   accepts it. → `install.ps1` uses NSSM for the process and `sc.exe` for the account, fallbacks `ChangeServiceConfigW`
+   (NULL password) and CIM `Win32_Service.Change` (IT.13.2). On the hosted runner the virtual-account service started,
+   could not read a SYSTEM + Administrators data directory, and its SYSTEM-only pipe refused an elevated administrator
+   and admitted SYSTEM.
+6. **Job Object (verified on `windows-latest`, S8-D6):**
+   - tree kill: a grandchild and a great-grandchild die on `TerminateJobObject` and on closing the last handle; a
+     `CREATE_BREAKAWAY_FROM_JOB` child is refused;
+   - memory: a process over the limit fails with `MemoryError`;
+   - process count: a third process beyond the limit fails to start;
+   - CPU time: a process over the per-process limit ends with exit status `0xC0000044` (`STATUS_QUOTA_EXCEEDED`).
+     Microsoft documents this status only for the whole-job limit (`ERROR_NOT_ENOUGH_QUOTA`), not the per-process one,
+     so it is **pinned by a test**; the runner maps `0xC0000044` to `killed_reason: "cpu"` ("CPU limit", IT.13.5);
+   - `FILE_SHARE_READ` hold: writes, replace and delete of the held file fail while the interpreter still runs it;
+   - arguments passed without a shell arrive unchanged.
+7. **Tree kill:** a `setsid` grandchild ignoring TERM survives `killpg`; a per-run subreaper sweep or `cgroup.kill`
+   works; Windows one Job Object per run without breakaway. → IT.13.5.
+
+**Still open:** only what a hosted Windows runner cannot cover — Windows Server 2016 / 2019, the full installer with
+PostgreSQL on a real server, domain policies (e.g. "Log on as a service", antivirus) — owner item 57.
+
+**Known limitation (decided, not open):** a delegated cgroup v2 is normally not writable inside Docker without extra
+privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runner card shows them.
+
+#### IT.13.14 Work breakdown
+
+`docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
+**`0043_infra_custom_scripts`** (provisional, after `0042_operations`, the ops line at the 1.9.0 integration).

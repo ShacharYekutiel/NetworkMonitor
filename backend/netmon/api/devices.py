@@ -9,6 +9,7 @@ from netmon.api.common import apply_credentials, commit_or_conflict, csv_list
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.api.groups import grouping_glob
+from netmon.infra.inventory import sources as infra_sources
 from netmon.models import Device, Group, Sensor
 from netmon.poller.sensor_types import AUTO_SENSOR_TYPES, default_sensor_name, validate_config
 from netmon.poller.snmp_client import SnmpError
@@ -71,6 +72,7 @@ DEVICE_AUDIT_FIELDS = (
     "alert_grouping_min_sensors",
     "alert_grouping_window_s",
     "alert_grouping_join_max_age_h",
+    "infra_kind",  # [infra-F0]
 )
 
 
@@ -122,8 +124,15 @@ async def list_devices(
     glob = noise_ov.glob_of(rt)
     gglob = await grouping_glob(session)
     refs = await device_incidents.device_refs(session, [d.id for d in sliced])
+    infra = await infra_sources.device_extras(session, rt, [d.id for d in sliced])  # [infra-S1]
     return page(
-        [device_out(d, inv, rt.maintenance, glob, gglob, refs.get(d.id)) for d in sliced],
+        [
+            {
+                **device_out(d, inv, rt.maintenance, glob, gglob, refs.get(d.id)),
+                **infra.get(d.id, {}),
+            }
+            for d in sliced
+        ],
         total,
         pg.page,
         pg.page_size,
@@ -132,7 +141,7 @@ async def list_devices(
 
 async def _dout(rt: RT, session: DB, d: Device) -> dict:
     refs = await device_incidents.device_refs(session, [d.id])
-    return device_out(
+    out = device_out(
         d,
         await load_inventory(session),
         rt.maintenance,
@@ -140,6 +149,8 @@ async def _dout(rt: RT, session: DB, d: Device) -> dict:
         await grouping_glob(session),
         refs.get(d.id),
     )
+    # [infra-S1] `infra_source` / `infra_warnings`, present only when set (feature ON)
+    return {**out, **(await infra_sources.device_extras(session, rt, [d.id])).get(d.id, {})}
 
 
 @router.post("/api/devices", status_code=201)
@@ -152,6 +163,8 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
             ["body", "auto_sensors"],
             f"only {sorted(AUTO_SENSOR_TYPES)} can be created automatically",
         )
+    # [1.9] root first: the parent device(s) FOR KEY SHARE before the new row
+    await deps.lock_dependency_roots(session, [body.dependency], groups=[body.group_id])
     dep = ("inherit", None, None)
     if body.dependency is not None:
         dep = await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -170,6 +183,7 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
         config_backup=body.config_backup,
         config_backup_driver=check_driver(body.config_backup_driver),
         newdev_excluded_ports=list(body.newdev_excluded_ports),
+        infra_kind=body.infra_kind,  # [infra-F0]
     )
     deps.apply_dependency(d, dep)
     if body.event_noise is not None:  # [if-noise]
@@ -235,21 +249,35 @@ async def get_device(device_id: int, _: Viewer, rt: RT, session: DB) -> dict:
 async def patch_device(
     device_id: int, body: DevicePatch, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    fields = body.model_fields_set
+    # [1.9] root first: the parents (current and new), the device and the target group
+    # FOR KEY SHARE before the row is written (a move flushes it first, and every later
+    # write of the row re-checks its foreign keys, the parent's included)
+    await deps.lock_dependency_roots(
+        session,
+        [body.dependency if "dependency" in fields else None],
+        devices=[device_id],
+        groups=[body.group_id if "group_id" in fields else None],
+    )
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
     before = await device_audit_full(session, d)
-    fields = body.model_fields_set
     check_cycle = False
     moved = False  # [if-noise] another group: the sensors may inherit other overrides
     identity_changed = False  # [2b-2] host / credentials: class detection must run again
     flags_changed = False
+    warnings: list[dict] = []  # [infra-S7] NL-V 5 move warnings
     if "group_id" in fields and body.group_id is not None and body.group_id != d.group_id:
         if await session.get(Group, body.group_id) is None:
             raise validation_error(["body", "group_id"], "group does not exist")
         d.group_id = body.group_id
         check_cycle = True
         moved = True
+        from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: the inherited credential
+
+        await session.flush()  # never refused: a warning (the credential is not sent)
+        warnings = await vhost_guard.vhost_move_warnings(session, device_ids=[d.id])
     if "dependency" in fields and body.dependency is not None:
         deps.apply_dependency(
             d, await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -282,6 +310,8 @@ async def patch_device(
         d.config_backup_driver = check_driver(body.config_backup_driver)
     if "newdev_excluded_ports" in fields and body.newdev_excluded_ports is not None:
         d.newdev_excluded_ports = list(body.newdev_excluded_ports)
+    if "infra_kind" in fields:  # [infra-F0] null clears
+        d.infra_kind = body.infra_kind
     # [if-noise] overrides; a move to another group changes what the sensors inherit
     noise_changed = moved
     if "event_noise" in fields and body.event_noise is not None:
@@ -328,7 +358,7 @@ async def patch_device(
     if (grouping_changed or enabled_changed) and rt.alerts is not None:
         await rt.alerts.grouping_changed([d.id])  # [grouping] collecting incident released
     rt.config_changed("device", d.id, "updated")
-    return await _dout(rt, session, d)
+    return {**await _dout(rt, session, d), "warnings": warnings}
 
 
 @router.post("/api/devices/{device_id}/credentials/{kind}/copy-from-profile")
@@ -364,6 +394,12 @@ async def bulk_dependencies(
     body: DependencyBulkIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     """[2b-1] Atomic bulk apply; cycles are checked on the final state."""
+    # [1.9] root first: every parent (current and new) and the devices FOR KEY SHARE before
+    # the first dependent row is updated (a device delete of a parent holds it FOR UPDATE and
+    # then updates its dependents)
+    await deps.lock_dependency_roots(
+        session, [i.dependency for i in body.items], devices=[i.device_id for i in body.items]
+    )
     updated: list[int] = []
     for i, item in enumerate(body.items):
         d = await session.get(Device, item.device_id)
@@ -414,6 +450,14 @@ async def identify(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
 
 @router.delete("/api/devices/{device_id}", status_code=204)
 async def delete_device(device_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+    # [1.9] root first: the device row before its dependents (`reset_dependents`) and the
+    # cascade. Taken after them, it waited for a sensor delete holding the device's FOR KEY
+    # SHARE while that delete waited for a dependent row in its ON DELETE SET NULL (40P01).
+    locked = await session.execute(
+        text("SELECT id FROM devices WHERE id = :d FOR UPDATE"), {"d": device_id}
+    )
+    if locked.scalar() is None:
+        raise not_found("Device")
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")

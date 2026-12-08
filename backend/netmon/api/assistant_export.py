@@ -96,6 +96,8 @@ async def _rerun(
     now: datetime,
     timezone: str,
     gate: tools.GateInfo,
+    limit: int = tables.EXPORT_MAX_ROWS,
+    timeout_s: float = EXPORT_TIMEOUT_S,
 ) -> tools.ToolOutput:
     ipmap = redact.IpMap.from_stored(redaction_map) if redaction_map else None
     try:
@@ -104,7 +106,7 @@ async def _rerun(
         raise ApiError(409, "export_unavailable", "This table can no longer be rebuilt") from exc
     if "limit" in type(real).model_fields:
         # the file holds the full result up to the export cap, not the chat's few rows
-        object.__setattr__(real, "limit", tables.EXPORT_MAX_ROWS)
+        object.__setattr__(real, "limit", limit)
 
     async def call() -> tools.ToolOutput:
         async with rt.sessionmaker() as session:
@@ -126,7 +128,7 @@ async def _rerun(
                 await session.rollback()
 
     try:
-        return await asyncio.wait_for(call(), EXPORT_TIMEOUT_S)
+        return await asyncio.wait_for(call(), timeout_s)
     except TimeoutError:
         raise ApiError(504, "export_timeout", "Building the file took too long") from None
     except tools.ToolError as exc:
@@ -135,16 +137,22 @@ async def _rerun(
         raise ApiError(409, "export_unavailable", exc.detail or exc.code) from None
 
 
-@router.get("/api/assistant/tables/{message_id}/{seq}")
-async def export_data_table(
-    message_id: int,
-    seq: int,
-    user: AdminSession,
-    rt: RT,
-    session: DB,
-    ctx: Audit,
-    format: Format = Query("xlsx"),  # noqa: A002
-) -> Response:
+async def direct_max_rows(session: AsyncSession) -> int:
+    """[ops] `assistant_export_direct_max_rows` (was the fixed `tables.EXPORT_MAX_ROWS`)."""
+    from netmon.services import settings as settings_svc
+
+    return int(await settings_svc.get(session, "assistant_export_direct_max_rows"))
+
+
+def _lang(user: Any) -> str:
+    return "he" if (getattr(user, "language", "en") or "en") == "he" else "en"
+
+
+async def data_table_source(
+    rt: Any, session: AsyncSession, user: Any, message_id: int, seq: int
+) -> dict[str, Any]:
+    """[ops] The checks of a data table file (owner's message, tool known, its gate open):
+    404 / 409 as the direct download. Shared with the `export.assistant_table` kind."""
     row = (
         (
             await session.execute(
@@ -175,6 +183,21 @@ async def export_data_table(
             "The data behind this table is turned off",
             [{"tool": tool.name, "reason": reason}],
         )
+    return {"row": dict(row), "tool": tool, "settings": s, "gate": gate}
+
+
+async def data_table_export(
+    rt: Any,
+    session: AsyncSession,
+    user: Any,
+    src: dict[str, Any],
+    *,
+    max_rows: int,
+    timeout_s: float,
+    now: datetime,
+) -> tables.Export:
+    """Re-run the tool (row limit `max_rows`) and build the export (redacted)."""
+    row, tool, s = src["row"], src["tool"], src["settings"]
     stored = row["redaction_map"]
     args = row["arguments"]
     out = await _rerun(
@@ -185,25 +208,99 @@ async def export_data_table(
         user=user,
         now=row["started_at"],
         timezone=s.get("timezone") or "UTC",
-        gate=gate,
+        gate=src["gate"],
+        limit=max_rows,
+        timeout_s=timeout_s,
     )
     data = redact.apply(out.data)  # secrets always (the user sees real addresses, as in chat)
     rows = tables.find_rows(data)
     if not rows:
         raise not_found("Table data")
-    lang = "he" if (getattr(user, "language", "en") or "en") == "he" else "en"
     tz = tables.zone(s.get("timezone"))
-    now = _now(rt)
-    exp = tables.data_export(
+    return tables.data_export(
         rows,
         tool=tool.name,
         capped=bool(out.truncated),
-        lang=lang,
+        max_rows=max_rows,
+        lang=_lang(user),
         tz=tz,
         question=await _question(session, int(row["conversation_id"]), int(row["mseq"])),
         username=user.username,
         generated_at=now,
         answered_at=row["created_at"],
+    )
+
+
+def data_table_name(src: dict[str, Any], now: datetime, fmt: str) -> str:
+    tz = tables.zone(src["settings"].get("timezone"))
+    return tables.filename("data", src["tool"].name, now, tz, fmt)
+
+
+async def shown_table_source(
+    rt: Any, session: AsyncSession, user: Any, message_id: int, index: int
+) -> dict[str, Any]:
+    """[ops] The checks of a "table as shown" file: 404 as the direct download."""
+    msg = await conversations.get_message_row(session, message_id, user.id)
+    if msg is None or msg["role"] != "assistant":
+        raise not_found("Message")
+    found = tables.markdown_tables(msg.get("content") or "")
+    if index < 0 or index >= len(found):
+        raise not_found("Table")
+    s = await agent._settings(rt, session)  # noqa: SLF001
+    return {"msg": dict(msg), "table": found[index], "settings": s}
+
+
+async def shown_table_export(
+    session: AsyncSession, user: Any, src: dict[str, Any], *, max_rows: int, now: datetime
+) -> tables.Export:
+    msg, tbl, s = src["msg"], src["table"], src["settings"]
+    tz = tables.zone(s.get("timezone"))
+    tbl.rows = [[redact.apply_text(c) for c in r] for r in tbl.rows]
+    tbl.header = [redact.apply_text(c) for c in tbl.header]
+    return tables.shown_export(
+        tbl,
+        max_rows=max_rows,
+        lang=_lang(user),
+        tz=tz,
+        question=await _question(session, int(msg["conversation_id"]), int(msg["seq"])),
+        username=user.username,
+        generated_at=now,
+        answered_at=msg["created_at"],
+    )
+
+
+def shown_table_name(src: dict[str, Any], now: datetime, fmt: str) -> str:
+    tz = tables.zone(src["settings"].get("timezone"))
+    return tables.filename("shown", None, now, tz, fmt)
+
+
+async def record_export(
+    session: AsyncSession, ctx: Any, message_id: int, changes: dict[str, Any]
+) -> None:
+    """The `assistant.export` audit row (once per file)."""
+    await _audit(session, ctx, message_id, changes)
+
+
+@router.get("/api/assistant/tables/{message_id}/{seq}")
+async def export_data_table(
+    message_id: int,
+    seq: int,
+    user: AdminSession,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    format: Format = Query("xlsx"),  # noqa: A002
+) -> Response:
+    src = await data_table_source(rt, session, user, message_id, seq)
+    now = _now(rt)
+    exp = await data_table_export(
+        rt,
+        session,
+        user,
+        src,
+        max_rows=await direct_max_rows(session),
+        timeout_s=EXPORT_TIMEOUT_S,
+        now=now,
     )
     body, media = exp.build(format)
     await _audit(
@@ -213,14 +310,13 @@ async def export_data_table(
         {
             "source": "data",
             "seq": seq,
-            "tool": tool.name,
+            "tool": src["tool"].name,
             "format": format,
             "rows": len(exp.rows),
             "capped": exp.capped,
         },
     )
-    name = tables.filename("data", tool.name, now, tz, format)
-    return _file_response(body, media, name, exp.capped)
+    return _file_response(body, media, data_table_name(src, now, format), exp.capped)
 
 
 @router.get("/api/assistant/messages/{message_id}/tables/{index}")
@@ -233,27 +329,10 @@ async def export_shown_table(
     ctx: Audit,
     format: Format = Query("xlsx"),  # noqa: A002
 ) -> Response:
-    msg = await conversations.get_message_row(session, message_id, user.id)
-    if msg is None or msg["role"] != "assistant":
-        raise not_found("Message")
-    found = tables.markdown_tables(msg.get("content") or "")
-    if index < 0 or index >= len(found):
-        raise not_found("Table")
-    s = await agent._settings(rt, session)  # noqa: SLF001
-    lang = "he" if (getattr(user, "language", "en") or "en") == "he" else "en"
-    tz = tables.zone(s.get("timezone"))
+    src = await shown_table_source(rt, session, user, message_id, index)
     now = _now(rt)
-    tbl = found[index]
-    tbl.rows = [[redact.apply_text(c) for c in r] for r in tbl.rows]
-    tbl.header = [redact.apply_text(c) for c in tbl.header]
-    exp = tables.shown_export(
-        tbl,
-        lang=lang,
-        tz=tz,
-        question=await _question(session, int(msg["conversation_id"]), int(msg["seq"])),
-        username=user.username,
-        generated_at=now,
-        answered_at=msg["created_at"],
+    exp = await shown_table_export(
+        session, user, src, max_rows=await direct_max_rows(session), now=now
     )
     body, media = exp.build(format)
     await _audit(
@@ -268,5 +347,4 @@ async def export_shown_table(
             "capped": exp.capped,
         },
     )
-    name = tables.filename("shown", None, now, tz, format)
-    return _file_response(body, media, name, exp.capped)
+    return _file_response(body, media, shown_table_name(src, now, format), exp.capped)

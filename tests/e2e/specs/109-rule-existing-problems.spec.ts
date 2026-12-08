@@ -244,6 +244,17 @@ test('(c) notify as new: one device incident for the grouped device, an individu
     await modal.getByTestId('existing-flood-tick').getByRole('checkbox').check();
   }
   await modal.getByTestId('existing-confirm').click();
+  // [ops] the modal shows the alert_rule.existing_problems operation to its end, with the result text
+  await expect(modal.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  // the line says what the operation counted (not the pre-run estimate)
+  const done = (await api.get('/api/operations/history?kind=alert_rule.existing_problems&page_size=1')).items[0];
+  expect(done.state).toBe('succeeded');
+  const n: number = done.counters.notifications ?? 0;
+  expect(n).toBeGreaterThan(0);
+  await expect(modal.getByTestId('existing-result')).toContainText(
+    T(`existing.toastNotifyDone_${n === 1 ? 'one' : 'other'}`).replace('{{count, number}}', n.toLocaleString('en-US')),
+  );
+  await modal.getByTestId('op-dialog-close').click();
   await expect(page.getByTestId('existing-modal')).toHaveCount(0);
   const [sw, edge] = devices;
   await expect

@@ -201,9 +201,19 @@ test('8b: import with "save SNMP" / "save SSH" per host and select-all; the devi
   await expect(vis(page, 'inherit-summary-ssh-risk')).toContainText('1 selected host will not get the SSH login');
   await shot(page, '97-08-import-columns-en');
 
-  const req = page.waitForRequest((r) => r.url().endsWith(`/api/discovery/scans/${scanId}/import`));
+  // [ops] the import is one discovery.import operation (POST /api/operations); the items are its params
+  const respP = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/api/operations') && r.request().postDataJSON()?.kind === 'discovery.import',
+  );
   await page.getByRole('button', { name: /^Import selected/ }).click();
-  const body = (await req).postDataJSON();
+  const started = await respP;
+  expect(started.status()).toBe(202);
+  const body = started.request().postDataJSON().params;
+  expect(body.scan_id).toBe(scanId);
+  const opId = (await started.json()).operation.id;
+  await expect
+    .poll(async () => (await admin.get(`/api/operations/${opId}`)).state, { timeout: 120_000, intervals: [500, 1000] })
+    .toBe('succeeded');
   const item = (ip: string) => body.items.find((i: any) => i.result_id === rid(ip));
   expect(item(H1)).toMatchObject({ save_snmp: true, save_ssh: true });
   expect(item(H2)).toMatchObject({ save_snmp: false, save_ssh: false });

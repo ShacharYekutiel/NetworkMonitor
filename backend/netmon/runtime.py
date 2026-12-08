@@ -19,7 +19,7 @@ from netmon.clock import Clock
 from netmon.config import Settings
 from netmon.db import timescale
 from netmon.db.engine import make_engine, make_sessionmaker, wait_for_db
-from netmon.db.migrate import run_migrations
+from netmon.db.migrate import check_lineage, run_migrations
 from netmon.poller.scheduler import Scheduler
 from netmon.realtime.hub import Hub
 from netmon.secrets import load_or_create_secret
@@ -32,6 +32,7 @@ from netmon.services.status import load_inventory
 log = logging.getLogger("netmon.runtime")
 
 ADVISORY_LOCK_ID = 727001
+OPERATIONS_STOP_TIMEOUT_S = 30.0  # [ops]
 # [next] how often the deferred startup stale pass looks at the sensors the poller has not
 # checked since the start (Runtime._stale_watch)
 STALE_WATCH_EVERY_S = 30.0
@@ -84,6 +85,7 @@ class Runtime:
         self.topology: Any = None  # netmon.topology.refresh.TopologyRunner
         self.topology_scheduler: Any = None
         self.ports: Any = None  # [2b-2] netmon.ports.scheduler.PortInventory
+        self.operations: Any = None  # [ops] netmon.operations.service.OperationsService
         # [2b-3] feature toggles, ingestion (traps/syslog), event sensors, flapping
         from netmon.services.features import FeatureManager
 
@@ -103,6 +105,8 @@ class Runtime:
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
+        self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
+        self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -168,6 +172,10 @@ class Runtime:
             await self._acquire_lock()
             self._tasks.append(asyncio.create_task(self._lock_watch_loop(), name="netmon-lock"))
         if migrate:
+            # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
+            # refused before anything touches it (read-only check; the extension update below
+            # and run_migrations would otherwise write to it first)
+            await check_lineage(self.engine)
             # [1.5.0] a newer TimescaleDB in the DB image is applied to this database first
             # (needs a fresh session; we hold the single-instance lock here)
             await self._update_timescale_extension()
@@ -180,6 +188,11 @@ class Runtime:
 
         await security_svc.load(self)  # [1.4.1] egress filter, session lifetime, login cap
         await security_svc.load_revoked(self)
+        async with self.sessionmaker() as session:  # [ws-burst] WebSocket outbox settings
+            self.hub.configure(
+                {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
+            )
+        await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
 
         await sessions_svc.prune_all(self)  # [premium] signed-in browsers registry
@@ -189,6 +202,7 @@ class Runtime:
             self.engine, int(retention_days), disabled=s.netmon_disable_timescale
         )
         self.timescale_enabled = ts.enabled
+        settings_svc.set_db_mode(ts.enabled)  # [infra-F0] IT-X6 adaptive setting defaults
         self.retention_policy_ok = ts.retention_policy
         # [2b-3] pg_trgm for the trap/syslog text search (failure -> sequential scans)
         from netmon.db.extensions import ensure_trgm
@@ -224,6 +238,8 @@ class Runtime:
             await template_registry.reload(self, broadcast=False)
         except Exception:  # noqa: BLE001 - the server always starts
             log.exception("Loading the template library failed")
+        # [dash-D1] the Overview dashboard follows the code constant (logs, never fails)
+        await __import__("netmon.dashboards.store", fromlist=["x"]).sync_overview_at_start(self)
         # [2b-2] the OUI vendor table (~40k rows) is parsed once, off the event loop
         from netmon.ports import oui
 
@@ -292,6 +308,16 @@ class Runtime:
 
         self.ai_features = AiFeatures(self)
         self.features.register(self.ai_features)
+        # [infra-F0] F0-09 lag / load measurement (in memory; runs whatever the toggles)
+        from netmon.infra.load import LoadMonitor
+
+        self.infra_load = LoadMonitor(self)
+        self.features.register(self.infra_load)
+        if run_poller:  # [infra-F0] binding sensors' collector (runs while an infra area is ON)
+            from netmon.infra.collector.runtime import InfraCollector
+
+            self.infra_collector = InfraCollector(self)
+            self.features.register(self.infra_collector)
         try:
             await assistant_agent.mark_interrupted(self)
         except Exception:  # noqa: BLE001
@@ -340,6 +366,44 @@ class Runtime:
         log.info("NetworkMonitor %s started (timescale=%s)", self.version, self.timescale_enabled)
         await self._announce_setup_token()
 
+    async def _start_operations(self) -> None:
+        """[ops] `rt.operations` (architecture § 18.3): settings, the startup sweep (unfinished
+        operations → interrupted, export `.part` / orphan files deleted), the flush loop; and
+        the startup sweeps of the two subsystem records that had none (report runs, digests
+        left `running` by a restart)."""
+        from netmon.operations.service import OperationsService
+
+        self.operations = OperationsService(self)
+        async with self.sessionmaker() as session:
+            self.operations.configure(await settings_svc.get_all(session))
+        await self.operations.start_sweep()
+        try:
+            async with self.sessionmaker() as session:
+                runs = (
+                    await session.execute(
+                        text(
+                            "UPDATE report_runs SET status = 'failed', finished_at = now(), "
+                            "data = data || jsonb_build_object('error', "
+                            "'Interrupted by restart') WHERE status = 'running'"
+                        )
+                    )
+                ).rowcount or 0
+                digests = (
+                    await session.execute(
+                        text(
+                            "UPDATE assistant_artifacts SET status = 'failed' "
+                            "WHERE kind = 'digest' AND status = 'running'"
+                        )
+                    )
+                ).rowcount or 0
+                await session.commit()
+            if runs or digests:
+                log.warning(
+                    "Marked %d interrupted report run(s) and %d digest(s) as failed", runs, digests
+                )
+        except Exception:  # noqa: BLE001 - the server always starts
+            log.exception("Marking interrupted report runs / digests failed")
+
     async def _announce_setup_token(self) -> None:
         """[1.8.1] While no user exists the setup needs the one-time setup token: create it
         and print it in the log (netmon.services.setup_token); after the setup: delete it."""
@@ -371,6 +435,8 @@ class Runtime:
             log.exception("Checking the existing targets against the egress filter failed")
 
     async def stop(self) -> None:
+        if self.operations is not None:  # [ops] a finish("cancelled" | "failed") without a
+            self.operations.stopping = True  # cancel request is now interrupted / shutdown
         saved = getattr(self, "_secretbox_saved", None)
         if saved is not None:  # [1.4.2] a second runtime in one process (tests)
             from netmon.services import secretbox
@@ -402,6 +468,11 @@ class Runtime:
             await self.alerts.stop()
         if self.event_noise is not None:
             await self.event_noise.stop()
+        if self.operations is not None:  # [ops] before the sockets close: last frames
+            try:  # bounded: well under systemd's 90 s stop timeout even with the DB down
+                await asyncio.wait_for(self.operations.stop(), OPERATIONS_STOP_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 - the next start's sweep marks the rest
+                log.warning("Stopping the operations service failed: %s", type(exc).__name__)
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:

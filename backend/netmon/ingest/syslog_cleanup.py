@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import text
 
 from netmon.ingest.syslog_protect import rule_sql
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.services.serialize import iso
 
 log = logging.getLogger("netmon.ingest.syslog_cleanup")
@@ -67,8 +68,55 @@ async def _cutoffs(rt: Any, where: str, p: dict[str, Any], n: int) -> dict[str, 
     }
 
 
-async def run(rt: Any, rule: dict[str, Any], until: datetime, job: dict[str, Any]) -> int:
-    """Delete in time slices and batches; `job["deleted"]` follows the progress."""
+def cancel_flag(op: Any) -> dict[str, bool]:
+    """[ops] The cancel flag of one cleanup, registered as the operation's cancel (call it
+    before the task starts, so a cancel can never miss it)."""
+    stop = {"cancel": False}  # not in `job`: the job dict is the API's SyslogCleanupJob
+
+    def request_cancel() -> None:
+        stop["cancel"] = True
+
+    ops_hooks.ensure(op).on_cancel(request_cancel)
+    return stop
+
+
+async def run(
+    rt: Any,
+    rule: dict[str, Any],
+    until: datetime,
+    job: dict[str, Any],
+    op: Any = None,
+    stop: dict[str, bool] | None = None,
+) -> int:
+    """Delete in time slices and batches; `job["deleted"]` follows the progress. [ops] `op`:
+    the operation (progress per batch; a cancel stops before the next batch, rows deleted
+    stay deleted, the job ends `cancelled`)."""
+    if stop is None:
+        stop = cancel_flag(op)
+    op = ops_hooks.ensure(op)
+    expected = job.get("expected")
+    op.progress(0, int(expected) if isinstance(expected, int) else None)
+    deleted = await _run(rt, rule, until, job, op, stop)
+    counters = {"deleted": int(job["deleted"])}
+    if job["state"] == "done":
+        await ops_hooks.finish(op, "succeeded", counters=counters)
+    elif job["state"] == "cancelled":
+        await ops_hooks.finish(op, "cancelled", counters=counters)
+    else:
+        await ops_hooks.finish(
+            op, "failed", error_code="subsystem", error=job.get("error"), counters=counters
+        )
+    return deleted
+
+
+async def _run(
+    rt: Any,
+    rule: dict[str, Any],
+    until: datetime,
+    job: dict[str, Any],
+    op: Any,
+    stop: dict[str, bool],
+) -> int:
     where, p = rule_sql(rule)
     p["until"] = until
     keep = rule["action"] == "keep"
@@ -94,6 +142,10 @@ async def run(rt: Any, rule: dict[str, Any], until: datetime, job: dict[str, Any
         while a is not None and a <= until:
             b = min(a + SLICE, until + timedelta(microseconds=1))
             while True:
+                if stop["cancel"]:
+                    job.update(state="cancelled", finished_at=iso(rt.clock.now()))
+                    log.info("Syslog cleanup of filter rule %s cancelled", rule["id"])
+                    return int(job["deleted"])
                 async with rt.sessionmaker() as session:
                     res = await session.execute(
                         text(
@@ -106,6 +158,7 @@ async def run(rt: Any, rule: dict[str, Any], until: datetime, job: dict[str, Any
                     await session.commit()
                 n = int(res.rowcount or 0)
                 job["deleted"] += n
+                op.progress(int(job["deleted"]))
                 await asyncio.sleep(PAUSE_S)
                 if n < BATCH:
                     break
@@ -113,6 +166,14 @@ async def run(rt: Any, rule: dict[str, Any], until: datetime, job: dict[str, Any
         return await _finish(rt, rule, where, p, job)
     except asyncio.CancelledError:
         job.update(state="failed", error="stopped", finished_at=iso(rt.clock.now()))
+        # a stop (no cancel request): stored as interrupted by the stopping service
+        await ops_hooks.finish(
+            op,
+            "failed",
+            error_code="subsystem",
+            error="stopped",
+            counters={"deleted": int(job["deleted"])},
+        )
         raise
     except Exception as exc:  # noqa: BLE001
         log.warning("Syslog cleanup of filter rule %s failed: %s", rule["id"], exc)

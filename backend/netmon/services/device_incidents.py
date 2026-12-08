@@ -261,7 +261,14 @@ async def _lock_incident_roots(session: Any, incident_id: int) -> None:
     referencing the device; with the device taken last, a concurrent `DELETE FROM devices`
     (device row -> ON DELETE CASCADE -> sensors, device_incidents) holds the device and waits
     for those rows while this transaction holds them and waits for the device: 40P01. An
-    incident never changes its device, so the unlocked read is enough."""
+    incident never changes its device, so the unlocked read is enough.
+
+    [1.9] Then the sensors, BEFORE the incident (the order of services.sensors.
+    lock_device_roots: groups -> devices -> sensors -> device_incidents -> alert_state): the
+    alert engine holds FOR KEY SHARE on its sensors when it locks the device's incidents, so an
+    acknowledge holding the incident while waiting for a sensor FOR UPDATE deadlocks with it.
+    Every sensor of the device FOR UPDATE, ascending: the members are a subset, and only the
+    engine (which needs the incident lock) changes them, so the set cannot be missed."""
     from netmon.services.sensors import lock_device_roots
 
     did = (
@@ -269,8 +276,11 @@ async def _lock_incident_roots(session: Any, incident_id: int) -> None:
             text("SELECT device_id FROM device_incidents WHERE id = :i"), {"i": incident_id}
         )
     ).scalar()
-    if did is not None:
-        await lock_device_roots(session, [int(did)])
+    if did is not None and await lock_device_roots(session, [int(did)]):
+        await session.execute(
+            text("SELECT id FROM sensors WHERE device_id = :d ORDER BY id FOR UPDATE"),
+            {"d": int(did)},
+        )
 
 
 async def acknowledge(
@@ -305,14 +315,14 @@ async def acknowledge(
         raise IncidentError(404, "not_found", "Device incident not found")
     if row.state in CLOSED:
         raise IncidentError(409, "incident_closed", "The device incident is closed")
-    # its sensors in ascending id order (the order of every other bulk sensor lock)
+    # its sensors (locked FOR UPDATE above, before the incident: _lock_incident_roots)
     sensors = (
         await session.execute(
             text(
                 "SELECT s.id, s.name, s.status, s.ack_at FROM sensors s "
                 "JOIN device_incident_members m ON m.sensor_id = s.id AND m.incident_id = :i "
                 "WHERE m.role NOT IN ('left','released') AND m.handed_over_to IS NULL "
-                "ORDER BY s.id FOR UPDATE OF s"
+                "ORDER BY s.id"
             ),
             {"i": incident_id},
         )
@@ -444,7 +454,7 @@ async def unacknowledge(
             text(
                 "SELECT s.id, s.name, s.status, s.ack_at FROM sensors s "
                 "JOIN device_incident_members m ON m.sensor_id = s.id AND m.incident_id = :i "
-                "WHERE m.acked_via_incident ORDER BY s.id FOR UPDATE OF s"
+                "WHERE m.acked_via_incident ORDER BY s.id"  # locked: _lock_incident_roots
             ),
             {"i": incident_id},
         )

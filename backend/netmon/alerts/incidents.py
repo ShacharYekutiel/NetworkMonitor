@@ -105,6 +105,30 @@ def claim_key(r: Any) -> tuple[int, int, int]:
     )
 
 
+async def lock_incidents(session: Any, device_ids: Any, incident_ids: Any = ()) -> set[int]:
+    """[1.9] Level 3 of the lock order (services.sensors.lock_device_roots): FOR UPDATE on the
+    active device incidents of `device_ids` and on `incident_ids` (any state), ascending ids,
+    AFTER the groups, devices and sensors and BEFORE any alert_state row. `GroupCtx.load`
+    locks the same incidents again later (already held: no wait). Returns the ids locked."""
+    devs = sorted({int(d) for d in device_ids if d is not None})
+    ids = sorted({int(i) for i in incident_ids if i is not None})
+    if not devs and not ids:
+        return set()
+    return {
+        int(x)
+        for x in (
+            await session.execute(
+                text(
+                    "SELECT id FROM device_incidents WHERE (device_id = ANY(:d) AND state IN "
+                    "('open','growing','notified','partially_recovered')) OR id = ANY(:i) "
+                    "ORDER BY id FOR UPDATE"
+                ),
+                {"d": devs, "i": ids},
+            )
+        ).scalars()
+    }
+
+
 def ns(row: Any) -> SimpleNamespace:
     return SimpleNamespace(**dict(row._mapping))
 
@@ -1710,13 +1734,15 @@ async def apply_incident_results(
     channels: dict[int, dict[str, Any]],
     *,
     alive: set[int] | None = None,
+    alive_sensors: set[int] | None = None,
 ) -> list[Any]:
     """After sending (under the lock): rows, members and the incident record the successful
     channels; the in-flight markers are cleared. Returns the events written.
 
     `alive`: the devices the caller locked first (root first, services.sensors.
     lock_device_roots); None = not checked. A device deleted meanwhile gets no event (its
-    incident, rows and members went with it)."""
+    incident, rows and members went with it). [1.9] `alive_sensors`: the same for the
+    sensors (services.sensors.lock_sensor_keys): a deleted sensor gets no `alert_grouped`."""
     if alive is not None and int(s.device_id) not in alive:
         return []
     from netmon.services import events as events_svc
@@ -1775,7 +1801,7 @@ async def apply_incident_results(
             )
         for sid in s.held_members:
             meta = s.sensor_meta.get(sid)
-            if meta is None:
+            if meta is None or (alive_sensors is not None and int(sid) not in alive_sensors):
                 continue
             out.append(
                 await events_svc.add_event(

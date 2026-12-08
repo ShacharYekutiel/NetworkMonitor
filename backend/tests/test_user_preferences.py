@@ -71,6 +71,10 @@ def test_whitelist_validation() -> None:
         "notification_log.view": {"hidden": ["detail"], "sort": {"col": "time", "dir": "desc"}},
         "notifications.tab": "log",
         "report.button": False,
+        "operations.toast": "failures",  # [ops]
+        "operations.toast_own_screen": True,
+        "exports.mode": "background",
+        "operations.scheduled": True,
         "table.sensors": {"order": ["name", "status"], "widths": {"name": 240}},
         "table.syslog-top-talkers": {"widths": {}},
     }

@@ -5,6 +5,7 @@ import { endpoints, qk } from '../api/endpoints';
 import type { Channel, ChannelThresholdInput, Sensor } from '../api/types';
 import { useToast } from './toast';
 import { Button, ErrorBox, Input } from './ui';
+import { EffectiveBound } from './infra/sensors/EffectiveBound';
 
 const KEYS = ['warning_min', 'warning_max', 'down_min', 'down_max'] as const;
 type Key = (typeof KEYS)[number];
@@ -127,6 +128,7 @@ export function ThresholdEditor({ sensor, readOnly }: { sensor: Sensor; readOnly
                     }))
                   }
                 />
+                <EffectiveBound channel={c} bound={k} />
               </label>
             ))}
           </div>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type {
@@ -10,6 +10,8 @@ import type {
   DeviceTemplate,
   SkippedSensor,
 } from '../api/types';
+import { isSchema1Template } from '../api/types';
+import { useInfraT } from '../i18n/infra';
 import {
   applyOptions,
   applySummary,
@@ -23,14 +25,32 @@ import {
 import { ApplyPortsSection } from './ApplyPorts';
 import { ApplyReplacesSection } from './ApplyReplaces';
 import { CheckIcon, TrashIcon } from './icons';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from './operations/OperationDialog';
+import {
+  applyResultFromItems,
+  ResultsCapped,
+  useOperationResults,
+} from './operations/OperationResults';
+import type { Operation } from '../api/operations';
 import { Button, cx, ErrorBox, Field, Loading, Modal, Notice, Select, TAG, TAG_TONE } from './ui';
 
+/**
+ * The templates the "Apply template" flows offer (apply dialog, device page, discovery import): the
+ * schema-1 ones. [infra-F0] While an infra area is ON the list also carries schema-2 service templates
+ * (api.md: exactly `ServiceTemplateListItem`, no `entries` / `match` / `priority`); those are bound
+ * (device › Templates › bind), never applied, and offering them here blanked the page on the owner's
+ * "VMware vCenter Server" (`tpl.entries.some` on undefined). The Templates page reads the full list.
+ */
 export function useDeviceTemplates() {
   return useQuery({
     queryKey: qk.deviceTemplates,
     queryFn: endpoints.deviceTemplates,
     staleTime: Infinity,
-    select: (d) => [...d.items].sort((a, b) => b.priority - a.priority),
+    select: (d) => d.items.filter(isSchema1Template).sort((a, b) => b.priority - a.priority),
   });
 }
 
@@ -63,7 +83,11 @@ export function ConfidenceChip({ confidence }: { confidence: Confidence }) {
 }
 
 /** [2b-2] Verified (green) / Unverified (gray, tooltip = verified_note) badge. */
-export function VerifiedBadge({ tpl }: { tpl: DeviceTemplate }) {
+export function VerifiedBadge({
+  tpl,
+}: {
+  tpl: Pick<DeviceTemplate, 'verified' | 'verified_note'>;
+}) {
   const { t } = useTranslation();
   const ok = tpl.verified === true;
   return (
@@ -233,6 +257,44 @@ export function ApplyResultView({ result }: { result: ApplyTemplateResult }) {
   );
 }
 
+/** [ops] The result of a template.apply operation: the same summary from its counters. */
+export function ApplyCountersView({ counters }: { counters: Record<string, number> }) {
+  const { t } = useTranslation();
+  const created = counters.created ?? 0;
+  const removed = counters.removed ?? 0;
+  return (
+    <div className="space-y-2 text-sm" data-testid="apply-result">
+      <Notice tone={created ? 'success' : 'info'}>
+        {t('templates.applySummary', {
+          created,
+          skipped: counters.skipped ?? 0,
+          existing: counters.exists ?? 0,
+        })}
+      </Notice>
+      {removed > 0 && (
+        <p className="m-0 text-status-down">{t('applyPorts.removedTitle', { count: removed })}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * [ops] The result of a finished template.apply operation: the old lists (sensor links, replaced,
+ * removed, skipped) rebuilt from its result items; the counters when no item was kept.
+ */
+export function ApplyOperationResult({ op }: { op: Operation }) {
+  const q = useOperationResults(op);
+  if (op.results_stored === 0) return <ApplyCountersView counters={op.counters} />;
+  if (q.isLoading) return <Loading />;
+  if (q.error) return <ErrorBox error={q.error} />;
+  return (
+    <div className="space-y-2">
+      <ResultsCapped op={op} />
+      <ApplyResultView result={applyResultFromItems(op, q.data ?? [])} />
+    </div>
+  );
+}
+
 export function ApplyTemplateModal({
   open,
   onClose,
@@ -248,8 +310,10 @@ export function ApplyTemplateModal({
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const templates = useDeviceTemplates();
+  const library = useTemplateLibrary();
+  const hasService = !!library.data?.items.some((x) => !isSchema1Template(x));
+  const ti = useInfraT();
   const [id, setId] = useState('');
-  const [result, setResult] = useState<ApplyTemplateResult | null>(null);
   const tpl = useMemo(() => templates.data?.find((x) => x.id === id), [templates.data, id]);
   // [1.3] ports of the template's snmp_interfaces entry
   const withPorts = hasInterfacesEntry(tpl);
@@ -274,10 +338,8 @@ export function ApplyTemplateModal({
   const suggestion = device.identity?.suggested_template || undefined;
   useEffect(() => {
     if (!open) return;
-    setResult(null);
     // Each opening starts from the caller's template, else the suggestion / first (below).
     setId(initialTemplate ?? '');
-    apply.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
@@ -289,50 +351,41 @@ export function ApplyTemplateModal({
     if (suggested) setId(suggested.id);
   }, [templates.data, id, suggestion]);
 
-  // The request is built when Apply is pressed (not in mutationFn): the mutation receives its
-  // function only after the commit's effects, and the template is preselected in an effect.
-  const request = () => {
+  // [ops] one template.apply operation (live progress, "Continue in background"); the old
+  // onSuccess invalidations run when it finishes
+  const apply = useOperationDialog(open, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: qk.device(device.id) });
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: ['apply-interfaces', device.id] });
+    void qc.invalidateQueries({ queryKey: ['apply-replaces', device.id] });
+  });
+  const start = () => {
     const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
     const opts = {
       ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
       ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
     };
-    return { id, opts: Object.keys(opts).length ? opts : undefined };
+    apply.run('template.apply', { device_id: device.id, template_id: id, ...opts });
   };
-  const apply = useMutation({
-    mutationFn: (r: ReturnType<typeof request>) =>
-      r.opts
-        ? endpoints.applyTemplate(device.id, r.id, r.opts)
-        : endpoints.applyTemplate(device.id, r.id),
-    onSuccess: (r) => {
-      setResult(r);
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: qk.device(device.id) });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: ['apply-interfaces', device.id] });
-      void qc.invalidateQueries({ queryKey: ['apply-replaces', device.id] });
-    },
-  });
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={result ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
+      title={apply.op ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
       wide
       footer={
-        result ? (
-          <Button variant="primary" onClick={onClose}>
-            {t('common.close')}
-          </Button>
+        apply.op ? (
+          <DialogProgressFooter onClose={onClose} />
         ) : (
           <>
             <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button
               variant="primary"
-              busy={apply.isPending}
+              busy={apply.pending}
               disabled={!tpl || (withPorts && choice === 'choose' && picked === null)}
-              onClick={() => apply.mutate(request())}
+              onClick={start}
             >
               {t('templates.applyButton')}
             </Button>
@@ -340,8 +393,12 @@ export function ApplyTemplateModal({
         )
       }
     >
-      {result ? (
-        <ApplyResultView result={result} />
+      {apply.op ? (
+        <DialogProgress
+          dialog={apply}
+          onClose={onClose}
+          resultText={(op) => <ApplyOperationResult op={op} />}
+        />
       ) : (
         <div className="space-y-3">
           {templates.isLoading && <Loading />}
@@ -356,6 +413,12 @@ export function ApplyTemplateModal({
                 placeholder={t('templates.choosePlaceholder')}
               />
             </Field>
+          )}
+          {/* [infra-F0] service templates are listed while an infra area is ON, but bound, not applied */}
+          {hasService && (
+            <p className="m-0 text-xs text-ink-muted" data-testid="apply-service-hint">
+              {ti('f0.applyServiceHint', { tab: ti('f0.tab.bindings'), bind: ti('f0.bind.add') })}
+            </p>
           )}
           {tpl && (
             <div className="rounded-md bg-surface-sunken p-3 text-sm ring-1 ring-inset ring-line">
@@ -401,8 +464,8 @@ export function ApplyTemplateModal({
             />
           )}
           <p className="text-xs text-ink-muted">{t('templates.applyHint')}</p>
-          {apply.isPending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
-          <ErrorBox error={apply.error} />
+          {apply.pending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
+          <ErrorBox error={apply.shownError} />
         </div>
       )}
     </Modal>

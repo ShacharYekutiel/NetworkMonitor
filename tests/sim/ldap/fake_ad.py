@@ -17,6 +17,7 @@ CLI (E2E, tests/e2e/run.sh):
   --certs DIR    output of make_certs.py (created when missing); --wrong-cert serves wrong.pem (CN wrong.test)
   --control-port HTTP control API on 127.0.0.1:
                  GET /health, GET /binds (JSON list), DELETE /binds, GET /state,
+                 GET /searches, GET /writes ([infra-S6] every refused write-type request: op, listener),
                  POST /hang/on, POST /hang/off, POST /stop (close the LDAP listeners), POST /start
   Prints "READY ldaps=<port> ldap=<port>" once listening.
 
@@ -40,6 +41,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import struct
 import ssl
 import sys
 import threading
@@ -210,6 +212,14 @@ def _guid(seed: str) -> bytes:
     return hashlib.md5(seed.encode()).digest()  # noqa: S324 - deterministic test GUID
 
 
+def group_sid(seed: str, rid: int | None = None) -> bytes:
+    """[teams-T] binary objectSid S-1-5-21-<3 sub-authorities from the seed>-<rid>."""
+    h = hashlib.sha256(seed.encode()).digest()
+    subs = [21] + [int.from_bytes(h[i:i + 4], "little") for i in (0, 4, 8)]
+    subs.append(rid if rid is not None else 1000 + int.from_bytes(h[12:14], "little"))
+    return bytes([1, len(subs)]) + (5).to_bytes(6, "big") + struct.pack("<" + "I" * len(subs), *subs)
+
+
 def load_directory(path: str | Path | dict) -> Directory:
     data = path if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     domain = data["domain"]
@@ -259,6 +269,7 @@ def load_directory(path: str | Path | dict) -> Directory:
         e.set("sAMAccountName", [g.get("sam", g["name"])])
         e.set("distinguishedName", [dn])
         e.set("objectGUID", [_guid("group:" + g["name"])])
+        e.set("objectSid", [group_sid("group:" + g["name"], g.get("rid"))])  # [teams-T]
         e.set("groupType", ["-2147483646"])
         if g.get("description"):
             e.set("description", [g["description"]])
@@ -298,7 +309,86 @@ def load_directory(path: str | Path | dict) -> Directory:
         e.set("accountExpires", [str(int(u.get("account_expires", 9223372036854775807)))])
         e.set("primaryGroupID", ["513"])
         link(e, u.get("groups", []))
+
+    # [infra-S3] S3-Q1 computer objects for the AD computer import (additive; architecture § IT.8.8):
+    # {name, ou, dns (dNSHostName, default <name>.<domain>; null = none), os, os_version, uac (4096
+    # workstation trust account; | 2 = disabled), last_logon_days (lastLogonTimestamp that many days
+    # before `now`; null = never)}. objectClass ends with `computer`, objectCategory CN=Computer.
+    category_computer = f"CN=Computer,CN=Schema,CN=Configuration,{base}"
+    now_ft = int((time.time() + 11_644_473_600) * 10_000_000)  # Windows FILETIME of now
+    for c in data.get("computers", []):
+        ou = c.get("ou", "CN=Computers")
+        if ou.upper().startswith("OU="):
+            ensure_ous(ou)
+        if ou.upper().startswith("CN=") and norm_dn(f"{ou},{base}") not in entries:
+            ce = add(Entry(f"{ou},{base}"))
+            ce.set("objectClass", ["top", "container"])
+            ce.set("distinguishedName", [f"{ou},{base}"])
+            ce.set("cn", [ou.split("=", 1)[1].split(",", 1)[0]])
+        dn = f"CN={c['name']},{ou},{base}"
+        e = add(Entry(dn))
+        e.set("objectClass", ["top", "person", "organizationalPerson", "user", "computer"])
+        e.set("objectCategory", [category_computer])
+        e.set("cn", [c["name"]])
+        e.set("name", [c["name"]])
+        e.set("distinguishedName", [dn])
+        e.set("sAMAccountName", [c["name"].upper() + "$"])
+        dns = c.get("dns", f"{c['name'].lower()}.{domain}")
+        if dns:
+            e.set("dNSHostName", [dns])
+        if c.get("os"):
+            e.set("operatingSystem", [c["os"]])
+        if c.get("os_version"):
+            e.set("operatingSystemVersion", [c["os_version"]])
+        e.set("userAccountControl", [str(int(c.get("uac", 4096)))])
+        if c.get("last_logon_days", 1) is not None:
+            e.set("lastLogonTimestamp", [str(now_ft - int(c.get("last_logon_days", 1)) * 864_000_000_000)])
+        e.set("objectGUID", [_guid("computer:" + c["name"].lower())])
+
+    # [infra-S6] S6-Q0 generic objects (additive; e.g. the configuration-NC Exchange objects of
+    # tests/sim/ldap/exchange.yaml): {dn (relative to base_dn), attrs: {name: value | [values]}}. A value
+    # {guid: "<uuid>"} becomes the 16 binary bytes AD returns (little-endian GUID); numbers become strings.
+    # Missing ancestors are created as containers, so a search base of any level exists.
+    def ancestors(rel: str) -> None:
+        rdns = [x.strip() for x in rel.split(",") if x.strip()]
+        for i in range(len(rdns) - 1, 0, -1):
+            dn = ",".join(rdns[i:] + [base])
+            if norm_dn(dn) in entries:
+                continue
+            ce = add(Entry(dn))
+            ce.set("objectClass", ["top", "container"])
+            ce.set("distinguishedName", [dn])
+            ce.set("cn", [rdns[i].split("=", 1)[1]])
+            ce.set("name", [rdns[i].split("=", 1)[1]])
+
+    def value(v: Any) -> Any:
+        if isinstance(v, dict) and "guid" in v:
+            import uuid
+
+            return uuid.UUID(str(v["guid"])).bytes_le
+        return v if isinstance(v, bytes) else str(v)
+
+    for o in data.get("objects", []):
+        ancestors(o["dn"])
+        dn = f"{o['dn']},{base}"
+        e = entries.get(norm_dn(dn)) or add(Entry(dn))
+        e.set("distinguishedName", [dn])
+        for k, v in (o.get("attrs") or {}).items():
+            e.set(k, [value(x) for x in (v if isinstance(v, list) else [v])])
     return Directory(domain=domain, netbios=netbios, base_dn=base, entries=entries)
+
+
+def load_capture(doc: dict, accounts: dict | None = None) -> Directory:
+    """[infra-S6] S6-Q4 a `netmon infra-capture` file of an `ldap` binding (an Exchange
+    organisation): its sanitised `directory` (base `DC=example,DC=invalid`) plus the test's own
+    bind accounts (`accounts`: `users` / `groups` / `default_password` of a data file)."""
+    if doc.get("format") != "netmon-capture/1" or doc.get("source") != "ldap":
+        raise ValueError("not a netmon-capture/1 file of an ldap binding")
+    data = dict(doc["directory"])
+    for k in ("users", "groups", "default_password", "users_ou", "groups_ou"):
+        if accounts and k in accounts:
+            data[k] = accounts[k]
+    return load_directory(data)
 
 
 # ---------------------------------------------------------------------------------------------- filters
@@ -531,6 +621,8 @@ class FakeAD:
         self.record_path = Path(record_path) if record_path else None
         self.binds: list[dict] = []
         self.searches: list[dict] = []
+        # [infra-S6] S6-Q2: every write-type request (refused), for the E2E read-only proof
+        self.writes: list[dict] = []
         self.connections = 0
         self.ldaps_port = 0
         self.ldap_port = 0
@@ -670,6 +762,7 @@ class FakeAD:
                         "compareRequest": ("compareResponse", r.CompareResponse),
                     }.get(name)
                     if resp_name:
+                        self.writes.append({"time": time.time(), "op": name, "listener": listener})
                         writer.write(_encode(mid, resp_name[0], _result(resp_name[1], UNWILLING, "read-only fake AD")))
                 await writer.drain()
         except (ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, OSError):
@@ -851,6 +944,8 @@ async def _control(ad: FakeAD, reader: asyncio.StreamReader, writer: asyncio.Str
                 ad.record_path.write_text("")
         elif method == "GET" and path.startswith("/searches"):
             body = ad.searches
+        elif method == "GET" and path.startswith("/writes"):  # [infra-S6] S6-Q2
+            body = ad.writes
         elif method == "GET" and path.startswith("/state"):
             body = {"hang": ad.hang, "running": ad.running, "ldaps_port": ad.ldaps_port,
                     "ldap_port": ad.ldap_port, "connections": ad.connections}
@@ -904,7 +999,28 @@ def main() -> None:
     p.add_argument("--hang", action="store_true", help="accept connections, never answer")
     p.add_argument("--wrong-cert", action="store_true", help="serve the wrong-name certificate")
     p.add_argument("--record", default="", help="append bind records (JSON lines) to this file")
+    p.add_argument("--password-stdin", action="store_true",
+                   help="[infra-S3] read the users' default password (one line) from stdin instead of the data file")
+    p.add_argument("--capture", default="",
+                   help="[infra-S6] serve the directory of a `netmon infra-capture` file of an ldap binding "
+                        "(the bind accounts still come from --data)")
     a = p.parse_args()
+    if a.password_stdin:
+        pw = sys.stdin.readline().rstrip("\r\n")
+        if len(pw) < 12:
+            p.error("the password from stdin must have at least 12 characters")
+        data = yaml.safe_load(Path(a.data).read_text())
+        data["default_password"] = pw
+        a.data = data
+    if a.capture:
+        accounts = a.data if isinstance(a.data, dict) else yaml.safe_load(Path(a.data).read_text())
+        doc = json.loads(Path(a.capture).read_text(encoding="utf-8"))
+        try:
+            load_capture(doc)
+        except ValueError as exc:
+            p.error(f"--capture: {exc}")
+        a.data = {**doc["directory"], **{k: accounts[k] for k in ("users", "groups", "default_password",
+                                                                  "users_ou", "groups_ou") if k in accounts}}
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_main(a))
 

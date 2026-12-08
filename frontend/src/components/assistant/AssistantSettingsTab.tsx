@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -10,15 +10,20 @@ import {
   type AssistantPrices,
   type AssistantSettings,
   type KnowledgeInput,
+  type KnowledgeSettings,
   type KnowledgeTestResult,
   type Settings,
+  type SettingsInput,
   type Settings3b,
 } from '../../api/types';
-import { compactTokens, formatCost, parseCidrs, pctTone } from '../../lib/assistant';
+import { compactTokens, formatCost, kbReentry, parseCidrs, pctTone } from '../../lib/assistant';
 import { featureHints, featuresFromSettings } from '../../lib/features';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
-import { Toggle, useSaveSettings } from '../features/common';
+import { Toggle, useSettingsForm } from '../features/common';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { useFeatureToggle } from '../features/FeatureToggle';
 import {
   BackupIcon,
@@ -46,6 +51,7 @@ import {
   FieldGroup,
   Input,
   Loading,
+  Notice,
   Select,
   TAG,
   TAG_TONE,
@@ -77,54 +83,70 @@ function specError(f: FieldSpec, v: string): boolean {
   return false;
 }
 
-/** A small form of 3b scalar settings saved with one PUT /api/settings (partial merge). */
-function ScalarForm({
+/**
+ * A small form of 3b scalar settings saved with one PUT /api/settings (partial merge; only the
+ * changed fields are sent). `extraFrom` adds more fields to the form (their values from the
+ * settings, `extraBody` their request part or null while invalid, `extra` draws them).
+ */
+function ScalarForm<X = null>({
   settings,
   fields,
   testId,
   extra,
+  extraFrom,
   extraBody,
 }: {
   settings: Settings;
   fields: FieldSpec[];
   testId?: string;
-  extra?: ReactNode;
-  extraBody?: () => Record<string, unknown> | null;
+  extra?: ReactNode | ((x: X, set: (p: Partial<X>) => void) => ReactNode);
+  extraFrom?: (s: Settings) => X;
+  extraBody?: (x: X) => Record<string, unknown> | null;
 }) {
   const { t } = useTranslation();
-  const raw = settings as unknown as Record<string, unknown>;
-  const init = () =>
-    Object.fromEntries(
-      fields.map((f) => [
-        f.key,
-        f.kind === 'bool'
-          ? !!raw[f.key]
-          : raw[f.key] === null || raw[f.key] === undefined
-            ? ''
-            : String(raw[f.key]),
-      ]),
-    ) as Record<string, string | boolean>;
-  const [v, setV] = useState(init);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setV(init()), [settings]);
-  const save = useSaveSettings();
+  const init = (st: Settings) => {
+    const raw = st as unknown as Record<string, unknown>;
+    return {
+      v: Object.fromEntries(
+        fields.map((f) => [
+          f.key,
+          f.kind === 'bool'
+            ? !!raw[f.key]
+            : raw[f.key] === null || raw[f.key] === undefined
+              ? ''
+              : String(raw[f.key]),
+        ]),
+      ) as Record<string, string | boolean>,
+      x: (extraFrom ? extraFrom(st) : null) as X,
+    };
+  };
+  const sf = useSettingsForm(settings, init);
+  const { save } = sf;
+  const v = sf.form.values.v;
+  const setV = (u: (p: Record<string, string | boolean>) => Record<string, string | boolean>) =>
+    sf.form.setValues((p) => ({ ...p, v: u(p.v) }));
+  const setX = (p: Partial<X>) =>
+    sf.form.setValues((s) => ({ ...s, x: { ...(s.x as object), ...p } as X }));
   const bad = fields.filter((f) => f.kind !== 'bool' && specError(f, String(v[f.key] ?? '')));
-  const extraB = extraBody?.();
+  const extraB = extraBody?.(sf.form.values.x);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (bad.length || extraB === null) return;
-    const body: Record<string, unknown> = { ...(extraB ?? {}) };
-    for (const f of fields) {
-      const x = v[f.key];
-      if (f.kind === 'bool') body[f.key] = !!x;
-      else if (f.kind === 'money') body[f.key] = String(x).trim() === '' ? null : Number(x);
-      else if (f.kind === 'int') body[f.key] = Number(x);
-      else body[f.key] = String(x).trim();
-    }
-    save.mutate(body);
+    sf.submit((form) => {
+      const body: Record<string, unknown> = { ...(extraBody?.(form.x) ?? {}) };
+      for (const f of fields) {
+        const x = form.v[f.key];
+        if (f.kind === 'bool') body[f.key] = !!x;
+        else if (f.kind === 'money') body[f.key] = String(x).trim() === '' ? null : Number(x);
+        else if (f.kind === 'int') body[f.key] = Number(x);
+        else body[f.key] = String(x).trim();
+      }
+      return body as SettingsInput;
+    });
   };
   return (
     <form onSubmit={submit} className="space-y-3" data-testid={testId}>
+      <ServerChangeNotice form={sf.form} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {fields
           .filter((f) => f.kind !== 'bool')
@@ -175,7 +197,7 @@ function ScalarForm({
             {f.hint && <p className="ms-6 text-xs text-ink-muted">{f.hint}</p>}
           </div>
         ))}
-      {extra}
+      {typeof extra === 'function' ? extra(sf.form.values.x, setX) : extra}
       <ErrorBox error={save.error} />
       <div className="flex justify-end">
         <Button type="submit" busy={save.isPending} disabled={bad.length > 0 || extraB === null}>
@@ -192,20 +214,34 @@ function ScalarForm({
 type AssistantSettingsBody = Parameters<typeof endpoints3b.updateSettings>[0];
 type KnowledgeBody = Parameters<typeof endpoints3b.updateKnowledge>[0];
 
+const dataSharingForm = (s: AssistantSettings) => ({
+  excerpts: s.send_config_excerpts,
+  redact: s.redact_internal_ips,
+  cidrs: s.internal_cidrs.join('\n'),
+  chatRedact: s.chat_redact_ips,
+});
+
+const pricesForm = (s: AssistantSettings) => {
+  const p = s.prices;
+  const str = (n: number | null) => (n === null ? '' : String(n));
+  return {
+    currency: p.currency || 'USD',
+    input: str(p.input_per_mtok),
+    output: str(p.output_per_mtok),
+    cacheRead: str(p.cache_read_per_mtok),
+    cacheWrite: str(p.cache_write_per_mtok),
+  };
+};
+
 export function DataSharingCard({ s, settings }: { s: AssistantSettings; settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const [excerpts, setExcerpts] = useState(s.send_config_excerpts);
-  const [redact, setRedact] = useState(s.redact_internal_ips);
-  const [cidrs, setCidrs] = useState(s.internal_cidrs.join('\n'));
-  const [chatRedact, setChatRedact] = useState(s.chat_redact_ips);
-  useEffect(() => {
-    setExcerpts(s.send_config_excerpts);
-    setRedact(s.redact_internal_ips);
-    setCidrs(s.internal_cidrs.join('\n'));
-    setChatRedact(s.chat_redact_ips);
-  }, [s]);
+  const form = useServerForm(dataSharingForm(s));
+  const [excerpts, setExcerpts] = form.field('excerpts');
+  const [redact, setRedact] = form.field('redact');
+  const [cidrs, setCidrs] = form.field('cidrs');
+  const [chatRedact, setChatRedact] = form.field('chatRedact');
   const parsed = parseCidrs(cidrs);
   const tooMany = parsed.items.length > 64;
   // the body comes from the submit handler: a mutationFn reading the fields would run the previous
@@ -213,6 +249,7 @@ export function DataSharingCard({ s, settings }: { s: AssistantSettings; setting
   const save = useMutation({
     mutationFn: (body: AssistantSettingsBody) => endpoints3b.updateSettings(body),
     onSuccess: (r) => {
+      form.reset(dataSharingForm(r));
       qc.setQueryData(qk3b.settings, r);
       void qc.invalidateQueries({ queryKey: qk3b.status });
       toast.push('success', t('common.saved'));
@@ -226,15 +263,18 @@ export function DataSharingCard({ s, settings }: { s: AssistantSettings; setting
         onSubmit={(e) => {
           e.preventDefault();
           if (!parsed.bad.length && !tooMany)
-            save.mutate({
-              send_config_excerpts: excerpts,
-              redact_internal_ips: redact,
-              internal_cidrs: parsed.items,
-              chat_redact_ips: chatRedact,
-            });
+            save.mutate(
+              form.diff((v) => ({
+                send_config_excerpts: v.excerpts,
+                redact_internal_ips: v.redact,
+                internal_cidrs: parseCidrs(v.cidrs).items,
+                chat_redact_ips: v.chatRedact,
+              })),
+            );
         }}
         data-testid="assistant-privacy"
       >
+        <ServerChangeNotice form={form} />
         <div>
           <Checkbox
             label={t('assistant.settings.sendConfig')}
@@ -339,32 +379,18 @@ export function PricesForm({ s }: { s: AssistantSettings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const p = s.prices;
-  const str = (n: number | null) => (n === null ? '' : String(n));
-  const [v, setV] = useState({
-    currency: p.currency || 'USD',
-    input: str(p.input_per_mtok),
-    output: str(p.output_per_mtok),
-    cacheRead: str(p.cache_read_per_mtok),
-    cacheWrite: str(p.cache_write_per_mtok),
-  });
-  useEffect(() => {
-    setV({
-      currency: p.currency || 'USD',
-      input: str(p.input_per_mtok),
-      output: str(p.output_per_mtok),
-      cacheRead: str(p.cache_read_per_mtok),
-      cacheWrite: str(p.cache_write_per_mtok),
-    });
-  }, [p]);
+  const form = useServerForm(pricesForm(s));
+  const v = form.values;
+  const setV = form.setValues;
   const num = (x: string) => (x.trim() === '' ? null : Number(x));
   const bad = (x: string) => x.trim() !== '' && !(Number(x) >= 0 && Number(x) <= 1000);
   const invalid =
     [v.input, v.output, v.cacheRead, v.cacheWrite].some(bad) || !/^[A-Za-z]{3}$/.test(v.currency);
   // the prices come from the submit handler (see DataSharingCard)
   const save = useMutation({
-    mutationFn: (prices: AssistantPrices) => endpoints3b.updateSettings({ prices }),
+    mutationFn: (prices: Partial<AssistantPrices>) => endpoints3b.updateSettings({ prices }),
     onSuccess: (r) => {
+      form.reset(pricesForm(r));
       qc.setQueryData(qk3b.settings, r);
       toast.push('success', t('common.saved'));
     },
@@ -396,16 +422,20 @@ export function PricesForm({ s }: { s: AssistantSettings }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!invalid)
-          save.mutate({
-            currency: v.currency.toUpperCase(),
-            input_per_mtok: num(v.input),
-            output_per_mtok: num(v.output),
-            cache_read_per_mtok: num(v.cacheRead),
-            cache_write_per_mtok: num(v.cacheWrite),
-          });
+          // the server merges `prices` field by field: only the changed prices are sent
+          save.mutate(
+            form.diff((x) => ({
+              currency: x.currency.toUpperCase(),
+              input_per_mtok: num(x.input),
+              output_per_mtok: num(x.output),
+              cache_read_per_mtok: num(x.cacheRead),
+              cache_write_per_mtok: num(x.cacheWrite),
+            })),
+          );
       }}
       data-testid="assistant-prices"
     >
+      <ServerChangeNotice form={form} />
       <p className="text-sm font-medium">{t('assistant.prices.title')}</p>
       <p className="text-xs text-ink-muted">{t('assistant.prices.hint')}</p>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -540,79 +570,82 @@ function ConversationsCard({ settings }: { settings: Settings }) {
 function DigestForm({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const channels = useQuery({ queryKey: qk.channels, queryFn: endpoints.channels });
-  const [lang, setLang] = useState<string>(settings.digest_language ?? '');
-  const [emails, setEmails] = useState((settings.digest_email_to ?? []).join('\n'));
-  const [ids, setIds] = useState<number[]>(settings.digest_channel_ids ?? []);
-  useEffect(() => {
-    setLang(settings.digest_language ?? '');
-    setEmails((settings.digest_email_to ?? []).join('\n'));
-    setIds(settings.digest_channel_ids ?? []);
-  }, [settings]);
-  const list = emails
-    .split(/[\s,;]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  const bad = list.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
-  const invalid = bad.length > 0 || list.length > 20 || ids.length > 10;
+  const emailList = (emails: string) =>
+    emails
+      .split(/[\s,;]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const badEmails = (list: string[]) => list.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
   return (
     <ScalarForm
       settings={settings}
       testId="digest-settings"
       fields={[{ key: 'digest_time', kind: 'time' }]}
-      extraBody={() =>
-        invalid
+      extraFrom={(s) => ({
+        lang: s.digest_language ?? '',
+        emails: (s.digest_email_to ?? []).join('\n'),
+        ids: s.digest_channel_ids ?? [],
+      })}
+      extraBody={({ lang, emails, ids }) => {
+        const list = emailList(emails);
+        return badEmails(list).length > 0 || list.length > 20 || ids.length > 10
           ? null
-          : { digest_language: lang || null, digest_email_to: list, digest_channel_ids: ids }
-      }
-      extra={
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('assistant.key.digest_language')}>
-            <Select value={lang} onChange={(e) => setLang(e.target.value)}>
-              <option value="">{t('assistant.settings.defaultLanguage')}</option>
-              <option value="en">English</option>
-              <option value="he">עברית</option>
-            </Select>
-          </Field>
-          <Field
-            label={t('assistant.key.digest_email_to')}
-            hint={
-              bad.length ? (
-                <span className="text-status-down">
-                  {t('assistant.settings.badEmails', { list: bad.join(', ') })}
-                </span>
-              ) : (
-                t('assistant.settings.emailsHint')
-              )
-            }
-          >
-            <Textarea
-              rows={2}
-              value={emails}
-              onChange={(e) => setEmails(e.target.value)}
-              dir="ltr"
-            />
-          </Field>
-          <FieldGroup label={t('assistant.key.digest_channel_ids')} className="sm:col-span-2">
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {(channels.data?.items ?? [])
-                .filter((c) => c.type !== 'webhook')
-                .map((c) => (
-                  <Checkbox
-                    key={c.id}
-                    label={`${c.name} (${t(`channels.${c.type}`)})`}
-                    checked={ids.includes(c.id)}
-                    onChange={(v) =>
-                      setIds((x) => (v ? [...x, c.id] : x.filter((y) => y !== c.id)))
-                    }
-                  />
-                ))}
-              {channels.data && !channels.data.items.length && (
-                <span className="text-xs text-ink-muted">{t('rules.noChannels')}</span>
-              )}
-            </div>
-          </FieldGroup>
-        </div>
-      }
+          : { digest_language: lang || null, digest_email_to: list, digest_channel_ids: ids };
+      }}
+      extra={({ lang, emails, ids }, set) => {
+        const bad = badEmails(emailList(emails));
+        const setLang = (lang: string) => set({ lang });
+        const setEmails = (emails: string) => set({ emails });
+        return (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={t('assistant.key.digest_language')}>
+              <Select value={lang} onChange={(e) => setLang(e.target.value)}>
+                <option value="">{t('assistant.settings.defaultLanguage')}</option>
+                <option value="en">English</option>
+                <option value="he">עברית</option>
+              </Select>
+            </Field>
+            <Field
+              label={t('assistant.key.digest_email_to')}
+              hint={
+                bad.length ? (
+                  <span className="text-status-down">
+                    {t('assistant.settings.badEmails', { list: bad.join(', ') })}
+                  </span>
+                ) : (
+                  t('assistant.settings.emailsHint')
+                )
+              }
+            >
+              <Textarea
+                rows={2}
+                value={emails}
+                onChange={(e) => setEmails(e.target.value)}
+                dir="ltr"
+              />
+            </Field>
+            <FieldGroup label={t('assistant.key.digest_channel_ids')} className="sm:col-span-2">
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {(channels.data?.items ?? [])
+                  .filter((c) => c.type !== 'webhook')
+                  .map((c) => (
+                    <Checkbox
+                      key={c.id}
+                      label={`${c.name} (${t(`channels.${c.type}`)})`}
+                      checked={ids.includes(c.id)}
+                      onChange={(v) =>
+                        set({ ids: v ? [...ids, c.id] : ids.filter((y) => y !== c.id) })
+                      }
+                    />
+                  ))}
+                {channels.data && !channels.data.items.length && (
+                  <span className="text-xs text-ink-muted">{t('rules.noChannels')}</span>
+                )}
+              </div>
+            </FieldGroup>
+          </div>
+        );
+      }}
     />
   );
 }
@@ -920,41 +953,71 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
 
 let kbSessionTest: { key: string; id: string; expires: number } | null = null;
 
-export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
+type KbFields = {
+  id: string;
+  region: string;
+  endpoint: string;
+  results: string;
+  minScore: string;
+  description: string;
+};
+
+const kbForm = (k: KnowledgeSettings | undefined) => ({
+  f: {
+    id: k?.knowledge_base_id ?? '',
+    region: k?.region ?? '',
+    endpoint: k?.endpoint_url ?? '',
+    results: String(k?.results ?? 5),
+    minScore: String(k?.min_score ?? 0),
+    description: k?.description ?? '',
+  } as KbFields,
+  secret: '',
+  token: '',
+});
+
+export function KnowledgeCard({
+  assistantKey,
+  conn,
+}: {
+  assistantKey: string;
+  /** the assistant connection (its stored credentials sign the KB calls) */
+  conn?: AssistantSettings;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
   const errText = useAssistantErrorText();
   const q = useQuery({ queryKey: qk3b.knowledge, queryFn: endpoints3b.knowledge });
-  const [f, setF] = useState({
-    id: '',
-    region: '',
-    endpoint: '',
-    results: '5',
-    minScore: '0',
-    description: '',
-  });
+  // [1.9] a refetch / another admin's save never replaces the unsaved edits (notice instead)
+  const form = useServerForm(kbForm(q.data));
+  const f = form.values.f;
+  const setF = (u: (p: KbFields) => KbFields) => form.setValues((x) => ({ ...x, f: u(x.f) }));
   const [result, setResult] = useState<KnowledgeTestResult | null>(null);
+  // owner decision: a new or changed KB endpoint needs the connection's stored secret again
+  const [secret, setSecret] = form.field('secret');
+  const [token, setToken] = form.field('token');
   const [, force] = useState(0);
-  useEffect(() => {
-    if (!q.data) return;
-    setF({
-      id: q.data.knowledge_base_id ?? '',
-      region: q.data.region ?? '',
-      endpoint: q.data.endpoint_url ?? '',
-      results: String(q.data.results ?? 5),
-      minScore: String(q.data.min_score ?? 0),
-      description: q.data.description ?? '',
-    });
-  }, [q.data]);
-  const input = (): KnowledgeInput => ({
-    knowledge_base_id: f.id.trim(),
-    region: f.region.trim() || null,
-    endpoint_url: f.endpoint.trim() || null,
-    results: Number(f.results),
-    min_score: Number(f.minScore),
-    description: f.description.trim(),
-  });
+  const reentry = kbReentry(q.data?.endpoint_url, f.endpoint, conn);
+  const tokenValue = token.replace(/\s+/g, '');
+  const reentryBlocked =
+    reentry.includes('certificate') ||
+    reentry.includes('csr') ||
+    (reentry.includes('secret_access_key') && !secret) ||
+    (reentry.includes('session_token') && !tokenValue);
+  const inputOf = (v: ReturnType<typeof kbForm>): KnowledgeInput => {
+    const tok = v.token.replace(/\s+/g, '');
+    return {
+      knowledge_base_id: v.f.id.trim(),
+      region: v.f.region.trim() || null,
+      endpoint_url: v.f.endpoint.trim() || null,
+      results: Number(v.f.results),
+      min_score: Number(v.f.minScore),
+      description: v.f.description.trim(),
+      ...(reentry.includes('secret_access_key') && v.secret ? { secret_access_key: v.secret } : {}),
+      ...(reentry.includes('session_token') && tok ? { session_token: tok } : {}),
+    };
+  };
+  const input = () => inputOf(form.values);
   const errs = {
     id: !/^[0-9A-Z]{10}$/.test(f.id.trim()),
     region: !!f.region.trim() && !/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(f.region.trim()),
@@ -987,7 +1050,8 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
   // were filled in (an empty ID) or right after a test unlocked the switch (no test id).
   const save = useMutation({
     mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
-    onSuccess: () => {
+    onSuccess: (r) => {
+      form.reset(kbForm(r));
       onSaved();
       toast.push('success', t('common.saved'));
     },
@@ -1009,7 +1073,10 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
   });
   const toggle = useMutation({
     mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
-    onSuccess: onSaved,
+    onSuccess: (r) => {
+      form.reset(kbForm(r));
+      onSaved();
+    },
   });
   const enabled = !!q.data?.enabled;
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -1019,6 +1086,7 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
     <Card title={t('assistant.kb.title')} anchor={cardAnchor('assistantKb')}>
       <div id="assistant-kb" className="space-y-3" data-testid="assistant-kb">
         <p className="text-xs text-ink-muted">{t('assistant.kb.intro')}</p>
+        <ServerChangeNotice form={form} />
         {q.isLoading && <Loading />}
         <ErrorBox error={q.error} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1051,6 +1119,44 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
               placeholder="https://bedrock-agent-runtime.us-east-1.amazonaws.com"
             />
           </Field>
+          {reentry.includes('secret_access_key') && (
+            <Field
+              label={t('assistant.settings.secretKey')}
+              required
+              hint={<span className="text-status-warning">{t('assistant.kb.reentry.secret')}</span>}
+            >
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                aria-required
+                dir="ltr"
+                data-testid="kb-secret-access-key"
+              />
+            </Field>
+          )}
+          {reentry.includes('session_token') && (
+            <Field
+              label={t('assistant.settings.sessionToken')}
+              required
+              hint={
+                <span className="text-status-warning">
+                  {t('assistant.kb.reentry.sessionToken')}
+                </span>
+              }
+            >
+              <Input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                aria-required
+                dir="ltr"
+                data-testid="kb-session-token"
+              />
+            </Field>
+          )}
           <Field label={t('assistant.kb.results')} hint={err(errs.results, '1–10')}>
             <Input
               type="number"
@@ -1084,12 +1190,26 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
             />
           </Field>
         </div>
+        {(reentry.includes('certificate') || reentry.includes('csr')) && (
+          <Notice tone="warning" className="text-[13.5px]">
+            <span data-testid="kb-reentry-certificate">
+              {t(
+                reentry.includes('certificate')
+                  ? 'assistant.kb.reentry.certificate'
+                  : 'assistant.kb.reentry.csr',
+              )}
+            </span>
+          </Notice>
+        )}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button
-            onClick={() => save.mutate({ ...input(), ...(testId ? { test_id: testId } : {}) })}
+            onClick={() =>
+              // only the changed fields (another admin's change to the others is kept)
+              save.mutate({ ...form.diff(inputOf), ...(testId ? { test_id: testId } : {}) })
+            }
             busy={save.isPending}
-            disabled={invalid}
+            disabled={invalid || reentryBlocked}
           >
             {t('common.save')}
           </Button>
@@ -1098,7 +1218,7 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
           <Button
             onClick={() => test.mutate({ input: input(), key })}
             busy={test.isPending}
-            disabled={invalid}
+            disabled={invalid || reentryBlocked}
             data-testid="kb-test"
           >
             {t('assistant.kb.test')}
@@ -1148,7 +1268,7 @@ export function KnowledgeCard({ assistantKey }: { assistantKey: string }) {
               }
               label={t('features.name.ai_knowledge')}
               busy={toggle.isPending}
-              disabled={!enabled && (!testId || invalid)}
+              disabled={!enabled && (!testId || invalid || reentryBlocked)}
             />
             <span className="text-sm font-medium">{t('features.name.ai_knowledge')}</span>
             <span className={cx('text-xs', enabled ? 'text-status-up' : 'text-ink-muted')}>
@@ -1221,6 +1341,7 @@ export function AssistantSettingsTab({ settings }: { settings: Settings }) {
       <div id="as-kb">
         <KnowledgeCard
           assistantKey={`${s.auth_mode}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
+          conn={s}
         />
       </div>
     </div>

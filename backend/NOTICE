@@ -2,3 +2,36 @@ NetworkMonitor backend - third-party data
 
 netmon/data/oui.tsv.gz: OUI data (c) IEEE Registration Authority, from the public MA-L listing
 (https://standards-oui.ieee.org/oui/oui.csv), retrieved 2026-11-05 with scripts/update_oui.py.
+
+NetworkMonitor backend - third-party software (selected; every dependency is declared in pyproject.toml)
+
+pyvmomi (https://pypi.org/project/pyvmomi/), the VMware vSphere API Python bindings:
+Copyright (c) 2005-2026 Broadcom. All Rights Reserved. Licensed under the Apache License,
+Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0); the full text ships with the
+package (pyvmomi-<version>.dist-info/licenses/LICENSE.txt). Used unmodified as a library
+(vSphere monitoring, [infra-S1]). The package ships no NOTICE file.
+
+pyspnego (https://pypi.org/project/pyspnego/), SPNEGO / NTLM / Kerberos authentication for Python:
+Copyright (c) 2020 Jordan Borean, Red Hat. Licensed under the MIT License; the full text ships
+with the package (pyspnego-<version>.dist-info/licenses/LICENSE). Used unmodified as a library
+(WinRM authentication for Windows servers, [infra-S3]).
+
+sspilib (https://pypi.org/project/sspilib/), Windows SSPI bindings, installed by pyspnego on
+Windows only: Copyright (c) 2023 Jordan Borean, Red Hat. Licensed under the MIT License; the full text
+ships with the package (sspilib-<version>.dist-info/licenses/LICENSE). Used unmodified as a
+library.
+
+python-tds (https://pypi.org/project/python-tds/), a pure-Python client for the Microsoft SQL
+Server TDS protocol: Copyright (c) 2014 Mikhail Denisenko. Licensed under the MIT License; the
+full text ships with the package (python_tds-<version>.dist-info/licenses/LICENSE.txt). Used unmodified
+as a library (SQL Server monitoring, [infra-S5]).
+
+pyOpenSSL (https://pypi.org/project/pyOpenSSL/), Python bindings for OpenSSL used by python-tds
+for TLS: licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0);
+the full text ships with the package (pyopenssl-<version>.dist-info/licenses/LICENSE). Used
+unmodified as a library ([infra-S5]).
+
+psrpcore (https://pypi.org/project/psrpcore/), a sans-IO PowerShell Remoting Protocol library:
+Copyright (c) 2021 Jordan Borean, Red Hat. Licensed under the MIT License; the full text ships
+with the package (psrpcore-<version>.dist-info/LICENSE). Used unmodified as a library
+(Exchange management cmdlets over PSRP, [infra-S6]).

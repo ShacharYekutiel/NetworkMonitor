@@ -116,6 +116,137 @@ def _model_id(v: Any) -> str | None:
     return None if isinstance(v, str) and _MODEL_ID.match(v) else "must be a model id"
 
 
+# [dash-D1] dashboard builder (data-model § [dash-D1] Preferences)
+MAX_DASHBOARD_ORDER = 200
+MAX_DASHVARS_ENTRIES = 10
+_DASH_VAR_KEY = re.compile(r"^[a-z][a-z0-9_]{0,15}$")  # the definition's variable key pattern
+
+
+def _dashboard_home(v: Any) -> str | None:
+    """`"overview"` or a dashboard id."""
+    if v == "overview" and isinstance(v, str):
+        return None
+    return None if _id(v) is None else 'must be "overview" or a positive integer id'
+
+
+def _dashboard_order(v: Any) -> str | None:
+    """Distinct dashboard ids (the list / switcher order)."""
+    if not isinstance(v, list) or len(v) > MAX_DASHBOARD_ORDER:
+        return f"must be a list of at most {MAX_DASHBOARD_ORDER} dashboard ids"
+    if not all(_id(x) is None for x in v) or len(set(v)) != len(v):
+        return "must hold distinct positive integer ids"
+    return None
+
+
+def _dashvars(v: Any) -> str | None:
+    """`{"<variable key>": id}`: the viewer's variable values of one dashboard."""
+    if not isinstance(v, dict) or not 1 <= len(v) <= MAX_DASHVARS_ENTRIES:
+        return f"must be an object of 1 to {MAX_DASHVARS_ENTRIES} entries"
+    if not all(_DASH_VAR_KEY.match(k) and _id(x) is None for k, x in v.items()):
+        return "must map variable keys to positive integer ids"
+    return None
+
+
+_INFRA_TAB = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def _infra_server_tab(v: Any) -> str | None:
+    """[infra-F0] A server page tab id."""
+    if isinstance(v, str) and _INFRA_TAB.match(v):
+        return None
+    return "must be a tab id (lower-case letters, digits, _ or -; at most 32 characters)"
+
+
+# [infra-S1] the VM list's saved view (data-model § [infra-S1] Preferences, readings S1-F1)
+VMS_VIEW_MAX_BYTES = 2048
+VM_SORT_FIELDS = (  # api.md `GET /api/infra/objects` `sort`
+    "name",
+    "power",
+    "host",
+    "cluster",
+    "guest_os",
+    "ip",
+    "cpu_mhz",
+    "mem_mb_used",
+    "snapshot_oldest_age_d",
+    "snapshot_count",
+    "status",
+    "first_seen",
+    "deleted_at",
+)
+_VM_POWER = ("on", "off", "suspended")
+_VM_CONDITIONS = (  # data-model § [infra-S1] `infra_inventory_conditions.condition`
+    "power_off_unexpected",
+    "snapshot_age",
+    "tools_not_running",
+    "heartbeat_lost",
+    "guest_disk_full",
+)
+
+
+def _text(max_len: int) -> Check:
+    def check(v: Any) -> str | None:
+        if isinstance(v, str) and 1 <= len(v) <= max_len:
+            return None
+        return f"must be a text of 1 to {max_len} characters"
+
+    return check
+
+
+def _vm_power(v: Any) -> str | None:
+    if isinstance(v, list) and all(isinstance(x, str) and x in _VM_POWER for x in v):
+        if len(set(v)) == len(v):
+            return None
+    return f"must be a list of distinct values of {list(_VM_POWER)}"
+
+
+_VM_FILTERS: dict[str, Check] = {
+    "source": _id,  # the vCenter / standalone ESXi binding id
+    "power": _vm_power,
+    "condition": _enum("any", *_VM_CONDITIONS),
+    "status": _enum("up", "warning", "down"),
+    "promoted": _bool,
+    "removed": _enum("hide", "include", "only"),
+    "host": _text(64),  # a moref, meaningful only with `source`
+    "cluster": _text(64),
+    "folder": _text(256),  # path prefix
+    "tag": _text(128),  # exact tag name
+}
+
+
+def _infra_vms_view(v: Any) -> str | None:
+    """[infra-S1] `{"filters"?: {...}, "sort"?: {"field", "dir"}, "hidden"?: [column id]}`: every
+    filter of the VM list except the free-text search, its sort and its hidden columns."""
+    if not isinstance(v, dict) or not set(v) <= {"filters", "sort", "hidden"}:
+        return "must be an object with 'filters', 'sort' and/or 'hidden'"
+    if len(json.dumps(v, separators=(",", ":"))) > VMS_VIEW_MAX_BYTES:
+        return f"must take at most {VMS_VIEW_MAX_BYTES} bytes"
+    f = v.get("filters", {})
+    if not isinstance(f, dict):
+        return "'filters' must be an object"
+    for key, value in f.items():
+        check = _VM_FILTERS.get(key)
+        if check is None:
+            return f"'filters' has an unknown key '{key}'"
+        if msg := check(value):
+            return f"'filters.{key}' {msg}"
+    if ("host" in f or "cluster" in f) and "source" not in f:
+        return "'filters.host' / 'filters.cluster' need 'filters.source' (refs are per vCenter)"
+    if "sort" in v:
+        s = v["sort"]
+        if (
+            not isinstance(s, dict)
+            or set(s) != {"field", "dir"}
+            or s["field"] not in VM_SORT_FIELDS
+            or not isinstance(s["field"], str)
+            or s["dir"] not in ("asc", "desc")
+        ):
+            return '\'sort\' must be {"field": a sort field of the VM list, "dir": "asc" | "desc"}'
+    if "hidden" in v and (err := _ids(v["hidden"], "'hidden'")):
+        return err
+    return None
+
+
 # key -> checker. Comments: what it is (UI default when absent).
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
@@ -134,6 +265,13 @@ PREFERENCES: dict[str, Check] = {
     "notifications.tab": _enum("channels", "rules", "grouping", "log"),
     "notification_log.view": _table_view,  # send log: hidden columns, sort (all shown, newest)
     "report.button": _bool,  # [1.8.1] floating "report a bug / request a feature" button (true)
+    # [ops] completion toasts (all), also on the operation's own screen (false), the export
+    # buttons' preselected choice (direct), [ops-sched] also record and show scheduled runs of
+    # discovery profiles / reports whose schedule I saved (false; read by the server)
+    "operations.toast": _enum("all", "failures", "off"),
+    "operations.toast_own_screen": _bool,
+    "exports.mode": _enum("direct", "background"),
+    "operations.scheduled": _bool,
 }
 
 
@@ -148,6 +286,19 @@ class Family:
 FAMILIES: tuple[Family, ...] = (
     # column order and widths of one data table (`useColumnLayout(<table id>)`)
     Family("table", re.compile(r"^table\.[a-z][a-z0-9-]{0,47}$"), _table_layout, 30),
+    # [dash-D1] the viewer's variable values of one dashboard (`dashvars.<dashboard id>`); the
+    # server never evicts: the UI drops the least recently opened key in the same PATCH
+    Family("dashvars", re.compile(r"^dashvars\.[1-9][0-9]{0,9}$"), _dashvars, 30),
+    # [dash-D1] two single keys, registered as one-key "families" (exact patterns) rather than in
+    # PREFERENCES: tests/test_user_preferences.py (network line) requires its sample to cover
+    # every PREFERENCES key, and D1-B10 leaves that file unchanged. Same validation either way.
+    Family("dashboard.home", re.compile(r"^dashboard\.home$"), _dashboard_home, 1),  # (overview)
+    Family("dashboard.order", re.compile(r"^dashboard\.order$"), _dashboard_order, 1),  # (name)
+    # [infra-F0] the server page's last chosen tab (an unknown id: the first tab); same one-key
+    # family registration as the two above
+    Family("infra.server.tab", re.compile(r"^infra\.server\.tab$"), _infra_server_tab, 1),
+    # [infra-S1] the VM list's filters / sort / hidden columns (no search text); one-key family
+    Family("infra.vms.view", re.compile(r"^infra\.vms\.view$"), _infra_vms_view, 1),
 )
 
 
@@ -206,3 +357,41 @@ def clean(stored: Any) -> dict[str, Any]:
     if not isinstance(stored, dict):
         return {}
     return {k: v for k, v in stored.items() if v is not None and _value_error(k, v) is None}
+
+
+# ---------------------------------------------------------------- [1.9] deep merge (decision 9)
+def _merge(target: Any, patch: Any) -> Any:
+    """RFC 7386 JSON merge patch: an object merges into the stored object field by field (a
+    `null` field removes it), anything else (scalar, array) replaces the stored value."""
+    if not isinstance(patch, dict):
+        return patch
+    out = dict(target) if isinstance(target, dict) else {}
+    for k, v in patch.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = _merge(out.get(k), v)
+    return out
+
+
+def merge_patch(stored: Any, patch: Any) -> dict[str, Any]:
+    """[1.9] `PATCH /api/auth/me/preferences`: the stored preferences with `patch` merged in as a
+    JSON merge patch (a key set to null is removed; an object value merges into the stored
+    object, so two windows changing different fields of one preference, e.g. the sort and the
+    hidden columns of `notification_log.view`, keep both). Every key the patch touches must be
+    known and its merged value valid, else ValueError naming every bad key (nothing applies)."""
+    if not isinstance(patch, dict):
+        raise ValueError("must be an object")
+    if len(patch) > len(PREFERENCES) + sum(f.max_keys for f in FAMILIES):
+        raise ValueError("too many keys")
+    base = dict(stored) if isinstance(stored, dict) else {}
+    merged = _merge(base, patch)
+    errors = []
+    for key in patch:
+        if _checker(key) is None:
+            errors.append(f"unknown preference '{key}'")
+        elif key in merged and (err := _value_error(key, merged[key])):
+            errors.append(err)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return merged

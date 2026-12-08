@@ -44,6 +44,10 @@ import {
   Select,
   Textarea,
 } from './ui';
+import { useInfraKindField } from './infra/server/InfraKindField';
+import { useHttpApiNodeField } from './infra/credentials/NodeHttpApiSection';
+import { nodeSaveErrorText, useNodeSave, withoutCreateOnly } from './infra/credentials/nodeSave';
+import { useInfraT } from '../i18n/infra';
 
 export function GroupSelect({
   value,
@@ -90,6 +94,7 @@ export function GroupFormModal({
   parentId?: number | null;
 }) {
   const { t } = useTranslation();
+  const ti = useInfraT(); // [infra-F0] IT-X19
   const qc = useQueryClient();
   const toast = useToast();
   const { data: tree } = useTree();
@@ -99,6 +104,8 @@ export function GroupFormModal({
   const [sortOrder, setSortOrder] = useState('0');
   const [dep, setDep] = useState<DependencyInput>(dependencyInputFrom(null));
   const creds = useNodeCredentials(group, open);
+  // [infra-F0] F0-F3 `http_api` credentials: shown and saved only while an infra area is ON
+  const httpCreds = useHttpApiNodeField('groups', group, open);
   const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
   const noiseErr = noiseFormErrors(noise);
   const [grouping, setGrouping] = useState(groupingFormFrom(null)); // [grouping]
@@ -125,9 +132,17 @@ export function GroupFormModal({
     return g ? descendantGroupIds(g) : [group.id];
   }, [group, tree]);
 
+  // [infra-F0] IT-X19: a retry after a failed credential PUT never creates the group twice
+  const saveGroup = useNodeSave({
+    open,
+    existing: creds.saved,
+    create: endpoints.createGroup,
+    update: endpoints.updateGroup,
+    saveCreds: httpCreds.save, // [infra-F0] a PUT only when that choice changed
+    onNodeSaved: () => void qc.invalidateQueries({ queryKey: qk.tree }),
+  });
   const m = useMutation({
-    mutationFn: (body: GroupInput) =>
-      creds.saved ? endpoints.updateGroup(creds.saved.id, body) : endpoints.createGroup(body),
+    mutationFn: saveGroup,
     onSuccess: (g) => {
       qc.setQueryData(qk.group(g.id), g);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -139,7 +154,7 @@ export function GroupFormModal({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!creds.valid) return;
+    if (!creds.valid || !httpCreds.valid) return;
     const body: GroupInput = {
       name: name.trim(),
       parent_id: parent,
@@ -194,6 +209,7 @@ export function GroupFormModal({
         <SshSection startOpen={creds.sshChoice.mode !== 'inherit'}>
           <SshCredentialsPicker state={creds} forGroup nodeName={group?.name ?? name} />
         </SshSection>
+        {httpCreds.node}
         <DependencyEditor value={dep} onChange={setDep} forGroup />
         <NoiseOverrideFields
           value={noise}
@@ -209,7 +225,10 @@ export function GroupFormModal({
           selfId={group?.id}
           effective={group?.effective_alert_grouping}
         />
-        <ErrorBox error={m.error} context={{ deviceName }} />
+        <ErrorBox
+          error={m.error}
+          format={(tf, e) => nodeSaveErrorText(tf, ti, e, 'group', { deviceName })}
+        />
         <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
@@ -219,6 +238,7 @@ export function GroupFormModal({
             disabled={
               (dep.mode === 'device' && dep.device_id === null) ||
               !creds.valid ||
+              !httpCreds.valid ||
               noiseErr.polls ||
               noiseErr.minS ||
               groupingBad
@@ -251,6 +271,7 @@ export function DeviceFormModal({
   initial?: { name?: string; host?: string; description?: string };
 }) {
   const { t } = useTranslation();
+  const ti = useInfraT(); // [infra-F0] IT-X19
   const qc = useQueryClient();
   const toast = useToast();
   const { data: tree } = useTree();
@@ -277,6 +298,8 @@ export function DeviceFormModal({
   const srcList = parseList(sources);
   const srcErr = srcList.length > 16 || srcList.some((x) => !isIp(x));
   const deviceName = useDeviceNames();
+  const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
+  const httpCreds = useHttpApiNodeField('devices', device, open); // [infra-F0] F0-F3, same rule
   // [1.8.1] the device as the form opened: the base of the "only what changed" keys
   const [base, setBase] = useState<Device | undefined>(device);
 
@@ -307,9 +330,18 @@ export function DeviceFormModal({
       setGroup(tree.groups[0].id);
   }, [open, group, device, groupId, tree]);
 
+  // [infra-F0] IT-X19: a retry after a failed credential PUT never creates the device twice
+  const saveDevice = useNodeSave({
+    open,
+    existing: creds.saved,
+    create: endpoints.createDevice,
+    update: endpoints.updateDevice,
+    saveCreds: httpCreds.save, // [infra-F0] a PUT only when that choice changed
+    forUpdate: withoutCreateOnly,
+    onNodeSaved: () => void qc.invalidateQueries({ queryKey: qk.tree }),
+  });
   const m = useMutation({
-    mutationFn: (body: DeviceInput) =>
-      creds.saved ? endpoints.updateDevice(creds.saved.id, body) : endpoints.createDevice(body),
+    mutationFn: saveDevice,
     onSuccess: (d) => {
       qc.setQueryData(qk.device(d.id), d);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -339,8 +371,8 @@ export function DeviceFormModal({
     if (!device) body.auto_sensors = auto;
     // [3] SSH credentials / backup mode / driver: sent only when set or changed
     // [profiles] SNMP / SSH: a kind is sent only when the user changed it
-    if (!creds.valid) return;
-    Object.assign(body, creds.patch());
+    if (!creds.valid || !httpCreds.valid) return;
+    Object.assign(body, creds.patch(), infraKind.patch());
     if (backupMode !== (base?.config_backup ?? 'auto')) body.config_backup = backupMode;
     if ((driver || null) !== (base?.config_backup_driver ?? null))
       body.config_backup_driver = driver || null;
@@ -400,6 +432,7 @@ export function DeviceFormModal({
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
+          {infraKind.node}
           <div className="sm:col-span-2">
             <Checkbox label={t('devices.enabled')} checked={enabled} onChange={setEnabled} />
           </div>
@@ -421,6 +454,7 @@ export function DeviceFormModal({
         >
           <SshCredentialsPicker state={creds} forGroup={false} nodeName={device?.name ?? name} />
         </SshSection>
+        {httpCreds.node}
         <DependencyEditor
           value={dep}
           onChange={setDep}
@@ -495,7 +529,10 @@ export function DeviceFormModal({
             </div>
           </fieldset>
         )}
-        <ErrorBox error={m.error} context={{ deviceName }} />
+        <ErrorBox
+          error={m.error}
+          format={(tf, e) => nodeSaveErrorText(tf, ti, e, 'device', { deviceName })}
+        />
         <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
@@ -507,6 +544,7 @@ export function DeviceFormModal({
               (dep.mode === 'device' && dep.device_id === null) ||
               (showSources && srcErr) ||
               !creds.valid ||
+              !httpCreds.valid ||
               noiseErr.polls ||
               noiseErr.minS ||
               groupingBad

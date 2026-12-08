@@ -1,4 +1,6 @@
 // [2b-3] Audit log helpers. Pure.
+import type { TFunction } from 'i18next';
+
 export const AUDIT_ACTION_PREFIXES = [
   'auth.',
   'device.',
@@ -84,4 +86,16 @@ export function auditTone(action: string): 'bad' | 'warn' | 'normal' {
   if (action.endsWith('.delete') || action.endsWith('.revoke') || action === 'feature.disable')
     return 'warn';
   return 'normal';
+}
+
+/** "Alert rules · updated" from "alert_rule.update" (unknown verbs as words). */
+export function auditActionTitle(t: TFunction, action: string): string {
+  const dot = action.indexOf('.');
+  const group = dot > 0 ? action.slice(0, dot) : action;
+  const verb = dot > 0 ? action.slice(dot + 1) : '';
+  // sign-ins read as one word ("Signed in"), the rest as "Alert rules · changed"
+  if (group === 'auth' && verb) return t(`audit.authVerb.${verb}`, { defaultValue: action });
+  const g = t(`audit.actionGroup.${group}`, { defaultValue: group });
+  if (!verb) return g;
+  return `${g} · ${t(`audit.verb.${verb}`, { defaultValue: verb.replace(/_/g, ' ') })}`;
 }

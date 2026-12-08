@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { NavLink } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { TreeDevice, TreeGroup, TreeSensor } from '../api/types';
+import { InfraWarningIcon } from './infra/vsphere/InfraWarningMark';
 import { useTree } from '../hooks/queries';
 import { useAccountPref } from '../hooks/prefs';
 import { asTreeExpanded, readJson, writeJson } from '../lib/prefs';
@@ -255,7 +256,7 @@ function SensorRow({ s, d, depth }: { s: TreeSensor; d: TreeDevice; depth: numbe
       data-tree-item="sensor"
       className={({ isActive }) => cx(rowBase, isActive && activeRow)}
       style={{ paddingInlineStart: `${depth * 14 + 26}px`, ...noCallout }}
-      title={localize(s.status_message) || s.name}
+      title={localize(s.status_message, s.status_message_l10n) || s.name}
     >
       <StatusDot status={s.status} />
       <span className="min-w-0 flex-1 truncate">{s.name}</span>
@@ -312,6 +313,8 @@ function DeviceRow({
           <ServerIcon size={14} strokeWidth={1.75} className="shrink-0 text-ink-subtle" />
           <span className="min-w-0 flex-1 truncate">{d.name}</span>
           <TreeIncidentBadge incident={d.incident} />
+          {/* [infra-S1] a vCenter's permanent warning mark (`infra_warnings`; absent on network devices) */}
+          <InfraWarningIcon device={d} />
           {d.in_maintenance && (
             <WrenchIcon
               size={12}

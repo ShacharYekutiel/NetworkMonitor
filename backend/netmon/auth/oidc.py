@@ -223,10 +223,13 @@ class OidcError(Exception):
 
 @dataclass
 class _Cache:
+    # monotonic fetch times; -inf = never fetched. Not 0.0: time.monotonic() has an arbitrary
+    # epoch (time since boot on Linux), so `now - 0.0` can be below the TTL on a fresh host
+    # ([next]; the cache is also guarded by `discovery` / `jwks` being empty)
     discovery: dict[str, Any] | None = None
-    discovery_at: float = 0.0
+    discovery_at: float = float("-inf")
     jwks: dict[str, Any] = field(default_factory=dict)  # kid -> jwk
-    jwks_at: float = 0.0
+    jwks_at: float = float("-inf")
     tenant: str = ""
     kid_refetch_at: dict[str, float] = field(default_factory=dict)  # unknown kid -> refetch time
 

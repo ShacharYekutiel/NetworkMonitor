@@ -76,6 +76,7 @@ async def test_single_device_move(admin: httpx.AsyncClient, layout: dict[str, in
         "target_group_id": layout["b"],
         "moved": {"device_ids": [layout["d1"]], "group_ids": []},
         "skipped": {"device_ids": [], "group_ids": []},
+        "warnings": [],  # [infra-S7] MoveWarning[]
     }
     assert (await admin.get(f"/api/devices/{layout['d1']}")).json()["group_id"] == layout["b"]
 

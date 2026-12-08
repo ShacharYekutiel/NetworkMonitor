@@ -1,0 +1,146 @@
+{
+ "records": [
+  {
+   "controller": {
+    "failed_fan": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "failed_power_supply": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "over_temperature": "normal"
+   },
+   "ha": {
+    "enabled": true,
+    "giveback": {
+     "state": "nothing_to_giveback"
+    },
+    "partners": [
+     {
+      "name": "qa-cluster-01-n2",
+      "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+     }
+    ],
+    "takeover": {
+     "state": "not_attempted"
+    }
+   },
+   "location": "qa-rack-1",
+   "management_interfaces": [
+    {
+     "ip": {
+      "address": "192.0.2.11"
+     },
+     "name": "qa-cluster-01-n1_mgmt1"
+    }
+   ],
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 1400,
+     "total": 2100,
+     "write": 700
+    },
+    "latency": {
+     "other": 0,
+     "read": 300,
+     "total": 300,
+     "write": 340
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 54000000,
+     "total": 90000000,
+     "write": 36000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "model": "QA-A400",
+   "name": "qa-cluster-01-n1",
+   "serial_number": "QA0000000001",
+   "state": "up",
+   "uptime": 8640000,
+   "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+  },
+  {
+   "controller": {
+    "failed_fan": {
+     "count": 1,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "failed_power_supply": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "over_temperature": "normal"
+   },
+   "ha": {
+    "enabled": true,
+    "giveback": {
+     "state": "nothing_to_giveback"
+    },
+    "partners": [
+     {
+      "name": "qa-cluster-01-n1",
+      "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+     }
+    ],
+    "takeover": {
+     "state": "not_attempted"
+    }
+   },
+   "location": "qa-rack-1",
+   "management_interfaces": [
+    {
+     "ip": {
+      "address": "192.0.2.12"
+     },
+     "name": "qa-cluster-01-n2_mgmt1"
+    }
+   ],
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 1433,
+     "total": 2150,
+     "write": 716
+    },
+    "latency": {
+     "other": 0,
+     "read": 320,
+     "total": 320,
+     "write": 360
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 54000000,
+     "total": 90000000,
+     "write": 36000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "model": "QA-A400",
+   "name": "qa-cluster-01-n2",
+   "serial_number": "QA0000000002",
+   "state": "up",
+   "uptime": 8643600,
+   "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+  }
+ ]
+}

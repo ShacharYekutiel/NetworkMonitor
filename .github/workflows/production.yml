@@ -10,7 +10,7 @@ name: Production config
 # required check that never runs blocks the merge. It takes about a minute.
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "release-*"]
     paths: ["deploy/production/**", ".github/workflows/production.yml"]
   pull_request:
   workflow_dispatch:
@@ -76,6 +76,17 @@ jobs:
           docker run --rm -e NETMON_FQDN=netmonitor.example.local \
             -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/etc/caddy/tls:ro" \
             "$img" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      # [1.9.0] write_idle 5m (Caddy's 1m cut slow HTTP/2 downloads), override from site.env,
+      # and no timeout bounding a whole response (GB background-export files).
+      - name: Caddyfile timeouts for downloads (caddy adapt)
+        run: tests/test-caddy-timeouts.sh
+
+      # [1.9.0] certificates only by hand: no ACME / automation in the adapted config, and a
+      # real start of the pinned image logs no certificate attempt (it asked Let's Encrypt
+      # for "netmonitor" before).
+      - name: Caddyfile never obtains certificates (adapt + start)
+        run: tests/test-caddy-tls.sh
 
       - name: systemd units
         run: |

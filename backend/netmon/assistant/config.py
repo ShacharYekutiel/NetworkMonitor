@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -538,6 +539,224 @@ def kb_field_errors(kb: dict[str, Any], *, test_mode: bool) -> list[dict[str, An
     if e:
         errs.append({"loc": ["body", "endpoint_url"], "msg": e})
     return errs
+
+
+# ---------------------------------------------------------------- endpoint change re-entry (pure)
+REENTRY_CODE = "credentials_required_for_endpoint_change"
+ENDPOINT_FIELDS = ("endpoint_url", "control_endpoint_url", "ra_endpoint_url")
+# Stored credential material per auth mode, and the input that re-enters it. Requests signed
+# with it (Bedrock calls, Roles Anywhere `CreateSession`, KB `Retrieve`) and the session token
+# reach the endpoint, and a signed request can be replayed to AWS within its validity window.
+# `certificate` / `csr` cannot travel in a PUT: delete, save the endpoint change, upload again.
+REENTRY_MATERIAL: dict[str, tuple[tuple[str, str], ...]] = {
+    "access_key": (
+        ("secret_access_key_enc", "secret_access_key"),
+        ("session_token_enc", "session_token"),
+    ),
+    "roles_anywhere": (("ra_key_enc", "certificate"), ("ra_csr_key_enc", "csr")),
+}
+REENTRY_MSG = {
+    "secret_access_key": "enter the secret access key again",
+    "session_token": "enter the session token again (or clear it)",
+    "certificate": "delete the stored certificate, save the endpoint change, then upload the "
+    "certificate and its key again",
+    "csr": "delete the pending CSR, save the endpoint change, then generate a new CSR",
+}
+
+
+def endpoint_urls(cfg: dict[str, Any], kb: dict[str, Any] | None = None) -> dict[str, str]:
+    """Configured endpoint overrides (`field -> URL`, lower case, no trailing slash); the KB
+    endpoint as `kb.endpoint_url`."""
+    out = {f: str(cfg[f]).strip().rstrip("/").lower() for f in ENDPOINT_FIELDS if cfg.get(f)}
+    if kb and kb.get("endpoint_url"):
+        out["kb.endpoint_url"] = str(kb["endpoint_url"]).strip().rstrip("/").lower()
+    return out
+
+
+def endpoints_changed(before: dict[str, str], after: dict[str, str]) -> bool:
+    """An override was added or its URL changed (a removed one, back to AWS, is no change)."""
+    return any(before.get(k) != url for k, url in after.items())
+
+
+def stored_credentials(cfg: dict[str, Any], *, host_files: bool = False) -> list[str]:
+    """Input names of the stored material the auth mode of `cfg` uses (host certificate files
+    take precedence over the upload and are not stored material)."""
+    if cfg.get("auth_mode") == "roles_anywhere" and host_files:
+        return []
+    pairs = REENTRY_MATERIAL.get(str(cfg.get("auth_mode")), ())
+    return [name for stored, name in pairs if cfg.get(stored)]
+
+
+def reentry_required(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    fields: dict[str, Any],
+    *,
+    kb: dict[str, Any] | None = None,
+    host_files: bool = False,
+) -> list[str]:
+    """Owner decision: stored credentials are never used against an endpoint URL that was not
+    saved with them. `before` = stored settings, `after` = with this request's `fields`
+    merged, `kb` = the stored Knowledge Base settings. Returns the inputs to enter again in
+    the same request (empty = allowed):
+
+    - an endpoint URL is added or changed and stored material the new auth mode uses is not
+      entered in this request; or
+    - the auth mode changes so that stored material it did not use before is now used while
+      any endpoint override (KB included) is configured (switching away and back).
+
+    Removing overrides only, and `default_chain`, never need re-entry."""
+    changed = endpoints_changed(endpoint_urls(before), endpoint_urls(after))
+    has_overrides = bool(endpoint_urls(after, kb))
+    used_before = set(stored_credentials(before, host_files=host_files))
+    out: list[str] = []
+    for name in stored_credentials(after, host_files=host_files):
+        if fields.get(name) is not None:  # entered (or cleared) in this request
+            continue
+        if changed or (name not in used_before and has_overrides):
+            out.append(name)
+    return out
+
+
+def kb_reentry_required(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    cfg: dict[str, Any],
+    fields: dict[str, Any],
+    secret_key: str,
+    *,
+    host_files: bool = False,
+) -> list[str]:
+    """The Knowledge Base `endpoint_url` receives `Retrieve` calls signed with the assistant
+    connection's credentials. An added or changed KB endpoint needs that material entered
+    again in the same request; the KB has no credentials of its own, so an entered secret /
+    session token must equal the stored one (compared in constant time)."""
+    if not endpoints_changed(endpoint_urls({}, before), endpoint_urls({}, after)):
+        return []
+    out: list[str] = []
+    for name in stored_credentials(cfg, host_files=host_files):
+        given = fields.get(name)
+        if name not in SECRET_INPUTS or not given:
+            out.append(name)
+            continue
+        stored_field, aad = SECRET_INPUTS[name]
+        try:
+            plain = decrypt_opt(secret_key, cfg.get(stored_field), aad) or ""
+        except Unreadable:
+            plain = ""
+        if not plain or not hmac.compare_digest(plain.encode(), str(given).encode()):
+            out.append(name)
+    return out
+
+
+# ---------------------------------------------------------------- default_chain overrides (pure)
+DEFAULT_CHAIN_OVERRIDE_ACTION = "assistant.endpoint_override_change"
+DEFAULT_CHAIN_OVERRIDE_REASON = "default_chain_endpoint_override"
+DEFAULT_CHAIN_OVERRIDE_NOTE = (
+    "auth_mode default_chain: the server's own AWS credentials (environment, container "
+    "credentials or EC2 IMDSv2) sign the requests sent to these endpoint overrides; nothing "
+    "is stored, so no re-entry was required (owner decision: audited, not blocked)"
+)
+
+
+def endpoint_host(url: str | None) -> str | None:
+    """`scheme://host[:port]` of an override URL: never a path, query, fragment or user info
+    (the audit of `default_chain` override changes)."""
+    if not url:
+        return None
+    try:
+        parts = urlsplit(str(url).strip())
+        port = parts.port
+    except ValueError:
+        return "invalid"
+    host = (parts.hostname or "").lower()
+    if not parts.scheme or not host:
+        return "invalid"
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port is not None else "")
+
+
+def default_chain_override_changes(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    kb_before: dict[str, Any] | None = None,
+    kb_after: dict[str, Any] | None = None,
+) -> dict[str, list[Any]] | None:
+    """Owner decision 6: in `default_chain` the host's own credentials are sent to the endpoint
+    overrides, and changing one needs no re-entry, so every save that adds, changes or removes
+    an override while the resulting mode is `default_chain` (or that switches INTO
+    `default_chain` while overrides are configured) is audited. `before` / `after` = the
+    connection settings, `kb_before` / `kb_after` = the Knowledge Base settings (its
+    `endpoint_url` as `kb.endpoint_url`; omitted `kb_after` = unchanged). Returns the audit
+    `changes` (`{key: [old_host, new_host]}`, `auth_mode` when it switched, `note`), or None
+    when no row is due. Hosts only (`scheme://host[:port]`), never a full URL or a secret."""
+    if after.get("auth_mode") != "default_chain":
+        return None
+    kb_after = kb_before if kb_after is None else kb_after
+    old, new = endpoint_urls(before, kb_before), endpoint_urls(after, kb_after)
+    switched = before.get("auth_mode") != "default_chain"
+    changed = sorted(k for k in {*old, *new} if old.get(k) != new.get(k))
+    if not changed and not (switched and new):
+        return None
+    keys = sorted({*changed, *new}) if switched else changed
+    out: dict[str, list[Any]] = {
+        k: [endpoint_host(old.get(k)), endpoint_host(new.get(k))] for k in keys
+    }
+    if switched:
+        out["auth_mode"] = [before.get("auth_mode"), "default_chain"]
+    out["note"] = [None, DEFAULT_CHAIN_OVERRIDE_NOTE]
+    return out
+
+
+DEFAULT_CHAIN_PROBE_ACTION = "assistant.endpoint_probe"
+DEFAULT_CHAIN_PROBE_NOTE = (
+    "auth_mode default_chain: the server's own AWS credentials (environment, container "
+    "credentials or EC2 IMDSv2) signed the requests this operation sent to these endpoint "
+    "overrides (draft or saved; nothing was saved by the operation)"
+)
+# The overrides each probe operation sends signed requests to in `default_chain` (the Roles
+# Anywhere endpoint is never used there): the connection test calls the runtime endpoint,
+# the model list the control endpoint, the Knowledge Base test the KB endpoint.
+PROBE_KEYS: dict[str, tuple[str, ...]] = {
+    "test": ("endpoint_url",),
+    "models": ("control_endpoint_url",),
+    "knowledge_test": ("kb.endpoint_url",),
+}
+
+
+def default_chain_probe_changes(
+    cfg: dict[str, Any],
+    operation: str,
+    *,
+    kb: dict[str, Any] | None = None,
+    saved: dict[str, Any] | None = None,
+    saved_kb: dict[str, Any] | None = None,
+) -> dict[str, list[Any]] | None:
+    """Owner decision 6 (probes): a connection test / model list / KB test in `default_chain`
+    sends the host's own credentials to the endpoint overrides it uses, draft or saved, without
+    saving anything. `cfg` = the effective connection settings of the probe, `kb` = the
+    effective Knowledge Base settings, `saved` / `saved_kb` = the stored ones (for `draft`).
+    Returns the audit `changes` (`{key: [None, host]}` per override used, `operation`,
+    `draft` = any of them differs from the stored URL, `note`), or None when no row is due.
+    Hosts only (`scheme://host[:port]`), never a full URL or a secret."""
+    if cfg.get("auth_mode") != "default_chain":
+        return None
+    urls = endpoint_urls(cfg, kb)
+    keys = [k for k in PROBE_KEYS[operation] if k in urls]
+    if not keys:
+        return None
+    stored = endpoint_urls(saved or {}, saved_kb)
+    out: dict[str, list[Any]] = {k: [None, endpoint_host(urls[k])] for k in keys}
+    out["operation"] = [None, operation]
+    out["draft"] = [None, any(stored.get(k) != urls[k] for k in keys)]
+    out["note"] = [None, DEFAULT_CHAIN_PROBE_NOTE]
+    return out
+
+
+def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
+    return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
 
 
 # ---------------------------------------------------------------- endpoints (pure)

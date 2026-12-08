@@ -177,8 +177,11 @@ test('storage picker: pick "/" -> snmp_disk sensor with usage values', async ({ 
   await expect(picker.getByRole('row').filter({ hasText: '/boot/efi' })).toContainText('Fixed disk');
   await picker.getByRole('checkbox', { name: '/boot/efi' }).uncheck();
   await dlg.getByRole('button', { name: 'Add selected (1)' }).click();
+  // [ops] the dialog shows the sensors.create_many operation to its end, with the result text
+  await expect(dlg.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  await expect(dlg.getByText('Disk sensors added: 1, failed: 0')).toBeVisible();
+  await dlg.getByTestId('op-dialog-close').click();
   await expect(dlg).toBeHidden();
-  await expect(page.getByText('Disk sensors added: 1, failed: 0')).toBeVisible();
 
   const s = await sensorByName('Disk /');
   expect(s).toMatchObject({ type: 'snmp_disk' });

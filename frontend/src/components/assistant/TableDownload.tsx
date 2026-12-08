@@ -14,8 +14,9 @@ import {
   tableExportHref,
 } from '../../lib/assistant';
 import { DownloadIcon } from '../icons';
+import { ExportButton } from '../operations/ExportButton';
 import { useToast } from '../toast';
-import { cx, Spinner } from '../ui';
+import { cx } from '../ui';
 
 const STORE_KEY = 'nm.assistant.exportFormat';
 
@@ -38,6 +39,16 @@ function storeFormat(f: ExportFormat): void {
 
 export type TableSource =
   { kind: 'data'; ref: string } | { kind: 'shown'; messageId: number; index: number };
+
+const REF = /^table\/(\d{1,19})\/(\d{1,10})$/;
+
+/** The input of the `export.assistant_table` kind (api.md § [ops] Starting). */
+export function backgroundParams(src: TableSource, format: ExportFormat): Record<string, unknown> {
+  if (src.kind === 'shown')
+    return { source: 'shown', message_id: src.messageId, index: src.index, format };
+  const m = REF.exec(src.ref);
+  return { source: 'data', message_id: Number(m?.[1]), seq: Number(m?.[2]), format };
+}
 
 export function exportHref(src: TableSource, format: ExportFormat): string | null {
   return src.kind === 'data'
@@ -146,20 +157,21 @@ export function TableDownload({
           </button>
         ))}
       </span>
-      <a
-        href={href}
-        data-testid="table-download-link"
-        onClick={(e) => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-          e.preventDefault();
-          if (!busy) void download();
-        }}
-        aria-busy={busy || undefined}
-        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-0.5 text-[12.5px] font-medium text-accent-on no-underline hover:opacity-90"
-      >
-        {busy && <Spinner className="h-3.5 w-3.5" />}
-        {t('assistant.export.download')}
-      </a>
+      {/* [ops] "Download now" (unchanged) or "Prepare in the background" (link in My operations) */}
+      <ExportButton
+        kind="export.assistant_table"
+        params={backgroundParams(source, format)}
+        directHref={href}
+        onDirect={() => void download()}
+        directBusy={busy}
+        label={t('assistant.export.download')}
+        icon={false}
+        size="sm"
+        variant="primary"
+        testId="table-export"
+        estimate={source.kind === 'shown'}
+        mainTestId="table-download-link"
+      />
       {/* [1.8.1] say plainly what the file holds: a data table is rebuilt from the system's
           data, so it can have more rows than the summary shown in the answer */}
       <span className="basis-full text-[12px] text-ink-subtle" data-testid="table-download-note">

@@ -1,39 +1,40 @@
 // [1.4.1] Settings → General → Security: the hardening options that could break a legitimate
 // deployment are settings with a secure default (architecture § Security hardening).
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Settings } from '../../api/types';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { parseFrameAncestors, securitySettingsErrors } from '../../lib/security';
-import { useSaveSettings } from '../features/common';
+import { useSettingsForm } from '../features/common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { ShieldCheckIcon } from '../icons';
 import { Button, Card, ErrorBox, Field, Input, Notice, Switch, Textarea } from '../ui';
 
 export function SecurityCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const init = () => ({
-    loopback: settings.egress_allow_loopback ?? false,
-    maxAge: String(settings.session_max_age_h ?? 168),
-    ipCap: String(settings.login_ip_max_failures ?? 20),
-    userSlow: String(settings.login_user_slowdown_after ?? 5),
-    ancestors: (settings.frame_ancestors ?? []).join('\n'),
-  });
-  const [form, setForm] = useState(init);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setForm(init()), [settings]);
-  const save = useSaveSettings();
+  const sf = useSettingsForm(settings, (s) => ({
+    loopback: s.egress_allow_loopback ?? false,
+    maxAge: String(s.session_max_age_h ?? 168),
+    ipCap: String(s.login_ip_max_failures ?? 20),
+    userSlow: String(s.login_user_slowdown_after ?? 5),
+    ancestors: (s.frame_ancestors ?? []).join('\n'),
+  }));
+  const { save } = sf;
+  const form = sf.form.values;
+  const setForm = sf.form.setValues;
   const err = securitySettingsErrors(form);
   const invalid = err.maxAge || err.ipCap || err.userSlow || err.ancestors;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    save.mutate({
-      egress_allow_loopback: form.loopback,
-      session_max_age_h: Number(form.maxAge),
-      login_ip_max_failures: Number(form.ipCap),
-      login_user_slowdown_after: Number(form.userSlow),
-      frame_ancestors: parseFrameAncestors(form.ancestors).origins,
-    });
+    sf.submit((v) => ({
+      egress_allow_loopback: v.loopback,
+      session_max_age_h: Number(v.maxAge),
+      login_ip_max_failures: Number(v.ipCap),
+      login_user_slowdown_after: Number(v.userSlow),
+      frame_ancestors: parseFrameAncestors(v.ancestors).origins,
+    }));
   };
   const hint = (bad: boolean, ok: string, errKey: string) =>
     bad ? <span className="text-status-down">{t(errKey)}</span> : ok;
@@ -48,6 +49,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
       anchor={cardAnchor('security')}
     >
       <form onSubmit={submit} className="space-y-4" data-testid="security-settings">
+        <ServerChangeNotice form={sf.form} />
         <p className="m-0 text-sm text-ink-muted">{t('settings.security.intro')}</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field

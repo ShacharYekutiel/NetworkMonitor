@@ -353,9 +353,14 @@ async def test_csv_export(
     assert len(rows) == 3
     assert rows[2][7] == '\'=evil, "quoted"'  # formula guard, CSV quoting
     assert json.loads(rows[1][10])["name"] == [None, "b"]
-    from netmon.services import audit as audit_svc
+    from netmon.api import audit as audit_api
 
-    monkeypatch.setattr(audit_svc, "EXPORT_MAX_ROWS", 1)
+    real_get = audit_api.settings_svc.get
+
+    async def one(session: Any, key: str) -> Any:  # [ops] the setting's range starts at 1000
+        return 1 if key == "audit_export_direct_max_rows" else await real_get(session, key)
+
+    monkeypatch.setattr(audit_api.settings_svc, "get", one)
     r = await admin.get("/api/audit/export.csv", params={"action": "device."})
     assert r.headers["x-netmon-truncated"] == "true"
     assert len(list(csv.reader(io.StringIO(r.text.lstrip("﻿"))))) == 2

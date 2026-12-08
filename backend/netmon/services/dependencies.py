@@ -5,6 +5,7 @@ See docs/data-model.md "Device dependencies"."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -29,8 +30,8 @@ UNREACHABLE_PREFIX = "Unreachable (parent {name} down): "
 class EffectiveParent:
     device_id: int
     sensor_id: int | None  # the configured dependency sensor (None = automatic)
-    source: str  # "device" | "group"
-    group_id: int | None  # the deciding group when source = "group"
+    source: str  # "device" | "group" | "infra" ([infra-S1]: the VM's current host)
+    group_id: int | None  # the deciding group when source = "group" (or an `infra` group)
 
 
 # ------------------------------------------------------------------ pure
@@ -46,6 +47,8 @@ def effective_parent(inv: Inventory, device_id: int) -> EffectiveParent | None:
         if pid is None or pid not in inv.devices:
             return None  # parent deleted: behaves as none
         return EffectiveParent(pid, d.get("dependency_sensor_id"), "device", None)
+    if mode == "infra":
+        return _infra_parent(inv, device_id, None)
     for gid in inv.ancestors(d["group_id"]):
         g = inv.groups[gid]
         gmode = g.get("dependency_mode") or "inherit"
@@ -53,6 +56,8 @@ def effective_parent(inv: Inventory, device_id: int) -> EffectiveParent | None:
             continue
         if gmode == "none":
             return None
+        if gmode == "infra":  # each device below depends on its own host (no runs_on: none)
+            return _infra_parent(inv, device_id, gid)
         pid = g.get("dependency_device_id")
         if pid is None or pid not in inv.devices:
             return None
@@ -62,9 +67,19 @@ def effective_parent(inv: Inventory, device_id: int) -> EffectiveParent | None:
     return None
 
 
+def _infra_parent(inv: Inventory, device_id: int, group_id: int | None) -> EffectiveParent | None:
+    """[infra-S1] `dependency_mode = 'infra'`: the host of the device's `runs_on` relation
+    (`inv.runs_on` is empty while the feature is OFF: then no parent, i.e. none)."""
+    pid = inv.runs_on.get(device_id)
+    if pid is None or pid not in inv.devices or pid == device_id:
+        return None
+    return EffectiveParent(pid, None, "infra", group_id)
+
+
 def dependency_sensor(inv: Inventory, parent_id: int, configured: int | None = None) -> int | None:
     """The configured sensor, else the parent's primary availability sensor (enabled ping with
-    the lowest (sort_order, id)), else None ("whole device")."""
+    the lowest (sort_order, id)), else — [infra-S1] — the parent's binding availability sensor
+    (a host device), else None ("whole device")."""
     if configured is not None and configured in inv.sensors:
         return configured
     pings = [
@@ -72,7 +87,10 @@ def dependency_sensor(inv: Inventory, parent_id: int, configured: int | None = N
         for sid in _sensors_of(inv, parent_id)
         if inv.sensors[sid].get("type") == "ping" and inv.sensors[sid].get("enabled", True)
     ]
-    return min(pings)[1] if pings else None
+    if pings:
+        return min(pings)[1]
+    av = inv.availability.get(parent_id)
+    return av if av is not None and av in inv.sensors else None
 
 
 def _sensors_of(inv: Inventory, device_id: int) -> list[int]:
@@ -198,6 +216,7 @@ async def parent_state(session: AsyncSession, device: Any) -> ParentState | None
         "dependency_sensor_id": device.dependency_sensor_id,
     }
     candidate: int | None = device.dependency_device_id if mode == "device" else None
+    infra = mode == "infra"  # [infra-S1]
     if mode == "inherit":
         rows = await session.execute(
             text(
@@ -226,6 +245,22 @@ async def parent_state(session: AsyncSession, device: Any) -> ParentState | None
             }
             if r.dependency_mode == "device":
                 candidate = r.dependency_device_id
+            if r.dependency_mode == "infra":
+                infra = True
+    if infra:  # [infra-S1] the current host (none while the feature is OFF)
+        from netmon.services.status import INFRA_VIRT_ON_SQL
+
+        candidate = (
+            await session.execute(
+                text(
+                    "SELECT to_device_id FROM infra_relations WHERE kind = 'runs_on' "
+                    f"AND from_device_id = :d AND to_device_id IS NOT NULL AND {INFRA_VIRT_ON_SQL}"
+                ),
+                {"d": device.id},
+            )
+        ).scalar_one_or_none()
+        if candidate is not None:
+            inv.runs_on[device.id] = int(candidate)
     if candidate is None or candidate == device.id:
         return None
     prow = (
@@ -252,6 +287,13 @@ async def parent_state(session: AsyncSession, device: Any) -> ParentState | None
             "status": r.status,
         }
         meta[r.id] = r
+    if infra:  # [infra-S1] the host's binding availability sensor
+        from netmon.services.status import AVAILABILITY_SQL
+
+        for r in await session.execute(
+            text(AVAILABILITY_SQL.format(hosts="ARRAY[CAST(:h AS integer)]")), {"h": prow.id}
+        ):
+            inv.availability[prow.id] = int(r.id)
     eff = effective_parent(inv, device.id)
     if eff is None:
         return None
@@ -499,6 +541,12 @@ async def validated_dependency(
     (e.g. ["body", "dependency"])."""
     from netmon.api.errors import validation_error
 
+    if dep.mode == "infra":  # [infra-S1] only while the feature is ON
+        from netmon.services.features import feature_error
+        from netmon.services.status import INFRA_VIRT_ON_SQL
+
+        if not (await session.execute(text(f"SELECT {INFRA_VIRT_ON_SQL}"))).scalar():
+            raise feature_error("infra_virtualization")
     if dep.mode != "device":
         if dep.device_id is not None:
             raise validation_error([*loc, "device_id"], f"must be null for mode {dep.mode}")
@@ -521,6 +569,69 @@ async def validated_dependency(
         if owner != dep.device_id:
             raise validation_error([*loc, "sensor_id"], "sensor does not belong to the device")
     return "device", dep.device_id, dep.sensor_id
+
+
+async def lock_dependency_roots(
+    session: AsyncSession,
+    dependencies: Iterable[Any],
+    *,
+    devices: Iterable[int] = (),
+    groups: Iterable[int] = (),
+) -> None:
+    """[1.9] Roots step of every dependency writer, BEFORE it touches a dependent row: FOR KEY
+    SHARE (ascending, `sensors.lock_device_roots`: groups, then devices) on the parent devices
+    the written rows reference now and will reference (`dependencies`: DependencyIn; a
+    sensor dependency's sensor device too), the written devices (`devices`) and the written /
+    target groups (`groups`).
+
+    `DELETE /api/devices/{P}` locks P FOR UPDATE and then UPDATEs P's dependents
+    (`reset_dependents`). A writer that UPDATEd such a dependent row and only then took P's
+    FOR KEY SHARE (the foreign key check of another row pointed at P, or of the same row
+    updated a second time in the transaction: PostgreSQL re-checks every foreign key of a row
+    version the transaction wrote itself) deadlocked with it (40P01,
+    tests/test_next_dependency_parent_lock_order.py). With the parents locked first the delete
+    waits at P, before its dependents, or the writer waits at P before it writes anything."""
+    from netmon.services.sensors import lock_device_roots
+
+    own = sorted({int(d) for d in devices if d is not None})
+    gids = {int(g) for g in groups if g is not None}
+    parents: set[int] = set()
+    sensors: set[int] = set()
+    for dep in dependencies:
+        if dep is None or dep.mode != "device":
+            continue
+        if dep.device_id is not None:
+            parents.add(int(dep.device_id))
+        if dep.sensor_id is not None:
+            sensors.add(int(dep.sensor_id))
+    if own:
+        for r in await session.execute(
+            text(
+                "SELECT dependency_device_id, dependency_sensor_id FROM devices WHERE id = ANY(:d)"
+            ),
+            {"d": own},
+        ):
+            parents.update(x for x in (r.dependency_device_id,) if x is not None)
+            sensors.update(x for x in (r.dependency_sensor_id,) if x is not None)
+    if gids:
+        for r in await session.execute(
+            text(
+                "SELECT dependency_device_id, dependency_sensor_id FROM groups WHERE id = ANY(:g)"
+            ),
+            {"g": sorted(gids)},
+        ):
+            parents.update(x for x in (r.dependency_device_id,) if x is not None)
+            sensors.update(x for x in (r.dependency_sensor_id,) if x is not None)
+    if sensors:
+        parents.update(
+            (
+                await session.execute(
+                    text("SELECT device_id FROM sensors WHERE id = ANY(:s)"), {"s": sorted(sensors)}
+                )
+            ).scalars()
+        )
+    if parents or own or gids:
+        await lock_device_roots(session, parents | set(own), gids)
 
 
 def apply_dependency(obj: Any, values: tuple[str, int | None, int | None]) -> None:

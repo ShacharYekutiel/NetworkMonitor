@@ -1,0 +1,436 @@
+{
+ "records": [
+  {
+   "bay": 0,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.0",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000000",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 1,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.1",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000001",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 2,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.2",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000002",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 3,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.3",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000003",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 4,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.4",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000004",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 5,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.5",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000005",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "reconstructing",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 6,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.6",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000006",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 7,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.7",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000007",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 8,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.8",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000008",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 9,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.9",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000009",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 10,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.10",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000010",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 11,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.11",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000011",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 12,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.12",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000012",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 13,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.13",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000013",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 14,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.14",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000014",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 15,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.15",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000015",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 16,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.16",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000016",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 17,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.17",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000017",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 18,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.18",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000018",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 19,
+   "class": "solid_state",
+   "container_type": "aggregate",
+   "model": "QA-SSD-3840",
+   "name": "1.0.19",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000019",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 20,
+   "class": "solid_state",
+   "container_type": "broken",
+   "model": "QA-SSD-3840",
+   "name": "1.0.20",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000020",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "broken",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 21,
+   "class": "solid_state",
+   "container_type": "spare",
+   "model": "QA-SSD-3840",
+   "name": "1.0.21",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000021",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 22,
+   "class": "solid_state",
+   "container_type": "spare",
+   "model": "QA-SSD-3840",
+   "name": "1.0.22",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "serial_number": "QAdisk000022",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  },
+  {
+   "bay": 23,
+   "class": "solid_state",
+   "container_type": "unassigned",
+   "model": "QA-SSD-3840",
+   "name": "1.0.23",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "serial_number": "QAdisk000023",
+   "shelf": {
+    "uid": "1000000000000001"
+   },
+   "state": "present",
+   "type": "ssd",
+   "usable_size": 3840000000000
+  }
+ ]
+}

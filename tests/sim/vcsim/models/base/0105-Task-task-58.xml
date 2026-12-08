@@ -1,0 +1,32 @@
+<ObjectContent>
+  <obj type="Task">task-58</obj>
+  <propSet>
+    <name>value</name>
+    <val xmlns:_XMLSchema-instance="http://www.w3.org/2001/XMLSchema-instance" _XMLSchema-instance:type="ArrayOfCustomFieldValue"></val>
+  </propSet>
+  <propSet>
+    <name>availableField</name>
+    <val xmlns:_XMLSchema-instance="http://www.w3.org/2001/XMLSchema-instance" _XMLSchema-instance:type="ArrayOfCustomFieldDef"></val>
+  </propSet>
+  <propSet>
+    <name>info</name>
+    <val xmlns:_XMLSchema-instance="http://www.w3.org/2001/XMLSchema-instance" _XMLSchema-instance:type="TaskInfo">
+      <key>task-58</key>
+      <task type="Task">task-58</task>
+      <name>ReconfigureDvs</name>
+      <descriptionId>DistributedVirtualSwitch.reconfigureDvs</descriptionId>
+      <entity type="DistributedVirtualSwitch">dvs-8</entity>
+      <entityName>dvs-8</entityName>
+      <state>success</state>
+      <cancelled>false</cancelled>
+      <cancelable>false</cancelable>
+      <reason _XMLSchema-instance:type="TaskReasonUser">
+        <userName>vcsim</userName>
+      </reason>
+      <queueTime>2026-12-03T11:45:23.079202333Z</queueTime>
+      <startTime>2026-12-03T11:45:23.079225943Z</startTime>
+      <completeTime>2026-12-03T11:45:23.079436677Z</completeTime>
+      <eventChainId>0</eventChainId>
+    </val>
+  </propSet>
+</ObjectContent>

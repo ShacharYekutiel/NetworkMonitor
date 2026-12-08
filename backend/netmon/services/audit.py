@@ -39,7 +39,7 @@ log = logging.getLogger("netmon.audit")
 
 MASK = "***"
 PURGE_BATCH = 50000
-EXPORT_MAX_ROWS = 100000
+EXPORT_MAX_ROWS = 100000  # code default of `audit_export_direct_max_rows` ([ops] setting)
 BOM = "\ufeff"  # UTF-8 BOM so Excel opens the CSV as UTF-8
 
 # Leaf names whose values are secrets wherever they appear (any nesting level).
@@ -143,6 +143,42 @@ def entity(
 
 
 # ---------------------------------------------------------------- pure: changes / redaction
+# [infra-S3] write-only secret fields declared by the credential kinds (services/conn_profiles
+# KindSpec.secret_fields), masked as leaf names on top of SECRET_NAMES (never instead of it)
+_KIND_SECRET_NAMES: set[str] = set()
+# ordinary audit fields across the app: a kind declaring one of them (a typo) would blank it
+# in every audit row, so the registration refuses it at import
+NOT_SECRET_NAMES = frozenset(
+    {
+        "id",
+        "name",
+        "host",
+        "username",
+        "user",
+        "port",
+        "description",
+        "kind",
+        "auth",
+        "mode",
+        "type",
+        "realm",
+        "transport",
+        "verify_tls",
+    }
+)
+
+
+def register_secret_fields(names: Iterable[str]) -> None:
+    """Add a credential kind's declared secret fields (each also as `<name>_enc`); a name of
+    NOT_SECRET_NAMES raises ValueError (at import: a declaration typo never reaches a row)."""
+    names = tuple(names)
+    bad = sorted(set(names) & NOT_SECRET_NAMES)
+    if bad:
+        raise ValueError(f"not a secret field name: {', '.join(bad)}")
+    for name in names:
+        _KIND_SECRET_NAMES.update((name, f"{name}_enc"))
+
+
 def _is_secret(path: str, extra: frozenset[str]) -> bool:
     leaf = path.rsplit(".", 1)[-1]
     # [1.4.2] any encrypted value (`<name>_enc`, `_sealed`) is masked too
@@ -152,6 +188,7 @@ def _is_secret(path: str, extra: frozenset[str]) -> bool:
         or leaf == "_sealed"
         or path in extra
         or leaf in extra
+        or leaf in _KIND_SECRET_NAMES
     )
 
 
@@ -279,30 +316,57 @@ async def record(
     No-op when `ctx` is None or the audit feature was OFF when `ctx` was built."""
     if ctx is None or not ctx.enabled:
         return
+    await session.execute(
+        _INSERT,
+        _row(ctx, action, entity, changes, source, reason, secret_keys, time),
+    )
+
+
+async def record_many(
+    session: AsyncSession,
+    ctx: AuditCtx | None,
+    rows: Iterable[tuple[str, Entity | None, Mapping[str, Any] | None]],
+) -> None:
+    """[ops] Several rows of one actor in one round trip (executemany): exactly the rows
+    `record` writes one by one (a bulk change: one row per changed item)."""
+    if ctx is None or not ctx.enabled:
+        return
+    params = [_row(ctx, a, e, c, None, None, (), None) for a, e, c in rows]
+    if params:
+        await session.execute(_INSERT, params)
+
+
+def _row(
+    ctx: AuditCtx,
+    action: str,
+    entity: Entity | None,
+    changes: Mapping[str, Any] | None,
+    source: str | None,
+    reason: str | None,
+    secret_keys: Iterable[str],
+    time: datetime | None,
+) -> dict[str, Any]:
     if ctx.actor_type not in ACTOR_TYPES:
         raise ValueError(f"invalid actor_type {ctx.actor_type!r}")
     ent = entity or Entity()
     safe = redact(changes or {}, secret_keys)
     src = source if source is not None else ctx.source
-    await session.execute(
-        _INSERT,
-        {
-            "time": time,
-            "actor_type": ctx.actor_type,
-            "actor_user_id": ctx.actor_user_id,
-            "actor_name": (ctx.actor_name or "")[:256],
-            "token_id": ctx.token_id,
-            "ip": (ctx.ip or None) and ctx.ip[:45],
-            "action": action[:64],
-            "entity_type": ent.type[:32] if ent.type else None,
-            "entity_id": ent.id,
-            "entity_name": ent.name[:256] if isinstance(ent.name, str) else ent.name,
-            "device_id": ent.device_id,
-            "source": src,
-            "reason": reason[:64] if reason else None,
-            "changes": json.dumps(safe, ensure_ascii=False, separators=(",", ":")),
-        },
-    )
+    return {
+        "time": time,
+        "actor_type": ctx.actor_type,
+        "actor_user_id": ctx.actor_user_id,
+        "actor_name": (ctx.actor_name or "")[:256],
+        "token_id": ctx.token_id,
+        "ip": (ctx.ip or None) and ctx.ip[:45],
+        "action": action[:64],
+        "entity_type": ent.type[:32] if ent.type else None,
+        "entity_id": ent.id,
+        "entity_name": ent.name[:256] if isinstance(ent.name, str) else ent.name,
+        "device_id": ent.device_id,
+        "source": src,
+        "reason": reason[:64] if reason else None,
+        "changes": json.dumps(safe, ensure_ascii=False, separators=(",", ":")),
+    }
 
 
 async def record_now(
@@ -457,17 +521,29 @@ def _csv_safe(v: Any) -> Any:
 
 
 async def export_rows(
-    rt: Runtime, flt: AuditFilter, limit: int = EXPORT_MAX_ROWS, chunk: int = 2000
+    rt: Runtime, flt: AuditFilter, limit: int | None = EXPORT_MAX_ROWS, chunk: int = 2000
 ) -> AsyncIterator[str]:
-    """CSV lines (header first), newest first, at most `limit` rows, streamed with a server
-    cursor (own session; the request's session is not held while the client reads)."""
+    """CSV lines (header first), newest first, at most `limit` rows (None: every row),
+    streamed with a server cursor (own session; the request's session is not held while the
+    client reads)."""
+    async for text_, _n in export_chunks(rt, flt, limit, chunk):
+        yield text_
+
+
+async def export_chunks(
+    rt: Runtime, flt: AuditFilter, limit: int | None = EXPORT_MAX_ROWS, chunk: int = 2000
+) -> AsyncIterator[tuple[str, int]]:
+    """[ops] `export_rows` with the number of rows of every chunk (the header chunk: 0). The
+    direct download and the `export.audit_csv` operation write the same bytes."""
     from netmon.services.serialize import iso
 
     where, p = flt.where()
-    yield BOM + csv_line(CSV_HEADER)
-    sql = text(f"SELECT {COLUMNS} FROM audit_log{where} ORDER BY time DESC, id DESC LIMIT :lim")
+    yield BOM + csv_line(CSV_HEADER), 0
+    lim = " LIMIT :lim" if limit is not None else ""
+    sql = text(f"SELECT {COLUMNS} FROM audit_log{where} ORDER BY time DESC, id DESC{lim}")
+    params = {**p, "lim": limit} if limit is not None else p
     async with rt.sessionmaker() as session:
-        result = await session.stream(sql, {**p, "lim": limit})
+        result = await session.stream(sql, params)
         async for part in result.partitions(chunk):
             lines = []
             for r in part:
@@ -489,7 +565,24 @@ async def export_rows(
                         ]
                     )
                 )
-            yield "".join(lines)
+            yield "".join(lines), len(lines)
+
+
+async def export_name(rt: Runtime, flt: AuditFilter) -> str:
+    """The download name `netmon-audit-<first day>-<last day>.csv` (direct and background)."""
+    from netmon.services.serialize import now_utc
+
+    def stamp(dt: datetime | None, fallback: str) -> str:
+        return dt.strftime("%Y%m%d") if dt is not None else fallback
+
+    today = now_utc()
+    first = flt.since
+    if first is None:
+        where, p = flt.where()
+        async with rt.sessionmaker() as s:
+            first = (await s.execute(text(f"SELECT min(time) FROM audit_log{where}"), p)).scalar()
+    first_s = stamp(first, today.strftime("%Y%m%d"))
+    return f"netmon-audit-{first_s}-{stamp(flt.until or today, '')}.csv"
 
 
 async def count_matching(session: AsyncSession, flt: AuditFilter, cap: int) -> int:
@@ -547,12 +640,18 @@ async def record_settings(
             continue
         if key.startswith(FEATURE_PREFIX) and key.endswith(FEATURE_SUFFIX):
             feature = key[len(FEATURE_PREFIX) : -len(FEATURE_SUFFIX)]
+            changes = {key: [bool(old), bool(new)]}
+            from netmon.services.features import dependents_of  # [infra-S6]
+
+            deps = dependents_of(feature, after)  # stored ON features that need this one
+            if deps:
+                changes["reactivated" if new else "inactive"] = [None, deps]
             await record(
                 session,
                 ctx.with_enabled(True) if feature == "audit" else ctx,
                 "feature.enable" if new else "feature.disable",
                 entity("feature", None, feature),
-                {key: [bool(old), bool(new)]},
+                changes,
             )
             continue
         others_old[key] = old

@@ -2,9 +2,9 @@
 // (docs/alert-existing-problems.md): the preview "X sensors on Y devices are already in a problem
 // state this rule covers", the three choices with the numbers they produce, a confirmation step
 // for "send a summary" / "notify as new problems" (with an explicit tick above the flood
-// threshold) and the result toast. Every text is rendered here from numbers (the API returns no
+// threshold) and [ops] the live progress of the alert_rule.existing_problems operation. Every text is rendered here from numbers (the API returns no
 // localised text), so a language switch re-renders everything.
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -15,10 +15,17 @@ import type {
   ExistingAction,
   ExistingProblemsChannelEstimate,
   ExistingProblemsPreview,
-  ExistingProblemsResult,
 } from '../../api/types';
 import { formatDuration } from '../../lib/format';
-import { useToast } from '../toast';
+import type { Operation } from '../../api/operations';
+import { operationErrorMessage } from '../../lib/operations';
+import {
+  useOperationFailures,
+  useOperationFinished,
+  useStartOperation,
+} from '../../hooks/operations';
+import { DialogProgressFooter } from '../operations/OperationDialog';
+import { OperationCounters, OperationProgress } from '../operations/OperationProgress';
 import { Button, Checkbox, ErrorBox, Modal, Notice, Spinner, cx } from '../ui';
 
 export type ExistingChoice = 'none' | ExistingAction;
@@ -274,26 +281,85 @@ export function ExistingProblemsField({
   );
 }
 
-function resultToast(
-  t: TFunction,
-  push: (tone: 'success' | 'error' | 'info', text: string) => void,
-  r: ExistingProblemsResult,
-): void {
-  if (r.replayed) return push('info', t('existing.replayed'));
-  if (!r.sensor_count) return push('info', t('existing.nothingLeft'));
-  if (r.summary) {
-    const ok = r.summary.channels.filter((c) => c.ok).map((c) => c.name);
-    const bad = r.summary.channels.filter((c) => !c.ok).map((c) => c.name);
-    if (ok.length) push('success', t('existing.toastSummary', { channels: ok.join(', ') }));
-    if (bad.length) push('error', t('existing.toastFailed', { channels: bad.join(', ') }));
-    return;
+/**
+ * [ops] The text the old result toast said, from the finished operation: which channels got the
+ * summary and which did not (failure items name the channels), or how many sensors and messages
+ * were queued; "already done" for a replayed request. The counters line stays below.
+ */
+export function ExistingResult({
+  op,
+  action,
+  preview,
+  replayed,
+}: {
+  op: Operation;
+  action: ExistingAction;
+  preview: ExistingProblemsPreview;
+  replayed: boolean;
+}) {
+  const { t } = useTranslation();
+  const failures = useOperationFailures(op.failures_stored > 0 ? op.id : null, 1, 1000);
+  let lines: { tone: 'ok' | 'bad' | 'info'; text: string }[];
+  if (replayed) lines = [{ tone: 'info', text: t('existing.replayed') }];
+  else if (!preview.sensor_count) lines = [{ tone: 'info', text: t('existing.nothingLeft') }];
+  else if (action === 'summary') {
+    // [ops] what was actually sent: the operation's counters; the channel names (the confirmed
+    // preview, minus the failures' names) only when they agree with the counters
+    const sent = op.counters.messages_sent ?? 0;
+    const failedN = op.counters.messages_failed ?? 0;
+    const failed = new Set((failures.data?.items ?? []).map((f) => f.item.name));
+    const all = preview.summary.channels.map((c) => c.name);
+    const okNames = all.filter((n) => !failed.has(n));
+    const named = failed.size === failedN && okNames.length === sent;
+    lines = [
+      ...(sent
+        ? [
+            {
+              tone: 'ok' as const,
+              text: named
+                ? t('existing.toastSummary', { channels: okNames.join(', ') })
+                : t('existing.toastSummaryCount', { count: sent }),
+            },
+          ]
+        : []),
+      ...(failedN
+        ? [
+            {
+              tone: 'bad' as const,
+              text: named
+                ? t('existing.toastFailed', { channels: [...failed].join(', ') })
+                : t('existing.toastFailedCount', { count: failedN }),
+            },
+          ]
+        : []),
+    ];
+    if (!lines.length && op.state === 'succeeded')
+      lines = [{ tone: 'info', text: t('existing.toastNothingSent') }];
+  } else {
+    // [ops] the notifications the run queued (not the pre-run estimate)
+    const n = op.counters.notifications ?? 0;
+    lines = n
+      ? [{ tone: 'ok', text: t('existing.toastNotifyDone', { count: n }) }]
+      : op.state === 'succeeded'
+        ? [{ tone: 'info', text: t('existing.toastNotifyNone') }]
+        : [];
   }
-  push(
-    'success',
-    t('existing.toastNotify', {
-      sensors: t('existing.sensors', { count: r.sensor_count }),
-      messages: t('existing.messages', { count: r.notify?.messages ?? 0 }),
-    }),
+  return (
+    <div className="grid gap-1" data-testid="existing-result">
+      {lines.map((l) => (
+        <p
+          key={l.text}
+          className={cx(
+            'm-0',
+            l.tone === 'bad' && 'text-status-down',
+            l.tone === 'ok' && 'text-status-up',
+          )}
+        >
+          <bdi>{l.text}</bdi>
+        </p>
+      ))}
+      <OperationCounters op={op} />
+    </div>
   );
 }
 
@@ -318,7 +384,6 @@ export function ExistingProblemsDialog({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
   const [choice, setChoice] = useState<ExistingChoice>(initialChoice);
   const [step, setStep] = useState<'choose' | 'confirm'>(
     initialChoice === 'none' ? 'choose' : 'confirm',
@@ -329,6 +394,23 @@ export function ExistingProblemsDialog({
   const [error, setError] = useState<unknown>(null);
   const [changed, setChanged] = useState(false);
   const [enabledDone, setEnabledDone] = useState(mode !== 'enable');
+  const start = useStartOperation();
+  const [op, setOp] = useState<Operation | null>(null);
+  // what the old result toast was built from: the confirmed preview names the channels
+  const [done, setDone] = useState<{
+    action: ExistingAction;
+    preview: ExistingProblemsPreview;
+    replayed: boolean;
+  } | null>(null);
+  const waiting = useRef<number | null>(null);
+  // the old onSuccess work, once, when the operation finishes (here or after "Continue in background")
+  const finished = (o: Operation) => {
+    if (waiting.current !== o.id) return;
+    waiting.current = null;
+    void qc.invalidateQueries({ queryKey: ['alertRules'] });
+    void qc.invalidateQueries({ queryKey: ['events'] });
+  };
+  useOperationFinished(finished);
   const q = useQuery({
     queryKey: qk.existingProblems(rule.id),
     queryFn: () => endpoints.existingProblems(rule.id),
@@ -363,17 +445,22 @@ export function ExistingProblemsDialog({
     setChanged(false);
     try {
       await enable();
-      const r = await endpoints.existingProblemsAction(rule.id, {
+      // [ops] the action is an alert_rule.existing_problems operation; the dialog's request id is
+      // the action's request id (a retry of the same confirm never sends twice)
+      const r = await start.mutateAsync({
+        kind: 'alert_rule.existing_problems',
         request_id: requestId,
-        action,
-        ...(action === 'notify'
-          ? { confirm_flood: needFlood && flood, expected_messages: p.notify.messages }
-          : {}),
+        params: {
+          rule_id: rule.id,
+          action,
+          ...(action === 'notify'
+            ? { confirm_flood: needFlood && flood, expected_messages: p.notify.messages }
+            : {}),
+        },
       });
-      void qc.invalidateQueries({ queryKey: ['alertRules'] });
-      void qc.invalidateQueries({ queryKey: ['events'] });
-      resultToast(t, toast.push, r);
-      onClose();
+      waiting.current = r.operation.id;
+      setDone({ action, preview: p, replayed: r.replayed });
+      setOp(r.operation);
     } catch (e) {
       if (
         isApiError(e) &&
@@ -399,7 +486,8 @@ export function ExistingProblemsDialog({
     null,
   );
   let footer;
-  if (step === 'choose')
+  if (op) footer = <DialogProgressFooter onClose={onClose} />;
+  else if (step === 'choose')
     footer = (
       <>
         <Button onClick={onClose} disabled={busy}>
@@ -448,78 +536,90 @@ export function ExistingProblemsDialog({
 
   return (
     <ModalShell title={title} onClose={onClose} footer={footer}>
-      <div className="grid gap-3" data-testid="existing-dialog">
-        {q.isLoading && <Spinner />}
-        <ErrorBox error={q.error} />
-        {p && !p.sensor_count && (
-          <p className="m-0 text-sm" data-testid="existing-none">
-            {t('existing.none')}
-          </p>
-        )}
-        {p && p.sensor_count > 0 && step === 'choose' && (
-          <>
-            <ExistingSummary p={p} />
-            <ExistingChoices p={p} value={choice} onChange={setChoice} />
-          </>
-        )}
-        {p && p.sensor_count > 0 && step === 'confirm' && (
-          <div className="grid gap-2" data-testid="existing-confirm-step">
-            <p className="m-0 font-semibold">{headline(t, p)}</p>
-            {changed && (
-              <Notice tone="warning" className="text-[13px]">
-                <span data-testid="existing-changed">{t('existing.changed')}</span>
-              </Notice>
-            )}
-            {action === 'summary' ? (
-              <>
-                <p className="m-0 text-sm" data-testid="existing-confirm-text">
-                  <bdi>
-                    {t('existing.confirmSummaryText', {
-                      messages: t('existing.messages', { count: p.summary.messages }),
-                      channels: p.summary.channels.map((c) => c.name).join(', ') || '—',
+      {op ? (
+        <OperationProgress
+          id={op.id}
+          initial={op}
+          showTitle={false}
+          onBackground={onClose}
+          onFinished={finished}
+          onNavigate={onClose}
+          resultText={(o) => (done ? <ExistingResult op={o} {...done} /> : null)}
+        />
+      ) : (
+        <div className="grid gap-3" data-testid="existing-dialog">
+          {q.isLoading && <Spinner />}
+          <ErrorBox error={q.error} />
+          {p && !p.sensor_count && (
+            <p className="m-0 text-sm" data-testid="existing-none">
+              {t('existing.none')}
+            </p>
+          )}
+          {p && p.sensor_count > 0 && step === 'choose' && (
+            <>
+              <ExistingSummary p={p} />
+              <ExistingChoices p={p} value={choice} onChange={setChoice} />
+            </>
+          )}
+          {p && p.sensor_count > 0 && step === 'confirm' && (
+            <div className="grid gap-2" data-testid="existing-confirm-step">
+              <p className="m-0 font-semibold">{headline(t, p)}</p>
+              {changed && (
+                <Notice tone="warning" className="text-[13px]">
+                  <span data-testid="existing-changed">{t('existing.changed')}</span>
+                </Notice>
+              )}
+              {action === 'summary' ? (
+                <>
+                  <p className="m-0 text-sm" data-testid="existing-confirm-text">
+                    <bdi>
+                      {t('existing.confirmSummaryText', {
+                        messages: t('existing.messages', { count: p.summary.messages }),
+                        channels: p.summary.channels.map((c) => c.name).join(', ') || '—',
+                      })}
+                    </bdi>
+                  </p>
+                  <p className="m-0 text-[13px] text-ink-muted">{t('existing.optSummaryHint')}</p>
+                </>
+              ) : (
+                <>
+                  <p className="m-0 text-sm" data-testid="existing-confirm-text">
+                    {t('existing.confirmNotifyText', {
+                      sensors: t('existing.sensors', { count: p.sensor_count }),
+                      messages: t('existing.messages', { count: p.notify.messages }),
                     })}
-                  </bdi>
-                </p>
-                <p className="m-0 text-[13px] text-ink-muted">{t('existing.optSummaryHint')}</p>
-              </>
-            ) : (
-              <>
-                <p className="m-0 text-sm" data-testid="existing-confirm-text">
-                  {t('existing.confirmNotifyText', {
-                    sensors: t('existing.sensors', { count: p.sensor_count }),
-                    messages: t('existing.messages', { count: p.notify.messages }),
-                  })}
-                </p>
-                <NotifyNumbers p={p} />
-                <p className="m-0 text-[13px] text-ink-muted">{t('existing.optNotifyHint')}</p>
-                {needFlood && maxChannel && (
-                  <Notice tone="error" className="grid gap-2 text-[13px]">
-                    <span data-testid="existing-flood">
-                      <bdi>
-                        {t('existing.flood', {
-                          messages: t('existing.messages', { count: maxChannel.messages }),
-                          channel: maxChannel.name,
-                          max: p.flood_threshold,
-                        })}
-                      </bdi>
-                    </span>
-                    <span data-testid="existing-flood-tick">
-                      <Checkbox
-                        label={t('existing.floodTick', {
-                          messages: t('existing.messages', { count: p.notify.messages }),
-                        })}
-                        checked={flood}
-                        onChange={setFlood}
-                      />
-                    </span>
-                  </Notice>
-                )}
-              </>
-            )}
-          </div>
-        )}
-        {!!error && <ErrorBox error={error} />}
-      </div>
+                  </p>
+                  <NotifyNumbers p={p} />
+                  <p className="m-0 text-[13px] text-ink-muted">{t('existing.optNotifyHint')}</p>
+                  {needFlood && maxChannel && (
+                    <Notice tone="error" className="grid gap-2 text-[13px]">
+                      <span data-testid="existing-flood">
+                        <bdi>
+                          {t('existing.flood', {
+                            messages: t('existing.messages', { count: maxChannel.messages }),
+                            channel: maxChannel.name,
+                            max: p.flood_threshold,
+                          })}
+                        </bdi>
+                      </span>
+                      <span data-testid="existing-flood-tick">
+                        <Checkbox
+                          label={t('existing.floodTick', {
+                            messages: t('existing.messages', { count: p.notify.messages }),
+                          })}
+                          checked={flood}
+                          onChange={setFlood}
+                        />
+                      </span>
+                    </Notice>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {!!error && <ErrorBox error={new Error(operationErrorMessage(t, error))} />}
+        </div>
+      )}
     </ModalShell>
   );
 }

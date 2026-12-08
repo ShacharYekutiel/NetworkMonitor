@@ -11,6 +11,7 @@ from sqlalchemy import text
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.models import Device, TopologyLink, TopologyNeighbor
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.ports import oui
 from netmon.ports.eligibility import effective_class
 from netmon.ports.read import port_names
@@ -245,12 +246,31 @@ async def graph(
 @router.post("/api/topology/refresh", status_code=202)
 async def start_refresh(user: Admin, rt: RT, session: DB) -> dict:
     await session.close()
+    out, _op = await start_topology_refresh(rt, user)
+    return out
+
+
+async def start_topology_refresh(rt: Any, user: Any, *, strict: bool = False) -> tuple[dict, Any]:
+    """[ops] The manual refresh (route and "Run again"): (the 202 body, the operation)."""
     if rt.topology is None:
         raise ApiError(500, "internal_error", "Topology is not available")
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="topology.refresh",
+        result=ops_hooks.result("topology"),
+        input={},
+        strict=strict,
+    )
     try:
-        return await rt.topology.start(trigger="manual", created_by=user.id)
+        out = await rt.topology.start(trigger="manual", created_by=user.id, op=op)
     except RefreshRunningError as exc:
+        await ops_hooks.discard(op)
         raise _running(exc.refresh_id) from None
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**out, "operation_id": ops_hooks.op_id(op)}, op
 
 
 @router.get("/api/topology/links")

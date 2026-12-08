@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints3, qk3 } from '../../api/endpoints3';
@@ -56,26 +59,40 @@ function StateBadge({ k }: { k: KerberosSettings }) {
   );
 }
 
+const kerberosForm = (k: KerberosSettings | undefined) => ({
+  realms: k?.realms.join(', ') ?? '',
+  auto: k?.auto_login ?? true,
+});
+
+const oidcForm = (o: OidcSettings | undefined) => ({
+  tenant: o?.tenant_id ?? '',
+  client: o?.client_id ?? '',
+  secret: '',
+  clearSecret: false,
+  expires: o?.client_secret_expires_at?.slice(0, 10) ?? '',
+  source: (o?.role_source ?? 'app_roles') as OidcRoleSource,
+  admins: o?.admin_values.join('\n') ?? '',
+  viewers: o?.viewer_values.join('\n') ?? '',
+  label: o?.button_label ?? '',
+});
+
 function KerberosCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: qk3.kerberos, queryFn: endpoints3.kerberos });
-  const [realms, setRealms] = useState('');
-  const [auto, setAuto] = useState(true);
+  const form = useServerForm(kerberosForm(q.data));
+  const [realms, setRealms] = form.field('realms');
+  const [auto, setAuto] = form.field('auto');
   const fileRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (!q.data) return;
-    setRealms(q.data.realms.join(', '));
-    setAuto(q.data.auto_login);
-  }, [q.data]);
   const set = (k: KerberosSettings) => qc.setQueryData(qk3.kerberos, k);
   // the body comes from the submit handler: a mutationFn reading `realms` / `auto` would run the
   // previous render's closure for a click right after the stored values were filled in (empty)
   const save = useMutation({
-    mutationFn: (body: { realms: string[]; auto_login: boolean }) =>
+    mutationFn: (body: { realms?: string[]; auto_login?: boolean }) =>
       endpoints3.updateKerberos(body),
     onSuccess: (k) => {
+      form.reset(kerberosForm(k));
       set(k);
       void qc.invalidateQueries({ queryKey: ['publicSettings'] });
       toast.push('success', t('common.saved'));
@@ -100,7 +117,9 @@ function KerberosCard({ settings }: { settings: Settings }) {
   const realmErr = realmsError(parseRealms(realms));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!realmErr) save.mutate({ realms: parseRealms(realms), auto_login: auto });
+    // only what the user changed (another admin's change to the other field is kept)
+    if (!realmErr)
+      save.mutate(form.diff((v) => ({ realms: parseRealms(v.realms), auto_login: v.auto })));
   };
   const k = q.data;
   const kGate = kerberosEnableState({
@@ -126,6 +145,7 @@ function KerberosCard({ settings }: { settings: Settings }) {
             </p>
           )}
           <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <ServerChangeNotice form={form} className="sm:col-span-2" />
             <Field
               label={t('kerberos.realms')}
               hint={
@@ -254,44 +274,32 @@ function OidcCard({ settings }: { settings: Settings }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: qk3.oidc, queryFn: endpoints3.oidc });
-  const [tenant, setTenant] = useState('');
-  const [client, setClient] = useState('');
-  const [secret, setSecret] = useState('');
-  const [clearSecret, setClearSecret] = useState(false);
-  const [expires, setExpires] = useState('');
-  const [source, setSource] = useState<OidcRoleSource>('app_roles');
-  const [admins, setAdmins] = useState('');
-  const [viewers, setViewers] = useState('');
-  const [label, setLabel] = useState('');
+  const form = useServerForm(oidcForm(q.data));
+  const [tenant, setTenant] = form.field('tenant');
+  const [client, setClient] = form.field('client');
+  const [secret, setSecret] = form.field('secret');
+  const [clearSecret, setClearSecret] = form.field('clearSecret');
+  const [expires, setExpires] = form.field('expires');
+  const [source, setSource] = form.field('source');
+  const [admins, setAdmins] = form.field('admins');
+  const [viewers, setViewers] = form.field('viewers');
+  const [label, setLabel] = form.field('label');
   const [result, setResult] = useState<OidcTestResult | null>(null);
-  const fill = (o: OidcSettings) => {
-    setTenant(o.tenant_id);
-    setClient(o.client_id);
-    setSecret('');
-    setClearSecret(false);
-    setExpires(o.client_secret_expires_at?.slice(0, 10) ?? '');
-    setSource(o.role_source);
-    setAdmins(o.admin_values.join('\n'));
-    setViewers(o.viewer_values.join('\n'));
-    setLabel(o.button_label ?? '');
-  };
-  useEffect(() => {
-    if (q.data) fill(q.data);
-  }, [q.data]);
-  // the body is built in the submit handler (see KerberosCard)
-  const input = (): OidcSettingsInput => ({
-    tenant_id: tenant.trim(),
-    client_id: client.trim(),
-    ...(clearSecret ? { client_secret: '' } : secret ? { client_secret: secret } : {}),
-    client_secret_expires_at: expires || null,
-    role_source: source,
-    admin_values: parseValues(admins),
-    viewer_values: parseValues(viewers),
-    button_label: label.trim() || null,
+  // the body is built in the submit handler (see KerberosCard): only the changed fields
+  const toInput = (v: ReturnType<typeof oidcForm>): OidcSettingsInput => ({
+    tenant_id: v.tenant.trim(),
+    client_id: v.client.trim(),
+    ...(v.clearSecret ? { client_secret: '' } : v.secret ? { client_secret: v.secret } : {}),
+    client_secret_expires_at: v.expires || null,
+    role_source: v.source,
+    admin_values: parseValues(v.admins),
+    viewer_values: parseValues(v.viewers),
+    button_label: v.label.trim() || null,
   });
   const save = useMutation({
     mutationFn: (body: OidcSettingsInput) => endpoints3.updateOidc(body),
     onSuccess: (o) => {
+      form.reset(oidcForm(o));
       qc.setQueryData(qk3.oidc, o);
       void qc.invalidateQueries({ queryKey: ['publicSettings'] });
       toast.push('success', t('common.saved'));
@@ -336,10 +344,11 @@ function OidcCard({ settings }: { settings: Settings }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate(input());
+            save.mutate(form.diff(toInput));
           }}
           className="space-y-3"
         >
+          <ServerChangeNotice form={form} />
           <p className="text-sm text-ink-muted">{t('oidc.intro')}</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={t('oidc.tenant')}>

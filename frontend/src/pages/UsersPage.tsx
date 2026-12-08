@@ -1,6 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { isApiError } from '../api/client';
+import { UserDeleteDashboards } from '../components/dash/UserDeleteDashboards';
+import { TeamsTab } from '../components/teams/TeamsTab';
+import { UsersTeamsTabs, useUsersTab } from '../components/teams/UsersTeamsTabs';
 import { endpoints, qk, type UserInput } from '../api/endpoints';
 import type { Language, Role, User } from '../api/types';
 import { EditIcon, PlusIcon, TrashIcon } from '../components/icons';
@@ -200,6 +204,7 @@ export function UsersPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { user: me } = useAuth();
+  const [tab, setTab, teamsOn] = useUsersTab();
   const q = useQuery({ queryKey: qk.users, queryFn: endpoints.users });
   const [editing, setEditing] = useState<User | 'new' | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
@@ -210,6 +215,10 @@ export function UsersPage() {
       setDeleting(null);
     },
   });
+  const dashboardsChoice =
+    isApiError(del.error) && del.error.code === 'user_has_dashboards'
+      ? (del.error.details?.[0] ?? {})
+      : null;
   const items = q.data?.items ?? [];
   const admins = items.filter((u) => u.role === 'admin').length;
 
@@ -227,92 +236,103 @@ export function UsersPage() {
           )
         }
         actions={
-          <Button variant="primary" onClick={() => setEditing('new')}>
-            <PlusIcon size={14} /> {t('users.add')}
-          </Button>
+          tab === 'users' ? (
+            <Button variant="primary" onClick={() => setEditing('new')}>
+              <PlusIcon size={14} /> {t('users.add')}
+            </Button>
+          ) : undefined
         }
       />
-      {q.isLoading && <Loading />}
-      <ErrorBox error={q.error} className="mb-3" />
-      {q.data && (
-        <GroupList label={t('users.title')}>
-          {items.map((u) => (
-            <ActionRow
-              key={u.id}
-              testId="user-row"
-              wrap
-              dim={!u.is_active}
-              lead={<Avatar name={u.username} />}
-              onClick={() => setEditing(u)}
-              title={
-                <>
-                  <bdi dir="ltr" className="font-display">
-                    {u.username}
-                  </bdi>
-                  {me?.id === u.id && (
-                    <span className="ms-1.5 text-[13px] font-normal text-ink-muted">
-                      ({t('users.you')})
-                    </span>
-                  )}
-                  {u.display_name && (
-                    <span className="ms-2 text-[13px] font-normal text-ink-muted">
-                      <bdi dir="auto">{u.display_name}</bdi>
-                    </span>
-                  )}
-                </>
-              }
-              subtitle={
-                <>
-                  {t(`role.${u.role}`)}
-                  {' · '}
-                  {t(
-                    `user.source.${u.source === 'ldap' || u.source === 'oidc' ? u.source : 'local'}`,
-                  )}
-                  {u.email && (
+      {/* [teams-T] Users / Teams (only while the feature is on) */}
+      {teamsOn && <UsersTeamsTabs value={tab} onChange={setTab} />}
+      {tab === 'teams' && <TeamsTab />}
+      {tab === 'users' && (
+        <>
+          {q.isLoading && <Loading />}
+          <ErrorBox error={q.error} className="mb-3" />
+          {q.data && (
+            <GroupList label={t('users.title')}>
+              {items.map((u) => (
+                <ActionRow
+                  key={u.id}
+                  testId="user-row"
+                  wrap
+                  dim={!u.is_active}
+                  lead={<Avatar name={u.username} />}
+                  onClick={() => setEditing(u)}
+                  title={
                     <>
-                      {' · '}
-                      <bdi dir="ltr">{u.email}</bdi>
+                      <bdi dir="ltr" className="font-display">
+                        {u.username}
+                      </bdi>
+                      {me?.id === u.id && (
+                        <span className="ms-1.5 text-[13px] font-normal text-ink-muted">
+                          ({t('users.you')})
+                        </span>
+                      )}
+                      {u.display_name && (
+                        <span className="ms-2 text-[13px] font-normal text-ink-muted">
+                          <bdi dir="auto">{u.display_name}</bdi>
+                        </span>
+                      )}
                     </>
-                  )}
-                  {u.language === 'he' ? ' · עברית' : ' · English'}
-                  {!u.is_active && ` · ${t('users.inactive')}`}
-                </>
-              }
-              end={
-                <>
-                  <span
-                    className="num me-2 whitespace-nowrap text-sm font-medium text-ink-muted"
-                    title={`${t('users.lastLogin')}: ${formatDateTime(u.last_login_at)}`}
-                  >
-                    {u.last_login_at ? formatRelative(u.last_login_at) : t('users.neverLoggedIn')}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t('common.edit')}
-                    onClick={() => setEditing(u)}
-                  >
-                    <EditIcon size={14} />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t('common.delete')}
-                    disabled={me?.id === u.id}
-                    onClick={() => setDeleting(u)}
-                  >
-                    <TrashIcon size={14} />
-                  </Button>
-                </>
-              }
-            />
-          ))}
-        </GroupList>
+                  }
+                  subtitle={
+                    <>
+                      {t(`role.${u.role}`)}
+                      {' · '}
+                      {t(
+                        `user.source.${u.source === 'ldap' || u.source === 'oidc' ? u.source : 'local'}`,
+                      )}
+                      {u.email && (
+                        <>
+                          {' · '}
+                          <bdi dir="ltr">{u.email}</bdi>
+                        </>
+                      )}
+                      {u.language === 'he' ? ' · עברית' : ' · English'}
+                      {!u.is_active && ` · ${t('users.inactive')}`}
+                    </>
+                  }
+                  end={
+                    <>
+                      <span
+                        className="num me-2 whitespace-nowrap text-sm font-medium text-ink-muted"
+                        title={`${t('users.lastLogin')}: ${formatDateTime(u.last_login_at)}`}
+                      >
+                        {u.last_login_at
+                          ? formatRelative(u.last_login_at)
+                          : t('users.neverLoggedIn')}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t('common.edit')}
+                        onClick={() => setEditing(u)}
+                      >
+                        <EditIcon size={14} />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t('common.delete')}
+                        disabled={me?.id === u.id}
+                        onClick={() => setDeleting(u)}
+                      >
+                        <TrashIcon size={14} />
+                      </Button>
+                    </>
+                  }
+                />
+              ))}
+            </GroupList>
+          )}
+          <section aria-labelledby="all-tokens" className="mt-[26px]">
+            <GroupTitle id="all-tokens">{t('tokens.allTitle')}</GroupTitle>
+            <TokensTable all />
+          </section>
+        </>
       )}
-      <section aria-labelledby="all-tokens" className="mt-[26px]">
-        <GroupTitle id="all-tokens">{t('tokens.allTitle')}</GroupTitle>
-        <TokensTable all />
-      </section>
       <UserModal
         open={editing !== null}
         onClose={() => setEditing(null)}
@@ -328,8 +348,20 @@ export function UsersPage() {
           del.reset();
         }}
         busy={del.isPending}
-        error={del.error}
+        error={dashboardsChoice ? null : del.error}
       />
+      {/* [dash-D1] the user owns personal dashboards: the admin chooses what happens to them */}
+      {deleting && dashboardsChoice && (
+        <UserDeleteDashboards
+          user={deleting}
+          count={Number(dashboardsChoice.count ?? 0)}
+          onDone={() => {
+            setDeleting(null);
+            del.reset();
+          }}
+          onClose={() => del.reset()}
+        />
+      )}
     </div>
   );
 }

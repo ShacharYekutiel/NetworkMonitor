@@ -46,6 +46,7 @@ from netmon.assistant.features.templates_pure import (
     unknown_oid_warnings,
     walk_summary,
 )
+from netmon.operations.kinds import existing as ops_hooks
 
 log = logging.getLogger("netmon.assistant.templates")
 
@@ -246,9 +247,17 @@ class TemplateDrafts:
 
     # ------------------------------------------------------------ walks
     async def start_walk(
-        self, user: Any, ctx: Any, device_id: int, presets: list[str], oids: list[str]
+        self,
+        user: Any,
+        ctx: Any,
+        device_id: int,
+        presets: list[str],
+        oids: list[str],
+        op: Any = None,
     ) -> dict[str, Any]:
+        """[ops] `op`: the walk's operation (the caller discards it when this raises)."""
         rt = self.rt
+        op = ops_hooks.ensure(op)
         async with rt.sessionmaker() as session:
             await common.require(rt, "ai_template_drafts", session)
             dev = (
@@ -343,8 +352,13 @@ class TemplateDrafts:
             ).one()
             await session.commit()
         self._device_walks[device_id] = row.id
+        if op:
+            op.set_target(ops_hooks.target("device", device_id, dev.name))
+            op.set_result(ops_hooks.result("template_walk", row.id))
+            op.on_cancel(lambda wid=row.id: self.cancel_walk(wid))
+            op.progress(0, len(subtrees), counters={"varbinds": 0})
         task = asyncio.create_task(
-            self._walk(row.id, dev.host, creds, subtrees, user.id), name=f"walk-{row.id}"
+            self._walk(row.id, dev.host, creds, subtrees, user.id, op), name=f"walk-{row.id}"
         )
         self._walks[row.id] = task
 
@@ -367,7 +381,13 @@ class TemplateDrafts:
         return walk_out(row)
 
     async def _walk(
-        self, walk_id: int, host: str, creds: dict[str, Any], subtrees: list[str], user_id: int
+        self,
+        walk_id: int,
+        host: str,
+        creds: dict[str, Any],
+        subtrees: list[str],
+        user_id: int,
+        op: Any = ops_hooks.NOOP,
     ) -> None:
         """Walk the subtrees one after the other (standard ones first, the vendor subtree from
         sysObjectID last), each within its own budget and all within WALK_TIMEOUT_S. A subtree
@@ -454,17 +474,56 @@ class TemplateDrafts:
                 outcome.setdefault("error", None)
                 outcomes.append(outcome)
                 varbinds.extend([list(r) for r in rows])
+                op.progress(len(outcomes), counters={"varbinds": len(varbinds)})
                 if time.monotonic() - last_push > 2:
                     last_push = time.monotonic()
                     await self._progress(walk_id, counts, user_id, outcomes)
             status, code, error = walk_summary(outcomes, len(varbinds))
         except asyncio.CancelledError:
             await self._finish(walk_id, "cancelled", varbinds, counts, None, user_id, outcomes)
+            # the owner's cancel, or a stop (stored as interrupted by the stopping service)
+            await ops_hooks.finish(op, "cancelled", counters={"varbinds": len(varbinds)})
             raise
         except Exception as exc:  # noqa: BLE001
             error = (str(exc) or type(exc).__name__)[:300]
             status, code = "failed", classify_snmp_error(error)
         await self._finish(walk_id, status, varbinds, counts, error, user_id, outcomes, code)
+        await self._finish_op(op, status, code, error, outcomes, len(varbinds))
+
+    @staticmethod
+    async def _finish_op(
+        op: Any,
+        status: str,
+        code: str | None,
+        error: str | None,
+        outcomes: list[dict[str, Any]],
+        n: int,
+    ) -> None:
+        """[ops] ok -> succeeded, partial -> partial, failed -> failed (`subsystem`); the
+        subtrees that did not complete are the failed items."""
+        if not op:
+            return
+        for o in outcomes:
+            if o.get("status") not in ("ok", "truncated"):
+                op.fail_item(
+                    name=str(o.get("subtree") or "?"),
+                    code=str(o.get("error_code") or o.get("status") or "error"),
+                    message=o.get("error"),
+                    item_type="subtree",
+                )
+        counters = {"varbinds": n}
+        if status == "ok":
+            await ops_hooks.finish(op, "succeeded", counters=counters)
+        elif status == "partial":
+            await ops_hooks.finish(op, "partial", counters=counters)
+        else:
+            await ops_hooks.finish(
+                op,
+                "failed",
+                error_code="timeout" if code == "timeout" else "subsystem",
+                error=error,
+                counters=counters,
+            )
 
     async def _set_subtrees(self, walk_id: int, subtrees: list[str]) -> None:
         async with self.rt.sessionmaker() as session:

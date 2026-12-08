@@ -22,7 +22,8 @@ import {
   ErrorBox,
   Field,
   Notice,
-  SEG_TRACK,
+  SEG_WRAP_OPTION,
+  SEG_WRAP_TRACK,
   segClass,
   Select,
 } from './ui';
@@ -40,22 +41,23 @@ export function useKindProfiles(kind: CredentialKind, enabled = true) {
   });
 }
 
-/** A radio group drawn as a segmented control (arrow keys move and select, like native radios). */
+/**
+ * A radio group drawn as a segmented control (arrow keys move and select, like native radios).
+ * The options always wrap onto more lines when they do not fit (never a hidden sideways scroll):
+ * the number of options can grow with the infra switches (profile kinds).
+ */
 export function ModeRadios<T extends string>({
   label,
   value,
   options,
   onChange,
   testId,
-  wrap,
 }: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   testId?: string;
-  /** long labels: options wrap instead of scrolling (narrow screens) */
-  wrap?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
@@ -73,7 +75,7 @@ export function ModeRadios<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cx(SEG_TRACK, wrap && 'flex-wrap')}
+      className={SEG_WRAP_TRACK}
       data-testid={testId}
     >
       {options.map((o, i) => (
@@ -90,7 +92,7 @@ export function ModeRadios<T extends string>({
           onKeyDown={(e) => onKey(e, i)}
           className={cx(
             segClass(value === o.value),
-            wrap && 'h-auto min-h-7 whitespace-normal py-1 text-start',
+            SEG_WRAP_OPTION,
             'focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
           )}
         >
@@ -295,7 +297,6 @@ export function CredentialModePicker({
                 { value: 'new', label: t('credMode.enterNew') },
               ]}
               testId={`cred-restore-${kind}`}
-              wrap
             />
           )}
           {fromProfileWithSaved && value.restore ? (

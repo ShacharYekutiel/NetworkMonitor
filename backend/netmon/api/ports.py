@@ -12,6 +12,7 @@ from sqlalchemy import text
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, not_found
 from netmon.models import Device, Sensor
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.ports import mark_sensor, read
 from netmon.ports.eligibility import load_flags
 from netmon.ports.importance import device_importance
@@ -30,8 +31,10 @@ from netmon.schemas.ports import (
 )
 from netmon.services import audit
 from netmon.services import settings as settings_svc
+from netmon.services.sensors import lock_device_roots
 from netmon.services.serialize import sensor_out
 from netmon.services.status import load_inventory
+from netmon.util.disposition import attachment
 
 router = APIRouter()
 
@@ -166,11 +169,27 @@ CSV_HEADER = [
 async def device_ports_csv(device_id: int, _: Viewer, rt: RT, session: DB) -> Response:
     """[1.3] One row per port x connected MAC (a port without MACs, or an uplink: one row
     without MAC). UTF-8 with BOM (Excel, Hebrew), spreadsheet-formula guard."""
-    from netmon.services.audit import BOM, csv_line
-
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
+    lines = await ports_csv_lines(rt, session, device_id)
+    return Response(
+        "".join(lines),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": attachment(ports_csv_name(d.name))},
+    )
+
+
+def ports_csv_name(device_name: str) -> str:
+    """[ops] The download name (direct and `export.ports_csv`)."""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in device_name)[:64] or "device"
+    return f"ports-{safe}.csv"
+
+
+async def ports_csv_lines(rt: Any, session: Any, device_id: int) -> list[str]:
+    """[ops] The CSV lines, BOM + header first (direct and `export.ports_csv`)."""
+    from netmon.services.audit import BOM, csv_line
+
     _, _, ports = await _port_rows(rt, session, device_id)
     lines = [BOM + csv_line(CSV_HEADER)]
     for p in ports:
@@ -195,12 +214,7 @@ async def device_ports_csv(device_id: int, _: Viewer, rt: RT, session: DB) -> Re
                     ]
                 )
             )
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in d.name)[:64] or "device"
-    return Response(
-        "".join(lines),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="ports-{safe}.csv"'},
-    )
+    return lines
 
 
 @router.get("/api/devices/{device_id}/ports/{if_index}", response_model=PortDetail)
@@ -282,9 +296,19 @@ async def port_detail(
 @router.post(
     "/api/devices/{device_id}/ports/refresh", status_code=202, response_model=PortsRefreshResponse
 )
-async def refresh_ports(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
-    if await session.get(Device, device_id) is None:
+async def refresh_ports(device_id: int, user: Admin, rt: RT, session: DB) -> dict:
+    out, _op = await start_ports_refresh(rt, session, user, device_id)
+    return out
+
+
+async def start_ports_refresh(
+    rt: Any, session: Any, user: Any, device_id: int, *, strict: bool = False
+) -> tuple[dict, Any]:
+    """[ops] The manual port inventory refresh (route and "Run again")."""
+    device = await session.get(Device, device_id)
+    if device is None:
         raise not_found("Device")
+    device_name = device.name
     if _running(rt, device_id):
         raise ApiError(
             409,
@@ -313,16 +337,29 @@ async def refresh_ports(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
                 }
             ],
         )
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="ports.refresh",
+        target=ops_hooks.target("device", device_id, device_name),
+        result=ops_hooks.result("device", device_id, "ports"),
+        input={"device_id": device_id},
+        strict=strict,
+    )
     try:
-        rt.ports.refresh(device_id)
+        rt.ports.refresh(device_id, op=op)
     except RefreshRunningError:
+        await ops_hooks.discard(op)
         raise ApiError(
             409,
             "ports_refresh_running",
             "A port inventory run for this device is in progress",
             [{"device_id": device_id}],
         ) from None
-    return {"device_id": device_id, "queued": True}
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {"device_id": device_id, "queued": True, "operation_id": ops_hooks.op_id(op)}, op
 
 
 @router.put("/api/devices/{device_id}/ports/{if_index}/connected-kind", response_model=Port)
@@ -382,7 +419,9 @@ async def put_connected_kind(
         )
     await session.commit()
     _, _, ports = await _port_rows(rt, session, device_id)
-    out = next(p for p in ports if p["if_index"] == if_index)
+    out = next((p for p in ports if p["if_index"] == if_index), None)
+    if out is None:  # [1.9] committed, then the device was deleted before this read
+        raise not_found("Port")
     if old != body.kind:  # open ports views / port modals refetch
         rt.hub.broadcast(
             "ports.updated",
@@ -474,6 +513,14 @@ async def put_port_importance(
     async with device_lock(device_id):  # no duplicate with a concurrent apply / mark
         d, port, old = await _importance_target(session, device_id, if_index)
         eff = await mark_sensor.plan(session, device_id, port, old, body.important, dry_run=False)
+        # [1.9] root first for the whole write (services.sensors.lock_device_roots): group,
+        # device FOR KEY SHARE (with the groups / devices that depend on the sensors to delete:
+        # their ON DELETE SET NULL) before the override row (a child of the device) and the
+        # port's sensors (FOR UPDATE / DELETE in mark_sensor.apply). Without it the unmark held
+        # the override row, then the sensor, while DELETE devices / groups cascades sensors ->
+        # override rows: a deadlock (tests/test_next_port_unmark_lock_order.py). The reads
+        # above take no lock (the per-device lock serializes the marks).
+        await lock_device_roots(session, [device_id], dependents_of=eff.delete_ids())
         if body.important is None:
             await session.execute(
                 text(
@@ -512,7 +559,9 @@ async def put_port_importance(
     if ingest is not None:
         ingest.ports.pop(device_id, None)  # the cached link-down port set
     _, _, ports = await _port_rows(rt, session, device_id)
-    out = next(p for p in ports if p["if_index"] == if_index)
+    out = next((p for p in ports if p["if_index"] == if_index), None)
+    if out is None:  # [1.9] committed, then the device was deleted before this read
+        raise not_found("Port")
     changed = eff.sensor_created or eff.impact_raised or eff.sensor_deleted
     if old != body.important or changed:
         rt.hub.broadcast(

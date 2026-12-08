@@ -1,7 +1,15 @@
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { notifyManager } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryFilters, QueryKey } from '@tanstack/react-query';
 import { qk } from '../api/endpoints';
 import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
+import { qkStorage } from '../api/infraStorage';
+import { qkServers } from '../api/infraServers';
+import { qkClusters } from '../api/infraClusters';
+import { qkSql } from '../api/infraSql';
+import { qkExchange } from '../api/infraExchange';
+import { qkVsphere } from '../api/infraVsphere';
+import type { Binding, ViewPage } from '../api/infra';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -25,6 +33,7 @@ import {
   clearBuffered,
   mergeResult,
 } from './discovery';
+import { applyOperationMessage } from './operationsCache';
 import { patchTreeDevice, patchTreeGroup, patchTreeSensor, patchTreeDeviceFlags } from './tree';
 
 /** Collects invalidations and flushes them in one batch, so bursts of WS messages stay cheap. */
@@ -56,13 +65,76 @@ export class InvalidationBatcher {
   }
 }
 
+type Updater<T> = (old: T | undefined) => T | undefined;
+type AnyQuery = Query<unknown, unknown, unknown, QueryKey>;
+
+/**
+ * Live writes made while a GET of the same query was in flight, per query client. That GET may
+ * carry a snapshot the server took before the frame's event: when it succeeds, the writes are
+ * applied again on top of its result (in order), so a frame is never overwritten by an older
+ * snapshot. No request is added: a burst of frames during one GET is replayed once, when it lands.
+ */
+const replayLogs = new WeakMap<QueryClient, WeakMap<AnyQuery, Updater<unknown>[]>>();
+
+function replayLog(qc: QueryClient): WeakMap<AnyQuery, Updater<unknown>[]> {
+  let log = replayLogs.get(qc);
+  if (log) return log;
+  const m = (log = new WeakMap<AnyQuery, Updater<unknown>[]>());
+  replayLogs.set(qc, m);
+  qc.getQueryCache().subscribe((e) => {
+    if (e.type !== 'updated') return;
+    const writes = m.get(e.query);
+    if (!writes) return;
+    if (e.action.type === 'success' && !e.action.manual) {
+      // the GET landed: re-apply the frames that arrived while it was in flight
+      m.delete(e.query);
+      qc.setQueryData<unknown>(e.query.queryKey, (old: unknown) =>
+        writes.reduce<unknown>((acc, w) => w(acc), old),
+      );
+    } else if (e.query.state.fetchStatus === 'idle') {
+      // failed or cancelled: the cache still holds the live writes (a revert restores the state
+      // of the last manual write), nothing to replay
+      m.delete(e.query);
+    }
+  });
+  return log;
+}
+
+/**
+ * Every live (WebSocket) write goes through here instead of `qc.setQueryData`. Same result as
+ * `setQueryData(key, updater)`; when a GET of that exact query is in flight and the write changed
+ * the data, the updater is kept and re-applied on the GET's result (see replayLog).
+ */
+export function liveSetQueryData<T>(qc: QueryClient, key: QueryKey, updater: Updater<T>): void {
+  const query = qc.getQueryCache().get(qc.defaultQueryOptions({ queryKey: key }).queryHash) as
+    AnyQuery | undefined;
+  const before = query?.state.data;
+  qc.setQueryData<T>(key, updater);
+  if (!query || query.state.fetchStatus === 'idle' || query.state.data === before) return;
+  const log = replayLog(qc);
+  const writes = log.get(query) ?? [];
+  writes.push(updater as Updater<unknown>);
+  log.set(query, writes);
+}
+
+/** `qc.setQueriesData` for live writes: liveSetQueryData on every matching query. */
+export function liveSetQueriesData<T>(
+  qc: QueryClient,
+  filters: QueryFilters,
+  updater: Updater<T>,
+): void {
+  notifyManager.batch(() => {
+    for (const q of qc.getQueryCache().findAll(filters)) liveSetQueryData(qc, q.queryKey, updater);
+  });
+}
+
 function patchPages<T extends { id: number }>(
   qc: QueryClient,
   prefix: string,
   id: number,
   fn: (item: T) => T,
 ) {
-  qc.setQueriesData<Page<T>>({ queryKey: [prefix] }, (old) => {
+  liveSetQueriesData<Page<T>>(qc, { queryKey: [prefix] }, (old) => {
     if (!old || !Array.isArray(old.items)) return old;
     if (!old.items.some((x) => x.id === id)) return old;
     return { ...old, items: old.items.map((x) => (x.id === id ? fn(x) : x)) };
@@ -72,9 +144,9 @@ function patchPages<T extends { id: number }>(
 /** [severity] Sets a sensor's current severity in the sensor, sensor lists and the dashboard. */
 export function applySeverityToCache(qc: QueryClient, id: number, severity: Severity | null) {
   const patch = (s: Sensor): Sensor => (s.severity === severity ? s : { ...s, severity });
-  qc.setQueryData<Sensor>(qk.sensor(id), (old) => (old ? patch(old) : old));
+  liveSetQueryData<Sensor>(qc, qk.sensor(id), (old) => (old ? patch(old) : old));
   patchPages<Sensor>(qc, 'sensors', id, patch);
-  qc.setQueryData<Dashboard>(qk.dashboard, (old) =>
+  liveSetQueryData<Dashboard>(qc, qk.dashboard, (old) =>
     old && old.problem_sensors.some((s) => s.id === id)
       ? { ...old, problem_sensors: old.problem_sensors.map((s) => (s.id === id ? patch(s) : s)) }
       : old,
@@ -88,7 +160,7 @@ export function applyPendingToCache(
   pending: PendingNotification | null,
 ) {
   const patch = (s: Sensor): Sensor => ({ ...s, pending_notification: pending });
-  qc.setQueryData<Sensor>(qk.sensor(id), (old) =>
+  liveSetQueryData<Sensor>(qc, qk.sensor(id), (old) =>
     old
       ? {
           ...patch(old),
@@ -98,7 +170,7 @@ export function applyPendingToCache(
       : old,
   );
   patchPages<Sensor>(qc, 'sensors', id, patch);
-  qc.setQueryData<Dashboard>(qk.dashboard, (old) => {
+  liveSetQueryData<Dashboard>(qc, qk.dashboard, (old) => {
     if (!old) return old;
     const has = (l: Sensor[]) => l.some((s) => s.id === id);
     if (!has(old.problem_sensors) && !has(old.acknowledged_sensors ?? [])) return old;
@@ -109,7 +181,7 @@ export function applyPendingToCache(
       acknowledged_sensors: map(old.acknowledged_sensors ?? []),
     };
   });
-  qc.setQueryData<Tree>(qk.tree, (old) =>
+  liveSetQueryData<Tree>(qc, qk.tree, (old) =>
     old ? patchTreeSensor(old, id, { pending_notification: pending }) : old,
   );
 }
@@ -120,6 +192,31 @@ export function applyLiveMessage(
   msg: WsMessage,
   batch: InvalidationBatcher,
 ): void {
+  // [infra-F0] `infra.collection` (a device's source changed state, e.g. blocked → ok once an
+  // accepted risk lets collection start): the cards that show that state follow it — the
+  // accept answer itself still says "blocked" (QA S2 defect; S1 / S3 had the same gap)
+  // (a frame type, not an i18n key: backticks keep it out of the i18n literal check)
+  if ((msg.type as string) === `infra.collection`) {
+    const c = (msg as unknown as { data?: { device_id?: number; source?: string } }).data;
+    if (c?.source === 'storage_api') batch.add(qkStorage.all);
+    else if (c?.source === 'vsphere') {
+      // the cards only (not the VM list): the sources and each source
+      batch.add(qkVsphere.sources);
+      batch.add([...qkVsphere.all, 'source']);
+    } else if (c?.source === 'winrm') {
+      if (typeof c.device_id === 'number') batch.add(qkServers.host(c.device_id));
+      batch.add([...qkServers.all, 'list']);
+      // [infra-S4] a cluster device's state follows its serving node ("via node")
+      batch.add(qkClusters.all);
+    } else if (c?.source === 'ldap' || c?.source === 'psrp') {
+      // [infra-S6] the organisation cards (option A / B collection state)
+      batch.add(qkExchange.all);
+    } else if (c?.source === 'db') {
+      // [infra-S5] the instance cards (blocked → ok after an accepted risk)
+      batch.add(qkSql.all);
+    }
+    return;
+  }
   switch (msg.type) {
     case 'sensor.update': {
       // [2b-3] event sensors: their conditions change with the status/message.
@@ -134,6 +231,7 @@ export function applyLiveMessage(
             : s.acknowledgement,
         status: d.status,
         status_message: d.status_message,
+        status_message_l10n: d.status_message_l10n ?? null,
         last_check_at: d.last_check_at,
         last_status_change_at: d.status_changed ? msg.ts : s.last_status_change_at,
         channels: s.channels.map((c) => {
@@ -141,19 +239,20 @@ export function applyLiveMessage(
           return u ? { ...c, last_value: u.value, status: u.status } : c;
         }),
       });
-      qc.setQueryData<Sensor>(qk.sensor(d.id), (old) => (old ? patchSensor(old) : old));
+      liveSetQueryData<Sensor>(qc, qk.sensor(d.id), (old) => (old ? patchSensor(old) : old));
       patchPages<Sensor>(qc, 'sensors', d.id, patchSensor);
-      qc.setQueryData<Tree>(qk.tree, (old) => {
+      liveSetQueryData<Tree>(qc, qk.tree, (old) => {
         if (!old) return old;
         return patchTreeSensor(old, d.id, {
           status: d.status,
           status_message: d.status_message,
+          status_message_l10n: d.status_message_l10n ?? null,
           last_check_at: d.last_check_at,
           ...(d.acknowledged !== undefined ? { acknowledged: d.acknowledged } : {}),
         });
       });
       // primary_value needs the primary channel key, which the tree node carries.
-      qc.setQueryData<Tree>(qk.tree, (old) => {
+      liveSetQueryData<Tree>(qc, qk.tree, (old) => {
         if (!old) return old;
         let pv: number | null | undefined;
         const visit = (gs: Tree['groups']) => {
@@ -169,6 +268,8 @@ export function applyLiveMessage(
       });
       batch.add(['history', d.id]);
       if (d.status_changed) batch.add(qk.dashboard);
+      // ontap-views: the Views tab's rows carry the instance sensors' status and channel values
+      scheduleViewRefetch(qc, d.device_id);
       break;
     }
     case 'event.created': {
@@ -181,7 +282,7 @@ export function applyLiveMessage(
           ev.new_status === 'down' || ev.new_status === 'warning' ? ev.severity : null,
         );
       if (ev.kind === 'status_change') {
-        qc.setQueryData<Dashboard>(qk.dashboard, (old) =>
+        liveSetQueryData<Dashboard>(qc, qk.dashboard, (old) =>
           old && !old.recent_events.some((e) => e.id === ev.id)
             ? { ...old, recent_events: [ev, ...old.recent_events].slice(0, 20) }
             : old,
@@ -199,14 +300,14 @@ export function applyLiveMessage(
     }
     case 'device.status': {
       const { id, status, status_counts } = msg.data;
-      qc.setQueryData<Tree>(qk.tree, (old) =>
+      liveSetQueryData<Tree>(qc, qk.tree, (old) =>
         old ? patchTreeDevice(old, id, { status, status_counts }) : old,
       );
-      qc.setQueryData<Device>(qk.device(id), (old) =>
+      liveSetQueryData<Device>(qc, qk.device(id), (old) =>
         old ? { ...old, status, status_counts } : old,
       );
       patchPages<Device>(qc, 'devices', id, (x) => ({ ...x, status, status_counts }));
-      qc.setQueriesData<TopologyGraph>({ queryKey: ['topology'] }, (old) =>
+      liveSetQueriesData<TopologyGraph>(qc, { queryKey: ['topology'] }, (old) =>
         patchTopologyNode(old, id, { status }),
       );
       // [2b-1] Children whose effective parent is this device: parent_down may have changed
@@ -217,10 +318,10 @@ export function applyLiveMessage(
     }
     case 'group.status': {
       const { id, status, status_counts } = msg.data;
-      qc.setQueryData<Tree>(qk.tree, (old) =>
+      liveSetQueryData<Tree>(qc, qk.tree, (old) =>
         old ? patchTreeGroup(old, id, { status, status_counts }) : old,
       );
-      qc.setQueryData<Group>(qk.group(id), (old) =>
+      liveSetQueryData<Group>(qc, qk.group(id), (old) =>
         old ? { ...old, status, status_counts } : old,
       );
       patchPages<Group>(qc, 'groups', id, (x) => ({ ...x, status, status_counts }));
@@ -229,7 +330,7 @@ export function applyLiveMessage(
     // [2b-3]
     case 'features.changed': {
       const features = msg.data.features;
-      qc.setQueryData(qk.publicSettings, (old: PublicSettings | undefined) =>
+      liveSetQueryData(qc, qk.publicSettings, (old: PublicSettings | undefined) =>
         old ? { ...old, features } : old,
       );
       batch.add(qk.publicSettings);
@@ -260,7 +361,7 @@ export function applyLiveMessage(
     // [3]
     case 'config_backup.update': {
       const { device_id, status } = msg.data;
-      qc.setQueryData(qk3.deviceConfig(device_id), status);
+      liveSetQueryData(qc, qk3.deviceConfig(device_id), () => status);
       batch.add(['config-backups']);
       batch.add(qk3.backupRunner);
       // [1.7.0] a finished attempt may have stored a version: the device's FIRST version (result
@@ -348,6 +449,44 @@ export function applyLiveMessage(
       if (entity === 'config_backup') {
         batch.add(qk3.deviceConfig(id));
         batch.add(['config-backups']);
+        break;
+      }
+      // [infra-S2] a storage source changed (one frame per binding, `id` = binding id; after a
+      // check, accept, withdraw, bind or unbind): the cluster cards and the tree's warning marks
+      if ((entity as string) === 'infra_storage_source') {
+        batch.add(qkStorage.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S1] a vCenter source changed (check, accept, withdraw, …; `id` = binding id)
+      if ((entity as string) === 'infra_vsphere_source') {
+        batch.add(qkVsphere.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
+      if ((entity as string) === 'infra_cluster_source') {
+        batch.add(qkClusters.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S6] an Exchange organisation changed (`id` = binding id; members, opt-in, privileges)
+      if ((entity as string) === 'infra_exchange_org') {
+        batch.add(qkExchange.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S5] a SQL Server source changed (`id` = binding id; check, accept, withdraw, AG device)
+      if ((entity as string) === 'infra_sql_source') {
+        batch.add(qkSql.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S3] a Windows host changed (`id` = device id): its card and the servers list
+      if ((entity as string) === 'infra_winrm_host') {
+        batch.add(qkServers.host(id));
+        batch.add([...qkServers.all, 'list']);
+        batch.add(qk.tree);
         break;
       }
       // Settings (time zone, default language) are public: refetch them if announced.
@@ -453,12 +592,12 @@ export function applyLiveMessage(
     case 'sensor.ack': {
       const { id, acknowledgement } = msg.data;
       const patch = (s: Sensor): Sensor => ({ ...s, acknowledgement });
-      qc.setQueryData<Sensor>(qk.sensor(id), (old) => (old ? patch(old) : old));
+      liveSetQueryData<Sensor>(qc, qk.sensor(id), (old) => (old ? patch(old) : old));
       patchPages<Sensor>(qc, 'sensors', id, patch);
-      qc.setQueryData<Tree>(qk.tree, (old) =>
+      liveSetQueryData<Tree>(qc, qk.tree, (old) =>
         old ? patchTreeSensor(old, id, { acknowledged: acknowledgement !== null }) : old,
       );
-      qc.setQueryData<Dashboard>(qk.dashboard, (old) =>
+      liveSetQueryData<Dashboard>(qc, qk.dashboard, (old) =>
         old ? applyAckToDashboard(old, id, acknowledgement) : old,
       );
       batch.add(qk.dashboard);
@@ -466,7 +605,7 @@ export function applyLiveMessage(
     }
     case 'maintenance.changed': {
       const { entered_device_ids, left_device_ids } = msg.data;
-      qc.setQueryData<Tree>(qk.tree, (old) => {
+      liveSetQueryData<Tree>(qc, qk.tree, (old) => {
         if (!old) return old;
         let t = old;
         for (const id of entered_device_ids)
@@ -495,7 +634,7 @@ export function applyLiveMessage(
     }
     case 'topology.refresh': {
       const r = msg.data.refresh;
-      qc.setQueriesData<TopologyGraph>({ queryKey: ['topology'] }, (old) =>
+      liveSetQueriesData<TopologyGraph>(qc, { queryKey: ['topology'] }, (old) =>
         old ? { ...old, last_refresh: r, refresh_running: r.status === 'running' } : old,
       );
       if (r.status !== 'running') batch.add(['topology']);
@@ -514,10 +653,10 @@ export function applyLiveMessage(
     case 'discovery.progress': {
       const d = msg.data;
       const known = qc.getQueryData<DiscoveryScan>(qk.discoveryScan(d.scan_id));
-      qc.setQueryData<DiscoveryScan>(qk.discoveryScan(d.scan_id), (old) =>
+      liveSetQueryData<DiscoveryScan>(qc, qk.discoveryScan(d.scan_id), (old) =>
         applyScanProgress(old, d, msg.ts),
       );
-      qc.setQueriesData<Page<DiscoveryScan>>({ queryKey: ['discoveryScans'] }, (old) =>
+      liveSetQueriesData<Page<DiscoveryScan>>(qc, { queryKey: ['discoveryScans'] }, (old) =>
         applyScanProgressToPage(old, d, msg.ts),
       );
       // A scan we have not seen yet (e.g. started by a schedule or another admin).
@@ -529,17 +668,17 @@ export function applyLiveMessage(
       // Always buffer: if the results query has no data yet or a fetch is in flight, the row is
       // merged into that fetch (withBuffered) instead of being lost.
       bufferResult(result);
-      qc.setQueryData<DiscoveryResult[]>(qk.discoveryResults(scan_id), (old) =>
+      liveSetQueryData<DiscoveryResult[]>(qc, qk.discoveryResults(scan_id), (old) =>
         old ? mergeResult(old, result) : old,
       );
       break;
     }
     case 'discovery.finished': {
       const d = msg.data;
-      qc.setQueryData<DiscoveryScan>(qk.discoveryScan(d.scan_id), (old) =>
+      liveSetQueryData<DiscoveryScan>(qc, qk.discoveryScan(d.scan_id), (old) =>
         applyScanProgress(old, d, msg.ts),
       );
-      qc.setQueriesData<Page<DiscoveryScan>>({ queryKey: ['discoveryScans'] }, (old) =>
+      liveSetQueriesData<Page<DiscoveryScan>>(qc, { queryKey: ['discoveryScans'] }, (old) =>
         applyScanProgressToPage(old, d, msg.ts),
       );
       // Per api.md: refetch the scan and its results after discovery.finished (the refetch has
@@ -551,6 +690,13 @@ export function applyLiveMessage(
       batch.add(qk.discoveryProfiles);
       break;
     }
+    // [ops] My operations: the logic lives in lib/operationsCache.ts
+    case 'operation.update':
+    case 'operations.summary':
+    case 'operation.removed':
+    case 'operations.seen':
+      applyOperationMessage(qc, msg, batch);
+      break;
     default:
       break;
   }
@@ -650,6 +796,68 @@ export function applyPortsUpdated(
     void qc.invalidateQueries({ queryKey: ['port-detail'], refetchType: 'none' });
     scheduleArpRefetch(qc);
   }
+}
+
+/**
+ * ontap-views: delay of the refetch of a device's view tables after a `sensor.update` of that
+ * device. One collection writes its instance sensors in a few batches within about a second
+ * (e.g. 40 volume sensors at their first evaluation after a bind), so a burst ends in one request
+ * per open table instead of one per frame.
+ */
+export const VIEW_REFETCH_MS = 2_000;
+const viewTimers = new WeakMap<
+  QueryClient,
+  { timer: ReturnType<typeof setTimeout>; devices: Set<number> }
+>();
+
+/**
+ * The cached view pages (`['infra', 'view', bindingId, …]`) of a device: its bindings from the
+ * cached binding list (`['infra', 'bindings', deviceId]`, the Views tab's own source), plus any
+ * page whose rows belong to the device (a page fetched without that list, e.g. a card's table).
+ */
+export function deviceViewKeys(qc: QueryClient, deviceIds: Set<number>): QueryKey[] {
+  const bindingIds = new Set<number>();
+  for (const id of deviceIds)
+    for (const b of qc.getQueryData<{ items: Binding[] }>(['infra', 'bindings', id])?.items ?? [])
+      bindingIds.add(b.id);
+  const keys: QueryKey[] = [];
+  for (const [key, page] of qc.getQueriesData<ViewPage>({ queryKey: ['infra', 'view'] })) {
+    const bid = key[2];
+    if (
+      (typeof bid === 'number' && bindingIds.has(bid)) ||
+      page?.rows?.some((r) => deviceIds.has(r.device_id))
+    )
+      keys.push(key);
+  }
+  return keys;
+}
+
+/**
+ * ontap-views: a `sensor.update` of a device marks its view tables stale, VIEW_REFETCH_MS after
+ * the first frame of a burst (later frames of any device join it). Only open tables (active
+ * observers) refetch; closed ones refetch when they mount. Without it a table stayed on the
+ * page read at bind time — instance sensors still "unknown", channel cells empty — until a reload.
+ */
+export function scheduleViewRefetch(qc: QueryClient, deviceId: number): void {
+  const pending = viewTimers.get(qc);
+  if (pending) {
+    pending.devices.add(deviceId);
+    return;
+  }
+  const devices = new Set([deviceId]);
+  const timer = setTimeout(() => {
+    viewTimers.delete(qc);
+    for (const key of deviceViewKeys(qc, devices))
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+  }, VIEW_REFETCH_MS);
+  viewTimers.set(qc, { timer, devices });
+}
+
+/** Cancels a pending view refetch (socket stopped / tests). */
+export function cancelViewRefetch(qc: QueryClient): void {
+  const p = viewTimers.get(qc);
+  if (p) clearTimeout(p.timer);
+  viewTimers.delete(qc);
 }
 
 /** [2b-2] Delay of the refetch of open ports views after an ARP source's run. */

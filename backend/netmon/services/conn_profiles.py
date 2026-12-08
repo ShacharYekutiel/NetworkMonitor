@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from netmon.services import secretbox
+from netmon.services import audit, secretbox
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -81,7 +81,7 @@ class Resolution:
     def source(self) -> str:
         """`device` | `group` | the kind's fallback source (`default` / `none`)."""
         if self.node is None:
-            return KINDS[self.kind].fallback
+            return ALL_KINDS[self.kind].fallback
         return self.node.type
 
     @property
@@ -108,6 +108,12 @@ class KindSpec:
     # profile data -> the node column value of a manual copy (re-encrypted for the node)
     to_node: Callable[[Any, int, str, int], Any]
     unreadable: Callable[[Any, int, str], bool]
+    # [infra-F0] F0-08: the manual data lives in `node_credentials` (no node column); such a
+    # kind is in NODE_KINDS, not KINDS, so every reader of the node columns is unchanged
+    node_table: bool = False
+    # [infra-S3] the kind's write-only secret fields: masked in every audit row / export of the
+    # kind whatever they are named (audit.register_secret_fields, on top of SECRET_NAMES)
+    secret_fields: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------- snmp
@@ -229,6 +235,12 @@ def _ssh_unreadable(stored: Any, profile_id: int, secret_key: str) -> bool:
     return unreadable(stored, secret_key)
 
 
+def _ssh_secrets() -> tuple[str, ...]:
+    from netmon.configbackup.credentials import SECRET_FIELDS
+
+    return SECRET_FIELDS
+
+
 KINDS: dict[str, KindSpec] = {
     "snmp": KindSpec(
         kind="snmp",
@@ -243,6 +255,7 @@ KINDS: dict[str, KindSpec] = {
         effective=_snmp_effective,
         to_node=_snmp_to_node,
         unreadable=_snmp_unreadable,
+        secret_fields=SNMP_SECRETS,
     ),
     "ssh": KindSpec(
         kind="ssh",
@@ -257,12 +270,200 @@ KINDS: dict[str, KindSpec] = {
         effective=_ssh_effective,
         to_node=_ssh_to_node,
         unreadable=_ssh_unreadable,
+        secret_fields=_ssh_secrets(),
     ),
 }
 
 
+# ---------------------------------------------------------------- [infra-F0] node-table kinds
+def _http_api_model() -> type[BaseModel]:
+    from netmon.infra.credentials import HttpApiIn
+
+    return HttpApiIn
+
+
+def _http_api_prepare(
+    incoming: Any, stored: Any, profile_id: int | None, secret_key: str, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    from netmon.infra import credentials as cr
+
+    plain = cr.open_data(stored, cr.profile_owner(profile_id))[0] if stored else None
+    return cr.prepare(incoming, plain, loc)
+
+
+def _http_api_effective(res: Resolution) -> Any:
+    """Plaintext data (secrets included: for the resolver / tests only) or None."""
+    from netmon.infra import credentials as cr
+
+    if res.mode == "profile":
+        return cr.open_data(res.stored, cr.profile_owner(res.profile_id))[0] if res.stored else None
+    if res.mode == "manual" and isinstance(res.stored, dict):
+        return cr.open_data(res.stored.get("data"), cr.node_owner(res.stored.get("row_id")))[0]
+    return None
+
+
+def _http_api_spec() -> KindSpec:
+    from netmon.infra import credentials as cr
+
+    return KindSpec(
+        kind="http_api",
+        column="",
+        fallback="none",
+        input_model=_http_api_model,
+        prepare=_http_api_prepare,
+        store=lambda pending, pid: cr.seal(pending, cr.profile_owner(pid)),
+        strip=lambda pending: secretbox.strip_fields(pending, cr.HTTP_API_FIELDS),
+        out=lambda stored, pid: cr.out(stored, cr.profile_owner(pid)),
+        audit_view=lambda stored, pid: cr.audit_view(stored, cr.profile_owner(pid)),
+        effective=_http_api_effective,
+        # plaintext: the node row is sealed once its id (part of the AAD) is known
+        to_node=lambda data, pid, _t, _n: cr.open_data(data, cr.profile_owner(pid))[0],
+        unreadable=lambda stored, pid, _k: cr.open_data(stored, cr.profile_owner(pid))[1],
+        node_table=True,
+        secret_fields=cr.HTTP_API_FIELDS,
+    )
+
+
+def _vsphere_spec() -> KindSpec:
+    """[infra-S1] kind `vsphere`: exactly as `http_api` (node table, sealing, write-only secret);
+    the data-specific parts dispatch on the input model / the stored `port`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.VsphereIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "vsphere",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.VSPHERE_FIELDS),
+            "secret_fields": cr.VSPHERE_FIELDS,
+        }
+    )
+
+
+def _storage_spec() -> KindSpec:
+    """[infra-S2] kind `storage_api`: exactly as `vsphere` (node table, sealing, write-only
+    password); the data-specific parts dispatch on the input model / the stored `auth`+`port`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.StorageApiIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "storage_api",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.STORAGE_API_FIELDS),
+            "secret_fields": cr.STORAGE_API_FIELDS,
+        }
+    )
+
+
+def _winrm_spec() -> KindSpec:
+    """[infra-S3] kind `winrm`: as `storage_api` (node table, sealing, write-only `password`,
+    `keytab`, `client_key_pem`); data-specific parts dispatch on the input model / the stored
+    `transport`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.WinrmIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "winrm",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.WINRM_FIELDS),
+            "secret_fields": cr.WINRM_FIELDS,
+        }
+    )
+
+
+def _db_spec() -> KindSpec:
+    """[infra-S5] kind `db`: as `winrm` (node table, sealing, write-only `password`); the
+    data-specific parts dispatch on the input model / the stored `encrypt`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.DbIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "db",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.DB_FIELDS),
+            "secret_fields": cr.DB_FIELDS,
+        }
+    )
+
+
+def _ldap_spec() -> KindSpec:
+    """[infra-S6] kind `ldap`: as `db` (node table, sealing, write-only `password`); the
+    data-specific parts dispatch on the input model / the stored `source` + `security`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.LdapIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "ldap",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.LDAP_FIELDS),
+            "secret_fields": cr.LDAP_FIELDS,
+        }
+    )
+
+
+def _psrp_spec() -> KindSpec:
+    """[infra-S6] kind `psrp`: as `winrm` (node table, sealing, write-only `password`,
+    `keytab`); the data-specific parts dispatch on the input model / the stored `transport`
+    without `auth`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.PsrpIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "psrp",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.PSRP_FIELDS),
+            "secret_fields": cr.PSRP_FIELDS,
+        }
+    )
+
+
+NODE_KINDS: dict[str, KindSpec] = {
+    "http_api": _http_api_spec(),
+    "vsphere": _vsphere_spec(),  # [infra-S1]
+    "storage_api": _storage_spec(),  # [infra-S2]
+    "winrm": _winrm_spec(),  # [infra-S3]
+    "db": _db_spec(),  # [infra-S5]
+    "ldap": _ldap_spec(),  # [infra-S6]
+    "psrp": _psrp_spec(),  # [infra-S6]
+}
+ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
+
+
+def secret_keys(kind: str) -> tuple[str, ...]:
+    """The kind's declared secret fields and their stored `_enc` forms (audit `secret_keys`)."""
+    sp = ALL_KINDS.get(kind)
+    fields = sp.secret_fields if sp is not None else ()
+    return tuple(fields) + tuple(f"{f}_enc" for f in fields)
+
+
+audit.register_secret_fields(f for sp in ALL_KINDS.values() for f in sp.secret_fields)
+
+
 def spec(kind: str) -> KindSpec:
-    return KINDS[kind]
+    return ALL_KINDS[kind]
 
 
 # ====================================================================== pure: resolution
@@ -272,7 +473,7 @@ def resolve(kind: str, chain: Iterable[ChainNode], profiles: Mapping[int, Profil
     node's own column is then dormant), else manual data, else go to the parent. Nothing
     found -> the kind's fallback. A repeated node (a cycle) or more than 1 + MAX_GROUP_DEPTH
     nodes end the walk."""
-    if kind not in KINDS:
+    if kind not in ALL_KINDS:
         raise KeyError(kind)
     seen: set[tuple[str, int]] = set()
     for i, node in enumerate(chain):
@@ -294,7 +495,7 @@ def resolve(kind: str, chain: Iterable[ChainNode], profiles: Mapping[int, Profil
 def effective(res: Resolution) -> Any:
     """The value consumers use: SNMP a plaintext credential object (built-in default as the
     fallback), SSH the stored [3] object or None."""
-    return KINDS[res.kind].effective(res)
+    return ALL_KINDS[res.kind].effective(res)
 
 
 def origin(kind: str, chain: list[ChainNode], profiles: Mapping[int, Profile]) -> dict[str, Any]:
@@ -305,7 +506,7 @@ def origin(kind: str, chain: list[ChainNode], profiles: Mapping[int, Profile]) -
 
 def origin_of(res: Resolution, first: ChainNode | None) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "source": KINDS[res.kind].fallback,
+        "source": ALL_KINDS[res.kind].fallback,
         "group_id": None,
         "group_name": None,
         "mode": res.mode,
@@ -443,7 +644,10 @@ async def db_chain(
 ) -> tuple[list[ChainNode], dict[int, Profile]]:
     """The chain from the database: the device (id, its stored column value) when given,
     then `group_id` and its ancestors (at most MAX_GROUP_DEPTH), each with its assignment.
-    Two queries at most (the chain, the referenced profiles)."""
+    Two queries at most (the chain, the referenced profiles). [infra-F0] A node-table kind
+    reads its manual data from `node_credentials` (`creds` = {"row_id", "data"})."""
+    if ALL_KINDS[kind].node_table:
+        return await _db_chain_node_table(session, kind, group_id, device)
     col = KINDS[kind].column
     nodes: list[ChainNode] = []
     params: dict[str, Any] = {"gid": group_id, "kind": kind, "did": device[0] if device else None}
@@ -485,6 +689,49 @@ async def db_chain(
     return nodes, profiles
 
 
+async def _db_chain_node_table(
+    session: AsyncSession, kind: str, group_id: int | None, device: tuple[int, Any] | None
+) -> tuple[list[ChainNode], dict[int, Profile]]:
+    """[infra-F0] `db_chain` of a node-table kind (manual rows in `node_credentials`)."""
+    rows = (
+        await session.execute(
+            text(
+                f"""
+                WITH RECURSIVE chain(id, parent_id, name, depth) AS (
+                    SELECT id, parent_id, name, 0 FROM groups WHERE id = :gid
+                    UNION ALL
+                    SELECT g.id, g.parent_id, g.name, c.depth + 1
+                    FROM groups g JOIN chain c ON g.id = c.parent_id
+                    WHERE c.depth < {MAX_GROUP_DEPTH - 1}
+                )
+                SELECT 'device' AS type, CAST(:did AS integer) AS id, NULL AS name,
+                       n.id AS row_id, n.data, a.profile_id, -1 AS depth
+                FROM (SELECT 1) one
+                LEFT JOIN connection_profile_assignments a
+                       ON a.device_id = CAST(:did AS integer) AND a.kind = :kind
+                LEFT JOIN node_credentials n
+                       ON n.device_id = CAST(:did AS integer) AND n.kind = :kind
+                WHERE CAST(:did AS integer) IS NOT NULL
+                UNION ALL
+                SELECT 'group', c.id, c.name, n.id, n.data, a.profile_id, c.depth FROM chain c
+                LEFT JOIN connection_profile_assignments a
+                       ON a.group_id = c.id AND a.kind = :kind
+                LEFT JOIN node_credentials n ON n.group_id = c.id AND n.kind = :kind
+                ORDER BY depth
+                """  # noqa: S608 - no user text in the statement
+            ),
+            {"gid": group_id, "kind": kind, "did": device[0] if device else None},
+        )
+    ).all()
+    nodes: list[ChainNode] = []
+    for r in rows:
+        creds = {"row_id": int(r.row_id), "data": r.data} if r.row_id is not None else None
+        nodes.append(ChainNode(r.type, int(r.id), creds, r.profile_id, r.name))
+    pids = {n.profile_id for n in nodes if n.profile_id is not None}
+    profiles = await load_profiles(session, pids) if pids else {}
+    return nodes, profiles
+
+
 def stored_secrets_used(kind: str, stored: Any, profile_id: int | None, given: Any) -> list[str]:
     """[1.8.1] The secret fields of a saved profile a test would take from storage: set in the
     profile, relevant to the (merged) SNMP version, and not entered in `given` (the request's
@@ -515,9 +762,12 @@ async def device_may_use(session: AsyncSession, kind: str, device: Any, profile_
 
 async def resolve_device(session: AsyncSession, kind: str, device: Any) -> Resolution:
     """`device`: an ORM Device (or any object with id, group_id and the kind's column)."""
-    col = KINDS[kind].column
+    col = ALL_KINDS[kind].column
     chain, profiles = await db_chain(
-        session, kind, device.group_id, (int(device.id), getattr(device, col, None))
+        session,
+        kind,
+        device.group_id,
+        (int(device.id), getattr(device, col, None) if col else None),
     )
     return resolve(kind, chain, profiles)
 
@@ -721,6 +971,71 @@ def effective_device_counts(inv: Any) -> dict[int, int]:
     return out
 
 
+def _node_kind_counts(
+    kind: str, inv: Any, manual: set[tuple[str, int]], out: dict[int, int]
+) -> None:
+    """One node-table kind of `node_table_effective_counts` (pure, in memory)."""
+    decided: dict[int, int | None] = {}  # group -> profile id its chain resolves to
+
+    def from_group(gid: int | None) -> int | None:
+        if gid is None:
+            return None
+        walked: list[int] = []
+        result: int | None = None
+        for g in inv.ancestors(gid)[:MAX_GROUP_DEPTH]:
+            if g in decided:
+                result = decided[g]
+                break
+            walked.append(g)
+            pid = inv.assignments.get((kind, "group", g))
+            if pid is not None:
+                result = pid
+                break
+            if ("group", g) in manual:
+                break
+        for g in walked:
+            decided[g] = result
+        return result
+
+    for did, d in inv.devices.items():
+        pid = inv.assignments.get((kind, "device", did))
+        if pid is None and ("device", did) not in manual:
+            pid = from_group(d.get("group_id"))
+        if pid is not None:
+            out[pid] = out.get(pid, 0) + 1
+
+
+async def node_table_effective_counts(session: AsyncSession, inv: Any) -> dict[int, int]:
+    """[infra-F0] IT-X17: profile id -> devices whose effective credential of a node-table
+    kind (`http_api`, ...) resolves to it, with the resolver's rules (`resolve`): at each node
+    of the chain (the device, then its group up to the root) an assignment decides (profile),
+    else a `node_credentials` row decides (manual), else the parent. One query per kind (the
+    manual rows); the chain is walked in memory over the preloaded inventory, each group
+    decided once."""
+    out: dict[int, int] = {}
+    for kind, sp in ALL_KINDS.items():
+        if not sp.node_table:
+            continue
+        manual: set[tuple[str, int]] = set()
+        for r in await session.execute(
+            text("SELECT group_id, device_id FROM node_credentials WHERE kind = :k"), {"k": kind}
+        ):
+            if r.group_id is not None:
+                manual.add(("group", int(r.group_id)))
+            else:
+                manual.add(("device", int(r.device_id)))
+        _node_kind_counts(kind, inv, manual, out)
+    return out
+
+
+async def effective_counts(session: AsyncSession, inv: Any) -> dict[int, int]:
+    """`devices_effective` of every profile, every kind (IT-X17: node-table kinds included)."""
+    out = effective_device_counts(inv)
+    for pid, n in (await node_table_effective_counts(session, inv)).items():
+        out[pid] = out.get(pid, 0) + n
+    return out
+
+
 def usage_out(
     profile_id: int, direct: Mapping[int, Mapping[str, int]], eff: Mapping[int, int]
 ) -> dict[str, int]:
@@ -789,7 +1104,7 @@ async def usage(session: AsyncSession, profile_id: int) -> dict[str, Any]:
         "groups": groups_out,
         "devices": devices_out,
         "discovery_profiles": dps,
-        "devices_effective": effective_device_counts(inv).get(profile_id, 0),
+        "devices_effective": (await effective_counts(session, inv)).get(profile_id, 0),
         "truncated": truncated,
     }
 
@@ -868,7 +1183,7 @@ async def lock_discovery_ids(
 def copy_value(kind: str, profile: Profile, node_type: str, node_id: int, secret_key: str) -> Any:
     """The node column value of a manual copy of `profile` (secrets re-encrypted for the
     node). Raises ValueError when a secret of the profile cannot be decrypted."""
-    sp = KINDS[kind]
+    sp = ALL_KINDS[kind]
     if sp.unreadable(profile.data, profile.id, secret_key):
         raise ValueError("unreadable")
     return sp.to_node(profile.data, profile.id, node_type, node_id)
@@ -879,7 +1194,7 @@ def profile_out(p: Any, usage_counts: Mapping[str, int] | None = None) -> dict[s
     """api.md `ConnectionProfile` (secrets never returned)."""
     from netmon.services.serialize import iso
 
-    sp = KINDS.get(p.kind)
+    sp = ALL_KINDS.get(p.kind)
     return {
         "id": p.id,
         "kind": p.kind,
@@ -902,7 +1217,7 @@ def validate_credentials(kind: str, raw: Any, loc: tuple[str, ...]) -> Any:
 
     from netmon.api.errors import ApiError
 
-    model = KINDS[kind].input_model()
+    model = ALL_KINDS[kind].input_model()
     if not isinstance(raw, dict):
         raise ApiError(
             422,

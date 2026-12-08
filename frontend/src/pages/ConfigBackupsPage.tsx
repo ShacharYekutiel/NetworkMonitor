@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { ExportButton } from '../components/operations/ExportButton';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -435,13 +436,15 @@ export function ConfigBackupsPage() {
               <a href="#config-search" className={buttonClass()}>
                 {t('configBackup.search')}
               </a>
-              <a
-                className={buttonClass()}
-                href={endpoints3.exportZipUrl(group ?? undefined)}
-                download
-              >
-                {t('configBackup.exportZip')}
-              </a>
+              <ExportButton
+                kind="export.config_zip"
+                params={{ group_id: group ?? null }}
+                directHref={endpoints3.exportZipUrl(group ?? undefined)}
+                label={t('configBackup.exportZip')}
+                icon={false}
+                unit="devices"
+                testId="config-export"
+              />
             </>
           )
         }

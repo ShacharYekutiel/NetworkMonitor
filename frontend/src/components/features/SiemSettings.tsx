@@ -345,9 +345,14 @@ export function SiemCard({ settings }: { settings: Settings }) {
         target={editing?.t ?? null}
         onClose={() => setEditing(null)}
         onSave={(v) => {
+          // [1.9] built from the latest server list (another admin's targets are kept); the
+          // edited target is found by its id, not by its position (the list may have changed)
+          const id = editing?.t.id;
           const idx = editing?.index ?? -1;
           const list =
-            idx < 0 ? [...targets, v] : targets.map((x, i) => (i === idx ? { ...v, id: x.id } : x));
+            idx < 0
+              ? [...targets, v]
+              : targets.map((x, i) => ((id ? x.id === id : i === idx) ? { ...v, id: x.id } : x));
           put(list, () => setEditing(null));
         }}
       />
@@ -357,13 +362,15 @@ export function SiemCard({ settings }: { settings: Settings }) {
         message={t('common.deleteConfirm', {
           name: deleting !== null ? targets[deleting]?.name : '',
         })}
-        onConfirm={() =>
-          deleting !== null &&
+        onConfirm={() => {
+          if (deleting === null) return;
+          const id = targets[deleting]?.id;
           put(
-            targets.filter((_, i) => i !== deleting),
+            targets.filter((x, i) => (id ? x.id !== id : i !== deleting)),
             () => setDeleting(null),
-          )
-        }
+          );
+        }}
+
         onClose={() => setDeleting(null)}
         busy={save.isPending}
       />

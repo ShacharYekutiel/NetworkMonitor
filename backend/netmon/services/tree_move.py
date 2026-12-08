@@ -27,6 +27,8 @@ class MovePlan:
     # already in the target, or carried along by a moved ancestor group
     skipped_devices: list[int] = field(default_factory=list)
     skipped_groups: list[int] = field(default_factory=list)
+    # [infra-S7] NL-V 5: set by apply_move, `vhost_credential_not_sent` per affected device
+    warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _unknown(loc: str, ids: list[tuple[int, int]], what: str) -> list[dict[str, Any]]:
@@ -227,3 +229,176 @@ def preview_effects(inv: Inventory, plan: MovePlan) -> dict[str, Any]:
         "devices_affected": len(devices),
         "effects": sorted(effects.values(), key=lambda e: order[e["setting"]]),
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# Applying a move ([ops]: shared by POST /api/tree/move and the `tree.move` operation kind)
+
+
+class MoveConflict(Exception):
+    """[ops] The plan recomputed under the lock is not the one that was checked."""
+
+
+class MoveCancelled(Exception):
+    """[ops] The owner cancelled before the commit started (rolled back, nothing moved)."""
+
+
+def plan_key(plan: MovePlan) -> tuple[Any, ...]:
+    return (plan.target_group_id, tuple(plan.devices), tuple(plan.groups))
+
+
+CHUNK = 1000  # [ops] moved rows per UPDATE / audit executemany
+
+
+async def lock_move_roots(
+    session: Any, device_ids: list[int], group_ids: list[int], target_group_id: int | None
+) -> None:
+    """[1.9] The dependency-writer roots of a move, FOR KEY SHARE in ascending order
+    (`sensors.lock_device_roots`: groups, then devices), before any row is written: the moved
+    devices, the devices the moved devices / groups depend on (`dependency_device_id`, and the
+    device of `dependency_sensor_id`), the moved groups and the target group.
+
+    A move writes several rows in one transaction (the groups, then the devices, chunk by
+    chunk). When it takes a device P and a row that depends on P, it wrote that dependent
+    before P, and `DELETE /api/devices/{P}` (P FOR UPDATE, then `reset_dependents` / the
+    ON DELETE SET NULL of P's sensors) waited for the dependent while the move waited for P
+    (40P01). Holding P first, the delete waits before it touches any dependent."""
+    from sqlalchemy import text
+
+    from netmon.services.sensors import lock_device_roots
+
+    dids = sorted({int(d) for d in device_ids})
+    gids = sorted({int(g) for g in group_ids})
+    parents: set[int] = set()
+    for table, ids in (("devices", dids), ("groups", gids)):
+        if not ids:
+            continue
+        rows = await session.execute(
+            text(
+                f"SELECT r.dependency_device_id, s.device_id FROM {table} r "  # noqa: S608
+                "LEFT JOIN sensors s ON s.id = r.dependency_sensor_id WHERE r.id = ANY(:ids)"
+            ),
+            {"ids": ids},
+        )
+        for dep_device, sensor_device in rows:
+            parents.update(x for x in (dep_device, sensor_device) if x is not None)
+    roots_g = set(gids) | ({target_group_id} if target_group_id is not None else set())
+    await lock_device_roots(session, set(dids) | parents, roots_g)
+
+
+async def apply_move(
+    rt: Any,
+    session: Any,
+    ctx: Any,
+    device_ids: list[int],
+    group_ids: list[int],
+    target_group_id: int | None,
+    *,
+    expect: MovePlan | None = None,
+    op: Any = None,
+) -> MovePlan:
+    """All or nothing, one transaction (advisory lock 727004: one move at a time, so a
+    concurrent move cannot slip a cycle past the checks). Same effect as the single edits: one
+    audit row per moved item. Raises ApiError like `plan_move`; with `expect` (the plan the
+    operation checked at its start) a different plan raises MoveConflict; with `op` a cancel
+    request before the commit raises MoveCancelled (the caller rolls back).
+
+    [ops] The rows move in chunks of CHUNK: one `UPDATE … WHERE id = ANY(:ids)` and one audit
+    executemany per chunk (no per-item SELECT while the lock is held). Progress is reported
+    only after the commit: before it nothing is done (all or nothing)."""
+    from sqlalchemy import text
+
+    from netmon.api.common import commit_or_conflict
+    from netmon.services import audit
+    from netmon.services import dependencies as deps
+    from netmon.services.status import load_inventory
+
+    await session.execute(text("SELECT pg_advisory_xact_lock(727004)"))
+    await lock_move_roots(session, device_ids, group_ids, target_group_id)
+    inv = await load_inventory(session)
+    plan = plan_move(inv, device_ids, group_ids, target_group_id)
+    if expect is not None and plan_key(plan) != plan_key(expect):
+        raise MoveConflict()
+    target = plan.target_group_id
+
+    def gname(gid: int | None) -> str | None:
+        return None if gid is None else str(inv.groups[gid]["name"])
+
+    def check_cancel() -> None:
+        if op is not None and op.cancel_requested:
+            raise MoveCancelled()
+
+    for i in range(0, len(plan.groups), CHUNK):
+        check_cancel()
+        chunk = plan.groups[i : i + CHUNK]
+        await session.execute(
+            text("UPDATE groups SET parent_id = :t WHERE id = ANY(:ids)"),
+            {"t": target, "ids": [g for g, _ in chunk]},
+        )
+        await audit.record_many(
+            session,
+            ctx,
+            [
+                (
+                    "group.move",
+                    audit.entity("group", gid, str(inv.groups[gid]["name"])),
+                    {
+                        "parent_id": [old_parent, target],
+                        "parent": [gname(old_parent), gname(target)],
+                    },
+                )
+                for gid, old_parent in chunk
+            ],
+        )
+    for i in range(0, len(plan.devices), CHUNK):
+        check_cancel()
+        assert target is not None  # plan_move: devices always need a group
+        chunk = plan.devices[i : i + CHUNK]
+        await session.execute(
+            text("UPDATE devices SET group_id = :t WHERE id = ANY(:ids)"),
+            {"t": target, "ids": [d for d, _ in chunk]},
+        )
+        await audit.record_many(
+            session,
+            ctx,
+            [
+                (
+                    "device.move",
+                    audit.entity("device", did, str(inv.devices[did]["name"]), device_id=did),
+                    {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
+                )
+                for did, old_group in chunk
+            ],
+        )
+    after = await load_inventory(session)
+    for gid, _old in plan.groups:  # belt and braces: the stored tree has no loop
+        if gid in after.ancestors(after.groups[gid]["parent_id"] or 0):
+            raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
+    # a device that inherits its dependency now inherits from the new groups
+    await deps.check_no_cycle(session)
+    from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: a warning, never a block
+
+    plan.warnings = await vhost_guard.vhost_move_warnings(
+        session, device_ids=[d for d, _ in plan.devices], group_ids=[g for g, _ in plan.groups]
+    )
+    check_cancel()
+    if op is not None:
+        op.block_cancel()  # the commit starts: 409 not_cancellable from now on
+    await commit_or_conflict(session)
+    if op is not None:  # done only now: the move committed
+        op.progress(
+            len(plan.devices) + len(plan.groups),
+            counters={"moved_devices": len(plan.devices), "moved_groups": len(plan.groups)},
+        )
+    if rt.scheduler:
+        for did, _old in plan.devices:
+            await rt.scheduler.reload_device(did)
+    if (plan.devices or plan.groups) and rt.event_noise is not None:
+        await rt.event_noise.release()  # [if-noise] the sensors may inherit other overrides
+    if (plan.devices or plan.groups) and rt.alerts is not None:
+        await rt.alerts.grouping_changed(None)  # [grouping] a move can resolve to `off`
+    for gid, _old in plan.groups:
+        rt.config_changed("group", gid, "updated")
+    for did, _old in plan.devices:
+        rt.config_changed("device", did, "updated")
+    return plan

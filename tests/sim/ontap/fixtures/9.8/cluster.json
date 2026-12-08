@@ -1,0 +1,20 @@
+{
+ "contact": "qa",
+ "location": "qa-lab",
+ "management_interfaces": [
+  {
+   "ip": {
+    "address": "192.0.2.10"
+   },
+   "name": "cluster_mgmt"
+  }
+ ],
+ "name": "qa-cluster-01",
+ "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032",
+ "version": {
+  "full": "NetApp Release 9.8P21: Thu Jan 11 08:00:00 UTC 2024",
+  "generation": 9,
+  "major": 8,
+  "minor": 0
+ }
+}

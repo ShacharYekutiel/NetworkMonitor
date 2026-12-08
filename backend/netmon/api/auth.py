@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
@@ -32,11 +32,16 @@ from netmon.schemas import (
     LoginIn,
     LogoutIn,
     MePatch,
+    MePreferencesPatch,
     SetupIn,
     UserCreate,
     UserPatch,
 )
-from netmon.services import audit, setup_token
+from netmon.services import (
+    audit,
+    setup_token,
+    team_sync,  # [teams-T]
+)
 from netmon.services import preferences as preferences_svc
 from netmon.services import security as security_svc
 from netmon.services import sessions as sessions_svc
@@ -270,9 +275,10 @@ async def _ldap_login(
         raise _LoginFailed("rate_limited", 429)
     if cfg.bind_password_unreadable:
         await _note_unreadable_password(rt)
+    teams = await team_sync.ldap_teams_for_login(rt, session, name.sam, rt.clock.now())
     await session.close()  # no DB connection is held while the directory answers
     outcome = await request.app.state.directory.authenticate(
-        cfg, username, password, now=rt.clock.now()
+        cfg, username, password, now=rt.clock.now(), teams=teams
     )
     if outcome.unavailable:
         raise _LoginFailed("directory_unavailable", 503)
@@ -288,6 +294,7 @@ async def _ldap_login(
     guard.reset(guard_key)
     if role_changed:
         await rt.hub.close_user(user.id, 4401)  # other sessions of this user end
+        operations_role_changed(rt, user.id)
     return user
 
 
@@ -395,6 +402,7 @@ async def _upsert_ldap_user(
             raise _LoginFailed("inactive")
         user.ldap_synced_at = now
         user.last_login_at = now
+    await team_sync.write_ldap(session, actor, user, du, now)  # [teams-T] same transaction
     await audit.record(
         session,
         actor,
@@ -571,6 +579,35 @@ async def patch_me(body: MePatch, user: Viewer, session: DB, ctx: Audit) -> dict
     return {"user": me_out(user)}
 
 
+@router.patch("/api/auth/me/preferences")
+async def patch_my_preferences(body: MePreferencesPatch, user: Viewer, session: DB) -> dict:
+    """[1.9] decision 9: the caller's preferences with a JSON merge patch applied (an object value
+    merges field by field into the stored one, null removes). The row is locked while merging, so
+    two windows changing different keys or different fields of one key both land. Not audited
+    (as `PATCH /api/auth/me` preferences)."""
+    if body.preferences:
+        stored = await session.scalar(
+            select(User.preferences).where(User.id == user.id).with_for_update()
+        )
+        try:
+            merged = preferences_svc.merge_patch(stored or {}, body.preferences)
+        except ValueError as e:
+            await session.rollback()
+            raise validation_error(["body", "preferences"], str(e)) from None
+        if err := preferences_svc.validate_stored(merged):
+            await session.rollback()
+            raise validation_error(["body", "preferences"], err)
+        await session.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(preferences=merged)
+            .execution_options(synchronize_session=False)
+        )
+    await session.commit()
+    await session.refresh(user)
+    return {"user": me_out(user)}
+
+
 @router.post("/api/auth/change-password", status_code=204)
 async def change_password(
     body: ChangePasswordIn, request: Request, rt: RT, user: Viewer, session: DB, ctx: Audit
@@ -731,6 +768,7 @@ async def patch_user(
     await session.refresh(user)
     if bump:
         await rt.hub.close_user(user.id, WS_SESSION_RENEWED if user.id == me_.id else 4401)
+        operations_role_changed(rt, user.id)
     resp = JSONResponse(user_out(user))
     if bump and user.id == me_.id:
         request.state.renew_token = None
@@ -738,8 +776,25 @@ async def patch_user(
     return resp
 
 
+def operations_role_changed(rt: Any, user_id: int) -> None:
+    """[ops] A user's role / active state changed (after the commit): the live frames of their
+    operations use the new role at the next frame tick (`cancellable`, `result.available`)."""
+    ops = getattr(rt, "operations", None)
+    if ops is not None:
+        ops.role_changed(user_id)
+
+
 @router.delete("/api/users/{user_id}", status_code=204)
-async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+async def delete_user(
+    user_id: int,
+    me_: Admin,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    dashboards: Literal["delete", "transfer"] | None = None,  # [dash-D1]
+    to_user_id: int | None = None,
+    to_team_id: int | None = None,
+) -> Response:
     user = await session.get(User, user_id)
     if user is None:
         raise not_found("User")
@@ -747,10 +802,17 @@ async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit)
         raise ApiError(409, "last_admin", "You may not delete yourself")
     if _is_active_local_admin(user) and await _active_local_admins(session) <= 1:
         raise ApiError(409, "last_admin", "Cannot delete the last local admin")
+    # [dash-D1] personal dashboards: 409 user_has_dashboards without a choice (none: unchanged)
+    from netmon.dashboards.store import user_delete_dashboards
+
+    await user_delete_dashboards(session, rt, ctx, user, dashboards, to_user_id, to_team_id)
     await audit.record(
         session, ctx, "user.delete", _user_entity(user), audit.deleted(_user_values(user))
     )
     await session.delete(user)
     await session.commit()
     await rt.hub.close_user(user_id, 4401)
+    ops = getattr(rt, "operations", None)
+    if ops is not None:  # [ops] their rows cascaded: the live handles stop
+        ops.user_deleted(user_id)
     return Response(status_code=204)

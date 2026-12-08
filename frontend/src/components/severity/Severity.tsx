@@ -16,6 +16,8 @@ import {
 } from '../../api/severity';
 import type { SensorImpact } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
+import { useServerForm } from '../../hooks/serverForm';
+import { ServerChangeNotice } from '../ServerChangeNotice';
 import { useFeature } from '../../hooks/features';
 import { automaticSeverity } from '../../lib/severity';
 import { Popover, SeverityBars, SeverityTag, ToggleChip } from '../kit';
@@ -370,18 +372,21 @@ export function SeverityMappingEditor({ readOnly }: { readOnly?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useSeverityMapping();
-  const [draft, setDraft] = useState<SeverityMapping | null>(null);
+  // [1.9] the draft is never replaced by a refetch / another admin's save while it has unsaved
+  // rows (a notice offers the saved mapping); Save sends only the rows changed here
+  const form = useServerForm<{ m: SeverityMapping | null }>({ m: q.data?.mapping ?? null });
+  const draft = form.values.m;
+  const base = form.base.m;
+  const setDraft = (u: (d: SeverityMapping | null) => SeverityMapping | null) =>
+    form.setValues((x) => ({ m: u(x.m) }));
   const [confirm, setConfirm] = useState(false);
   const [inSubject, setInSubject] = useState(false);
   useEffect(() => {
-    if (q.data) {
-      setDraft(q.data.mapping);
-      setInSubject(!!q.data.severity_in_subject);
-    }
+    if (q.data) setInSubject(!!q.data.severity_in_subject);
   }, [q.data]);
   const onSaved = (key: string) => (r: Awaited<ReturnType<typeof severityApi.mapping>>) => {
+    form.reset({ m: r.mapping });
     qc.setQueryData(qkSeverity.mapping, r);
-    setDraft(r.mapping);
     // active alerts are re-classified: lists and counts follow (also via WS sensor.severity)
     void qc.invalidateQueries({ queryKey: ['dashboard'] });
     void qc.invalidateQueries({ queryKey: ['sensors'] });
@@ -411,13 +416,18 @@ export function SeverityMappingEditor({ readOnly }: { readOnly?: boolean }) {
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data || !draft) return <ErrorBox error={q.error} />;
   const diff = Object.fromEntries(
-    SEVERITY_MAPPING_KEYS.filter((k) => draft[k] !== q.data.mapping[k]).map((k) => [k, draft[k]]),
+    SEVERITY_MAPPING_KEYS.filter((k) => draft[k] !== (base ?? q.data.mapping)[k]).map((k) => [
+      k,
+      draft[k],
+    ]),
   ) as Partial<SeverityMapping>;
   const dirty = Object.keys(diff).length > 0;
   const atDefaults = SEVERITY_MAPPING_KEYS.every((k) => q.data.mapping[k] === q.data.defaults[k]);
   return (
     <div className="grid gap-3.5" data-testid="severity-mapping-card">
+      <ServerChangeNotice form={form} />
       <p className="m-0 text-sm text-ink-muted">{t('severity.mapping.intro')}</p>
+
       <SeverityMappingTable
         value={draft}
         defaults={q.data.defaults}

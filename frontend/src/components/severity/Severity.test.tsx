@@ -10,6 +10,7 @@ import { EventsPage } from '../../pages/EventsPage';
 import { DeviceSensorsCard } from '../../pages/DevicePage';
 import { DashboardPage } from '../../pages/Dashboard';
 import { authRoutes, mkSensor, mockFetch, Wrap, type Route } from '../../test/v13';
+import { mkOp, opsRoutes } from '../../test/opsFixtures';
 import type { SeverityMapping } from '../../api/severity';
 import type { Dashboard, Sensor } from '../../api/types';
 import { applySeverityToCache } from '../../lib/liveCache';
@@ -477,13 +478,9 @@ describe('[severity] sensors table and bulk bar', () => {
     mkSensor(1, 'Ping', { status: 'down', severity: 'critical' }),
     mkSensor(2, 'CPU', { status: 'up', severity: null }),
   ];
-  it('ON: a Severity column through the shared table; "Set severity…" posts bulk-severity', async () => {
+  it('ON: a Severity column through the shared table; "Set severity…" starts sensors.bulk_severity', async () => {
     const calls = mockFetch(
-      routes(true, (method, url) =>
-        method === 'POST' && url === '/api/sensors/bulk-severity'
-          ? { status: 200, body: { updated: 2 } }
-          : undefined,
-      ),
+      routes(true, opsRoutes(mkOp(51, 'sensors.bulk_severity', { counters: { updated: 2 } }))),
     );
     render(
       <Wrap auth>
@@ -506,14 +503,13 @@ describe('[severity] sensors table and bulk bar', () => {
     });
     fireEvent.change(within(dlg).getByTestId('bulk-severity-warning'), { target: { value: '' } });
     fireEvent.click(apply);
-    await waitFor(() =>
-      expect(calls.some((c) => c.url === '/api/sensors/bulk-severity')).toBe(true),
-    );
-    expect(calls.find((c) => c.url === '/api/sensors/bulk-severity')!.body).toEqual({
-      sensor_ids: [1, 2],
-      severity_down: 'major',
-      severity_warning: null,
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/operations')).toBe(true));
+    expect(calls.find((c) => c.url === '/api/operations')!.body).toMatchObject({
+      kind: 'sensors.bulk_severity',
+      params: { sensor_ids: [1, 2], severity_down: 'major', severity_warning: null },
     });
+    expect(calls.some((c) => c.url === '/api/sensors/bulk-severity')).toBe(false);
+    expect(await within(dlg).findByTestId('op-progress')).toBeTruthy();
   });
 
   it('OFF: no column, no bulk action', async () => {

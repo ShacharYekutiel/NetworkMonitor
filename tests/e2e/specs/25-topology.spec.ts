@@ -111,6 +111,15 @@ test('refresh: 3 device-device links (deduplicated, correct ifIndexes on both fa
 });
 
 test('map page renders nodes and the neighbour ghost; edge panel; screenshot', async ({ page }) => {
+  // [net-next] Loading and viewing the map never save the layout (only a drag, Save layout, Arrange or
+  // Reset do; 89-topology-layout covers those): no PUT/DELETE layout, the stored positions are unchanged.
+  const layoutWrites: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/topology/layout') && r.method() !== 'GET') layoutWrites.push(r.method());
+  });
+  const storedLayout = async () =>
+    Object.fromEntries((await api.get('/api/topology')).nodes.map((n: any) => [n.key, [n.x, n.y]]));
+  const before = await storedLayout();
   await loginViaApi(page, undefined, '/topology');
   const canvas = page.locator('main canvas').first();
   await expect(canvas).toBeVisible();
@@ -120,10 +129,11 @@ test('map page renders nodes and the neighbour ghost; edge panel; screenshot', a
   await expect(page.getByRole('button', { name: 'Add link' })).toBeVisible();
   await expect(page.getByText(/Include stale/)).toBeVisible();
   await showNeighbours(page); // the neighbour ghost (printer-3f) is drawn only when ticked
-  await page.waitForTimeout(1500); // force layout settles once (layoutAnimation false) + PUT layout
+  await page.waitForTimeout(1500); // force layout settles once (layoutAnimation false)
   await shot2b(page, 'topology-map-en');
-  // The admin's first render saves positions for every node.
-  await expect.poll(async () => (await api.get('/api/topology')).nodes.filter((n: any) => n.x === null).length, { timeout: 15_000 }).toBe(0);
+  // [net-next] The admin's first render shows the default arrangement but saves nothing.
+  expect(layoutWrites).toEqual([]);
+  expect(await storedLayout()).toEqual(before);
   // Dark mode screenshot.
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.evaluate(() => document.documentElement.classList.add('dark'));

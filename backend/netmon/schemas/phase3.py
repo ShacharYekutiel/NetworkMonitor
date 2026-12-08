@@ -94,7 +94,8 @@ class SshTestIn(_In):
 
 
 class BackupRunIn(_In):
-    device_ids: list[int] | None = Field(default=None, max_length=5000)
+    # [ops] no item ceiling (the run is asynchronous; the request body limit bounds it)
+    device_ids: list[int] | None = None
 
 
 class HostKeyAcceptIn(_In):

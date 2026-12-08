@@ -27,7 +27,9 @@ from zoneinfo import ZoneInfo
 
 from netmon.services import xlsx
 
-EXPORT_MAX_ROWS = 5000  # rows per file (data tables re-run their tool with this limit)
+# rows per file (data tables re-run their tool with this limit): the code default of the setting
+# `assistant_export_direct_max_rows` ([ops]); background files use `exports_assistant_max_rows`
+EXPORT_MAX_ROWS = 5000
 MAX_COLUMNS = 60
 FORMATS = ("xlsx", "csv")
 TABLE_REF_RE = re.compile(r"table/(\d{1,19})/(\d{1,10})")
@@ -534,15 +536,64 @@ class Export:
             return self.csv(), CSV_MEDIA_TYPE
         return self.xlsx(), xlsx.MEDIA_TYPE
 
+    def write(self, f: Any, fmt: str, chunk: int = 2000, tick: Any = None) -> None:
+        """[ops] The same file as `build`, written to the open binary file `f` in chunks
+        (background exports: bounded extra memory; the XLSX data sheet continues on "Data 2",
+        … past Excel's row limit). `tick()` is called after every chunk (disk checks).
+        Blocking: run it in a thread."""
+        if fmt == "csv":
+            from netmon.services.audit import BOM, csv_line
+
+            f.write((BOM + csv_line(list(self.columns))).encode("utf-8"))
+            for i in range(0, len(self.rows), chunk):
+                part = self.rows[i : i + chunk]
+                f.write("".join(csv_line([csv_value(v) for v in r]) for r in part).encode("utf-8"))
+                if tick is not None:
+                    tick()
+            tail = ["\r\n"] + [csv_line([f"# {k}", v]) for k, v in self.meta_rows()]
+            f.write("".join(tail).encode("utf-8"))
+            return
+        wb = xlsx.StreamWorkbook(
+            f,
+            ml("sheet_data", self.lang),
+            header=self.columns,
+            rtl=self.rtl,
+            title=ml("title_value", self.lang),
+            creator=self.username,
+            created=self.generated_at,
+        )
+        for i in range(0, len(self.rows), chunk):
+            wb.write_rows(self.rows[i : i + chunk])
+            if tick is not None:
+                tick()
+        wb.add_sheet(
+            xlsx.Sheet(
+                ml("sheet_about", self.lang),
+                self.meta_rows(),
+                header=False,
+                widths=[22, 90],
+                rtl=self.rtl,
+                wrap_columns=[1],
+                bold_columns=[0],
+            )
+        )
+        wb.close()
+
+    def media_type(self, fmt: str) -> str:
+        return CSV_MEDIA_TYPE if fmt == "csv" else xlsx.MEDIA_TYPE
+
 
 def data_export(
     rows_raw: Sequence[Mapping[str, Any]],
     *,
     tool: str,
     capped: bool,
+    max_rows: int = EXPORT_MAX_ROWS,
     **kw: Any,
 ) -> Export:
-    flat = [flatten(r) for r in rows_raw[:EXPORT_MAX_ROWS]]
+    """`max_rows`: [ops] the direct file's `assistant_export_direct_max_rows` or the background
+    file's `exports_assistant_max_rows` (settings)."""
+    flat = [flatten(r) for r in rows_raw[:max_rows]]
     keys = columns_of(flat)
     tz: ZoneInfo = kw["tz"]
     lang: str = kw["lang"]
@@ -552,18 +603,18 @@ def data_export(
         rows=rows,
         kind="data",
         tool=tool,
-        capped=capped or len(rows_raw) > EXPORT_MAX_ROWS,
+        capped=capped or len(rows_raw) > max_rows,
         **kw,
     )
 
 
-def shown_export(tbl: MdTable, **kw: Any) -> Export:
-    rows = [[shown_typed(c) for c in r] for r in tbl.rows[:EXPORT_MAX_ROWS]]
+def shown_export(tbl: MdTable, max_rows: int = EXPORT_MAX_ROWS, **kw: Any) -> Export:
+    rows = [[shown_typed(c) for c in r] for r in tbl.rows[:max_rows]]
     return Export(
         columns=list(tbl.header),
         rows=rows,
         kind="shown",
-        capped=len(tbl.rows) > EXPORT_MAX_ROWS,
+        capped=len(tbl.rows) > max_rows,
         **kw,
     )
 

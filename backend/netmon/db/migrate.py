@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from netmon.config import PACKAGE_DIR
@@ -63,6 +65,104 @@ def current_revision(sync_conn) -> str | None:  # type: ignore[no-untyped-def]
     return MigrationContext.configure(sync_conn).get_current_revision()
 
 
+class SchemaRevisionMismatch(RuntimeError):
+    """The database's recorded revision does not describe its schema (see `lineage_mismatch`)."""
+
+
+# [infra, 1.8.1 merge] Lineage markers: (migration file slug, table, column or None) — a schema
+# object that migration creates and its downgrade removes, so on a database of this chain it
+# exists exactly when the recorded revision reaches that migration. The infra line renumbers
+# its provisional migrations at every main merge (data-model § [infra-F0] Migration numbering):
+# a database stamped by an earlier numbering (e.g. `0038` = the old `0038_infra_sharepoint`,
+# which this chain calls `0038_infra_cluster`) would otherwise be "upgraded" past main's
+# migrations it never ran, silently. Slugs, not numbers: they survive the next renumbering.
+LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
+    ("config_mask_rev", "config_versions", "mask_rev"),  # 1.8.1
+    ("dropped_sources", "ingest_dropped_sources", None),  # 1.8.1
+    ("infra_teams", "teams", None),  # first infra migration
+    # [ops] 1.9.0 integration: `0042_operations` (was `0031` on the ops line; an ops test build
+    # stamped `0031` has no `teams` and has these, so it is refused as another numbering)
+    ("operations", "operations", None),
+    ("operations", "operation_failures", None),
+    ("operations", "operation_results", None),
+    ("operations", "discovery_profiles", "configured_by"),  # [ops-sched]
+    ("operations", "reports", "configured_by"),  # [ops-sched]
+)
+
+
+def _revision_by_slug(script: ScriptDirectory, slug: str) -> str | None:
+    for sc in script.walk_revisions():
+        name = Path(sc.path).name
+        if name.endswith(f"_{slug}.py") and name[:4].isdigit():
+            return sc.revision
+    return None
+
+
+def _marker_present(sync_conn, table: str, column: str | None) -> bool:  # type: ignore[no-untyped-def]
+    if column is None:
+        sql = "SELECT to_regclass(:t) IS NOT NULL"
+        return bool(sync_conn.execute(text(sql), {"t": f"public.{table}"}).scalar())
+    sql = (
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+        "AND table_name = :t AND column_name = :c)"
+    )
+    return bool(sync_conn.execute(text(sql), {"t": table, "c": column}).scalar())
+
+
+def lineage_mismatch(sync_conn, cfg: Config) -> str | None:  # type: ignore[no-untyped-def]
+    """[infra, 1.8.1 merge] None when the database's recorded revision agrees with its schema;
+    otherwise why not (the database was migrated by another numbering of the migrations). A
+    database without a version table, or at a revision these scripts do not know (a newer
+    release: `newer_database_revision`), is not judged here. Read-only."""
+    current = current_revision(sync_conn)
+    if current is None:
+        return None
+    script = ScriptDirectory.from_config(cfg)
+    try:
+        if script.get_revision(current) is None:
+            return None
+        reached = {r.revision for r in script.iterate_revisions(current, "base")}
+    except CommandError:
+        return None
+    wrong: list[str] = []
+    for slug, table, column in LINEAGE_MARKERS:
+        rev = _revision_by_slug(script, slug)
+        if rev is None:
+            continue
+        present = _marker_present(sync_conn, table, column)
+        if (rev in reached) != present:
+            obj = f"{table}.{column}" if column else f"table {table}"
+            state = "missing" if rev in reached else "present"
+            wrong.append(f"{obj} {state} (migration {rev}_{slug})")
+    if not wrong:
+        return None
+    return (
+        f"The database's schema revision {current} is unknown to this version: it is stamped "
+        f"{current} but its schema is not this version's {current} ({'; '.join(wrong)}). It was "
+        "migrated by another numbering of the migrations (e.g. an infra test build before its "
+        "migrations were renumbered). Nothing was changed. Recreate the database (docker compose "
+        "down -v, or a new empty database) or restore a dump made by this release line."
+    )
+
+
+def _refuse_mismatch(sync_conn, cfg: Config) -> None:  # type: ignore[no-untyped-def]
+    mismatch = lineage_mismatch(sync_conn, cfg)
+    if mismatch is not None:
+        log.error("%s", mismatch)
+        raise SchemaRevisionMismatch(mismatch)
+
+
+async def check_lineage(engine: AsyncEngine) -> None:
+    """[infra, 1.8.1 merge] Raise `SchemaRevisionMismatch` when the database was stamped by
+    another numbering of the migrations (`lineage_mismatch`). Read-only (catalog and
+    `alembic_version` reads, rolled back): start-up calls it before any step that may write,
+    the TimescaleDB extension update included, so a refused database is left exactly as it
+    was. Needs no TimescaleDB object, so it can run before the extension update."""
+    cfg = _alembic_config()
+    async with engine.connect() as conn:
+        await conn.run_sync(lambda sc: _refuse_mismatch(sc, cfg))
+
+
 async def db_revision(engine: AsyncEngine) -> str | None:
     async with engine.connect() as conn:
         return await conn.run_sync(current_revision)
@@ -77,12 +177,18 @@ async def run_migrations(
     a rollback (ops/sync.sh never restores the database automatically).
 
     [1.4.2] `secret_key` is handed to data migrations that encrypt / decrypt stored secrets
-    (0012). `target` (`netmon migrate --to REV`) upgrades or downgrades to that revision."""
+    (0012). `target` (`netmon migrate --to REV`) upgrades or downgrades to that revision.
+
+    [infra, 1.8.1 merge] Raises `SchemaRevisionMismatch` (nothing changed) when the recorded
+    revision does not describe the schema (`lineage_mismatch`): start-up fails loudly."""
     cfg = _alembic_config()
 
     def _upgrade(sync_conn) -> None:  # type: ignore[no-untyped-def]
         cfg.attributes["connection"] = sync_conn
         cfg.attributes["secret_key"] = secret_key
+        # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
+        # refused before anything runs (never half-migrated, never started on silently)
+        _refuse_mismatch(sync_conn, cfg)
         if target is not None:
             script = ScriptDirectory.from_config(cfg)
             current = current_revision(sync_conn)

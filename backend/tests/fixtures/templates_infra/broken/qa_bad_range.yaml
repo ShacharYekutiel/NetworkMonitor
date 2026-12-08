@@ -1,0 +1,29 @@
+# [infra QA] F0-Q1 broken fixture: a version range with an unknown operator
+# expected: supported_versions[0]: invalid version range: ~2
+schema: 2
+id: qa_bad_range
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_bad_range", he: "בדיקה שבורה qa_bad_range"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+coverage_date: "2026-12-01"
+supported_versions: ["~2"]
+queries:
+  - id: about
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: 8080
+    path: /api/about
+    extract:
+      - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}

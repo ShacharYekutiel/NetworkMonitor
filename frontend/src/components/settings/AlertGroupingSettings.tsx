@@ -1,13 +1,14 @@
 // [grouping] Settings → Alerts → "Alert grouping" (release 1.8.0): the global on / off (ON by
 // default), N, W (0 = no wait, with its cost), A, the default mode and the held-events switch.
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { GROUPING_MODES, type GroupingMode, type Settings } from '../../api/types';
 import { parseOverrideInt } from '../../lib/inherited';
 import { GROUPING_RANGE } from '../../lib/groupingOverride';
 import { cardAnchor } from '../../lib/settingsIndex';
-import { useSaveSettings } from '../features/common';
+import { useSettingsForm } from '../features/common';
+import { ServerChangeNotice } from '../ServerChangeNotice';
+
 import { Button, Card, Checkbox, ErrorBox, Field, Input, Notice, SegmentedControl } from '../ui';
 
 type Form = {
@@ -50,9 +51,9 @@ function Err({ on, text, hint }: { on: boolean; text: string; hint?: string }) {
 
 export function AlertGroupingCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
-  const [f, setF] = useState<Form>(() => groupingSettingsForm(settings));
-  useEffect(() => setF(groupingSettingsForm(settings)), [settings]);
-  const save = useSaveSettings();
+  const { form, save, submit } = useSettingsForm(settings, groupingSettingsForm);
+  const f = form.values;
+  const setF = form.setValues;
   const e = groupingSettingsErrors(f);
   const invalid = e.min || e.window || e.age;
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
@@ -64,16 +65,17 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (invalid) return;
-          save.mutate({
-            alert_grouping_enabled: f.enabled,
-            alert_grouping_min_sensors: Number(f.min),
-            alert_grouping_window_s: Number(f.window),
-            alert_grouping_join_max_age_h: Number(f.age),
-            alert_grouping_mode: f.mode,
-            alert_hold_events_enabled: f.holdEvents,
-          });
+          submit((v) => ({
+            alert_grouping_enabled: v.enabled,
+            alert_grouping_min_sensors: Number(v.min),
+            alert_grouping_window_s: Number(v.window),
+            alert_grouping_join_max_age_h: Number(v.age),
+            alert_grouping_mode: v.mode,
+            alert_hold_events_enabled: v.holdEvents,
+          }));
         }}
       >
+        <ServerChangeNotice form={form} />
         <div data-testid="alert-grouping-upgrade-notice">
           <Notice className="text-[13.5px]">{t('groupingSettings.upgradeNotice')}</Notice>
         </div>

@@ -23,6 +23,7 @@ from netmon.discovery.fingerprint import FINGERPRINT_PORTS, fingerprint_host
 from netmon.discovery.probe import HOST_TIMEOUT_S, ProbeResult, probe_host, resolve_hostname
 from netmon.discovery.serialize import ip_text, result_out
 from netmon.discovery.targets import HostTarget, expand_targets, rejected_reason
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.services import conn_profiles, secretbox
 from netmon.services import events as events_svc
 from netmon.services import settings as settings_svc
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("netmon.discovery")
 
-KEEP_SCANS = 20
 FINGERPRINT_BACKSTOP_S = 30.0
 SSH_ATTEMPT_S = 20.0  # [profiles] one SSH login attempt (connect, host key, auth)
 SSH_CONCURRENCY = 4  # [profiles] hosts in an SSH login check at a time, per scan
@@ -75,6 +75,7 @@ class _Scan:
     ssh_candidates: list[dict[str, Any]] = field(default_factory=list)
     profile_names: dict[int, str] = field(default_factory=dict)
     ssh_sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(SSH_CONCURRENCY))
+    op: Any = ops_hooks.NOOP  # [ops] the operation's handle (no-op when there is none)
 
     def counters(self) -> dict[str, int]:
         return {
@@ -142,9 +143,11 @@ class ScanRunner:
         created_by: int | None = None,
         baseline: bool = False,
         audit_ctx: Any = None,
+        op: Any = None,
     ) -> int:
         """Create the scan row (`running`) and start the task. Raises ScanRunningError, or
-        TargetError / TooManyHostsError for invalid targets."""
+        TargetError / TooManyHostsError for invalid targets. [ops] `op`: the operation's
+        handle; the caller discards it when this raises."""
         async with self._lock:
             if self.busy:
                 raise ScanRunningError(self.running_scan_id)
@@ -279,7 +282,11 @@ class ScanRunner:
                 total=len(hosts),
                 ssh_candidates=ssh_candidates,
                 profile_names=names,
+                op=ops_hooks.ensure(op),
             )
+            if scan.op:
+                scan.op.set_result(ops_hooks.result("discovery_scan", scan.id))
+                scan.op.on_cancel(lambda sid=scan.id: self.cancel(sid))
             self._current = scan
             self.last_started = row  # the row as created (status running), for the 202 response
             scan.task = asyncio.create_task(self._run(scan), name=f"netmon-scan-{scan.id}")
@@ -349,6 +356,23 @@ class ScanRunner:
             await self._finish(scan, status, error)
         except Exception:  # noqa: BLE001
             log.exception("Cannot finish discovery scan %s", scan.id)
+        await self._finish_op(scan, status, error)
+
+    async def _finish_op(self, scan: _Scan, status: str, error: str | None) -> None:
+        """[ops] completed -> succeeded, cancelled -> cancelled (a graceful stop's cancel is
+        stored as interrupted by the service), failed -> failed / subsystem."""
+        if scan.cancel:
+            status = "cancelled"
+        counters = {"found": scan.found, "new": scan.new}
+        scan.op.progress(scan.scanned, scan.total, counters=counters)
+        if status == "completed":
+            await ops_hooks.finish(scan.op, "succeeded", counters=counters)
+        elif status == "cancelled":
+            await ops_hooks.finish(scan.op, "cancelled", counters=counters)
+        else:
+            await ops_hooks.finish(
+                scan.op, "failed", error_code="subsystem", error=error, counters=counters
+            )
 
     async def _scan_hosts(self, scan: _Scan) -> None:
         loop = asyncio.get_running_loop()
@@ -605,6 +629,7 @@ class ScanRunner:
 
     # ------------------------------------------------------------------ progress
     def _publish_progress(self, scan: _Scan) -> None:
+        scan.op.progress(scan.scanned, scan.total, counters={"found": scan.found, "new": scan.new})
         self.rt.hub.broadcast(
             "discovery.progress",
             {"scan_id": scan.id, "status": "running", **scan.counters()},
@@ -711,9 +736,12 @@ class ScanRunner:
         except Exception:  # noqa: BLE001
             log.exception("Cannot prune discovery scans")
 
-    async def prune(self, keep: int = KEEP_SCANS) -> int:
-        """Delete all scans except the newest `keep` by id (never the running one)."""
+    async def prune(self, keep: int | None = None) -> int:
+        """Delete all scans except the newest `keep` by id (never the running one). [ops]
+        `keep` defaults to the setting `discovery_keep_scans` (was a fixed 20)."""
         async with self.rt.sessionmaker() as session:
+            if keep is None:
+                keep = int(await settings_svc.get(session, "discovery_keep_scans"))
             res = await session.execute(
                 text(
                     "DELETE FROM discovery_scans WHERE status <> 'running' AND id NOT IN "

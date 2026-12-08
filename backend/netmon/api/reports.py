@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, not_found
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.reports import compute
 from netmon.reports.data import SECTIONS
 from netmon.reports.scheduler import (
@@ -24,6 +25,7 @@ from netmon.reports.scheduler import (
     ReportService,
     report_dict,
     run_out,
+    run_params,
 )
 from netmon.schemas import _email
 from netmon.services import audit, settings_p3c
@@ -279,7 +281,7 @@ async def _name_taken(session: DB, name: str, exclude: int | None = None) -> boo
 
 
 @router.post("/api/reports", status_code=201)
-async def create_report(body: ReportIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+async def create_report(body: ReportIn, user: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     defaults = {
         "name": None,
         "enabled": True,
@@ -306,6 +308,7 @@ async def create_report(body: ReportIn, _: Admin, rt: RT, session: DB, ctx: Audi
         )
     r["next_run_at"] = await _next_run(session, rt, r)
     rid = (await session.execute(text(INSERT_SQL), r)).scalar_one()
+    await ops_hooks.set_configured_by(session, "reports", rid, user.id)  # [ops-sched]
     await audit.record(
         session,
         ctx,
@@ -389,7 +392,7 @@ class ResendIn(BaseModel):
 
 @router.post("/api/reports/runs/{run_id}/resend", status_code=202)
 async def resend(
-    run_id: int, _: Admin, rt: RT, session: DB, ctx: Audit, body: ResendIn | None = None
+    run_id: int, user: Admin, rt: RT, session: DB, ctx: Audit, body: ResendIn | None = None
 ) -> dict:
     r = await _run_row(session, run_id, ", html")
     if r.status == "running":
@@ -403,6 +406,7 @@ async def resend(
             raise ApiError(422, "validation_error", f"invalid target {t!r}")
     if not targets:
         raise ApiError(422, "validation_error", "Nothing to resend (no failed deliveries)")
+    await ops_hooks.check_limit(rt, user.id)  # [ops] before the audit row
     await audit.record(
         session,
         ctx,
@@ -411,8 +415,20 @@ async def resend(
         {"targets": [None, targets]},
     )
     await session.commit()
-    await _svc(rt).resend(run_id, targets)
-    return run_out(r)
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="report.resend",
+        params={"report_name": r.report_name, "targets": len(targets)},
+        target=ops_hooks.target("report_run", run_id, r.report_name),
+        result=ops_hooks.result("report_run", run_id),
+    )
+    try:
+        await _svc(rt).resend(run_id, targets, op=op)
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**run_out(r), "operation_id": ops_hooks.op_id(op)}
 
 
 @router.get("/api/reports/{report_id}")
@@ -423,7 +439,7 @@ async def get_report(report_id: int, _: Viewer, session: DB) -> dict:
 
 @router.patch("/api/reports/{report_id}")
 async def patch_report(
-    report_id: int, body: ReportIn, _: Admin, rt: RT, session: DB, ctx: Audit
+    report_id: int, body: ReportIn, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     row = await _get(session, report_id)
     current = report_dict(row)
@@ -450,6 +466,8 @@ async def patch_report(
         ),
         r,
     )
+    if body.model_fields_set & {"schedule", "weekday", "month_day", "send_time", "enabled"}:
+        await ops_hooks.set_configured_by(session, "reports", report_id, user.id)  # [ops-sched]
     changes = audit.diff(_audit_values(current), _audit_values(r))
     if changes:
         await audit.record(
@@ -508,10 +526,18 @@ async def _period(session: DB, rt: RT, schedule: str, body: RunIn) -> tuple[date
 async def run_report(
     report_id: int, user: Admin, rt: RT, session: DB, ctx: Audit, body: RunIn | None = None
 ) -> dict:
-    body = body or RunIn()
+    out, _op = await start_report_run(rt, session, user, ctx, report_id, body or RunIn())
+    return out
+
+
+async def start_report_run(
+    rt: Any, session: Any, user: Any, ctx: Any, report_id: int, body: RunIn, *, strict: bool = False
+) -> tuple[dict, Any]:
+    """[ops] "Run now" of a report (route and "Run again": the same period and `send`)."""
     row = await _get(session, report_id)
     rep = report_dict(row)
     start, end = await _period(session, rt, rep["schedule"], body)
+    await ops_hooks.check_limit(rt, user.id)  # [ops] before the audit row
     await audit.record(
         session,
         ctx,
@@ -520,10 +546,29 @@ async def run_report(
         {"send": [None, body.send]},
     )
     await session.commit()
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="report.run",
+        params=run_params(rep, start, end, body.send),
+        target=ops_hooks.target("report", report_id, rep["name"]),
+        input={
+            "report_id": report_id,
+            "send": body.send,
+            "period_start": iso(start),
+            "period_end": iso(end),
+        },
+        strict=strict,
+    )
     try:
-        return await _svc(rt).start_run(rep, start, end, "manual", body.send, user.username)
+        out = await _svc(rt).start_run(rep, start, end, "manual", body.send, user.username, op=op)
     except ReportBusy:
+        await ops_hooks.discard(op)
         raise ApiError(409, "report_running", "This report is already running") from None
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**out, "operation_id": ops_hooks.op_id(op)}, op
 
 
 class PreviewIn(BaseModel):
@@ -559,4 +604,15 @@ async def preview(body: PreviewIn, user: Admin, rt: RT, session: DB) -> dict:
         RunIn(period_start=body.period_start, period_end=body.period_end),
     )
     await session.commit()
-    return await _svc(rt).start_run(r, start, end, "manual", False, user.username)
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="report.preview",
+        params={"period_start": iso(start), "period_end": iso(end)},
+    )
+    try:
+        out = await _svc(rt).start_run(r, start, end, "manual", False, user.username, op=op)
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**out, "operation_id": ops_hooks.op_id(op)}

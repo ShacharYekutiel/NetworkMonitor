@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints } from '../../api/endpoints';
 import type { EventRule, FeatureName, Settings, SettingsInput } from '../../api/types';
@@ -12,7 +12,11 @@ import {
   featureSettingKey,
   featureStatus,
 } from '../../lib/features';
-import { useToast } from '../toast';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from '../operations/OperationDialog';
 import { Button, Card, Checkbox, cx, ErrorBox, Modal } from '../ui';
 import { FeatureSection, useSaveSettings, Toggle } from './common';
 import { useIngestStatus } from './IngestStatus';
@@ -118,7 +122,7 @@ function Phase3Lines({ name, on }: { name: FeatureName; on: boolean }) {
 }
 
 /** Dialog after turning Event alerts on: enable the (seeded, disabled) built-in rules in one click. */
-function BuiltinRulesDialog({
+export function BuiltinRulesDialog({
   rules,
   onClose,
   backup,
@@ -130,17 +134,20 @@ function BuiltinRulesDialog({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
+  // The dialog is mounted before the rules are known (rules = []) and gets them later: every rule
+  // is preselected when a new set of rules arrives. Done while rendering (not in an effect, which
+  // would leave a frame with nothing ticked); the operator's later changes stay, also when the
+  // parent passes the same rules again.
+  const ruleKey = rules.map((r) => r.id).join(',');
   const [sel, setSel] = useState<number[]>(() => rules.map((r) => r.id));
-  const m = useMutation({
-    mutationFn: async () => {
-      for (const id of sel) await endpoints.updateEventRule(id, { enabled: true });
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['event-rules'] });
-      toast.push('success', t('features.builtinEnabled'));
-      onClose();
-    },
+  const [selFor, setSelFor] = useState(ruleKey);
+  if (selFor !== ruleKey) {
+    setSelFor(ruleKey);
+    setSel(rules.map((r) => r.id));
+  }
+  // [ops] one event_rules.enable_many operation instead of one request per rule
+  const m = useOperationDialog(rules.length > 0, () => {
+    void qc.invalidateQueries({ queryKey: ['event-rules'] });
   });
   return (
     <Modal
@@ -148,35 +155,47 @@ function BuiltinRulesDialog({
       onClose={onClose}
       title={backup ? t('features.backupBuiltinTitle') : t('features.builtinTitle')}
       footer={
-        <>
-          <Button onClick={onClose}>{t('features.builtinLater')}</Button>
-          <Button
-            variant="primary"
-            busy={m.isPending}
-            disabled={!sel.length}
-            onClick={() => m.mutate()}
-          >
-            {t('features.builtinEnable')}
-          </Button>
-        </>
+        m.op ? (
+          <DialogProgressFooter onClose={onClose} />
+        ) : (
+          <>
+            <Button onClick={onClose}>{t('features.builtinLater')}</Button>
+            <Button
+              variant="primary"
+              busy={m.pending}
+              disabled={!sel.length}
+              onClick={() => m.run('event_rules.enable_many', { rule_ids: sel, enabled: true })}
+            >
+              {t('features.builtinEnable')}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="space-y-3" data-testid="builtin-rules-dialog">
-        <p className="text-sm">
-          {backup ? t('features.backupBuiltinText') : t('features.builtinText')}
-        </p>
-        <div className="flex flex-col gap-1.5">
-          {rules.map((r) => (
-            <Checkbox
-              key={r.id}
-              label={r.name}
-              checked={sel.includes(r.id)}
-              onChange={(v) => setSel((s) => (v ? [...s, r.id] : s.filter((x) => x !== r.id)))}
-            />
-          ))}
+      {m.op ? (
+        <DialogProgress
+          dialog={m}
+          onClose={onClose}
+          resultText={() => t('features.builtinEnabled')}
+        />
+      ) : (
+        <div className="space-y-3" data-testid="builtin-rules-dialog">
+          <p className="text-sm">
+            {backup ? t('features.backupBuiltinText') : t('features.builtinText')}
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {rules.map((r) => (
+              <Checkbox
+                key={r.id}
+                label={r.name}
+                checked={sel.includes(r.id)}
+                onChange={(v) => setSel((s) => (v ? [...s, r.id] : s.filter((x) => x !== r.id)))}
+              />
+            ))}
+          </div>
+          <ErrorBox error={m.shownError} />
         </div>
-        <ErrorBox error={m.error} />
-      </div>
+      )}
     </Modal>
   );
 }

@@ -135,7 +135,8 @@ async def test_backup_versions_diff_search_export(
     assert st["eligible"] and st["driver"] == "hpe_comware" and st["driver_source"] == "override"
     await wait_for(lambda: sensor(admin, did), 20)  # auto-created for eligible devices
     r = await admin.post(f"/api/devices/{did}/config/backup")
-    assert r.status_code == 202 and r.json() == {"queued": 1}
+    assert r.status_code == 202 and r.json()["queued"] == 1
+    assert set(r.json()) == {"queued", "operation_id"}  # [ops] the one additive field
     await wait_for(lambda: _result(admin, did, "ok"), 20)
     st = await status(admin, did)
     assert st["versions"] == 1 and st["last_trigger"] == "manual"

@@ -712,13 +712,9 @@ describe('[grouping] rule form and settings', () => {
     expect(box.textContent).toContain('A window of 0 sends at once');
     fireEvent.click(screen.getByTestId('alert-grouping-save'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    // [1.9] only the changed key (the others keep the stored / default value)
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
-      alert_grouping_enabled: true,
-      alert_grouping_min_sensors: 3,
       alert_grouping_window_s: 0,
-      alert_grouping_join_max_age_h: 24,
-      alert_grouping_mode: 'wait',
-      alert_hold_events_enabled: true,
     });
   });
 });

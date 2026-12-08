@@ -72,7 +72,8 @@ class BulkEventNoiseIn(BaseModel):
     """POST /api/sensors/bulk-event-noise"""
 
     model_config = ConfigDict(extra="forbid")
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting)
+    sensor_ids: list[int] = Field(min_length=1)
     event_noise: EventNoiseIn
 
     @model_validator(mode="after")

@@ -35,6 +35,11 @@ not to send, per channel; summary; channel last send / last error) are specified
 [§ Notification send log](#notif-log-notification-send-log).
 Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
 backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
+Items marked **[ops]** (My operations: the operations panel, server-side bulk actions, background exports;
+migration `0042`, provisional) are specified in [§ My operations](#ops-my-operations).
+**Cross-reference (infrastructure line, branch `infra`; not yet released):** items marked **[teams-T]** (teams),
+**[dash-D1]** (dashboard builder; it **changes the shared `/ws` contract additively**, see § [dash-D1] WebSocket) and
+**[infra-F0]** (infrastructure foundations) are specified at the end of this file.
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -196,6 +201,7 @@ type Channel = { key: string; unit: string; warning_min: number | null; warning_
 type Sensor = { id: number; device_id: number; device_name: string; group_id: number;
   name: string; type: SensorType; config: Record<string, unknown>; interval_s: number;
   enabled: boolean; status: Status; status_message: string;
+  status_message_l10n?: L10n | null;   // ONTAP 9.12.1P5 round, finding 8: infra sensors only (below)
   last_check_at: string | null; last_status_change_at: string | null;
   primary_channel: string; channels: Channel[]; sort_order: number;
   created_at: string; updated_at: string };
@@ -207,6 +213,9 @@ type Event = { id: number; time: string; kind: "status_change" | "notification" 
   sensor_id: number | null; device_id: number | null; group_id: number | null;
   sensor_name: string | null; device_name: string | null;
   old_status: Status | null; new_status: Status | null; message: string };
+// `kind` = every value of data-model `events_kind_check`; later phases add values in their "Type changes"
+// tables (e.g. [infra-S2] `"infra_vendor_event"`). Clients and consumers (filters, rules, exports,
+// forwarding) treat an unknown kind generically: shown as text, never an error.
 
 type CheckResult = { ok: boolean;          // false = the check failed (timeout, refused, ...)
   status: Status; message: string; duration_ms: number; checked_at: string;
@@ -278,6 +287,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
 | `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
+| `PATCH /api/auth/me/preferences` | viewer | **[1.9]** `{"preferences": {...}}`: a JSON merge patch of the caller's preferences (object values merge field by field), see [§ Account UI preferences](#prefs-account-ui-preferences) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -323,7 +333,7 @@ call; see [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
 | `GET /api/groups` | viewer | Query: `parent_id` (int, or `root`). Omitted = all groups. | Page of `Group`, sorted by `sort_order, name` |
 | `POST /api/groups` | admin | `{"name":"Branch TLV","parent_id":1,"description":"","snmp_credentials":null,"sort_order":0}` (only `name` is required) | `201 Group` |
 | `GET /api/groups/{id}` | viewer | — | `Group` |
-| `PATCH /api/groups/{id}` | admin | Subset of the create fields. `"snmp_credentials": null` = inherit. | `Group`. Can return `400 group_cycle`. |
+| `PATCH /api/groups/{id}` | admin | Subset of the create fields. `"snmp_credentials": null` = inherit. | `Group` **+ `warnings: MoveWarning[]`** ([infra-S7], [§ tree-move](#tree-move-moving-devices-and-groups)). Can return `400 group_cycle`. |
 | `DELETE /api/groups/{id}` | admin | — | `204`. **Cascades** to child groups, devices and sensors. The UI must confirm first. |
 
 ### Devices
@@ -333,7 +343,7 @@ call; see [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
 | `GET /api/devices` | viewer | Query: `group_id`, `status`, `q` (an ILIKE match on name or host) | Page of `Device`, sorted by `name` |
 | `POST /api/devices` | admin | See below | `201 Device` |
 | `GET /api/devices/{id}` | viewer | — | `Device` |
-| `PATCH /api/devices/{id}` | admin | Subset of the create fields. `"enabled": false` pauses all of its sensors. | `Device` |
+| `PATCH /api/devices/{id}` | admin | Subset of the create fields. `"enabled": false` pauses all of its sensors. | `Device` **+ `warnings: MoveWarning[]`** ([infra-S7], [§ tree-move](#tree-move-moving-devices-and-groups)) |
 | `DELETE /api/devices/{id}` | admin | — | `204` (cascades to its sensors) |
 | `GET /api/devices/{id}/snmp/interfaces` | admin | — | See below. A timeout or auth failure → `502 snmp_error`. |
 | **[1.3]** `GET /api/devices/{id}/ports.csv` | viewer | — | Ports × connected MACs as CSV ([§ 1.3](#13-release-13-contract)) |
@@ -590,11 +600,12 @@ The `Settings` shape:
 | `event.created` | `Event` | After an event is written |
 | `device.status` | `{"id":3,"status":"down","status_counts":StatusCounts}` | The device's rollup status or counts changed |
 | `group.status` | `{"id":1,"status":"down","status_counts":StatusCounts}` | Sent for every ancestor group whose rollup changed |
-| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. |
+| `config.changed` | `{"entity":"group"\|"device"\|"sensor"\|"alert_rule"\|"notification_channel"\|"discovery_profile","id":7,"action":"created"\|"updated"\|"deleted"}` | After any successful mutation through the API. The client should invalidate its queries (e.g. `/api/tree`). **[2a]** adds `discovery_profile`. **[1.9]** adds `{"entity":"settings","id":0,"action":"updated"}` after a `PUT /api/settings` that changed a value (open Settings pages refetch; a form with unsaved edits keeps them and shows "another admin saved"). |
 | **[2a]** `discovery.progress` | see [Discovery WS messages](#discovery-websocket-messages) | **Admins only** |
 | **[2a]** `discovery.result` | see below | **Admins only** |
 | **[2a]** `discovery.finished` | see below | **Admins only** |
 | `pong` | `{}` | Reply to the client's `ping` |
+| **[ws-burst]** `resync` | `{"reason":"overflow","dropped":512}` | Frames for this socket were dropped (see [Outbox, coalescing and `resync`](#ws-burst-outbox-coalescing-and-resync)). The client refetches everything it shows. Only to the socket concerned |
 
 **Client → server:** `{"type":"ping"}`. Anything else is ignored.
 
@@ -603,7 +614,52 @@ The `Settings` shape:
 - The server sends WS ping frames every 30 s.
 - On close the client reconnects with backoff (1 s, 2 s, 5 s, then 10 s max), except after 4401, which sends it
   to login.
-- After a reconnect the client refetches `/api/tree` and `/api/dashboard`.
+- After a reconnect the client refetches `/api/tree` and `/api/dashboard`. **[ws-burst]** It refetches every
+  live query it shows (tree, dashboard, devices, sensors, events, incidents, logs, …), as on `resync`.
+
+#### [ws-burst] Outbox, coalescing and `resync`
+
+Improvement of existing behaviour (no toggle). Every socket has its own outbox: frames wait there until the
+socket has taken the previous one. Before, a socket with 1 000 waiting frames was closed with **1008** — frames
+broadcast in one event-loop tick cannot drain, so a dependency cascade of more than 500 child sensors (one
+`sensor.update` and one `event.created` each) closed every open screen.
+
+- **Coalescing.** These frame types carry the whole latest state of one entity; while a frame of the same type
+  and entity still waits in the outbox, a new one **replaces it** (latest wins). It takes the waiting frame's
+  place when only state frames were queued after that one; when any other frame (an event, a reply) was queued
+  after it, the waiting frame is removed and the new one queued at the end. So a newer state never overtakes an
+  event sent before it (`sensor.ack`, `event.created` with its severity): every state frame arrives between the
+  same two events it was sent between:
+
+  | type | entity key | why it may be coalesced |
+  |---|---|---|
+  | `sensor.update` | `data.id` | full status, message, last check and channel values. `status_changed` stays `true` (with that frame's `ts`) when the later frame did not change the status again |
+  | `device.status`, `group.status` | `data.id` | full rollup status and counts |
+  | `sensor.severity` | `data.id` | the current severity |
+  | `sensor.pending` | `data.id` | the current pending notification (or `null`) |
+  | `device_incident.updated` | `data.id` | the whole incident; clients refetch it anyway |
+  | `config_backup.update` | `data.device_id` | the device's whole backup status |
+  | `discovery.progress` | `data.scan_id` | absolute counters of the scan |
+
+  Every other frame is an event in itself and is never coalesced or reordered: `event.created`, `event.updated`,
+  `sensor.ack` (an acknowledge is an action of a person), `config.changed`, `maintenance.changed` (entered / left
+  lists), `topology.*`, `ports.updated`, `discovery.result` / `discovery.finished`, the `*.batch` / `syslog.repeats`
+  log frames, `assistant.*`, `notification_log.created`, the replies (`hello`, `pong`, `subscribed`) and the rest.
+- **Bound.** At most `ws_queue_max_frames` (setting, default 10 000) frames wait per socket. When one more does
+  not fit, the socket is **not** closed: the waiting coalescable frames are dropped; if the events left would
+  still fill more than half the outbox they are dropped as well (so overflows are at least half an outbox apart
+  and never rescan a full outbox frame after frame); then one `resync` frame is queued behind what is kept, and
+  the new frame after it. A socket never has more than one `resync` waiting, and never more than
+  `ws_queue_max_frames` + 1 frames. Nothing is dropped without a `resync` arriving after it.
+- **`resync` on the client:** refetch every live query it shows (not one-off probes, previews or searches the user
+  ran), mark the view as catching up ("Catching up…" next to the connection state) until the refetch is done. A
+  burst of `resync` frames costs at most one refetch plus one more. Frames after the `resync` are applied as
+  usual. A client that does not know `resync` ignores it (older clients: the next reconnect refetches).
+- **Stuck consumer.** A send to one socket that makes no progress for `ws_send_timeout_s` (setting, default
+  30 s) closes that socket with **1008**; the client reconnects (back-off above) and refetches.
+- Routing is unchanged: a frame reaches exactly the sockets it reached before (admin-only, per user, topics).
+  `resync` goes only to the socket whose outbox overflowed and carries no data of any entity.
+- Kiosk sockets (`/ws/kiosk`) have no outbox: they get the debounced `kiosk.refresh` as before.
 
 ---
 
@@ -672,6 +728,7 @@ type ApplyTemplateResult = { device_id: number; template_id: string;
   created: { sensor_id: number; name: string; type: SensorType }[];
   skipped: { name: string; type: SensorType;
              reason: "exists" | "probe_failed" | "snmp_error" | "max_reached" | "no_rows"; message: string }[] };
+// [next] + truncated_tables: {oid, max_rows}[] (see "[next] Configurable ceilings")
 
 type TelegramChannelConfig = { bot_token: null; bot_token_set: boolean; chat_id: string;
   parse_mode: "HTML" | null; disable_notification: boolean };
@@ -961,8 +1018,12 @@ Response `200`:
                  "sensors_skipped": [ { "name": "Disk /volume1", "type": "snmp_disk", "reason": "probe_failed",
                                         "message": "Storage '/volume1' not found" } ] } ],
   "errors": [ { "result_id": 815, "code": "device_exists", "message": "A device with this host already exists",
-                "device_id": 4 } ] }
+                "device_id": 4 } ],
+  "warnings": [] }
 ```
+
+**[infra-S7]** `warnings: MoveWarning[]` as for the moves ([§ tree-move](#tree-move-moving-devices-and-groups)); the
+created devices have no binding yet, so it is `[]` today.
 
 `errors[].code` ∈ `not_found`, `device_exists`, `internal_error`; `device_id` is null except for `device_exists`.
 For an unexpected failure the `message` is the fixed text `Internal error` (details only in the server log);
@@ -1977,7 +2038,7 @@ type BackupRunnerStatus = { running: number; queued: number; concurrency: number
 | `GET /api/config-backups/status` | viewer | — | `BackupRunnerStatus` |
 | `POST /api/config-backups/run` | admin | `{"device_ids": [3, 4]}` or `{}` (all eligible) | `202 {"queued": 24}`; audited `config.backup_all` |
 | `GET /api/config-backups/search` | admin | Query `q` (2–200 chars), `regex` (bool), `group_id`, `all_versions` (bool), `since`, `until` | `{"items": [{"device_id": 3, "device_name": "sw1", "version_id": 88, "collected_at": "…", "matches": [{"line": 120, "text": " vlan 20"}], "more": false}], "truncated": false}` (≤ 200 devices, ≤ 20 lines each); `422` invalid regex |
-| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export` |
+| `GET /api/config-backups/export.zip` | admin | Query `group_id` | `200 application/zip` streamed, `Content-Disposition: attachment; filename="netmon-configs-<yyyymmdd-hhmm>.zip"`, one `<device name>.cfg` per device (latest; names sanitised, duplicates suffixed `-<id>`); audited `config.export`. **[ops]/[next]** At most `config_export_direct_max_devices` devices (setting, default 2000, 1–10 000, by name; § [ops] settings: the ZIP is built in memory, so the max is the measured safe size; more devices: the background `export.config_zip`); when there are more, the export says so: header `X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices"), `devices_total` in the audit entry and a `system` event (see "[next] Configurable ceilings") |
 | `GET /api/devices/{id}/config` | viewer | — | `BackupStatus` |
 | `POST /api/devices/{id}/config/backup` | admin | — | `202 {"queued": 1}`; `409 backup_running` (merged); `400` with `details: [{"reason": "no_credentials"}]` when not eligible |
 | `GET /api/devices/{id}/config/versions` | viewer | `page`, `page_size` | page of `ConfigVersion`, newest first |
@@ -2244,6 +2305,7 @@ except the preparation endpoints listed in data-model § [3b] Feature toggles; a
 | HTTP | code | When / `message` (en; he in i18n) |
 |---|---|---|
 | 422 | `assistant_test_required` | Enabling (or changing a connection field while ON) without a valid `test_id`: "Run a successful Test connection first" |
+| 422 | `credentials_required_for_endpoint_change` | An endpoint URL changed while stored credentials are kept (rule under "[3b] Assistant settings, test, certificate"); `details: [{"loc": ["body", "<field>"], "msg"}]`, field names only |
 | 422 | `feature_dependency` | `assistant` ON while `audit` is OFF, or `audit` OFF while `assistant` is ON (`details: [{"feature": "assistant", "requires": "audit"}]`) |
 | 409 | `feature_idle` | AI feature ON but a dependency is missing (see above) |
 | 409 | `assistant_busy` | This user already has a running question (`details: [{"message_id": 340}]`) |
@@ -2354,15 +2416,69 @@ type AssistantTestResult = { ok: boolean; test_id: string | null; expires_at: st
 | Method & path | Request | Response |
 |---|---|---|
 | `GET /api/assistant/settings` | — | `AssistantSettings` (allowed while OFF) |
-| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
-| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
+| `PUT /api/assistant/settings` | partial `AssistantSettings` writable fields + optional `"enabled": bool`, `"test_id": string` (secret rules for `secret_access_key` (≤ 256) and `session_token` (≤ 4096, base64 characters; whitespace removed): omitted/null keeps, `""` clears, string replaces; both stored encrypted, audited only as changed) | `AssistantSettings`; `422` validation; `422 credentials_required_for_endpoint_change` (rule below; checked before `assistant_test_required`); `422 assistant_test_required`; `422 feature_dependency`; audited `assistant.settings_update` (+ `feature.enable|disable`) |
+| `POST /api/assistant/test` | `{"settings": <partial writable fields, optional>}` merged over stored | `200 AssistantTestResult` (also when `ok` is false — the step carries the code); `422 credentials_required_for_endpoint_change` when `settings` carry an endpoint URL that is not saved (rule below; nothing is sent); `429 rate_limited` (10 per admin per 10 min); audited `assistant.test` |
 | `POST /api/assistant/cert` | `multipart/form-data`: `file` (PEM cert[+chain] or `.pfx`/`.p12`, ≤ 64 KiB), `key` (PEM, optional with PEM), `password` (optional) | `200 CertInfo`; `422 invalid_certificate` / `invalid_private_key` / `key_mismatch`; audited `assistant.cert_upload` (metadata) — refused `409 conflict` when host files are configured |
 | `DELETE /api/assistant/cert` | — | `204`; `409 conflict` while `assistant` is ON with `auth_mode = roles_anywhere`; audited |
 | `POST /api/assistant/cert/csr` | `{"common_name": "netmonitor-bedrock.example.net", "key_type": "rsa" \| "ec", "key_size": 2048 \| 3072 \| 4096 \| 256 \| 384 \| null, "organization": null, "organizational_unit": null}` | `200 {"subject", "created_at", "pem"}` — key generated and kept on the server (encrypted, never returned); replaces a pending CSR; `409 conflict` with host files; audited `assistant.csr_create`. Then `POST /api/assistant/cert` with only `file` (the issued certificate) uses the pending key (`422 key_mismatch` when it does not match) and clears the CSR |
 | `GET /api/assistant/cert/csr` | — | `200 application/pkcs10` (`attachment; filename="netmonitor-bedrock.csr"`); `404` when none |
 | `DELETE /api/assistant/cert/csr` | — | `204` (discard the pending CSR and its key); audited `assistant.csr_delete` |
-| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}` |
+| `POST /api/assistant/models` | `{"settings": <partial, optional>}` | `200 {"items": [{"id": "eu.anthropic.claude-…", "name": "…", "kind": "inference_profile" \| "foundation_model", "streaming": true, "status": "ACTIVE"}], "error": null}` (Anthropic only); on failure `200 {"items": [], "error": {"code", "message"}}`; `422 credentials_required_for_endpoint_change` as for the test |
 | `GET /api/assistant/status` | — (409 while `assistant` is OFF) | `{"state", "state_error", "tools": [{"name": "search_syslog", "available": false, "reason": "feature_off:syslog"}], "features": [{"name": "ai_correlation", "enabled": true, "idle_reason": null, "status_line": "2 open incidents"}], "me": {"questions_today": 3, "daily_limit": 50, "running_message_id": null}, "month": UsageMonthSummary, "chat_models": ChatModel[] /* = chat_models_effective */, "default_model_id": "us.anthropic…" \| null}` |
+
+**Endpoint change → stored credentials entered again (owner decision, as for AWS connections in 1.9.0).** Stored
+credentials are never used against an endpoint URL that was not saved together with them: the requests signed with
+them (Bedrock calls, Roles Anywhere `CreateSession`, Knowledge Base `Retrieve`) and the session token reach the
+endpoint, and a signed request can be replayed to AWS within its validity window. So an admin without the key must
+not be able to point an endpoint at their own host. `PUT /api/assistant/settings`, `POST /api/assistant/test` and
+`POST /api/assistant/models` answer `422 credentials_required_for_endpoint_change` when
+- `endpoint_url`, `control_endpoint_url` or `ra_endpoint_url` is **added or changed** (compared case-insensitively
+  without a trailing slash), or `auth_mode` changes to one that uses stored material it did not use before while
+  any endpoint URL (the Knowledge Base `endpoint_url` included) is configured, **and**
+- the auth mode uses stored material that the request does not enter again: `access_key` → `secret_access_key`
+  (when stored) and `session_token` (when stored; `""` clears it, which also satisfies the rule);
+  `roles_anywhere` → the uploaded certificate key (`certificate`) and a pending CSR key (`csr`). These cannot travel
+  in a `PUT`: delete the certificate (or the CSR), save the endpoint change, then upload the certificate and its key
+  again (or generate a new CSR).
+
+`PUT /api/assistant/knowledge` and `POST /api/assistant/knowledge/test` apply the same rule to the Knowledge Base
+`endpoint_url` (added or changed) with the material of the assistant connection: they accept the write-only
+`secret_access_key` and `session_token`, which must equal the stored ones (never stored or audited by these
+endpoints); `certificate` / `csr` as above.
+
+`message` names the fields to enter again; `details: [{"loc": ["body", "<field>"], "msg": "<what to do>"}]`, field
+names only, never values. Removing endpoint URLs only (back to the AWS defaults) never needs re-entry.
+`default_chain` has no stored material and is not affected, nor are host certificate files
+(`NETMON_AWS_RA_*_FILE`). A test whose `settings` carry their own `secret_access_key` (and `session_token` when one
+is stored) is not affected.
+
+**[1.9] `default_chain` endpoint overrides are audited, not blocked (owner decision 6).** In `default_chain` the
+server's own credentials (environment / container credentials / EC2 IMDSv2) sign the requests sent to the endpoint
+overrides, so an override change redirects the host's credentials without any re-entry. Every
+`PUT /api/assistant/settings` or `PUT /api/assistant/knowledge` that adds, changes or removes `endpoint_url`,
+`control_endpoint_url`, `ra_endpoint_url` or the Knowledge Base `endpoint_url` (compared as above) while the
+resulting `auth_mode` is `default_chain` — and a switch INTO `default_chain` while any of them is configured —
+writes one extra audit row `assistant.endpoint_override_change` (entity `assistant` / `connection` or
+`knowledge_base`, `reason: "default_chain_endpoint_override"`) in the same transaction:
+`changes: {"<key>": [old_host, new_host], "auth_mode": [old, "default_chain"] /* on a switch only */, "note": [null,
+"<explanation>"]}`, keys `endpoint_url` / `control_endpoint_url` / `ra_endpoint_url` / `kb.endpoint_url`; on a switch
+every configured override is listed. Hosts are `scheme://host[:port]` only (lower case), never a path, query, user
+info, credential or token. No row when no override changed (unrelated saves, the same URL in other case / with a
+slash) or when the resulting mode is not `default_chain`. No block and no extra role check; the other modes keep
+the re-entry rule above. `assistant.settings_update` is written as before.
+
+**[1.9] Probes with the host's credentials are audited too (owner decision 6).** `POST /api/assistant/test`,
+`POST /api/assistant/models` and `POST /api/assistant/knowledge/test` (admin, session only) send requests signed with
+the host's own credentials to the overrides they use — draft (in the request's `settings`) or saved — without saving
+anything. When the probe's effective `auth_mode` is `default_chain` (for the KB test: the active connection's) and it
+uses at least one override, one audit row `assistant.endpoint_probe` is written per request (entity `assistant` /
+`connection`, or `knowledge_base` for the KB test, `reason: "default_chain_endpoint_override"`):
+`changes: {"<key>": [null, host], "operation": [null, "test" | "models" | "knowledge_test"], "draft": [null, bool],
+"note": [null, "<explanation>"]}`. Only the overrides the operation actually calls are listed: *Test* →
+`endpoint_url`, *List models* → `control_endpoint_url`, KB *Test* → `kb.endpoint_url` (`ra_endpoint_url` is never
+used in `default_chain`); `draft` is true when one of them differs from the stored URL. Hosts only, as above. The row
+is committed before the probe is sent, so it is kept whether the probe succeeds or fails (a request refused with `422`
+/ `429` before that point writes none). No row in other modes or when the operation uses no override.
 
 ### [3b] Ask, stream, conversations
 | Method & path | Request | Response |
@@ -2534,8 +2650,8 @@ Tool errors are sent with `"status": "error"` and the error envelope as `json`. 
 | `POST /api/assistant/template-drafts` | `ai_template_drafts` | `{"walk_id": 5, "template_id": "acme_x100" \| null, "notes": "…" \| null}` | `200 TemplateDraft` (≤ 90 s; `yaml: ""` + `cannot_draft` when no template is possible); audited `assistant.template_draft` |
 | `POST /api/device-templates/user` | **always available** (admin, not an assistant endpoint; API tokens refused) | `{"yaml": "…" (≤ 256 KiB), "overwrite": false}` | `201 {"template": DeviceTemplate, "file": "acme/acme_x100.yaml", "library": TemplateLibraryStatus}`; `422 invalid_template`; `409 template_exists`; registry reloaded, `templates.reloaded` WS; audited `device_template.create_user` |
 | `GET /api/assistant/knowledge` | (prepare: allowed while `ai_knowledge` OFF; needs `assistant` settings) | — | `{"enabled": false, "knowledge_base_id": "…", "region": null, "endpoint_url": null, "results": 5, "min_score": 0, "description": "…", "last_test": {…} \| null}` |
-| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` | same shape; `422 assistant_test_required` for OFF→ON or KB field change while ON |
-| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; audited `assistant.kb_test` |
+| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` (+ write-only `secret_access_key`, `session_token`: see "Endpoint change → stored credentials entered again") | same shape; `422 credentials_required_for_endpoint_change` when `endpoint_url` is added or changed without the connection's stored credentials; `422 assistant_test_required` for OFF→ON or KB field change while ON |
+| `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` (+ the same write-only fields) | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; `422 credentials_required_for_endpoint_change` as for the PUT (nothing is sent); audited `assistant.kb_test` |
 | `GET /api/assistant/usage` | (allowed while `assistant` OFF) | Query `month` (`YYYY-MM`, default current) | `UsageReport` |
 
 ```ts
@@ -2635,6 +2751,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
 `assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
+`assistant.endpoint_override_change` [1.9], `assistant.endpoint_probe` [1.9],
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`
@@ -3344,7 +3461,7 @@ type SyslogFilter = { id: number; name: string; enabled: boolean; position: numb
   hits: number; last_hit_at: string | null; hits_since: string;   // reset when the conditions change
   created_at: string; updated_at: string };
 type SyslogCleanupJob = { rule_id: number; rule_name: string; action: "drop" | "keep"; keep_n: number;
-  state: "running" | "done" | "failed"; expected: number; deleted: number; until: string;
+  state: "running" | "done" | "failed" | "cancelled"; expected: number; deleted: number; until: string;
   started_at: string; finished_at: string | null; error: string | null };
 type TopTalker = { source_ip: string; device_id: number | null; device_name: string | null; program: string;
   severity: number; rows: number; messages: number; last_seen: string | null };
@@ -3366,6 +3483,7 @@ after each write — like `trap_collapse`). At most 200 rules.
 | `POST /api/syslog-filters/{id}/cleanup-preview` | — | `{"rule_id", "action", "keep_n", "count", "until", "running"}`: the stored rows the rule matches (`drop`) or the rows beyond the newest `keep_n` per source (`keep`), stored up to `until` (now) |
 | `POST /api/syslog-filters/{id}/cleanup` | `{"until": "<preview until>", "expected": <preview count>}` | `202 SyslogCleanupJob` (runs in the background); `409 cleanup_running`; `422` `until` in the future. Deletes only rows stored up to `until`, in time slices of one hour and batches of 5000 rows per transaction (no long lock, either DB mode); a `keep` cleanup then tags the rows that stay. Audit `syslog_filter.cleanup` (`rows`, `until`) |
 | `GET /api/syslog-filters/cleanup` | — | `{"cleanup": SyslogCleanupJob \| null}` |
+| [ops] cancel | `POST /api/operations/{id}/cancel` of its `syslog.cleanup` operation | stops before the next batch; the job ends `cancelled` (rows deleted stay deleted) |
 | `GET /api/syslog/top-talkers` (**viewer**) | `hours` 1–168 (24), `limit` 1–100 (20) | `{"since", "hours", "total_rows", "total_messages", "items": TopTalker[]}` — the busiest (source, device, program, severity) by stored rows |
 
 The cleanup is **offered** by the UI after a rule is created or its conditions change (and from the rule's
@@ -3408,8 +3526,17 @@ Response `200`:
 ```json
 { "target_group_id": 2,
   "moved":   { "device_ids": [3, 4], "group_ids": [7] },
-  "skipped": { "device_ids": [], "group_ids": [] } }
+  "skipped": { "device_ids": [], "group_ids": [] },
+  "warnings": [] }
 ```
+
+**[infra-S7] `warnings: MoveWarning[]`** (NL-V 5, network lead option b) — on every move path: this response,
+`PATCH /api/devices/{id}`, `PATCH /api/groups/{id}` and `POST /api/discovery/scans/{id}/import`; always present,
+`[]` when none. A move is **never refused** for it:
+`type MoveWarning = { code: "vhost_credential_not_sent"; device_id: number; device: string }` — one per moved device
+(or device below a moved group) that has a binding with an `http_get` `vhost` check and whose effective `http_api`
+credential would authenticate after the move; that credential is not sent with the vhost request (send-time rule),
+the UI says so. Never a secret.
 
 **`POST /api/tree/move/preview`** (admin): a dry run with the same body. It runs the same checks and returns the
 same errors, changes nothing and writes no audit row. The UI calls it when the confirmation opens and shows the
@@ -3880,6 +4007,25 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
   flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
 - Response: `200 {"user": User}` with the merged `preferences`.
 
+**`PATCH /api/auth/me/preferences` `{"preferences": {...}}`** — **[1.9]** (owner decision 9) the same
+preferences as a **JSON merge patch** ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)), so a client sends only
+what changed. Any role (viewers too), only the caller's own account. This is what the UI uses; `PATCH /api/auth/me`
+above keeps working unchanged (a value there still replaces the stored one as a whole).
+
+- Keys not in the object keep their value; a key set to `null` is removed. **An object value merges into the stored
+  object field by field** (recursively; a field set to `null` is removed), so two windows changing different
+  fields of one key — e.g. `{"notification_log.view": {"sort": {...}}}` and
+  `{"notification_log.view": {"hidden": [...]}}`, or two entries of `tree.expanded` — both survive. A scalar or an
+  array (e.g. `hidden`, `order`) replaces the stored one as a whole.
+- **Validation after the merge**: every key in the patch must be known, and its *merged* value must be valid (so a
+  partial object is fine when the stored object supplies the rest; `{"ports.columns": {"shown": [...]}}` on an account
+  without `ports.columns` is `422`, since `known` is missing). Then the same family cap and 32 KiB limit as above.
+  Any error → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, nothing changes.
+- The read–merge–write holds a row lock on the user, so concurrent patches (two tabs, two browsers) never lose
+  each other's changes.
+- `"preferences": null`, `{}` or no `preferences` = no change. Not audited. Response: `200 {"user": User}` with the
+  merged `preferences`.
+
 | Key | Type | UI default (absent) | What |
 |---|---|---|---|
 | `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
@@ -3900,7 +4046,11 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
 
-**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH /api/auth/me/preferences` (one request
+in flight at a time) that carries **only what changed** against the account value the window holds: the changed
+keys and, of an object value, only the changed fields (a removed field as `null`; a change that ends where the
+account already is sends nothing). The response becomes the window's account state; keys changed after the request
+was sent keep their local value until their own request answers;
 a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
 `GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
 defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
@@ -4885,6 +5035,15 @@ known token instead (then it is not printed or written). Order: `409 setup_alrea
 | `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
 | `egress_allow_loopback_auto` | `{ "at": string; "targets": { "kind": "smtp" \| "ldap" \| "siem"; "host": string }[] } \| null` | `null` | **read-only** (ignored on PUT; admin-only like every key here): written by migration 0028 in the same step that turns `egress_allow_loopback` on — `at` = the upgrade time (ISO, UTC), one entry per target found on this server, `host` = `host:port` as configured (`[v6]:port`; user info stripped, never a secret). `null` on a new installation and on an upgrade that did not need it; cleared to `null` whenever an admin saves `egress_allow_loopback` (either value). The Security card shows the notice while it is set and the setting is on |
 
+### [ws-burst] Settings
+`GET /api/settings` returns, `PUT /api/settings` accepts (admin; out of range → `422 validation_error`). A change
+applies at once, also to open sockets. Semantics: [Outbox, coalescing and `resync`](#ws-burst-outbox-coalescing-and-resync).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `ws_queue_max_frames` | int 100–100000 | `10000` | frames that may wait for one WebSocket before the waiting state frames are replaced by one `resync`. Reason: memory per open screen stays bounded whatever the burst (≈ 10 000 × a few hundred bytes per socket by default; 10 000 is the fixed bound 1.8.1 shipped, so an upgrade does not lower it) |
+| `ws_send_timeout_s` | int 5–600 | `30` | a send to one socket that makes no progress for this long closes it (1008). Reason: a client that stopped reading (sleeping laptop, dead network) must not hold its outbox forever |
+
 ### [1.8.1] Egress filter — **changed**
 The filter of [1.4.1] now also applies to the SMTP server, the Active Directory servers, the SIEM / syslog / trap
 forwarding targets and the Telegram Bot API base: the name is resolved once, every address is checked and the
@@ -5008,3 +5167,2550 @@ identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
 ### [1.8.1] Not done
 - No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
   return one combined preview.
+
+
+## [ops] My operations
+
+Release after 1.8.1 ("My operations" / "הפעולות שלי"). Owner decisions and the code inventory:
+[dev/design-my-operations.md](dev/design-my-operations.md) (the decisions at its end are binding; where its body
+differs from this section, **this section wins**). Tables, settings with their reasons, state machine:
+[data-model.md § [ops]](data-model.md#ops-my-operations). Process model, service API, file storage, ownership
+split and test plan: [architecture.md § 18](architecture.md#18-my-operations-ops).
+
+Rows marked **[ops-sched]** belong to the account preference "also show scheduled runs I configured", which the
+owner **approved** (scheduled discovery profiles and scheduled reports only, OFF by default). They stay built so that
+removing them would remove nothing else (architecture § 18.10 lists exactly what goes).
+
+**What it is.** Every long action a user starts is **one operation** (one row, however many items): a discovery
+scan, a backup of 4 000 devices, a bulk delete of 20 000 sensors, an audit export of 3 million rows. The top-bar
+button "My operations" shows how many of the caller's operations run; its panel lists the running ones with their
+progress and the finished ones with a link to the result. The list lives in the account (server), so it survives a
+refresh and is the same on every computer. No feature toggle: always on (owner decision 1). The audit log is
+unchanged: operations are not audit records, and every action writes exactly the audit rows it wrote before.
+
+**Who sees what.** A user sees **only their own** operations, whatever the role (owner decision). Another user's
+operation id answers **`404 not_found`** on every endpoint, exactly like an id that does not exist, so ids cannot be
+probed. There is no endpoint that lists other users' operations (admins have the audit log). An operation started
+with an API token belongs to the token's user: it appears in that user's panel and the token can read it.
+
+### [ops] Types
+
+```ts
+type OperationState =
+  | "queued"       // accepted, waiting for a slot (exports, the config backup queue)
+  | "running"
+  | "succeeded"    // every item done
+  | "partial"      // finished, some items failed (failures_total > 0) and at least one succeeded
+  | "failed"       // nothing useful was done, or the action failed as a whole
+  | "cancelled"    // the owner cancelled it; what was already done stays done (counters say how much)
+  | "interrupted"; // the server stopped or restarted while it ran; what was done stays done
+
+type OperationKind =                      // the registry: § [ops] Kinds
+  | "discovery.scan" | "topology.refresh" | "config_backup.run" | "ports.refresh"
+  | "report.run" | "report.preview" | "report.resend" | "syslog.cleanup"
+  | "assistant.template_walk" | "assistant.digest" | "assistant.incident_summary"
+  | "discovery.import" | "sensors.bulk_impact" | "sensors.bulk_severity" | "sensors.bulk_event_noise"
+  | "sensors.bulk_delete" | "sensors.create_many" | "event_rules.enable_many" | "tree.move"
+  | "template.apply" | "alert_rule.existing_problems"
+  | "export.audit_csv" | "export.config_zip" | "export.ports_csv" | "export.assistant_table";
+
+type OperationUnit = "hosts" | "devices" | "sensors" | "items" | "rules" | "rows" | "subtrees";
+
+type OperationErrorCode =
+  | "restart"        // interrupted: found unfinished at startup (crash, kill, power loss)
+  | "shutdown"       // interrupted: the server was stopped while it ran
+  | "feature_off"    // the feature the work needs was turned off while it ran
+  | "timeout"        // the subsystem's own time budget (topology refresh budget, assistant export timeout, ...)
+  | "cap_reached"    // an AI cap (incident summaries per incident / per day, digest runs per day)
+  | "target_gone"    // the target (device, rule, scan, group) was deleted before or while it ran
+  | "conflict"       // the state changed under it (tree move: the plan is no longer valid; nothing was applied)
+  | "export_space"   // an export limit was reached (exports_max_total_mb / exports_min_free_mb / file size)
+  | "subsystem"      // the subsystem reported an error; `error` holds its (sanitized) text
+  | "internal";      // unexpected error; details only in the server log
+
+interface OperationTarget {
+  type: "device" | "group" | "discovery_profile" | "discovery_scan" | "report" | "report_run" | "syslog_filter"
+      | "alert_rule" | "incident" | "message";
+  id: number | null;
+  name: string | null;           // snapshot at start: the target may be renamed or deleted later
+}
+
+interface OperationResult {
+  type: "discovery_scan" | "topology" | "config_backups" | "device" | "group" | "report_run" | "syslog_filter"
+      | "template_walk" | "digest" | "incident" | "alert_rule";
+  id: number | null;             // integer ids
+  key: string | null;            // non-integer keys: digest day "2026-12-01"; device tab "ports" / "config" / "sensors"
+  available: boolean;            // false: the result no longer exists or the caller may not open it
+  reason: "gone" | "forbidden" | null;
+}
+
+interface OperationFile {        // export kinds only; null otherwise
+  name: string;                  // the download file name (the same name the direct download uses)
+  media_type: string;
+  size: number | null;           // bytes; null while building
+  state: "building" | "ready" | "expired" | "removed";   // removed: by an admin limit change or a missing file
+  expires_at: string | null;     // ready: when the file is deleted (exports_retention_hours after it was ready)
+}
+
+interface Operation {
+  id: number;
+  kind: OperationKind;
+  origin: "user" | "schedule";   // [ops-sched] "schedule": a scheduled run of something the caller configured
+  params: Record<string, string | number | boolean | null>;   // per-kind whitelist (§ Kinds); never a secret
+  target: OperationTarget | null;
+  state: OperationState;
+  progress: { done: number; total: number | null; unit: OperationUnit | null };  // total null = indeterminate
+  counters: Record<string, number>;   // per-kind keys (§ Kinds), always integers, absent key = 0
+  failures_total: number;        // exact number of failed items, also beyond operations_failure_details_max
+  failures_stored: number;       // how many of them have details (GET …/failures); <= failures_total
+  results_total: number;         // exact number of per-item results (kinds with results only, else 0)
+  results_stored: number;        // how many are stored (GET …/results); <= results_total ("showing N of M")
+  warnings: OperationWarning[];  // [ops] x [infra-S7] (1.9.0) non-blocking notices of the finished work; [] when none
+  warnings_total: number;        // every warning; at most 200 are listed in `warnings`
+  error_code: OperationErrorCode | null;
+  error: string | null;          // sanitized, <= 1000 chars, often English device text: show with dir="auto"
+  result: OperationResult | null;
+  file: OperationFile | null;
+  cancellable: boolean;          // the kind can be cancelled, it is queued/running, and the caller may cancel it now
+  cancel_requested: boolean;
+  rerun: boolean;                // "Run again" is offered (§ Kinds), it is finished, the caller may start the kind now
+  created_at: string; started_at: string | null; updated_at: string; finished_at: string | null;
+  seen: boolean;                 // finished and marked seen (running: always false)
+  dismissed: boolean;            // hidden from the panel (still in the history until retention)
+}
+
+// [ops] x [infra-S7] (1.9.0 integration) A notice about work that was DONE (never a failure: the state is not
+// changed by it). Written by the kind before it finishes; empty while queued / running. Never a secret.
+interface OperationWarning {
+  code: "vhost_credential_not_sent";   // the only code today; a client ignores a code it does not know
+  message: string | null;        // sanitized English, <= 500 chars, dir="auto"; the UI words known codes itself
+  params: Record<string, string | number | boolean | null>;   // per code: vhost_credential_not_sent -> {device_id, device}
+}
+
+interface OperationSummary {     // the caller's own operations
+  running: number;               // state running
+  queued: number;                // state queued
+  unseen: number;                // finished, not seen, not dismissed
+  unseen_failed: number;         // of those: failed or interrupted
+  unseen_partial: number;        // of those: partial
+}
+
+interface OperationFailure {
+  seq: number;                   // 1.. in the order they happened
+  item: { type: string | null; id: number | null; name: string };   // e.g. {"type":"sensor","id":7,"name":"Gi1/0/3"}
+  code: string;                  // machine code (the subsystem's error code, e.g. "unknown_template", "batch_failed")
+  message: string | null;        // sanitized, <= 500 chars, dir="auto"
+}
+
+// Per-item RESULTS (not only failures), for the kinds whose old synchronous response listed items:
+// template.apply and discovery.import (§ Item results). Other kinds have none (results_total 0).
+interface OperationResultItem {
+  seq: number;                   // 1.. in the order written (the order the old response listed them)
+  outcome: string;               // per kind (§ Item results)
+  item: { type: string | null; id: number | null; name: string };
+  code: string | null;           // e.g. a skip reason ("exists", "not_applicable", …)
+  message: string | null;        // sanitized, <= 500 chars, dir="auto"
+  detail: Record<string, unknown>;   // only the kind's whitelisted keys (§ Item results); never a secret
+}
+```
+
+`params`, `counters` and `progress.unit` are defined per kind in the registry below; a key not listed there never
+appears. **Warnings** ([infra-S7] NL-V 5, the move warnings of api.md § tree-move "[infra-S7] warnings"): `tree.move`
+writes one `vhost_credential_not_sent` per moved device (or device below a moved group) whose site-name (vhost)
+checks will not send its now-authenticating `http_api` credential, exactly the list `POST /api/tree/move` answers;
+`discovery.import` asks the same rule for the devices it created (a new device has no binding, so today: none). The
+UI shows them with the move notice's words: one toast when the operation started in that screen finishes, a line in
+the dialog that started it, and a line on the panel card and the history detail. `result.available` is computed per response with **one** batched query per `result.type` (never per row).
+
+### [ops] Endpoints
+
+All need a login (any role, `viewer` included) and act on the caller's own rows only. API tokens may use every
+endpoint (the kind's own rules below can refuse a token: the assistant kinds need an interactive session, as today).
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/operations` | `view=active\|finished` (default `active`), `page`, `page_size` (1–1000, default 100) | page of `Operation` + `"summary": OperationSummary`. `active` = queued + running, newest first (`id` desc). `finished` = finished and **not dismissed**, by `finished_at` desc, `id` desc |
+| `GET /api/operations/summary` | | `OperationSummary` |
+| `GET /api/operations/history` | `state` csv, `kind` csv, `origin` csv [ops-sched], `from`, `to` (ISO, on `created_at`), `q` (≤ 200 chars: case-insensitive substring of `target.name`), `dismissed=include\|only\|exclude` (default `include`), `page`, `page_size` | page of `Operation`, every own row (also dismissed) newest first (`id` desc). Unknown values / `from` > `to` → `422 validation_error` (`loc ["query", <param>]`) |
+| `GET /api/operations/{id}` | | `Operation` |
+| `GET /api/operations/{id}/failures` | `page`, `page_size` | page of `OperationFailure` by `seq`; `total` = `failures_stored` (the `Operation` says how many more were counted) |
+| `GET /api/operations/{id}/results` | `outcome` csv (the kind's outcomes; unknown → `422`), `page`, `page_size` | page of `OperationResultItem` by `seq`; `total` = stored rows matching the filter. Same owner / 404 rules as `/failures`; a kind without item results → an empty page. Available while running (what is done so far) |
+| `POST /api/operations` | `OperationStart` | **202** `{"operation": Operation, "replayed": boolean}` — starts a kind that runs only as an operation (§ Starting) |
+| `POST /api/operations/{id}/cancel` | — | **202** `Operation` (`cancel_requested: true`, or already `cancelled`). Again on a cancel already requested: 202, nothing more happens |
+| `POST /api/operations/{id}/rerun` | — | **202** `{"operation": Operation}`: a **new** operation with the stored input (§ Run again) |
+| `POST /api/operations/seen` | `{"ids": number[]}` (1–1000) **or** `{"finished_before": ISO}` | `{"summary": OperationSummary}`. Marks the caller's finished operations seen (ids that are running, foreign or unknown are ignored) |
+| `POST /api/operations/dismiss` | `{"ids": number[]}` (1–1000) **or** `{"finished_before": ISO}` ("Clear finished") | `{"summary": OperationSummary, "dismissed": number}`. Only finished rows; running ones are ignored. A dismissed row is also seen |
+| `GET /api/operations/{id}/file` | — | the export file (§ Exports) |
+| `GET /api/operations/limits` | — | `OperationLimits` (below), any role: what the UI needs to offer the right choices |
+| `POST /api/operations/estimate` | `{"kind": export kind, "params": object}` | `ExportEstimate` (§ Exports) |
+
+Seen / dismiss are UI state: not audited, no `updated_at` change. Neither has a bulk ceiling beyond the 1000 ids of
+one request; `finished_before` covers any number in one statement.
+
+```ts
+interface OperationLimits {
+  sync: {                                  // the synchronous endpoints keep these ceilings (settings)
+    sensor_bulk: number;                   // sensor_bulk_sync_max
+    tree_move_devices: number;             // tree_move_sync_max_devices
+    tree_move_groups: number;              // tree_move_sync_max_groups
+    discovery_import: number;              // discovery_import_sync_max_items
+  };
+  exports: {
+    direct_max_rows: { "export.audit_csv": number; "export.assistant_table": number };
+    direct_max_devices: { "export.config_zip": number };
+    retention_hours: number;               // exports_retention_hours
+    usage: { used_mb: number; free_mb: number; max_total_mb: number; min_free_mb: number } | null;  // admins only
+  };
+}
+```
+
+#### [ops] Errors
+
+| Status | `code` | When |
+|---|---|---|
+| 404 | `not_found` | unknown id, **or another user's id** (every `/api/operations/{id}…` endpoint) |
+| 403 | `forbidden` | start / rerun / cancel / file download when the caller's role **now** lacks the kind's permission (§ Kinds), or an API token on a kind that needs a session |
+| 409 | `feature_disabled` | start / rerun / file download of a kind whose feature is OFF (`details: [{"feature": …}]`, as every toggle) |
+| 409 | `operation_finished` | cancel of a finished operation (`details: [{"state": …}]`) |
+| 409 | `not_cancellable` | cancel of a kind that cannot be cancelled, or of a `tree.move` already committing |
+| 409 | `not_rerunnable` | rerun of a kind without "Run again", or of one still running |
+| 409 | `request_id_conflict` | `POST /api/operations`: the caller already used this `request_id` for another kind or other input (existing code, same meaning) |
+| 409 | `operation_not_finished` | file download while the export is queued / running |
+| 409 | `too_many_operations` | starting an operation (`POST /api/operations`, "Run again", **and every existing endpoint that creates one**, e.g. `POST /api/discovery/scans`) while the caller already has `operations_active_max_per_user` operations queued or running that they started (`details: [{"max": n, "active": n}]`). Checked before anything starts and before any row is written; scheduled runs ([ops-sched]) are neither counted nor refused; a `request_id` replay is answered as before, never refused. Applies to every role (admins too) and to API tokens (their user's count) |
+| 409 | `export_space` | an export cannot start: `exports_max_total_mb` used up or less than `exports_min_free_mb` free (`details: [{"limit": "max_total_mb" \| "min_free_mb", "used_mb": n, "free_mb": n, "limit_mb": n}]`) |
+| 410 | `export_expired` | file download after `file.expires_at` (also before the hourly cleanup deleted it) |
+| 410 | `export_missing` | file download when the file is not on disk any more (restored database, deleted by hand) |
+| 422 | `validation_error` | as everywhere; an unknown `kind` → `loc ["body","kind"]`; bad kind input → `loc ["body","params", …]` |
+
+The kind's own errors of its old synchronous endpoint keep their status and code when they are checked at start
+(§ Starting): e.g. `409 scan_running`, `409 rule_disabled`, `409 action_in_progress`, `422 too_many_problems`,
+`400 group_cycle`, `409 cleanup_running`.
+
+### [ops] Kinds
+
+One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
+`frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
+rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` (any role).
+**Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
+**Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
+dialog that started it, while it is open).
+
+| Kind | Started by | `params` (whitelist) | `target` | Unit / total | `counters` | `result` → route | Cancel | Run again | Permission / feature | Own screen |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `discovery.scan` | `POST /api/discovery/scans`, `POST /api/discovery/profiles/{id}/run`; [ops-sched] a scheduled profile run | `profile_name` (or null), `hosts` | `discovery_profile` or null | hosts / total hosts | `found`, `new` | `discovery_scan` id → `/discovery/scans/:id` | yes (the scan's cancel) | profile scans only (`POST /api/discovery/profiles/{id}/run`) | admin | `/discovery/scans/:id` |
+| `topology.refresh` | `POST /api/topology/refresh` | — | null | devices / SNMP devices to walk (null until known) | `ok`, `failed`, `links` | `topology` → `/topology` | no | yes | admin | `/topology` |
+| `config_backup.run` | `POST /api/config-backups/run`, `POST /api/devices/{id}/config/backup` | `device_count` | `device` when 1 device, else null | devices / eligible devices | `ok`, `failed`, `skipped` (not eligible) | 1 device: `device` id key `config` → `/devices/:id?tab=config`; else `config_backups` → `/config-backups` | no | yes | admin, `config_backup` | the result route |
+| `ports.refresh` | `POST /api/devices/{id}/ports/refresh` | — | `device` | none (indeterminate) | — | `device` key `ports` → `/devices/:id?tab=ports` | no | yes | admin | the result route |
+| `report.run` | `POST /api/reports/{id}/run`; [ops-sched] a scheduled run | `report_name`, `send`, `period_start`, `period_end` | `report` | none | `deliveries_ok`, `deliveries_failed` | `report_run` id → `/reports/runs/:id` | no | yes (same period and `send`) | admin, `reports` | the result route |
+| `report.preview` | `POST /api/reports/preview` | `period_start`, `period_end` | null | none | — | `report_run` → `/reports/runs/:id` | no | no | admin, `reports` | the result route |
+| `report.resend` | `POST /api/reports/runs/{id}/resend` | `report_name`, `targets` (count) | `report_run` | none | `deliveries_ok`, `deliveries_failed` | `report_run` → `/reports/runs/:id` | no | no | admin, `reports` | the result route |
+| `syslog.cleanup` | `POST /api/syslog-filters/{id}/cleanup` | `rule_name`, `action`, `keep_n`, `until` | `syslog_filter` | rows / `expected` (done may pass it: the bar is clamped, the number is exact) | `deleted` | `syslog_filter` id → `/logs?tab=protection` | **yes (new)**: between batches; rows deleted stay deleted | no | admin, `syslog` | `/logs?tab=protection` |
+| `assistant.template_walk` | `POST /api/assistant/template-drafts/walks` | `device_name`, `subtrees` (count) | `device` | subtrees / subtrees | `varbinds` | `template_walk` id → `/templates?walk=:id` | yes (the walk's cancel) | no | admin + session, `ai_template_drafts` | `/templates?walk=:id` |
+| `assistant.digest` | `POST /api/assistant/digests/{day}/run` | `day`, `send` | null | none | — | `digest` key day → `/assistant/digests/:day` | no | no | admin + session, `ai_syslog_digest` | the result route |
+| `assistant.incident_summary` | `POST /api/incidents/{id}/summarize` | — | `incident` | none | — | `incident` id → `/incidents/:id` | no | no | admin + session, `ai_correlation` | the result route |
+| `discovery.import` | `POST /api/operations` | `scan_id`, `group_name`, `items` (count) | `discovery_scan` | hosts / items | `created`, `failed`, `not_started` | `group` id → `/groups/:id` | yes: items not started are skipped | no | admin | `/discovery/scans/:id`, dialog |
+| `sensors.bulk_impact` | `POST /api/operations` | `impact`, `sensors` (count) | null | sensors / ids | `updated`, `unchanged`, `gone`, `not_started` | null | yes (between batches) | yes | admin | dialog |
+| `sensors.bulk_severity` | `POST /api/operations` | `severity_down`, `severity_warning` (only the keys sent; `null` = cleared), `sensors` | null | sensors / ids | as bulk_impact | null | yes | yes | admin | dialog |
+| `sensors.bulk_event_noise` | `POST /api/operations` | the `event_noise` keys sent (`debounce`, `flap`, `debounce_polls`, `debounce_min_s`), `sensors` | null | sensors / ids | as bulk_impact + `skipped_passive` | null | yes | yes | admin | dialog |
+| `sensors.bulk_delete` | `POST /api/operations` | `sensors` | null | sensors / ids | `deleted`, `gone`, `not_started` | null | yes | yes (deleted ones count as `gone`) | admin | dialog |
+| `sensors.create_many` | `POST /api/operations` | `type`, `sensors` (count) | `device` | sensors / items | `created`, `failed`, `not_started` | `device` key `sensors` → `/devices/:id?tab=sensors` | yes | no | admin | dialog |
+| `event_rules.enable_many` | `POST /api/operations` | `rules` (count), `enabled` | null | rules / ids | `updated`, `unchanged`, `gone` | null | no | no | admin, `traps` or `syslog` | dialog |
+| `tree.move` | `POST /api/operations` | `devices`, `groups` (counts), `target_group_name` | `group` (target) or null (top level) | items / devices + groups | `moved_devices`, `moved_groups`, `skipped` | `group` id → `/groups/:id` (null target: none) | yes until the commit starts | yes | admin | dialog |
+| `template.apply` | `POST /api/operations` | `template_id`, `template_name`, `interfaces` (`important`\|`none`\|`all`\|count), `remove` (count) | `device` | none | `created`, `exists`, `skipped`, `removed`, `kept_important` | `device` key `sensors` → `/devices/:id?tab=sensors` | no | yes | admin | dialog |
+| `alert_rule.existing_problems` | `POST /api/operations` | `rule_name`, `action` (`summary`\|`notify`) | `alert_rule` | none | `messages_sent`, `messages_failed` (summary) / `notifications` (notify) | `alert_rule` id → `/notifications?tab=rules&rule=:id` | no | no | admin | dialog |
+| `export.audit_csv` | `POST /api/operations` | the filter keys sent (`since`, `until`, `actor`, `action`, `entity_type`, `entity_id`, `device_id`, `ip`) | null | rows / matching rows | `rows` | file | yes | yes | admin, `audit` | none |
+| `export.config_zip` | `POST /api/operations` | `group_name` (or null = all) | `group` or null | devices / devices with a stored version | `devices` | file | yes | yes | admin, `config_backup` | none |
+| `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
+| `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
+
+The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
+`operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
+before; architecture § 18.4). Their other frames (`discovery.progress`, `topology.refresh`, `report.run`,
+`config_backup.update`, `ports.updated`, `digest.ready`, …) are unchanged, and every screen keeps using them.
+`PortsRefreshResponse` gains `operation_id`.
+
+### [ops] Starting a kind that runs only as an operation (`POST /api/operations`)
+
+```ts
+interface OperationStart {
+  kind: OperationKind;          // the kinds whose "Started by" is POST /api/operations
+  request_id: string;           // UUID chosen by the client per user action (idempotency)
+  params: object;               // the kind's input, below
+}
+```
+
+| Kind | `params` (input) | Same checks and errors as |
+|---|---|---|
+| `discovery.import` | `ImportRequest` (`group_id`, `items`) + `scan_id`; **no item ceiling** | `POST /api/discovery/scans/{id}/import` |
+| `sensors.bulk_impact` | `BulkImpactIn` | `POST /api/sensors/bulk-impact` |
+| `sensors.bulk_severity` | `BulkSeverityIn` | `POST /api/sensors/bulk-severity` |
+| `sensors.bulk_event_noise` | `BulkEventNoiseIn` | `POST /api/sensors/bulk-event-noise` |
+| `sensors.bulk_delete` | `BulkDeleteIn` | `POST /api/sensors/bulk-delete` |
+| `sensors.create_many` | `{device_id, items: SensorCreate-without-device_id[]}` (1+ items), `type` of every item `snmp_interface` or `snmp_disk` (their configs hold no secret) | `POST /api/sensors` per item |
+| `event_rules.enable_many` | `{rule_ids: number[] (1+), enabled: boolean}` | `PATCH /api/event-rules/{id}` `{enabled}` per item |
+| `tree.move` | `TreeMoveIn` | `POST /api/tree/move` |
+| `template.apply` | `ApplyTemplateRequest` + `device_id` | `POST /api/devices/{id}/apply-template` |
+| `alert_rule.existing_problems` | `{rule_id, action, confirm_flood, expected_messages}`; the top-level `request_id` is the action's `request_id` | `POST /api/alert-rules/{id}/existing-problems` |
+| `export.audit_csv` | the `GET /api/audit/export.csv` query as an object | that endpoint |
+| `export.config_zip` | `{group_id: number \| null}` | `GET /api/config-backups/export.zip` |
+| `export.ports_csv` | `{device_id}` | `GET /api/devices/{id}/ports.csv` |
+| `export.assistant_table` | `{source: "data", message_id, seq, format}` or `{source: "shown", message_id, index, format}` | the two `GET /api/assistant/…` table endpoints |
+
+Rules for every kind here:
+
+- **Checks first, then the operation.** Everything the old endpoint answers with a 4xx **before doing any work**
+  (validation, unknown ids → `422` naming them, unknown template, scan still running, rule disabled, flood
+  confirmation, group cycle, feature, role) is checked in this request and answered the same way (`loc` under
+  `["body","params", …]`); the operation row is created only after the checks pass. So a request that the old
+  endpoint refused never leaves an operation behind.
+- **No item ceiling.** The ids / items lists have no maximum here; the request body limit
+  (`NETMON_MAX_BODY_BYTES`, default 2 MiB ≈ 250 000 ids) is the only bound, and it is a setting.
+- **Idempotency.** `(caller, request_id)` is unique. The same `request_id` again with the same `kind` and `params`
+  → `202` with the existing operation and `replayed: true` (nothing new starts, whatever its state). With another
+  kind or other params → `409 request_id_conflict`. A `request_id` is remembered as long as its operation row
+  (`operations_retention_days`).
+- **Audit.** Exactly the rows the old endpoint writes, with the starting user as the actor (the audit context of
+  the start request, kept for the whole operation): one `sensor.update` / `sensor.delete` / `sensor.create` /
+  `device.move` / `group.move` / `event_rule.update` row per changed item, `discovery.import` once at the end,
+  `config.export` / `assistant.export` once when the file is ready. Cancel, seen, dismiss: no audit row.
+- **Sizes, transactions, partial failure, cancel** per kind: architecture § 18.6.
+
+#### [ops] The synchronous endpoints stay (backward compatibility)
+
+`POST /api/sensors/bulk-impact|bulk-severity|bulk-event-noise|bulk-delete`, `POST /api/tree/move`,
+`POST /api/discovery/scans/{id}/import`, `POST /api/devices/{id}/apply-template`,
+`POST /api/alert-rules/{id}/existing-problems` and the per-item `POST /api/sensors` / `PATCH /api/event-rules/{id}`
+keep their request, response, transactions and errors **unchanged**. Only their former hard-coded ceilings became
+settings (§ [ops] Settings keys), with the old values as defaults, so nothing changes for an API client until an
+admin changes a setting. Above the ceiling they answer as before, `422 validation_error` with the same `loc`
+(`["body","sensor_ids"]`, `["body","device_ids"]`, `["body","group_ids"]`, `["body","items"]`); the `details` entry
+gains `max` (the setting) and `use_kind` (the operation kind that has no ceiling), so a client can switch:
+
+```json
+{"error":{"code":"validation_error","message":"At most 1000 sensors per request; use POST /api/operations (kind sensors.bulk_delete) for more",
+  "details":[{"loc":["body","sensor_ids"],"msg":"at most 1000 items","max":1000,"use_kind":"sensors.bulk_delete"}]}}
+```
+
+The web UI uses the operation kinds for these actions (architecture § 18.8): the dialog shows the live progress and
+the result, and "Continue in background" closes it while the work goes on.
+
+### [ops] Item results (`template.apply`, `discovery.import`)
+
+The synchronous responses of these two actions listed every item, and their screens show those lists. The
+operation keeps the same lists as **result items** (table `operation_results`), so the dialog, the scan page and the
+history detail show exactly what the old screens showed (owner rule: nothing removed silently). Stored up to
+`operations_result_details_max` per operation (default 10 000; `results_total` exact; above it the UI says "showing
+N of M"). `detail` holds only the keys listed here (registry `result_detail_keys`); the service drops any other key.
+Never a credential, community, key or password: for an import only *whether* and *how* a credential was saved
+(mode, profile id and name) is stored.
+
+**`template.apply`** — one item per entry of the old `ApplyTemplateResult` lists, written in this order
+(`seq`): `created`, `replaced`, `removed`, `kept_important`, `skipped`. The old result is rebuilt as
+`{device_id: target.id, template_id: params.template_id, created, skipped, removed, replaced, kept_important}`:
+
+| `outcome` | `item` | `code` | `message` | `detail` keys | old field |
+|---|---|---|---|---|---|
+| `created` | `{type:"sensor", id: sensor_id, name}` | null | null | `type` (sensor type) | `created[]` `{sensor_id, name, type}` |
+| `replaced` | `{type:"sensor", id: sensor_id, name}` | null | null | `type` | `replaced[]` `{sensor_id, name, type}` |
+| `removed` | `{type:"sensor", id: sensor_id, name}` | null | null | — | `removed[]` `{sensor_id, name}` |
+| `kept_important` | `{type:"sensor", id: sensor_id, name}` | null | null | — | `kept_important[]` `{sensor_id, name}` |
+| `skipped` | `{type:"sensor", id: null, name}` | the `SkipReason` (`exists`, `not_applicable`, …) | the skip message (sanitized) | `type` | `skipped[]` `{name, type, reason, message}` |
+
+**`discovery.import`** — one item per imported host (`created`), per refused host (`failed`, which is also a
+failure row as before) and per host not started after a cancel (`not_started`). The old `ImportResponse` is rebuilt
+as `{created: [...], errors: [...]}` (`not_started` rows are shown as "not imported: cancelled"):
+
+| `outcome` | `item` | `code` | `message` | `detail` keys | old field |
+|---|---|---|---|---|---|
+| `created` | `{type:"device", id: device_id, name: device_name}` | null | null | `result_id`, `ip`, `template_id`, `sensors_created` (int), `sensors_skipped` (list of `{name, type, reason, message}`, at most 200 entries, message sanitized), `sensors_skipped_total` (int, exact), `snmp_mode`, `snmp_profile_id`, `snmp_profile_name`, `ssh_mode`, `ssh_profile_id`, `ssh_profile_name` (`*_mode`: `CredentialMode` or null; names are profile names, never credential values) | `created[]` (+ the profile names the screen read from the scan results) |
+| `failed` | `{type:"discovery_result", id: result_id, name: ip}` | the importer's code (`not_found`, `device_exists`, `internal_error`) | the importer's message | `result_id`, `ip`, `device_id` (the existing device for `device_exists`, else null) | `errors[]` `{result_id, code, message, device_id}` |
+| `not_started` | `{type:"discovery_result", id: result_id, name: ip}` | `cancelled` | null | `result_id`, `ip` | — (new: cancel) |
+
+### [ops] Run again (`POST /api/operations/{id}/rerun`)
+
+Offered (`rerun: true`) for the kinds marked "yes", when the operation is finished (any finished state) and the
+caller may start the kind now. It starts a **new** operation from the stored input (never shown in the API; see
+data-model `operations.input`) through the same start path as the original (same checks, same audit rows, same
+errors, e.g. `409 scan_running`). The new operation is independent (its own id, state and counters). Bulk kinds are
+idempotent: items already changed count as `unchanged`, deleted ones as `gone`. `discovery.scan` reruns only a
+profile scan (an ad-hoc scan's credentials are not kept for a rerun).
+
+### [ops] Exports
+
+Owner decision 2c: the exports become **background exports** with a download link in the panel. The direct
+downloads **stay** (the user keeps the choice, owner rule "always give the user all the options"):
+
+| Export | Direct endpoint (unchanged path) | Direct limit (setting) | Above the limit, direct | Background kind |
+|---|---|---|---|---|
+| Audit log CSV | `GET /api/audit/export.csv` | `audit_export_direct_max_rows` (100 000) | the first N rows and `X-Netmon-Truncated: true` (as before) | `export.audit_csv`: every row |
+| Config ZIP | `GET /api/config-backups/export.zip` | `config_export_direct_max_devices` (2 000) | the first N devices and **new** `X-Netmon-Truncated: true` (before: silently cut) | `export.config_zip`: every device |
+| Ports CSV | `GET /api/devices/{id}/ports.csv` | none (one device; it never had a limit) | — | `export.ports_csv` |
+| Assistant tables | `GET /api/assistant/tables/{message_id}/{seq}`, `GET /api/assistant/messages/{message_id}/tables/{index}` | `assistant_export_direct_max_rows` (5 000) | capped and `X-Netmon-Truncated: true` (as before; the chat already shows it) | `export.assistant_table`: up to `exports_assistant_max_rows` (the tool's result is built in memory), `capped` said in the counters and in the file as today |
+
+`POST /api/operations/estimate` tells the UI before it offers the choice:
+
+```ts
+interface ExportEstimate {
+  rows: number | null;       // rows (devices for config_zip) the export would hold now; null = cannot be known before it runs (assistant data tables)
+  direct_max: number | null; // the direct limit; null = no limit
+  direct: boolean;           // the direct download would hold everything (rows !== null && (direct_max === null || rows <= direct_max))
+}
+```
+
+It runs the same checks as the start (permission, feature, filter validation) and at most one bounded count
+(`count(*)` with `LIMIT direct_max + 1`, so a huge table costs no more than the limit).
+
+**Background file.** `GET /api/operations/{id}/file`: owner only (404 otherwise); the kind's permission and feature
+are checked again **now** (a user demoted to viewer since gets `403`); `409 operation_not_finished` while it builds;
+`410 export_expired` / `410 export_missing`. Response `200`, the file streamed from disk (bounded memory), headers
+`Content-Disposition: attachment; filename="<file.name>"` (+ RFC 5987 `filename*` for non-ASCII), `Content-Type:
+<file.media_type>`, `Content-Length`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. A download is
+not audited (the export was audited when it was made, like the direct path). A file may be downloaded any number of
+times until it expires. The content and file name are exactly what the direct download would give for the same
+input (same columns, BOM, formula guard, masking, redaction, sheet direction), only complete.
+
+### [ops] WebSocket
+
+All three go **only to the owner's sockets** (`Hub.send_to_user`), never broadcast.
+
+| type | data | When |
+|---|---|---|
+| `operation.update` | `{"id": 812, "operation": Operation}` | at start, at every state change (immediately), at `cancel_requested`, and while it runs on progress, at most once per `operations_frame_interval_ms` per operation (the latest values; the last change is always sent within one interval) |
+| `operations.summary` | `{"user_id": 5, "summary": OperationSummary}` | after a start, a state change, seen, dismiss (computed at most once per user per `operations_frame_interval_ms`; the latest wins) |
+| `operation.removed` | `{"ids": number[] \| null, "finished_before": ISO \| null}` | dismiss / "Clear finished": drop those ids, or every finished operation with `finished_at <= finished_before`, from the panel lists (the history keeps them, `dismissed: true`) |
+| `operations.seen` | `{"ids": number[] \| null, "finished_before": ISO \| null}` | seen from any browser of the user: set `seen: true` on those |
+
+- **Coalescing ([ws-burst]).** `COALESCE_KEYS` gains `"operation.update": "id"` and `"operations.summary":
+  "user_id"`. Both carry the whole latest state, so a slow socket keeps one waiting frame per operation and one
+  summary. The top-level `id` / `user_id` exist so the existing `Frame` code works unchanged. `operation.removed`
+  and `operations.seen` are events (never coalesced, never reordered). The summary is its own frame (not a field of
+  `operation.update`) because a progress frame replacing a state-change frame in the outbox would otherwise drop the
+  summary it carried.
+- **Reconnect / `resync`.** The client refetches the operations queries like every live query (they are not in
+  `NOT_LIVE`, `frontend/src/lib/liveResync.ts`). Finishes learned from a refetch show no toast (the dot and the
+  panel show them).
+- Retention deletes send no frame (rows that old are not in any open panel page).
+
+### [ops] Settings keys (`GET/PUT /api/settings`, admin)
+
+Out of range → `422 validation_error`. A change applies at once (the running service, the next request); the old
+hard-coded values are the defaults, so an upgrade changes nothing. Reasons and notes: [data-model.md § [ops]
+Settings keys](data-model.md#ops-settings-keys).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `operations_retention_days` | int 1–3650 | `30` | finished operations (and their failure details) are deleted after this many days; running ones never |
+| `operations_flush_interval_s` | int 1–60 | `2` | live progress is written to the database at this interval (one statement for all operations) |
+| `operations_frame_interval_ms` | int 100–10000 | `500` | fastest progress frame per operation, and fastest summary frame per user |
+| `operations_failure_details_max` | int 0–1000000 | `1000` | failed items stored with their details per operation; the count stays exact |
+| `operations_result_details_max` | int 0–1000000 | `10000` | per-item results stored per operation (§ Item results); `results_total` stays exact and the UI says "showing N of M" |
+| `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds |
+| `operations_active_max_per_user` | int 0–100000 | `20` | operations one user may have queued + running at once (those they started; scheduled runs not counted); more → `409 too_many_operations`; `0` = no limit |
+| `sensor_bulk_sync_max` | int 1–100000 | `1000` | ids per request of the four synchronous bulk sensor endpoints (was fixed 1000) |
+| `tree_move_sync_max_devices` | int 1–1000000 | `5000` | devices per `POST /api/tree/move` (was fixed 5000) |
+| `tree_move_sync_max_groups` | int 1–1000000 | `1000` | groups per `POST /api/tree/move` (was fixed 1000) |
+| `discovery_import_sync_max_items` | int 1–100000 | `256` | items per `POST /api/discovery/scans/{id}/import` (was fixed 256) |
+| `discovery_keep_scans` | int 1–100000 | `200` | finished discovery scans kept (was fixed 20; owner decision: 200, so "Open result" links in My operations stay valid for about 30 days of typical scanning; lower it to save space); older ones are deleted after each scan |
+| `existing_problems_notify_max` | int 0–1000000 | `10000` | existing problems option "notify" writes at most this many rows, else `422 too_many_problems` (was fixed 10 000); `0` = no limit |
+| `audit_export_direct_max_rows` | int 1000–10000000 | `100000` | rows of the direct audit CSV (was fixed 100 000) |
+| `config_export_direct_max_devices` | int 1–10000 | `2000` | devices of the direct config ZIP (was fixed 2 000); built in memory, so the max is the measured safe size (data-model.md § [ops] settings); more devices: the background `export.config_zip` |
+| `assistant_export_direct_max_rows` | int 100–100000 | `5000` | rows of a direct assistant table file (was fixed 5 000) |
+| `exports_assistant_max_rows` | int 1000–10000000 | `100000` | rows of a background assistant data table |
+| `exports_assistant_timeout_s` | int 10–3600 | `300` | time for re-running the assistant tool of a background data table (direct: 30 s, unchanged) |
+| `exports_retention_hours` | int 1–8760 | `72` | a background export file is deleted this long after it was ready (the operation row stays: "expired") |
+| `exports_max_total_mb` | int 10–10000000 | `5120` | all export files together; an export that would pass it fails (`export_space`) and new ones are refused |
+| `exports_min_free_mb` | int 0–10000000 | `1024` | free disk space below this stops exports the same way; `0` = no check |
+| `exports_concurrency` | int 1–16 | `2` | background exports built at the same time; more wait as `queued` |
+
+### [ops] Account preferences (`PATCH /api/auth/me` `preferences`; [prefs] rules)
+
+| Key | Value | UI default (absent) | Meaning |
+|---|---|---|---|
+| `operations.toast` | `"all"` \| `"failures"` \| `"off"` | `"all"` | completion toast: every completion; only failed / partial / interrupted; none |
+| `operations.toast_own_screen` | boolean | `false` | also show the toast while the operation's own screen (or its dialog) is open |
+| `exports.mode` | `"direct"` \| `"background"` | `"direct"` | the preselected choice of the export buttons (direct when the estimate allows it) |
+| `operations.scheduled` [ops-sched] | boolean | `false` | also record and show scheduled runs of discovery profiles and reports whose schedule I saved last |
+
+### [ops] Audit
+No new audit action. The settings keys are audited as `settings.update`. Operation starts audit what the
+action audited before (above); cancel (panel or old endpoint), seen, dismiss and downloads are not audited (the
+existing cancel endpoints do not audit today either: `POST /api/discovery/scans/{id}/cancel` writes no row).
+
+---
+
+## [teams-T] Teams
+
+Infrastructure line, slice T. Membership only: a team grants nothing yet; it owns and shares dashboards
+([dash-D1]). Tables, what is built now and what waits for scoped permissions, the login refresh:
+[data-model.md § [teams-T]](data-model.md#teams-t-teams-membership-only-infrastructure-line-slice-t). Feature
+`user_teams` (`feature_user_teams_enabled`), **OFF by default**: every endpoint below except `GET /api/teams/mine` answers
+`409 feature_disabled` while OFF (`/mine` answers `200 {"items": []}`, so the dashboard UI needs no special case).
+
+### [teams-T] Types
+
+```ts
+type TeamSource = "local" | "ldap" | "oidc";
+type Team = {
+  id: number; name: string; description: string; source: TeamSource;
+  directory_ref: string | null;          // DN (ldap) or claim value (oidc); null for local
+  directory_sid: string | null;          // ldap objectSid when known
+  directory_missing: boolean;            // binding suspended: group not found / SID changed (re-save to re-bind)
+  last_directory_check_at: string | null;
+  member_count: number;                  // active users only
+  dashboard_count: number;               // [dash-D1] team dashboards (0 while the builder was never used)
+  created_at: string; updated_at: string };
+type TeamMember = { user_id: number; username: string; display_name: string | null; source: "local" | "ldap" | "oidc";
+  is_active: boolean; origin: "manual" | "directory"; synced_at: string | null };
+type TeamRef = { id: number; name: string };
+```
+
+`outside_visibility` and `allowed_cidrs` (data-model) are not part of the API in this slice.
+
+### [teams-T] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/teams` | admin (feature `user_teams` ON; OFF → `409 feature_disabled`, `details: [{"feature": "user_teams"}]`) | Query `q` (substring of the name, case-insensitive), `source` | `{"items": Team[]}` sorted by `lower(name)` (no paging: teams are few; the list is bounded by what admins create) |
+| `POST /api/teams` | admin | `{"name": "Server team", "description": "", "source": "ldap", "directory_ref": "CN=Srv,OU=Groups,DC=example,DC=net"}` | `201 Team`. `409 conflict` (`details: [{"field": "name"}]`); `422` (`directory_ref` missing for ldap / oidc, present for local; > 1024 characters). For `ldap` the DN is resolved once (objectSid read); an unresolvable DN still saves with `directory_missing: true` and a warning in the UI. Audit `team.create` |
+| `GET /api/teams/{id}` | admin | — | `Team` |
+| `PATCH /api/teams/{id}` | admin | subset of `name`, `description`, `directory_ref` (`source` only with its current value, else `422`) | `Team`. A changed `directory_ref` re-resolves the SID and clears `directory_missing`; saving the unchanged `directory_ref` also re-binds (the "re-save" of a suspended team). Audit `team.update` |
+| `DELETE /api/teams/{id}` | admin | Query `dashboards` = `delete` \| `personal` (required when the team owns dashboards) | `204`. With dashboards and no `dashboards` param → `409 team_has_dashboards` (`details: [{"count": 3}]`). `personal`: each dashboard becomes the personal dashboard of its creator (creator deleted or inactive → of the acting admin). Audit `team.delete` (+ `dashboard.transfer` / `dashboard.delete` per dashboard) |
+| `GET /api/teams/{id}/members` | admin | — | `{"items": TeamMember[]}` sorted by username |
+| `PUT /api/teams/{id}/members` | admin | `{"user_ids": [3, 7]}` — the complete manual list (≤ 10 000 ids) | `{"items": TeamMember[]}`. Directory team → `409 team_directory_managed`; unknown user id → `422` (`loc: ["body","user_ids",i]`). Audit `team.member_add` / `team.member_remove` (one row each, `changes: {"user_ids": [old, new]}`) |
+| `POST /api/teams/{id}/directory-test` | admin | `{"username": "jdoe"}` | `200 {"member": true, "user_found": true, "group_found": true, "detail": "nested membership via CN=…"}` — LDAP: the same nested test as at login, with the bind account; OIDC: `422 directory_test_unsupported` (claims exist only in a sign-in). Read-only; nothing stored except `last_directory_check_at` / `directory_missing` of the team |
+| `GET /api/teams/mine` | viewer | — | `{"items": TeamRef[]}` — the caller's teams (any origin), sorted by name. Used by the dashboard owner picker |
+
+### [teams-T] Permissions
+
+| Action | viewer | admin |
+|---|---|---|
+| See the Teams tab, teams, members; create / edit / delete teams; manual members; directory test | no (`403`; tab hidden) | yes |
+| See own team names (`/api/teams/mine`) | yes | yes |
+
+API tokens: allowed on `/api/teams*` with the 2b-3 rules (effective role).
+
+### [teams-T] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `team_directory_managed` | manual member edit of an `ldap` / `oidc` team |
+| 409 | `team_has_dashboards` | team delete without the `dashboards` choice while it owns dashboards |
+| 422 | `directory_test_unsupported` | directory test of an `oidc` or `local` team |
+
+### [teams-T] Audit, WebSocket
+
+Audit (feature `audit`): `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove`,
+`team.member_sync` (actor = the signing-in user; `changes: {"added": [team ids], "removed": [team ids]}` or
+`{"overage": true}`). Names are scoped-permissions § 8.4's.
+
+WebSocket: `config.changed` gains entity `"team"` (admins only). A user's own membership change is not pushed (the
+dashboard list is refetched on focus and on `config.changed` entity `dashboard`).
+
+---
+
+## [dash-D1] Dashboard builder
+
+**Turning the toggles on** (`dashboards`, `user_teams`, and later the `infra_*` toggles): Settings › Features gains a
+section **"Infrastructure and dashboards"** with one switch per toggle, OFF by default, written through
+`PUT /api/settings` (`feature_<name>_enabled`) and readable by every user in `GET /api/settings/public` `features`
+(the backend registry already lists them). The section is rendered by an infrastructure component from its own list
+(`INFRA_FEATURE_NAMES`), not by adding to the network line's `FEATURE_NAMES`; the network rows, their order and their
+i18n keys do not change. Until the `infra` branch is merged into a release, none of this exists on the network
+branches; after the merge the section appears with every switch OFF and nothing else on the Settings page moves.
+Tasks D1-B9 / D1-F12 (architecture § IT.4.1).
+
+Infrastructure line, slice D1 (design infra-monitoring.md § 5). Personal, team and shared dashboards over today's
+sensors, devices and groups; the built-in read-only **Overview** = today's home page; kiosk rotation; a server-side
+WebSocket subscription. Data model and the definition document (every field, validation rule and error code):
+[data-model.md § [dash-D1]](data-model.md#dash-d1-dashboard-builder-infrastructure-line-slice-d1). Frontend contract:
+architecture.md § IT.2. Feature `dashboards` (`feature_dashboards_enabled`), **OFF by default**: every
+`/api/dashboards*` endpoint answers `409 feature_disabled` while OFF.
+
+### [dash-D1] OFF is today
+
+With `dashboards` OFF (default, also after the upgrade) the product behaves exactly as 1.8.0: `/` is today's page
+(the unchanged component), `GET /api/dashboard` is byte-identical, kiosks show their fixed widgets, every socket
+receives every message. Additive, always-present fields that OFF leaves `null` / empty: `KioskScreen.dashboards`
+(`[]`), `KioskScreen.rotation_s` (30), `KioskScreen.display` (`"fit"`), `KioskScreen.viewport` (`null`),
+`KioskView.rotation` / `KioskView.dashboard` (`null`), the `subscribed`
+message's new keys. How it is proved: the existing suite (backend both modes, E2E 59-noc, home-page and preference
+specs) passes unchanged at the new head; a golden test compares `GET /api/dashboard` before and after the refactor
+of task D1-B5; `tests/e2e/specs/i01-dash-off.spec.ts` checks `/`, the menu, `/dashboards` (feature-off page) and a
+kiosk with rotation rows stored but the feature OFF, in he and en, desktop and phone (architecture § IT.4.1, D1-Q1).
+
+### [dash-D1] Types
+
+```ts
+// Mirror of the definition document (data-model § [dash-D1] Definition); the API returns the normalised form.
+type L10n = { en: string; he: string };
+type DashScope = { group_id: number } | { device_id: number } | { var: string } | { binding_id: number };
+type DashBinding =
+  | { sensor: { sensor_id: number; channel: string | null } }       // sensor_id 0 = unresolved import reference
+  | { series: { sensor_id: number; channel: string }[] }
+  | { selector: { of: "sensors" | "devices" | "groups"; scope: DashScope | null; sensor_types: string[];
+                  name_regex: string | null; status: Status[]; channel: string | null; template: string | null } }
+  | { builtin: { block: BuiltinBlock; scope: { group_id: number } | null } }
+  | { view: { template: string; view: string; scope: DashScope } }                            // [infra-F0]
+  | { template_sensor: { template: string; sensor: string; channel: string | null; scope: DashScope } };  // [infra-F0]
+type WidgetType = "value" | "gauge" | "status_grid" | "status_list" | "table" | "chart" | "top_n" | "text" | "builtin";
+type BuiltinBlock = "home_header" | "home_map" | "quick_actions" | "status_counts" | "maintenance_banner"
+  | "ai_incidents" | "problems" | "acknowledged" | "unreachable" | "screens_nav" | "recent_events"
+  | "group_tiles" | "topology_map";
+type DashWidget = { id: string; type: WidgetType; x: number; y: number; w: number; h: number;
+  title: string | L10n | null; bind: DashBinding | null; options: Record<string, unknown> };   // options per type: data-model
+type DashVariable = { key: string; type: "device" | "group" | "binding"; label: string | L10n;
+  default: number | null; filter: Record<string, unknown> };
+type DashboardDefinition = { schema: 1; variables: DashVariable[]; widgets: DashWidget[];
+  mobile: { order: string[] | null; heights: Record<string, number> } };
+
+type DashboardOwner =
+  | { kind: "personal"; user_id: number }            // only ever the caller's own (others' personal dashboards are never returned)
+  | { kind: "team"; team_id: number; team_name: string }
+  | { kind: "builtin"; key: "overview" };
+type DashboardSource =
+  | { kind: "template"; template: string; template_version: number; dashboard: string;
+      newer_version: number | null }                 // [infra-F0] "the template has a newer dashboard"
+  | { kind: "import"; file_name: string; imported_at: string }
+  | { kind: "duplicate"; dashboard_id: number; revision: number };
+type DashboardRights = { can_edit: boolean; can_delete: boolean; can_share: boolean;   // share = shared_all (admins)
+  can_set_team_edit: boolean };                      // team dashboards: creator or admin
+type Dashboard = {
+  id: number; name: string; owner: DashboardOwner; shared_all: boolean; team_can_edit: boolean;
+  revision: number; definition: DashboardDefinition; source: DashboardSource | null; rights: DashboardRights;
+  kiosk_screens: { id: number; name: string;        // screens showing it; [] for viewers who cannot edit it
+                   display: "fit" | "scroll"; viewport: { w: number; h: number } | null }[];  // [dash-D1] 2026-12-03
+  created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string };
+type DashboardListItem = Omit<Dashboard, "definition" | "kiosk_screens"> & { widget_count: number;
+  on_kiosk: boolean };
+type DashboardRevision = { revision: number; name: string; saved_by_name: string | null; saved_at: string;
+  widget_count: number; definition?: DashboardDefinition };   // definition only on the single-revision GET
+```
+
+### [dash-D1] Endpoints
+
+All need feature `dashboards` ON. "visible" / "edit" / "delete" = the rights of data-model § [dash-D1] Visibility.
+A dashboard that does not exist **or is not visible** → `404 not_found` (no existence oracle).
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/dashboards` | viewer | Query `kind` = `all` (default) \| `personal` \| `team` \| `shared` \| `builtin`; `team_id` | `{"items": DashboardListItem[]}`: the Overview first, then personal, team (by team name), shared-with-everyone of others; each by `lower(name)`. Admins: team dashboards of **every** team (admin console), never other users' personal ones. The UI applies `dashboard.order` |
+| `POST /api/dashboards` | viewer | `{"name": "Core", "owner": {"kind": "personal"} \| {"kind": "team", "team_id": 4}, "definition": DashboardDefinition?, "team_can_edit": false}` (no definition = empty dashboard) | `201 Dashboard`. Team: caller must be a member (admins: any team) else `403 forbidden`; feature `user_teams` OFF → `409 feature_disabled` (`user_teams`). Limit → `409 dashboard_limit` (`details: [{"setting": "dashboards_max_per_user", "max": 100}]`). `422` per data-model. Audit `dashboard.create` |
+| `GET /api/dashboards/{id}` | visible | — | `Dashboard` |
+| `PUT /api/dashboards/{id}` | edit | Header **`If-Match: "<revision>"`** (required: `428 precondition_required` without it); body `{"name": "…", "definition": DashboardDefinition}` (both required: a whole-document save) | `200 Dashboard` with `revision` +1 (unchanged when nothing changed; no revision row then). Stale → **`409 dashboard_changed`** `details: [{"current_revision": 9, "updated_by_name": "dana", "updated_at": "…"}]`. Overview → `409 dashboard_builtin`. Not audited (revisions keep the history) |
+| `PATCH /api/dashboards/{id}` | see column | `{"shared_all": bool}` (admin only, else `403`); `{"team_can_edit": bool}` (team dashboards; creator or admin, else `403`; personal → `422`); `{"owner": {"kind": "team", "team_id": 4} \| {"kind": "personal"}}` (move: caller may delete it and is a member of the target team / is the creator for personal) | `200 Dashboard` (no revision change, no `If-Match`). Audit `dashboard.share` (`shared_all`), `dashboard.update` (`team_can_edit`, `owner`) |
+| `DELETE /api/dashboards/{id}` | delete | Query `confirm_kiosk=true` when it is shown on kiosk screens | `204`. On kiosk screens and no confirm → `409 dashboard_on_kiosk` (`details: [{"screen_id": 2, "name": "NOC left"}]`); the screens continue with the rest of their rotation or fall back to their fixed widgets. Overview → `409 dashboard_builtin`. Audit `dashboard.delete` |
+| `POST /api/dashboards/{id}/duplicate` | visible | `{"name": "Copy of Overview"?, "owner": …}` (default personal) | `201 Dashboard` (`source.kind = "duplicate"`; `revision` 1). Limits and team rules as POST. Audit `dashboard.create` (`via: "duplicate"`) |
+| `GET /api/dashboards/{id}/revisions` | edit | — | `{"items": DashboardRevision[]}` newest first (without definitions) |
+| `GET /api/dashboards/{id}/revisions/{n}` | edit | — | `DashboardRevision` with `definition`; `404` when pruned |
+| `POST /api/dashboards/{id}/revisions/{n}/restore` | edit | `If-Match` as PUT | `200 Dashboard` (a new revision with that definition and name). Audit `dashboard.restore` |
+| `POST /api/dashboards/{id}/data` | visible | `DashboardDataRequest` (below) | `200 DashboardData` |
+| `POST /api/dashboards/data-preview` | viewer | `{"definition": DashboardDefinition, "variables": {…}, "widgets": [ids]?, "pages": {…}?}` | `200 DashboardData` with `dashboard_id: null` — the editor's live preview of unsaved changes; validates like PUT (`422`); never cached |
+| `GET /api/dashboards/{id}/export` | visible | — | `200 application/json`, `Content-Disposition: attachment; filename="netmon-dashboard-<slug>.json"`, body `DashboardExport`. (Design § 5.7 said "may edit"; anyone who can see a dashboard can duplicate it and export the copy, so the restriction would protect nothing.) |
+| `POST /api/dashboards/import` | viewer | `{"file_name": "x.json", "file": <the parsed JSON object>, "owner": …, "name": string?, "dry_run": true}` → preview; then `{… "dry_run": false, "digest": "<from the preview>", "mapping": {"r1": 812, "r2": null}}` | dry run: `200 DashboardImportPreview`; apply: `201 Dashboard` (`source.kind = "import"`). `409 import_digest_mismatch` when the file differs from the previewed one; `422 import_invalid` (`details` as definition errors, `loc` under `["body","file", …]`); limits as POST. Audit `dashboard.import` |
+
+User and team deletion (**shared contract change** to `DELETE /api/users/{id}`, network-owned code `api/auth.py`):
+
+| Method & path | Change |
+|---|---|
+| `DELETE /api/users/{id}` | When the user owns personal dashboards: query `dashboards` = `delete` \| `transfer` required (with `transfer`: `to_user_id` or `to_team_id`), else `409 user_has_dashboards` (`details: [{"count": 4}]`). Without dashboards (always the case while the builder was never used): **unchanged**. Transfer to a user → his personal dashboards (his limit is not enforced on transfer); to a team → team dashboards (`created_by` NULL). Audit `dashboard.transfer` per dashboard plus today's `user.delete` |
+| (UI note) | The user-delete dialog lists `GET /api/teams` for "give to a team"; a `409 feature_disabled` there means the team option is not offered (delete / give to a user only). `to_team_id` while `user_teams` is OFF → `409 feature_disabled` |
+| `DELETE /api/teams/{id}` | [teams-T] above |
+
+### [dash-D1] Batch data
+
+```ts
+type DashboardDataRequest = {
+  revision?: number;                           // the definition the client renders; stale → computed for the current one,
+                                               //   response definition_changed: true (client refetches the definition)
+  variables?: Record<string, number>;          // the viewer's values (from dashvars.<id>); missing → the variable's default
+  widgets?: string[] | null;                   // null / absent = all widgets; a list = only these (refetch of one widget)
+  pages?: Record<string, { cursor?: string | null; sort?: { col: string; dir: "asc" | "desc" } | null; q?: string }>;
+};                                             // table paging / sorting / filtering per widget id
+type WidgetState = "ok" | "not_found" | "misconfigured" | "unavailable" | "pending" | "error";
+type WidgetResult = {
+  state: WidgetState;
+  reason: string | null;   // not_found: null; misconfigured: "variable_unset" | "channel_not_found" | "channel_not_numeric"
+                           //   | "gauge_needs_max" | "selector_empty_channel"; unavailable: "feature_off" | "needs_infra"
+                           //   | "not_bound" ([infra-S3]: reason_detail = the companion template id);
+                           //   pending: "budget"; error: "too_large" | "internal"
+  reason_detail: string | null;                // e.g. the feature name for feature_off
+  data: WidgetPayload | null;                  // per type, below; null unless state ok
+  deps: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // what live updates affect it
+  truncated: boolean;                          // selector resolved to more than dashboards_max_selector_items
+  outside_scope: number };                     // kiosk: items of the selector outside the screen's scope (0 for users)
+type DashboardData = {
+  dashboard_id: number | null; revision: number | null; definition_changed: boolean; generated_at: string;
+  variables: Record<string, { id: number | null; name: string | null; exists: boolean }>;
+  widgets: Record<string, WidgetResult>;
+  subscribe: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // union of deps, never cut: a list longer than
+                                               //   ws_subscription_max_ids makes the socket overflow to unfiltered (fail-open)
+  pending: string[];                           // widget ids not computed within the budget
+  retry_after_ms: number | null };             // when pending is non-empty: call again with widgets = pending
+```
+
+**Payload per widget type** (`WidgetPayload`):
+
+| Type | `data` |
+|---|---|
+| `value` | `{ sensor: {id, name, type, device_id, device_name, status, status_message, acknowledged, in_maintenance}, channel: {key, name, unit, value, status, warning_min, warning_max, down_min, down_max}, sparkline: [iso, number \| null][] \| null }` — sparkline: last 1 h, ≤ 60 points (the history endpoint's downsampling) |
+| `gauge` | as `value` (no sparkline) plus `{min: number, max: number, bands: {from: number, to: number, status: "warning" \| "down"}[]}` |
+| `status_grid` | `{ of, items: {id, name, status, counts: StatusCounts \| null, device_id: number \| null, device_name: string \| null, group_name: string \| null, acknowledged: boolean}[], groups: {key: string, name: string, item_ids: number[]}[] \| null, total: number, shown: number }` |
+| `status_list` | `{ of, rows: {id, name, status, message, since: string \| null, acknowledged, device_id, device_name, group_name}[], total, problems }` (problems first: down, unreachable, warning, unknown, paused, up; then longest in state). **[dash-D1] 2026-12-03 (additive):** `options.show: "problems"` keeps only `down` / `unreachable` / `warning` rows (`total` counts them); `problems` = the number of such items in the list's set (after `include_acknowledged`, before `limit`; whatever `show`) — the UI shows it in the title ("Core switches (3)"; a problems-only list without a title is titled "Problems"; zero → the "no problems" state, test id `status-list-no-problems`). `deps` lists **every candidate** item (not only the shown rows), so an item that turns into a problem refetches the list |
+| `table` (selector) | `{ columns: string[], rows: {id, name, device_id, device_name, group_name, type, status, value: {channel, value, unit} \| null, since, message, address: string \| null}[], total, page_size, next_cursor: string \| null, prev_cursor: string \| null }` — `address` is the device host (null on kiosks without `show_addresses`); a view table ([infra-F0]) returns `ViewPage` |
+| `chart` | `{ range, from, to, series: {sensor_id, sensor_name, device_name, channel, unit, points: [iso, number \| null][], downsampled: boolean}[] }` — ≤ `dashboards_chart_max_points` per series, long ranges from the existing rollups (data-model § history) |
+| `top_n` | `{ rows: {sensor_id, sensor_name, device_id, device_name, value, unit, status}[], candidates: number }` |
+| `text` | `null` with state `ok` (the client renders `options.markdown`) |
+| `builtin` | session, block without scope: `{ client_source: "dashboard" }` — the client renders today's component from today's queries (`GET /api/dashboard` etc.), which keeps parity and today's live patching; block with a `group_id` scope, and every block in the kiosk: the exact per-block payload of § Built-in block payloads below |
+
+Rules:
+- **Principal.** Computed with the caller's principal (kiosk: the screen, § Kiosk). Secrets are never part of
+  widget data.
+- **Budget and size.** Widgets are computed concurrently (bounded by the DB pool) within `dashboards_data_budget_ms`;
+  widgets not done are `pending` and listed in `pending` with `retry_after_ms` (500); the client calls again with
+  `widgets = pending` (a pending widget keeps computing server-side and lands in the cache). If the response would
+  exceed `dashboards_data_max_bytes`, the largest widget results become `error / too_large` until it fits.
+- **Cache.** `dashboards_cache_s` seconds per (dashboard id, revision, variables, principal class, pages); principal
+  class = `admin` \| `viewer` \| `kiosk:<screen id>` (in D1 admin and viewer data are identical; the key is kept so
+  scoped permissions only refines it). `data-preview` is never cached.
+- **Variables.** A value that is not an id of the variable's type, or not visible, makes the widgets that use it
+  `not_found`; an unset variable → `misconfigured / variable_unset`. `variables` in the response names the resolved
+  object (for the picker label).
+- **Selectors.** Resolved at read time; `scope` group = the group and all subgroups; `name_regex` through
+  `netmon.util.saferegex` (RE2); more than `dashboards_max_selector_items` → the first N by the widget's order and
+  `truncated: true` ("showing 2 000 of 7 312").
+- **Deleted targets** → `not_found` (the UI: "not found — edit or remove"); never an error page, never a 404 for the
+  whole call.
+- **Errors of the call itself:** `404` (dashboard), `409 feature_disabled`, `422` (body shape: `variables` values must
+  be integers, `widgets` ids ≤ 500, `pages` keys must be widget ids).
+
+**Built-in block payloads (scoped blocks in a session; every block in the kiosk).** `data` is an object holding
+**exactly** the listed keys, each with the **same shape and limits as the key of the same name in `GET /api/dashboard`**
+(or of `KioskView` / `GET /api/overview/map` where named), computed only over the scope (the group and its subgroups;
+kiosk: intersected with the screen's scope). Reading it as a partial `/api/dashboard` object merged over an empty one
+(the frontend's implementation) is therefore correct for the first eight blocks.
+
+| `block` | `data` keys |
+|---|---|
+| `home_header` | `sensor_counts`, `device_counts`, `problem_sensors`, `problem_count` ([1.8.1] the headline shows `problem_count`, the exact number; `problem_sensors` stays capped at 20) |
+| `status_counts` | `sensor_counts`, `device_counts`, `group_count` |
+| `maintenance_banner` | `maintenance` |
+| `problems` | `problem_sensors`, `problem_count` ([1.8.1]), `severity_counts`, `severity_counts_unacknowledged` (both `null` while `alert_severity` is OFF) |
+| `acknowledged` | `acknowledged_sensors`, `acknowledged_count` |
+| `unreachable` | `unreachable_devices` |
+| `recent_events` | `recent_events` |
+| `home_map` | `overview_map`: the `GET /api/overview/map` response for the scope group (kiosk only; in a session the block always uses its own query) |
+| `group_tiles` | `group_tiles`: `KioskView.group_tiles` items for the **direct child groups** of the scope group (no scope: the top-level groups) |
+| `topology_map` | `map`: `KioskView.map` for the devices of the scope |
+| `quick_actions`, `screens_nav`, `ai_incidents` | kiosk: state `ok`, `data: null` (rendered as nothing); session: `client_source` (they take no scope) |
+
+`group_tiles` and `topology_map` read from this endpoint **also without a scope** (today's `GET /api/dashboard` has no
+such parts), so in a session their `data` is always this payload, never `client_source`.
+
+**Live updates (client contract, architecture § IT.2.4).** After a data call the client subscribes the socket to
+`subscribe` (§ WebSocket) and applies: `sensor.update` → `value` / `gauge` (value, status), `chart` (append a point
+when within range), `status_grid` / `status_list` / `top_n` / selector `table` (patch the row; a frame with
+`status_changed: true` also schedules a refetch of that widget, debounced 5 s); `device.status` / `group.status` →
+tiles of `of: devices / groups` (a `status_list` whose rows do not hold the item refetches when the device is in its
+`deps`, or — `of: groups`, `show: "problems"` — on any group frame); `config.changed` for a sensor / device / group in a widget's deps → refetch that
+widget; `config.changed` entity `dashboard` with this id → refetch the definition; reconnect → refetch all. Socket
+down → polling every 60 s with "updated hh:mm:ss" and the stale banner (the kiosk's pattern).
+
+### [dash-D1] Built-in blocks and the Overview (parity with `GET /api/dashboard`)
+
+The Overview is the shipped dashboard (`builtin_key: "overview"`) whose widgets are the `builtin` blocks in today's
+arrangement (data-model § [dash-D1] Built-in blocks). Requirements:
+- **Parity:** with the feature ON and the Overview as home, `/` shows the same blocks in the same reading order, with
+  the same data, links, actions, empty states and live behaviour as today's page with the feature OFF, in he / en, at
+  desktop and phone widths. Unscoped blocks read the same endpoints as today (`GET /api/dashboard`,
+  `GET /api/overview/map`, the problems / rule-filter sensor queries, the AI incidents query) — the endpoint is
+  neither changed nor duplicated. Verified by `i02-dash-overview-parity.spec.ts` (architecture § IT.4.1 D1-Q2).
+- `GET /api/dashboard` stays (today's page with the feature OFF, the Overview's unscoped blocks, the reconnect
+  refetch). Its response is **unchanged**; task D1-B5 moves its body into `netmon.services.home_dashboard.build(
+  session, rt, principal, scope)` so scoped blocks and the kiosk reuse it, with a golden test proving the endpoint's
+  output identical (shared contract: the network line keeps owning the endpoint's content; a network change to
+  today's page is made in the shared block components and `home_dashboard.build`, and so reaches both).
+- The unmodified Overview is rendered with today's page composition and breakpoints, not with the dashboard grid
+  (data-model § [dash-D1] "How the Overview renders"), so `/` is pixel-identical with the feature ON and OFF.
+- The Overview cannot be edited or deleted; **"Duplicate to edit"** creates a personal (or team) copy whose blocks
+  then accept a `group_id` scope.
+
+### [dash-D1] Home dashboard
+
+`/` with the feature ON shows the account preference `dashboard.home` (`"overview"` or an id; data-model §
+Preferences). A missing / no-longer-visible dashboard → the Overview and the UI removes the key. The dashboard page
+has "Set as my home dashboard"; the switcher lists `GET /api/dashboards` in `dashboard.order`.
+
+### [dash-D1] Import / export
+
+```ts
+type DashboardRef =                                    // natural references, never ids, values, secrets or user names
+  | { kind: "sensor"; device: { name: string; host: string | null }; sensor: { name: string; type: string } }
+  | { kind: "device"; name: string; host: string | null }
+  | { kind: "group"; path: string[] }                  // root first
+  | { kind: "binding"; template: string; device: { name: string; host: string | null }; instance_key: string };  // [infra-F0]
+type DashboardExport = { netmon_dashboard: 1; exported_at: string; product_version: string; name: string;
+  definition: DashboardDefinition;                     // every id replaced by {"ref": "r1"} (sensor_id, device_id,
+                                                       //   group_id, binding_id, variable default)
+  refs: Record<string, DashboardRef> };
+type DashboardImportPreview = { name: string; widget_count: number; digest: string;   // SHA-256 of the canonical file
+  refs: { ref: string; wanted: DashboardRef; status: "matched" | "ambiguous" | "unresolved";
+          match: { id: number; label: string } | null;                 // the proposed target
+          candidates: { id: number; label: string }[];                 // ≤ 10, for ambiguous
+          used_by: string[];                           // [infra-F0] IT-X13, additive: widget ids, and "var:<key>"
+          reason: null | "no_device" | "not_bound" }[];  // [infra-F0] unresolved binding refs only (else null)
+  templates: { template: string; name: L10n | null;    // [infra-F0] IT-X13, additive: every template id the file's
+               state: "available" | "not_installed" | "feature_off";   //   view / template_sensor / selector.template
+               widgets: string[] }[];                  //   / binding-variable filter names; name null when not installed
+  warnings: string[];                                  // one line per problem class, counts only (below)
+  warnings_l10n: L10n[] | null };                      // [infra-F0] IT-X25, additive: aligned item by item with
+                                                       //   `warnings`; null / absent → the client shows `warnings`
+```
+
+**[infra-F0] Binding references (task IT-X13; replaces the D1 placeholder that exported every binding id as `0`).**
+- **Export:** a `binding_id` (a `{binding_id}` scope or a `binding` variable's `default`) becomes a ref
+  `{kind: "binding", template, device: {name, host}, instance_key}` — the template id and the device's natural
+  identity, never a database id; `instance_key` is the binding's instance param value (`""` for the default
+  instance; params hold no secrets). A binding that no longer exists is exported as `0` (unresolved), as for every
+  kind.
+- **Import matching:** the device by the device rule above (only devices the caller can see), then the bindings of
+  that `template` on the matched device(s) with exactly that `instance_key` (case-sensitive: it is a value, not a
+  name). One = `matched`, several (several devices matched) = `ambiguous`, none = `unresolved` with `reason`
+  `no_device` (no visible device matched) or `not_bound` (the device exists, the template is not bound there with
+  that instance). A binding whose template's feature is OFF still matches (the binding exists); the `templates`
+  list says `feature_off`. Label: `<device name> / <template name in the caller's language>` plus ` (<instance_key>)`
+  when not empty. A `mapping` id for a binding ref must be a binding of the ref's template whose device the caller
+  can see, else `422 validation_error` (`loc: ["body","mapping","<ref>"]`).
+- **Visible, per widget, never silent:** every ref lists the widgets and variables that use it (`used_by`), and
+  `templates` lists every referenced template with its state and widgets — so a widget scoped to a group or device
+  (no binding ref at all) whose template is not installed here is reported too. `warnings` holds one count line per
+  problem class ("3 widgets use bindings that could not be matched", "2 widgets use templates not installed here",
+  "1 widget needs an infrastructure feature that is OFF"); the D1 text "… not available" is removed. The import
+  wizard shows, before apply, each affected widget by title with its problem. After apply nothing is hidden: an
+  unresolved binding scope is stored as `0` and the widget renders `not_found` ("not found — edit or remove"); an
+  unresolved binding-variable default becomes `null` (`misconfigured / variable_unset` until the viewer picks one);
+  a template not installed renders `not_found`; a feature OFF renders `unavailable / feature_off`.
+- Importing needs no infra feature ON (the dashboard is stored; its infra widgets render the states above).
+
+- Matching (in this order, case-insensitive names): device by (name, host) → by host → by name; sensor by (name,
+  type) on the matched device; group by full path; binding by (template, device, instance_key). Exactly one candidate
+  = `matched`; several = `ambiguous` (the user picks); none = `unresolved`.
+- Apply uses `mapping` (ref → id, or `null` = leave unresolved); refs not in `mapping` use the proposed `match`.
+  Unresolved references are stored as id `0` and render `not_found` ("not found — edit or remove").
+- Only objects the caller can see are matched. Exports of the Overview are allowed (blocks only).
+- File ≤ `dashboards_definition_max_bytes` × 2; `netmon_dashboard` other than `1` → `422 import_invalid`
+  ("unsupported file version").
+
+### [dash-D1] Kiosk screens (shared contract with the [3] NOC kiosk)
+
+Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
+
+```ts
+  dashboards: { dashboard_id: number; name: string; dwell_s: number | null; exists: true }[];  // rotation, in order
+  rotation_s: number;                                  // 10–3600, default 30
+  display: "fit" | "scroll";                           // [dash-D1] 2026-12-03, default "fit" (below)
+  viewport: { w: number; h: number } | null;           // [dash-D1] 2026-12-03, the size the screen last reported
+```
+
+- `POST` / `PATCH /api/kiosk-screens/{id}` accept `dashboards: [{dashboard_id, dwell_s?}]` (replaces the list; ≤
+  `kiosk_rotation_max`; each id visible to the acting admin — any team dashboard, shared, the Overview, his own
+  personal ones; else `422`) and `rotation_s`. While `dashboards` is OFF these two keys → `409 feature_disabled`
+  (other fields as today). Audit `kiosk_screen.update` with change keys `dashboards` (names) and `rotation_s`;
+  `kiosk_screen.create` adds `dashboards` (names), `rotation_s` and `display` to its values only when any of them was
+  sent (a create without them records exactly the keys it did before).
+  **[dash-D1] 2026-12-03:** `display` (`"fit"` \| `"scroll"`, default `"fit"`) is accepted the same way (feature OFF →
+  `409 feature_disabled`; another value → `422`); audit change key `display`.
+- **Kiosk principal.** A kiosk has no user: every widget is computed with the screen as principal — only objects
+  inside `scope_group_id` (NULL = everything); a fixed sensor / device / group outside the scope → `not_found`; a
+  selector counts what it leaves out in `outside_scope`; device hosts and view columns flagged `address` are `null`
+  unless `show_addresses`; `text` widgets render as plain text (no links); blocks with controls (`quick_actions`,
+  `screens_nav`, `ai_incidents`) render nothing; variables use their `default`.
+- `GET /api/kiosk/view?step=<n>` (`n` ≥ 0, taken modulo the rotation length; default 0). `KioskView` gains:
+
+```ts
+  rotation: { count: number; step: number; dwell_s: number; next_step: number;
+              display: "fit" | "scroll" } | null;                                         // null = no rotation rows
+  dashboard: { id: number; name: string; revision: number; definition: DashboardDefinition;
+               data: DashboardData } | null;                                              // the dashboard of this step
+```
+
+  With rotation rows (and the feature ON) the fixed widget keys of `KioskView` are `null`; without, `rotation` and
+  `dashboard` are `null` and the rest is exactly as today. The kiosk page fetches step `next_step` about 5 s before
+  `dwell_s` ends and switches when it arrives (client-side rotation). A dashboard deleted while shown: the next fetch
+  simply has a shorter rotation.
+- **Readings confirmed (D1-B7 / D1-B8):** `KioskScreen.dashboards` / `rotation_s` return the stored rows also while
+  `dashboards` is OFF (data kept; only writes are refused); a kiosk shows the dashboards its admin chose whatever
+  their visibility to users (the admin's choice is the grant; deletion cascades out); a `step` that is not an integer
+  is `0`; `group_tiles` with a scope group that has no subgroups shows that group itself (today's kiosk behaviour);
+  import: ambiguous refs have `match: null`, a ref missing from `mapping` is stored as `0`, a mapping id that is not
+  a visible object of the ref's kind or a key that is not a ref of the file → `422 validation_error`
+  (`loc: ["body","mapping","<ref>"]`).
+- `/ws/kiosk` still sends only `kiosk.refresh`; it is now also sent (debounced 5 s) when a dashboard in the screen's
+  rotation is saved, deleted or re-shared, and when the feature is toggled.
+
+**[dash-D1] A dashboard taller than the screen (owner decision 2026-12-03).** A wall is not scrolled by anyone, so:
+- **Screen size.** The kiosk page sends `GET /api/kiosk/view?viewport=<w>x<h>` (CSS pixels of the window) when a
+  rotation is shown, after a resize (debounced 2 s) and with every step fetch. The server stores it on the screen
+  when it changed (`KioskScreen.viewport`, `Dashboard.kiosk_screens[].viewport`) — only with the feature ON and
+  rotation rows; a malformed or out-of-range value (100–20000) is ignored, never an error.
+- **Editor warning (always, not dismissible):** for every screen in `Dashboard.kiosk_screens` whose size (reported,
+  else 1920×1080 assumed — said in the text) leaves less room than the dashboard needs, the editor shows a warning
+  (test ids `dash-kiosk-tall` / `kiosk-tall`, `data-screen-id`, `data-kind` = `fit` \| `scroll` \| `illegible`):
+  "scaled to N %", "scrolls slowly … one pass ≈ N s", or — `fit` below the legibility floor **75 %** — "too tall to
+  fit legibly … set this screen to slow scroll, or split the dashboard across the rotation". The estimate is the
+  layout's height (48 px rows, 16 px gaps; the phone column below 640 px) against the window height less the kiosk
+  page around the grid (213 px at ≥ 640 px; 66 px more when the screen's name is too long to share the header row
+  with the "updated" time and the clock — the header wraps; a name wider than the row adds a line per row; always
+  on a phone); auto-height widgets can only make it taller.
+- **`fit` (default):** the kiosk measures the grid and, when it is taller than the space left, scales it by
+  `available / height` (laid out wider by the same factor so it still fills the width; origin at the start edge);
+  never clipped, also below the floor (the editor has said so).
+- **`scroll`:** pause 6 s at the top, scroll down at 30 px/s, pause 6 s at the bottom, back up at 30 px/s, repeat.
+  With `prefers-reduced-motion: reduce` it pages instead: pages of the visible height less one grid row (64 px)
+  of overlap, 10 s each, then the first again. **Dwell:** a step stays on screen at least one full pass (top pause +
+  down + bottom pause; reduced motion: every page once) — the effective dwell is `max(dwell_s, pass)`, the speed never
+  changes; the next step is fetched 5 s before that end. With a single dashboard the scroll simply loops.
+
+### [dash-D1] Permissions
+
+| Action | viewer | admin |
+|---|---|---|
+| Create / edit / delete own personal dashboards; duplicate any visible one; import; export visible ones | yes | yes |
+| View team dashboards | of his teams | of every team |
+| Create a team dashboard | for a team he belongs to (feature `user_teams` ON) | any team |
+| Edit a team dashboard | its creator; other members when `team_can_edit` | yes |
+| Delete a team dashboard; set `team_can_edit` | its creator | yes |
+| Set "shared with everyone" | no (`403`) | yes |
+| Choose kiosk dashboards / rotation | no (`403`, as all kiosk management) | yes |
+| View other users' personal dashboards | no | no (counts only, in the user-delete dialog) |
+| Edit or delete the Overview | no | no |
+
+API tokens: allowed on `/api/dashboards*` with the effective role (2b-3 rules). The kiosk token gives access only to
+`/api/kiosk/view` and `/ws/kiosk`, as today.
+
+### [dash-D1] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `dashboard_changed` | `PUT` / restore with a stale `If-Match` (`details`: current revision, by whom, when) |
+| 428 | `precondition_required` | `PUT` / restore without `If-Match` |
+| 409 | `dashboard_builtin` | edit / delete / restore of the Overview |
+| 409 | `dashboard_limit` | personal / team limit reached (`details`: setting and max) |
+| 409 | `dashboard_on_kiosk` | delete of a dashboard shown on kiosk screens without `confirm_kiosk=true` |
+| 409 | `user_has_dashboards` | user delete without the dashboards choice |
+| 409 | `import_digest_mismatch` | import apply with a file other than the previewed one |
+| 422 | `import_invalid` | not a dashboard export, unsupported version, invalid definition |
+| 422 | `validation_error` | definition errors; `details[].code` = data-model reason codes (additive key) |
+
+### [dash-D1] Audit actions (feature `audit`)
+
+`dashboard.create` (`via`: `new` \| `duplicate` \| `import` \| `template`), `dashboard.delete`, `dashboard.share`
+(`shared_all` [old, new]), `dashboard.update` (`team_can_edit`, `owner` only — ordinary saves are not audited:
+revisions keep them), `dashboard.restore` (`revision`), `dashboard.import` (file name, counts of matched /
+unresolved refs), `dashboard.transfer` (from user / team, to user / team), `kiosk_screen.update` (`dashboards`,
+`rotation_s`, `display`; the same keys on `kiosk_screen.create` when sent). Entity = `dashboard` with id and name.
+
+### [dash-D1] WebSocket — **shared contract** (`/ws`, used by every network page)
+
+Server → client additions:
+
+| type | data | When / who |
+|---|---|---|
+| `config.changed` | entity `"dashboard"`, `{id, action}` | create / save / delete / share / restore / owner change; sent only to sockets of users who can see the dashboard (before and after the change), via `Hub.send_to_users` |
+| `subscribed` | `{"topics": [...], "filtered": bool, "sensor_ids": n, "device_ids": n, "binding_ids": n, "overflow": bool}` | reply to subscribe / unsubscribe (the 2b-3 reply plus **additive** keys; `topics` keeps listing only the plain topics `syslog`, `trap`, `filtered`) |
+
+Client → server: the existing `{"type": "subscribe" | "unsubscribe", "topics": [...]}` gains these topics:
+
+| Topic | Meaning |
+|---|---|
+| `filtered` | the socket opts in to filtering (below). Unsubscribing `filtered` turns filtering off **and clears** the socket's id sets |
+| `sensors:<id>[,<id>…]` | add / remove sensor ids (decimal, comma-separated, ≤ 1000 ids per topic string) |
+| `devices:<id>[,<id>…]` | add / remove device ids: covers every sensor of those devices |
+| `bindings:<id>[,<id>…]` | [infra-F0] add / remove binding ids: `infra.instances` frames |
+
+**Filtering rule** (in `Hub.broadcast`, one place; the four `sensor.update` emitters — `poller/processor.py`,
+`services/dependencies.py`, `api/sensors.py`, `ingest/event_sensors.py` — are not touched): a socket **with** `filtered`
+receives a `sensor.update` frame only if `data.status_changed` is true, or `data.id ∈ sensors`, or
+`data.device_id ∈ devices`. **Correction (QA defect, i02):** the first version also let through every frame carrying
+the key `acknowledged`; the poller (`poller/processor.py`) puts that key on **every** frame (1.8.0 behaviour), so
+nothing was filtered. The key is no longer a pass condition, and emitters are **not** changed. Acknowledgement state
+cannot go stale on a filtered socket, because every acknowledgement change already has its own message, `sensor.ack`
+(ack, unack, auto-clear, incident ack; api.md § [2b-1] WebSocket additions), which is **never filtered** and reaches
+every socket, and an auto-clear always accompanies a status change (`status_changed: true`, which passes). Clients
+must therefore take acknowledgement state from `sensor.ack` and from status-change frames, never from a value frame of
+a sensor they did not subscribe (the SPA's `liveCache` already handles `sensor.ack`; `lib/dashLive.ts` must too). Every other message type is unchanged by D1 (status, events,
+config, incidents, … stay unfiltered: they are rare, and per-user visibility arrives with scoped permissions through
+the same filter). `infra.instances` ([infra-F0]) goes only to sockets that subscribed the binding, filtered or not.
+
+**Limits.** Ids per socket (all families together) ≤ `ws_subscription_max_ids`. A subscribe that would exceed it adds
+nothing of that message, sets `overflow: true` and **turns filtering off** for the socket (it then receives every
+frame, exactly as an unfiltered socket — fail-open to today's behaviour, so no value is ever missed). The plain topics
+of that same message (`syslog`, `trap`) are still applied, its `filtered` is not, and `overflow: true` is set in the
+reply to that message only. The server never cuts a list to fit; the client sends the whole `subscribe` list of the
+data call and relies on this fail-open. Malformed id
+topics are ignored like unknown topics today. Ids need not exist (a deleted sensor simply never matches).
+
+**Backward compatibility.** A socket that never subscribes `filtered` behaves exactly as today, whatever else it
+subscribes (`syslog` / `trap` included): every frame, the same `subscribed` reply plus additive keys.
+
+**What the network line must not break** (reviewers of both lines check):
+1. `sensor.update` keeps `status_changed` (true exactly when the status changed) and `device_id`; **every
+   acknowledgement change keeps being broadcast as `sensor.ack` to all sockets** (the filter relies on it; the
+   `acknowledged` key on `sensor.update` may stay as it is but is not a delivery signal). A new emitter goes through
+   `Hub.broadcast`.
+2. No network page sends `filtered` unless it has subscribed every sensor / device whose values it renders (the SPA's
+   `LiveSocket` enforces it: architecture § IT.2.4 — an "all values" claim by any mounted consumer keeps the socket
+   unfiltered; the docked inventory tree holds such a claim in D1).
+3. Clients tolerate unknown keys in `subscribed` and do not compare its `data` for equality.
+4. The reconnect logic re-sends the active topics, including `filtered` and the id topics (as for `syslog` today).
+5. **With the [ws-burst] outbox (1.9.0):** the filter decides whether a frame enters a socket's outbox at all; what
+   enters is coalesced and bounded like any other frame ([Outbox, coalescing and `resync`](#ws-burst-outbox-coalescing-and-resync)).
+   A filtered socket is never closed on overflow either: it gets `resync` and refetches; its subscription (`filtered`,
+   ids) is unchanged by a `resync`. `Hub.send_to_users` frames go through the same outbox. The infra finding "a one-tick
+   burst above the queue bound closes every socket" no longer applies.
+
+---
+
+## [infra-F0] Infrastructure foundations
+
+Infrastructure line, slice F0: bindings of service templates (`schema: 2`) to devices, instance sets, rollups, views,
+node credentials of new kinds, collection status, load status, template import / export with the safety summary.
+Data model, file format, safety classes, back-off, degradation and version rules:
+[data-model.md § [infra-F0]](data-model.md#infra-f0-infrastructure-foundations-infrastructure-line-slice-f0).
+Collector interface and architecture: architecture.md § IT.3. Feature toggles `infra_servers`,
+`infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications` — **all OFF by default**; a template's
+`requires.feature` decides which one gates it. With all five OFF nothing here is visible or active (endpoints below
+answer `409 feature_disabled` with every infra feature listed in `details`, schema-2 templates are not listed).
+
+### [infra-F0] Type changes (additive; shared with the network line)
+
+**General rule for every infrastructure-line addition to a network object** (Device, Sensor, SensorType, Group,
+Event, Settings, the tree, …; also later slices): the new key is **present only when it carries infrastructure
+data** — on infrastructure objects, or when it is not null / not the default — and **absent** otherwise, so every
+network object and response stays byte-identical to the network release (the network tests assert exact key sets,
+and QA's OFF golden compares whole responses). Clients read an absent key as `null` / default. This deliberately
+overrides the general "the API never omits a key" convention for these keys only. New infrastructure objects and new
+endpoints follow the normal always-present convention. Already landed exceptions, kept as documented (always
+present, additive): `KioskScreen.dashboards` / `rotation_s`, `KioskView.rotation` / `dashboard`, the `subscribed`
+reply's new keys, and the admin `Settings` object (`GET` / `PUT /api/settings`): every [teams-T] / [dash-D1] /
+[infra-F0] settings key and `settings_automatic` (§ [infra-F0] Settings below) are always present, at their defaults
+while the features are OFF (QA's "OFF is today" golden lists each of them in `NEW_SETTINGS`).
+**[infra-owner] l10n:** `Event.message_l10n` (row below) follows this rule: it is **absent** on every event the server
+has no en / he text for (every network event among them), so network event answers and frames are unchanged.
+
+| Type | Change |
+|---|---|
+| `Device` | `infra_kind: "server" \| "hypervisor" \| "vm" \| "storage" \| "bmc" \| "service"` — present only when not null; `POST` / `PATCH /api/devices` accept it (admin; `null` clears; other values → `422`); audited in `device.update` |
+| `SensorType` (`GET /api/sensor-types`) | binding-only types carry `binding_only: true` and `source: string` (for a type with several sources the **first** in data-model's source table: `app_probe` → `http`, `win_query` → `winrm`); other types carry neither key. Binding-only types are **listed only while at least one `infra_*` area toggle is ON**. The add-sensor UI hides them; rule scope lists them while listed |
+| `Sensor` | binding-only sensors carry `binding: {id, template_id, template_name} \| null` (null until F0-07a fills it, and for detached / collection-status sensors) and `stretched_interval_s: number \| null`; other sensors carry neither key |
+| Template list items (`GET /api/device-templates`) | schema-1 items unchanged. Schema-2 items: **exactly** the `ServiceTemplateListItem` shape below (a summary; the full normalised template is `GET /api/device-templates/{id}`). Listed only while their `requires.feature` is ON. A schema-2 item carries **no** `entries`, `match`, `priority` or `requires_snmp` (schema-1 keys): a client tells the two apart by `schema === 2`, and "apply template" (`POST /api/devices/{id}/apply-template`) offers schema-1 items only — a service template is bound (`POST /api/devices/{id}/bindings`) |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` (a new value, not a new key) |
+| `Event` (`GET /api/events`, `GET /api/sensors/{id}/events`, device incident `messages`, home dashboard `recent_events`, WebSocket `event.created` / `event.updated`) | **[infra-owner] l10n (68b24b14):** **`message_l10n: L10n \| null`** — the message in en / he where the server can say it in both languages, built **at read time** from the stored message (`services/serialize.py` `event_out`; the stored `message` stays English, data-model § [infra-F0] Event kinds). **Every infra event kind** (data-model § [infra-F0] Event kinds): `infra_attr_change` (texts `infra/sets/attrs.py` `MESSAGES`: change / repeated / opening; the label and values are data, a tracked attribute's name in Hebrew where known, e.g. the cluster role's `OwnerNode` "the role moved from node X to node Y") and, **[infra-owner] leftovers**, the templates of `infra/event_texts.py`, which the writers also render the stored English from: **`infra_object_change`** (vSphere power with the power-off source, vMotion, connection, maintenance, condition states; the IT-X15 "changing often" / "changed N times" forms; e.g. "VM x: powered off (powered off by u)" / "מכונה וירטואלית x: מצב ההפעלה: כבוי (כובה על ידי u)"), **`infra_sync`** (instance-set sync, ESXi hosts added / over the cap, promotion rules, SQL Server availability groups, new cluster nodes, Exchange / SharePoint member notices), **`infra_collection`** (failed / works again / blocked / paused after authentication failures; a failure whose error text the server did not write itself — a remote or library message — has no text), **`infra_binding_version`** (version change, variants switched, support status; a template name is shown in Hebrew where the template has one) and **`infra_vendor_event`** (the "N more events in this collection" summary only: a vendor's own event text is its record and has no text). Names, users, versions, counts and setting keys are data (the same in both languages); `en` equals `message`. **absent** for every other kind, and for an infra message no template matches (an older wording, a text cut at 4000 characters). The client shows `message_l10n[lang]` when present, else `message`; an absent key reads as `null` (no text of the server's own) |
+
+### [infra-F0] Settings (`GET` / `PUT /api/settings`, admin)
+
+The [infra-F0] keys of data-model § [infra-F0] Settings keys are top-level keys of `Settings`, each carrying its
+**effective** value (unchanged by this section). Some keys are **automatic**: their default is computed by the server
+(registry `ADAPTIVE` in `services/settings.py`; today `infra_collect_concurrency` and `infra_write_batch_max`). The
+effective number alone cannot say whether it is automatic or an admin's value, so `Settings` carries **one** extra
+read-only key (task IT-X9):
+
+```ts
+settings_automatic: {
+  [key: string]: {          // every key registered as automatic, and only those; each is also a top-level key
+    value: number;          // the automatic value now (computed at request time: CPUs, DB mode, …)
+    active: boolean;        // true = no admin value stored: the top-level key equals `value` and follows the host
+  };                        // false = the admin's value is stored: the top-level key is that value
+};
+```
+
+```json
+"infra_collect_concurrency": 16, "infra_write_batch_max": 100,
+"settings_automatic": {
+  "infra_collect_concurrency": { "value": 16,  "active": true },
+  "infra_write_batch_max":     { "value": 500, "active": false } }
+```
+
+- **Always present**, also with every infra feature OFF (the automatic keys exist and are automatic then: on a fresh
+  or upgraded database every entry has `active: true`). Its key set is exactly the automatic registry; it never
+  changes the shape or value of another key. `PUT /api/settings` answers with the same object. QA's OFF golden
+  (`backend/tests/test_infra_off.py` `NEW_SETTINGS`) lists it as
+  `"settings_automatic": lambda v: set(v) == {"infra_collect_concurrency", "infra_write_batch_max"} and
+  all(e["active"] is True and type(e["value"]) is int for e in v.values())` — safe to add before the backend lands
+  (the golden checks only keys present); no golden JSON is regenerated (it is not a 1.8.0 key).
+- **General:** a later automatic key (any line) is registered in `ADAPTIVE` and appears here with no other API or UI
+  change; no per-key special case, no `<key>_automatic` keys.
+- **No secret:** entries hold only the computed default of a registered key, never a stored value; a key that is a
+  secret or holds one (secretbox-sealed settings, names in the audit `SECRET_NAMES`) can never be registered as
+  automatic (asserted by a test).
+- **Writes** (the key's own name, never `settings_automatic`, which is read-only and ignored in a `PUT` body like
+  every unknown key): `<key>: N` (in range, strict integer) stores N → `active: false`, also when N equals `value`
+  (the admin pinned it; it no longer follows the host); `<key>: null` deletes the stored value → `active: true`, the
+  top-level key becomes `value`; omitted → unchanged. For keys that are not automatic `null` still means "keep".
+  Audit: `settings.update` diffs effective values as for every key, so pinning or un-pinning at the same number writes
+  no audit entry (accepted: behaviour is unchanged until the host changes).
+- **UI** (Settings › Features › Infrastructure › Limits and tuning, task IT-X10): a key is shown as automatic when it
+  is in `settings_automatic` — read from the response, not from a list in the client. `active: true`: the field is
+  empty with the placeholder and the line "automatic (N)"; saving without typing sends nothing for it. `active:
+  false`: the field holds the admin's value, the help line says "automatic: N", and a "Use automatic" button empties
+  the field (saving sends `null`). Emptying the field by hand does the same. A server without `settings_automatic`
+  (older build) → the field shows the effective number with no automatic marks.
+
+### [infra-F0] Types
+
+```ts
+type InfraKind = "server" | "hypervisor" | "vm" | "storage" | "bmc" | "service";
+type SafetyClass = "R1" | "R2" | "X";
+type QueryKindInfo = { kind: string; source: string; safety_class: SafetyClass;
+  user_authorable: "yes" | "switch" | "reference_only"; installed: boolean;   // collector code / library present
+  fields: { name: string; type: string; required: boolean; help: L10n }[] };
+type SafetySummary = { template_id: string; schema: 2; version: number; source: "builtin" | "user" | "community";
+  overrides_builtin: boolean;
+  kinds: { kind: string; safety_class: SafetyClass; queries: number }[];
+  reads: { query_id: string; kind: string; what: string }[];      // e.g. "WMI root/cimv2 Win32_Service (Name, State, StartMode)"
+  hosts: "bound_device_only";                                     // constant: no kind has a host field
+  by_reference: string[];                                         // shipped command / cmdlet ids referenced
+  user_sql: number;                                               // sql_query statements (needs infra_user_sql_allowed)
+  features_required: string[]; warnings: string[] };
+type ServiceTemplateListItem = {                   // GET /api/device-templates, schema-2 items (summary only:
+  id: string; schema: 2; version: number; vendor: string | null;   //   size matters on a large library, rule (a))
+  name: L10n; description: L10n; verified: boolean; verified_note: string;
+  source: "builtin" | "user"; file: string; overrides_builtin: boolean;           // as schema-1 items
+  maturity: "shipped" | "community" | "user";        // shipped: templates/library; community: an import whose file
+                                                     //   came from templates/community (kept in the user directory
+                                                     //   with a marker); user: any other user-directory / imported file
+  requires: { source: string; feature: string }; applies_to: { infra_kind: InfraKind[] } | null;
+  coverage_date: string | null; supported_versions: string[]; best_effort_below: string | null;
+  // [infra-S1] S1 decision 6, additive: supported_versions stays the list of range strings; the phases are here
+  support_phases: { range: string; phases: { phase: string; ends: string | null; counted: boolean }[];
+                    support_ends: string | null }[];          // [] when the template has none
+  coverage_note: L10n | null;
+  counts: { params: number; queries: number; sensors: number; instance_sets: number; rollups: number;
+            views: number; dashboards: number };
+  safety: SafetySummary; bound_count: number; upgrade_available_count: number };
+// GET /api/device-templates/{id} for a schema-2 template: the item above plus the full normalised template
+// (params with labels, queries with names and variants incl. `when` / `verified` — the version-coverage table —,
+// sensors, instance_sets, rollups, views, dashboards, version_probe, priority_class, instance_param).
+type TemplateLoadError = { source: string; file: string; template_id: string | null; path: string; message: string };  // as 2b-2
+
+type Binding = {
+  id: number; device_id: number; template_id: string; template_name: L10n; template_version: number;
+  template_source: "builtin" | "user"; instance_key: string; params: Record<string, unknown>;
+  state: "active" | "paused"; feature_on: boolean;
+  detected_version: string | null; detected_facts: Record<string, string> | null; detected_at: string | null;
+  version_status: "supported" | "best_effort" | "newer" | "unknown" | null;
+  queries: { id: string; kind: string; variant: number | null; supported: boolean; verified: boolean;
+             last_status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error" | null;
+             last_message: string | null }[];
+  upgrade_available: number | null;          // newer registry version, unless skipped
+  sensor_count: number; set_count: number; view_ids: string[];
+  first_run: "waiting" | "running" | null;   // [infra-S6] a binding a confirm / promote created: "waiting" while its
+                                             //   first version check and collection are queued behind
+                                             //   infra_first_run_concurrency, "running" from its version probe until
+                                             //   its first collection is asked; null otherwise (in memory: null after a restart)
+  created_at: string; updated_at: string };
+
+type BindingPreview = {                      // dry run: every query run once against the device, nothing stored
+  template_id: string; template_version: number; params: Record<string, unknown>;
+  detected_version: string | null; version_status: Binding["version_status"];
+  infra_kind_change: { from: InfraKind | null; to: InfraKind } | null;          // the dialog asks
+  queries: { id: string; kind: string; variant: number | null;
+             status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error";
+             message: string | null; right_to_grant: L10n | null; rows: number;   // the query's `grant`, else the kind's built-in en / he text
+             message_l10n?: L10n | null }[];   // [win-preview] additive: `message` in en / he when the server wrote it (below)
+  sensors: { key: string; name: string; channels: string[] }[];                // scalar + rollup sensors to create
+  sets: { set: string; name: L10n; query: string;
+          rows: number;                                // rows the set's query returned
+          dropped: { duplicate_key: number;            // a row whose key repeats an earlier row (first kept)
+                     missing_key: number;              // key or label field empty / absent
+                     excluded: number };               // matched the set's exclude rules
+          instances: number;                           // = rows − all dropped
+          with_sensor: number;                         // matched auto_add, within max: get a sensor
+          capped: number;                              // matched auto_add beyond max
+          rows_only: number;                           // no auto_add match, or an attributes-only set
+          max: number; max_clamped_from: number | null; // the template's max clamped by infra_set_max_instances
+          sample: { key: string; label: string; will_monitor: boolean }[] }[]; // ≤ 20 sample rows per set
+  // Invariants: instances = with_sensor + capped + rows_only; rows = instances + Σ dropped. The dialog states every
+  // non-zero difference ("4 rows → 3 instances: 1 excluded by the template's rules"; "… 2 over the limit of 64").
+  views: string[]; dashboards: string[]; collection_status_sensor: boolean;    // a new (device, source) pair
+  warnings: string[];
+  warnings_l10n: (L10n | null)[] };          // [win-preview] additive: aligned item by item with `warnings` (below)
+// [win-preview] l10n of the preview's notes (the owner's Hebrew UI showed "Set services: 37 matching instances above
+// the limit of 64 are kept as rows without sensors" in English). `warnings` keeps its English lines (older clients);
+// `warnings_l10n[i]` is `{en, he}` of `warnings[i]` when the server wrote that line — every line of
+// `bindings/preview.py` (no version probe / version not detected / best effort / newer; a set's clamp to
+// infra_set_max_instances and its cap, the set named by its Hebrew name in `he`), of the per-source blocks (vSphere,
+// ONTAP, Windows, cluster, SQL Server, Exchange: "… could not be read: <detail>", the privilege-check lines, Azure SQL)
+// and the items' notes ("<query>: not encrypted: plain HTTP …") — else `null` (a warning code such as
+// `kerberos_short_hostname`, a remote text). Values (versions, counts, setting keys, a remote error text) are data; a
+// block's own error text (`about_error` / `org_error` / `seed_error` `message_l10n`) keeps its Hebrew. `en` equals the
+// line. `queries[].message_l10n` likewise for the preview's own query texts ("timed out after N s", "not run: the
+// preview's 60 s limit was reached", "not supported on <version>", the event-log "cleared or wrapped" note, WinRM's
+// "not on this version: <properties>"), else `null` / absent. Built at answer time (`infra/bindings/preview_texts.py`);
+// nothing stored. The client shows the `[lang]` text when present, else the English line.
+// [win-preview] A `perf_counter` query's timeout (its "timed out after N s") is max(template `timeout_s`, setting
+// `infra_winrm_perf_timeout_s`) — a floor, default 60, 10–120 (data-model § [infra-S3] Settings keys); every other
+// query keeps its template `timeout_s`. `PUT /api/settings` accepts the key (422 outside
+// the range) and `GET /api/settings` returns it, as the other S3 limits.
+type UpgradePreview = { binding_id: number; from_version: number; to_version: number; digest: string;
+  only_adds: boolean;                       // templates_auto_upgrade applies only these
+  queries_changed: { id: string; change: "added" | "removed" | "changed" }[];
+  sensors_added: string[]; sensors_unfed: string[];          // unfed: kept and paused, never deleted
+  thresholds_changed: { sensor: string; channel: string; from: Record<string, number | null>;
+                        to: Record<string, number | null>; user_edited: boolean }[];
+  sets_added: string[]; sets_changed: string[]; views_changed: string[]; dashboards_changed: string[];
+  params_added: { key: string; label: L10n; help: L10n | null; type: string; required: boolean;
+                  default: unknown | null; min: number | null; max: number | null; unit: string | null;
+                  values: { value: string; label: L10n }[] | null; needs_value: boolean }[];  // required, no default
+  params_removed: { key: string; value: unknown }[];      // the binding's value that will be dropped
+  params_changed: { key: string; change: string }[] };    // e.g. a narrower range: the current value is re-validated
+// only_adds is false when any params_added item has needs_value (auto-upgrade never applies it)
+
+type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n; auto_add: "off" | "rules";
+  rules: unknown | null; exclude: unknown | null; template_rules: unknown; template_exclude: unknown;
+  max_instances: number; missing_policy: "alert" | "warning" | "pause_after_days"; missing_days: number;
+  sync_interval_s: number; last_sync_at: string | null; last_sync_result: Record<string, unknown> | null;
+  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number } };
+type Instance = { id: number; key: string; label: string; attributes: Record<string, string | number | boolean>;
+  present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
+  monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
+type ViewColumn = { field: string; title: L10n; address: boolean;
+  unit: string | null;                       // ratified d0cbf51, additive (below)
+  map?: Record<string, L10n>; format?: "packed_version" };  // cluster-views, additive (below)
+type ViewPage = { binding_id: number | null; template: string; view: string; title: L10n; columns: ViewColumn[];
+  rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
+          status: Status | null; since: string | null;
+          cell_status: Record<string, "up" | "warning" | "down" | "unknown">;      // IT-X12, additive (below)
+          cell_forecast: Record<string, { state: "not_enough_data" | "not_growing" | "too_noisy" | "no_capacity";
+                                          days_of_data: number; min_days: number }>; // ontap-views, additive (below)
+          present: boolean }[];              // ratified 3f1b0b2, additive (below)
+  total: number; capped: boolean;            // capped: more than infra_view_max_rows matched
+  next_cursor: string | null; prev_cursor: string | null };
+// cell_status (IT-X12): the status of single cells, so a table of volumes can show the one red column. Always
+// present ({} when nothing applies). Keys are only `channel.<k>` fields that are columns of the page; the value is
+// that channel's own stored status (sensor_channels.status) of the row's instance sensor. A key is present only when
+// the row has an instance sensor whose `status` is "up", "warning" or "down" (a paused / unknown / unreachable sensor
+// gives no cell statuses: its row status already says why) and the cell is not blanked for the principal (an
+// `address` column on a kiosk without show_addresses has neither value nor status). `cells` stay scalars, unchanged;
+// the row `status` stays the sensor's status (the worst channel), unchanged. Read in the same statement as the channel
+// values (no extra statement per page). Lookup and attribute cells never carry a status. A stored channel status
+// outside the four values gives no key (ratified 0dbaa50). `up` cells are sent like the others; whether the UI marks
+// them is an owner decision (architecture § IT.4.5) — as built (e5ca5ac) `up` gets no mark.
+// unit (ratified, d0cbf51): for a `channel.<k>` column the unit declared on that channel of the view's set's instance
+// sensor (`instance_sets[].sensor.channels[].unit`); every other column, and an empty declared unit, → null. Read in
+// the view-definition statement (no extra statement). Lets kiosks (which have no template-detail endpoint) show
+// "87.5%" like signed-in users; dashboard view tables pass it through, column choice included.
+// map / format (additive, cluster-views): present only when the view's column declares them (data-model § `views[]`
+// column display); the UI shows `map[<value as JSON text>]` (any other value as it is, without a thousands
+// separator) or a `packed_version` integer as "major.minor". The cells stay the raw values.
+// cell_forecast (additive, ontap-views): why a `forecast_days` cell (e.g. `channel.days_to_full`) has no value. Always
+// present ({} when nothing applies; absent on an older server). A key is present only for a `channel.<k>` column of the
+// page whose cell is null, whose row has an instance sensor, and whose channel's last forecast evaluation
+// (`sensors.state.infra_forecast_state.<k>`, the same source as `Sensor.forecast`) has a state other than "ok":
+// `not_enough_data` (fewer than `min_days` daily points so far: `infra_forecast_min_days`, default 3, of the
+// `infra_forecast_window_days` window), `not_growing`, `too_noisy` or `no_capacity`. `days_of_data` / `min_days` as in
+// `Sensor.forecast`. A blanked address cell has no key. Read in the page statement (no extra statement). Object views
+// send {}; dashboard view tables pass it through, column choice included.
+// present (ratified, 3f1b0b2): `infra_instances.present`; false = the instance no longer exists in the monitored
+// system and is kept by its set's missing policy — so a row without a sensor can say "no longer exists" (a row with a
+// sensor already says it through its status). Read in the page statement.
+type CollectionState = { device_id: number; source: string; state: "ok" | "failed" | "backoff" | "disabled";
+  last_success_at: string | null; last_attempt_at: string | null; error_step: string | null;
+  error_class: string | null; error: string | null; backoff_until: string | null; credential: string | null;
+  error_l10n: L10n | null;                   // [infra-F0] IT-X25, additive: {en, he}; null → the client shows `error`
+  credential_l10n: L10n | null };            // [infra-F0] IT-X25, additive: {en, he}; null → the client shows `credential`
+// error_l10n / credential_l10n (ratified shape; rule "Server-written texts" below): computed at read time (REST and
+// the `infra.collection` frame) from the stored facts — step, class, the pause end — by the pure text module
+// `infra/texts.py`, so a back-off text names the pause still **remaining** at that moment ("paused 56 min …"; the
+// exact end is `backoff_until`, which the UI shows as a local time). `error_l10n.en` may therefore differ from the
+// stored `error` (written once, at the failure); clients prefer `error_l10n[lang]`. A message the product did not
+// write (a target's own error text passed through) has no translation → `error_l10n: null`. `credential_l10n`: a
+// profile's name is the admin's text, identical in both languages; product-written labels ("manual (device)",
+// "manual (group X)") are translated. Neither holds a secret or an address.
+type InfraLoad = { state: "ok" | "degraded" | "overloaded"; lag_p50_s: number; lag_p95_s: number; lag_max_s: number;
+  runs_per_s: number; result_queue: number; result_queue_max: number; rows_per_s: number; write_failures: number;
+  stretched_sensors: number; slowest: { sensor_id: number; name: string; device_name: string; lag_s: number }[];
+  since: string };
+// InfraLoad (ratified, b4e65eb): lag_p50 / p95 / max, runs_per_s and rows_per_s cover the last 5 minutes; `since` =
+// start of the current state (server start while ok); `slowest` = at most 10 sensors by EWMA lag, only those with
+// EWMA lag ≥ 1 s (a sensor 10 ms late is not "slow"), names joined at read time, deleted sensors skipped. From
+// IT-X28 the minute statistics also count runs that are due and not started (data-model § Lag measurement).
+type BindingListItem = {                     // [infra-F0] IT-X20: GET /api/bindings
+  id: number; device: { id: number; name: string; host: string };
+  template_id: string; template_name: L10n; template_version: number; instance_key: string;
+  state: "active" | "paused"; feature_on: boolean; version_status: Binding["version_status"];
+  label: string };                           // "<device name> / <template name in the caller's language>"
+                                             //   + " (<instance_key>)" when not empty — the import matcher's label
+type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual";
+  profile_id: number | null; profile_name: string | null; has_saved_manual: boolean;
+  credentials: Record<string, unknown> | null;   // manual data; secrets null + *_set (write-only, api.md § Secret fields)
+  effective: CredentialOrigin };
+```
+
+**Server-written texts (normative for every infra slice; IT-X25 is the first application).** Any text the server
+writes for a user to read — an error, a reason, a warning line, a label the product composes — is sent as:
+- the existing plain field, unchanged (English; kept for older clients, logs, audit values, notifications), **and**
+- an additive sibling `<field>_l10n: {en, he} | null` (for a list field `<field>_l10n: L10n[]` aligned item by item
+  with it). `null` (or a missing key from an older server) → the client shows the plain field.
+Rules: the texts live in one pure module per area (`infra/texts.py` for F0), never inline in a route; both `en` and
+`he` are required and non-empty (a test calls every text function and asserts both); variable parts are values only
+(names, numbers, source labels, durations formatted per language), never a secret or an address; a text that
+depends on time ("paused 56 min") is computed at read time from stored facts, so it is current and a later language
+needs no data migration; a text the product did not write (a target's own message passed through) is not
+translated → `_l10n: null`. **Texts stored in network-line columns** (`sensors.status_message`, `events.message`,
+notification bodies) stay English-only, as the network line's own: changing that is a shared mechanism the network
+architect owns (owner decision list, architecture § IT.4.5). WebSocket frames carry the same `_l10n` keys as the
+REST shape they mirror.
+**Infra sensor messages (ONTAP 9.12.1P5 round, finding 8, 2026-12-07).** `sensors.status_message` stays stored in
+English; for an infra sensor (a binding's, a detached one, or a collection-status sensor) `Sensor.status_message_l10n`
+(`GET /api/sensors…`, the tree's sensor nodes and the `sensor.update` frame) is read back from it at read time by
+`netmon/infra/sensor_texts.py`, as `Event.message_l10n` is: every query-status reason the collector writer stores
+("Access denied", "Not present on the target", "Timed out", "Query failed", "not supported on <version>", "No data:
+collection failed / the query did not run / the query returned no rows / the instance was not in the last
+collection", "Instance no longer present", "Some queries failed: …", and the "New instance, confirming …" prefix).
+The target's detail in parentheses stays verbatim in both languages (sanitised as stored, never re-worded); any other
+message → `null`. The client uses it only while its `en` equals the message shown.
+
+### [infra-F0] Endpoints
+
+"infra ON" = at least one area toggle ON (else `409 feature_disabled`); for a binding: its template's
+`requires.feature` ON (else `409 feature_disabled` naming it).
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/infra/kinds` | viewer | — | `{"items": QueryKindInfo[]}` |
+| `GET /api/infra/load` | admin | — | `InfraLoad` (available whatever the toggles: it measures every sensor's lag) |
+| `POST /api/device-templates/import` | admin (cookie session, as user-template save) | `{"file_name": "x.yaml", "content": "<text>", "dry_run": true}` | `200 {"ok": bool, "summary": SafetySummary \| null, "errors": TemplateLoadError[], "digest": "<sha256>", "exists": "none" \| "user" \| "builtin"}` |
+| (digest rules) | | | The apply needs `digest` from the dry run: missing or not a 64-character lowercase hex string → `422 validation_error` (`loc: ["body","digest"]`); well-formed but not the SHA-256 of the sent `content` → `409 import_digest_mismatch` (`details: [{"digest": "<the content's digest>"}]`), nothing written |
+| (file names) | | | **Windows device names are refused** (native Windows installs cannot create them): an import `file_name` whose id part is, case-insensitively, `con`, `prn`, `aux`, `nul`, `com1`–`com9` or `lpt1`–`lpt9` → `422 validation_error` (`loc: ["body","file_name"]`); a template `vendor` that maps to such a folder name is stored under the folder `custom/` instead (the vendor value in the file is unchanged) |
+| same | admin | `{"file_name", "content", "dry_run": false, "digest", "replace": bool}` | `201 {"template": TemplateListItem, "summary": SafetySummary}` — written to the user directory, registry reloaded. `409 import_digest_mismatch`; an existing user file needs `replace: true` (else `409 conflict`); a built-in id is an override and also needs `replace: true` (the summary says `overrides_builtin`). Schema-1 files are accepted too (summary `null`). Audit `template.import` with the summary |
+| `GET /api/device-templates/{id}/export` | admin | — | the file as stored (`text/yaml` or `application/json`, attachment); built-in templates: the shipped file |
+| `GET /api/device-templates/{id}/dashboards` | viewer (`dashboards` ON) | — | `{"items": [{id, title: L10n, widget_count}]}` |
+| `POST /api/device-templates/{id}/dashboards/{dash}/copy` | viewer (`dashboards` ON) | `{"name"?, "owner": …}` (as `POST /api/dashboards`; `shared_all` only by admins afterwards) | `201 Dashboard` with `source.kind = "template"`. Audit `dashboard.create` (`via: "template"`) |
+| `GET /api/devices/{id}/bindings` | viewer | — | `{"items": Binding[]}` |
+| `GET /api/bindings` | viewer (signed-in users and API tokens; **not** kiosk screens, below); infra ON | Query `template` (template id), `group_id` (the group's subtree), `device_id`, `ids` (comma-separated, ≤ 100), `state` (`active` \| `paused`), `q`, `cursor`, `limit` (1–200, default 50) — task **IT-X20** | `{"items": BindingListItem[], "total": int, "next_cursor": string \| null}` — rules below |
+| `POST /api/devices/{id}/bindings` | admin | `{"template_id": "windows_server", "params": {…}, "dry_run": true}` | `200 BindingPreview` (remote reads only; nothing stored; at most 60 s). A source paused by the authentication back-off is **not contacted** (ratified cc8193b, below) |
+| same | admin | `{… "dry_run": false, "infra_kind": InfraKind \| null}` (`infra_kind` = the answer to `infra_kind_change`; omitted = unchanged) | `201 Binding`; the first collection and sync run at once (`run_soon`) — unless a burst of first collections is under way, when it is spread within its first interval (IT-X27, data-model § Lag measurement "First-collection spread"). `409 binding_exists` (same device, template, `instance_key`); `422` (`params`: `loc: ["body","params","<key>"]`); schema-1 template → `422 template_not_bindable` (apply it with the existing apply endpoint). Audit `binding.create` |
+| `PATCH /api/bindings/{id}` | admin | `{"params"?: {…}, "state"?: "active" \| "paused", "dry_run"?: bool}` | `params` change with `dry_run: true` → `200 BindingPreview`; applied → `200 Binding` (snapshot re-resolved from the **same** template version). Audit `binding.update` |
+| `GET /api/bindings/{id}/upgrade` | admin | — | `200 UpgradePreview`; `404 not_found` when no newer version |
+| `POST /api/bindings/{id}/upgrade` | admin | `{"to_version": 4, "digest": "…", "take_new_defaults": false, "params": {"<new or changed key>": value}?}` | `200 Binding`. `params` gives values for `params_added` (and replaces values the preview flagged in `params_changed`); a param with `needs_value` and no value, or a value that fails the new definition (also a kept value under a changed definition) → `422 validation_error` (`loc: ["body","params","<key>"]`), nothing applied. Removed params are dropped. `409 upgrade_stale` when the registry changed since the preview. Thresholds the user edited are kept unless `take_new_defaults`. Audit `binding.upgrade` (param keys, never needed for secrets: params hold none) |
+| `POST /api/bindings/{id}/upgrade/skip` | admin | `{"version": 4}` | `200 Binding` (badge hidden until a newer version) |
+| `DELETE /api/bindings/{id}` | admin | Query **`sensors` = `keep` \| `pause` \| `delete`** (required, else `422`) | `204`; the three choices are defined under **Unbind choices** below. Audit `binding.delete` with the choice and counts |
+| `POST /api/bindings/{id}/sync` | admin | — | `202` (sync of every set now). Collects **fresh**: the binding's cached query results are dropped first (only this binding's; ratified 52b0ef0), so a vanished instance is marked by this sync, not up to ½ interval later. Never delayed by the first-collection spread |
+| `POST /api/bindings/{id}/probe-version` | admin | — | `200 Binding` after a version probe |
+| `GET /api/bindings/{id}/sets` | viewer | — | `{"items": InstanceSet[]}` |
+| `PATCH /api/infra/sets/{id}` | admin | subset of `auto_add`, `rules`, `exclude` (null = back to the template's), `max_instances`, `missing_policy`, `missing_days`, `sync_interval_s` | `200 InstanceSet`; the next sync applies it (`POST …/sync` for now). Audit `infra_set.update` |
+| `GET /api/infra/sets/{id}/instances` | viewer | Query `present` (`true` \| `false` \| all), `q`, `cursor`, `limit` (≤ 500) | `{"items": Instance[], "next_cursor": …}` sorted by label |
+| `POST /api/infra/sets/{id}/instances/{instance_id}/monitor` | admin | `{"monitor": "on" \| "off" \| "auto"}` | `200 Instance` (`on` creates the sensor now, even above `max_instances`; `off` deletes nothing: the sensor, if any, is paused and the row marked "never add") Audit `infra_instance.monitor` |
+| `GET /api/bindings/{id}/views/{view}` | viewer | Query `cursor`, `limit` (25–100), `sort`, `dir`, `q`, `scope` = `binding` \| `service` (a service device and its `member_of` members, after S1) | `ViewPage` |
+| `GET /api/views` | viewer | Query `template`, `view`, `group_id` (aggregated over every binding of the template in the group subtree), `cursor`, `limit`, `sort`, `dir`, `q` | `ViewPage` (`binding_id: null`) |
+| `GET /api/devices/{id}/infra/collection` | viewer | — | `{"items": CollectionState[]}` (`credential` = the credential's name, never a secret) |
+| `POST /api/devices/{id}/infra/collection/{source}/retry` | admin | — | `202`; clears the back-off of that (credential, device) pair and of the credential's global pause. Audit `infra_collection.retry` |
+| `GET /api/groups/{id}/node-credentials`, `GET /api/devices/{id}/node-credentials` | admin | — | `{"items": NodeCredentialState[]}` — one per registered node-table kind |
+| `PUT /api/groups/{id}/node-credentials/{kind}`, `PUT /api/devices/{id}/node-credentials/{kind}` | admin | `{"profile_id"?: int \| null, "credentials"?: {…} \| null}` — **the [profiles] mode table applies unchanged** (`K_profile_id` → `profile_id`, `K_credentials` → `credentials`) | `200 NodeCredentialState`; `422 profile_kind_mismatch`; unknown kind → `404`. Audit `group.update` / `device.update` with keys `<kind>_mode`, `<kind>_profile`, `<kind>_credentials` (secrets as `"***"`) |
+| `POST /api/{groups\|devices}/{id}/node-credentials/{kind}/copy-from-profile` | admin | as [profiles] | `200 NodeCredentialState` |
+| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/", "port"?: 1–65535}` — always HTTPS (the test sends the credential, so never plain HTTP); `port` default **443** (correction IT-X16: appliances on other ports are common, e.g. 8443 / 5986); `422` outside the range | `200 {"ok": true, "kind": "http_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200, "certificate_sha256": "<hex>" \| null}`; `502 http_error` with the failing step (`details` also carry `certificate_sha256` when a certificate was received). `certificate_sha256` (ratified, F0-08) is the server certificate's public fingerprint, offered for "pin this certificate" — not a secret. **Ratified (IT-X16 0f2b1de, F0-F3 a1ea44d):** the connect step's `detail` names `host:port`; `port` that is not an integer or outside 1–65535 → `422` at `["body","port"]`; `port` on another kind → `422` at `["body","port"]` "port is only valid for http_api profiles"; the `502` `details[0]` is `{step, steps, certificate_sha256}` |
+
+> An upgrade adds channels a template gained and updates the bounds of kept ones; in 1.9 it never deletes a channel the new version dropped (it stays with no value; delete and re-bind to drop it). Channel removal is planned for 1.9.1 (infra-pending-owner § 59; docs/upgrade-notes-1.9-infra.md).
+
+**Unbind choices (normative).** Design § 4.8 said "keep the sensors as manual sensors"; binding-only types cannot be
+manual sensors (they have no manual config), so "keep" is made precise as **detached** sensors:
+- `keep` — the binding's sensors stay **active as "detached" sensors**: they keep their type, channels, history and
+  thresholds, `config.binding_id` is set to NULL and `config.detached_snapshot` holds the query they need, so the
+  collector keeps collecting them from that frozen query (they no longer follow template upgrades or set syncs).
+  The device keeps its collection status sensor while any detached sensor of that source exists.
+- `pause` — as `keep`, and every sensor is paused.
+- `delete` — the sensors and their history are deleted (the dialog states the count and that history goes).
+- Sets, instances and views of the binding are removed in every case (instance rows are inventory of the binding).
+
+**Readings confirmed (F0-05 / F0-06: 5b465c6, c940b83, 4b408ca).** Sync readings: data-model § `infra_instances`.
+- Instances list: default `limit` 100 (max 500); `q` matches label or key (case-insensitive). `monitor: on` on an
+  attributes-only set → `409 conflict`. `POST …/sync` only marks the sets due and asks for an immediate collection.
+- View cells: `channel.<k>` = the channel's latest value (its status: `cell_status`, IT-X12); `device` = the device
+  **name**, never the host; `status` / `since` are `null` for a row without an instance sensor.
+- Sorting: one field — the request's `sort`, else the view's first `default_sort`, else `label`; ties by instance id.
+  `lookup.*` fields are joined per page and are **not** sortable → `422` (`loc: ["query","sort"]`); an unknown sort
+  field or a malformed cursor → `422`; a cursor made for another `sort` / `dir` / `q` → the first page.
+- `q` searches label, key, the view's `attr.*` columns and the device name; a column blanked for the principal
+  (`address` on a kiosk without `show_addresses`) is neither searchable nor sortable for it.
+- `GET /api/views` without `group_id` = every binding of the template **whose device the caller can see** (the same
+  visibility as `GET /api/bindings/{id}/views/{view}`, so the aggregate never shows a row the per-binding endpoint
+  would not); the view definition is taken from the newest bound template version that holds it (bindings follow
+  their snapshot), else from the registry's template (an empty page); unknown group or view → `404`.
+- `scope=service`: accepted now; until S1 creates `member_of` relations it means the binding itself (S1 widens it
+  with no client change).
+- Dashboard widgets over infra (§ [dash-D1] Batch data): computed with the viewer's principal exactly as these
+  endpoints (a binding is visible when its device is; kiosk: inside the screen's scope; `address` columns blanked
+  without `show_addresses`). `template_sensor` on `value` / `gauge` = the **first** visible sensor of that template
+  sensor (or rollup) in the scope, ordered by device name then sensor id — the payload names the sensor and its
+  device, so the choice is visible; on `chart` up to `options.top` (else `dashboards_max_chart_series`) of them, with
+  `truncated: true` when more matched; `channel: null` = each sensor's primary channel. `status_grid` /
+  `status_list` over a view: one item per row **that has an instance sensor** (`of: "sensors"`, `id` = sensor id,
+  `name` = instance label); rows without a sensor have no status and are not items (the view table lists them);
+  bounded by `dashboards_max_selector_items` and the view cap, `truncated: true` when cut. A view `table` left at the
+  selector-table option defaults shows the view's columns and default sort; otherwise `columns` picks view fields and
+  `sort.col` is a view field; a stale page sort / cursor → the first page. Template's feature OFF →
+  `unavailable / feature_off` (`reason_detail` = the feature).
+
+**`GET /api/bindings` — bindings by template (task IT-X20; for the dashboard binding-variable picker and the import
+wizard's binding finder).**
+- **Visibility:** only bindings whose device the caller can see (the rule of `GET /api/views`; today every signed-in
+  user sees every device, so scoped permissions narrow it with no client change). An id in `ids` that is not visible
+  or does not exist is simply absent (never `404`, never a hint that it exists).
+- **Kiosk screens** never call it: a kiosk has no user and uses variable defaults (§ [dash-D1] Kiosk principal), so
+  there is nothing to pick. It is not a kiosk endpoint: a kiosk screen's credential is refused exactly as on
+  `GET /api/devices/{id}/bindings`.
+- **Feature:** at least one infra area ON, else `409 feature_disabled` (with every area OFF no infra data is
+  listed; owner rule "OFF = exactly today"). Bindings whose template's feature is OFF while another area is ON are
+  **listed** with `feature_on: false` — the import matcher matches them too, and the picker shows them disabled with
+  the feature's name rather than hiding them.
+- **Filters** (all optional, combined with AND): `template` exact id; `group_id` = devices in that group's subtree
+  (unknown group → `404`); `device_id`; `ids`; `state`; `q` = case-insensitive substring of the device name, the
+  device host or the `instance_key`. Unknown query key → ignored (as every list endpoint); a malformed value →
+  `422` at `["query","<key>"]`.
+- **Order and paging:** device name (case-insensitive), template id, `instance_key`, id; keyset cursor over that
+  key; a cursor made for other filters → the first page. `total` = the count under the filters. A fixed number of
+  statements per page whatever the page size (one page query + one count; names joined, never per row).
+- **Several instances:** a device with several bindings of one template (different `instance_key`, e.g. SQL named
+  instances) yields one item each; `label` tells them apart. The picker therefore always offers an explicit choice.
+- No `GET /api/bindings/{id}`: a client that holds binding ids (a variable's value, an import mapping) reads their
+  labels with `ids=`, in one call for many.
+
+**Ratified at the F0 completion pass (architect, 2026-12-02).**
+- **Preview / version probe and the back-off (cc8193b).** The dry-run preview and every version probe (bind time,
+  `probe-version`, the daily probe) authenticate with the device's resolved credential exactly as the collector. A
+  (device, source) or credential **paused by the authentication back-off is not contacted**: its queries read
+  `status: "denied"` with the paused message as `message` (remaining time), `rows: 0`; nothing is sent to the target;
+  a preview or probe **never changes back-off state** (it neither counts failures nor clears a pause). "Retry now"
+  (`POST …/infra/collection/{source}/retry`) is the way to try again.
+- **Back-off message (QA 0563e9f).** The text states the pause **remaining** when the text is produced ("paused 56
+  min to avoid locking the account"; ≥ 1 h as hours with one decimal, ≥ 1 min whole minutes, else seconds), not the
+  configured length; the contract example "paused 1 h" is the text at the moment the pause starts. The exact end is
+  `backoff_until`; the UI shows "paused until <local time>".
+- **Node credentials saved after the node (a1ea44d).** The group / device form saves the node (`POST` / `PATCH`)
+  first and then `PUT …/node-credentials/http_api` — two requests. **Accepted** (no transactional endpoint): the
+  device / group endpoints are network-line contracts, the credential write has its own audit action and
+  validation, and a new device has no id before its `POST`. Condition (task **IT-X19**): when the node saved and the
+  credential `PUT` failed, the form says so in plain words ("The device was saved. Its HTTPS API credentials were
+  not saved: <reason>") and a second "Save" re-sends **only** what failed — it must never create the node a second
+  time (today it does: `frontend/src/components/EntityForms.tsx:318-321` and `:130-133` call `createDevice` /
+  `createGroup` again because the hook's `saved` node is not updated after the first `POST`).
+- **Dashboard import readings (IT-X13, 4d1e6c4):** `used_by` lists widgets in definition order, then `var:<key>`;
+  a widget scoped `{var: k}` uses the refs of variable k's **default**; `templates` also lists the template of a
+  binding ref; templates sorted by id, widgets in definition order; warning lines count distinct widgets per class
+  (singular "1 widget uses …"); `ambiguous` refs are not "could not be matched" (the user picks one).
+
+### [infra-F0] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 422 | `binding_only_sensor_type` | creating a sensor of a binding-only type, or changing its `config` / `type` |
+| 409 | `binding_exists` | a second binding of the same template and `instance_key` on a device |
+| 409 | `unbind_plan_changed` | `DELETE /api/bindings/{id}` of a vCenter / ESXi source or a cluster: the devices it would unlink or delete kept changing while their locks were taken: each time the plan moved (more than 3 device rounds in an attempt, or a device appearing after the binding lock) the attempt rolled back and restarted from scratch, and the restarts ran out (settings `infra_unbind_max_rounds` 3, `infra_unbind_max_restarts` 3, `infra_unbind_backoff_ms` 50 doubled per restart: 4 attempts, 50 / 100 / 200 ms apart by default; architecture § IT.3.14). Nothing was deleted; try again. `details: [{"binding_id", "message_l10n": {en, he}}]` ("The devices of this source changed while it was being removed. Try again." / "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.") |
+| 422 | `template_not_bindable` | binding a schema-1 template |
+| 409 | `upgrade_stale` | the template changed between upgrade preview and apply |
+| 409 | `import_digest_mismatch` | template import apply with other content than previewed |
+| 502 | `http_error` | `http_api` connection test failed (`message`: step and reason, sanitised) |
+
+### [infra-F0] Audit actions (feature `audit`)
+
+`template.import` (file, id, version, `summary` without row data), `binding.create`, `binding.update`,
+`binding.upgrade` (from / to version, `take_new_defaults`), `binding.delete` (`sensors` choice, counts),
+`infra_set.update`, `infra_instance.monitor`, `infra_collection.retry`, node credentials through `group.update` /
+`device.update`; actor `system` for automatic sync additions / pauses (`infra_set.sync`), auto-upgrades
+(`binding.upgrade` with `auto: true`) and the credential pause (`infra_credential.pause`, credential name and target
+count). Connection tests: `connection_profile.test` as [profiles].
+
+### [infra-F0] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.instances` | `{"binding_id": 7, "set_key": "services", "added": 0, "removed": 1, "changed": 4}` | after a collection / sync changed instance rows; debounced ≥ 5 s per binding; **only sockets subscribed to `bindings:<id>`** |
+| `infra.collection` | `CollectionState` (with `error_l10n` / `credential_l10n`, computed when the frame is sent) | a (device, source) changed state; all |
+| `infra.load` | `{"state": "degraded", "lag_p95_s": 45.2}` | load state change; admins only. **Ratified (b4e65eb):** the load is measured and `GET /api/infra/load` answers whatever the toggles, but this frame and the `system` event are sent / written **only while at least one infra area is ON** (with every area OFF nothing new appears on sockets or in events) |
+| `config.changed` | entities `"binding"`, `"infra_set"`, `"node_credential"` | as today; all (`node_credential`: admins only) |
+
+### [infra-F0] Health details
+
+`GET /api/health/details` gains **`"infra_load": "ok" | "degraded" | "overloaded"`** (task IT-X22) — the monitoring
+load state of `GET /api/infra/load`, nothing else (no sensor or device names: the endpoint is open to every role and
+to API tokens). The key is **absent while every infra area is OFF**, so the answer is byte-identical to today's then
+(owner rule "OFF = exactly today"). Why a key: operators' own checks (`ops/status.sh`, external monitoring of the
+monitor, CI) read this endpoint, not the admin-only `GET /api/infra/load`; a degraded collector must be visible to
+them without an admin session. `status` is **not** changed by it (`"degraded"` there keeps its meaning: database /
+poller trouble). The System health page shows the details from `GET /api/infra/load` (admins).
+
+## [infra-S1] VMware vCenter / ESXi
+
+Infrastructure line, slice S1: the `vsphere` collector, the `vmware_vcenter` / `vmware_esxi_host` templates, the
+inventory (`infra_objects`), the VM list, promotion, inventory conditions, host devices, the privilege check and
+`dependency_mode = infra`. Data model: [data-model.md § [infra-S1]](data-model.md#infra-s1-vmware-vcenter--esxi-infrastructure-line-slice-s1).
+Architecture: architecture.md § IT.6. Builds on § [infra-F0] (bindings, views, node credentials, collection state).
+
+**Feature.** Every endpoint below needs **`infra_virtualization`** ON; OFF → `409 feature_disabled` with `details:
+[{"feature": "infra_virtualization"}]` (whatever the other areas). Network endpoints that gain [infra-S1] keys keep
+working with the feature OFF and then never show the new keys / values (below). With the feature OFF nothing new is
+sent on sockets.
+
+### [infra-S1] Type changes (additive; the [infra-F0] "present only when it carries infrastructure data" rule)
+
+| Type | Change |
+|---|---|
+| `Device` | `infra_source: {binding_id: number; source_device_id: number; source_name: string; object_id: number; type: "vm" \| "host"; ref: string; exists: boolean; deleted_at: string \| null} ` — present only on a device linked to an inventory object (a promoted VM, a host device); `exists: false` = "source object no longer exists". `infra_warnings: ("excess_privileges_accepted" \| "excess_privileges" \| "privileges_unknown")[]` — present only when not empty (the vCenter device's permanent mark, data-model § `infra_vsphere_sources`) |
+| `TreeDevice` (`GET /api/tree`) | `infra_warnings` — the same list as on `Device`, present only when not empty (additive; network-line tree rows unchanged otherwise; lead ruling on S1-F4, 2026-12-03). Not carried in the tree's live-update frames except when the list itself changes (network-line lead condition: no extra frames for a large tree) |
+| `Dependency` | `mode` gains `"infra"` (then `device_id` / `sensor_id` / names are `null`). `PUT`/`PATCH` of a device or group dependency with `mode: "infra"` while `infra_virtualization` is OFF → `409 feature_disabled`; with a `device_id` / `sensor_id` → `422` (`loc: ["body","dependency","device_id"]`) |
+| `EffectiveDependency` | `source` gains `"infra"` (the parent is the VM's current host; `group_id` set when a group's `infra` mode decided); `sensor_id` / `sensor_name` = the host's dependency sensor (ping, else the binding's availability sensor, else null) |
+| `MaintenanceWindow` | `infra_follow: "host"` — present only on a window NetworkMonitor opened for a host in maintenance mode (data-model § Host maintenance mode); such a window is **read-only for edit** (`PATCH` → `409 infra_follow_window`; the UI labels it "Opened by VMware maintenance follow" and offers no edit) and may be **ended early by delete** (confirmation; it is then not re-opened for that maintenance period) — network-line lead condition, 2026-12-03 |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"vsphere"` (a new value) |
+| `QueryKindInfo` (`GET /api/infra/kinds`) | the `vsphere` entry; `installed: false` when the `pyvmomi` package cannot be imported (the source then reports "collector not installed", architecture § IT.6.1). The endpoint itself (an [infra-F0] row, first implemented with S1-01): viewer, any infra area ON (else `409 feature_disabled`); harness-only kinds (`synthetic`) are listed only while the load harness is loaded; a kind without declared field help lists `fields: []` (today `http_get`) |
+| `BindingPreview` | `vsphere: VspherePreview \| null` — present (non-null) for `vmware_vcenter` and standalone `vmware_esxi_host`; always present as `null` for other schema-2 templates (a new key of an infra type: always-present convention) |
+| `Binding` | `via_binding_id: number \| null`, `object_ref: string \| null` (always present, infra type). **S1 decision 6:** `support: {range: string; phase: string \| null; phase_ends: string \| null; support_ends: string \| null; ended: boolean; days_left: number \| null; notice: boolean} \| null` — computed at read time from the snapshot's support phases, `detected_version` and today's date in the installation time zone (`null` without a detected version or without phases for its range); `version_status` in the answer is computed the same way (equal to the stored value after the daily support pass). `BindingPreview` and `BindingListItem` carry the same `support` |
+| `Sensor` | `forecast: {channel: string; state: "ok" \| "not_enough_data" \| "not_growing" \| "too_noisy" \| "no_capacity"; days: number \| null; days_of_data: number; window_days: number; text: {en: string; he: string}}` — present only on a sensor with a `forecast_days` channel that has been evaluated (data-model § [infra-S1] Capacity forecast); `days` equals the channel's `last_value` when `state = "ok"`, else `null`. Not carried in `sensor.update` frames (the client refetches on `config.changed` / opening the sensor, as for other detail keys) |
+| `ViewPage` | rows of an **object view** (`views[].objects`, architecture § IT.6.5) have `instance_id` = the `infra_objects.id`, `present` = `deleted_at IS NULL`; same shape otherwise |
+
+### [infra-S1] Types
+
+```ts
+type PrivilegeReport = {
+  state: "not_checked" | "read_only" | "excess" | "unknown";
+  method: "has_privilege_on_entities" | "fetch_user_privileges" | "none" | null;
+  excess: { privilege: string; entities: string[]; more: number;       // sorted by privilege; entities ≤ 5 names
+            privilege_l10n?: L10n | null }[];
+      // [infra-owner] l10n (68b24b14): `privilege_l10n` = the entry in en / he, built at read time from the stored
+      // English `privilege` (names inside it — group, role, database, permission, path, query — are data, the same in
+      // both languages). Present (L10n or null) on the WinRM (S3, with the S4 cluster entry), ONTAP (S2) and SQL
+      // Server (S5) reports; null = an entry this build does not recognise (the client shows `privilege`); absent on
+      // the vSphere (privilege ids stay codes) and Exchange (cmdlet names) reports. `privilege` and `digest` unchanged
+  digest: string | null;                     // SHA-256 of the sorted excess privilege ids; what an acceptance names
+  checked_at: string | null;
+  blocking: boolean;                         // true = collection is blocked now (excess, not accepted, protection ON)
+  message_l10n: L10n };                      // "The account has 14 privileges beyond read: …" / "Privileges could not be read …"
+                                             // [infra-owner] l10n: for WinRM / ONTAP / SQL reports `he` lists the
+                                             // entries' Hebrew texts (first 5, as `en`)
+                                             // [1.9] owner round §4 (d0ef84cf): in the vSphere bind preview only, when
+                                             // the preview's inventory read completed and holds 0 hosts AND 0 VMs, a
+                                             // hint is appended (en / he): the account sees no hosts and no VMs, check
+                                             // that its role is assigned on the vCenter object with "Propagate to
+                                             // children". Information only: state, blocking, digest and
+                                             // BindingPreview.warnings unchanged; no hint when the inventory was not
+                                             // read or anything is visible
+type VsphereSource = {
+  binding_id: number; device_id: number; device_name: string;
+  api_type: "VirtualCenter" | "HostAgent" | null; version: string | null; build: string | null;
+  version_status: Binding["version_status"];   // computed at read time with `support` (as every other source)
+  support: Binding["support"];               // ESXi finding 5: the vCenter card's support phase
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;   // username snapshot
+          digest: string | null; current: boolean };   // current: the accepted digest equals today's
+  hosts: { confirmed: boolean; group_id: number | null; group_name: string | null; auto_add: boolean;
+           devices: number; not_added_limit: number; needs_decision: number; removed_with_device: number;
+           cap: number };
+  counts: { vm: number; template: number; host: number; cluster: number; datastore: number; removed_vm: number;
+            removed_template: number; promoted_vm: number };
+      // [1.9] owner round §4 (4bddb1a5): a VM template (`attributes.template` = true) is counted in `template`, never
+      // in `vm`; a removed one in `removed_template`, never in `removed_vm` (vSphere 205 VMs + 6 templates: `vm` 205,
+      // `template` 6). The UI shows the template counts beside the VM count; an older server omits both keys (read 0)
+  promote_cap: number;
+  stale: boolean;                            // feature OFF, collection not ok, or blocked: the inventory may be old
+  last_update_at: string | null;
+  collection: CollectionState | null };      // the (device, "vsphere") state, [infra-F0] shape; state may be "blocked";
+                                             // null until the first collection (e.g. right after bind)
+type HostPreviewItem = { object_id: number; ref: string; name: string; cluster: string | null;
+  connection: string | null; mgmt_ip: string | null; version: string | null;
+  device_id: number | null;                  // already a host device of this vCenter
+  match: { device_id: number; device_name: string; by: "name" | "address" } | null;   // unique match only
+  // [S1-14] object_id is 0 in the bind dry run (nothing stored yet; overrides are keyed by ref)
+  ambiguous: boolean;                        // more than one device matches: never linked automatically
+  proposed: "link" | "create" | "skip" | "existing";
+  over_cap: boolean };
+type HostPreview = { items: HostPreviewItem[]; total: number; would_create: number; would_link: number;
+  over_cap: number; cap: number };
+type ConditionInfo = { condition: "power_off_unexpected" | "snapshot_age" | "tools_not_running" | "heartbeat_lost"
+                         | "guest_disk_full";
+  name: L10n; enabled: boolean; params: Record<string, number | boolean>;
+  param_defs: { key: string; type: "integer" | "boolean"; min: number | null; max: number | null; unit: string | null;
+                label: L10n }[];
+  sensor_id: number | null; objects: { down: number; warning: number } };
+type VspherePreview = {                      // in the bind dry run of vmware_vcenter / standalone vmware_esxi_host
+  about: { api_type: string; version: string; build: string; product: string } | null;   // null: no login
+                                             // (product = vCenter `about.name`); the block's own problems (inventory
+                                             // or privileges not read in time) are added to BindingPreview.warnings
+  privileges: PrivilegeReport;
+  hosts: HostPreview | null;                 // null for a standalone ESXi
+  conditions: ConditionInfo[];               // objects = what each condition would flag right now
+  tags_available: boolean;
+  inventory: { vm: number; template: number; host: number; cluster: number; datastore: number } };
+                                             // [1.9] owner round §4: `vm` excludes templates, `template` counts them
+type InfraObject = {
+  id: number; binding_id: number; source_device_id: number; source_name: string;
+  type: "vm" | "host" | "cluster" | "datastore" | "datacenter" | "folder" | "resource_pool";
+  ref: string; name: string;
+  attributes: Record<string, string | number | boolean | null | string[]>;   // data-model § attributes per type;
+                                             // `tags` is a string[] (reading S1-F1)
+  host: { ref: string; name: string; device_id: number | null } | null;          // VMs: names joined at read time
+  cluster: { ref: string; name: string } | null;
+  datastores: { ref: string; name: string }[];   // VMs / hosts: resolved server-side (same join as host / cluster); [] otherwise
+  conditions: Record<string, { state: "warning" | "down"; since: string; detail: string; detail_l10n: L10n }>;
+      // [infra-owner] l10n (68b24b14): `detail_l10n` is always present; every vSphere condition (power_off_unexpected
+      // sources user / user_unnamed / guest / unknown / maintenance, snapshot_age, heartbeat_lost, tools_not_running,
+      // guest_disk_full) is stored with its Hebrew text (values — user name, days, tools state, % — are data).
+      // A condition stored before then, until it is re-evaluated: `{en: detail, he: detail}`. `detail` = `detail_l10n.en`
+  status: "up" | "warning" | "down";         // worst condition state; "up" when none
+  device: { id: number; name: string } | null;                      // promoted / host device
+  first_seen: string; last_seen: string; deleted_at: string | null };
+type ObjectPage = { items: InfraObject[]; total: number; capped: boolean; next_cursor: string | null;
+  facets: { power: Record<string, number>; condition: Record<string, number>; promoted: number;
+            vm_kind: { vm: number; template: number } } | null;
+      // [1.9] owner round §4: `vm_kind` (type `vm`) = VMs and templates, each counted under every other filter
+      // (not under `vm_kind` itself); `power` / `condition` / `promoted` are counted under `vm_kind`
+  stale: boolean };
+type PromoteRequest = { object_ids: number[];                     // 1–100, VMs (and hosts not yet devices)
+  group_id: number; templates: string[];                          // ≤ 10 template ids, applied / bound with defaults
+  add_ping: boolean; link?: Record<string, number>;               // object id → existing device id to link instead
+  dry_run: boolean };
+type PromoteResult = {
+  created: { object_id: number; device_id: number | null; name: string; templates: { id: string; ok: boolean;
+             message: string | null }[];
+             match?: { device_id: number; device_name: string; by: "name" | "address" } | null;  // dry run only
+             ambiguous?: boolean }[];                             // device_id null in a dry run; match / ambiguous:
+             // the same matching rules as HostPreviewItem (lead ruling on S1-F4, 2026-12-03): a unique match is offered
+             // as a link suggestion (the client sends it in `link`), an ambiguous one is never linked automatically
+  linked: { object_id: number; device_id: number }[];
+  skipped: { object_id: number; reason: "already_device" | "vm_template" | "removed" | "not_found" | "not_promotable" }[];
+  count_after: number; cap: number };        // VM devices of this vCenter after the request; manual promote is not capped
+type PromotionRule = { id: number; binding_id: number; name: string; enabled: boolean;
+  match: { folder?: string[]; tag?: string[]; name_regex?: string; power?: ("on" | "off" | "suspended")[] };
+  group_id: number | null; group_name: string | null; templates: string[]; add_ping: boolean; sort_order: number;
+  definition_digest: string; previewed: boolean;                  // previewed: the stored definition was previewed
+  last_run_at: string | null;
+  last_result: { matched: number; promoted: number; already: number; capped: number; errors: string[] } | null;
+  created_at: string; updated_at: string };
+type RulePreview = { digest: string;          // the definition digest to send when enabling
+  matched: number; already_devices: number; would_promote: number; over_cap: number; cap: number;
+  claimed_by_earlier_rules: number;           // matching VMs an earlier enabled rule takes first
+  tags_available: boolean;
+  sample: { object_id: number; name: string; folder_path: string | null; power: string }[] };   // ≤ 20
+```
+
+### [infra-S1] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `vsphere`: `{"device_id" \| "host", "port"?: 1–65535}` (default: the credential's `port`, else 443) | `200 {"ok": true, "kind": "vsphere", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {…} \| null, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 vsphere_error` with the failing step (`details[0] = {step, steps, certificate_sha256, message_l10n}`, as F0's `http_error`; `message_l10n`: `{en, he}` \| `null` — additive and optional (an older server omits it): a known cause with its fix, else `null`; the UI shows it in the viewer's language, else `message`). An account vCenter authenticates but refuses at Login (`vim.fault.NoPermission`, no permission on the root folder) is step `auth`, error class `access_denied` (not `auth_failed`: no authentication back-off), `message_l10n` = assign the Read-only role on the vCenter object (top of Hosts and Clusters, or Global Permissions) with Propagate to children [a694d2c]. Logs out at the end; stores nothing (a test never pins, never accepts). `ok` is `true` also with `state: "excess"` (the connection works; the report says what blocks) |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/vsphere` | admin | [infra-F0] shape | as F0 (kind `vsphere`) |
+| `POST /api/devices/{id}/bindings` (`vmware_vcenter`, `dry_run: true`) | admin | as F0 | `200 BindingPreview` with `vsphere: VspherePreview` (one login, the privilege check, one inventory read; nothing stored; ≤ 60 s — on a very large inventory the counts may be `capped` by the deadline, said in `warnings`) |
+| same, `dry_run: false` | admin | F0 body + `"vsphere": {"conditions"?: {"<condition>": bool}, "hosts"?: {"group_id": int, "auto_add"?: bool, "overrides"?: {"<object ref>": "link" \| "create" \| "skip"}} \| null, "accept_risk_digest"?: string}` | `201 Binding`. `hosts` omitted / null = host devices **not** created now (confirm later). With `hosts`, the host devices are created right after the binding's **first inventory write** (they need the stored inventory): the choice is stored with the binding (`infra_vsphere_sources.pending_hosts`, survives a restart) and applied as the binding user. `422` under `["body","vsphere",…]`: an unknown condition, `hosts` on a standalone ESXi, an unknown `hosts.group_id`, `vsphere` on another template. `accept_risk_digest` = the preview's `privileges.digest`: records the acceptance with the binding (else an `excess` account is bound **blocked**). A digest that is not today's → `409 privileges_changed` (`details: [{"digest": "<current>"}]`), nothing created. Audit `binding.create` (+ `infra_vsphere.risk_accept`, `infra_vsphere.hosts_confirm` when given; the order of these rows is not part of the contract) |
+| `GET /api/infra/vsphere` | viewer | — | `{"items": VsphereSource[]}` (every vCenter / standalone ESXi binding whose device the caller can see — every device today, the product has no per-group visibility; `privileges.excess` only for admins, `[]` for others) |
+| `GET /api/infra/vsphere/{binding_id}` | viewer | — | `VsphereSource`; `404` for an invisible or non-vSphere binding |
+| `POST /api/infra/vsphere/{binding_id}/privileges/check` | admin | — | `200 VsphereSource` after a fresh check (does not change an acceptance; may block or unblock per the rules) |
+| `POST /api/infra/vsphere/{binding_id}/privileges/accept` | admin | `{"digest": "<64 hex>", "confirm": "accept_risk"}` | `200 VsphereSource`; `409 privileges_changed` when `digest` ≠ the current `privileges_digest`; `409 conflict` when the state is not `excess`; `confirm` must be the literal (the UI's explicit "I accept the risk" step; `422` otherwise). Collection starts at once (`run_soon`). Audit `infra_vsphere.risk_accept` with the excess privilege ids |
+| `DELETE /api/infra/vsphere/{binding_id}/privileges/accept` | admin | — | `200 VsphereSource` (blocked again at once while the state is `excess` and the protection is ON). Audit `infra_vsphere.risk_withdraw` |
+| `GET /api/infra/vsphere/{binding_id}/hosts/preview` | admin | — | `200 HostPreview` from the stored inventory (no remote call) |
+| `POST /api/infra/vsphere/{binding_id}/hosts/confirm` | admin | `{"group_id": int, "auto_add": bool, "overrides"?: {"<ref>": "link" \| "create" \| "skip"}}` | `200 {"created": int, "linked": int, "skipped": int, "over_cap": int, "source": VsphereSource}`; unknown group → `422`; a `link` for an ambiguous or missing match → `422` (`loc: ["body","overrides","<ref>"]`). Repeatable: later calls handle hosts that are not devices yet and update `group_id` / `auto_add` (existing host devices are not moved). Audit `infra_vsphere.hosts_confirm` |
+| `GET /api/infra/vsphere/{binding_id}/conditions` | viewer | — | `{"items": ConditionInfo[]}` in the order of the type's union above (the data-model CHECK order). A condition switched off **at bind** has no sensor yet (`sensor_id: null`; created when it is switched on); one switched off later keeps its sensor, paused |
+| `PUT /api/infra/vsphere/{binding_id}/conditions/{condition}` | admin | `{"enabled"?: bool, "params"?: {…}}` (unknown param / out of range / wrong type → `422` at `["body","params","<key>"]`; `down_days` < `warning_days` (`down_pct` < `warning_pct`) → `422` at the **down** key) | `200 ConditionInfo`; a condition name not in the list → `404`. Audit `infra_condition.update` |
+| `GET /api/infra/objects` | viewer | Query below | `ObjectPage` |
+| `GET /api/infra/objects/{id}` | viewer | — | `InfraObject` (also a removed one) |
+| `POST /api/infra/objects/promote` | admin | `PromoteRequest` | `200 PromoteResult` (dry run: nothing written) / `201 PromoteResult`; objects of several vCenters in one request → `422`. Audit `infra_object.promote` (object refs, names, group, templates, counts) |
+| `GET /api/infra/vsphere/{binding_id}/promotion-rules` | viewer | — | `{"items": PromotionRule[]}` (order: `sort_order`, id) |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules` | admin | `{name, match, group_id, templates, add_ping, sort_order}` | `201 PromotionRule` — always stored `enabled: false`. `422` per field (`name_regex` RE2 ≤ 200 → `invalid regex: …`; empty `match` → `a rule needs at least one condition`; unknown template → `unknown template: X`); duplicate name → `409 conflict`. Audit `infra_promotion_rule.create` |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules/preview` | admin | a rule body (unsaved) | `200 RulePreview` (from the stored inventory; no remote call) |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}/preview` | admin | — | `200 RulePreview` of the stored rule; records `previewed_digest` |
+| `PATCH /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}` | admin | subset of the create body, `enabled`, `preview_digest` | `200 PromotionRule`. Enabling, or changing the definition of an enabled rule, needs `preview_digest` = the new definition's digest from a preview → else `409 preview_required` (nothing changed). Enabling runs the rule at once over all VMs (in the writer, not the request). Audit `infra_promotion_rule.update` |
+| `DELETE /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}` | admin | — | `204`; devices it created are untouched. Audit `infra_promotion_rule.delete` |
+| `DELETE /api/bindings/{id}` for a `vmware_vcenter` binding | admin | F0 query `sensors` + **`devices` = `keep` \| `pause` \| `delete`** (required for a vCenter binding that has host or promoted VM devices, else `422`) | `204`. The `sensors` choice applies to the vCenter's and its via-bindings' sensors; `devices` to the host devices it created and the VMs promoted from it (`keep`: **they stay as ordinary devices; they are no longer linked to vCenter** — no `infra_source`, no mark: after the unbind the vCenter is no longer a source (lead ruling on S1-10, 2026-12-03; the dialog and the `422` message say so explicitly); `pause`: also disabled; `delete`: deleted with their history — the dialog states the counts). Linked pre-existing devices are never deleted (only unlinked). Which devices the vCenter created and which it linked is kept on the inventory object (data-model `attributes.device_origin`). Audit `binding.delete` with both choices and counts (`devices_created`, `devices_linked`, `devices_deleted`) |
+
+**`GET /api/infra/objects` — the VM list (design § 6.2; rule (a): server-side filtering and paging).**
+- Query: `type` (default `vm`; `host`, `cluster`, `datastore`), `binding_id` or `source_device_id` (one vCenter; else
+  every visible vCenter), `q` (case-insensitive substring of name, `ip`, `hostname`, `guest_os`), `power` (comma
+  list), `host` (ref), `cluster` (ref), `folder` (path prefix), `tag` (exact name), `condition` (`any` or a condition
+  id), `status` (`up` \| `warning` \| `down`), `promoted` (`true` \| `false`), `removed` (`hide` default \|
+  `include` \| `only` — renamed from `include_removed`, reading S1-F1: the same tri-state as the `infra.vms.view`
+  preference), `sort` (`name` default, `power`, `host`, `cluster`, `guest_os`, `ip`, `cpu_mhz`,
+  `mem_mb_used`, `snapshot_oldest_age_d`, `snapshot_count`, `status`, `first_seen`, `deleted_at`), `dir`, `cursor`,
+  `limit` (25–500, default 100), `facets` (`true` adds `facets`, counted under every filter except the facet's own),
+  **`vm_kind`** (**[1.9] owner round §4**, 4bddb1a5: `vm` default \| `template` \| `all`; type `vm` only — VMs,
+  VM templates (`attributes.template` = true) or both. The default `vm` makes the list agree with
+  `VsphereSource.counts.vm`. Another value → `422` at `["query","vm_kind"]`; `template` with a `type` other than
+  `vm` → `422` at the same loc (`vm` / `all` are accepted and ignored there). Facet `vm_kind: {vm, template}`).
+  Object views over `vm` (Virtual machines, Snapshots) list VMs only, never templates.
+- Order: the sort field, then `lower(name)`, then id; keyset cursor; a cursor made for other filters / sort → the
+  first page; malformed → `422`. `total` counted under the filters, **capped** at `infra_view_max_rows` (`capped:
+  true`, `total` = the cap) so a count never scans unbounded; the page itself is never capped.
+- A fixed number of statements per page (page, count, facets when asked, one join for host / cluster / device names),
+  independent of the page size and of the inventory size (asserted by a test at 50 and 5 000 objects).
+- Visibility: objects of bindings whose device the caller can see (F0 rule); `device` only when that device is
+  visible. Kiosk screens are refused (as `GET /api/bindings`). `stale: true` while the source is not collecting.
+- Snapshot age and other derived values are computed at read time from stored times (current without writes).
+- **Typeahead for the host / cluster pickers** (reading S1-F1: no "list 500"): `GET /api/infra/objects?type=host|cluster
+  &binding_id=…&q=…&limit=…` — `q` matches the name case-insensitively, **prefix matches first**, then other
+  substring matches, each by `lower(name)`; `limit` for `type` `host` / `cluster` / `datastore` is 1 –
+  `infra_object_picker_max` (setting, default **50**, range 10–1000, reason: "a picker shows a short list to choose
+  from; typing narrows it — a long list would only slow the screen"); a larger `limit` is **clamped** to the
+  setting, not refused (the UI cannot read an admin setting; lead ruling on S1-F1b, 2026-12-03); `limit` < 1 → `422`. Removed objects are excluded
+  unless `removed` says otherwise; `facets` is ignored. The answer is the ordinary `ObjectPage` (`next_cursor` may be
+  used, but pickers type instead of paging). The VM list's `limit` range (25–500) applies to `type=vm` only.
+
+### [infra-S1] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `feature_disabled` | `infra_virtualization` OFF (every [infra-S1] endpoint; `mode: infra` in a dependency) |
+| 409 | `privileges_changed` | an acceptance names a digest that is not the current excess set |
+| 409 | `preview_required` | enabling a promotion rule, or changing an enabled rule's definition, without the matching preview digest |
+| 422 | `not_vsphere_binding` | a `{binding_id}` of [infra-S1] paths that is not a `vmware_vcenter` / standalone `vmware_esxi_host` binding |
+| 502 | `vsphere_error` | `vsphere` connection test failed (`message`: step and sanitised reason; `details[0].message_l10n` `{en, he}` \| `null`, optional: a known cause with its fix, e.g. NoPermission at Login → step `auth`, class `access_denied`) |
+
+### [infra-S1] Audit actions (feature `audit`)
+
+`infra_vsphere.risk_accept` (binding, device, privilege ids, digest), `infra_vsphere.risk_withdraw`,
+`infra_vsphere.hosts_confirm` (group, auto_add, counts, overrides), `infra_condition.update`,
+`infra_object.promote` (`rule_id` and actor `system` when a rule did it), `infra_promotion_rule.create` / `update` /
+`delete`, `binding.delete` with `devices`; actor `system`: `infra_vsphere.host_add` (host devices added later),
+`infra_vsphere.blocked` / `infra_vsphere.unblocked` (a check changed the state; privilege ids), `infra_promotion_rule.disable`
+(its group was deleted). Connection tests: `connection_profile.test` as [profiles]. Audit values never hold the
+password; usernames of the vSphere account are not logged in audit values either (the credential's name is).
+
+### [infra-S1] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.inventory` | `{"binding_id": 7, "added": 2, "changed": 40, "removed": 1, "conditions_changed": 3}` | after an inventory update batch changed rows; debounced ≥ 5 s per binding; **only sockets subscribed to `bindings:<id>`** (the F0 id topic; the VM list subscribes to the vCenters it shows) |
+| `infra.collection` | F0 `CollectionState` (state may be `blocked`, `error_class` `excess_privileges`) | as F0 |
+| `config.changed` | entities `"infra_promotion_rule"`, `"infra_vsphere_source"`, `"infra_condition"`; devices created / linked by host confirmation or promotion use the existing `device` entity (one frame per batch, `ids` listed) | admins for rules / sources; devices as today |
+
+### [infra-S1] Settings
+
+The keys of data-model § [infra-S1] Settings keys are top-level `Settings` keys (always present, at their defaults
+while the feature is OFF — the F0 rule for the admin `Settings` object); `infra_collect_threads_vsphere` is automatic
+and therefore listed in `settings_automatic` (QA's OFF golden: `NEW_SETTINGS` gains the keys and the third automatic
+entry).
+
+## [infra-S2] NetApp ONTAP
+
+Infrastructure line, slice S2: the `rest_get` kind, the `storage_api` credential kind, the `netapp_ontap` template,
+the ONTAP privilege check and vendor events. Data model: [data-model.md § [infra-S2]](data-model.md#infra-s2-netapp-ontap-infrastructure-line-slice-s2).
+Architecture: architecture.md § IT.7. Builds on § [infra-F0] (bindings, views, sets, node credentials, collection
+state) and § [infra-S1] (`PrivilegeReport`, warning marks, `Binding.support`, `Sensor.forecast`).
+
+**Feature.** Every endpoint below needs **`infra_storage`** ON; OFF → `409 feature_disabled` with `details:
+[{"feature": "infra_storage"}]`. Existing endpoints that gain [infra-S2] values keep working with the feature OFF and
+then never show them. With the feature OFF nothing new is sent on sockets. **No endpoint, frame, audit value, export
+or log line carries the storage password** (write-only `*_set` flags as F0), nor the `Authorization` header.
+
+### [infra-S2] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"storage_api"` |
+| `QueryKindInfo` (`GET /api/infra/kinds`) | the `rest_get` entry (`source: "storage_api"`, `safety_class: "R1"`, `installed: true`, field help) |
+| `Device.infra_warnings`, `TreeDevice.infra_warnings` | the S1 values may now also mark an ONTAP cluster device (same values, same rules) |
+| `PrivilegeReport` ([infra-S1]) | `method` gains `"ontap_role"`; new key **`notes: ("broad_read")[]`** — always present (`[]` for vSphere reports): information that never blocks (owner list decision 5) |
+| `BindingPreview` | **`storage: StoragePreview \| null`** — non-null for `netapp_ontap`; always present as `null` for other schema-2 templates (the always-present convention of infra types) |
+| `ServiceTemplateListItem.support_phases`, `Binding.support.phase` | phase value `"full"` (NetApp's full support; counted) |
+| `InstanceSet.last_sync_result` | key `purged: number` — present only for sets with `purge_missing` |
+| `Event.kind` | gains `"infra_vendor_event"` (event list filter value; `GET /api/events?kind=infra_vendor_event`). Network consumers handle it generically (network-lead condition, 2026-12-04): the event list, its filter and the device timeline show or skip it like any kind; alert rules act on sensor status changes, never on event rows, so a vendor event reaches notifications through its events sensor (`ems`, S2-06); the SIEM forwarder forwards ingested syslog / trap records only, so events of any kind (this one included) are not forwarded |
+| `ViewPage` / `ViewColumn` (S2-15, stretch; architecture § IT.7.12a) | a view with `backed_by` (data-model § [infra-S2] Schema-2 additions) may have columns `backed_by.label`, `backed_by.device` (device **name**, never the host; not blanked on kiosks, as `device`), `backed_by.status`, `backed_by.attr.<a>` (blanked on kiosks when the column is `address`). Each row of such a view gains **`backed_by_ambiguous: boolean`** (present only for views with `backed_by`; `true` = several candidates, the cells show the first by instance id). Candidates are only bindings of the target template whose device the **requesting principal** can see (signed-in user: his visibility; dashboards: the viewer; kiosk: the screen's scope) — a device outside it is never a candidate and never changes a cell or the flag. Target feature OFF or no match → null cells, flag `false`. `sort` on a `backed_by.*` field → `422` (`loc: ["query","sort"]`); `q` does not search them. Same endpoints (`GET /api/bindings/{id}/views/{view}`, `GET /api/views`, dashboard batch data) |
+
+### [infra-S2] Types
+
+```ts
+type StorageSource = {
+  binding_id: number; device_id: number; device_name: string;
+  vendor: "netapp";
+  cluster: { name: string | null; uuid: string | null; version: string | null };
+  version_status: Binding["version_status"]; support: Binding["support"];
+  account: { scope: "cluster" | "svm" | null; svm: string | null };   // never the username or password
+  privileges: PrivilegeReport;               // [infra-S1] type; `excess` only for admins, [] for others
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;
+          digest: string | null; current: boolean };
+  counts: Record<string, number>;            // per set: nodes, aggregates, volumes, luns, disks, svms, ports, lifs, snapmirror
+  capped: SetCap[];                          // sets whose last sync hit a limit ([] when none); reading S2-F3
+  stale: boolean;                            // feature OFF, collection not ok, or blocked
+  collection: CollectionState };             // the (device, "storage_api") state; may be "blocked"
+type StoragePreview = {                      // bind dry run of netapp_ontap
+  about: { product: "ONTAP"; version: string; cluster_name: string; cluster_uuid: string } | null;   // null: no login
+  about_error: { step: "connect" | "tls" | "auth" | "about"; reason: string | null; message_l10n: L10n } | null;
+                                             // why `about` is null — same reasons as the connection test (reading S2-F1)
+  account: { scope: "cluster" | "svm" | null; svm: string | null; partial_text: L10n | null };
+  privileges: PrivilegeReport;
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean;
+                            cap: SetCap | null }> };   // cap non-null exactly when capped (reading S2-F2)
+// [infra-S2] reading S2-F2 / S2-F3: which limit was hit and what to raise, so the UI names it.
+// Two limits can cap a set; both are reported, the UI shows `limit` (the one that applied) and its remedy.
+type SetCap = {
+  set: string;                               // template set id, e.g. "volumes"
+  set_id: number | null;                     // infra_instance_sets.id (null in a dry run: nothing stored yet)
+  limit: "set_max" | "query_rows";
+  // set_max: more matching instances than the set's max_instances — rows exist, only sensors are limited
+  //          remedy: raise the set's max (PATCH /api/infra/sets/{set_id}, up to `ceiling`), then the setting
+  // query_rows: the array answered more rows than infra_query_max_rows — the list itself is incomplete
+  matching: number | null;                   // set_max: instances matching the auto-add rules; query_rows: null
+  max_instances: number;                     // the set's current max (set_max) / rows read (query_rows)
+  ceiling: number;                           // the value of `setting`
+  setting: "infra_set_max_instances" | "infra_query_max_rows";   // the admin setting to raise (Settings › Limits)
+};
+```
+
+### [infra-S2] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `storage_api`: `{"device_id" \| "host", "port"?}` | `200 {"ok": true, "kind": "storage_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {product, version, cluster_name, cluster_uuid} \| null, "account": {scope, svm}, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 storage_api_error` with the failing step (`details[0] = {step, steps, certificate_sha256, reason, message_l10n}`). Only GETs are sent; nothing is stored (a test never pins, never accepts). **`reason`** (reading S2-F1; always present, `null` when none applies): `"rest_unavailable"` — TLS and the connection worked but `GET /api/cluster` answered `404` (or a non-JSON body), i.e. the system has no ONTAP REST API (ONTAP below 9.6); `"not_ontap"` — `/api/cluster` answered JSON without `version.full`; `"auth_failed"` (401), `"denied"` (403), `"tls"`, `"unreachable"`, `"timeout"`. **`message_l10n`**: `{en, he}` text for the reason (`rest_unavailable`: "ONTAP REST is available from ONTAP 9.6; this system cannot be read by NetworkMonitor" / "ממשק REST של ONTAP קיים מגרסה 9.6; לא ניתן לקרוא מערכת זו ב-NetworkMonitor"); `message` stays the English text. The bind dry run reports the same case in `StoragePreview.about_error` (`storage.about = null`) and one English line in `BindingPreview.warnings` |
+| `POST /api/connection-profiles/{id}/test` — **stored-secret rule for every node-table kind** (`http_api`, `vsphere`, `storage_api`; lead ruling 2026-12-04, the 1.8.1 rule of the network line) | admin | as the kind's row | A saved profile's stored secret goes **only** to a device whose *effective* credential of the kind is this profile (assigned to the device, or inherited through its groups with nothing lower taking precedence). A typed `host`, or a `device_id` that does not use the profile, needs every stored secret the test would send entered again in `credentials` (`vsphere` / `storage_api`: `password`; `http_api`: `password` and / or `token`, those the profile stores; a value or `""` counts as entered): otherwise `422 secret_required`, `message` "Enter the secret again to test the profile against this target (the device does not use this profile \| the target is not a device that uses this profile)", `details = [{"loc": ["body","credentials","<field>"], "msg": "required for this target"}]`. Checked after the feature gate (`409`) and before anything is sent; other unsaved fields do not count. `POST /api/connection-profiles/test` (unsaved values) is unaffected. `port` is valid for `http_api`, `vsphere` and `storage_api` ("port is only valid for http_api, vsphere and storage_api profiles" otherwise). Folds into the network line's `_check_secret_target` at the main → infra merge |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/storage_api` | admin | [infra-F0] shape | as F0 (`verify_tls: false` without `pinned_sha256` → `422`) |
+| `POST /api/devices/{id}/bindings` (`netapp_ontap`, `dry_run: true`) | admin | as F0 | `200 BindingPreview` with `storage: StoragePreview` (one connection, the privilege check, every query once; nothing stored; ≤ 60 s) |
+| same, `dry_run: false` | admin | F0 body + `"storage"?: {"accept_risk_digest"?: string}` — `storage` may be omitted, `null` or `{}` (all three mean "no acceptance"; the UI sends `{}` on every `netapp_ontap` apply, as for S1's `vsphere`). There is **no `confirm` literal in the bind body**: the digest is sent only after the dialog's explicit "I accept the risk" step; the literal `confirm: "accept_risk"` belongs to `POST …/privileges/accept` only (reading S2-F2) | `201 Binding`; the `infra_storage_sources` row is created in the same transaction. Without a matching digest an `excess` account is bound **blocked**; a digest that is not today's → `409 privileges_changed` (`details: [{"digest"}]`), nothing created; `storage` on another template → `422` at `["body","storage"]`. Audit `binding.create` (+ `infra_storage.risk_accept`) |
+| `GET /api/infra/storage` | viewer | — | `{"items": StorageSource[]}` (bindings whose device the caller can see) |
+| `GET /api/infra/storage/{binding_id}` | viewer | — | `StorageSource`; `404` invisible; `422 not_storage_binding` for another template |
+| `POST /api/infra/storage/{binding_id}/privileges/check` | admin | — | `200 StorageSource` after a fresh check |
+| `POST /api/infra/storage/{binding_id}/privileges/accept` | admin | `{"digest": "<64 hex>", "confirm": "accept_risk"}` | `200 StorageSource`; `409 privileges_changed`; `409 conflict` when the state is not `excess`; `confirm` literal required (`422`). Collection starts at once. Audit `infra_storage.risk_accept` (entries, digest) |
+| `DELETE /api/infra/storage/{binding_id}/privileges/accept` | admin | — | `200 StorageSource` (blocked again at once while `excess` and the protection ON). Audit `infra_storage.risk_withdraw` |
+
+Views, sets, rollups, forecast, dashboards, unbind and upgrade of `netapp_ontap` bindings use the [infra-F0] /
+[infra-S1] endpoints unchanged (`GET /api/bindings/{id}/views/{view}`, `GET /api/devices/{id}/infra/sets`, …).
+
+### [infra-S2] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `feature_disabled` | `infra_storage` OFF (every [infra-S2] endpoint) |
+| 409 | `privileges_changed` | an acceptance names a digest that is not the current excess set ([infra-S1] code, reused) |
+| 422 | `secret_required` | a saved node-table profile tested against a target that does not use it without its secret typed again (all node-table kinds; the 1.8.1 shape) |
+| 422 | `not_storage_binding` | a `{binding_id}` of [infra-S2] paths that is not a `netapp_ontap` binding |
+| 502 | `storage_api_error` | `storage_api` connection test failed (`message`: step and sanitised reason) |
+
+### [infra-S2] Audit actions (feature `audit`)
+
+`infra_storage.risk_accept` (binding, device, excess entries, digest), `infra_storage.risk_withdraw`; actor `system`:
+`infra_storage.blocked` / `infra_storage.unblocked` (a check changed the state; entries). Connection tests:
+`connection_profile.test` as [profiles]. Audit values never hold the password or the storage account's username (the
+credential's name is logged).
+
+### [infra-S2] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.collection` | F0 `CollectionState` (source `storage_api`; state may be `blocked`) | as F0 |
+| `config.changed` | `{"entity": "infra_storage_source", "id": <binding id>, "action": "updated"}` — the shared frame shape with a single `id`, **one frame per binding**, exactly as S1's `infra_vsphere_source` (`api/infra_vsphere.py`); reading S2-F3 | admins; after a check changed the state, an accept / withdraw, the bind (`action: "created"`) and the unbind (`"deleted"`) |
+| `event.created` (existing) | `Event` of kind `infra_vendor_event` | as every event |
+
+### [infra-S2] Settings
+
+The keys of data-model § [infra-S2] Settings keys are top-level `Settings` keys (always present, at their defaults
+while the feature is OFF). None is automatic (`settings_automatic` unchanged); QA's OFF golden `NEW_SETTINGS` gains the
+six keys.
+
+## [infra-S3] Windows servers over WinRM
+
+Slice S3: credential kind `winrm`, the WinRM kinds, `windows_server` / `windows_app_generic`, the per-server excess
+rights check, the AD computer import. Data model: [data-model.md § [infra-S3]](data-model.md#infra-s3-windows-servers-over-winrm-infrastructure-line-slice-s3).
+Architecture: § IT.8. **Feature:** `infra_servers`; OFF → `409 feature_disabled` (`details: [{"feature":
+"infra_servers"}]`). No endpoint, frame, audit value, export or log line carries a password, keytab, client key,
+Kerberos ticket or `Authorization` header.
+
+### [infra-S3] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"winrm"`; write-only flags `password_set`, `keytab_set`, `client_key_set`; `keytab_principals: string[]` (names only) |
+| `winrm` credential responses (profile and node credential GET / PUT; reading 97c0950, network lead agreed; placement as built in 1349cdc) | the **credential object** gains **`credentials.warnings: ("kdc_required_with_sso")[]`** — inside `credentials`, not top-level (always present for kind `winrm`, `[]` when none): `kdc_required_with_sso` when `auth = "kerberos"`, no `kdc` is set and SSO Kerberos is on (**"on" = SSO's Kerberos acceptor has started and written its `krb5.conf`**, i.e. its state is `ready`; a configured but stopped or failed acceptor does not count) — DNS KDC lookup is off for the whole process then (architecture § IT.8.3); the save still succeeds. The connection test and collection fail at step `auth` with reason `kdc_required_with_sso` in that case |
+| `GET /api/infra/kinds` response (reading S3-F1, 374f39a) | gains a top-level **`capabilities`** object, always present while the endpoint answers (`{}` when no capability applies): `{"winrm_service_identity": {"available": boolean, "reason": "not_windows" \| "container" \| "sspi_missing" \| "builtin_account" \| "not_domain_account" \| null, "identity": string \| null}}` — present while `infra_servers` is ON. `available: true` only on the **native Windows install** whose service runs under a **domain account** (a gMSA, `DOMAIN\name$`, or another domain service account) with SSPI usable (pyspnego + sspilib import); `reason` says why not: `not_windows` (Linux / macOS install), `container` (the Docker image), `sspi_missing`, `builtin_account` (LocalSystem / NetworkService / LocalService — SIDs S-1-5-18 / 19 / 20: their network identity is the computer account, which is not offered), `not_domain_account` (a local account). `identity` = the service's account name (`DOMAIN\name$`; not a secret) for admins, `null` for viewers. Evaluated once at start-up (a change of the service account needs a restart, which the text says). The UI offers `auth: "service_identity"` only when `available`; the server still refuses it otherwise with `422 not_available_here` (`message_l10n` carries the reason) **Also (QA finding, IT.8.12):** `"winrm_kerberos": {"available": boolean, "reason": "gssapi_missing" \| "password_extension_missing" \| null}` — false when the Python `gssapi` package (the `kerberos` extra) is absent on Linux / container installs, or lacks the password extension (then keytab Kerberos still works); always true on native Windows (SSPI). The form warns; saving a `kerberos` credential stays allowed; collection then fails `auth` / `not_installed` and the connection test gives reason `kerberos_not_installed` / `password_extension_missing` |
+| `QueryKindInfo` | entries `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read` (`user_authorable: "reference_only"`, catalog refs listed), `service_state`, `process`; `installed: false` without `pyspnego` |
+| `PrivilegeReport` | `method` gains `"check_access"`; `notes` may hold `"uac_filtered"` |
+| `BindingPreview` | **`winrm: WinrmPreview \| null`** — non-null for templates with `requires.source: winrm`; always present (`null`) for other schema-2 templates |
+| `Device.infra_warnings`, tree | the S1 marks may mark a Windows server |
+| `ServiceTemplateListItem.support_phases` | items may carry `platform: string[]` |
+| **`GET /api/events`** (network-line endpoint; **additive**, to be cleared with the network lead; reading S3-F3, c3b826e) | new optional query parameters **`log`** and **`source`**, each **repeatable** (`log=System&log=Application`; ≤ 20 values each, ≤ 256 characters, exact match, case-insensitive). With either present: only rows of kind **`infra_vendor_event`** that have stored fields (data-model § `infra_vendor_event_fields`) match — other kinds and vendor events written before `0037` are excluded, so the filter is never misleading; values of one parameter are OR-ed, the two parameters AND-ed; all other parameters, the sort (`time DESC, id DESC`) and paging are unchanged. **Bounded:** `log` / `source` require `device_id` or `sensor_id` (else `422`, `loc: ["query","log"]` / `["query","source"]`, "needs device_id or sensor_id"); the match uses the side table's `(device_id, channel / source, time)` indexes (one join, no scan of other devices). While `infra_servers` and `infra_storage` are both OFF the parameters are **ignored** (today's behaviour; no `409` on a network endpoint). `Event` gains **`vendor: {channel, source, name, subject, level} \| null`** — present **only** on `infra_vendor_event` rows (null for those written before `0037`), read by one LEFT JOIN on the primary key in the same statement; every other kind's `Event` is byte-identical (golden) |
+| `Sensor.binding` (**every** binding sensor, S1 / S2 / S3; reading S3-F3) | gains **`kind: "sensor" \| "instance" \| "rollup"`**, **`sensor_key: string`** (the template's sensor id, set id or rollup id — stable across template versions, F0 upgrade rule; for a `for_each` copy the **base** id, e.g. `counter`), **`instance_key: string \| null`** (instance sensors) and **`item_id: string \| null`** (the `for_each` item id, IT.8.5a). Read from the sensor's `config` at answer time (no database change; S3-11 writes `config.item = {param, id}` on expanded sensors). Additive: existing keys unchanged; still `null` for detached and collection-status sensors. Lets cards and dashboards find "the uptime sensor of the windows_server binding" without matching names |
+| `Binding.params` / bind body / `PATCH /api/bindings/{id}` (IT.8.5a) | an `object_list` param's value is an array of objects (`[{"id": "cpu_q", "provider": "PerfOS", …}]`); item errors at `["body","params","<key>",<index>,"<field>"]`; too many items → `422` with `details: [{"loc": ["body","params","<key>"], "cap": n, "setting": "infra_param_list_max_items"}]`. `PATCH` that removes items needs **`removed_items: "keep" \| "pause" \| "delete"`** when any removed item has sensors (else `422` at `["body","removed_items"]`; default offered `pause`); audit `binding.update` lists added / removed item ids. `BindingPreview.queries` lists expanded queries by their ids (`counter__cpu_q`) with `item: {param, id}` |
+| Bind body `companions?: [{"template_id", "params"}]` (≤ 4; S3: `http_paths` beside `windows_app_generic`) | accepted with **`dry_run: true` too** (reading S3-F6): `BindingPreview` gains **`companions: (BindingPreview & {template_id: string})[]`** — always present (`[]` without companions), one full preview per companion in request order (its queries with per-item results, sets, sensors, warnings); a companion's validation error → `422` at `["body","companions",i,…]` in the dry run as on apply. Apply: each creates its own binding in the same transaction after its own dry run; one fails → nothing is created; one `binding.create` audit row each. The dry run stores nothing, for the main template or any companion |
+| D1 `Scope` | gains `{"device_of": "<binding var>"}`. A companion template that is not bound on that device → **`state: "unavailable"`, `reason: "not_bound"`, `reason_detail: "<template id>"`** — the existing `WidgetState`, with `not_bound` added to the `unavailable` reasons (next to `feature_off`, `needs_infra`); **no new widget state** (reading S3-F6, b16994e). UI text "Not set up on this server" / "לא הוגדר בשרת זה". Never data of another device |
+| D1 binding `template_sensor` over **all copies of a `for_each` sensor** (reading S3-11 part 2, 445969e) | `{"template_sensor": {"template", "sensor": "<base id>", "channel": key \| null, "scope": Scope}}` where `<base id>` is a `for_each` sensor of that template means **every copy** of it in the scope (no new key). Allowed on **`status_grid`, `status_list`, `table`, `chart`, and `value` with `options.aggregate`**; a `gauge` (one sensor by nature) or a `value` without `aggregate` → `422` (`dashboard widget X: a for_each sensor needs a list widget or value with aggregate`). **Copies in scope:** binding sensors whose `Sensor.binding.sensor_key` is the base id, of the template's bindings inside the scope, visible to the principal (viewer; kiosk: the screen's scope) — `device_of` restricts to the bindings on that device, so copies of another device never appear in any item, count or aggregate; detached sensors (an item removed with "keep") are not copies. **Items use each widget's existing row type** (reading FE2 e7870ca — no new row type in the shared `WidgetPayload`): `status_grid` `items[]`, `status_list` `rows[]`, selector-`table` `rows[]` and `chart` `series[]` exactly as today (`of: "sensors"`, `id` / `sensor_id` = the copy's sensor id, `name` / `sensor_name` = the copy's sensor name — the template's name with its item placeholders filled, `value: {channel, value, unit}` where the row type has it), plus **one optional key `item_id: string`**, present only on rows that are `for_each` copies. **Order:** **`options.copy_order`** (lead ruling on 8f643fd / 09008ad: a new option, because `chart`'s existing `options.order` means `desc` / `asc` and keeps that meaning everywhere) — valid only on a widget whose binding is a `template_sensor` (else `422` `copy_order needs a template_sensor binding`; unknown value → `422`): `"item"` (default: the order of the items in the binding's list parameter, then device name, then sensor id) or `"status"` (worst first: down, warning, unknown, paused, up; then as `item`). **`table`** over copies: the selector-table payload with `columns: ["name", "status", "value", "since"]` (the channel, else each copy's primary channel), sortable by those. **`chart`:** up to `options.top` (else `dashboards_max_chart_series`) copies in the `copy_order`; the chart's own `options.order` (`desc` / `asc`) is unchanged and still applies where the chart type uses it. A chart over copies also carries **one optional key `data.total`** (the number of copies in scope, so `truncated` can say how many were left out; reading S3-14 65491cc — absent on every other chart). **`value` + `options.aggregate`** ∈ `sum`, `max`, `min`, `count_not_up`: the aggregate over the copies' channel values (`count_not_up` counts copies whose status is not `up`); the widget's status = the worst copy status (an aggregate has no thresholds of its own); payload = the existing `value` payload with `sensor: null`, `sparkline: null`, `channel: {key, name, unit, value: <the aggregate>, status: <worst copy status>, warning_min/max, down_min/max: null}` and **one optional key `aggregate: {op, copies: n, items_without_value: n}`** (present only for this case). **Zero copies:** `state: "ok"`, the payload with empty `items` / `rows` / `series` (or `channel.value: null`) and **`data.empty_reason: "no_items"`** — **inside `data`** (reading FE2 e7870ca; `WidgetResult` itself is unchanged), an optional key present only on payloads of widgets over copies ("No items configured" / "לא הוגדרו פריטים") — not an error, not `unavailable`. **Caps (settings, degradation shown):** list types stop at `dashboards_max_selector_items`, charts at their `top`; `truncated: true` and `total` say how many were left out; no other limit. `deps.sensor_ids` lists the copies shown (live updates); a params change that adds / removes copies sends `config.changed` (binding), and the client refetches |
+
+### [infra-S3] Types
+
+```ts
+type WinrmHost = {
+  device_id: number; device_name: string;
+  os: { caption: string | null; version: string | null; product_type: 1 | 2 | 3 | null };
+  // header strip (reading S3-F3): derived at read time from the device's windows_server binding sensors
+  // (Sensor.binding.sensor_key "uptime" / "pending_reboot"); null without such a binding or while that sensor
+  // is paused / unknown / never collected
+  last_boot: string | null;                  // ISO UTC = the uptime sensor's last_check_at − its uptime value (s)
+  uptime_s: number | null;                   // now − last_boot, computed at read time
+  pending_reboot: { pending: boolean;
+                    reasons: ("component_servicing" | "windows_update" | "file_rename_operations")[];
+                    checked_at: string } | null;   // from the pending_reboot sensor's channels (1 = that reason)
+  version_status: Binding["version_status"]; support: Binding["support"];   // of its windows_server binding, if any
+  account_kind: "domain" | "local" | "service" | null;                     // never the username
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  stale: boolean; collection: CollectionState | null };
+type WinrmPreview = {
+  about: { caption: string; version: string; product_type: 1 | 2 | 3 } | null;
+  about_error: { step: string; reason: string | null; message_l10n: L10n } | null;   // reasons as the connection test
+  privileges: PrivilegeReport;
+  services: { name: string; display_name: string; start_mode: string; state: string }[] | null;   // windows_app_generic picker; ≤ infra_query_max_rows
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null;
+                            status?: QueryStatus }> };   // status: only when the set's query failed (e.g. "denied";
+                                                         // owner fix 2026-12-07: never shown as "nothing found")
+// Two sources (reading: lead, 2026-12-04). `source` absent = "winrm_credential" (the shape below, unchanged).
+type AdImportRequest = AdImportByCredential | AdImportByLoginSettings;
+type AdImportByLoginSettings = {
+  source: "login_settings";                          // the AD login settings' connection ([2b-3] LDAP settings, key `ldap`):
+                                                     // their servers (or DNS SRV of their domain), security, tls_verify,
+                                                     // bind_dn + stored bind password, timeout. Nothing of the connection
+                                                     // may be given here: dc_host, port, tls, credential, password, ca_pem,
+                                                     // verify_tls, pinned_sha256 → 422 at ["body","<field>"]
+                                                     // "not allowed with source login_settings"
+  base_dn?: string | null;                           // as below; default: the login settings' base_dn, else the RootDSE
+  filter: AdImportByCredential["filter"] };
+type AdImportByCredential = { source?: "winrm_credential"; dc_host: string; port?: number; tls: "ldaps" | "starttls"; credential: { profile_id: number }
+    | { device_id: number };                         // a winrm credential (its UPN is the bind name)
+  password?: string;                                 // the stored-secret rule (below): required unless the DC is a
+                                                     // device whose effective winrm credential is that credential
+  base_dn?: string | null;                           // omitted / null / "" = the domain root: the server reads
+                                                     // `defaultNamingContext` from the RootDSE after the bind (reading
+                                                     // FE2 0495056); otherwise a DN (RFC 4514 syntax, ≤ 1024) → 422 if malformed
+  filter: { server_os_only: boolean; skip_disabled: boolean; stale_days: number | null;
+  name_regex: string | null };
+  // TLS to the DC (reading FE2 0495056) — exactly the tlspin rules of every credential kind:
+  verify_tls?: boolean;                              // default true
+  ca_pem?: string | null;                            // the DC's issuing CA (an internal enterprise CA, ≤ 64 KiB PEM);
+                                                     // omitted / null → the winrm credential's own `ca_pem` when it has one,
+                                                     // else the system trust store. Sent only for this request, never stored
+  pinned_sha256?: string | null };                   // 64 lowercase hex; `verify_tls: false` is accepted ONLY with a pin
+                                                     // (422 at ["body","verify_tls"] otherwise) — no unverified mode
+type AdImportPreview = { items: { guid: string; name: string; dns_host_name: string | null; os: string | null;
+    os_version: string | null; dn: string; last_logon: string | null;
+    match: { device_id: number; device_name: string; by: "dns" | "name" } | null; ambiguous: boolean;
+    proposed: "create" | "link" | "skip" | "existing" }[];
+  total: number; capped: boolean; cap: number; setting: "infra_ad_import_max"; skipped: { disabled: number; stale: number; not_server: number } };
+```
+
+### [infra-S3] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `winrm`: `{"device_id" \| "host", "port"?, "credentials"?}` (stored-secret rule of node-table kinds: `password`, `keytab`, `client_key_pem`) | `200 {"ok", "kind": "winrm", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "auth" \| "identify" \| "query" \| "privileges", "ok", "detail", "ms"}], "about": {"caption": string \| null, "version": string \| null, "product_type": 1 \| 2 \| 3 \| null} \| null, "privileges": PrivilegeReport, "certificate_sha256"}` — `about` uses the `WinrmPreview.about` names (owner fix 2026-12-07: servers before it sent the WMI names `Caption` / `Version` / `ProductType`; the UI reads both); `product_type` 1 workstation, 2 domain controller, 3 server, `null` when missing or another value (the UI then leaves it out); the `privileges` step's `detail` is the report's `state` (the UI words it and shows `excess` as a warning); a WS-Man fault carrying WS-Man's "WMI access denied" code (0x80338104) is a WMI denial (`wmi_access_denied`, query status `denied`) like WMI's 0x80041003, and a refused `service_state` query's message names the Service Control Manager (guide § 3.1); `502 winrm_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}` (reasons: architecture § IT.8.7). Nothing stored |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/winrm` | admin | F0 shape | as F0; `422` per data-model § Credential kind |
+| `POST /api/devices/{id}/bindings` (`windows_server` / `windows_app_generic`, `dry_run`) | admin | F0 body + `"winrm"?: {"accept_risk_digest"?: string}` (omitted / `null` / `{}` = no acceptance, as S2) | dry run `200 BindingPreview` with `winrm: WinrmPreview`; apply `201 Binding` (`infra_winrm_hosts` row in the same transaction; `409 privileges_changed` for a stale digest) |
+| `GET /api/infra/servers` | viewer | `q`, `cursor`, `limit` (1–200), `state` (`blocked` \| `excess` \| `unknown`) | `{"items": WinrmHost[], "next_cursor"}` (visible devices) |
+| `GET /api/infra/servers/{device_id}` | viewer | — | `WinrmHost`; `404` invisible or no `winrm` binding |
+| `POST /api/infra/servers/{device_id}/privileges/check` | admin | — | `200 WinrmHost`; `502 winrm_error` "Privilege check failed at {step}" with `details[0] = {step, reason, message_l10n}` — `reason` the session's error class, `message_l10n: {en, he}` the step and the cause in words (the IT.8.7 reason's text, else the session's message). The same 502 from the bind's fresh check (`accept_risk_digest`). Both checks run under the installation's WinRM settings (`infra_winrm_https_only`, `infra_ntlm_allowed`), as the preview (owner fix 2026-12-07). The UI shows `message_l10n` of any `502 <source>_error` in the viewer's language |
+| `POST /api/infra/servers/{device_id}/privileges/accept` | admin | `{"digest", "confirm": "accept_risk"}` | `200 WinrmHost`; `409 privileges_changed` / `409 conflict`; audit `infra_servers.risk_accept` |
+| `DELETE /api/infra/servers/{device_id}/privileges/accept` | admin | — | `200 WinrmHost`; audit `infra_servers.risk_withdraw` |
+| `POST /api/infra/servers/privileges/accept-bulk` | admin | `{"items": [{"device_id", "digest"}] (1–500), "confirm": "accept_risk"}` | `200 {"accepted": [device_id], "refused": [{"device_id", "reason": "privileges_changed" \| "not_excess" \| "not_found"}]}` — each item exactly a single acceptance (one audit row each); nothing beyond the list (owner item 9) |
+| `GET /api/discovery/ad-import/sources` | admin | — | `200 {"login_settings": {"available": boolean, "reason": "not_configured" \| "password_unreadable" \| null, "domain": string \| null, "servers": string[], "servers_from_dns": boolean, "security": "ldaps" \| "starttls", "tls_verify": boolean}}` — what the wizard shows for "use the AD login settings' connection". `available` = the stored `ldap` settings pass their own save validation (servers or domain, `bind_dn`, a readable stored password) — `feature_ldap_enabled` itself is not required (as `POST /api/ldap/test`); `servers` = the configured list (`[]` with `servers_from_dns: true` when they come from DNS SRV of `domain`). **Never** `bind_dn`, the password or `*_set` flags. Needs `infra_servers` ON (`409` otherwise) |
+| *(all three AD import calls, `source: "login_settings"`)* | admin | — | **Stored-secret rule for the login settings:** their stored bind password is sent **only** to their own servers — the configured `servers`, or, when that list is empty, the domain controllers DNS SRV returns for their `domain` at request time (exactly the login code's server choice, `auth/ldap.py`, reused, with its order / failover); never to a typed host (the request cannot carry one). TLS is the settings' own (`security`, `tls_verify`); no pin or CA override in this mode — a certificate failure → `502 ldap_error` step `tls`, reason `login_settings_tls`, "fix the TLS settings of the AD login (Settings › Active Directory)". Every server passes the 1.8.1 egress filter at connect (`connect` / `refused` otherwise). Unavailable settings → `409 login_settings_unavailable` (`details: [{"reason"}]`). Same read-only search, attributes, caps, preview-first and import rules as the credential source. The bind password is never returned, logged or audited; the audit row `infra_servers.ad_import` records `source: "login_settings"` and the server used (host only) |
+| *(all three AD import calls)* | admin | — | **Stored-secret rule** (the node-table rule of profile tests, applied to the DC): the credential's stored password is sent only when `dc_host` is a device whose *effective* `winrm` credential is that credential; otherwise `password` must be entered again: `422 secret_required` with `details: [{"loc": ["body","password"], "msg": "…", "message_l10n": {…}}]` — the location of the top-level `password` field of these requests (the profile tests' `["body","credentials","password"]` does not apply here; reading FE2 0495056). The password typed here is used for this request only and never stored or logged. **TLS choices** (all three calls): the DC's enterprise CA (`ca_pem`, or inherited from the winrm credential), the system trust store, or a pinned certificate with `verify_tls: false`; a certificate check failure → `502 ldap_error` step `tls`, reason `tls`, with `certificate_sha256` of the DC's certificate in `details[0]` so the UI can offer the pin (as the connection tests do) and a hint to use the DC's FQDN (the certificate names it) |
+| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` (either source) without `filter` + `"parent_dn"?` (omitted = the children of the resolved base: `base_dn`, or the domain root) | `200 {"root_dn": "<the resolved base DN, e.g. DC=example,DC=test>", "items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`; organizational units and containers only) |
+| `POST /api/discovery/ad-import/preview` | admin | `AdImportRequest` | `200 AdImportPreview` (nothing stored); `502 ldap_error` `details[0] = {step: "connect" \| "tls" \| "rootdse" \| "bind" \| "search", reason, message_l10n, certificate_sha256}` (the same `details` for all three calls); plain LDAP → `422`; the answer carries `root_dn` as in the OU tree |
+| `POST /api/discovery/ad-import` | admin | `AdImportRequest` + `{"group_id", "templates": [id] (≤ 10), "overrides"?: {"<guid>": "create" \| "link" \| "skip"}}` | `201 {"created", "linked", "skipped", "bindings": {"ok", "failed"}}`; ≤ 100 devices per transaction; audit `infra_servers.ad_import` |
+
+### [infra-S3] Errors
+
+`409 feature_disabled`, `409 privileges_changed` (reused), `409 login_settings_unavailable`, `422 basic_needs_https`, `422 not_available_here`,
+`422 not_winrm_device`, `502 winrm_error`, `502 ldap_error`.
+
+### [infra-S3] Audit, WebSocket, settings
+
+Audit: `infra_servers.risk_accept` / `.risk_withdraw` (device, entries, digest; bulk = one row per device),
+`infra_servers.blocked` / `.unblocked` (actor `system`), `infra_servers.ad_import` (DC host, base DN, filter, counts —
+no credential, no username). WebSocket: `config.changed` `{"entity": "infra_winrm_host", "id": <device id>,
+"action"}` (one frame per device, the S1 / S2 shape); devices created by an import use the existing `device` entity.
+Settings: data-model § [infra-S3] Settings keys as top-level `Settings` keys; `infra_collect_threads_winrm` in
+`settings_automatic`; QA's OFF golden gains the keys.
+
+## [infra-S4] Windows Server Failover Clustering
+
+Slice S4: template `windows_failover_cluster`, the cluster service device read through its member nodes, node ↔
+device matching (`member_of`), cluster events from each node. Data model: [data-model.md § [infra-S4]](data-model.md#infra-s4-windows-server-failover-clustering-infrastructure-line-slice-s4);
+architecture § IT.9. **Feature:** `infra_servers`; OFF → `409 feature_disabled`. No secret anywhere (the cluster has no
+credential of its own; nodes use theirs).
+
+### [infra-S4] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `BindingPreview` | **`cluster: ClusterPreview \| null`** — non-null for `windows_failover_cluster`; always present (`null`) for other schema-2 templates |
+| `Device` / `TreeDevice` | a node device's `infra_source`-like mark is **not** added; the cluster membership is visible through `GET /api/infra/relations?device_id=` (F0) and the cluster card |
+| `Binding.detected_facts` | `Record<string, string \| boolean> \| null` — declared template facts (S4-04, data-model § [infra-S4] Schema-2 additions: `facts`) are booleans, e.g. `{"cluster_member": true}`; probe facts stay strings. A fact is set only by an ok, not-truncated result and never flips to false on an error; absent = never determined |
+| `CollectionState` of the cluster device | `via_device_id: number \| null`, `via_device_name: string \| null` — the node that served (present only on cluster devices) |
+| `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access`. **[infra-owner] l10n (68b24b14):** both are information lines that never block (UI texts `infra.s2.priv.note.<code>`, en / he; the WinRM check writes exactly `uac_filtered`, these two, and — owner fix 2026-12-07 — the warnings `services_denied` (the Service Control Manager refuses `Win32_Service`: one probe of `Name, StartMode` in every WinRM check, so the connection test, the bind preview and "check now" say it before collection; setup guide § 3.1) and `services_start_mode_unknown: <service name>` (one per service listed without a start mode, ≤ 100), never blocking, outside the digest; `WinrmHost.privilege_notes` keeps both); the entry's `privilege_l10n` is `{"en": "cluster full access", "he": "גישה מלאה לאשכול"}` |
+| Event list | `infra_vendor_event` rows with prefix `Cluster` carry `vendor.subject` = the node name |
+| `WinrmHost` (`GET /api/infra/servers`, `/{device_id}`; reading S4-F1, 46ca724) | gains **`cluster_member: {"cluster_device_id": number \| null, "cluster_name": string \| null} \| null`** — `null` = not known to be a cluster node; otherwise: when the device has a `member_of` relation to a `windows_failover_cluster` device (S4) → that device's id and its stored cluster name (`infra_cluster_sources.cluster_name`, else the device name); else, when its `windows_server` binding's S4-04 fact `cluster_member` is true (the `ClusSvc` probe) → both `null` ("in a failover cluster, not set up yet" — the probe reads no cluster name: `MSCluster` needs cluster read access the server binding does not assume). Derived **in the page statement** (LEFT JOINs on the binding's `detected_facts` and the relation; no statement per row). `GET /api/infra/servers` gains the filter **`cluster_member=true \| false`** and the sort **`sort=cluster_member`** (members first, then name) for the seed picker |
+
+### [infra-S4] Types
+
+```ts
+type ClusterNodeItem = { name: string; state: "up" | "down" | "paused" | "joining" | "unknown";
+  device_id: number | null;                  // already a member device of this cluster
+  match: { device_id: number; device_name: string; by: "name" } | null;   // unique match only; by name only (S4-06: MSCluster_Node has no address)
+  ambiguous: boolean; proposed: "link" | "create" | "skip" | "existing";
+  collecting: boolean | null;                // can serve the cluster's queries now (null in a dry run)
+  privilege_state: PrivilegeReport["state"] | null; os_version: string | null };
+type ClusterPreview = {
+  about: { name: string; fqdn: string | null; functional_level: number | null; quorum_type: string | null;
+           os_version: string; node_count: number } | null;
+  about_error: { step: string; reason: string | null; message_l10n: L10n } | null;   // S3 reasons + "not_cluster_node"
+  // MSCluster_Cluster is denied to a read-only cluster account: then `about` comes from the readable classes —
+  // name = the cluster device's, fqdn / functional_level null, quorum_type = the core witness resource's type
+  // ("File Share Witness" | "Cloud Witness" | "Disk Witness" | "No witness (node majority)") — the seed is a
+  // member when it lists the nodes, and one line in BindingPreview.warnings says so
+  seed_device_id: number;
+  nodes: ClusterNodeItem[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type ClusterSource = {
+  binding_id: number; device_id: number; device_name: string;
+  cluster: { name: string | null; fqdn: string | null; functional_level: number | null; quorum_type: string | null };
+  version_status: Binding["version_status"]; support: Binding["support"];
+  nodes: ClusterNodeItem[];                  // proposed: "existing" | "link" | "create" | "skip" for not-yet-member nodes
+  node_order: number[]; collection_device: { id: number; name: string } | null;
+  node_failures: { device_id: number; at: string; step: string; class: string }[];
+  new_nodes: number; evicted_with_device: number;
+  stale: boolean; collection: CollectionState | null };
+```
+
+### [infra-S4] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/devices/{id}/bindings` (`windows_failover_cluster`, `dry_run`) | admin | F0 body + **`"cluster": {"seed_device_id": int, "nodes"?: {"group_id": int, "templates"?: [id] (≤ 10), "overrides"?: {"<node name>": "link" \| "create" \| "skip"}} \| null}`** (required for this template; `422` at `["body","cluster"]` otherwise; `cluster` on another template → `422`) | dry run `200 BindingPreview` with `cluster: ClusterPreview` (read through the seed only; nothing stored); a seed that is not a member → `422 seed_not_cluster_node`; apply `201 Binding` — `nodes` given → node devices created / linked after the first collection (`pending_nodes`, survives a restart), else confirm later. Audit `binding.create` (+ `infra_cluster.nodes_confirm`) |
+| `GET /api/infra/clusters` | viewer | — | `{"items": ClusterSource[]}` (visible cluster devices) |
+| `GET /api/infra/clusters/{binding_id}` | viewer | — | `ClusterSource`; `404` invisible; `422 not_cluster_binding` |
+| `GET /api/infra/clusters/{binding_id}/nodes/preview` | admin | — | `200 {"items": ClusterNodeItem[]}` from the stored `nodes` set (no remote call) |
+| `POST /api/infra/clusters/{binding_id}/nodes/confirm` | admin | `{"group_id", "templates"?, "overrides"?}` | `200 {"created", "linked", "skipped", "source": ClusterSource}`; ambiguous / missing link target → `422` at `["body","overrides","<name>"]`; repeatable; audit `infra_cluster.nodes_confirm` |
+| `POST /api/infra/clusters/{binding_id}/nodes/{device_id}/unlink` | admin | — | `200 ClusterSource` (the `member_of` row deleted; the device untouched); audit `infra_cluster.node_unlink` |
+| `PUT /api/infra/clusters/{binding_id}/node-order` | admin | `{"device_ids": [int]}` (a permutation of the member devices; else `422`) | `200 ClusterSource`; audit `infra_cluster.node_order` |
+| `DELETE /api/bindings/{id}` (`windows_failover_cluster`) | admin | F0 `sensors` + `devices` = `keep` \| `pause` \| `delete` (only for node devices **this cluster created**; linked ones are only unlinked — S1 rule) | `204` |
+
+### [infra-S4] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `422 not_cluster_binding`, `422 seed_not_cluster_node`. Audit:
+`infra_cluster.nodes_confirm`, `.node_unlink`, `.node_order`; actor `system`: `infra_cluster.node_added` (a new node
+listed), `infra_cluster.node_evicted`. WebSocket: `config.changed` `{"entity": "infra_cluster_source", "id": <binding
+id>, "action"}` (one frame per binding); created / linked node devices use the existing `device` entity. Settings:
+`infra_cluster_node_retry_s` (top-level `Settings` key; OFF golden gains it).
+
+## [infra-S5] SQL Server
+
+Slice S5: kind `sql_query`, credential kind `db`, template `mssql_instance`, excess-rights check, AG devices. Data
+model: [data-model.md § [infra-S5]](data-model.md#infra-s5-sql-server-infrastructure-line-slice-s5); architecture
+§ IT.10 (NL-1…NL-4 normative). **Feature:** `infra_applications`; OFF → `409 feature_disabled`. **NL-3:** no answer,
+frame, audit value, export or log carries a password, a connection string, or a statement's text with literals
+(statements are named by query id).
+
+### [infra-S5] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"db"`; `password_set`; `credentials.warnings` may hold `kdc_required_with_sso` (Kerberos, as S3) and `browser_ignored`. **`encrypt`:** the only accepted value is `"mandatory"`; the UI lists `"strict"` **disabled** with the text "not supported by NetworkMonitor yet" / "עדיין לא נתמך ב-NetworkMonitor" and never sends it (the server answers `422 strict_not_supported` if a client does). `auth: "service_identity"` where `capabilities.db_service_identity.available` is false → `422 not_available_here` (`message_l10n` carries the reason) |
+| `GET /api/infra/kinds` response | `capabilities` gains **`db_service_identity: {"available": boolean, "reason": string \| null}`** — present while `infra_applications` is ON; **the same shape and the same condition** as `winrm_service_identity` ([infra-S3]: native Windows install, service under a domain account (gMSA), SSPI usable; reasons `not_windows` / `container` / `sspi_missing` / `builtin_account` / `not_domain_account`); evaluated once at start-up |
+| `QueryKindInfo` | entry `sql_query` (`safety_class: "R2"`, `user_authorable: "switch"`, `installed: false` without pytds) |
+| `PrivilegeReport` | `method` gains `"sql_permissions"`. `notes` may hold `database_unreadable: <db>` (that database's role / permission reads refused), `database_not_checked: <db>` (its name cannot be quoted by our `USE`: not entered), `databases_unreadable` (the database list refused: only the server-level rights checked), `databases_skipped: <count>` (owner item 40, a count only) — **[infra-owner] leftovers:** one note per database, as many as the check met (no cap, by decision: the count is bounded by the instance's number of databases, as the per-database `excess` entries are, so it is not an arbitrary ceiling and needs no setting; the UI shows the first 5 names, then "and N more"); all are **stored** on the source (`SqlSource.privileges.notes`; before, only `broad_read` / `view_state_implied` were kept) and **shown** in the report view (UI texts `infra.s2.priv.note.<code>`, en / he; a note's database names: the first 5, then "and N more", the `entities` limit). Tone: `databases_skipped` is information (the admin's own rule; the instance card shows it as its own line with the setting's link); `database_unreadable`, `database_not_checked` and `databases_unreadable` are **warnings** (the check could not see part of the login's rights, so an excess right may be missing from the report, as with `state: "unknown"`) — never blocking, never in `excess` or the digest and **[infra-owner] l10n (68b24b14) `agent_own_jobs`** (owner item 58, decided ב (b)): the login is a member of a SQL Agent role in `msdb` (`SQLAgentUserRole` / `SQLAgentReaderRole` / `SQLAgentOperatorRole`, read `agent_roles`, architecture § IT.10.7), which also lets it create and run its own Agent jobs. **Information only:** never an `excess` entry, not in the digest, never blocking, never changes `state`; absent when `msdb` is skipped by the item-40 rule or the read is refused. Shown as an information line (not a warning) in the `db` connection test result and the bind dialog's report. `excess[].privilege_l10n` ([infra-S1] Types) for the entries `server role <role>`, `server permission <permission>`, `<db>: role <role>`, `<db>: <permission>` — on `SqlSource` and `SqlPreview` (see the conntest row in § Endpoints for the connection test) |
+| `BindingPreview` | **`sql: SqlPreview \| null`** — non-null for `mssql_instance`; always present (`null`) for other schema-2 templates |
+| `Channel` (sensor channels in sensor / binding answers) | gains **`effective_thresholds: {"<bound>": {"value": number \| null, "source": "sensor" \| "param" \| "setting", "setting": string, "param": string \| null}}`** (as built, a723971) — present **only** on a channel whose template bound follows a setting (data-model § Schema 2 `sensors[]`; `bounds_from` is the snapshot / normalised key, not an API field); `<bound>` ∈ `warning_min` / `warning_max` / `down_min` / `down_max`; `value` is the effective bound at the last evaluation, `source` where it came from. The channel's own `warning_*` / `down_*` stay as stored (null while following). Rows skipped by `skip_when` carry no value and no cell status |
+| `BindingPreview` `counts[<set>]` / `SetCap` | gain **`max_setting: string`** — present only when the set's `max` follows a setting (`max_from`, item 20): the settings key that sets the cap |
+| `InstanceSet.last_sync_result` | gains **`limit_setting: string`** — present only when the cap that applied follows a setting; the sync event names it too |
+| `ViewPage` | the `mssql_instance` instance view may carry the column **`backed_by.attr.OwnerNode`** (cross-binding matcher `cluster_role` to the S4 cluster's `Network Name` resource; principal visibility as S2-15; null without a cluster or with the cluster feature OFF). The same value is `SqlSource.fci_owner_node` |
+
+### [infra-S5] Types
+
+```ts
+type SqlAbout = { product_version: string; product_level: string | null; edition: string; engine_edition: number;
+  host_os: "Windows" | "Linux" | null; instance_name: string | null; clustered: boolean; hadr: boolean;
+  encryption: "mandatory" | "strict" };
+type SqlPreview = {
+  about: SqlAbout | null;
+  about_error: { step: "resolve" | "connect" | "tls" | "login" | "about"; reason: string | null; message_l10n: L10n } | null;
+  topology: "standalone" | "fci" | "ag_replica" | "fci_ag" | null;
+  privileges: PrivilegeReport;
+  ag_offers: { ag: string; listener: string | null; device_id: number | null }[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type SqlSource = {
+  binding_id: number; device_id: number; device_name: string; about: SqlAbout | null;
+  version_status: Binding["version_status"]; support: Binding["support"];
+  topology: SqlPreview["topology"]; fci_owner_node: string | null;     // from the S4 cluster binding (null without)
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  ag: { ag: string; device_id: number | null; listener: string | null }[];
+  stale: boolean; collection: CollectionState | null };
+```
+
+### [infra-S5] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `db`: `{"device_id" \| "host", "port"?, "instance"?, "credentials"?}` — **NL-1** stored-secret gate (a typed host, another device or a changed port / instance / Browser / auth / encryption / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "db", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "login" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": SqlAbout \| null, "privileges": PrivilegeReport, "certificate_sha256", "address_tried": number}` (**[infra-owner] l10n:** `privileges.notes` carries `agent_own_jobs` when the login is in a SQL Agent role — the UI shows it as an information line, never a block; each `excess[]` entry carries its SQL Server `privilege_l10n`, as in the SQL source and the bind preview — `infra.sql.store.privileges_out`); `502 db_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `encryption_required`, `strict_not_supported`, `routing_refused`, `tls`, `login_failed`, `kdc_required_with_sso`, `ntlm_disabled`, `browser_no_answer`, `instance_not_found`, `refused`, `unreachable`, `timeout`, `not_installed`. Nothing stored |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/db` | admin | F0 shape | as F0; `422` per data-model |
+| `POST /api/devices/{id}/bindings` (`mssql_instance`, `dry_run`) | admin | F0 body (`params.instance`, `params.critical_jobs`, the item-19 params) + `"sql"?: {"accept_risk_digest"?}` | dry run `200 BindingPreview` with `sql: SqlPreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_sql_sources` row in the transaction; `409 privileges_changed` for a stale digest) |
+| `GET /api/infra/sql` | viewer | `q`, `cursor`, `limit` (1–200), `state` | `{"items": SqlSource[], "next_cursor"}` |
+| `GET /api/infra/sql/{binding_id}` | viewer | — | `SqlSource`; `422 not_sql_binding` |
+| `POST /api/infra/sql/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `SqlSource`; audit `infra_sql.risk_accept` / `.risk_withdraw` |
+| `POST /api/infra/sql/{binding_id}/ag/{ag}/device` | admin | `{"group_id": int, "host"?: string}` (default host = the listener DNS name) | `201 {"device_id", "linked_replicas": n}`; an existing AG device → `409 conflict`; audit `infra_sql.ag_device_create` (item 22) |
+
+### [infra-S5] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 privileges_changed`, `422 secret_required`, `422 ntlm_disabled`,
+`422 not_available_here`, `422 strict_not_supported`, `422 not_sql_binding`, `502 db_error`. Audit: `infra_sql.risk_accept`, `.risk_withdraw`,
+`.ag_device_create`; actor `system`: `infra_sql.blocked` / `.unblocked`, `infra_sql.ag_device_auto` (item 22 true).
+Audit values carry query ids and the login name only (never a statement or password, NL-3). WebSocket: `config.changed`
+`{"entity": "infra_sql_source", "id": <binding id>, "action"}`. Settings: architecture § IT.10.11, top-level
+`Settings` keys; QA's OFF golden gains them.
+
+## [infra-S6] Exchange Server
+
+Slice S6 (option A: kinds `ldap_read` and `probe`, credential kind `ldap`, templates `exchange_server`,
+`exchange_endpoints`, `exchange_org`, organisation members) and S6b (option B: collector `psrp`, kind `mgmt_cmdlet`,
+credential kind `psrp`, opt-in, excess check). Data model: [data-model.md § [infra-S6]](data-model.md#infra-s6-exchange-server-infrastructure-line-slice-s6-and-s6b);
+architecture § IT.11 (NL-1…NL-4 and the allow-list normative). **Features:** `infra_applications` (all of S6);
+`infra_mgmt_cmdlets` in addition for the cmdlet parts. OFF → `409 feature_disabled` with
+`details: [{"feature": <the OFF one>}]`. **NL-3:** no answer, frame, audit value, export or log carries a password,
+keytab, ticket, LDAP filter values, an SMTP banner / transcript, a command line or CLIXML (cmdlet runs are named by
+allow-list ref and parameter count; searches by query id).
+
+### [infra-S6] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"ldap"` and `"psrp"`; `password_set`, `keytab_set` (`psrp`); `credentials.warnings` may hold `kdc_required_with_sso` (`psrp`) |
+| `QueryKindInfo` | entries `ldap_read` (`R1`, `user_authorable: "yes"`), `probe` (`R1`, `"yes"`, source `http`), `mgmt_cmdlet` (`R2`, `"reference_only"`, `installed: false` without psrpcore; listed only while `infra_mgmt_cmdlets` is ON) |
+| `PrivilegeReport` | `method` gains `"exchange_rbac"`; `excess` holds cmdlet names; `notes` may hold `missing: <cmdlet>` |
+| `BindingPreview` | **`exchange: ExchangePreview \| null`** — non-null for `exchange_org`; always present (`null`) for other schema-2 templates |
+| `ViewPage` | views of `exchange_org` may carry the columns of the matchers `exchange_db_mount` (`mount.*`), `exchange_queue` (`queue.*`), `dag_cluster` (`cluster.*`); principal visibility as S2-15 |
+| `Sensor` | a sensor fed by a `mgmt_cmdlet` query while option B is off: `status: "unknown"`, `message_l10n` "Management cmdlets are off" / "פקודות הניהול כבויות" |
+| `BindingPreview.warnings` (dry run of `POST /api/devices/{id}/bindings` and `PATCH /api/bindings/{id}`, companions included) and **`201 Binding` of the bind (`POST /api/devices/{id}/bindings`) + `warnings: string[]`** (always present on that answer, `[]` when none) | **Kerberos short host name** (network lead's decision, 2026-12-04): the entry **`"kerberos_short_hostname"`** — the code itself, beside the English lines (`string[]` unchanged; the client shows its own en / he text for it and hides the code) — when the binding uses Kerberos (`winrm` with the effective credential's `auth: "kerberos"`, `db` with `auth: "kerberos"`, any `psrp`) and the host Kerberos names is a **short name** (no dot, not an IP literal): the credential's `spn_host` when set (`winrm` / `db`), else the queried device's host (a cluster's seed node); for `psrp` each member server's host. Never blocking (the bind is created). Kerberos names the host as entered (the product's krb5.conf sets `qualify_shortname = ""` once it carries infra realms), so the KDC must know `HTTP/<short name>` (or `MSSQLSvc/<short name>:<port>`) — normally it knows the FQDN only |
+| `psrp_error` / `winrm_error` / `db_error` details, collection messages | **`spn_unknown`** text names the principal krb5 actually asked for, as MIT's "Server … not found in Kerberos database" gives it (realm included, e.g. "the KDC does not know the service principal HTTP/exch01@CORP.EXAMPLE. The KDC knows a server's service principal under its full DNS name (FQDN) only: register the device by its full DNS name (FQDN), e.g. HTTP/<fqdn>" / "ה-KDC אינו מכיר את שם השירות HTTP/exch01@CORP.EXAMPLE. ה-KDC מכיר את שם השירות של שרת לפי שם ה-DNS המלא שלו (FQDN) בלבד: רשמו את ההתקן לפי שם ה-DNS המלא שלו (FQDN), לדוגמה HTTP/<fqdn>"; the hint's example names the principal's service class, `MSSQLSvc/<fqdn>` for SQL Server; wording as the UI's `krb.fqdnHint`); `HTTP/<host>` (or `MSSQLSvc/<host>:<port>`) only when the text does not say. The static `winrm_error` / `db_error` `spn_unknown` texts carry the same FQDN hint. A short name the client realm's KDC does not know, in a krb5.conf without `default_realm` (MIT: "does not specify default realm"), is `spn_unknown` too (was `auth_failed`). **`502 psrp_error` `details[0].message_l10n.he`** is a Hebrew text (the Kerberos reasons' own, the PSRP texts', else the reason's or the step's with the English detail), no longer the English repeated. **Every Kerberos reason has its own en / he text** — `clock_skew`, `spn_unknown`, `auth_failed`, `kdc_unreachable`, `realm_unknown`, `ip_address_kerberos`, `kdc_required_with_sso`, `kerberos_not_installed`, `password_extension_missing` (`netmon/infra/winrm/kerberos.py` `REASON_TEXTS`); a Kerberos failure keeps its Hebrew through the WS-Man handshake and the credential refusals, so for these reasons `he` is never the step's text with the English detail (DEFECT_KRB_SPN_HE, i35). The `502 psrp_error` reasons therefore include `spn_unknown`, `kdc_unreachable`, `realm_unknown`, `kerberos_not_installed` and `password_extension_missing` besides those listed under Endpoints |
+| `db_error` / `winrm_error` details, the failing connection-test step, collection messages | **[infra-owner §8] Kerberos diagnosability (additive).** `502 db_error` / `502 winrm_error` `details[0]` gain **`kerberos: KerberosFailure | null`** — `{"cause": "kdc_unreachable" | "realm_unknown" | "client_unknown" | "preauth_failed" | "password_expired" | "keytab_no_key" | "spn_unknown" | "clock_skew" | "etype_unsupported" | "realm_mapping" | "unclassified", "gss": string | null, "message_l10n": L10n}`, non-null only for a Kerberos (GSS / SSPI) sign-in failure; an older server omits it. `gss` is the Kerberos library's own major / minor text (MIT: e.g. "Major (851968), Minor (100005): Configuration file does not specify default realm"), sanitised: the password and anything that could be ticket / key bytes cut, ≤ 300 characters; principal names and realms are kept (as the login name is kept by NL-3). `message_l10n` is the cause's own text with its fix (en / he; `spn_unknown` / `realm_mapping` name the service principal asked for); the details' top-level `message_l10n` is that text when `kerberos` is non-null. The failing step's `detail` ends with ` (GSS: <gss>)` (≤ 500 characters for such a step) and its `ms` is measured (it was always 0); the failure is logged (logger `netmon.infra.sql` / `netmon.infra.winrm`, sanitised). `reason` keeps its values (`preauth_failed` / `client_unknown` / `etype_unsupported` / `unclassified` stay `login_failed` / `auth_failed`, the back-off class), except: **`realm_mapping`** (MIT "does not specify default realm" for a full DNS name, "Cannot determine realm for host") is reason **`realm_unknown`** (was `auth_failed` / `login_failed`). A SQL Server collection message (`login failed: …`) keeps ` (GSS: <gss>)` too. **SQL Server SPN:** the Kerberos service principal is `MSSQLSvc/<spn host>:<port>@<REALM>` when the SPN host is in the client realm's DNS domain (the user's `@REALM` or the credential's `realm`), else the host-based name `MSSQLSvc@<host>:<port>` (krb5 finds its realm through `[domain_realm]` / referrals, as WinRM's `HTTP@<host>`); before, the realm-less name needed a `default_realm` the product's krb5.conf does not have, so every SQL Server Kerberos sign-in failed with "Kerberos authentication failed" while WinRM with the same user worked |
+
+### [infra-S6] Types
+
+```ts
+type ExchangeServerRow = { name: string; dns_name: string | null; version: string | null; roles: string[];
+  dag: string | null; device_id: number | null;
+  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[];  // ambiguous → skip + candidates; no device → skip (create only when the admin chooses it)
+  self: boolean;                    // additive (owner finding, duplicate members): device_id is the organisation device itself
+  warning_l10n: L10n | null };      // additive: why a `skip` + candidates row was not linked (several devices / another DNS domain)
+type ExchangePreview = {
+  org: { name: string; guid: string } | null;
+  org_error: { step: "resolve" | "connect" | "tls" | "bind" | "read"; reason: string | null; message_l10n: L10n } | null;
+  servers: ExchangeServerRow[];
+  dags: { name: string; servers: number }[];
+  databases: number;
+  versions: { version: string; servers: number; version_status: Binding["version_status"]; support: Binding["support"] }[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type ExchangeCmdlets = {
+  feature_on: boolean;                 // feature_state == "on"
+  feature_state: "on" | "off" | "inactive";  // inactive: infra_mgmt_cmdlets stored ON, infra_applications OFF
+  opt_in: boolean; opt_in_by: string | null; opt_in_at: string | null;
+  credential: boolean;                 // a psrp credential resolves for the organisation device
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  serving_server: { device_id: number; name: string } | null;
+  server_failures: { device_id: number; name: string; reason: string; at: string }[] };
+type ExchangeOrg = {
+  binding_id: number; device_id: number; device_name: string;
+  org: { name: string; guid: string } | null;
+  version_status: Binding["version_status"]; support: Binding["support"];
+  versions: ExchangePreview["versions"];
+  members: { device_id: number; name: string; removed: boolean; version: string | null;
+             self: boolean }[];  // removed: see below; self (additive): the organisation device itself, see "matching"
+  member_notices: { server: string; change: "new" | "removed"; at: string }[];               // the open notices
+  dags: { name: string; servers: number; cluster_binding_id: number | null }[];
+  databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];   // item 26
+  certificates_expiring: { device_id: number; port: number; days_left: number; subject_cn: string | null }[];  // item 25, see below
+  queues: { device_id: number; total: number; poison: number }[];                                   // item 24, see below
+  cmdlets: ExchangeCmdlets;
+  stale: boolean; collection: CollectionState | null };
+```
+
+**`ExchangeServerRow` matching** (owner finding "Exchange organisation created a duplicate device", additive). Each
+server is matched against **every** device, the organisation device included: by DNS name (a device's host or name equal
+to the server's DNS name), else by short name (the server's DNS short name or its name against each device host's /
+name's part before the first dot), always case-insensitive with a trailing dot ignored; an IP literal has no short name.
+No name is resolved (no DNS lookup in the preview): a device known only by an IP address and another name is not found.
+One device → `link`; the organisation device itself (bound on one of its own servers) → `link` with `self: true`, and the
+members confirm then binds `exchange_server` on it (always, asked or not) and the other asked templates, keeps its
+`infra_kind` and creates nothing; it is never accepted as another server's device. **The organisation device is a
+member of its own organisation without a `member_of` to itself, derived and not stored** (no column, no migration):
+it is one when it carries an `exchange_server` binding **and** matches a server of the organisation's stored `servers`
+set (full or short name / DNS name of its host or name, case-insensitive; a row kept as no longer present still counts,
+so its server gone shows as `removed` like any member) — so an `exchange_server` bound on it by hand before or without
+the confirm counts too, and one on a device that is not a server of this organisation does not. Unbinding its
+`exchange_server` or the organisation ends it. As a member it counts everywhere the members do, exactly once:
+`ExchangeOrg.members` (with `self: true`), `queues` / `certificates_expiring` (its own `exchange_server` /
+`exchange_endpoints` sensors), `PUT …/server-order`, the `psrp` member list of the collection and of
+`POST /api/connection-profiles/test` (NL-1; `server_device_id` may then be the organisation device), the Kerberos
+short-host warning, and the member notices (a server matching the organisation device is never `new`; its server gone
+→ `removed` as for any member). No relation row points from a device to itself, so the tree / groups gain no
+self-reference. A new binding of the organisation makes it a member again as soon as its `servers` set holds it. Several devices → `skip` + `candidates` + `warning_l10n`; a single device found by short name only whose own DNS
+name is in another domain (`ex1.lab.example` for `ex1.corp.example`; a partial name such as `ex1.corp` agrees) → `skip`
+with it as the only candidate + `warning_l10n` — never guessed. **No device → `skip`** (owner decision 2026-12-07,
+was `create`: nothing is added unless the admin chooses `create` on that row; `candidates: []`, `warning_l10n: null`;
+`UNMATCHED_ACTION` in `backend/netmon/infra/exchange/org.py`, also used by the SharePoint farm's typed names, so an
+unmatched `add_by_name` row is `skip` too). The bind dialog / members dialog says so on such a row ("No matching device:
+not added unless you choose “Create a device”." / "אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”."); its counts
+("Link X · create Y · skip Z") follow the proposal, so an untouched preview shows `create 0`. The bind dialog shows `warning_l10n` on the row in place of the generic "more than one device" text.
+
+**`ExchangeOrg.members` / `member_notices`** (architecture § IT.11.10). After each `exchange_org` collection whose
+`servers` read is `ok`, complete and non-empty, once the organisation has members: a server that matches no member
+(name / DNS name, full or short, case-insensitive) → a `new` notice; a member that matches no server → a `removed`
+notice (`server` = the member device's name). Each change writes one `infra_sync` event on the organisation device
+naming the server only (no other server output), announced once: a repeated collection neither duplicates the notice
+nor writes another event. A notice leaves `member_notices` when its condition ends (the server became a member / the
+member is back); the event stays. Nothing is created, deleted or paused: a removed member keeps its device and
+`member_of` row; the admin decides through the members confirm. **`members[].removed` comes from `member_notices`**
+(the member's name or short name has an open `removed` notice) — contract correction: `infra_relations` has no
+`attributes` column, so the earlier `attributes.removed_at` on the relation is not stored (no DDL on the shared table).
+
+**`ExchangeOrg.queues` / `certificates_expiring`** (owner items 24 / 25; option A, no opt-in needed; read from the
+member servers' own sensors, one statement for every member of the page, nothing read from a server). `queues`: one
+row per member with values, in the members' order, from its `exchange_server` binding's `queues` sensor: `total` =
+delivery + submission + unreachable + poison (all messages queued on the server; the retry-mailbox-delivery and
+largest-delivery-queue channels are parts of the delivery queues and are not added again), `poison` = the poison
+queue. A member with no counter values falls back to option B's `cmdlet_queues` rows of the organisation when the
+opt-in collected them (`MessageCount` summed per server, the `<server>\Poison` queue as `poison`); never both for
+one member. `certificates_expiring`: the `days_left` channel of the member's `exchange_endpoints` sensors
+`smtp_25` / `smtp_587` / `certificate_443` (`port` 25 / 587 / 443) at or below the item 25 warning — the sensor's
+own override, else the binding's `cert_warning_days` when > 0, else `infra_exchange_cert_warning_days` — soonest
+first. `subject_cn`: the certificate's CN exactly as the probe reports it (`exchange_endpoints` v2 sets
+`cert_smtp_25` / `cert_smtp_587` / `cert_tls_443`); `null` before the first collection, when no TLS ran, when the
+certificate has no CN, or on a v1 binding. Nothing else of the certificate is returned.
+
+### [infra-S6] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `ldap`: `{"device_id", "credentials"?}` — no typed host (the credential names its DCs) — **NL-1** (a changed hosts / domain / port / security / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "ldap", "server", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "bind" \| "read", "ok", "detail", "ms"}], "org": {name, guid} \| null, "certificate_sha256", "address_tried": number}`; `502 ldap_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `plain_ldap_refused`, `login_settings_not_configured`, `tls`, `bind_failed`, `no_exchange_org`, `srv_not_found`, `refused`, `unreachable`, `timeout`. Nothing stored |
+| same | admin | kind `psrp`: `{"device_id": <organisation device>, "server_device_id"?: <a member>, "credentials"?}` — **NL-1** (a non-member or a changed realm / KDC / transport / port / TLS trust → `422 secret_required`) | `200 {"ok", "kind": "psrp", "server", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "auth" \| "runspace" \| "commands", "ok", "detail", "ms"}], "privileges": PrivilegeReport, "certificate_sha256", "address_tried"}` (step `commands` detail "only the approved commands" / "more than the approved commands" / "commands could not be listed"); `502 psrp_error` reasons `https_required`, `kdc_required_with_sso`, `clock_skew`, `ip_address_kerberos`, `auth_failed`, `endpoint_not_found`, `runspace_refused`, `tls`, `refused`, `unreachable`, `timeout`, `not_installed`. `409 feature_disabled` (`infra_mgmt_cmdlets`) when the toggle is OFF |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/ldap`, `…/psrp` | admin | F0 shape | as F0; `422` per data-model (`plain_ldap_refused`, `https_required`, `login_settings_not_configured`, `secret_required`) |
+| `POST /api/devices/{id}/bindings` (`exchange_org`, `dry_run`) | admin | F0 body | dry run `200 BindingPreview` with `exchange: ExchangePreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_exchange_orgs` row in the transaction); `409 exchange_org_bound` (`details: [{"device_id"}]`) |
+| `POST /api/devices/{id}/bindings` (`exchange_server`) | admin | F0 body (`queue_warning`, `queue_down`, `poison_warning` params; default **0 = follow the setting**, not null: the loader refuses a null integer default) | F0; companion offer `exchange_endpoints` (params `cert_warning_days`, `cert_down_days`) as S3 companions |
+| `GET /api/infra/exchange` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": ExchangeOrg[], "next_cursor"}` |
+| `GET /api/infra/exchange/{binding_id}` | viewer | — | `ExchangeOrg`; `422 not_exchange_binding` |
+| `GET /api/infra/exchange/{binding_id}/members/preview` | admin | — | `200 {"items": ExchangeServerRow[]}` from the organisation's **stored** `servers` set (the last collection; **[QA8 fix]** before the first collection, the rows the apply read — the apply stores them in the set in its own transaction, so the bind dialog's confirm right after it works), matched to today's devices (DNS name, then short name; ambiguous → `skip` + `candidates`; no device → `skip`, the
+unmatched default — a server that appeared after a `new` notice is offered here, never created by the collection);
+**no remote call** (an already bound organisation cannot dry-run again: `409 exchange_org_bound`). This is "the current preview" of `…/members`. `404`; `422 not_exchange_binding` |
+| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100); `action` is required per item (no server-side default: a device is created only for an explicit `create`, which is never the preview's proposal for an unmatched server); a `create` item's device goes to its `group_id`, **omitted = the organisation device's group** (never any other group) | `200 {"linked", "created", "bound", "skipped"}` (sending the preview's own proposal back: `created: 0`); `422` an item not in the current preview (`GET …/members/preview`: the stored set) (`unknown_server`); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_exchange.members` (counts). **[QA8 fix]** each binding it creates gets its instance sets (as `POST …/bindings`) and, after the commit, its version probe at once and then its first collection (`run_soon`), at most `infra_first_run_concurrency` at a time (the others show `Binding.first_run: "waiting"`) — the same for the S3 AD import, the S4 nodes confirm and the S7 members confirm |
+| `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg`; audit `infra_exchange.server_order` (`server_order` before / after: device ids) |
+| `PUT /api/infra/exchange/{binding_id}/cmdlets` | admin | `{"enabled": true, "confirm": "enable_cmdlets"}` \| `{"enabled": false}` | `ExchangeCmdlets`; enabling: `409 feature_disabled` (`infra_mgmt_cmdlets`), `422 no_psrp_credential`, `422 confirm_required`; runs the privilege check first (an excess with the protection ON → enabled but `privileges.state = "blocked"`); audit `infra_exchange.cmdlets_on` / `.cmdlets_off` |
+| `POST /api/infra/exchange/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `ExchangeCmdlets`; `409 privileges_changed`; audit `infra_exchange.risk_accept` / `.risk_withdraw` |
+
+### [infra-S6] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 privileges_changed`, `409 exchange_org_bound`, `422 secret_required`,
+`422 plain_ldap_refused`, `422 https_required`, `422 login_settings_not_configured`, `422 no_psrp_credential`,
+`422 confirm_required`, `422 unknown_server`, `422 not_exchange_binding`, `502 ldap_error`, `502 psrp_error`. Audit:
+`infra_exchange.members`, `.server_order`, `.cmdlets_on`, `.cmdlets_off`, `.risk_accept`, `.risk_withdraw`; actor `system`:
+`infra_exchange.blocked` / `.unblocked`. Audit values carry ids, counts, cmdlet names and allow-list refs only (NL-3).
+WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>, "action"}`. Settings: architecture
+§ IT.11.13, top-level `Settings` keys; QA's OFF golden gains them.
+
+**Feature dependency `infra_mgmt_cmdlets` → `infra_applications`** (network lead's condition on 58d6ccb):
+- `PUT /api/settings` turning `feature_infra_mgmt_cmdlets_enabled` ON while `infra_applications` is (or turns) OFF →
+  `422 feature_dependency` (`details: [{"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}]`),
+  nothing applied. Turning `infra_applications` OFF while the cmdlets stay stored ON is allowed: option B is then
+  **inactive** (no PSRP connection; its sensors `unknown` "Management cmdlets are off") until the area is ON again.
+- `ExchangeCmdlets.feature_state` (Types above) shows it; `PUT /api/settings` and the features read are unchanged (the
+  UI derives the rest from the stored values).
+  **Reachability (architect review, 2026-12-04):** `ExchangeCmdlets` is only returned by [infra-S6] endpoints, and
+  every one of them answers `409 feature_disabled` (`infra_applications`) while the area is OFF — exactly the state
+  that `inactive` names. So through these endpoints a client sees `"on"` or `"off"`, and `"inactive"` only in an
+  answer computed in the same request that raced a settings change. The **Features page** is where "inactive" is
+  shown, derived from the stored toggles (`feature_infra_mgmt_cmdlets_enabled` ON and
+  `feature_infra_applications_enabled` OFF) as stated above; the organisation card never needs that state. The type
+  keeps the value (additive, harmless); a client must not rely on receiving it here.
+- Audit: the `feature.enable` / `feature.disable` row of `infra_applications` carries
+  `"reactivated": [null, ["infra_mgmt_cmdlets"]]` / `"inactive": [null, ["infra_mgmt_cmdlets"]]` when the cmdlets
+  are stored ON.
+
+## [infra-S7] SharePoint Server
+
+Slice S7: templates `sharepoint_server` (WinRM) and `sharepoint_farm` (HTTP, service device), farm members, web
+applications through the published address and on each member, content databases as a read-time foreign view over the
+S5 `mssql_instance` rows. Data model: [data-model.md § [infra-S7]](data-model.md#infra-s7-sharepoint-server-infrastructure-line-slice-s7);
+architecture § IT.12 (NL-1…NL-4 normative). **Feature:** `infra_applications` (no new toggle); OFF → `409
+feature_disabled` (`details: [{"feature": "infra_applications"}]`). **No SQL** is sent by S7 and the SharePoint
+databases are never read. **NL-3:** no answer, frame, audit value, export or log carries a password, the registry
+`dsn` value, a response body, or a response header outside the allow-list; requests are named by query id, vhost and
+path.
+
+### [infra-S7] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `QueryKindInfo` | `http_get` fields gain `vhost` and `extract[].header` (allow-listed names in `fields_schema`); `probe` `tls_cert` gains `vhost`. No new kind |
+| `BindingPreview` | **`sharepoint: SharePointPreview \| null`** — non-null for `sharepoint_farm`; always present (`null`) for other schema-2 templates |
+| `BindingPreview.queries[]` | an `each_member` query lists one result per member (`member: string`) and, when the cap applied, `capped: {setting: "infra_each_member_requests_max", checked: n, skipped: n}` |
+| `Param` (template detail, bind dialog) | `type` gains **`"binding_list"`** with `template: string` and `max_items`; value `number[]` (binding ids). Bind / params change: `422` at `["body","params","<key>",<index>]` "binding N is not a <template> binding" (also for an id not visible to the caller — never a hint that it exists) |
+| `ViewPage` | a **foreign** view (`view.foreign: {template, set, bindings: "members" \| "param"}`) returns the target set's rows over the chosen bindings, filtered by `row_filter`, with the reader's visibility; gains **`hidden_rows: number`** (rows of bindings the reader may not see; count only, never names; present only on foreign views), **`feature_off: string \| null`** (lead's decision 2026-12-04, reversible: the target template's feature when it is OFF — then no rows and no read of the target's rows; null otherwise; present only on foreign views) and `cell_status` on `cell_bounds` columns. `sort` / `q` as any view over the target's fields |
+| `Sensor` / query results | `http_get` rows with `vhost` gain `tls_ok` (0 / 1) and `tls_error` (`chain` \| `name` \| `expired` \| `pin` \| null) |
+| `Channel.effective_thresholds` | `source` gains **`"item"`** (a bound `{setting, item}` whose list item set its own value) |
+
+### [infra-S7] Types
+
+```ts
+type SharePointServerRow = { device_id: number | null; name: string; farm_id: string | null;
+  version: string | null; server_role: string | null;
+  action: "link" | "create" | "skip"; source: "farm_id" | "by_name";
+  candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates; a typed name with no device → skip (the Exchange unmatched default; create only when chosen)
+type SharePointPreview = {
+  seed: { device_id: number; name: string } | null;
+  farm_id: string | null;                       // null: not readable → membership by hand only
+  farm_id_note: "unreadable" | "not_present" | null;
+  seed_error: { step: "resolve" | "connect" | "tls" | "auth" | "read"; reason: string | null; message_l10n: L10n } | null;
+  servers: SharePointServerRow[];
+  version: { build: string | null; product: "se" | "2019" | "2016" | null;
+             version_status: Binding["version_status"]; support: Binding["support"] };
+  sql_instances: { binding_id: number; label: string; content_dbs: number }[];   // with the pattern applied
+  web_apps: { id: string; host: string; checks: number;                        // requests per pass
+              member_checks: number }[];   // the member part (what infra_each_member_requests_max limits); members = the rows proposed link / create, so an unmatched typed name (skip by default) is not counted
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type SharePointWebApp = { id: string; host: string; path: string; status: SensorStatus | null; ms: number | null;
+  health_score: number | null; sp_version: string | null; tls_ok: boolean | null;
+  members_failing: string[];                    // member names, reader-visible only
+  cert_days_left: number | null };
+type SharePointFarm = {
+  binding_id: number; device_id: number; device_name: string; farm_id: string | null;
+  version: SharePointPreview["version"];
+  build_released: string | null;                // "2026-11" from builds.py (SE only)
+  build_older_than_12_months: boolean | null;   // owner item 37: shown only
+  builds: { build: string; servers: number }[]; mixed_builds: boolean;   // owner item 38: shown only
+  members: { device_id: number; name: string; server_role: string | null; version: string | null;
+             removed: boolean; collection: CollectionState | null }[];
+  member_notices: { server: string; device_id: number | null; change: "new" | "removed"; at: string }[];
+  web_apps: SharePointWebApp[];
+  sql_instances: { binding_id: number; label: string | null; missing: boolean }[];
+  content_dbs: { count: number; hidden: number; over_warning: number; over_down: number;
+                 largest: { name: string; size_mb: number } | null };
+  problems: { services_stopped: number; app_pools_not_running: number; web_apps_down: number;
+              member_checks_failing: number;
+              certs_expiring: number;    // web-application certificates whose stored days_left is within
+                                         //   infra_sharepoint_cert_warning_days (owner item 32) and not past
+                                         //   (0 < days_left <= setting), whatever the sensor's status
+              certs_invalid: number };   // [infra-S7] additive (DEFECT_S7_CERTS_EXPIRING): certificates failing as
+                                         //   certificates: wrong name (name_ok 0), untrusted chain (chain_ok 0) or
+                                         //   expired (days_left <= 0); one may be in both counts
+  member_checks_capped: { checked: number; skipped: number } | null;
+  stale: boolean; collection: CollectionState | null };
+```
+
+All counts and lists are computed per request with the reader's visibility (S2-15 ruling (a)); `hidden` counts rows
+of devices the reader may not see, never names.
+
+### [infra-S7] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/devices/{id}/bindings` (`sharepoint_farm`, `dry_run`) | admin | F0 body (`params.web_apps`, `params.sql_instances`, `params.content_db_pattern`) + `"sharepoint": {"seed_device_id": number, "add_by_name"?: string[] (≤ 50 DNS names), "probe"?: boolean}` | dry run `200 BindingPreview` with `sharepoint: SharePointPreview` — the seed's `farm_id` from its stored `sharepoint_server` row, else one live `registry.sharepoint_setup` read through the **seed's** `winrm` credential (**NL-1**: `resolve_device`; nothing typed); no web-application request is sent by a dry run unless `sharepoint.probe: true` (then each `web_app` query once, NL-2; otherwise those queries read "not run by a dry run"); nothing stored. Apply `201 Binding` (`infra_sharepoint_farms` row in the transaction). `422 seed_not_sharepoint_server` (the seed has no `sharepoint_server` binding and the live read found no `16.0` key); `409 sharepoint_farm_bound` (`details: [{"device_id"}]`) |
+| `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
+| `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
+| `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
+| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **no remote call**; `404`; `422 not_sharepoint_binding` |
+| `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}], "add_by_name"?: string[] (≤ 50, the typed names of the preview)}` (≤ 100 items); a `create` item's device goes to its `group_id`, **omitted = the farm device's group** (never any other group; lead's decision 2 below) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_sharepoint.members` (counts) |
+| `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
+
+Web applications and SQL instances are **binding params** (`web_apps`, `sql_instances`): changed through the F0 params
+change (`PATCH /api/bindings/{id}` with `params`, removed items → the S3-12 `removed_items` choice). No dedicated
+endpoint.
+
+**Lead's decisions (2026-12-04, reversible; FE3 builds S7-F1 to them):**
+1. `SharePointPreview.web_apps[].checks` = every request for that application per pass: the farm address (`via_farm`)
+   + one per member (`via_members`) + the certificate check (`cert`). The runtime cap
+   `infra_each_member_requests_max` limits the **member** requests of one farm pass (Σ over applications of their
+   per-member requests, item-major in list order; architecture § IT.12.7): the rest are not checked and the query's
+   message names the setting (S7-06, as built).
+2. Members confirm: a created device goes to the item's `group_id` when given, else the farm device's group (as S6);
+   never any other group. A group that does not exist → `422 validation_error` at the item's `group_id`.
+3. Members `bind` on a `link` to a device that already has the asked `windows_server` / `sharepoint_server` binding:
+   that binding is skipped silently (not counted in `bound`), never `409`.
+4. `SharePointPreview.sql_instances[].content_dbs` is authoritative (server-side RE2 of `content_db_pattern` over the
+   stored S5 `databases` rows); a count the UI computes live is approximate.
+5. Seed choice: `GET /api/bindings?template=sharepoint_server`, plus `/api/infra/servers` while `infra_servers` is ON.
+   A seed without a stored farm identity gets one live `registry.sharepoint_setup` read at preview time (NL-1 / NL-2).
+   The `sharepoint` body (`seed_device_id`, `add_by_name` ≤ 50 DNS names) is sent on both the dry run and the apply.
+
+### [infra-S7] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 sharepoint_farm_bound`, `422 seed_not_sharepoint_server`,
+`422 not_sharepoint_binding`, `422 unknown_server`, `422 secret_required` (seed read, NL-1), the loader's `422`s for
+`vhost` / `header` / `binding_list` (data-model § [infra-S7] Schema-2 additions). Audit: `infra_sharepoint.members`,
+`.member_remove`; actor `system`: `infra_sharepoint.member_auto` (owner item 35 true). Audit values carry ids, counts
+and server names only (NL-3). Events: `infra_sync` for member notices (new server of the farm / no longer in the farm);
+vendor events prefix `SharePoint`. WebSocket: `config.changed` `{"entity": "infra_sharepoint_farm", "id": <binding id>,
+"action"}`. Settings: architecture § IT.12.12, top-level `Settings` keys; QA's OFF golden gains them.
+
+
+## [infra-S8] Custom script sensor
+
+Slice S8: script files an OS administrator places in the runner's directory, approved by hash, run by a separate
+runner identity as `custom_script` sensors. Data model: data-model.md § [infra-S8]; architecture § IT.13 (D11 table,
+runner protocol, isolation, NL-1…NL-10 normative). **Feature:** `custom_scripts` (OFF; requires `audit`); OFF → `409
+feature_disabled` (`details: [{"feature": "custom_scripts"}]`) on every endpoint below except `GET
+/api/custom-scripts/runner`. **Role:** every endpoint needs a **system administrator** (`403` otherwise), including
+reads. **No endpoint accepts script text or a file upload.** **NL-3 / NL-7:** no answer, frame, audit value, event,
+export or log carries a secret value; secret arguments are write-only (`{"set": true}` on read). **Egress:** a script
+can reach any host the runner's network allows; no response or UI text calls anything here "egress protection for
+scripts". Lines marked **[needs NL approval]** change a shared type or endpoint.
+
+### [infra-S8] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `Sensor` | **`custom_script: {script_id: number, path: string, state: ScriptFileState, badge: true} \| null`** — present (non-null) on `custom_script` sensors only; other sensors' objects are byte-identical to today **[needs NL approval]** |
+| `SensorType` (`GET /api/sensor-types`) | item `custom_script` with `source: "script"`, `managed_by: "custom_scripts"`, listed only while the feature is ON **[needs NL approval]** |
+| `POST /api/sensors`, `POST /api/sensors/test`, `PATCH /api/sensors/{id}` | `type: custom_script` / a change of a script sensor's `config` or `type` → `422 custom_script_sensor_type` ("Script sensors are created on the Custom scripts page"); other `PATCH` fields as any sensor, `interval_s` below the floor → `422 interval_below_floor` **[needs NL approval]** |
+| `Channel.effective_thresholds.source` | gains **`"script"`** (a default taken from the script's simple warn / crit range) |
+| `Event.kind` | gains **`custom_script_runner`** (no device; data-model § [infra-S8]) **[needs NL approval]** |
+| Notifications | alert texts of script sensors start with `[custom script] ` while `custom_scripts_badge_in_notifications` is ON **[needs NL approval]** |
+| Report / CSV exports of sensors | column `custom_script` (`yes` / empty) **[needs NL approval]** |
+| `Settings` | the keys of architecture § IT.13.11 (top-level); `feature_custom_scripts_enabled` |
+
+### [infra-S8] Types
+
+```ts
+type ScriptFileState = "unapproved" | "pending_second" | "approved" | "changed" | "missing" | "not_runnable" | "revoked";
+type ScriptRunnerState = {
+  state: "feature_off" | "inactive" | "not_installed" | "not_reachable" | "protocol_mismatch" | "not_isolated" | "ok";
+  platform: "linux" | "windows" | "docker" | null;
+  start_hint: L10n;                         // the start command for the detected platform (owner item 41)
+  version: string | null; protocol: number | null;
+  identity: { name: string } | null;        // the runner's account name only (no uid / sid in the API)
+  checks: { separate_identity: boolean; data_dir_unreadable: boolean; scripts_dir_not_writable_by_runner: boolean;
+            scripts_dir_not_writable_by_app: boolean; scripts_dir_present: boolean; runner_env_clean: boolean;
+            sealed_copy_available: boolean; peer_ok: boolean } | null;
+  modes: { exec: "sealed_copy" | "open_fd"; kill: "cgroup" | "subreaper" | "job_object";
+           processes: "cgroup" | "rlimit" | "job_object"; memory: "cgroup" | "rlimit_data" | "job_object" } | null;
+                                            // shown on the runner card, never silent (S8-D1)
+  failed_check: string | null;              // the first failing check (NL-5)
+  scripts_dir: string | null;               // display only; read from the runner, never settable
+  checked_at: string | null;
+  queue: { running: number; concurrency: number; skipped_last_hour: number } };
+type ScriptFile = {
+  id: number; path: string; state: ScriptFileState; state_detail: string | null; kind: "exec" | "py" | "ps1" | null;
+  seen: { sha256: string | null; size: number | null; at: string | null };
+  approved: { sha256: string; size: number; by: string | null; at: string; secret_mode: "none" | "env" | "stdin";
+              note: string } | null;
+  first_approved_by: string | null;         // while pending_second
+  sensors: number };                        // script sensors using it
+type ScriptArg = { name: string; type: "text" | "number" | "placeholder" | "secret";
+  value: string | number | null | { set: boolean };   // secret: { set } on read; a string on write (write-only)
+  pass: "argv" | "env" | "stdin" };
+type ScriptSensor = Sensor & { custom_script: NonNullable<Sensor["custom_script"]> } & {
+  config: { script_id: number; args: ScriptArg[]; profile_id: number | null; timeout_s: number | null;
+            on_failure: "default" | "unknown" | "down"; format: "auto" | "nagios" | "json" };
+  effective_interval_s: number; effective_timeout_s: number;
+  notes: L10n[] };                          // floor raised, timeout clamped, skipped runs, channel cap, cut output
+type ScriptLastRun = {
+  at: string | null; sha256: string | null; exit_code: number | null; signal: number | null; timed_out: boolean;
+  killed_reason: "timeout" | "cpu" | "memory" | "processes" | "supervisor_lost" | "runner_restarted" | null;
+  duration_ms: number | null; leftover_killed: number; orphans_killed: number;
+  supervisor_signal: number | null;         // the signal that ended a lost supervisor ("stopped unexpectedly (signal N)")
+  failure: { code: "exit_code" | "signal" | "unparseable" | "no_output" | "timeout" | "killed" | "supervisor_lost"
+                 | "runner_restarted";
+             detail: string | null } | null;   // unparseable details: "binary", "too_deep", "not_json", "not_object",
+                                               // "status_missing", "status_invalid", "message_invalid",
+                                               // "channels_invalid", "channel_*" (architecture § IT.13.7)
+  notes: L10n[];                            // every sweep / kill / cut note, with counts and the run id
+  format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
+  long_text: string | null;                 // masked; admin only (owner item 49); never stderr
+  stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number;
+  survivors: number };                      // processes left after the kill sweep's deadline (note on the sensor)
+type ScriptThresholds = { warning_min: number | null; warning_max: number | null;
+  down_min: number | null; down_max: number | null };          // the sensor_channels columns (S8-01 Q1)
+type ScriptTestResult = ScriptLastRun & { channels: { key: string; label: string; value: number | null; unit: string;
+  unit_known: boolean;                      // false: the script's unit kept as written ("unit not recognised")
+  default_thresholds: ScriptThresholds | null;   // from warn / crit per architecture § IT.13.7; null: none mapped
+  ranges: { warn: string | null; crit: string | null } }[] };   // the script's range text as written
+type ScriptProfileGrant = { profile_id: number; name: string; kind: string; granted_by: string | null;
+  granted_at: string; sensors: number };
+```
+
+### [infra-S8] Endpoints
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/custom-scripts/runner` | `?check=true` forces a new `hello` (ON only) | `200 ScriptRunnerState`; answers while OFF with `state: "feature_off"` (and while inactive with `state: "inactive"`) without contacting the runner |
+| `GET /api/custom-scripts/files` | `state?`, `q?`, `cursor`, `limit` (1–500) | `200 {"items": ScriptFile[], "next_cursor", "more_not_listed": n}` (`more_not_listed` from the runner's cap, `custom_scripts_max_files`) |
+| `POST /api/custom-scripts/files/rescan` | — | `202`; one `list` now (else every `custom_scripts_scan_interval_s`) |
+| `GET /api/custom-scripts/files/{id}/content` | — | `200 {"text", "truncated", "binary"}` only while `custom_scripts_show_content` is ON (owner item 51) → else `403 script_content_hidden`; never stored; audit `custom_scripts.file_view` (path, sha256) |
+| `POST /api/custom-scripts/files/{id}/approve` | `{"sha256": "<the hash the admin saw>", "secret_mode": "none" \| "env" \| "stdin", "note"?: string}` | `200 ScriptFile` (`approved`, or `pending_second` with `custom_scripts_two_admin_approval` ON); `409 script_hash_mismatch` (`details: [{"current_sha256"}]`) when the file changed after it was shown; `409 script_not_runnable` (`details: [{"state_detail"}]`); `409 script_runner_unavailable` |
+| `POST /api/custom-scripts/files/{id}/confirm` | `{"sha256"}` | second admin (owner item 52): `200 ScriptFile` `approved`; `409 second_admin_required` (same user as the first); `409 script_hash_mismatch` |
+| `POST /api/custom-scripts/files/{id}/revoke` | — | `200 ScriptFile` `revoked`; its sensors go `unknown` "script approval withdrawn" at the next run; response `affected_sensors` |
+| `DELETE /api/custom-scripts/files/{id}` | — | `204`; `409 script_in_use` (sensors use it) or the row is `approved` / `pending_second` |
+| `GET /api/custom-scripts/grants` | — | `200 {"items": ScriptProfileGrant[]}` |
+| `PUT /api/custom-scripts/grants/{profile_id}` | — | `200 ScriptProfileGrant`; `404` unknown profile |
+| `DELETE /api/custom-scripts/grants/{profile_id}` | — | `200 {"affected_sensors": [{id, name}]}` (the admin's choice; those sensors go `unknown` "profile no longer granted") |
+| `GET /api/custom-scripts/sensors` | `device_id?`, `script_id?`, `cursor`, `limit` (1–500) | `200 {"items": ScriptSensor[], "next_cursor"}` |
+| `POST /api/custom-scripts/sensors` | `{"device_id", "name", "script_id", "args": ScriptArg[] (secret values as strings), "profile_id"?, "interval_s", "timeout_s"?, "on_failure"?, "format"?}` | `201 ScriptSensor`; errors below |
+| `GET /api/custom-scripts/sensors/{id}` | — | `200 ScriptSensor`; `404`; `422 not_custom_script_sensor` |
+| `PATCH /api/custom-scripts/sensors/{id}` | any `POST` field; a secret arg with `value` absent or `{"set": true}` keeps the stored value, a string replaces it, `null` deletes it (then `422 secret_value_required` if still declared) | `200 ScriptSensor` |
+| `DELETE /api/custom-scripts/sensors/{id}` | — | `204`; deletes its secrets (cascade); channels and history as any sensor delete |
+| `POST /api/custom-scripts/sensors/test` | the `POST` body without `name` / `interval_s`; optional `"sensor_id"` to test a saved sensor **with its stored secrets** | `200 ScriptTestResult`; for an unsaved body every secret must be typed — a `profile_id`, or a secret arg as `{"set": true}`, → `422 secret_required` (NL-1); nothing stored; audit `custom_scripts.test_run` |
+| `POST /api/custom-scripts/sensors/{id}/run` | — | `202`; one run now, through the same queue and limits; `409 sensor_paused` |
+| `GET /api/custom-scripts/sensors/{id}/last-run` | — | `200 ScriptLastRun` |
+
+**Errors on sensor save / test:** `422 script_not_approved` (`details: [{"state"}]`), `422 secret_in_argv` (at
+`["body","args",<i>,"pass"]`), `422 script_takes_no_secrets` (secret arg or profile while the approval's
+`secret_mode` is `none`), `422 secret_value_required`, `422 profile_not_granted`, `422 interval_below_floor`
+(`details: [{"setting": "custom_scripts_min_interval_s", "value"}]`), `422 timeout_above_max` (`details:
+[{"setting": "custom_scripts_timeout_max_s", "value"}]`), `422 too_many_args` (`custom_scripts_max_args`),
+`422 invalid_arg_name`, `422 duplicate_arg_name`, `422 unknown_placeholder`, `409 script_runner_unavailable`
+(`details: [{"state", "check"}]`), `409 feature_disabled`. `.ps1` files while `custom_scripts_windows_powershell` is
+OFF are `not_runnable` (`unsupported_type`), so `script_not_approved` / `script_not_runnable` covers them.
+
+### [infra-S8] Errors, audit, WebSocket, settings
+
+Errors: the table above plus `422 custom_script_sensor_type` (shared sensor endpoints), `409 script_hash_mismatch`,
+`409 script_not_runnable`, `409 second_admin_required`, `409 script_in_use`, `403 script_content_hidden`,
+`422 settings_conflict` (`custom_scripts_timeout_s` > `custom_scripts_timeout_max_s`), `422 feature_dependency`
+(`details: [{"feature": "custom_scripts", "requires": "audit"}]`). The dependency follows the `infra_mgmt_cmdlets`
+pattern (architecture § IT.13, NL-11): `audit` OFF while `custom_scripts` stays ON → **inactive** (confirm on the
+Features page; label "Inactive — requires the audit log"; sensors `unknown` "Custom scripts inactive: the audit log
+is off (custom scripts require it)"); audit rows of the `audit` toggle carry `"inactive"` / `"reactivated"`:
+`[null, ["custom_scripts"]]`; `GET /api/custom-scripts/runner` answers `state: "inactive"` then. Audit: architecture § IT.13.10 (`custom_scripts.*`); values hold paths, hashes, sizes, modes,
+argument lists with `***` for secrets, profile names — never a secret, never script content. Events:
+`custom_script_runner` (no device) on runner verdict changes; script sensors' status changes as any sensor (message
+names the cause and the setting). WebSocket: `sensor.update` as any sensor; `config.changed` `{"entity":
+"custom_script_file", "id", "action": "state" | "approve" | "confirm" | "revoke" | "delete"}` and `{"entity":
+"custom_script_grant", "id": <profile_id>, "action"}`; `event.created` for `custom_script_runner`. Settings:
+architecture § IT.13.11, top-level `Settings` keys; QA's OFF golden gains them.
+## [next] Configurable ceilings
+
+Owner rule: any size, no hard-coded ceilings. A limit that can cut user data is a setting whose default is the old
+constant (behaviour unchanged), and reaching it is **visible**: a WARNING log line every time, and one `system` event
+per server process for each (setting, value, device, table), e.g. *"SNMP table 1.3.6.1.2.1.2.2.1.2 on core-sw has
+more than 1000 rows; only the first 1000 were read. Raise the setting snmp_template_table_max_rows to read all of
+them."* (`device_id` / `device_name` set). The full inventory and the limits not yet converted:
+[docs/dev/ceilings-inventory.md](dev/ceilings-inventory.md).
+
+### Settings keys (`GET/PUT /api/settings`, admin)
+
+All of them: int 1–10 000 000 (`422` outside; the upper bound only stops a typo from asking a device for an unbounded
+walk inside one run's time budget). Read at the start of each run: a change applies to the next apply / refresh /
+inventory run, no restart.
+
+| Key | Default | Meaning and why it exists |
+|---|---|---|
+| `snmp_template_table_max_rows` | 1000 | Rows read per SNMP table column when a device template is applied (`snmp_table` entries with their label / scale columns, ENTITY-MIB stack units). Bounds the walk within the apply time budget. A column with more rows is listed in `ApplyTemplateResult.truncated_tables`; sensors for its rows past the limit are not considered. |
+| `snmp_topology_max_rows` | 5000 | Rows read per table by a topology refresh (LLDP local ports / remote table / management addresses, CDP cache, ifName, ifDescr). Bounds one device's walks inside the per-device budget. Past the limit, links and port names of the remaining rows are missing for that refresh. |
+| `snmp_port_table_max_rows` | 5000 | Rows read per interface / VLAN / PoE / LAG / ifStack column by the port inventory. Past the limit the remaining ports are missing from that run. (The FDB / ARP walks keep their 20 000 cap; reaching it already marks the source `error` and keeps the previous data.) |
+
+**Configuration export (`GET /api/config-backups/export.zip`).** Its device cap is the [ops] setting
+`config_export_direct_max_devices` (int 1–10 000, default 2000, § [ops] settings: the ZIP is built in memory; the max is
+the measured safe size, above it the background `export.config_zip` streams to disk). It is reported the same way as
+the ceilings above: past the limit the remaining devices are not in the archive, and the export says so:
+`X-Netmon-Truncated: true`, a `NETMON-EXPORT-INCOMPLETE.txt` file in the archive ("contains N of M devices", and the
+setting to raise), `devices_total` in the `config.export` audit entry and a `system` event *"Configuration export
+(all groups) has more than 2000 devices; only the first 2000 were included. Raise the setting
+config_export_direct_max_devices to include all of them."* (`group <id>` for a group export). The `export.config_zip`
+estimate (`direct_max`) and `GET /api/operations/limits` (`exports.direct_max_devices`) report the same value.
+**[1.9.0]** The network line's own key for this cap, `config_export_max_devices`, was folded into
+`config_export_direct_max_devices` (owner decision) and is no longer a setting: `GET /api/settings` does not return
+it, a `PUT` of it is ignored like any unknown key, and a row of it stored by an earlier build is ignored.
+
+### Apply template — **changed** (additive)
+
+`ApplyTemplateResult` gains `truncated_tables: {oid: string; max_rows: number}[]` — always present, `[]` unless a
+table column had more rows than `snmp_template_table_max_rows`. Clients should show a warning when it is non-empty.
