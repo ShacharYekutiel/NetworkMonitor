@@ -394,7 +394,7 @@ export function ExistingProblemsDialog({
   const [error, setError] = useState<unknown>(null);
   const [changed, setChanged] = useState(false);
   const [enabledDone, setEnabledDone] = useState(mode !== 'enable');
-  const start = useStartOperation();
+  const start = useStartOperation({ ownScreen: true });
   const [op, setOp] = useState<Operation | null>(null);
   // what the old result toast was built from: the confirmed preview names the channels
   const [done, setDone] = useState<{

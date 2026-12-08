@@ -9,6 +9,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { opsApi, type Operation } from '../../api/operations';
 import {
+  afterOwnStarts,
   announceOperation,
   isOwnScreenDialog,
   useMarkSeen,
@@ -88,7 +89,9 @@ export function OperationToasts() {
     }
   };
 
-  useOperationFinished((op) => {
+  // a finish frame can beat the own dialog's start response (or its first render): the decision
+  // waits for own-screen starts in flight, which hold their id before they settle (§ 18.8)
+  const decide = (op: Operation) => {
     const c = ctx.current;
     const dialog = isOwnScreenDialog(op.id);
     const route = isOnOwnScreen(op, c.location.pathname, c.location.search);
@@ -103,7 +106,8 @@ export function OperationToasts() {
     }
     pending.current.push(op);
     if (!timer.current) timer.current = setTimeout(flush, TOAST_MERGE_MS);
-  });
+  };
+  useOperationFinished((op) => afterOwnStarts(() => decide(op)));
 
   return null;
 }
