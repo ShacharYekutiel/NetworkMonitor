@@ -2,10 +2,14 @@
 
 Fixes queued for the 1.9.1 patch release.
 
-## Ports: `next_run_at` skewed against `last_run_at` in `GET /api/devices/{id}/ports`
+## § 1 Ports: `next_run_at` skewed against `last_run_at` in `GET /api/devices/{id}/ports`
 
 - **Symptom.** `status.next_run_at - status.last_run_at` was not `port_inventory_min` when a port-inventory run
-  of the device committed while the request was being served (E2E `31-ports-refresh:34`: 558 s instead of 600 s).
+  of the device committed while the request was being served (the gap came out longer than the interval).
+- **Not explained by this fix:** the E2E flake `31-ports-refresh:34` (558 s instead of 600 s, release-infra run job
+  147426506556). With the current read order (status row first, flags second) this skew can only make the gap
+  longer, not shorter; the 558 s case has another, still unknown, cause. Low priority: the job's artifact
+  `e2e-network-shard-2` (test-results/logs) is the starting point.
 - **Cause.** `last_run_at` / `last_ok_at` came from the `port_inventory_status` row read by the endpoint, while
   `next_run_at` was computed by `ports.scheduler.next_run_at` from `DeviceFlags.last_run_at`, which
   `eligibility.load_flags()` reads from the same table in another statement (`read.load_context`). Under READ
@@ -17,3 +21,17 @@ Fixes queued for the 1.9.1 patch release.
 - **Test.** `backend/tests/test_2b2_ports.py::test_ports_view_next_run_at_from_shown_row` commits a new
   `last_run_at` between the two reads (gate on `ports.read.load_flags`) and asserts
   `next_run_at - last_run_at == interval_min`.
+
+## § 2 Help next to every setting (owner request; network / ops screens)
+
+Every setting the user configures gets a short explanation next to it, saying what it is. Shared spec with the
+infra line (one component, agreed with the infra lead):
+
+- An (i) popover or a one-line hint per form field and toggle, in one shared component.
+- he + en, 1–2 sentences: what it is, the default, the effect / when to change it, plus the unit and range where
+  relevant. Never a secret value.
+- A coverage test that fails CI when a field has no help key, or no he/en text.
+
+Scope for this line: devices and sensors, SNMP/SSH credentials, alerting / notifications / grouping, ports / ARP
+refresh, maps, maintenance windows, backups, system settings (including Settings → Operations and the account
+preferences). Priority goes to the settings whose names are not self-explanatory.
