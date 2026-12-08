@@ -101,7 +101,8 @@ PROPERTIES: dict[str, list[str]] = {
     # the owner's real class (a read-only account, Get-CimInstance on a node of a 3-node Server cluster,
     # 2026-12-07): the source of truth for this class (there is no `IsCoreResource`; it is `CoreResource`)
     "MSCluster_Resource": RESOURCE_PROPERTIES,
-    "MSCluster_Network": ["Name", "State", "Role"],
+    # Address / AddressMask: the network's subnet (synthetic: no address is written, they stay null)
+    "MSCluster_Network": ["Name", "State", "Role", "Address", "AddressMask"],
     "MSCluster_NetworkInterface": ["Name", "Node", "Network", "Adapter", "State"],
     "MSCluster_DiskPartition": ["Path", "VolumeLabel", "TotalSize", "FreeSpace", "VolumeGuid", "FileSystem"],
     "MSCluster_ClusterSharedVolume": ["Name", "Caption"],

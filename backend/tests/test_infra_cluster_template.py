@@ -66,9 +66,9 @@ ROWS: dict[str, list[dict[str, Any]]] = {
         {"Name": "FS01 share", "Type": "File Server", "State": "4", "OwnerGroup": "FS01", "OwnerNode": "NODE2", "CoreResource": "false"},
     ],
     "MSCluster_Network": [
-        {"Name": "Cluster Network 1", "State": "3", "Role": "3"},
-        {"Name": "Cluster Network 2", "State": "1", "Role": "1"},
-        {"Name": "Storage", "State": "1", "Role": "0"},  # not a cluster network: never counted
+        {"Name": "Cluster Network 1", "State": "3", "Role": "3", "Address": "192.0.2.0", "AddressMask": "255.255.255.0"},
+        {"Name": "Cluster Network 2", "State": "1", "Role": "1", "Address": "198.51.100.0", "AddressMask": "255.255.255.0"},
+        {"Name": "Storage", "State": "1", "Role": "0", "Address": "203.0.113.0", "AddressMask": "255.255.255.0"},  # not a cluster network: never counted
     ],
     "MSCluster_NetworkInterface": [
         {"Name": "NODE1 - Ethernet", "Node": "NODE1", "Network": "Cluster Network 1", "State": "3"},
@@ -387,8 +387,8 @@ def test_upgrade_from_v1() -> None:
 # ------------------------------------------------------------------ v3: the views name the enumerations (owner's recheck)
 V3_VIEWS_CHANGED = ["nodes", "roles", "resources", "networks", "interfaces"]
 V3_PARAMS_ADDED = ["include_internal_roles"]  # finding 4
-V3_SETS_CHANGED = ["roles"]  # finding 4: the gated exclude rule
-V3_QUERIES_CHANGED: list[str] = []
+V3_SETS_CHANGED = ["roles", "networks"]  # finding 4: the gated exclude rule; 5: the address
+V3_QUERIES_CHANGED = ["networks"]  # finding 5: Address, AddressMask
 
 
 def _column(t: dict[str, Any], view: str, field: str) -> dict[str, Any]:
@@ -493,6 +493,24 @@ def test_roles_view_shows_every_roles_state() -> None:
     assert not any(rules.auto_add_matches(roles["auto_add"], None, r) for r in dag)
     states = _column(t, "roles", "attr.State")["map"]
     assert [states[str(r["State"])]["en"] for r in dag] == ["Online", "Offline"]
+
+
+def test_networks_show_their_subnet() -> None:
+    """Owner's recheck finding 5: MSCluster_Network Address / AddressMask (Get-ClusterNetwork's
+    Address column) are read and shown, as address columns (blanked on kiosks)."""
+    t = _tpl()
+    q = next(x for x in t["queries"] if x["id"] == "networks")
+    assert q["variants"][0]["fields"]["properties"] == [
+        "Name",
+        "State",
+        "Role",
+        "Address",
+        "AddressMask",
+    ]
+    s = next(x for x in t["instance_sets"] if x["id"] == "networks")
+    assert s["attributes"] == ["State", "Role", "Address", "AddressMask"]
+    cols = {c["field"]: c for c in next(v for v in t["views"] if v["id"] == "networks")["columns"]}
+    assert cols["attr.Address"]["address"] is True and cols["attr.AddressMask"]["address"] is True
 
 
 def test_upgrade_from_v2() -> None:
