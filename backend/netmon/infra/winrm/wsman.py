@@ -90,7 +90,8 @@ class WsmanError(Exception):
 
     def __init__(self, status: str, message: str, *, code: str | None = None,
                  wmi_code: int | None = None, reason: str | None = None,
-                 step: str | None = None, message_he: str | None = None) -> None:  # fmt: skip
+                 step: str | None = None, message_he: str | None = None,
+                 kerberos: dict[str, Any] | None = None) -> None:  # fmt: skip
         super().__init__(message)
         self.status = status
         self.message = message
@@ -99,6 +100,7 @@ class WsmanError(Exception):
         self.reason = reason  # [S3-02] IT.8.7 reason when known (Kerberos)
         self.step = step  # [S3-02] IT.8.7 step of a refusal by the protections (`ensure`)
         self.message_he = message_he  # [infra-S6] a Kerberos failure's own Hebrew (kerberos.HE)
+        self.kerberos = kerberos  # [infra-owner §8] api.md `KerberosFailure` (MIT's own text)
 
 
 # ------------------------------------------------------------------ escaping
@@ -516,8 +518,9 @@ class WsmanClient:
         except kerberos.KerberosError as exc:
             status = "auth_failed" if exc.reason == "auth_failed" else "error"
             raise WsmanError(
-                status, exc.message, reason=exc.reason, message_he=exc.message_he
-            ) from None
+                status, exc.message, reason=exc.reason, message_he=exc.message_he,
+                kerberos=exc.details(),
+            ) from None  # fmt: skip
 
     async def _handshake(self, limits: Limits) -> None:
         """Authenticate the connection with empty POSTs; the server's final token (mutual

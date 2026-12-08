@@ -108,9 +108,16 @@ class ConnAuth:
         except kerberos.KerberosError:
             raise
         except Exception as exc:  # pyspnego / SSPI failures: no secret in the text
-            raise kerberos.KerberosError(
-                "auth_failed", f"{self.mechanism} failed: {type(exc).__name__}"
-            ) from None
+            # [infra-owner §8] the library's own text kept, sanitised (`kerberos.gss_text`)
+            gss = kerberos.gss_text(f"{type(exc).__name__}: {exc}", _secrets_of(self.ctx))
+            text = f"{self.mechanism} failed: {type(exc).__name__}"
+            if self.mechanism == "ntlm":  # not Kerberos: the text in the message only
+                raise kerberos.KerberosError("auth_failed", kerberos.with_gss(text, gss)) from None
+            err = kerberos.error_of(None, str(exc), secrets=_secrets_of(self.ctx))
+            if err.cause is not None:  # Kerberos through SSPI: classified as MIT's text
+                err.gss = gss
+                raise err from None
+            raise kerberos.KerberosError("auth_failed", text, gss=gss) from None
 
     def reset(self) -> None:
         self.ctx.reset()
@@ -130,6 +137,13 @@ class ConnAuth:
             self.scheme = "Kerberos"
             return True
         return False
+
+
+def _secrets_of(ctx: Any) -> tuple[str, ...]:
+    """The secrets a context holds, cut from a library's text (`gss.GssKerberos.secrets`,
+    `ntlm.SpnegoAuth.secrets`)."""
+    fn = getattr(ctx, "secrets", None)
+    return tuple(str(x) for x in fn() if x) if callable(fn) else ()
 
 
 def token_of(www_authenticate: list[str], scheme: str) -> bytes | None:

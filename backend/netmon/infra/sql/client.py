@@ -72,6 +72,9 @@ class SqlError(Exception):
         self.number = number
         self.final = final
         self.cert_sha256: str | None = None  # set by a TLS refusal (the server's certificate)
+        # [infra-owner §8] a Kerberos / SSPI login failure: api.md `KerberosFailure` (the cause,
+        # MIT's own text sanitised, its en / he text)
+        self.kerberos: dict[str, Any] | None = None
 
 
 def installed() -> bool:

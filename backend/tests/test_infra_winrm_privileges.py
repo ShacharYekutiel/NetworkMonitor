@@ -317,7 +317,9 @@ async def test_api_test_200_502_nothing_stored(
         "certificate_sha256",
         "reason",
         "message_l10n",
+        "kerberos",  # [infra-owner §8] additive: null for Basic
     }
+    assert err["details"][0]["kerberos"] is None
     assert WRONG not in r.text and winrm_sim.password not in r.text
     # the 1.8.1 stored-secret rule: a saved profile's password goes only to a device using it
     r = await servers.post(

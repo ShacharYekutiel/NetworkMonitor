@@ -28,9 +28,13 @@ def sspi_available() -> bool:
 class SpnegoAuth:
     """A pyspnego initiator context with the interface `auth.py` drives."""
 
-    def __init__(self, ctx_factory: Any) -> None:
+    def __init__(self, ctx_factory: Any, secrets: tuple[str, ...] = ()) -> None:
         self._factory = ctx_factory
         self._ctx: Any = None
+        self._secrets = tuple(x for x in secrets if x)  # [infra-owner §8] cut from error texts
+
+    def secrets(self) -> tuple[str, ...]:
+        return self._secrets
 
     def step(self, in_token: bytes | None) -> bytes:
         if self._ctx is None:
@@ -59,7 +63,7 @@ def ntlm(username: str, password: str, host: str, service: str = "HTTP") -> Spne
     def make() -> Any:
         return spnego.client(username, password, hostname=host, service=service, protocol="ntlm")
 
-    return SpnegoAuth(make)
+    return SpnegoAuth(make, (password,))
 
 
 def sspi(
@@ -76,4 +80,4 @@ def sspi(
             protocol="kerberos" if username else "negotiate",
         )  # fmt: skip
 
-    return SpnegoAuth(make)
+    return SpnegoAuth(make, (password or "",))

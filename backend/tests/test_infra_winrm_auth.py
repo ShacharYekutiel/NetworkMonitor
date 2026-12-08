@@ -460,9 +460,14 @@ def test_capability_with_gssapi() -> None:
     ("kw", "want"),
     [
         ({}, ("HTTP@srv.example.test", "hostbased_service")),  # WinRM: unchanged
-        (
+        (  # [infra-owner §8] with its realm: that Kerberos principal name
+            {"spn": "MSSQLSvc/sql1.example.test:1433@EXAMPLE.TEST"},
+            ("MSSQLSvc/sql1.example.test:1433@EXAMPLE.TEST", "kerberos_principal"),
+        ),
+        (  # [infra-owner §8] without a realm: host-based (a realm-less principal name needed
+            # default_realm, which the product's krb5.conf does not have)
             {"spn": "MSSQLSvc/sql1.example.test:1433"},
-            ("MSSQLSvc/sql1.example.test:1433", "kerberos_principal"),
+            ("MSSQLSvc@sql1.example.test:1433", "hostbased_service"),
         ),
     ],
 )

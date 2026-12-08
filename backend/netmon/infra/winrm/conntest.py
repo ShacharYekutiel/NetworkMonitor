@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import socket
 import ssl
 import time
@@ -26,6 +27,8 @@ from netmon.infra.collector.interface import CollectFailure, DeviceRef
 from netmon.infra.kinds import tlspin
 from netmon.infra.winrm import auth, kerberos, privileges, session, wql, wsman
 from netmon.util.egress import EgressBlocked, open_checked_connection
+
+log = logging.getLogger("netmon.infra.winrm")
 
 STEPS = ("resolve", "connect", "tls", "auth", "identify", "query", "privileges")
 STEP_TIMEOUT_S = 15.0
@@ -119,19 +122,40 @@ async def run(
     def ok(step: str, detail: str, t0: float) -> None:
         steps.append({"step": step, "ok": True, "detail": detail[:300], "ms": _ms(t0)})
 
-    def fail(step: str, reason: str | None, message: str) -> tuple[bool, dict[str, Any]]:
+    def fail(
+        step: str,
+        reason: str | None,
+        message: str,
+        *,
+        t0: float | None = None,
+        krb: dict[str, Any] | None = None,
+    ) -> tuple[bool, dict[str, Any]]:
         """Every step in order: those run, the failing one, the rest "not run" (a refusal
-        before any network step leaves the earlier ones "not run" too)."""
+        before any network step leaves the earlier ones "not run" too). [infra-owner §8] `t0`:
+        the failing step's start (its `ms`; 0 for a refusal before any network step); `krb`:
+        api.md `KerberosFailure` — MIT's own text in the step's detail, its cause's text in
+        `message_l10n`; the failure is logged (sanitised)."""
+        detail = kerberos.with_gss(message, (krb or {}).get("gss"))  # type: ignore[arg-type]
         done = {x["step"]: x for x in steps}
-        done[step] = {"step": step, "ok": False, "detail": message[:300], "ms": 0}
+        done[step] = {
+            "step": step, "ok": False, "detail": detail[: 500 if krb else 300],
+            "ms": _ms(t0) if t0 is not None else 0,
+        }  # fmt: skip
         out = [done.get(x) or {"step": x, "ok": False, "detail": "not run", "ms": 0} for x in STEPS]
+        l10n = krb["message_l10n"] if krb else texts.winrm_reason(reason)
+        log.warning(
+            "WinRM connection test of %s:%s failed at %s (reason %s%s): %s",
+            host, port, step, reason,
+            f", Kerberos cause {krb['cause']}" if krb else "", detail[:500],
+        )  # fmt: skip
         return False, {
             "step": step,
             "steps": out,
             "certificate_sha256": fp,
             "reason": reason,
-            "message_l10n": texts.winrm_reason(reason),
-            "message": f"WinRM test failed at {step}: {message}"[:500],
+            "message_l10n": l10n,
+            "kerberos": krb,
+            "message": f"WinRM test failed at {step}: {detail}"[:500],
         }
 
     # the credential against the protections and the Kerberos rules (no network yet)
@@ -198,7 +222,7 @@ async def run(
         except wsman.WsmanError as exc:
             r = reason_of(exc)
             step = "tls" if r == "tls" else "connect" if r in ("unreachable",) else "auth"
-            return fail(step, r, exc.message)
+            return fail(step, r, exc.message, t0=t0, krb=exc.kerberos)
         ok("auth", sess.mechanism or str(s.get("auth") or ""), t0)
         vendor = " ".join(str(ident.get(k) or "") for k in ("ProductVendor", "ProductVersion"))
         ok("identify", vendor.strip() or "WS-Man", t0)

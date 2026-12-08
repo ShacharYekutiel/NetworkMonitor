@@ -14,6 +14,7 @@ password, a connection string or a statement text."""
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -24,6 +25,9 @@ from netmon.infra.sql import client, privileges
 from netmon.infra.sql import session as S
 from netmon.infra.sql.client import SqlError
 from netmon.infra.sql.tls import TlsPolicy, TlsRefused, check_policy
+from netmon.infra.winrm import kerberos
+
+log = logging.getLogger("netmon.infra.sql")
 
 STEPS = ("resolve", "connect", "tls", "login", "about", "privileges")
 L10n = dict[str, str]
@@ -211,18 +215,39 @@ async def run(
     def ok(step: str, detail: str, t0: float) -> None:
         steps.append({"step": step, "ok": True, "detail": detail[:300], "ms": _ms(t0)})
 
-    def fail(step: str, reason: str | None, message: str) -> tuple[bool, dict[str, Any]]:
+    def fail(
+        step: str,
+        reason: str | None,
+        message: str,
+        *,
+        t0: float | None = None,
+        krb: dict[str, Any] | None = None,
+    ) -> tuple[bool, dict[str, Any]]:
+        """[infra-owner §8] `t0`: the failing step's start (its `ms`; 0 for a refusal before
+        any network step); `krb`: api.md `KerberosFailure` — MIT's own text in the step's
+        detail, its cause's text in `message_l10n`. Every failure is logged (sanitised: the
+        messages never hold the password, NL-3)."""
+        detail = kerberos.with_gss(message, (krb or {}).get("gss"))
         done = {x["step"]: x for x in steps}
-        done[step] = {"step": step, "ok": False, "detail": message[:300], "ms": 0}
+        done[step] = {
+            "step": step, "ok": False, "detail": detail[: 500 if krb else 300],
+            "ms": _ms(t0) if t0 is not None else 0,
+        }  # fmt: skip
         out = [done.get(x) or {"step": x, "ok": False, "detail": "not run", "ms": 0} for x in STEPS]
         reason = reason if reason in REASONS else None
+        log.warning(
+            "SQL Server connection test of %s:%s failed at %s (reason %s%s): %s",
+            host, port or S.DEFAULT_PORT, step, reason,
+            f", Kerberos cause {krb['cause']}" if krb else "", detail[:500],
+        )  # fmt: skip
         return False, {
             "step": step,
             "steps": out,
             "certificate_sha256": fp,
             "reason": reason,
-            "message_l10n": reason_text(reason),
-            "message": f"SQL Server test failed at {step}: {message}"[:500],
+            "message_l10n": dict(krb["message_l10n"]) if krb else reason_text(reason),
+            "kerberos": krb,
+            "message": f"SQL Server test failed at {step}: {detail}"[:500],
         }
 
     # no network yet: the installation, the encryption mode, the method and its rules
@@ -250,7 +275,8 @@ async def run(
     try:
         target = await S.resolve_target(host, s, limits)
     except SqlError as exc:
-        return fail(exc.step if exc.step in STEPS else "resolve", exc.reason, exc.message)
+        step = exc.step if exc.step in STEPS else "resolve"
+        return fail(step, exc.reason, exc.message, t0=t0)
     port = target.port
     ok("resolve", f"{host}:{port} ({len(target.addresses)} address(es))", t0)
     # connect → tls → login (one connection; the addresses checked again at connect)
@@ -264,7 +290,7 @@ async def run(
             ok("connect", f"{host}:{port}", t0)
         if step == "login":
             ok("tls", "verified" if fp is None else f"sha256 {fp}", t0)
-        return fail(step, exc.reason, exc.message)
+        return fail(step, exc.reason, exc.message, t0=t0, krb=exc.kerberos)
     fp = conn.cert_sha256
     ok("connect", f"{host}:{port}", t0)
     ok("tls", f"sha256 {fp}", t0)
@@ -275,7 +301,7 @@ async def run(
         about = await client.in_thread(_read_about, conn, limits, s.get("username"))
     except SqlError as exc:
         await client.in_thread(conn.close)
-        return fail("about", None, S.error_text(exc))
+        return fail("about", None, S.error_text(exc), t0=t0)
     ok("about", f"{about['product_version']} {about['edition']}".strip(), t0)
     # privileges: on the same connection (one login per test); further batches of databases
     # open their own, to the same checked target
