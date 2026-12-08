@@ -56,13 +56,14 @@ def _features_on(rt: Any) -> list[PrivilegeSource]:
     return [s for s in state.SOURCES.values() if features.enabled(s.feature)]
 
 
-async def source_row(session: Any, src: PrivilegeSource, binding_id: int) -> Any:
-    """The source row by its key (`src.key_column`: the binding id, or the device id)."""
+async def source_row(
+    session: Any, src: PrivilegeSource, binding_id: int, *, lock: bool = False
+) -> Any:
+    """The source row by its key (`src.key_column`: the binding id, or the device id); `lock`:
+    FOR UPDATE, for a read whose values are written back in the same transaction."""
+    sql = f"SELECT * FROM {src.table} WHERE {src.key_column} = :b"  # noqa: S608
     return (
-        await session.execute(
-            text(f"SELECT * FROM {src.table} WHERE {src.key_column} = :b"),  # noqa: S608
-            {"b": binding_id},
-        )
+        await session.execute(text(sql + (" FOR UPDATE" if lock else "")), {"b": binding_id})
     ).first()
 
 
@@ -82,7 +83,10 @@ async def apply_report(
     from netmon.services import audit
     from netmon.services import settings as settings_svc
 
-    old = await source_row(session, src, binding_id)
+    # the row is locked from this read to the commit: `risk_accepted_digest` is written back
+    # from it, so an acceptance (or a withdrawal) committed in between must wait, never be
+    # overwritten by the value read here (QA: e2e i19, an accept lost to the writer's report)
+    old = await source_row(session, src, binding_id, lock=True)
     protection = bool(await settings_svc.get(session, src.protection_key))
     d = state.decide(old, rep, protection)
     ctx = audit.AuditCtx.system(rt)
