@@ -9,7 +9,8 @@ Per batch (all statements are per batch or per synced set, never per row):
   unnest(…)` for the whole batch (arrays, so the statement has the same five parameters for 5
   or 5 000 rows); `infra_attr_change` events;
 - for each set whose sync is due (`last_sync_at` NULL — bind / "sync now" — or older than
-  `sync_interval_s`): `sync.plan_sync`, then one `INSERT … SELECT FROM unnest(…)` of the new
+  `sync_interval_s`, or no instance stored yet while the answer has instances):
+  `sync.plan_sync`, then one `INSERT … SELECT FROM unnest(…)` of the new
   rows, the instance sensors (ORM bulk insert, batched by SQLAlchemy), one UPDATE linking them,
   one UPDATE of the missing rows, the set row, ≤ 1 `infra_sync` event, ≤ 1 audit row (actor
   `system`, `infra_set.sync`).
@@ -368,7 +369,16 @@ async def process(
                 changed += int(u.changed)
             attr_events += [(e, b) for e in evs]
             last = sr.last_sync_at
-            due = last is None or (now - last).total_seconds() >= sr.sync_interval_s
+            # a set with no instance stored syncs as soon as an answer has instances: an
+            # empty first sync (no row yet, or a query that answered nothing) never holds the
+            # first instances and their sensors back for `sync_interval_s` (owner: Exchange
+            # server, "Volume C:" a sync later than the bind). Also heals such a set stored
+            # before this rule, at its next collection (no migration).
+            due = (
+                last is None
+                or (now - last).total_seconds() >= sr.sync_interval_s
+                or (not st and bool(kept))
+            )
             forced = _FORCED.get(rt) or {}
             entry = forced.get(sr.binding_id) if last is None else None
             if entry is not None and entry[1] == b.created_at:
