@@ -271,6 +271,47 @@ async def test_runtime_gate_keyed_by_source(rt: Any, storage: httpx.AsyncClient)
     assert c._privilege_due.get(ids["device"]) is None  # noqa: SLF001 - S1's key untouched
 
 
+async def test_accept_during_a_writer_report_is_kept(
+    rt: Any, storage: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA (e2e i19, release-1.9 CI): an acceptance committed while the writer stores a check's
+    report — read the row, [accept commits], write the row — was overwritten with the acceptance
+    the writer had read (none): collection ran once ("ok"), then the source was blocked again with
+    no acceptance left. The writer's read now locks the row: the accept waits for the report,
+    then stores its digest."""
+    from netmon.infra.privileges import store as pstore
+
+    admin = storage
+    rt.storage_protection = True
+    ids = await _bind(rt, admin, "ontap-race")
+    bid = ids["binding"]
+    rep = _report("excess", "role admin (predefined)")
+    await _feed(rt, ids, rep, None)
+    url = f"/api/infra/storage/{bid}/privileges/accept"
+    real = pstore.source_row
+    accept: asyncio.Task[httpx.Response] | None = None
+
+    async def accept_between_read_and_write(*a: Any, **kw: Any) -> Any:
+        nonlocal accept
+        row = await real(*a, **kw)
+        if accept is None:  # the writer's read; the accept's own read passes through
+            accept = asyncio.create_task(
+                admin.post(url, json={"digest": rep["digest"], "confirm": "accept_risk"})
+            )
+            await asyncio.wait({accept}, timeout=1.0)  # done unless it waits for this row
+        return row
+
+    monkeypatch.setattr(pstore, "source_row", accept_between_read_and_write)
+    await _feed(rt, ids, rep, None)  # the forced check-only job's report (accepted: none yet)
+    monkeypatch.setattr(pstore, "source_row", real)
+    assert accept is not None
+    r = await accept
+    assert r.status_code == 200, r.text
+    src = await _src(admin, bid)
+    assert src["risk"]["accepted"] is True, src["risk"]
+    assert src["risk"]["current"] is True and src["privileges"]["blocking"] is False
+
+
 async def test_tree_statement_count_unchanged(rt: Any, storage: httpx.AsyncClient) -> None:
     admin = storage
     ids = await _bind(rt, admin, "ontap5")

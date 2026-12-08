@@ -189,6 +189,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await expect.poll(async () => (await admin.get(`/api/infra/storage/${b.id}`)).collection?.state ?? null, { timeout: 120_000 }).toBe('ok');
     // the card follows the collection state (after a reload here; without one: the test below)
     await page.reload();
+    // the card renders once its source is fetched: wait for it (the acceptance it shows) before
+    // asserting what it lacks — a count of 0 also passes while nothing is rendered yet
+    await expect(card.getByTestId('sto-withdraw')).toBeVisible();
     await expect(card.getByTestId('sto-blocked')).toHaveCount(0);
     await card.getByTestId('sto-withdraw').click();
     await page.getByTestId('sto-withdraw-do').click();
