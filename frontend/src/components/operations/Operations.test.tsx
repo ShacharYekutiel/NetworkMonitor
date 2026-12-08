@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import i18n from '../../i18n';
 import type { Operation, OperationKind, OperationSummary } from '../../api/operations';
 import { qkOps } from '../../api/operations';
@@ -18,6 +18,7 @@ import { OperationsButton } from './OperationsButton';
 import { OperationProgress } from './OperationProgress';
 import { OperationToasts } from './OperationToasts';
 import { OperationsPrefsCard } from './OperationsPrefs';
+import { DialogProgress, useOperationDialog } from './OperationDialog';
 
 const ZERO: OperationSummary = {
   running: 0,
@@ -424,6 +425,152 @@ describe('[ops] completion toasts', () => {
       frame(op(id));
     }
     expect(await screen.findByText('5 operations finished')).toBeInTheDocument();
+  });
+});
+
+describe('[ops] 1.9.1 § 5: no toast over the own dialog when the finish beats it', () => {
+  beforeEach(() => {
+    resetOperationsLive(undefined, Date.parse('2026-12-03T09:00:00Z'));
+  });
+
+  // a fast operation: created and finished just now, its start frame coalesced away
+  const fast = (id: number) => {
+    const now = new Date().toISOString();
+    return op(id, {
+      created_at: now,
+      started_at: now,
+      updated_at: now,
+      finished_at: now,
+    });
+  };
+
+  function Probe() {
+    const [open, setOpen] = useState(true);
+    const d = useOperationDialog(open);
+    return (
+      <div>
+        <button onClick={() => d.run('sensors.bulk_delete', { sensor_ids: [1] })}>go</button>
+        <button onClick={() => setOpen(false)}>close</button>
+        {open && <DialogProgress dialog={d} onClose={() => setOpen(false)} />}
+      </div>
+    );
+  }
+
+  /** Mounts the toasts and the dialog; POST /api/operations answers `started` once released. */
+  async function setup(done: Operation, prefs: Record<string, unknown> = {}) {
+    // the start response is older than the finish frame (the frame's state wins in the cache)
+    const started: Operation = {
+      ...done,
+      state: 'queued',
+      finished_at: null,
+      updated_at: new Date(Date.parse(done.updated_at) - 1000).toISOString(),
+    };
+    const base = routes({ prefs });
+    mockFetch((m, url) =>
+      m === 'POST' && url === '/api/operations'
+        ? { status: 202, body: { operation: started, replayed: false } }
+        : m === 'GET' && url === `/api/operations/${started.id}`
+          ? { status: 200, body: done }
+          : base(m, url),
+    );
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const posted = { current: false };
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/operations' && init?.method === 'POST') {
+        posted.current = true;
+        await gate;
+      }
+      return inner(input, init);
+    });
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter>
+            <AuthProvider>
+              <OperationToasts />
+              <Probe />
+            </AuthProvider>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('go');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    return { posted, release };
+  }
+
+  const TOAST = /Delete 10 sensors finished/;
+
+  it('a finish frame before the POST response: no toast (preference off)', async () => {
+    const done = fast(40);
+    const { posted, release } = await setup(done);
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(posted.current).toBe(true));
+    frame(done); // the server finished before its HTTP reply reached us
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId('op-progress').getAttribute('data-op-state')).toBe('succeeded'),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(screen.queryByText(TOAST)).toBeNull();
+  });
+
+  it('a finish frame before the POST response: a toast with toast_own_screen on', async () => {
+    const done = fast(41);
+    const { posted, release } = await setup(done, { 'operations.toast_own_screen': true });
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(posted.current).toBe(true));
+    frame(done);
+    await act(async () => release());
+    expect(await screen.findByText(TOAST)).toBeInTheDocument();
+  });
+
+  it('a finish frame after the response, before the dialog registered: no toast', async () => {
+    const done = fast(42);
+    const { release } = await setup(done);
+    // the frame arrives the moment the start succeeded, before React renders the progress body
+    const unsub = qc.getMutationCache().subscribe((e) => {
+      if (e.type === 'updated' && e.action.type === 'success') {
+        unsub();
+        const batch = new InvalidationBatcher(qc);
+        applyLiveMessage(
+          qc,
+          { type: 'operation.update', ts: '', data: { id: done.id, operation: done } },
+          batch,
+        );
+        batch.dispose();
+      }
+    });
+    fireEvent.click(screen.getByText('go'));
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId('op-progress').getAttribute('data-op-state')).toBe('succeeded'),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(screen.queryByText(TOAST)).toBeNull();
+  });
+
+  it('after the dialog closed, other operations toast as before', async () => {
+    const done = fast(43);
+    const { posted, release } = await setup(done);
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(posted.current).toBe(true));
+    frame(done);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('op-progress')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('close'));
+    frame(fast(44));
+    expect(await screen.findByText(TOAST)).toBeInTheDocument();
+    expect(screen.getAllByText(TOAST)).toHaveLength(1);
   });
 });
 
