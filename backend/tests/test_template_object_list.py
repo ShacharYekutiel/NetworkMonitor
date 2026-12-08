@@ -68,7 +68,10 @@ GOLDEN_DIGESTS = {
     # (still version 3, unreleased) finding 3: the roles view shows the role's State, not the
     # sensor status that core groups lack; before:
     # d388a9407d896564b64d2e49b85bf0bd6ee0848177a5f31783f433086d54cb82
-    "windows_failover_cluster": "78a72bfffeb64cfb1d64b0116b9fc75d36192e45623b4e6c5fca169ff60528aa",
+    # (still version 3) finding 4: param include_internal_roles (off) and the roles set's gated
+    # exclude of GroupType 124; before:
+    # 78a72bfffeb64cfb1d64b0116b9fc75d36192e45623b4e6c5fca169ff60528aa
+    "windows_failover_cluster": "ee482085d488fcbc9b9b3f09c80b2b9037d42cbef1a12502e142f24f3a46aae3",
 }
 
 COUNTERS = {
