@@ -12,6 +12,7 @@ import {
   type CellForecast,
   type CellStatus,
   type ServiceTemplateDetail,
+  type ViewColumn,
   type ViewPage,
 } from '../../../api/infra';
 import { useMinWidth } from '../../../hooks/media';
@@ -121,6 +122,40 @@ function ForecastHint({ f }: { f: CellForecast }) {
   );
 }
 
+/**
+ * [cluster-views] The raw value's key in a column `map`: as the server prints JSON scalars
+ * (true / false, integers without separators).
+ */
+function mapKey(v: string | number | boolean): string {
+  return typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v);
+}
+
+/** [cluster-views] `packed_version`: an integer `major << 16 | minor` as "major.minor", else null. */
+export function packedVersion(v: string | number | boolean | null | undefined): string | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) return null;
+  return `${Math.floor(n / 65536)}.${n % 65536}`;
+}
+
+/**
+ * [cluster-views] A column's display of a raw value (`ViewColumn.map` / `format`), or null when the
+ * column declares neither. A value the map does not name is shown as it is (no thousands separator),
+ * so an unknown enumeration value stays readable as its number.
+ */
+export function displayText(
+  col: Pick<ViewColumn, 'map' | 'format'>,
+  v: string | number | boolean | null | undefined,
+  lang: string,
+): string | null {
+  if (v === null || v === undefined) return null;
+  if (col.map) {
+    const hit = col.map[mapKey(v)];
+    return hit ? l10n(hit, lang) || mapKey(v) : mapKey(v);
+  }
+  if (col.format === 'packed_version') return packedVersion(v) ?? mapKey(v);
+  return null;
+}
+
 function Cell({
   field,
   v,
@@ -128,6 +163,7 @@ function Cell({
   unit,
   now,
   forecast,
+  col,
 }: {
   field: string;
   v: string | number | boolean | null;
@@ -135,9 +171,18 @@ function Cell({
   unit: string | undefined;
   now: number;
   forecast?: CellForecast;
+  col?: Pick<ViewColumn, 'map' | 'format'>;
 }) {
+  const { i18n } = useTranslation();
   if ((v === null || v === undefined) && forecast) return <ForecastHint f={forecast} />;
   if (v === null || v === undefined) return <span className="text-ink-subtle">—</span>;
+  const shown = col ? displayText(col, v, i18n.language) : null;
+  if (shown !== null)
+    return (
+      <bdi dir="auto" data-raw={mapKey(v)} title={shown === mapKey(v) ? undefined : mapKey(v)}>
+        {shown}
+      </bdi>
+    );
   // the row's sensor status as the product's badge (glyph + localised word), never the raw word
   if (field === 'status' && typeof v === 'string' && ROW_STATUSES.has(v))
     return <StatusBadge status={v} />;
@@ -226,6 +271,7 @@ export function ViewPageRows({
                   unit={units[c.field]}
                   now={now}
                   forecast={r.cell_forecast?.[c.field]}
+                  col={c}
                 />
               </CellMark>
               {i === 0 && r.present === false && <GoneMark />}
@@ -261,6 +307,7 @@ export function ViewPageRows({
                       unit={units[c.field]}
                       now={now}
                       forecast={r.cell_forecast?.[c.field]}
+                      col={c}
                     />
                   </CellMark>
                   {i === 0 && r.present === false && (

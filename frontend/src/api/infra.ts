@@ -243,6 +243,13 @@ export type ViewColumn = {
   address: boolean;
   /** ratified d0cbf51 (additive): a `channel.<k>` column's declared unit, else null; absent on an older server */
   unit?: string | null;
+  /**
+   * [cluster-views] additive, present only when the template declares it on an `attr.<a>` column:
+   * the text of each raw value (a WMI State 0 → "Up"); a value not in the map is shown as it is.
+   */
+  map?: Record<string, L10n>;
+  /** [cluster-views] additive: `packed_version` = an integer `major << 16 | minor` shown "major.minor" */
+  format?: string;
 };
 export type ViewPage = {
   binding_id: number | null;

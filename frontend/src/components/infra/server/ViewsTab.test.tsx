@@ -8,7 +8,7 @@ import { mockFetch } from '../../../test/v13';
 import { DashWrap } from '../../../test/dash';
 import { mkWidget, ok } from '../../../test/dashFixtures';
 import { DashWidgetView } from '../../dash/widgets';
-import { ViewPageRows, viewUnits } from './ViewsTab';
+import { displayText, packedVersion, ViewPageRows, viewUnits } from './ViewsTab';
 
 const TEMPLATE = {
   id: 'qa_appliance',
@@ -450,5 +450,94 @@ describe('ontap-views: why a forecast cell is empty (cell_forecast)', () => {
     expect(ng.getAttribute('title')).toBeNull();
     expect(within(cards[3]).queryByTestId('view-forecast-hint')).toBeNull();
     expect(cards[3].textContent).toContain('—');
+  });
+});
+
+describe('[cluster-views] a column map / format: enumeration text and packed versions', () => {
+  const STATE = {
+    '-1': { en: 'Unknown', he: 'לא ידוע' },
+    '0': { en: 'Up', he: 'פעיל' },
+    '2': { en: 'Paused', he: 'מושהה' },
+  };
+  const page = (): ViewPage => ({
+    ...viewPage(),
+    columns: [
+      { field: 'label', title: { en: 'Node', he: 'צומת' }, address: false, unit: null },
+      {
+        field: 'attr.State',
+        title: { en: 'State', he: 'מצב' },
+        address: false,
+        unit: null,
+        map: STATE,
+      },
+      {
+        field: 'attr.NodeHighestVersion',
+        title: { en: 'Highest version', he: 'הגרסה הגבוהה' },
+        address: false,
+        unit: null,
+        format: 'packed_version',
+      },
+      { field: 'attr.Votes', title: { en: 'Vote', he: 'קול' }, address: false, unit: null },
+    ],
+    rows: [0, 2, 7, null].map((st, i) => ({
+      instance_id: i + 1,
+      device_id: 7,
+      cells: {
+        label: `N${i + 1}`,
+        'attr.State': st,
+        'attr.NodeHighestVersion': i === 0 ? 786438 : i === 1 ? '786438' : i === 2 ? -5 : null,
+        'attr.Votes': 1234,
+      },
+      status: null,
+      since: null,
+    })),
+  });
+
+  it('pure: the text of a value, the number of an unknown one, packed versions', () => {
+    expect(displayText({ map: STATE }, 0, 'en')).toBe('Up');
+    expect(displayText({ map: STATE }, -1, 'he')).toBe('לא ידוע');
+    expect(displayText({ map: STATE }, 12345, 'en')).toBe('12345'); // no thousands separator
+    expect(displayText({ map: { true: { en: 'Yes', he: 'כן' } } }, true, 'en')).toBe('Yes');
+    expect(displayText({}, 0, 'en')).toBeNull();
+    expect(displayText({ map: STATE }, null, 'en')).toBeNull();
+    expect(packedVersion(786438)).toBe('12.6');
+    expect(packedVersion('720907')).toBe('11.11');
+    expect(packedVersion(-1)).toBeNull();
+    expect(packedVersion('x')).toBeNull();
+  });
+
+  it('table (en): mapped text with the raw value kept, version as major.minor, others unchanged', () => {
+    render(
+      <DashWrap>
+        <ViewPageRows p={page()} phone={false} kiosk />
+      </DashWrap>,
+    );
+    const rows = screen.getAllByTestId('view-row');
+    const cells = rows.map((r) => within(r).getAllByRole('cell'));
+    expect(cells[0][2].textContent).toBe('Up');
+    expect(cells[0][2].querySelector('bdi')?.getAttribute('data-raw')).toBe('0');
+    expect(cells[0][2].querySelector('bdi')?.getAttribute('title')).toBe('0');
+    expect(cells[1][2].textContent).toBe('Paused');
+    expect(cells[2][2].textContent).toBe('7'); // not in the map: the number itself
+    expect(cells[2][2].querySelector('bdi')?.getAttribute('title')).toBeNull();
+    expect(cells[3][2].textContent).toBe('—');
+    expect(cells[0][3].textContent).toBe('12.6');
+    expect(cells[1][3].textContent).toBe('12.6');
+    expect(cells[2][3].textContent).toBe('-5'); // not a packed version: as it is
+    expect(cells[3][3].textContent).toBe('—');
+    expect(cells[0][4].textContent).toBe('1,234'); // a column without map / format: as before
+  });
+
+  it('Hebrew phone cards: the Hebrew text', async () => {
+    await i18n.changeLanguage('he');
+    render(
+      <DashWrap>
+        <ViewPageRows p={page()} phone kiosk />
+      </DashWrap>,
+    );
+    const cards = screen.getAllByTestId('view-card');
+    expect(cards[0].textContent).toContain('פעיל');
+    expect(cards[1].textContent).toContain('מושהה');
+    expect(cards[0].textContent).toContain('12.6');
   });
 });

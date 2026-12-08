@@ -2412,14 +2412,14 @@ def _views(
         for j, c in enumerate(cols):
             p = join(cpath, j)
             cd = lib._mapping(c, p)
-            lib._keys(cd, p, ("field", "title", "address"), ("field", "title"))
-            columns.append(
-                {
-                    "field": _view_field(cd["field"], join(p, "field"), s, other, backed),
-                    "title": _text(cd["title"], join(p, "title"), 1, 64),
-                    "address": lib._bool(cd.get("address", False), join(p, "address")),
-                }
-            )
+            lib._keys(cd, p, ("field", "title", "address", "map", "format"), ("field", "title"))
+            col: dict[str, Any] = {
+                "field": _view_field(cd["field"], join(p, "field"), s, other, backed),
+                "title": _text(cd["title"], join(p, "title"), 1, 64),
+                "address": lib._bool(cd.get("address", False), join(p, "address")),
+            }
+            _column_display(cd, col, p)
+            columns.append(col)
         sort = []
         if d.get("default_sort") is not None:
             spath = join(path, "default_sort")
@@ -2464,6 +2464,49 @@ def _views(
             item["backed_by"] = backed_by
         out.append(item)
     return out
+
+
+# [cluster-views] a view column's display of a raw value (data-model `views[]`, `map` / `format`):
+# `map: {<value>: l10n}` names an enumeration's values (a WMI State 0 → "Up"; a value not in the
+# map is shown as it is, without a thousands separator); `format: packed_version` shows an
+# integer `major << 16 | minor` as "major.minor". Display only: the stored value, the sort, the
+# rules and the rollups keep the raw value. Kept on the column only when declared (other
+# digests unchanged).
+MAX_COLUMN_MAP = 64
+COLUMN_FORMATS = ("packed_version",)
+DISPLAY_FIELD_PREFIXES = ("attr.", "lookup.attr.")
+
+
+def _column_display(cd: Mapping[str, Any], col: dict[str, Any], path: str) -> None:
+    for k in ("map", "format"):
+        if cd.get(k) is not None and not col["field"].startswith(DISPLAY_FIELD_PREFIXES):
+            raise TemplateError(join(path, k), f"invalid value: {k} is only for attr.<a> columns")
+    if cd.get("map") is not None and cd.get("format") is not None:
+        raise TemplateError(join(path, "format"), "invalid value: a column has map or format")
+    if cd.get("map") is not None:
+        mpath = join(path, "map")
+        d = lib._mapping(cd["map"], mpath)
+        if not 1 <= len(d) <= MAX_COLUMN_MAP:
+            raise TemplateError(mpath, f"invalid value: must have 1-{MAX_COLUMN_MAP} entries")
+        out: dict[str, dict[str, str]] = {}
+        for k, val in d.items():
+            if isinstance(k, bool):
+                key = "true" if k else "false"
+            elif isinstance(k, int | str) and str(k).strip():
+                key = str(k)
+            else:
+                raise TemplateError(mpath, "invalid value: keys must be strings or integers")
+            if key in out:
+                raise TemplateError(join(mpath, key), f"duplicate key: {key}")
+            out[key] = _text(val, join(mpath, key), 1, 64)
+        col["map"] = out
+    if cd.get("format") is not None:
+        if cd["format"] not in COLUMN_FORMATS:
+            raise TemplateError(
+                join(path, "format"),
+                f"invalid value: must be one of {', '.join(COLUMN_FORMATS)}",
+            )
+        col["format"] = cd["format"]
 
 
 def _backed_by(v: Any, path: str, s: Mapping[str, Any], set_id: str) -> dict[str, str] | None:
