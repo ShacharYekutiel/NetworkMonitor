@@ -51,6 +51,16 @@ CHANNEL_FIELDS: dict[str, tuple[str, ...]] = {
     "webhook": ("url", "headers"),
 }
 SEALED_SETTINGS = ("smtp", "trap_communities", "trap_v3_users")
+# [infra-F0] node-table credential kinds -> secret fields (encrypted only; netmon.infra.credentials)
+NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
+    "http_api": ("password", "token"),
+    "vsphere": ("password",),  # [infra-S1]
+    "storage_api": ("password",),  # [infra-S2]
+    "winrm": ("password", "keytab", "client_key_pem"),  # [infra-S3]
+    "db": ("password",),  # [infra-S5]
+    "ldap": ("password",),  # [infra-S6]
+    "psrp": ("password", "keytab"),  # [infra-S6]
+}
 
 _KEY: str | None = None
 _PLAINTEXT_COPY = False  # [1.8.1] encrypted only (migration 0028); the runtime sets the mode
@@ -527,6 +537,33 @@ def transform_all(
             update(
                 "UPDATE connection_profiles SET data = CAST(:v AS jsonb) WHERE id = :i",
                 seal_with(k(), plain, SNMP_FIELDS, owner, False),
+                r.id,
+            )
+            counts["snmp"] += 1
+    # [infra-F0] node-table credential kinds (http_api): encrypted-only like SNMP profiles;
+    # a stray plaintext secret is sealed, the 1.4.1 form leaves them untouched
+    if keep_plaintext is not None and _rows(
+        conn, "SELECT 1 WHERE to_regclass('public.node_credentials') IS NOT NULL"
+    ):
+        node_rows = [
+            ("node_credentials", f"node_credential:{r.id}", r)
+            for r in _rows(conn, "SELECT id, kind, data FROM node_credentials")
+        ] + [
+            ("connection_profiles", conn_profile_owner(r.id), r)
+            for r in _rows(conn, "SELECT id, kind, data FROM connection_profiles")
+            if r.kind in NODE_TABLE_FIELDS
+        ]
+        for table, owner, r in node_rows:
+            fields = NODE_TABLE_FIELDS.get(r.kind, ())
+            if not has_secret(r.data, fields) or in_form(k(), r.data, fields, owner, False):
+                continue
+            plain, unreadable = open_with(k(), r.data, fields, owner)
+            if unreadable:
+                bad.append(owner)
+                continue
+            update(
+                f"UPDATE {table} SET data = CAST(:v AS jsonb) WHERE id = :i",  # noqa: S608
+                seal_with(k(), plain, fields, owner, False),
                 r.id,
             )
             counts["snmp"] += 1

@@ -61,6 +61,7 @@ import {
   TruncLtr,
 } from '../components/ui';
 import { useLiveState } from '../hooks/live';
+import { useMoveWarnings } from '../hooks/moveWarnings';
 import {
   filterResults,
   isExisting,
@@ -760,6 +761,7 @@ export function ScanPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
+  const moveWarnings = useMoveWarnings(); // [infra-S7] NL-V 5
   const navigate = useNavigate();
   const ws = useLiveState();
   const templates = useDeviceTemplates();
@@ -850,6 +852,7 @@ export function ScanPage() {
   const doImport = useMutation({
     mutationFn: async (items: ImportItem[]) => {
       const res = await endpoints.importResults(id, { group_id: groupId, items });
+      moveWarnings(res);
       return importRows(items, res, all);
     },
     onMutate: () => setImportFailed(null),

@@ -6,6 +6,7 @@ import { AuthProvider } from './hooks/auth';
 import { LiveProvider } from './hooks/live';
 import { ThemeProvider } from './hooks/theme';
 import { AppRoutes } from './router';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { KioskPage } from './pages/KioskPage';
 import { ACK_TOKEN_KEY, ackTokenFromHash } from './lib/kiosk';
 
@@ -48,26 +49,31 @@ export function App() {
   // [3] The NOC wall screen skips the login boot sequence entirely (no session, no app WS).
   if (window.location.pathname === '/noc')
     return (
-      <QueryClientProvider client={queryClient}>
-        <KioskPage />
-      </QueryClientProvider>
+      <AppErrorBoundary name="kiosk">
+        <QueryClientProvider client={queryClient}>
+          <KioskPage />
+        </QueryClientProvider>
+      </AppErrorBoundary>
     );
   stashAckToken();
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <ToastProvider>
-          {/* No startTransition (react-router 7 default): navigate() must land in the same render
+    // the last line of defence: any render error shows a readable panel, never a blank page
+    <AppErrorBoundary name="app">
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ToastProvider>
+            {/* No startTransition (react-router 7 default): navigate() must land in the same render
               as the auth state change, or the /login -> "/" redirect beats location.state.from. */}
-          <BrowserRouter useTransitions={false}>
-            <AuthProvider>
-              <LiveProvider>
-                <AppRoutes />
-              </LiveProvider>
-            </AuthProvider>
-          </BrowserRouter>
-        </ToastProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
+            <BrowserRouter useTransitions={false}>
+              <AuthProvider>
+                <LiveProvider>
+                  <AppRoutes />
+                </LiveProvider>
+              </AuthProvider>
+            </BrowserRouter>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </AppErrorBoundary>
   );
 }

@@ -1,0 +1,264 @@
+{
+ "records": [
+  {
+   "location": {
+    "logical_unit": "lun01",
+    "volume": {
+     "name": "vol_svm1_002",
+     "uuid": "9c72f18f-d451-5b42-988e-175ef8d8d5d2"
+    }
+   },
+   "name": "/vol/vol_svm1_002/lun01",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000001",
+   "space": {
+    "size": 214748364800,
+    "used": 53687091200
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "e041a344-3901-5c0c-bc27-eeec989cdce9"
+  },
+  {
+   "location": {
+    "logical_unit": "lun02",
+    "volume": {
+     "name": "vol_svm1_003",
+     "uuid": "b9292f31-a900-52f4-b6c7-60580a95a66a"
+    }
+   },
+   "name": "/vol/vol_svm1_003/lun02",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000002",
+   "space": {
+    "size": 214748364800,
+    "used": 64424509440
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "b282005e-7087-5bd9-a96d-ad969fba75cc"
+  },
+  {
+   "location": {
+    "logical_unit": "lun03",
+    "volume": {
+     "name": "vol_svm1_004",
+     "uuid": "d74a5e0c-171d-5bc9-b6a8-03605e06301f"
+    }
+   },
+   "name": "/vol/vol_svm1_004/lun03",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000003",
+   "space": {
+    "size": 214748364800,
+    "used": 75161927680
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "8ccc088b-e2a5-511b-8439-ee1c9c9c31ee"
+  },
+  {
+   "location": {
+    "logical_unit": "lun04",
+    "volume": {
+     "name": "vol_svm1_005",
+     "uuid": "6e0368e7-8a67-5cdc-b50d-acfc61f0d1bc"
+    }
+   },
+   "name": "/vol/vol_svm1_005/lun04",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000004",
+   "space": {
+    "size": 214748364800,
+    "used": 85899345920
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "a6d204f2-5c76-539f-9ee3-f7cb836381cd"
+  },
+  {
+   "location": {
+    "logical_unit": "lun05",
+    "volume": {
+     "name": "vol_svm1_001",
+     "uuid": "a94f293c-cf95-52f9-8d51-ca3d07b219bc"
+    }
+   },
+   "name": "/vol/vol_svm1_001/lun05",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000005",
+   "space": {
+    "size": 214748364800,
+    "used": 96636764160
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "6d820ef5-9d30-5746-92c4-9523a78d502d"
+  },
+  {
+   "location": {
+    "logical_unit": "lun06",
+    "volume": {
+     "name": "vol_svm1_002",
+     "uuid": "9c72f18f-d451-5b42-988e-175ef8d8d5d2"
+    }
+   },
+   "name": "/vol/vol_svm1_002/lun06",
+   "os_type": "vmware",
+   "serial_number": "QAlun0000006",
+   "space": {
+    "size": 214748364800,
+    "used": 107374182400
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "uuid": "abf56918-e8e1-57b2-aa69-26f389458dee"
+  },
+  {
+   "location": {
+    "logical_unit": "lun07",
+    "volume": {
+     "name": "vol_svm2_024",
+     "uuid": "85cd4073-90f2-579f-a928-af9e4c1853cb"
+    }
+   },
+   "name": "/vol/vol_svm2_024/lun07",
+   "os_type": "linux",
+   "serial_number": "QAlun0000007",
+   "space": {
+    "size": 214748364800,
+    "used": 118111600640
+   },
+   "status": {
+    "mapped": true,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "f88c511b-8453-51f9-92e5-0ae62e331f16"
+  },
+  {
+   "location": {
+    "logical_unit": "lun08",
+    "volume": {
+     "name": "vol_svm2_021",
+     "uuid": "82492925-c203-59ca-b97d-726b09403d42"
+    }
+   },
+   "name": "/vol/vol_svm2_021/lun08",
+   "os_type": "linux",
+   "serial_number": "QAlun0000008",
+   "space": {
+    "size": 214748364800,
+    "used": 128849018880
+   },
+   "status": {
+    "mapped": false,
+    "read_only": false,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "1e2fd4ea-0f6f-5df8-bf00-9b3ec2b8e7e5"
+  },
+  {
+   "location": {
+    "logical_unit": "lun09",
+    "volume": {
+     "name": "vol_svm2_022",
+     "uuid": "90ffddb7-c166-532a-963a-4e444ab49048"
+    }
+   },
+   "name": "/vol/vol_svm2_022/lun09",
+   "os_type": "linux",
+   "serial_number": "QAlun0000009",
+   "space": {
+    "size": 214748364800,
+    "used": 139586437120
+   },
+   "status": {
+    "mapped": false,
+    "read_only": false,
+    "state": "offline"
+   },
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "ccb8c8b4-78d3-525f-bf86-41fc4792f147"
+  },
+  {
+   "location": {
+    "logical_unit": "lun10",
+    "volume": {
+     "name": "vol_svm2_023",
+     "uuid": "fe27352a-8508-5d63-99a5-62338540430e"
+    }
+   },
+   "name": "/vol/vol_svm2_023/lun10",
+   "os_type": "linux",
+   "serial_number": "QAlun0000010",
+   "space": {
+    "size": 214748364800,
+    "used": 150323855360
+   },
+   "status": {
+    "mapped": false,
+    "read_only": true,
+    "state": "online"
+   },
+   "svm": {
+    "name": "svm2",
+    "uuid": "b756621f-9266-526c-a949-78cb5430fda4"
+   },
+   "uuid": "edd065d9-a5ad-5249-a3b4-abe3244a54a6"
+  }
+ ]
+}

@@ -74,6 +74,49 @@ FEATURES: tuple[str, ...] = (
     "ai_report_summary",
     # [severity] alert severity (netmon.services.severity)
     "alert_severity",
+    "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
+    "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
+    # [infra-F0] infrastructure areas: a schema-2 template's `requires.feature` names one
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+    # [infra-S6] option B of the applications area (management cmdlets, design § 9.1): not an
+    # area of its own; it needs `infra_applications` and a per-organisation opt-in as well
+    "infra_mgmt_cmdlets",
+)
+# [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
+# tests count `FEATURES` without these, so neither line's additions break the other's count.
+INFRA_FEATURES: tuple[str, ...] = (
+    "dashboards",
+    "user_teams",
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+    "infra_mgmt_cmdlets",  # [infra-S6] not an area (NON_AREA_FEATURES); needs infra_applications
+)
+# [infra-S6] a feature that runs only while another is ON: stored ON with that one OFF it is
+# "inactive" (nothing runs; the setting is kept and comes back with the other one)
+FEATURE_REQUIRES: dict[str, str] = {"infra_mgmt_cmdlets": "infra_applications"}
+
+
+def dependents_of(feature: str, values: Any) -> list[str]:
+    """The features stored ON that require `feature`."""
+    return [
+        n
+        for n, req in FEATURE_REQUIRES.items()
+        if req == feature and bool(values.get(f"feature_{n}_enabled"))
+    ]
+
+
+# [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
+# [infra-S6] explicit exclusion: an area appended later is never dropped silently
+NON_AREA_FEATURES: tuple[str, ...] = ("dashboards", "user_teams", "infra_mgmt_cmdlets")
+INFRA_AREA_FEATURES: tuple[str, ...] = tuple(
+    f for f in INFRA_FEATURES if f not in NON_AREA_FEATURES
 )
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1

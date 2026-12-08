@@ -19,7 +19,7 @@ from netmon.clock import Clock
 from netmon.config import Settings
 from netmon.db import timescale
 from netmon.db.engine import make_engine, make_sessionmaker, wait_for_db
-from netmon.db.migrate import run_migrations
+from netmon.db.migrate import check_lineage, run_migrations
 from netmon.poller.scheduler import Scheduler
 from netmon.realtime.hub import Hub
 from netmon.secrets import load_or_create_secret
@@ -103,6 +103,8 @@ class Runtime:
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
+        self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
+        self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -168,6 +170,10 @@ class Runtime:
             await self._acquire_lock()
             self._tasks.append(asyncio.create_task(self._lock_watch_loop(), name="netmon-lock"))
         if migrate:
+            # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
+            # refused before anything touches it (read-only check; the extension update below
+            # and run_migrations would otherwise write to it first)
+            await check_lineage(self.engine)
             # [1.5.0] a newer TimescaleDB in the DB image is applied to this database first
             # (needs a fresh session; we hold the single-instance lock here)
             await self._update_timescale_extension()
@@ -189,6 +195,7 @@ class Runtime:
             self.engine, int(retention_days), disabled=s.netmon_disable_timescale
         )
         self.timescale_enabled = ts.enabled
+        settings_svc.set_db_mode(ts.enabled)  # [infra-F0] IT-X6 adaptive setting defaults
         self.retention_policy_ok = ts.retention_policy
         # [2b-3] pg_trgm for the trap/syslog text search (failure -> sequential scans)
         from netmon.db.extensions import ensure_trgm
@@ -224,6 +231,8 @@ class Runtime:
             await template_registry.reload(self, broadcast=False)
         except Exception:  # noqa: BLE001 - the server always starts
             log.exception("Loading the template library failed")
+        # [dash-D1] the Overview dashboard follows the code constant (logs, never fails)
+        await __import__("netmon.dashboards.store", fromlist=["x"]).sync_overview_at_start(self)
         # [2b-2] the OUI vendor table (~40k rows) is parsed once, off the event loop
         from netmon.ports import oui
 
@@ -292,6 +301,16 @@ class Runtime:
 
         self.ai_features = AiFeatures(self)
         self.features.register(self.ai_features)
+        # [infra-F0] F0-09 lag / load measurement (in memory; runs whatever the toggles)
+        from netmon.infra.load import LoadMonitor
+
+        self.infra_load = LoadMonitor(self)
+        self.features.register(self.infra_load)
+        if run_poller:  # [infra-F0] binding sensors' collector (runs while an infra area is ON)
+            from netmon.infra.collector.runtime import InfraCollector
+
+            self.infra_collector = InfraCollector(self)
+            self.features.register(self.infra_collector)
         try:
             await assistant_agent.mark_interrupted(self)
         except Exception:  # noqa: BLE001

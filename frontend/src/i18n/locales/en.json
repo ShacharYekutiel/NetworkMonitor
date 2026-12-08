@@ -398,7 +398,8 @@
     "new_device": "New device",
     "sensor_flapping": "Sensor flapping",
     "alert_grouped": "Grouped alert",
-    "notification_held": "Notification held"
+    "notification_held": "Notification held",
+    "infra_vendor_event": "Vendor event"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",
@@ -789,7 +790,16 @@
     "syslog": "Syslog",
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
-    "new_mac": "New devices"
+    "new_mac": "New devices",
+    "win_query": "Windows query (WinRM / PowerShell)",
+    "ssh_query": "SSH query",
+    "exporter": "Prometheus exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish (BMC)",
+    "ipmi": "IPMI (BMC)",
+    "storage_api": "Storage API",
+    "db_query": "Database query",
+    "app_probe": "Application probe"
   },
   "channel": {
     "latency_ms": "Latency",
@@ -819,7 +829,9 @@
     "rows": "Rows",
     "matched": "Matched",
     "unmatched": "Not matched",
-    "active": "Active conditions"
+    "active": "Active conditions",
+    "ok": "Collection OK",
+    "duration_ms": "Collection time"
   },
   "sensorConfig": {
     "ping": {
@@ -5448,7 +5460,14 @@
     "intro": "Named SNMP and SSH credential sets. A group or device can use a profile instead of its own credentials; a change to the profile applies everywhere it is used, at the next check.",
     "kind": {
       "snmp": "SNMP",
-      "ssh": "SSH"
+      "ssh": "SSH",
+      "http_api": "HTTPS API",
+      "vsphere": "vSphere",
+      "storage_api": "Storage API",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP (Exchange)",
+      "psrp": "Exchange PowerShell"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

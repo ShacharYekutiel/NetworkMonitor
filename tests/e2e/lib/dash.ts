@@ -1,0 +1,482 @@
+// [infra QA] E2E helpers of the infrastructure line (architecture § IT.4.1 D1-Q0): the infra feature
+// toggles, account state snapshot / restore, API helpers for dashboards / teams / users, a fixture
+// inventory on the HTTP simulator, and the "today" model of the home page and the ☰ menu that the
+// OFF-is-today and Overview-parity specs compare the UI against (structure, texts, counts, order).
+import { expect, type Page } from '@playwright/test';
+import { execSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync as mkdirSync2, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { Api, HTTP_TARGET_URL, defaultGroupId, getPrefs, setPrefs, uid } from './helpers';
+
+// ---------------------------------------------------------------- toggles (data-model § [teams-T],
+// § [dash-D1] Feature toggle, § [infra-F0] Settings keys) — all OFF by default
+export const INFRA_FEATURES = [
+  'user_teams',
+  'dashboards',
+  'infra_servers',
+  'infra_virtualization',
+  'infra_storage',
+  'infra_hardware',
+  'infra_applications',
+] as const;
+export type InfraFeature = (typeof INFRA_FEATURES)[number];
+
+export async function publicFeatures(api: Api): Promise<Record<string, boolean>> {
+  return (await api.get('/api/settings/public')).features;
+}
+/** True once the backend registers the feature (its key is in the public list). */
+export async function featureRegistered(api: Api, name: string): Promise<boolean> {
+  return name in (await publicFeatures(api));
+}
+export async function setFeatures(api: Api, map: Record<string, boolean>): Promise<void> {
+  await api.put('/api/settings', Object.fromEntries(Object.entries(map).map(([k, v]) => [`feature_${k}_enabled`, v])));
+}
+/** Every infra toggle the backend knows is OFF (the precondition of the OFF specs). */
+export async function expectInfraOff(api: Api): Promise<void> {
+  const f = await publicFeatures(api);
+  for (const n of INFRA_FEATURES) if (n in f) expect(f[n], `${n} must be OFF`).toBe(false);
+}
+
+// ---------------------------------------------------------------- account state (restore after a spec)
+export type AccountState = { language: string; prefs: Record<string, unknown> };
+
+export async function saveAccount(page: Page): Promise<AccountState> {
+  const me = await (await page.request.get('/api/auth/me')).json();
+  return { language: me.user.language, prefs: await getPrefs(page) };
+}
+/** Puts language and every preference back as saved (keys added since then are removed). */
+export async function restoreAccount(page: Page, s: AccountState): Promise<void> {
+  const now = await getPrefs(page);
+  const patch: Record<string, unknown> = { ...s.prefs };
+  for (const k of Object.keys(now)) if (!(k in s.prefs)) patch[k] = null;
+  if (Object.keys(patch).length) await setPrefs(page, patch);
+  await page.request.patch('/api/auth/me', { data: { language: s.language } });
+}
+
+/** Language + theme of the signed-in account, then reload; waits for dir and the theme class. */
+export async function setLook(page: Page, lang: 'en' | 'he', theme: 'light' | 'dark'): Promise<void> {
+  const r = await page.request.patch('/api/auth/me', { data: { language: lang } });
+  expect(r.status(), await r.text()).toBe(200);
+  await setPrefs(page, { theme });
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
+  await expect(page.locator('html')).toHaveAttribute('lang', lang);
+  if (theme === 'dark') await expect(page.locator('html')).toHaveClass(/(^|\s)dark(\s|$)/);
+  else await expect(page.locator('html')).not.toHaveClass(/(^|\s)dark(\s|$)/);
+  await expect(page.getByTestId('menu-button')).toBeVisible();
+}
+
+// ---------------------------------------------------------------- i18n (the real locale files)
+const LOCALES = join(__dirname, '..', '..', '..', 'frontend', 'src', 'i18n', 'locales');
+const cache: Record<string, any> = {};
+function locale(file: string): any {
+  if (!cache[file]) cache[file] = JSON.parse(readFileSync(join(LOCALES, file), 'utf8'));
+  return cache[file];
+}
+/** True when the infra locale files exist (D1-F1 is on the branch). */
+export const INFRA_I18N = existsSync(join(LOCALES, 'infra.en.json'));
+
+/**
+ * i18next lookup with {{var}} interpolation and the CLDR plural forms the app uses (Intl.PluralRules:
+ * Hebrew has `_two`); keys under `infra.` come from infra.<lang>.json. Throws on a missing key.
+ */
+export function tr(key: string, vars: Record<string, unknown> = {}, lang: 'en' | 'he' = 'en'): string {
+  const infra = key.startsWith('infra.');
+  const root = infra ? locale(`infra.${lang}.json`) : locale(`${lang}.json`);
+  const path = infra ? key.slice('infra.'.length) : key;
+  const get = (k: string) => k.split('.').reduce((o: any, p) => (o == null ? undefined : o[p]), root);
+  let v = get(path);
+  if (v === undefined && 'count' in vars) {
+    const form = new Intl.PluralRules(lang).select(Number(vars.count));
+    v = get(`${path}_${form}`) ?? get(`${path}_other`);
+  }
+  if (typeof v !== 'string') throw new Error(`i18n key ${lang}:${key} missing`);
+  return v.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, n) => String(vars[n] ?? ''));
+}
+
+// ---------------------------------------------------------------- API helpers (dashboards, teams, users)
+export async function createUser(api: Api, role: 'admin' | 'viewer', prefix = 'qai'): Promise<{ id: number; username: string; password: string }> {
+  const username = `${prefix}${uid('u').replace(/[^a-z0-9]/gi, '').slice(-10)}`.toLowerCase();
+  const password = `Infra-${randomBytes(9).toString('base64url')}-1x`; // node:crypto (CodeQL insecure randomness)
+  const u = await api.post('/api/users', { username, password, role, email: null, language: 'en' });
+  return { id: u.id ?? u.user?.id, username, password };
+}
+export async function deleteUser(api: Api, id: number): Promise<void> {
+  await api.del(`/api/users/${id}`).catch(() => undefined);
+}
+export async function createTeam(api: Api, name: string, memberIds: number[] = []): Promise<any> {
+  const t = await api.post('/api/teams', { name, description: '', source: 'local', directory_ref: null });
+  if (memberIds.length) await api.put(`/api/teams/${t.id}/members`, { user_ids: memberIds });
+  return t;
+}
+export async function deleteTeam(api: Api, id: number): Promise<void> {
+  await api.call('DELETE', `/api/teams/${id}?dashboards=delete`, undefined, [204, 404]).catch(() => undefined);
+}
+export async function createDashboard(api: Api, name: string, body: Record<string, unknown> = {}): Promise<any> {
+  return api.post('/api/dashboards', { name, owner: { kind: 'personal' }, ...body });
+}
+export async function deleteDashboard(api: Api, id: number): Promise<void> {
+  await api.call('DELETE', `/api/dashboards/${id}?confirm_kiosk=true`, undefined, [204, 404]).catch(() => undefined);
+}
+
+// ---------------------------------------------------------------- fixture inventory (HTTP simulator)
+export type Fixture = { groupId: number; deviceIds: number[]; up: number; down: number; acked: number; cleanup: () => Promise<void> };
+
+/**
+ * A group with two devices: an HTTP sensor on the simulator (up), one on a closed port (down) and a
+ * second down sensor that is acknowledged. Statuses come from real checks (`POST …/run`).
+ */
+export async function fixtureInventory(api: Api, tag = 'qa-infra'): Promise<Fixture> {
+  const root = await defaultGroupId(api);
+  const g = await api.post('/api/groups', { name: uid(`${tag}-site`), parent_id: root });
+  const web = await api.post('/api/devices', { group_id: g.id, name: uid(`${tag}-web`), host: '127.0.0.1', auto_sensors: [] });
+  const dead = await api.post('/api/devices', { group_id: g.id, name: uid(`${tag}-dead`), host: '127.0.0.1', auto_sensors: [] });
+  const mk = (device_id: number, name: string, url: string) =>
+    api.post('/api/sensors', { device_id, type: 'http', name, interval_s: 300, config: { url, timeout_s: 3 } });
+  const up = await mk(web.id, 'QA web', `${HTTP_TARGET_URL}/`);
+  const down = await mk(dead.id, 'QA closed port', 'http://127.0.0.1:9/');
+  const acked = await mk(dead.id, 'QA closed port 2', 'http://127.0.0.1:9/x');
+  for (const s of [up, down, acked]) await api.post(`/api/sensors/${s.id}/run`);
+  for (const [s, want] of [[up, 'up'], [down, 'down'], [acked, 'down']] as const)
+    await expect.poll(async () => (await api.get(`/api/sensors/${s.id}`)).status, { timeout: 60_000 }).toBe(want);
+  await api.post(`/api/sensors/${acked.id}/acknowledge`, { comment: 'qa infra' });
+  return {
+    groupId: g.id,
+    deviceIds: [web.id, dead.id],
+    up: up.id,
+    down: down.id,
+    acked: acked.id,
+    cleanup: async () => {
+      for (const d of [web.id, dead.id]) await api.del(`/api/devices/${d}`).catch(() => undefined);
+      await api.del(`/api/groups/${g.id}`).catch(() => undefined);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- "today" (1.8.0) models
+const ingestOn = (f: Record<string, boolean>) => !!(f.traps || f.syslog);
+
+/** The ☰ screens list of 1.8.0 (frontend/src/lib/menu.ts at main): [href, label key] in order. */
+export function todayMenu(isAdmin: boolean, f: Record<string, boolean>): [string, string][] {
+  const items: ([string, string] | false)[] = [
+    ['/', 'nav.dashboard'],
+    isAdmin && !!f.assistant && ['/assistant', 'nav.assistant'],
+    ['/events', 'nav.events'],
+    ['/device-incidents', 'nav.deviceIncidents'],
+    ingestOn(f) && ['/logs', 'nav.logs'],
+    ['/topology', 'nav.map'],
+    !!f.flows && ['/flows', 'nav.flows'],
+    ['/find', 'nav.find'],
+    !!f.new_device_alerts && ['/new-devices', 'nav.newDevices'],
+    !!f.config_backup && ['/config-backups', 'nav.backups'],
+    isAdmin && ['/discovery', 'nav.discovery'],
+    ['/templates', 'nav.templates'],
+    ['/maintenance', 'nav.maintenance'],
+    !!f.reports && ['/reports', 'nav.reports'],
+    isAdmin && ['/notifications', 'nav.notifications'],
+    isAdmin && ['/settings', 'nav.settings'],
+    isAdmin && ['/users', 'nav.users'],
+    isAdmin && !!f.audit && ['/audit', 'nav.audit'],
+    ['/tokens', 'nav.tokens'],
+    ['/account', 'nav.account'],
+  ];
+  return items.filter((x): x is [string, string] => !!x);
+}
+
+export type HomeModel = {
+  headline: string;
+  subline: string;
+  map: boolean;
+  quick: string[];
+  counters: string[];
+  maintenance: boolean;
+  sections: string[];
+  problems: string[];
+  acknowledged: string[];
+  unreachable: string[];
+  network: string[];
+  eventsHeader: string;
+  eventRows: number;
+};
+
+const sp = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+/** The home page of 1.8.0 as the user sees it, read from the DOM (structure, texts, order). */
+export async function readHome(page: Page): Promise<HomeModel> {
+  return page.locator('main').evaluate((main) => {
+    const sp = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+    const href = (a: Element | null) => (a ? a.getAttribute('href') : null);
+    const h1 = main.querySelector('h1');
+    const sub = h1?.nextElementSibling;
+    const lists = [...main.querySelectorAll('ul[aria-label]')];
+    const quick = lists.find((u) => u.getAttribute('aria-label') === (window as any).__quickLabel);
+    const counters = lists.find((u) => u.getAttribute('aria-label') === (window as any).__countersLabel);
+    const sections = [...main.querySelectorAll('h2')].map((h) => sp(h.textContent));
+    const W = window as any;
+    const allSections = [...main.querySelectorAll('section')];
+    const byTitle = (title: string | undefined) =>
+      title ? (allSections.find((s) => sp(s.querySelector('h2')?.textContent).startsWith(title)) ?? null) : null;
+    const rowsOf = (sec: Element | null) => [...(sec?.querySelector('ul')?.children ?? [])];
+    const links = (li: Element) => [...li.querySelectorAll('a')].map((a) => `${sp(a.textContent)}=>${href(a)}`).join(' | ');
+    const problemSec = main.querySelector('#nm-problems');
+    const events = byTitle(W.__evLabel);
+    return {
+      headline: sp(h1?.textContent),
+      subline: sp(sub?.textContent),
+      map: !!main.querySelector('[data-testid=home-map]'),
+      quick: [...(quick?.querySelectorAll(':scope > li') ?? [])].map((li) => {
+        const a = li.querySelector('a');
+        return `${sp(li.textContent)}${a ? `=>${href(a)}` : ''}`;
+      }),
+      counters: [...(counters?.querySelectorAll(':scope > li') ?? [])].map((li) => sp(li.textContent)),
+      maintenance: [...main.querySelectorAll('a[href="/maintenance"]')].some((a) => !a.closest('ul')),
+      sections,
+      problems: [...(problemSec?.querySelectorAll('[data-testid=problem-row]') ?? [])].map(links),
+      acknowledged: rowsOf(byTitle(W.__ackLabel)).map(links),
+      unreachable: rowsOf(byTitle(W.__unrLabel)).map(links),
+      network: rowsOf(byTitle(W.__netLabel)).map((li) => {
+        const a = li.querySelector('a');
+        return `${sp(li.querySelector('b')?.textContent)}=>${a ? href(a) : 'button'}`;
+      }),
+      eventsHeader: sp(events?.querySelector('header')?.textContent),
+      eventRows: events?.querySelectorAll('tbody tr').length ?? 0,
+    };
+  });
+}
+
+/** Section titles the DOM reader needs to find its sections in the current language. */
+export async function primeLabels(page: Page, lang: 'en' | 'he'): Promise<void> {
+  await page.evaluate(
+    (l) => Object.assign(window as any, l),
+    {
+      __quickLabel: tr('home.quick', {}, lang),
+      __countersLabel: tr('home.counters', {}, lang),
+      __ackLabel: tr('dashboard.acknowledged', {}, lang),
+      __unrLabel: tr('dashboard.unreachableDevices', {}, lang),
+      __netLabel: tr('home.network', {}, lang),
+      __evLabel: tr('dashboard.recentEvents', {}, lang),
+    },
+  );
+}
+
+/**
+ * What 1.8.0's home page (frontend/src/pages/Dashboard.tsx at main) shows for this data: computed
+ * from `GET /api/dashboard`, the overview map, the features and the role.
+ */
+export function expectedHome(d: any, mapNodes: number, f: Record<string, boolean>, isAdmin: boolean, lang: 'en' | 'he'): HomeModel {
+  const t = (k: string, v: Record<string, unknown> = {}) => tr(k, v, lang);
+  const n = d.problem_sensors.length;
+  const statusCounters = ['down', 'warning', 'unreachable', 'up', ...(['paused', 'unknown'].filter((s) => d.sensor_counts[s] > 0))];
+  const nav: [string, string, boolean][] = [
+    ['map', '/topology', true],
+    ['events', '/events', true],
+    ['logs', '/logs', ingestOn(f)],
+    ['flows', '/flows', !!f.flows],
+    ['newDevices', '/new-devices', !!f.new_device_alerts],
+    ['backups', '/config-backups', !!f.config_backup],
+    ['maintenance', '/maintenance', true],
+    ['reports', '/reports', !!f.reports],
+    ['templates', '/templates', true],
+  ];
+  const sensorLinks = (s: any) =>
+    [`${s.device_name}=>/devices/${s.device_id}`, `${s.name}=>/sensors/${s.id}`, ...(s.device_incident_id ? [`=>/device-incidents/${s.device_incident_id}`] : [])].join(' | ');
+  const sections = [t('dashboard.problems')];
+  if ((d.acknowledged_count ?? 0) > 0) sections.push(`${t('dashboard.acknowledged')} ${d.acknowledged_count}`);
+  if ((d.unreachable_devices?.length ?? 0) > 0) sections.push(t('dashboard.unreachableDevices'));
+  sections.push(t('home.network'), t('dashboard.recentEvents'));
+  return {
+    headline: sp(`${t('dashboard.title')}: ${n > 0 ? `${n} ${t('home.needAttention', { count: n })}` : t('home.allGood')}`),
+    subline: sp(
+      t('home.subline', {
+        sensors: t('dashboard.sensorCount', { count: d.sensor_counts.total }),
+        devices: t('dashboard.deviceCount', { count: d.device_counts.total }),
+      }) + (n > 0 ? ` · ${t('home.restOk')}` : ''),
+    ),
+    map: mapNodes > 0,
+    quick: [
+      t('home.qa.problems'),
+      `${t('home.qa.events')}=>/events`,
+      `${t('home.qa.maintenance')}=>/maintenance`,
+      `${t('home.qa.find')}=>/find`,
+      t('home.qa.devices'),
+      ...(isAdmin ? [t('devices.add'), t('groups.add')] : []),
+    ],
+    counters: statusCounters.map((s) => sp(`${d.sensor_counts[s]}${t(`status.${s}`)}`)),
+    maintenance: d.maintenance.active_window_ids.length > 0,
+    sections,
+    problems: d.problem_sensors.map(sensorLinks),
+    acknowledged: d.acknowledged_sensors.map(sensorLinks),
+    unreachable: d.unreachable_devices.map((u: any) =>
+      [`${u.name}=>/devices/${u.id}`, ...(u.parent_device_id !== null ? [`${u.parent_device_name}=>/devices/${u.parent_device_id}`] : [])].join(' | '),
+    ),
+    network: [...nav.filter((x) => x[2]).map(([k, to]) => `${t(`nav.${k}`)}=>${to}`), `${t('nav.allScreens')}=>button`],
+    eventsHeader: sp(`${t('dashboard.recentEvents')}${t('dashboard.allEvents')}`),
+    eventRows: d.recent_events.length,
+  };
+}
+
+/** The ☰ screens list as shown: [href, accessible name] per link, in order. */
+export async function readMenu(nav: ReturnType<Page['locator']>): Promise<[string, string][]> {
+  return nav.locator('a').evaluateAll((as) =>
+    as.map((a) => [a.getAttribute('href') ?? '', (a.getAttribute('aria-label') ?? a.textContent ?? '').replace(/\s+/g, ' ').trim()] as [string, string]),
+  );
+}
+
+// ---------------------------------------------------------------- WebSocket recording (shared-socket contract)
+export type WsLog = { sent: any[]; received: any[] };
+
+/** Records every JSON frame the page sends on / receives from `/ws` (from now on, also after reconnects). */
+export function recordWs(page: Page): WsLog {
+  const log: WsLog = { sent: [], received: [] };
+  const parse = (p: string | Buffer) => {
+    try {
+      return JSON.parse(typeof p === 'string' ? p : p.toString('utf8'));
+    } catch {
+      return null;
+    }
+  };
+  page.on('websocket', (ws) => {
+    if (!/\/ws(\?|$)/.test(ws.url())) return;
+    ws.on('framesent', (f) => {
+      const m = parse(f.payload);
+      if (m) log.sent.push(m);
+    });
+    ws.on('framereceived', (f) => {
+      const m = parse(f.payload);
+      if (m) log.received.push(m);
+    });
+  });
+  return log;
+}
+
+/** Topics of every subscribe the page sent that would filter the socket or add id sets. */
+export function filteringTopics(log: WsLog): string[] {
+  return log.sent
+    .filter((m) => m.type === 'subscribe' && Array.isArray(m.topics))
+    .flatMap((m) => m.topics as string[])
+    .filter((t) => t === 'filtered' || /^(sensors|devices|bindings):/.test(t));
+}
+
+/** Whether the socket is filtered after the frames sent so far (subscribe / unsubscribe `filtered`). */
+export function socketFiltered(log: WsLog): boolean {
+  let on = false;
+  for (const m of log.sent) {
+    if (!Array.isArray(m.topics) || !m.topics.includes('filtered')) continue;
+    if (m.type === 'subscribe') on = true;
+    if (m.type === 'unsubscribe') on = false;
+  }
+  return on;
+}
+
+/**
+ * Value `sensor.update` frames (status unchanged) of `sensorId` received after `from`. (The poller's frames
+ * always carry the `acknowledged` key — 1.8.0 behaviour of poller/processor.py — so it is not used here.)
+ */
+export function valueFrames(log: WsLog, sensorId: number, from = 0): any[] {
+  return log.received.slice(from).filter((m) => m.type === 'sensor.update' && m.data?.id === sensorId && !m.data?.status_changed);
+}
+
+// ---------------------------------------------------------------- screenshot comparison (no baseline files)
+// pngjs as bundled with Playwright (no new package)
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { PNG } = require('playwright-core/lib/utilsBundle') as { PNG: any };
+
+/**
+ * Compares two PNG screenshots of the same size. A pixel differs when a channel differs by more than
+ * `channel` (anti-aliasing tolerance); returns the share of differing pixels and their bounding box.
+ */
+export function pngDiff(a: Buffer, b: Buffer, channel = 40): { ratio: number; count: number; size: [number, number] | null; box: number[] | null } {
+  const pa = PNG.sync.read(a);
+  const pb = PNG.sync.read(b);
+  if (pa.width !== pb.width || pa.height !== pb.height)
+    return { ratio: 1, count: -1, size: null, box: [pa.width, pa.height, pb.width, pb.height] };
+  let count = 0;
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < pa.height; y++)
+    for (let x = 0; x < pa.width; x++) {
+      const i = (y * pa.width + x) * 4;
+      if (
+        Math.abs(pa.data[i] - pb.data[i]) > channel ||
+        Math.abs(pa.data[i + 1] - pb.data[i + 1]) > channel ||
+        Math.abs(pa.data[i + 2] - pb.data[i + 2]) > channel
+      ) {
+        count++;
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+    }
+  return { ratio: count / (pa.width * pa.height), count, size: [pa.width, pa.height], box: count ? [x0, y0, x1, y1] : null };
+}
+
+// ---------------------------------------------------------------- the 1.8.0 SPA on the same backend
+// "OFF is today" by direct comparison: the frontend of the branch point with main (git merge-base of HEAD
+// and INFRA_BASE_REF, default origin/main) is built once per run (vite, the shared node_modules, no install)
+// and served to a page through request interception, against the same backend and data as this build.
+
+// INFRA_REPO: the git checkout to take the merge-base from when the specs run from an exported copy
+const REPO = process.env.INFRA_REPO ?? join(__dirname, '..', '..', '..');
+let baseDist: string | null = null;
+
+export function baseSpaDist(): string {
+  if (baseDist) return baseDist;
+  const ref = process.env.INFRA_BASE_REF ?? 'origin/main';
+  const sha = execSync(`git -C "${REPO}" merge-base HEAD ${ref}`, { encoding: 'utf8' }).trim();
+  const root = join(__dirname, '..', 'test-results', `base-spa-${sha.slice(0, 10)}`);
+  const dist = join(root, 'frontend', 'dist');
+  if (!existsSync(join(dist, 'index.html'))) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync2(root, { recursive: true });
+    execSync(`git -C "${REPO}" archive ${sha} frontend | tar -x -C "${root}"`, { stdio: 'pipe' });
+    symlinkSync(join(REPO, 'frontend', 'node_modules'), join(root, 'frontend', 'node_modules'));
+    execSync('npx vite build --logLevel error', { cwd: join(root, 'frontend'), stdio: 'pipe', timeout: 600_000 });
+  }
+  baseDist = dist;
+  return dist;
+}
+
+const MIME: Record<string, string> = {
+  '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+};
+
+/** Serves the 1.8.0 SPA to `page` (API and WebSocket still go to the real backend). */
+export async function useBaseSpa(page: Page): Promise<void> {
+  const dist = baseSpaDist();
+  await page.route(
+    (url) => !/^\/(api|ws)(\/|$)/.test(url.pathname),
+    async (route) => {
+      const p = new URL(route.request().url()).pathname;
+      const file = join(dist, decodeURIComponent(p));
+      const isFile = p !== '/' && existsSync(file) && extname(file) !== '';
+      const target = isFile ? file : join(dist, 'index.html');
+      await route.fulfill({ status: 200, body: readFileSync(target), contentType: MIME[extname(target)] ?? 'application/octet-stream' });
+    },
+  );
+}
+
+/** Visible texts, link targets and control names of the page body in document order (times folded). */
+export async function bodyDump(page: Page, exclude: string[] = [], root = 'main'): Promise<string[]> {
+  return page.locator(root).first().evaluate((main, excl) => {
+    const out: string[] = [];
+    // an excluded element takes its whole card (<section>) with it
+    const skip = new Set(excl.flatMap((sel) => [...main.querySelectorAll(sel)].map((e) => e.closest('section') ?? e)));
+    const fold = (t: string) => t.replace(/\d{1,2}:\d{2}(:\d{2})?/g, '<t>').replace(/\d+(\.\d+)?\s?(ms|s|m|h|d|sec|min)\b/g, '<dur>');
+    const walk = (el: Element) => {
+      if (skip.has(el)) return;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      if (el.tagName === 'A') out.push(`a:${el.getAttribute('href')}`);
+      if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'switch' || el.getAttribute('role') === 'tab')
+        out.push(`${el.tagName.toLowerCase()}[${el.getAttribute('role') ?? ''}]:${el.getAttribute('aria-label') ?? ''}:${el.getAttribute('aria-checked') ?? el.getAttribute('aria-selected') ?? ''}`);
+      if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') out.push(`${el.tagName.toLowerCase()}:${(el as HTMLInputElement).name || el.getAttribute('aria-label') || ''}`);
+      for (const n of el.childNodes) {
+        if (n.nodeType === 3) {
+          const t = fold((n.textContent ?? '').replace(/\s+/g, ' ').trim());
+          if (t) out.push(t);
+        } else if (n.nodeType === 1) walk(n as Element);
+      }
+    };
+    walk(main);
+    return out;
+  }, exclude);
+}

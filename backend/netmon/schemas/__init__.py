@@ -13,6 +13,7 @@ from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
+from netmon.schemas.infra_settings import InfraSettingsPut  # [dash-D1] D1-B9
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
 from netmon.schemas.noise import (  # noqa: F401 - re-exported
     BulkEventNoiseIn,
@@ -173,7 +174,7 @@ class SnmpIn(_In):
 # ---------------------------------------------------------------- [2b-1] dependencies
 class DependencyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["inherit", "none", "device"]
+    mode: Literal["inherit", "none", "device", "infra"]  # [infra-S1] infra: the VM's host
     device_id: int | None = None
     sensor_id: int | None = None
 
@@ -276,6 +277,9 @@ def _if_indexes(v: list[int] | None) -> list[int] | None:
     return sorted(set(v))
 
 
+InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]  # [infra-F0]
+
+
 class DeviceCreate(_In):
     group_id: int
     name: str = Field(min_length=1, max_length=128)
@@ -298,6 +302,7 @@ class DeviceCreate(_In):
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] null = a network device
 
     _h = field_validator("host")(lambda cls, v: _host(v))
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
@@ -325,6 +330,7 @@ class DevicePatch(_In):
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] omitted = unchanged, null = clear
 
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
     _nex = field_validator("newdev_excluded_ports")(lambda cls, v: _if_indexes(v))
@@ -724,6 +730,7 @@ class SettingsPut(
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
     GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
+    InfraSettingsPut,  # [dash-D1] / [teams-T] toggles and dashboard limits (D1-B9)
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
@@ -1026,13 +1033,18 @@ class ProfileTestIn(BaseModel):
     host: str | None = Field(default=None, max_length=255)
     credentials: dict[str, Any] | None = None  # partial, merged over the stored profile
     driver: str | None = Field(default=None, max_length=64)  # SSH only
+    path: str | None = Field(default=None, max_length=512)  # [infra-F0] http_api only
+    port: int | None = Field(default=None, ge=1, le=65535)  # [infra-F0] IT-X16 http_api only
+    instance: str | None = Field(default=None, max_length=128)  # [infra-S5] db only
+    server_device_id: int | None = None  # [infra-S6] psrp only: a member server
 
 
 class ProfileTestNewIn(ProfileTestIn):
     """`POST /api/connection-profiles/test`: a profile not saved yet."""
 
     kind: str = Field(min_length=1, max_length=32)
-    credentials: dict[str, Any]  # type: ignore[assignment]
+    # required, except [infra-S3] kind `winrm` with `device_id`: the device's effective credential
+    credentials: dict[str, Any] | None = None
 
 
 class CopyFromProfileIn(BaseModel):

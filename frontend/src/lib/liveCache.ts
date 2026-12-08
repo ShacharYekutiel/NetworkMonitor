@@ -2,6 +2,13 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { qk } from '../api/endpoints';
 import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
+import { qkStorage } from '../api/infraStorage';
+import { qkServers } from '../api/infraServers';
+import { qkClusters } from '../api/infraClusters';
+import { qkSql } from '../api/infraSql';
+import { qkExchange } from '../api/infraExchange';
+import { qkVsphere } from '../api/infraVsphere';
+import type { Binding, ViewPage } from '../api/infra';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -120,6 +127,31 @@ export function applyLiveMessage(
   msg: WsMessage,
   batch: InvalidationBatcher,
 ): void {
+  // [infra-F0] `infra.collection` (a device's source changed state, e.g. blocked → ok once an
+  // accepted risk lets collection start): the cards that show that state follow it — the
+  // accept answer itself still says "blocked" (QA S2 defect; S1 / S3 had the same gap)
+  // (a frame type, not an i18n key: backticks keep it out of the i18n literal check)
+  if ((msg.type as string) === `infra.collection`) {
+    const c = (msg as unknown as { data?: { device_id?: number; source?: string } }).data;
+    if (c?.source === 'storage_api') batch.add(qkStorage.all);
+    else if (c?.source === 'vsphere') {
+      // the cards only (not the VM list): the sources and each source
+      batch.add(qkVsphere.sources);
+      batch.add([...qkVsphere.all, 'source']);
+    } else if (c?.source === 'winrm') {
+      if (typeof c.device_id === 'number') batch.add(qkServers.host(c.device_id));
+      batch.add([...qkServers.all, 'list']);
+      // [infra-S4] a cluster device's state follows its serving node ("via node")
+      batch.add(qkClusters.all);
+    } else if (c?.source === 'ldap' || c?.source === 'psrp') {
+      // [infra-S6] the organisation cards (option A / B collection state)
+      batch.add(qkExchange.all);
+    } else if (c?.source === 'db') {
+      // [infra-S5] the instance cards (blocked → ok after an accepted risk)
+      batch.add(qkSql.all);
+    }
+    return;
+  }
   switch (msg.type) {
     case 'sensor.update': {
       // [2b-3] event sensors: their conditions change with the status/message.
@@ -134,6 +166,7 @@ export function applyLiveMessage(
             : s.acknowledgement,
         status: d.status,
         status_message: d.status_message,
+        status_message_l10n: d.status_message_l10n ?? null,
         last_check_at: d.last_check_at,
         last_status_change_at: d.status_changed ? msg.ts : s.last_status_change_at,
         channels: s.channels.map((c) => {
@@ -148,6 +181,7 @@ export function applyLiveMessage(
         return patchTreeSensor(old, d.id, {
           status: d.status,
           status_message: d.status_message,
+          status_message_l10n: d.status_message_l10n ?? null,
           last_check_at: d.last_check_at,
           ...(d.acknowledged !== undefined ? { acknowledged: d.acknowledged } : {}),
         });
@@ -169,6 +203,8 @@ export function applyLiveMessage(
       });
       batch.add(['history', d.id]);
       if (d.status_changed) batch.add(qk.dashboard);
+      // ontap-views: the Views tab's rows carry the instance sensors' status and channel values
+      scheduleViewRefetch(qc, d.device_id);
       break;
     }
     case 'event.created': {
@@ -348,6 +384,44 @@ export function applyLiveMessage(
       if (entity === 'config_backup') {
         batch.add(qk3.deviceConfig(id));
         batch.add(['config-backups']);
+        break;
+      }
+      // [infra-S2] a storage source changed (one frame per binding, `id` = binding id; after a
+      // check, accept, withdraw, bind or unbind): the cluster cards and the tree's warning marks
+      if ((entity as string) === 'infra_storage_source') {
+        batch.add(qkStorage.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S1] a vCenter source changed (check, accept, withdraw, …; `id` = binding id)
+      if ((entity as string) === 'infra_vsphere_source') {
+        batch.add(qkVsphere.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
+      if ((entity as string) === 'infra_cluster_source') {
+        batch.add(qkClusters.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S6] an Exchange organisation changed (`id` = binding id; members, opt-in, privileges)
+      if ((entity as string) === 'infra_exchange_org') {
+        batch.add(qkExchange.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S5] a SQL Server source changed (`id` = binding id; check, accept, withdraw, AG device)
+      if ((entity as string) === 'infra_sql_source') {
+        batch.add(qkSql.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S3] a Windows host changed (`id` = device id): its card and the servers list
+      if ((entity as string) === 'infra_winrm_host') {
+        batch.add(qkServers.host(id));
+        batch.add([...qkServers.all, 'list']);
+        batch.add(qk.tree);
         break;
       }
       // Settings (time zone, default language) are public: refetch them if announced.
@@ -650,6 +724,68 @@ export function applyPortsUpdated(
     void qc.invalidateQueries({ queryKey: ['port-detail'], refetchType: 'none' });
     scheduleArpRefetch(qc);
   }
+}
+
+/**
+ * ontap-views: delay of the refetch of a device's view tables after a `sensor.update` of that
+ * device. One collection writes its instance sensors in a few batches within about a second
+ * (e.g. 40 volume sensors at their first evaluation after a bind), so a burst ends in one request
+ * per open table instead of one per frame.
+ */
+export const VIEW_REFETCH_MS = 2_000;
+const viewTimers = new WeakMap<
+  QueryClient,
+  { timer: ReturnType<typeof setTimeout>; devices: Set<number> }
+>();
+
+/**
+ * The cached view pages (`['infra', 'view', bindingId, …]`) of a device: its bindings from the
+ * cached binding list (`['infra', 'bindings', deviceId]`, the Views tab's own source), plus any
+ * page whose rows belong to the device (a page fetched without that list, e.g. a card's table).
+ */
+export function deviceViewKeys(qc: QueryClient, deviceIds: Set<number>): QueryKey[] {
+  const bindingIds = new Set<number>();
+  for (const id of deviceIds)
+    for (const b of qc.getQueryData<{ items: Binding[] }>(['infra', 'bindings', id])?.items ?? [])
+      bindingIds.add(b.id);
+  const keys: QueryKey[] = [];
+  for (const [key, page] of qc.getQueriesData<ViewPage>({ queryKey: ['infra', 'view'] })) {
+    const bid = key[2];
+    if (
+      (typeof bid === 'number' && bindingIds.has(bid)) ||
+      page?.rows?.some((r) => deviceIds.has(r.device_id))
+    )
+      keys.push(key);
+  }
+  return keys;
+}
+
+/**
+ * ontap-views: a `sensor.update` of a device marks its view tables stale, VIEW_REFETCH_MS after
+ * the first frame of a burst (later frames of any device join it). Only open tables (active
+ * observers) refetch; closed ones refetch when they mount. Without it a table stayed on the
+ * page read at bind time — instance sensors still "unknown", channel cells empty — until a reload.
+ */
+export function scheduleViewRefetch(qc: QueryClient, deviceId: number): void {
+  const pending = viewTimers.get(qc);
+  if (pending) {
+    pending.devices.add(deviceId);
+    return;
+  }
+  const devices = new Set([deviceId]);
+  const timer = setTimeout(() => {
+    viewTimers.delete(qc);
+    for (const key of deviceViewKeys(qc, devices))
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+  }, VIEW_REFETCH_MS);
+  viewTimers.set(qc, { timer, devices });
+}
+
+/** Cancels a pending view refetch (socket stopped / tests). */
+export function cancelViewRefetch(qc: QueryClient): void {
+  const p = viewTimers.get(qc);
+  if (p) clearTimeout(p.timer);
+  viewTimers.delete(qc);
 }
 
 /** [2b-2] Delay of the refetch of open ports views after an ARP source's run. */

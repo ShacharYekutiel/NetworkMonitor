@@ -1,0 +1,2361 @@
+[
+  {
+    "id": "exchange_endpoints",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Exchange endpoints",
+      "he": "נקודות קצה של Exchange"
+    },
+    "description": {
+      "en": "Exchange Server from the network: SMTP on 25 and 587 (no mail sent), certificates on 25, 587 and 443 with days left, and OWA, EWS and autodiscover reachability",
+      "he": "‏Exchange Server מהרשת: SMTP ב-25 וב-587 (בלי לשלוח דואר), תעודות ב-25, ב-587 וב-443 עם ימים עד פקיעה, וזמינות OWA,‏ EWS ו-autodiscover"
+    },
+    "verified": false,
+    "verified_note": "Checked against the SMTP sink and the HTTP target simulators only; not yet a real Exchange server",
+    "source": "builtin",
+    "file": "generic/exchange_endpoints.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "http",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["server"]
+    },
+    "coverage_date": null,
+    "supported_versions": [],
+    "best_effort_below": null,
+    "coverage_note": null,
+    "support_phases": [],
+    "maturity": "shipped",
+    "counts": {
+      "params": 2,
+      "queries": 6,
+      "sensors": 6,
+      "instance_sets": 3,
+      "rollups": 0,
+      "views": 0,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "exchange_endpoints",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "probe",
+          "safety_class": "R1",
+          "queries": 3
+        },
+        {
+          "kind": "http_get",
+          "safety_class": "R1",
+          "queries": 3
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "smtp_25",
+          "kind": "probe",
+          "what": "probe smtp :25 (STARTTLS)"
+        },
+        {
+          "query_id": "smtp_587",
+          "kind": "probe",
+          "what": "probe smtp :587 (STARTTLS)"
+        },
+        {
+          "query_id": "tls_443",
+          "kind": "probe",
+          "what": "probe tls_cert :443"
+        },
+        {
+          "query_id": "owa",
+          "kind": "http_get",
+          "what": "HTTPS GET /owa/ (answered)"
+        },
+        {
+          "query_id": "ews",
+          "kind": "http_get",
+          "what": "HTTPS GET /EWS/Exchange.asmx (answered)"
+        },
+        {
+          "query_id": "autodiscover",
+          "kind": "http_get",
+          "what": "HTTPS GET /autodiscover/autodiscover.xml (answered)"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "exchange_org",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Exchange organisation",
+      "he": "ארגון Exchange"
+    },
+    "description": {
+      "en": "Microsoft Exchange organisation from Active Directory: servers, DAGs, mailbox databases with their copies and preferred servers; with the management cmdlets also copy health and server component states",
+      "he": "ארגון ‏Microsoft Exchange מתוך Active Directory: שרתים, DAGs, מסדי תיבות דואר עם העותקים והשרתים המועדפים שלהם; עם פקודות הניהול גם תקינות העותקים ומצב רכיבי השרתים"
+    },
+    "verified": false,
+    "verified_note": "Checked against the LDAP simulator and the PSRP stub's synthetic organisation only; not yet a real Exchange organisation",
+    "source": "builtin",
+    "file": "microsoft/exchange_org.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "ldap",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [">=15.2.2562", ">=15.2,<15.2.2562", ">=15.1,<15.2"],
+    "best_effort_below": "15.1",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle and Exchange Server build numbers pages, read 2026-12-04: only Subscription Edition is in support; 2019 and 2016 ended 2025-10-14 (paid extended updates are not counted)",
+      "he": "דפי מחזור החיים ומספרי הגרסאות של Exchange Server של Microsoft, נקראו 2026-12-04: רק Subscription Edition בתמיכה; התמיכה ב-2019 וב-2016 הסתיימה ב-2025-10-14 (עדכונים מורחבים בתשלום אינם נספרים)"
+    },
+    "support_phases": [
+      {
+        "range": ">=15.2.2562",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": null,
+            "counted": true
+          }
+        ],
+        "support_ends": null
+      },
+      {
+        "range": ">=15.2,<15.2.2562",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2025-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2025-10-14"
+      },
+      {
+        "range": ">=15.1,<15.2",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2025-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2025-10-14"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 0,
+      "queries": 10,
+      "sensors": 1,
+      "instance_sets": 9,
+      "rollups": 3,
+      "views": 4,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "exchange_org",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "ldap_read",
+          "safety_class": "R1",
+          "queries": 5
+        },
+        {
+          "kind": "mgmt_cmdlet",
+          "safety_class": "R2",
+          "queries": 5
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "org",
+          "kind": "ldap_read",
+          "what": "LDAP configuration/msExchOrganizationContainer (one; name, objectGUID)"
+        },
+        {
+          "query_id": "servers",
+          "kind": "ldap_read",
+          "what": "LDAP configuration/msExchExchangeServer (sub; name, networkAddress, serialNumber …)"
+        },
+        {
+          "query_id": "dags",
+          "kind": "ldap_read",
+          "what": "LDAP configuration/msExchMDBAvailabilityGroup (sub; name, msExchMDBAvailabilityGroupIPv4Addresses, objectGUID)"
+        },
+        {
+          "query_id": "databases",
+          "kind": "ldap_read",
+          "what": "LDAP configuration/msExchPrivateMDB (sub; name, msExchOwningServer, msExchMasterServerOrAvailabilityGroup …)"
+        },
+        {
+          "query_id": "db_copies",
+          "kind": "ldap_read",
+          "what": "LDAP configuration/msExchMDBCopy (sub; name, msExchHostServerLink, msExchActivationPreference)"
+        },
+        {
+          "query_id": "copy_status",
+          "kind": "mgmt_cmdlet",
+          "what": "management cmdlet exchange.copy_status (Get-MailboxDatabaseCopyStatus)"
+        },
+        {
+          "query_id": "database_status",
+          "kind": "mgmt_cmdlet",
+          "what": "management cmdlet exchange.database_status (Get-MailboxDatabase)"
+        },
+        {
+          "query_id": "component_state",
+          "kind": "mgmt_cmdlet",
+          "what": "management cmdlet exchange.component_state (Get-ServerComponentState)"
+        },
+        {
+          "query_id": "cmdlet_queues",
+          "kind": "mgmt_cmdlet",
+          "what": "management cmdlet exchange.queues (Get-Queue)"
+        },
+        {
+          "query_id": "certificates",
+          "kind": "mgmt_cmdlet",
+          "what": "management cmdlet exchange.certificates (Get-ExchangeCertificate)"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [
+        "exchange.copy_status",
+        "exchange.database_status",
+        "exchange.component_state",
+        "exchange.queues",
+        "exchange.certificates"
+      ],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": [
+        "reads with an operation that is read-only only through the account's rights (safety class R2): use a least-privilege account",
+        "not verified on real equipment"
+      ]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "exchange_server",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Exchange server",
+      "he": "שרת Exchange"
+    },
+    "description": {
+      "en": "Microsoft Exchange Server over WinRM: version, Exchange services, transport queues, database copy and replay queues, mounted databases and Exchange errors in the Application log",
+      "he": "‏Microsoft Exchange Server דרך WinRM: גרסה, שירותי Exchange, תורי שליחה, תורי העתקה והחלה של עותקי מסדים, מסדים מחוברים ושגיאות Exchange ביומן Application"
+    },
+    "verified": false,
+    "verified_note": "Checked against the WS-Man simulator's synthetic Exchange overlays only; not yet a real Exchange server",
+    "source": "builtin",
+    "file": "microsoft/exchange_server.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "winrm",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["server"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [">=15.2.2562", ">=15.2,<15.2.2562", ">=15.1,<15.2"],
+    "best_effort_below": "15.1",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle and Exchange Server build numbers pages, read 2026-12-04: only Subscription Edition is in support; 2019 and 2016 ended 2025-10-14 (paid extended updates are not counted)",
+      "he": "דפי מחזור החיים ומספרי הגרסאות של Exchange Server של Microsoft, נקראו 2026-12-04: רק Subscription Edition בתמיכה; התמיכה ב-2019 וב-2016 הסתיימה ב-2025-10-14 (עדכונים מורחבים בתשלום אינם נספרים)"
+    },
+    "support_phases": [
+      {
+        "range": ">=15.2.2562",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": null,
+            "counted": true
+          }
+        ],
+        "support_ends": null
+      },
+      {
+        "range": ">=15.2,<15.2.2562",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2025-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2025-10-14"
+      },
+      {
+        "range": ">=15.1,<15.2",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2025-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2025-10-14"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 3,
+      "queries": 6,
+      "sensors": 3,
+      "instance_sets": 3,
+      "rollups": 1,
+      "views": 2,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "exchange_server",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "wmi_method_read",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "service_state",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "perf_counter",
+          "safety_class": "R1",
+          "queries": 3
+        },
+        {
+          "kind": "event_log",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "exch_setup",
+          "kind": "wmi_method_read",
+          "what": "Registry: Exchange Server setup version (MsiProductMajor … MsiBuildMinor)"
+        },
+        {
+          "query_id": "exch_services",
+          "kind": "service_state",
+          "what": "Windows services: 25 named services (name, state, start mode) [variant 1: >=15.2.2562]"
+        },
+        {
+          "query_id": "exch_services",
+          "kind": "service_state",
+          "what": "Windows services: 25 named services (name, state, start mode) [variant 2: >=15.2,<15.2.2562]"
+        },
+        {
+          "query_id": "exch_services",
+          "kind": "service_state",
+          "what": "Windows services: 24 named services (name, state, start mode) [variant 3: >=15.1,<15.2]"
+        },
+        {
+          "query_id": "transport_queues",
+          "kind": "perf_counter",
+          "what": "Performance counters MSExchangeTransportQueues MSExchangeTransportQueues (AggregateDeliveryQueueLengthAllQueues, SubmissionQueueLength, UnreachableQueueLength …; all instances) [variant 1: >=15.1]"
+        },
+        {
+          "query_id": "replication",
+          "kind": "perf_counter",
+          "what": "Performance counters MSExchangeReplication MSExchangeReplication (CopyQueueLength, ReplayQueueLength; all instances) [variant 1: >=15.1]"
+        },
+        {
+          "query_id": "mounted",
+          "kind": "perf_counter",
+          "what": "Performance counters MSExchangeActiveManager MSExchangeActiveManager (DatabaseMounted; all instances) [variant 1: >=15.2]"
+        },
+        {
+          "query_id": "mounted",
+          "kind": "perf_counter",
+          "what": "Performance counters MSExchangeIS MSExchangeISStore (ActiveMailboxes; all instances) [variant 2: >=15.1,<15.2]"
+        },
+        {
+          "query_id": "exch_events",
+          "kind": "event_log",
+          "what": "Event log Application (error, warning; 14 sources; since the last record) [variant 1: >=15.1]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": ["registry.exchange_setup"],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "http_paths",
+    "schema": 2,
+    "version": 2,
+    "vendor": null,
+    "name": {
+      "en": "Web addresses",
+      "he": "כתובות אינטרנט"
+    },
+    "description": {
+      "en": "HTTP or HTTPS checks of the paths you list on this server: expected status, an optional keyword in the page, response time",
+      "he": "בדיקות HTTP או HTTPS של הנתיבים שתבחרו בשרת הזה: קוד המצב הצפוי, מילת מפתח אופציונלית בדף וזמן התגובה"
+    },
+    "verified": true,
+    "verified_note": "No vendor objects: plain HTTP GET requests to paths the user lists",
+    "source": "builtin",
+    "file": "generic/http_paths.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "http",
+      "feature": "infra_servers"
+    },
+    "applies_to": {
+      "infra_kind": ["server", "service"]
+    },
+    "coverage_date": null,
+    "supported_versions": [],
+    "best_effort_below": null,
+    "coverage_note": null,
+    "support_phases": [],
+    "maturity": "shipped",
+    "counts": {
+      "params": 1,
+      "queries": 1,
+      "sensors": 1,
+      "instance_sets": 0,
+      "rollups": 0,
+      "views": 0,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "http_paths",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "http_get",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "path",
+          "kind": "http_get",
+          "what": "{ITEM: SCHEME} GET :{param: None}{item: path} (keyword)"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_servers"],
+      "warnings": []
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "mssql_ag",
+    "schema": 2,
+    "version": 1,
+    "vendor": "microsoft",
+    "name": {
+      "en": "SQL Server availability group",
+      "he": "קבוצת זמינות של SQL Server"
+    },
+    "description": {
+      "en": "An Always On availability group as a service device: its replicas and databases, assembled from the replicas' own SQL Server instance bindings (nothing is read through the listener)",
+      "he": "קבוצת זמינות Always On כהתקן שירות: העותקים ומסדי הנתונים שלה, מורכבים מהקישורים של מופעי SQL Server של העותקים עצמם (דבר אינו נקרא דרך המאזין)"
+    },
+    "verified": false,
+    "verified_note": "Reads nothing: the availability group's views come from its replicas' bindings",
+    "source": "builtin",
+    "file": "microsoft/mssql_ag.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "db",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": null,
+    "supported_versions": [],
+    "best_effort_below": null,
+    "coverage_note": null,
+    "support_phases": [],
+    "maturity": "shipped",
+    "counts": {
+      "params": 2,
+      "queries": 0,
+      "sensors": 0,
+      "instance_sets": 0,
+      "rollups": 0,
+      "views": 0,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "mssql_ag",
+      "schema": 2,
+      "version": 1,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [],
+      "reads": [],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "mssql_instance",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "SQL Server instance",
+      "he": "מופע SQL Server"
+    },
+    "description": {
+      "en": "Microsoft SQL Server: databases (state, recovery model, log use, size and days to full, backup ages), Agent jobs whose last run failed, blocked sessions, long transactions, performance counters, services and Always On availability groups",
+      "he": "‏Microsoft SQL Server: מסדי נתונים (מצב, מודל שחזור, ניצול יומן, גודל וימים עד מילוי, גיל גיבויים), משימות Agent שהריצה האחרונה שלהן נכשלה, הפעלות חסומות, טרנזקציות ארוכות, מוני ביצועים, שירותים וקבוצות זמינות Always On"
+    },
+    "verified": false,
+    "verified_note": "Checked against the TDS stub's synthetic fixtures only; not yet a real SQL Server",
+    "source": "builtin",
+    "file": "microsoft/mssql_instance.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "db",
+      "feature": "infra_applications"
+    },
+    "applies_to": null,
+    "coverage_date": "2026-12-04",
+    "supported_versions": [
+      ">=17.0,<18.0",
+      ">=16.0,<17.0",
+      ">=15.0,<16.0",
+      ">=14.0,<15.0",
+      ">=13.0,<14.0"
+    ],
+    "best_effort_below": "13.0",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle pages read 2026-12-02 (design § 12); paid Extended Security Updates are not counted. Linux editions follow the same table; Azure SQL is out of scope (read best effort)",
+      "he": "דפי מחזור החיים של Microsoft נקראו ב-2026-12-02 (עיצוב § 12); עדכוני אבטחה מורחבים בתשלום אינם נספרים. מהדורות Linux עוקבות אחרי אותה טבלה; Azure SQL מחוץ לתחום (נקרא במיטב המאמץ)"
+    },
+    "support_phases": [
+      {
+        "range": ">=17.0,<18.0",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2031-01-06",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2036-01-06",
+            "counted": true
+          }
+        ],
+        "support_ends": "2036-01-06"
+      },
+      {
+        "range": ">=16.0,<17.0",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2028-01-11",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2033-01-11",
+            "counted": true
+          }
+        ],
+        "support_ends": "2033-01-11"
+      },
+      {
+        "range": ">=15.0,<16.0",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2025-02-28",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2030-01-08",
+            "counted": true
+          }
+        ],
+        "support_ends": "2030-01-08"
+      },
+      {
+        "range": ">=14.0,<15.0",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2022-10-11",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2027-10-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-10-12"
+      },
+      {
+        "range": ">=13.0,<14.0",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2026-07-14",
+            "counted": true
+          },
+          {
+            "phase": "paid_esu",
+            "ends": "2029-07-17",
+            "counted": false
+          }
+        ],
+        "support_ends": "2026-07-14"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 7,
+      "queries": 11,
+      "sensors": 2,
+      "instance_sets": 8,
+      "rollups": 7,
+      "views": 6,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "mssql_instance",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "sql_query",
+          "safety_class": "R2",
+          "queries": 11
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "about",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT CAST (SERVERPROPERTY (?) AS nvarchar (?)) AS product_ …"
+        },
+        {
+          "query_id": "host",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT host_platform, host_distribution, host_release FROM s … [variant 1: >=14.0]"
+        },
+        {
+          "query_id": "databases",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT d.name, d.database_id, d.state_desc, d.recovery_model … [variant 1: >=13.0.5026]"
+        },
+        {
+          "query_id": "databases",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT d.name, d.database_id, d.state_desc, d.recovery_model … [variant 2: >=9.0,<13.0.5026]"
+        },
+        {
+          "query_id": "jobs",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT CONVERT (nvarchar (?), j.job_id) AS job_id, j.name, C … [variant 1: >=9.0]"
+        },
+        {
+          "query_id": "blocking",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT r.session_id, r.blocking_session_id, r.wait_type, r.w …"
+        },
+        {
+          "query_id": "long_tx",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT CONVERT (nvarchar (?), t.transaction_id) AS transacti …"
+        },
+        {
+          "query_id": "perf",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT MAX (CASE WHEN pc.counter_name = ? AND pc.object_name …"
+        },
+        {
+          "query_id": "services",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT servicename, status_desc, startup_type_desc FROM sys. … [variant 1: >=10.50]"
+        },
+        {
+          "query_id": "ag_replicas",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT ag.name + ? + ar.replica_server_name AS replica_key, … [variant 1: >=11.0]"
+        },
+        {
+          "query_id": "ag_databases",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT ag.name + ? + DB_NAME (drs.database_id) + ? + ar.repl … [variant 1: >=11.0]"
+        },
+        {
+          "query_id": "ag_listeners",
+          "kind": "sql_query",
+          "what": "SQL (mssql) — SELECT ag.name AS ag_name, l.dns_name, l.port FROM sys.avail … [variant 1: >=11.0]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 12,
+      "features_required": ["infra_applications"],
+      "warnings": [
+        "reads with an operation that is read-only only through the account's rights (safety class R2): use a least-privilege account",
+        "12 SQL statement(s): needs the setting infra_user_sql_allowed in a user template",
+        "not verified on real equipment"
+      ]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "netapp_ontap",
+    "schema": 2,
+    "version": 2,
+    "vendor": "netapp",
+    "name": {
+      "en": "NetApp ONTAP cluster",
+      "he": "אשכול NetApp ONTAP"
+    },
+    "description": {
+      "en": "ONTAP cluster over REST: nodes and HA, local tiers, volumes, LUNs, disks, SVMs, ports, LIFs, SnapMirror, EMS events",
+      "he": "אשכול ONTAP דרך REST: צמתים ו-HA, שכבות מקומיות, volumes, LUNs, דיסקים, SVMs, פורטים, LIFs, SnapMirror, אירועי EMS"
+    },
+    "verified": false,
+    "verified_note": "Checked against the ONTAP REST mock (synthetic fixtures) only; not yet against a real cluster",
+    "source": "builtin",
+    "file": "netapp/netapp_ontap.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "storage_api",
+      "feature": "infra_storage"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": "2026-12-03",
+    "supported_versions": [
+      ">=9.19.1,<9.20",
+      ">=9.18.1,<9.19",
+      ">=9.17.1,<9.18",
+      ">=9.16.1,<9.17",
+      ">=9.15.1,<9.16",
+      ">=9.14.1,<9.15",
+      ">=9.13.1,<9.14",
+      ">=9.12.1,<9.13",
+      ">=9.11.1,<9.12",
+      ">=9.10.1,<9.11",
+      ">=9.9.1,<9.10",
+      ">=9.8,<9.9",
+      ">=9.7,<9.8",
+      ">=9.6,<9.7"
+    ],
+    "best_effort_below": "9.6",
+    "coverage_note": {
+      "en": "Dates from NetApp's support-dates knowledge-base article, read 2026-12-03; re-checked at every template version",
+      "he": "התאריכים ממאמר תאריכי התמיכה במאגר הידע של NetApp, נקרא 2026-12-03; נבדקים מחדש בכל גרסת תבנית"
+    },
+    "support_phases": [
+      {
+        "range": ">=9.19.1,<9.20",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2029-07-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2031-07-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2034-07-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2031-07-31"
+      },
+      {
+        "range": ">=9.18.1,<9.19",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2029-01-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2031-01-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2034-01-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2031-01-31"
+      },
+      {
+        "range": ">=9.17.1,<9.18",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2028-09-30",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2030-09-30",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2033-09-30",
+            "counted": false
+          }
+        ],
+        "support_ends": "2030-09-30"
+      },
+      {
+        "range": ">=9.16.1,<9.17",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2028-02-26",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2030-01-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2033-01-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2030-01-31"
+      },
+      {
+        "range": ">=9.15.1,<9.16",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2027-07-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2029-07-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2032-07-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2029-07-31"
+      },
+      {
+        "range": ">=9.14.1,<9.15",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2027-01-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2029-01-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2032-01-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2029-01-31"
+      },
+      {
+        "range": ">=9.13.1,<9.14",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2026-06-30",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2028-06-30",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2031-06-30",
+            "counted": false
+          }
+        ],
+        "support_ends": "2028-06-30"
+      },
+      {
+        "range": ">=9.12.1,<9.13",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2026-02-28",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2028-02-28",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2031-02-28",
+            "counted": false
+          }
+        ],
+        "support_ends": "2028-02-28"
+      },
+      {
+        "range": ">=9.11.1,<9.12",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2025-07-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2027-07-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2030-07-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2027-07-31"
+      },
+      {
+        "range": ">=9.10.1,<9.11",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2025-01-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2027-01-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2030-01-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2027-01-31"
+      },
+      {
+        "range": ">=9.9.1,<9.10",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2024-06-30",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2026-06-30",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2029-06-30",
+            "counted": false
+          }
+        ],
+        "support_ends": "2026-06-30"
+      },
+      {
+        "range": ">=9.8,<9.9",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2023-12-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2025-12-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2028-12-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2025-12-31"
+      },
+      {
+        "range": ">=9.7,<9.8",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2023-07-31",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2025-07-31",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2028-07-31",
+            "counted": false
+          }
+        ],
+        "support_ends": "2025-07-31"
+      },
+      {
+        "range": ">=9.6,<9.7",
+        "phases": [
+          {
+            "phase": "full",
+            "ends": "2022-06-30",
+            "counted": true
+          },
+          {
+            "phase": "limited",
+            "ends": "2024-06-30",
+            "counted": true
+          },
+          {
+            "phase": "self_service",
+            "ends": "2027-06-30",
+            "counted": false
+          }
+        ],
+        "support_ends": "2024-06-30"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 3,
+      "queries": 14,
+      "sensors": 3,
+      "instance_sets": 11,
+      "rollups": 13,
+      "views": 10,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "netapp_ontap",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "rest_get",
+          "safety_class": "R1",
+          "queries": 14
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "about",
+          "kind": "rest_get",
+          "what": "REST GET /api/cluster (name, uuid, version.full …)"
+        },
+        {
+          "query_id": "nodes",
+          "kind": "rest_get",
+          "what": "REST GET /api/cluster/nodes (name, uuid, state …; paged)"
+        },
+        {
+          "query_id": "takeover_check",
+          "kind": "rest_get",
+          "what": "REST GET /api/cluster/nodes (name, uuid, ha.takeover_check.takeover_possible; paged)"
+        },
+        {
+          "query_id": "node_health",
+          "kind": "rest_get",
+          "what": "REST GET /api/cluster/nodes (name, uuid, controller.over_temperature …; paged)"
+        },
+        {
+          "query_id": "aggregates",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/aggregates (name, uuid, state …; paged) [variant 1: >=9.10.1]"
+        },
+        {
+          "query_id": "aggregates",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/aggregates (name, uuid, state …; paged) [variant 2: >=9.6]"
+        },
+        {
+          "query_id": "volumes",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/volumes (name, uuid, svm.name …; paged) [variant 1: >=9.10.1]"
+        },
+        {
+          "query_id": "volumes",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/volumes (name, uuid, svm.name …; paged) [variant 2: >=9.6]"
+        },
+        {
+          "query_id": "luns",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/luns (name, uuid, svm.name …; paged)"
+        },
+        {
+          "query_id": "disks",
+          "kind": "rest_get",
+          "what": "REST GET /api/storage/disks (name, state, container_type …; paged)"
+        },
+        {
+          "query_id": "svms",
+          "kind": "rest_get",
+          "what": "REST GET /api/svm/svms (name, uuid, state …; paged)"
+        },
+        {
+          "query_id": "ports",
+          "kind": "rest_get",
+          "what": "REST GET /api/network/ethernet/ports (name, uuid, node.name …; paged)"
+        },
+        {
+          "query_id": "lifs",
+          "kind": "rest_get",
+          "what": "REST GET /api/network/ip/interfaces (name, uuid, svm.name …; paged)"
+        },
+        {
+          "query_id": "snapmirror",
+          "kind": "rest_get",
+          "what": "REST GET /api/snapmirror/relationships (uuid, source.path, destination.path …; paged)"
+        },
+        {
+          "query_id": "ems",
+          "kind": "rest_get",
+          "what": "REST GET /api/support/ems/events (index, time, node.name …; paged)"
+        },
+        {
+          "query_id": "cluster_perf",
+          "kind": "rest_get",
+          "what": "REST GET /api/cluster (metric.iops.total, metric.latency.total, metric.throughput.total …) [variant 1: >=9.10.1]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_storage"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "sharepoint_farm",
+    "schema": 2,
+    "version": 1,
+    "vendor": "microsoft",
+    "name": {
+      "en": "SharePoint farm",
+      "he": "חוות SharePoint"
+    },
+    "description": {
+      "en": "A SharePoint farm: web applications through the published address and on each server (status, response time, SharePoint health score), their certificates, member servers and content databases",
+      "he": "חוות SharePoint: יישומי אינטרנט דרך הכתובת המפורסמת ובכל שרת (מצב, זמן תגובה, ציון העומס של SharePoint), האישורים שלהם, שרתי החווה ומסדי התוכן"
+    },
+    "verified": false,
+    "verified_note": "Checked against the SharePoint HTTP mock only; which headers SharePoint sends with a 401 / 302 is unverified",
+    "source": "builtin",
+    "file": "microsoft/sharepoint_farm.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "http",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": null,
+    "supported_versions": [],
+    "best_effort_below": null,
+    "coverage_note": null,
+    "support_phases": [],
+    "maturity": "shipped",
+    "counts": {
+      "params": 3,
+      "queries": 3,
+      "sensors": 2,
+      "instance_sets": 1,
+      "rollups": 1,
+      "views": 5,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "sharepoint_farm",
+      "schema": 2,
+      "version": 1,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "http_get",
+          "safety_class": "R1",
+          "queries": 2
+        },
+        {
+          "kind": "probe",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "web_app",
+          "kind": "http_get",
+          "what": "{ITEM: SCHEME} GET :{param: None}{item: path} (keyword, health_score, sp_version, server_ms)"
+        },
+        {
+          "query_id": "web_app_members",
+          "kind": "http_get",
+          "what": "{ITEM: SCHEME} GET :{param: None}{item: path} (health_score)"
+        },
+        {
+          "query_id": "web_app_cert",
+          "kind": "probe",
+          "what": "probe tls_cert"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "sharepoint_server",
+    "schema": 2,
+    "version": 1,
+    "vendor": "microsoft",
+    "name": {
+      "en": "SharePoint server",
+      "he": "שרת SharePoint"
+    },
+    "description": {
+      "en": "Microsoft SharePoint Server over WinRM: version, server role and farm identity, SharePoint and IIS services, application pools, IIS sites, ASP.NET and SharePoint counters, SharePoint errors in the Application log",
+      "he": "‏Microsoft SharePoint Server דרך WinRM: גרסה, תפקיד השרת וזהות החווה, שירותי SharePoint ו-IIS, מאגרי יישומים, אתרי IIS, מוני ASP.NET ו-SharePoint, שגיאות SharePoint ביומן Application"
+    },
+    "verified": false,
+    "verified_note": "Checked against the WS-Man simulator's synthetic SharePoint overlays only; not yet a real SharePoint server",
+    "source": "builtin",
+    "file": "microsoft/sharepoint_server.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "winrm",
+      "feature": "infra_applications"
+    },
+    "applies_to": {
+      "infra_kind": ["server"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [">=16.0.14000", ">=16.0.10000,<16.0.14000", ">=16.0.4000,<16.0.10000"],
+    "best_effort_below": "16.0.4000",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle (2026-12-02) and the SharePoint updates page (2026-11-10, read 2026-12-04): Subscription Edition is in support; 2019 and 2016 ended 2026-07-14 (later updates are not counted)",
+      "he": "מחזור החיים של Microsoft (2026-12-02) ודף עדכוני SharePoint ‏(2026-11-10, נקרא 2026-12-04): ‏Subscription Edition בתמיכה; התמיכה ב-2019 וב-2016 הסתיימה ב-2026-07-14 (עדכונים מאוחרים יותר אינם נספרים)"
+    },
+    "support_phases": [
+      {
+        "range": ">=16.0.14000",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": null,
+            "counted": true
+          }
+        ],
+        "support_ends": null
+      },
+      {
+        "range": ">=16.0.10000,<16.0.14000",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2026-07-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2026-07-14"
+      },
+      {
+        "range": ">=16.0.4000,<16.0.10000",
+        "phases": [
+          {
+            "phase": "extended",
+            "ends": "2026-07-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2026-07-14"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 0,
+      "queries": 7,
+      "sensors": 3,
+      "instance_sets": 4,
+      "rollups": 3,
+      "views": 4,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "sharepoint_server",
+      "schema": 2,
+      "version": 1,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "wmi_method_read",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "service_state",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "perf_counter",
+          "safety_class": "R1",
+          "queries": 4
+        },
+        {
+          "kind": "event_log",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "sp_setup",
+          "kind": "wmi_method_read",
+          "what": "Registry: SharePoint Server version, server role and farm identity (ConfigDb Id)"
+        },
+        {
+          "query_id": "sp_services",
+          "kind": "service_state",
+          "what": "Windows services: 11 named services (name, state, start mode) [variant 1: >=16.0.14000]"
+        },
+        {
+          "query_id": "sp_services",
+          "kind": "service_state",
+          "what": "Windows services: 12 named services (name, state, start mode) [variant 2: >=16.0.10000,<16.0.14000]"
+        },
+        {
+          "query_id": "sp_services",
+          "kind": "service_state",
+          "what": "Windows services: 12 named services (name, state, start mode) [variant 3: >=16.0.4000,<16.0.10000]"
+        },
+        {
+          "query_id": "app_pools",
+          "kind": "perf_counter",
+          "what": "Performance counters APPPOOLCountersProvider APPPOOLWAS (CurrentApplicationPoolState, CurrentApplicationPoolUptime, TotalWorkerProcessFailures …; all instances, raw) [variant 1: >=16.0.4000]"
+        },
+        {
+          "query_id": "iis_sites",
+          "kind": "perf_counter",
+          "what": "Performance counters W3SVC WebService (CurrentConnections, ServiceUptime; all instances) [variant 1: >=16.0.4000]"
+        },
+        {
+          "query_id": "aspnet",
+          "kind": "perf_counter",
+          "what": "Performance counters ASPNET ASPNET (RequestsQueued, RequestsRejected, RequestWaitTime …; all instances) [variant 1: >=16.0.4000]"
+        },
+        {
+          "query_id": "sp_counters",
+          "kind": "perf_counter",
+          "what": "Performance counters SharePointFoundation SharePointFoundation (ExecutingTimePageRequest, ExecutingSqlQueries, ActiveThreads; all instances) [variant 1: >=16.0.4000]"
+        },
+        {
+          "query_id": "sp_events",
+          "kind": "event_log",
+          "what": "Event log Application (error, warning; 5 sources; since the last record) [variant 1: >=16.0.14000]"
+        },
+        {
+          "query_id": "sp_events",
+          "kind": "event_log",
+          "what": "Event log Application (error, warning; 5 sources; since the last record) [variant 2: >=16.0.10000,<16.0.14000]"
+        },
+        {
+          "query_id": "sp_events",
+          "kind": "event_log",
+          "what": "Event log Application (error, warning; 5 sources; since the last record) [variant 3: >=16.0.4000,<16.0.10000]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": ["registry.sharepoint_setup"],
+      "user_sql": 0,
+      "features_required": ["infra_applications"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "vmware_esxi_host",
+    "schema": 2,
+    "version": 1,
+    "vendor": "vmware",
+    "name": {
+      "en": "VMware ESXi host",
+      "he": "מארח VMware ESXi"
+    },
+    "description": {
+      "en": "ESXi host state, CPU, memory, disk latency, network and hardware health",
+      "he": "מצב מארח ESXi, מעבד, זיכרון, השהיית דיסק, רשת ותקינות חומרה"
+    },
+    "verified": false,
+    "verified_note": "Checked against vcsim only; not yet against a real ESXi host",
+    "source": "builtin",
+    "file": "vmware/vmware_esxi_host.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "vsphere",
+      "feature": "infra_virtualization"
+    },
+    "applies_to": {
+      "infra_kind": ["hypervisor"]
+    },
+    "coverage_date": "2026-12-03",
+    "supported_versions": [">=7.0,<8.0", ">=8.0,<9.0", ">=9.0,<9.1", ">=9.1,<9.2"],
+    "best_effort_below": "7.0",
+    "coverage_note": {
+      "en": "Dates from a secondary source (endoflife.date, read 2026-12-02); not yet checked at the vendor",
+      "he": "התאריכים ממקור משני (endoflife.date, נקרא 2026-12-02); עדיין לא נבדקו מול היצרן"
+    },
+    "support_phases": [
+      {
+        "range": ">=7.0,<8.0",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2025-10-02",
+            "counted": true
+          },
+          {
+            "phase": "technical_guidance",
+            "ends": "2027-04-02",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-04-02"
+      },
+      {
+        "range": ">=8.0,<9.0",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2027-10-11",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-10-11"
+      },
+      {
+        "range": ">=9.0,<9.1",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2027-09-17",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-09-17"
+      },
+      {
+        "range": ">=9.1,<9.2",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2028-08-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2028-08-12"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 0,
+      "queries": 4,
+      "sensors": 5,
+      "instance_sets": 1,
+      "rollups": 1,
+      "views": 2,
+      "dashboards": 0
+    },
+    "safety": {
+      "template_id": "vmware_esxi_host",
+      "schema": 2,
+      "version": 1,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "vsphere",
+          "safety_class": "R1",
+          "queries": 4
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "version",
+          "kind": "vsphere",
+          "what": "vSphere HostSystem properties (summary.config.product.version, summary.config.product.build) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "state",
+          "kind": "vsphere",
+          "what": "vSphere HostSystem properties (runtime.connectionState, runtime.powerState, runtime.inMaintenanceMode, overallStatus, runtime.bootTime) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "perf",
+          "kind": "vsphere",
+          "what": "vSphere realtime performance of HostSystem (cpu.usage.average, mem.usage.average, disk.maxTotalLatency.latest, net.usage.average) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "hardware",
+          "kind": "vsphere",
+          "what": "vSphere HostSystem properties (name, runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo[].name, runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo[].healthState.key, runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo[].sensorType, runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo[].currentReading, runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo[].baseUnits) [variant 1: >=7.0]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_virtualization"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "vmware_vcenter",
+    "schema": 2,
+    "version": 3,
+    "vendor": "vmware",
+    "name": {
+      "en": "VMware vCenter Server",
+      "he": "VMware vCenter Server"
+    },
+    "description": {
+      "en": "vCenter inventory: clusters, hosts, datastores, triggered alarms, VMs",
+      "he": "מלאי vCenter: אשכולות, מארחים, אחסונים, התראות שהופעלו, מכונות וירטואליות"
+    },
+    "verified": false,
+    "verified_note": "Checked against vcsim only; not yet against a real vCenter",
+    "source": "builtin",
+    "file": "vmware/vmware_vcenter.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "vsphere",
+      "feature": "infra_virtualization"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": "2026-12-03",
+    "supported_versions": [">=7.0,<8.0", ">=8.0,<9.0", ">=9.0,<9.1", ">=9.1,<9.2"],
+    "best_effort_below": "7.0",
+    "coverage_note": {
+      "en": "Dates from a secondary source (endoflife.date, read 2026-12-02); not yet checked at the vendor",
+      "he": "התאריכים ממקור משני (endoflife.date, נקרא 2026-12-02); עדיין לא נבדקו מול היצרן"
+    },
+    "support_phases": [
+      {
+        "range": ">=7.0,<8.0",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2025-10-02",
+            "counted": true
+          },
+          {
+            "phase": "technical_guidance",
+            "ends": "2027-04-02",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-04-02"
+      },
+      {
+        "range": ">=8.0,<9.0",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2027-10-11",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-10-11"
+      },
+      {
+        "range": ">=9.0,<9.1",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2027-09-17",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-09-17"
+      },
+      {
+        "range": ">=9.1,<9.2",
+        "phases": [
+          {
+            "phase": "general",
+            "ends": "2028-08-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2028-08-12"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 1,
+      "queries": 5,
+      "sensors": 0,
+      "instance_sets": 4,
+      "rollups": 3,
+      "views": 7,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "vmware_vcenter",
+      "schema": 2,
+      "version": 3,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "vsphere",
+          "safety_class": "R1",
+          "queries": 5
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "about",
+          "kind": "vsphere",
+          "what": "vSphere about (version, build, API type) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "clusters",
+          "kind": "vsphere",
+          "what": "vSphere ClusterComputeResource properties (configurationEx.dasConfig.enabled, configurationEx.drsConfig.enabled, configurationEx.dasConfig.admissionControlEnabled, summary.numHosts, summary.numEffectiveHosts, overallStatus) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "hosts",
+          "kind": "vsphere",
+          "what": "vSphere HostSystem properties (runtime.connectionState, runtime.powerState, runtime.inMaintenanceMode, overallStatus, summary.config.product.version) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "datastores",
+          "kind": "vsphere",
+          "what": "vSphere Datastore properties (summary.capacity, summary.freeSpace, summary.accessible, summary.type, overallStatus, info.nas.remoteHost, info.nas.remotePath, info.vmfs.extent.diskName) [variant 1: >=7.0]"
+        },
+        {
+          "query_id": "alarms",
+          "kind": "vsphere",
+          "what": "vSphere triggered alarms [variant 1: >=7.0]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_virtualization"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "windows_app_generic",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Service on Windows",
+      "he": "שירות על Windows"
+    },
+    "description": {
+      "en": "An application on a Windows server: its services, its processes, the performance counters and event logs you choose. Web addresses are checked by the companion template Web addresses",
+      "he": "יישום על שרת Windows: השירותים שלו, התהליכים שלו, מוני הביצועים ויומני האירועים שתבחרו. כתובות אינטרנט נבדקות בתבנית הנלווית כתובות אינטרנט"
+    },
+    "verified": false,
+    "verified_note": "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server",
+    "source": "builtin",
+    "file": "microsoft/windows_app_generic.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "winrm",
+      "feature": "infra_servers"
+    },
+    "applies_to": {
+      "infra_kind": ["server"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [
+      ">=10.0.26100,<10.0.26101",
+      ">=10.0.20348,<10.0.20349",
+      ">=10.0.17763,<10.0.17764",
+      ">=10.0.14393,<10.0.14394"
+    ],
+    "best_effort_below": "10.0.14393",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle pages (learn.microsoft.com), read 2026-12-02",
+      "he": "דפי מחזור החיים של Microsoft ‏(learn.microsoft.com), נקראו 2026-12-02"
+    },
+    "support_phases": [
+      {
+        "range": ">=10.0.26100,<10.0.26101",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2029-11-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2034-11-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2034-11-14"
+      },
+      {
+        "range": ">=10.0.20348,<10.0.20349",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2026-10-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2031-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2031-10-14"
+      },
+      {
+        "range": ">=10.0.17763,<10.0.17764",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2024-01-09",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2029-01-09",
+            "counted": true
+          }
+        ],
+        "support_ends": "2029-01-09"
+      },
+      {
+        "range": ">=10.0.14393,<10.0.14394",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2022-01-11",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2027-01-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-01-12"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 6,
+      "queries": 5,
+      "sensors": 3,
+      "instance_sets": 2,
+      "rollups": 1,
+      "views": 2,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "windows_app_generic",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "wmi_class",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "service_state",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "process",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "perf_counter",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "event_log",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "os",
+          "kind": "wmi_class",
+          "what": "WMI root/cimv2 Win32_OperatingSystem (Caption, Version, ProductType) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "services",
+          "kind": "service_state",
+          "what": "Windows services: the services named in parameter services (name, state, start mode) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "processes",
+          "kind": "process",
+          "what": "Windows processes: the processes named in parameter processes (name, memory, handles, threads; no command lines) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "counter",
+          "kind": "perf_counter",
+          "what": "Performance counters {item: provider} {item: object} ({item: counter}; instances from a parameter) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "eventlog",
+          "kind": "event_log",
+          "what": "Event log {'item': 'log'} (item; event ids from parameter None; sources from parameter None; since the last record) [variant 1: >=6.3]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_servers"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "windows_failover_cluster",
+    "schema": 2,
+    "version": 3,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Failover cluster",
+      "he": "אשכול Failover"
+    },
+    "description": {
+      "en": "Windows Server Failover Clustering: nodes, roles and their owner node, resources, networks, cluster disks with days to full, the quorum witness, the cluster service on every node and the cluster's System-log events",
+      "he": "‏Windows Server Failover Clustering: צמתים, תפקידים והצומת שמחזיק אותם, משאבים, רשתות, דיסקים של האשכול עם ימים עד מילוי, ה-Witness של הקוורום, שירות האשכול בכל צומת ואירועי האשכול ביומן System"
+    },
+    "verified": false,
+    "verified_note": "Partly checked on a real 3-node cluster with a read-only account (owner, 2026-12-07): every class answers but MSCluster_Cluster (denied to read-only access); still unverified per Windows version",
+    "source": "builtin",
+    "file": "microsoft/windows_failover_cluster.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "winrm",
+      "feature": "infra_servers"
+    },
+    "applies_to": {
+      "infra_kind": ["service"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [
+      ">=10.0.26100,<10.0.26101",
+      ">=10.0.20348,<10.0.20349",
+      ">=10.0.17763,<10.0.17764",
+      ">=10.0.14393,<10.0.14394"
+    ],
+    "best_effort_below": "10.0.14393",
+    "coverage_note": {
+      "en": "The cluster feature follows the operating system's lifecycle (Microsoft Lifecycle pages, read 2026-12-02); the version shown is the collection node's",
+      "he": "תכונת האשכול עוקבת אחרי מחזור החיים של מערכת ההפעלה (דפי מחזור החיים של Microsoft, נקראו 2026-12-02); הגרסה המוצגת היא של צומת האיסוף"
+    },
+    "support_phases": [
+      {
+        "range": ">=10.0.26100,<10.0.26101",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2029-11-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2034-11-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2034-11-14"
+      },
+      {
+        "range": ">=10.0.20348,<10.0.20349",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2026-10-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2031-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2031-10-14"
+      },
+      {
+        "range": ">=10.0.17763,<10.0.17764",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2024-01-09",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2029-01-09",
+            "counted": true
+          }
+        ],
+        "support_ends": "2029-01-09"
+      },
+      {
+        "range": ">=10.0.14393,<10.0.14394",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2022-01-11",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2027-01-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-01-12"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 1,
+      "queries": 11,
+      "sensors": 2,
+      "instance_sets": 7,
+      "rollups": 8,
+      "views": 6,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "windows_failover_cluster",
+      "schema": 2,
+      "version": 3,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "wmi_class",
+          "safety_class": "R1",
+          "queries": 9
+        },
+        {
+          "kind": "service_state",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "event_log",
+          "safety_class": "R1",
+          "queries": 1
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "os",
+          "kind": "wmi_class",
+          "what": "WMI root/cimv2 Win32_OperatingSystem (Caption, Version, ProductType) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "cluster",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_Cluster (Name, Fqdn, QuorumType) [variant 1: >=6.3,<10.0]"
+        },
+        {
+          "query_id": "cluster",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_Cluster (Name, Fqdn, QuorumType …) [variant 2: >=10.0]"
+        },
+        {
+          "query_id": "nodes",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_Node (Name, State, NodeWeight …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "groups",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_ResourceGroup (Name, State, OwnerNode …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "resources",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_Resource (Name, Type, State …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "networks",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_Network (Name, State, Role …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "interfaces",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_NetworkInterface (Name, Node, Network …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "disks",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_DiskPartition (Path, VolumeLabel, TotalSize …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "csv_state",
+          "kind": "wmi_class",
+          "what": "WMI root/MSCluster MSCluster_ClusterSharedVolume (Name) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "cluster_service",
+          "kind": "service_state",
+          "what": "Windows services: 1 named service (name, state, start mode) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "cluster_events",
+          "kind": "event_log",
+          "what": "Event log System (error, warning; 1 sources; since the last record) [variant 1: >=6.3]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": [],
+      "user_sql": 0,
+      "features_required": ["infra_servers"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  },
+  {
+    "id": "windows_server",
+    "schema": 2,
+    "version": 2,
+    "vendor": "microsoft",
+    "name": {
+      "en": "Windows server",
+      "he": "שרת Windows"
+    },
+    "description": {
+      "en": "Windows Server over WinRM: CPU, memory, volumes with days to full, automatic services, network interfaces, pending reboot, System and Application event-log errors",
+      "he": "Windows Server דרך WinRM: מעבד, זיכרון, כוננים עם ימים עד מילוי, שירותים אוטומטיים, ממשקי רשת, אתחול ממתין, שגיאות ביומני האירועים System ו-Application"
+    },
+    "verified": false,
+    "verified_note": "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server",
+    "source": "builtin",
+    "file": "microsoft/windows_server.yaml",
+    "overrides_builtin": false,
+    "requires": {
+      "source": "winrm",
+      "feature": "infra_servers"
+    },
+    "applies_to": {
+      "infra_kind": ["server"]
+    },
+    "coverage_date": "2026-12-04",
+    "supported_versions": [
+      ">=10.0.26100,<10.0.26101",
+      ">=10.0.20348,<10.0.20349",
+      ">=10.0.17763,<10.0.17764",
+      ">=10.0.14393,<10.0.14394"
+    ],
+    "best_effort_below": "10.0.14393",
+    "coverage_note": {
+      "en": "Microsoft Lifecycle pages (learn.microsoft.com), read 2026-12-02; the Server 2016 / 2019 mainstream dates are recollection and change no status",
+      "he": "דפי מחזור החיים של Microsoft ‏(learn.microsoft.com), נקראו 2026-12-02; תאריכי התמיכה הרגילה של Server 2016 / 2019 הם מהזיכרון ואינם משנים מצב"
+    },
+    "support_phases": [
+      {
+        "range": ">=10.0.26100,<10.0.26101",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2029-11-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2034-11-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2034-11-14"
+      },
+      {
+        "range": ">=10.0.20348,<10.0.20349",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2026-10-13",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2031-10-14",
+            "counted": true
+          }
+        ],
+        "support_ends": "2031-10-14"
+      },
+      {
+        "range": ">=10.0.17763,<10.0.17764",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2024-01-09",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2029-01-09",
+            "counted": true
+          }
+        ],
+        "support_ends": "2029-01-09"
+      },
+      {
+        "range": ">=10.0.14393,<10.0.14394",
+        "phases": [
+          {
+            "phase": "mainstream",
+            "ends": "2022-01-11",
+            "counted": true
+          },
+          {
+            "phase": "extended",
+            "ends": "2027-01-12",
+            "counted": true
+          }
+        ],
+        "support_ends": "2027-01-12"
+      }
+    ],
+    "maturity": "shipped",
+    "counts": {
+      "params": 2,
+      "queries": 11,
+      "sensors": 7,
+      "instance_sets": 4,
+      "rollups": 2,
+      "views": 3,
+      "dashboards": 1
+    },
+    "safety": {
+      "template_id": "windows_server",
+      "schema": 2,
+      "version": 2,
+      "source": "builtin",
+      "overrides_builtin": false,
+      "kinds": [
+        {
+          "kind": "service_state",
+          "safety_class": "R1",
+          "queries": 2
+        },
+        {
+          "kind": "wmi_class",
+          "safety_class": "R1",
+          "queries": 3
+        },
+        {
+          "kind": "perf_counter",
+          "safety_class": "R1",
+          "queries": 3
+        },
+        {
+          "kind": "wmi_method_read",
+          "safety_class": "R1",
+          "queries": 1
+        },
+        {
+          "kind": "event_log",
+          "safety_class": "R1",
+          "queries": 2
+        }
+      ],
+      "reads": [
+        {
+          "query_id": "cluster_probe",
+          "kind": "service_state",
+          "what": "Windows services: 1 named service (name, state, start mode) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "os",
+          "kind": "wmi_class",
+          "what": "WMI root/cimv2 Win32_OperatingSystem (Caption, Version, BuildNumber …) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "cpu",
+          "kind": "perf_counter",
+          "what": "Performance counters PerfOS Processor (PercentProcessorTime; _Total) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "memory_perf",
+          "kind": "perf_counter",
+          "what": "Performance counters PerfOS Memory (PagesPersec, AvailableMBytes, CommittedBytes …; all instances) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "volumes",
+          "kind": "wmi_class",
+          "what": "WMI root/cimv2 Win32_Volume (DeviceID, Name, Label …; 1 condition) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "services",
+          "kind": "service_state",
+          "what": "Windows services: all services (name, state, start mode) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "nics",
+          "kind": "perf_counter",
+          "what": "Performance counters Tcpip NetworkInterface (BytesTotalPersec, CurrentBandwidth, PacketsReceivedErrors …; all instances) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "adapters",
+          "kind": "wmi_class",
+          "what": "WMI root/cimv2 Win32_NetworkAdapter (Name, NetConnectionID, Speed …; 1 condition) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "pending_reboot",
+          "kind": "wmi_method_read",
+          "what": "Registry: pending-reboot signals (component servicing, Windows Update, file renames) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "eventlog_system",
+          "kind": "event_log",
+          "what": "Event log System (error; since the last record) [variant 1: >=6.3]"
+        },
+        {
+          "query_id": "eventlog_application",
+          "kind": "event_log",
+          "what": "Event log Application (error; since the last record) [variant 1: >=6.3]"
+        }
+      ],
+      "hosts": "bound_device_only",
+      "by_reference": ["registry.pending_reboot"],
+      "user_sql": 0,
+      "features_required": ["infra_servers"],
+      "warnings": ["not verified on real equipment"]
+    },
+    "bound_count": 0,
+    "upgrade_available_count": 0
+  }
+]

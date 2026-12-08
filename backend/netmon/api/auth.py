@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
@@ -36,7 +36,11 @@ from netmon.schemas import (
     UserCreate,
     UserPatch,
 )
-from netmon.services import audit, setup_token
+from netmon.services import (
+    audit,
+    setup_token,
+    team_sync,  # [teams-T]
+)
 from netmon.services import preferences as preferences_svc
 from netmon.services import security as security_svc
 from netmon.services import sessions as sessions_svc
@@ -270,9 +274,10 @@ async def _ldap_login(
         raise _LoginFailed("rate_limited", 429)
     if cfg.bind_password_unreadable:
         await _note_unreadable_password(rt)
+    teams = await team_sync.ldap_teams_for_login(rt, session, name.sam, rt.clock.now())
     await session.close()  # no DB connection is held while the directory answers
     outcome = await request.app.state.directory.authenticate(
-        cfg, username, password, now=rt.clock.now()
+        cfg, username, password, now=rt.clock.now(), teams=teams
     )
     if outcome.unavailable:
         raise _LoginFailed("directory_unavailable", 503)
@@ -395,6 +400,7 @@ async def _upsert_ldap_user(
             raise _LoginFailed("inactive")
         user.ldap_synced_at = now
         user.last_login_at = now
+    await team_sync.write_ldap(session, actor, user, du, now)  # [teams-T] same transaction
     await audit.record(
         session,
         actor,
@@ -739,7 +745,16 @@ async def patch_user(
 
 
 @router.delete("/api/users/{user_id}", status_code=204)
-async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+async def delete_user(
+    user_id: int,
+    me_: Admin,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    dashboards: Literal["delete", "transfer"] | None = None,  # [dash-D1]
+    to_user_id: int | None = None,
+    to_team_id: int | None = None,
+) -> Response:
     user = await session.get(User, user_id)
     if user is None:
         raise not_found("User")
@@ -747,6 +762,10 @@ async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit)
         raise ApiError(409, "last_admin", "You may not delete yourself")
     if _is_active_local_admin(user) and await _active_local_admins(session) <= 1:
         raise ApiError(409, "last_admin", "Cannot delete the last local admin")
+    # [dash-D1] personal dashboards: 409 user_has_dashboards without a choice (none: unchanged)
+    from netmon.dashboards.store import user_delete_dashboards
+
+    await user_delete_dashboards(session, rt, ctx, user, dashboards, to_user_id, to_team_id)
     await audit.record(
         session, ctx, "user.delete", _user_entity(user), audit.deleted(_user_values(user))
     )

@@ -52,6 +52,9 @@ def _entry(**kw: Any) -> dict[str, Any]:
 def test_builtin_library_loads_without_errors() -> None:
     templates, errors = load_dir(LIB, "builtin")
     assert errors == []
+    # [infra-S1] the shipped schema-2 service templates (templates/library/vmware) are counted
+    # by their own tests (tests/test_infra_vmware_templates.py)
+    templates = [t for t in templates if t.get("schema") != 2]
     assert len(templates) == 22
     for t in templates:
         assert t["source"] == "builtin" and t["overrides_builtin"] is False
@@ -133,6 +136,9 @@ def test_library_files_style() -> None:
         "apc",
         "dell",
         "mellanox",
+        "vmware",  # [infra-S1] schema-2 service templates (S1-06)
+        "netapp",  # [infra-S2] schema-2 service template (S2-08)
+        "microsoft",  # [infra-S3] schema-2 service templates (S3-05)
     }
     for path in LIB.rglob("*.yaml"):
         text = path.read_text(encoding="utf-8")

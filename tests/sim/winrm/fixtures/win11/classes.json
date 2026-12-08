@@ -1,0 +1,536 @@
+{
+ "root/cimv2": {
+  "Win32_Group": {
+   "instances": [
+    {
+     "Caption": "QA-WIN-01\\Administrators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Administrators",
+     "SID": "S-1-5-32-544"
+    },
+    {
+     "Caption": "QA-WIN-01\\Account Operators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Account Operators",
+     "SID": "S-1-5-32-548"
+    },
+    {
+     "Caption": "QA-WIN-01\\Server Operators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Server Operators",
+     "SID": "S-1-5-32-549"
+    },
+    {
+     "Caption": "QA-WIN-01\\Print Operators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Print Operators",
+     "SID": "S-1-5-32-550"
+    },
+    {
+     "Caption": "QA-WIN-01\\Backup Operators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Backup Operators",
+     "SID": "S-1-5-32-551"
+    },
+    {
+     "Caption": "QA-WIN-01\\Users",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Users",
+     "SID": "S-1-5-32-545"
+    },
+    {
+     "Caption": "QA-WIN-01\\Remote Management Users",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Remote Management Users",
+     "SID": "S-1-5-32-580"
+    },
+    {
+     "Caption": "QA-WIN-01\\Performance Monitor Users",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Performance Monitor Users",
+     "SID": "S-1-5-32-558"
+    },
+    {
+     "Caption": "QA-WIN-01\\Event Log Readers",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Event Log Readers",
+     "SID": "S-1-5-32-573"
+    },
+    {
+     "Caption": "QA-WIN-01\\Hyper-V Administrators",
+     "Domain": "QA-WIN-01",
+     "LocalAccount": true,
+     "Name": "Hyper-V Administrators",
+     "SID": "S-1-5-32-578"
+    }
+   ],
+   "properties": [
+    "Name",
+    "SID",
+    "LocalAccount",
+    "Domain",
+    "Caption"
+   ]
+  },
+  "Win32_NTLogEvent": {
+   "instances": [
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 7031,
+     "EventType": 1,
+     "Logfile": "System",
+     "Message": "The QA Application Service service terminated unexpectedly. It has done this 1 time(s).",
+     "RecordNumber": 4001,
+     "SourceName": "Service Control Manager",
+     "TimeGenerated": "2026-12-03T22:10:00Z",
+     "TimeWritten": "2026-12-03T22:10:00Z",
+     "Type": "Error"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 129,
+     "EventType": 2,
+     "Logfile": "System",
+     "Message": "Reset to device, \\Device\\RaidPort0, was issued.",
+     "RecordNumber": 4002,
+     "SourceName": "storahci",
+     "TimeGenerated": "2026-12-03T22:40:00Z",
+     "TimeWritten": "2026-12-03T22:40:00Z",
+     "Type": "Warning"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 7036,
+     "EventType": 3,
+     "Logfile": "System",
+     "Message": "The Windows Time service entered the running state.",
+     "RecordNumber": 4003,
+     "SourceName": "Service Control Manager",
+     "TimeGenerated": "2026-12-03T23:00:00Z",
+     "TimeWritten": "2026-12-03T23:00:00Z",
+     "Type": "Information"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 41,
+     "EventType": 1,
+     "Logfile": "System",
+     "Message": "The system has rebooted without cleanly shutting down first.",
+     "RecordNumber": 4004,
+     "SourceName": "Microsoft-Windows-Kernel-Power",
+     "TimeGenerated": "2026-12-03T23:20:00Z",
+     "TimeWritten": "2026-12-03T23:20:00Z",
+     "Type": "Error"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 1000,
+     "EventType": 1,
+     "Logfile": "Application",
+     "Message": "Faulting application name: qa-app.exe, version 1.2.3",
+     "RecordNumber": 9001,
+     "SourceName": "Application Error",
+     "TimeGenerated": "2026-12-03T22:30:00Z",
+     "TimeWritten": "2026-12-03T22:30:00Z",
+     "Type": "Error"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 1530,
+     "EventType": 2,
+     "Logfile": "Application",
+     "Message": "Windows detected your registry file is still in use by other applications or services.",
+     "RecordNumber": 9002,
+     "SourceName": "User Profile Service",
+     "TimeGenerated": "2026-12-03T23:05:00Z",
+     "TimeWritten": "2026-12-03T23:05:00Z",
+     "Type": "Warning"
+    },
+    {
+     "ComputerName": "QA-WIN-01",
+     "EventCode": 1033,
+     "EventType": 3,
+     "Logfile": "Application",
+     "Message": "Windows Installer installed the product.",
+     "RecordNumber": 9003,
+     "SourceName": "MsiInstaller",
+     "TimeGenerated": "2026-12-03T23:10:00Z",
+     "TimeWritten": "2026-12-03T23:10:00Z",
+     "Type": "Information"
+    }
+   ],
+   "properties": [
+    "Logfile",
+    "RecordNumber",
+    "EventCode",
+    "EventType",
+    "Type",
+    "SourceName",
+    "TimeWritten",
+    "TimeGenerated",
+    "Message",
+    "ComputerName"
+   ]
+  },
+  "Win32_NetworkAdapter": {
+   "instances": [
+    {
+     "MACAddress": "02:00:00:00:10:01",
+     "Name": "Intel(R) Ethernet Controller X710",
+     "NetConnectionID": "Ethernet",
+     "NetEnabled": true,
+     "Speed": 10000000000
+    },
+    {
+     "MACAddress": "02:00:00:00:10:02",
+     "Name": "Intel(R) Ethernet Controller X710 #2",
+     "NetConnectionID": "Ethernet 2",
+     "NetEnabled": true,
+     "Speed": 10000000000
+    },
+    {
+     "MACAddress": null,
+     "Name": "WAN Miniport (IP)",
+     "NetConnectionID": null,
+     "NetEnabled": null,
+     "Speed": null
+    }
+   ],
+   "properties": [
+    "Name",
+    "NetConnectionID",
+    "NetEnabled",
+    "Speed",
+    "MACAddress"
+   ]
+  },
+  "Win32_OperatingSystem": {
+   "instances": [
+    {
+     "BuildNumber": "26100",
+     "CSName": "QA-WIN-01",
+     "Caption": "Microsoft Windows 11 Enterprise",
+     "FreePhysicalMemory": 9437184,
+     "LastBootUpTime": "2026-12-02T07:15:00Z",
+     "NumberOfProcesses": 142,
+     "OSArchitecture": "64-bit",
+     "ProductType": 1,
+     "TotalVisibleMemorySize": 33554432,
+     "Version": "10.0.26100"
+    }
+   ],
+   "properties": [
+    "Caption",
+    "Version",
+    "BuildNumber",
+    "ProductType",
+    "LastBootUpTime",
+    "TotalVisibleMemorySize",
+    "FreePhysicalMemory",
+    "NumberOfProcesses",
+    "CSName",
+    "OSArchitecture"
+   ]
+  },
+  "Win32_PerfFormattedData_PerfOS_Memory": {
+   "instances": [
+    {
+     "AvailableMBytes": 9216,
+     "CommitLimit": 42949672960,
+     "CommittedBytes": 22548578304,
+     "Name": null,
+     "PagesPersec": 12
+    }
+   ],
+   "properties": [
+    "Name",
+    "PagesPersec",
+    "AvailableMBytes",
+    "CommittedBytes",
+    "CommitLimit"
+   ]
+  },
+  "Win32_PerfFormattedData_PerfOS_Processor": {
+   "instances": [
+    {
+     "Name": "_Total",
+     "PercentIdleTime": 63,
+     "PercentProcessorTime": 37
+    },
+    {
+     "Name": "0",
+     "PercentIdleTime": 59,
+     "PercentProcessorTime": 41
+    },
+    {
+     "Name": "1",
+     "PercentIdleTime": 67,
+     "PercentProcessorTime": 33
+    }
+   ],
+   "properties": [
+    "Name",
+    "PercentProcessorTime",
+    "PercentIdleTime"
+   ]
+  },
+  "Win32_PerfFormattedData_Tcpip_NetworkInterface": {
+   "instances": [
+    {
+     "BytesTotalPersec": 12500000,
+     "CurrentBandwidth": 10000000000,
+     "Name": "Intel[R] Ethernet Controller X710",
+     "PacketsOutboundErrors": 0,
+     "PacketsReceivedErrors": 0
+    },
+    {
+     "BytesTotalPersec": 1250000,
+     "CurrentBandwidth": 10000000000,
+     "Name": "Intel[R] Ethernet Controller X710 _2",
+     "PacketsOutboundErrors": 1,
+     "PacketsReceivedErrors": 3
+    }
+   ],
+   "properties": [
+    "Name",
+    "BytesTotalPersec",
+    "CurrentBandwidth",
+    "PacketsReceivedErrors",
+    "PacketsOutboundErrors"
+   ]
+  },
+  "Win32_PerfRawData_PerfOS_Processor": {
+   "instances": [
+    {
+     "Frequency_PerfTime": 10000000,
+     "Name": "_Total",
+     "PercentProcessorTime": 81234567890,
+     "Timestamp_PerfTime": 123456789000,
+     "Timestamp_Sys100NS": 133456789000000000
+    },
+    {
+     "Frequency_PerfTime": 10000000,
+     "Name": "0",
+     "PercentProcessorTime": 40617283945,
+     "Timestamp_PerfTime": 123456789000,
+     "Timestamp_Sys100NS": 133456789000000000
+    },
+    {
+     "Frequency_PerfTime": 10000000,
+     "Name": "1",
+     "PercentProcessorTime": 40617283945,
+     "Timestamp_PerfTime": 123456789000,
+     "Timestamp_Sys100NS": 133456789000000000
+    }
+   ],
+   "properties": [
+    "Name",
+    "PercentProcessorTime",
+    "Timestamp_PerfTime",
+    "Frequency_PerfTime",
+    "Timestamp_Sys100NS"
+   ]
+  },
+  "Win32_Process": {
+   "instances": [
+    {
+     "CommandLine": null,
+     "ExecutablePath": null,
+     "HandleCount": 4521,
+     "Name": "System",
+     "ProcessId": 4,
+     "ThreadCount": 210,
+     "WorkingSetSize": 155648
+    },
+    {
+     "CommandLine": "C:\\Windows\\system32\\svchost.exe -k NetworkService",
+     "ExecutablePath": null,
+     "HandleCount": 812,
+     "Name": "svchost.exe",
+     "ProcessId": 1044,
+     "ThreadCount": 21,
+     "WorkingSetSize": 48234496
+    },
+    {
+     "CommandLine": "C:\\qa\\qa-app.exe --qa-token=never-read-this",
+     "ExecutablePath": null,
+     "HandleCount": 1300,
+     "Name": "qa-app.exe",
+     "ProcessId": 4242,
+     "ThreadCount": 44,
+     "WorkingSetSize": 512000000
+    }
+   ],
+   "properties": [
+    "Name",
+    "ProcessId",
+    "WorkingSetSize",
+    "HandleCount",
+    "ThreadCount",
+    "CommandLine",
+    "ExecutablePath"
+   ]
+  },
+  "Win32_Service": {
+   "instances": [
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "Windows Time",
+     "Name": "W32Time",
+     "ProcessId": 1312,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Running"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "Windows Remote Management (WS-Management)",
+     "Name": "WinRM",
+     "ProcessId": 1044,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Running"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "Windows Event Log",
+     "Name": "EventLog",
+     "ProcessId": 988,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Running"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "DNS Client",
+     "Name": "Dnscache",
+     "ProcessId": 1520,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Running"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "QA Application Service",
+     "Name": "qa-app-svc",
+     "ProcessId": 0,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    },
+    {
+     "DelayedAutoStart": true,
+     "DisplayName": "QA Batch Service",
+     "Name": "qa-batch-svc",
+     "ProcessId": 0,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    },
+    {
+     "DelayedAutoStart": true,
+     "DisplayName": "Software Protection",
+     "Name": "sppsvc",
+     "ProcessId": 0,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "QA Updater",
+     "Name": "gupdate",
+     "ProcessId": 0,
+     "StartMode": "Auto",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "Print Spooler",
+     "Name": "Spooler",
+     "ProcessId": 0,
+     "StartMode": "Manual",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    },
+    {
+     "DelayedAutoStart": false,
+     "DisplayName": "Remote Registry",
+     "Name": "RemoteRegistry",
+     "ProcessId": 0,
+     "StartMode": "Disabled",
+     "StartName": "LocalSystem",
+     "State": "Stopped"
+    }
+   ],
+   "properties": [
+    "Name",
+    "DisplayName",
+    "State",
+    "StartMode",
+    "DelayedAutoStart",
+    "ProcessId",
+    "StartName"
+   ]
+  },
+  "Win32_Volume": {
+   "instances": [
+    {
+     "Capacity": 136365211648,
+     "DeviceID": "\\\\?\\Volume{f40c5b01-c969-5fe6-9118-463ae5e55213}\\",
+     "DriveType": 3,
+     "FileSystem": "NTFS",
+     "FreeSpace": 44023414784,
+     "Label": "System",
+     "Name": "C:\\"
+    },
+    {
+     "Capacity": 1099511627776,
+     "DeviceID": "\\\\?\\Volume{ae98ada6-beb5-597d-a7d4-750dc390ae9e}\\",
+     "DriveType": 3,
+     "FileSystem": "NTFS",
+     "FreeSpace": 54760833024,
+     "Label": "Data",
+     "Name": "D:\\"
+    },
+    {
+     "Capacity": 274877906944,
+     "DeviceID": "\\\\?\\Volume{026eaebc-0fcf-5980-ba5e-e53a428f2c49}\\",
+     "DriveType": 3,
+     "FileSystem": "ReFS",
+     "FreeSpace": 193273528320,
+     "Label": "Logs",
+     "Name": "E:\\Mount\\Logs\\"
+    },
+    {
+     "Capacity": null,
+     "DeviceID": "\\\\?\\Volume{eea4b5a2-e154-5a4f-81af-bca3cc79da84}\\",
+     "DriveType": 5,
+     "FileSystem": "",
+     "FreeSpace": null,
+     "Label": "",
+     "Name": "F:\\"
+    }
+   ],
+   "properties": [
+    "DeviceID",
+    "Name",
+    "Label",
+    "FileSystem",
+    "DriveType",
+    "Capacity",
+    "FreeSpace"
+   ]
+  }
+ }
+}

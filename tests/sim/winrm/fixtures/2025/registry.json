@@ -1,0 +1,43 @@
+{
+ "SOFTWARE\\Microsoft\\Updates": {
+  "subkeys": [],
+  "values": {
+   "UpdateExeVolatile": {
+    "type": "dword",
+    "value": 0
+   }
+  }
+ },
+ "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing": {
+  "subkeys": [
+   "Packages",
+   "SessionsPending"
+  ],
+  "values": {}
+ },
+ "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run": {
+  "subkeys": [],
+  "values": {}
+ },
+ "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update": {
+  "subkeys": [
+   "Results",
+   "RebootRequired"
+  ],
+  "values": {}
+ },
+ "SYSTEM\\CurrentControlSet\\Control\\Session Manager": {
+  "subkeys": [
+   "Environment",
+   "Memory Management"
+  ],
+  "values": {}
+ },
+ "SYSTEM\\CurrentControlSet\\Services": {
+  "subkeys": [
+   "W32Time",
+   "WinRM"
+  ],
+  "values": {}
+ }
+}

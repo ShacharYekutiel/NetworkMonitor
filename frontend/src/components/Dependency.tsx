@@ -4,11 +4,17 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Trans, useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
-import type { Dependency, DependencyInput, EffectiveDependency } from '../api/types';
+import type { Dependency, DependencyInput, EffectiveDependency, L10n } from '../api/types';
 import { useTree } from '../hooks/queries';
 import { allDevices, findGroup } from '../lib/tree';
 import { Field, FieldGroup, Input, Select } from './ui';
 import { useLocalizeMessage } from '../hooks/localize';
+import {
+  InfraEffectiveSuffix,
+  InfraModeHint,
+  InfraModeLabel,
+  useInfraDependencyMode,
+} from './infra/vsphere/InfraDependency';
 
 /** Device select from the tree; shows a search box when the list is long. */
 export function DevicePicker({
@@ -114,7 +120,14 @@ export function DependencyEditor({
     enabled: value.mode === 'device' && value.device_id !== null,
   });
   const exclude = useMemo(() => (selfDeviceId ? [selfDeviceId] : []), [selfDeviceId]);
-  const modes: DependencyInput['mode'][] = ['inherit', 'none', 'device'];
+  // [infra-S1] "Infrastructure" while infra_virtualization is ON (or already stored)
+  const infra = useInfraDependencyMode(value.mode);
+  const modes: DependencyInput['mode'][] = [
+    'inherit',
+    'none',
+    'device',
+    ...(infra ? (['infra'] as const) : []),
+  ];
   return (
     <fieldset className="min-w-0 rounded-lg border border-line px-4 py-3.5">
       <legend className="px-1 text-xs font-semibold text-ink-muted">{t('dependency.title')}</legend>
@@ -137,13 +150,18 @@ export function DependencyEditor({
                   })
                 }
               />
-              {m === 'inherit'
-                ? t(forGroup ? 'dependency.modes.inheritParent' : 'dependency.modes.inherit')
-                : t(`dependency.modes.${m}`)}
+              {m === 'infra' ? (
+                <InfraModeLabel />
+              ) : m === 'inherit' ? (
+                t(forGroup ? 'dependency.modes.inheritParent' : 'dependency.modes.inherit')
+              ) : (
+                t(`dependency.modes.${m}`)
+              )}
             </label>
           ))}
         </div>
       </FieldGroup>
+      {value.mode === 'infra' && <InfraModeHint />}
       {value.mode === 'device' && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('dependency.parentDevice')} required>
@@ -207,7 +225,9 @@ export function EffectiveDependencyText({
         {effective.device_name}
       </Link>
       {effective.sensor_name && <span className="text-ink-muted"> / {effective.sensor_name}</span>}{' '}
-      {groupName ? (
+      {effective.source === 'infra' && !groupName ? (
+        <InfraEffectiveSuffix />
+      ) : groupName ? (
         <span className="text-ink-muted">({t('dependency.fromGroup', { group: groupName })})</span>
       ) : (
         <span className="text-ink-muted">({t('dependency.fromDevice')})</span>
@@ -260,11 +280,14 @@ export function StatusMessage({
   status,
   deviceId,
   className,
+  l10n,
 }: {
   message: string;
   status: string;
   deviceId: number;
   className?: string;
+  /** finding 8: the sensor's `status_message_l10n` (infra sensors) */
+  l10n?: L10n | null;
 }) {
   const { data } = useTree();
   const localize = useLocalizeMessage(); // [1.3.2] named-map texts in the viewer's language
@@ -272,7 +295,7 @@ export function StatusMessage({
   if (!parsed)
     return (
       <bdi dir="auto" className={className}>
-        {localize(message)}
+        {localize(message, l10n)}
       </bdi>
     );
   const parentId = allDevices(data?.groups ?? []).find((x) => x.device.id === deviceId)?.device

@@ -7,6 +7,8 @@
 #
 # PostgreSQL, TimescaleDB and Python packages are left installed (other software may use
 # them). Remove them with your package manager if you no longer need them.
+# [infra-S8] The script runner's units and marker are removed; the scripts directory
+# /etc/netmon/scripts is NEVER removed (also not with --purge): its files are the admin's.
 # =============================================================================
 set -Eeuo pipefail
 
@@ -16,6 +18,9 @@ readonly DATA_DIR=/var/lib/netmon
 readonly ENV_FILE="${DATA_DIR}/netmon.env"
 readonly UNIT_PATH=/etc/systemd/system/netmon.service
 readonly DROPIN_DIR=/etc/systemd/system/netmon.service.d
+readonly SCRIPTS_DIR=/etc/netmon/scripts
+readonly RUNNER_MARKER=/etc/netmon/script-runner.identity
+readonly RUNNER_DROPIN_DIR=/etc/systemd/system/netmon-script-runner.service.d
 readonly DB_NAME=netmon
 readonly DB_USER=netmon
 readonly HBA_MARKER="# netmon: added by NetworkMonitor installer"
@@ -54,6 +59,15 @@ if [ -f "$ENV_FILE" ]; then
   PORT="${p:-8080}"
 fi
 
+log "Stopping and removing the script runner units"
+systemctl disable --now netmon-script-runner.socket netmon-script-runner.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/netmon-script-runner.socket /etc/systemd/system/netmon-script-runner.service
+rm -rf "$RUNNER_DROPIN_DIR"
+rm -f "$RUNNER_MARKER"
+rm -rf /run/netmon-runner
+# /etc/netmon goes only when nothing is left in it (the scripts directory always stays).
+rmdir /etc/netmon 2>/dev/null || true
+
 log "Stopping and removing the netmon service"
 if systemctl list-unit-files netmon.service >/dev/null 2>&1; then
   systemctl disable --now netmon.service >/dev/null 2>&1 || true
@@ -61,7 +75,7 @@ fi
 rm -f "$UNIT_PATH"
 rm -rf "$DROPIN_DIR"
 systemctl daemon-reload || true
-systemctl reset-failed netmon.service >/dev/null 2>&1 || true
+systemctl reset-failed netmon.service netmon-script-runner.service netmon-script-runner.socket >/dev/null 2>&1 || true
 
 log "Removing ${INSTALL_DIR}"
 rm -rf "$INSTALL_DIR"
@@ -111,7 +125,9 @@ if [ "$PURGE" -eq 1 ]; then
   fi
   if getent group "$APP_USER" >/dev/null 2>&1; then groupdel "$APP_USER" >/dev/null 2>&1 || true; fi
   echo "NetworkMonitor was removed completely."
+  if [ -d "$SCRIPTS_DIR" ]; then echo "Kept: ${SCRIPTS_DIR} (custom scripts are never removed; delete it yourself if unused)."; fi
 else
   echo "NetworkMonitor was removed. Data kept: ${DATA_DIR} and database '${DB_NAME}'."
+  if [ -d "$SCRIPTS_DIR" ]; then echo "Kept: ${SCRIPTS_DIR} (custom scripts are never removed)."; fi
   echo "Re-running install.sh reuses them; run '$0 --purge' to delete them."
 fi

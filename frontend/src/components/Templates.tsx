@@ -10,6 +10,8 @@ import type {
   DeviceTemplate,
   SkippedSensor,
 } from '../api/types';
+import { isSchema1Template } from '../api/types';
+import { useInfraT } from '../i18n/infra';
 import {
   applyOptions,
   applySummary,
@@ -25,12 +27,19 @@ import { ApplyReplacesSection } from './ApplyReplaces';
 import { CheckIcon, TrashIcon } from './icons';
 import { Button, cx, ErrorBox, Field, Loading, Modal, Notice, Select, TAG, TAG_TONE } from './ui';
 
+/**
+ * The templates the "Apply template" flows offer (apply dialog, device page, discovery import): the
+ * schema-1 ones. [infra-F0] While an infra area is ON the list also carries schema-2 service templates
+ * (api.md: exactly `ServiceTemplateListItem`, no `entries` / `match` / `priority`); those are bound
+ * (device › Templates › bind), never applied, and offering them here blanked the page on the owner's
+ * "VMware vCenter Server" (`tpl.entries.some` on undefined). The Templates page reads the full list.
+ */
 export function useDeviceTemplates() {
   return useQuery({
     queryKey: qk.deviceTemplates,
     queryFn: endpoints.deviceTemplates,
     staleTime: Infinity,
-    select: (d) => [...d.items].sort((a, b) => b.priority - a.priority),
+    select: (d) => d.items.filter(isSchema1Template).sort((a, b) => b.priority - a.priority),
   });
 }
 
@@ -63,7 +72,11 @@ export function ConfidenceChip({ confidence }: { confidence: Confidence }) {
 }
 
 /** [2b-2] Verified (green) / Unverified (gray, tooltip = verified_note) badge. */
-export function VerifiedBadge({ tpl }: { tpl: DeviceTemplate }) {
+export function VerifiedBadge({
+  tpl,
+}: {
+  tpl: Pick<DeviceTemplate, 'verified' | 'verified_note'>;
+}) {
   const { t } = useTranslation();
   const ok = tpl.verified === true;
   return (
@@ -248,6 +261,9 @@ export function ApplyTemplateModal({
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const templates = useDeviceTemplates();
+  const library = useTemplateLibrary();
+  const hasService = !!library.data?.items.some((x) => !isSchema1Template(x));
+  const ti = useInfraT();
   const [id, setId] = useState('');
   const [result, setResult] = useState<ApplyTemplateResult | null>(null);
   const tpl = useMemo(() => templates.data?.find((x) => x.id === id), [templates.data, id]);
@@ -356,6 +372,12 @@ export function ApplyTemplateModal({
                 placeholder={t('templates.choosePlaceholder')}
               />
             </Field>
+          )}
+          {/* [infra-F0] service templates are listed while an infra area is ON, but bound, not applied */}
+          {hasService && (
+            <p className="m-0 text-xs text-ink-muted" data-testid="apply-service-hint">
+              {ti('f0.applyServiceHint', { tab: ti('f0.tab.bindings'), bind: ti('f0.bind.add') })}
+            </p>
           )}
           {tpl && (
             <div className="rounded-md bg-surface-sunken p-3 text-sm ring-1 ring-inset ring-line">

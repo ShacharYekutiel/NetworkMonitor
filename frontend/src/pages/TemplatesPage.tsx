@@ -5,10 +5,12 @@ import { endpoints, qk } from '../api/endpoints';
 import type { TFunction } from 'i18next';
 import type {
   DeviceTemplate,
+  DeviceTemplateListItem,
   TemplateEntry,
   TemplateLibraryStatus,
   TemplateLoadError,
 } from '../api/types';
+import { isSchema1Template } from '../api/types';
 import { AlertIcon, ChevronIcon, RefreshIcon } from '../components/icons';
 import { TemplateDraftButton } from '../components/assistant/TemplateDraftWizard';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
@@ -27,6 +29,17 @@ import {
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { formatDateTime } from '../lib/format';
+// [infra-F0] F0-F2 (shared: filter + buttons + the schema-2 card)
+import { serviceInfo } from '../api/infra';
+import { ImportTemplateButton } from '../components/infra/templates/ImportTemplate';
+import { ServiceTemplateCard } from '../components/infra/templates/ServiceTemplateCard';
+import {
+  filterTemplates,
+  hasServiceTemplates,
+  serviceTemplateCount,
+  TemplateFilter,
+  type TemplateFilterValue,
+} from '../components/infra/templates/TemplateFilter';
 import {
   describeEntry,
   describeMatch,
@@ -140,6 +153,9 @@ function entryShort(e: TemplateEntry, lang: string, t: TFunction): string {
 
 /** Template card (prototype templates: name + tag, the sensors in one grey line, version); the
  * match rules and every entry open under "Details". */
+/** Sort key: a schema-2 summary has no `priority` (it sorted as NaN before; now 0, then by id). */
+const prio = (x: DeviceTemplateListItem) => (isSchema1Template(x) ? x.priority : 0);
+
 function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
@@ -256,9 +272,12 @@ export function TemplatesPage() {
       void qc.invalidateQueries({ queryKey: ['deviceTemplate'] });
     },
   });
-  const items = q.data
-    ? [...q.data.items].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+  const [filter, setFilter] = useState<TemplateFilterValue>('all');
+  const all = q.data
+    ? [...q.data.items].sort((a, b) => prio(b) - prio(a) || a.id.localeCompare(b.id))
     : [];
+  const withService = hasServiceTemplates(all);
+  const items = withService ? filterTemplates(all, filter) : all;
   const groups = groupByVendor(items);
   const lib = q.data?.library;
 
@@ -272,6 +291,7 @@ export function TemplatesPage() {
           isAdmin && (
             <>
               <TemplateDraftButton />
+              <ImportTemplateButton />
               <Button busy={reload.isPending} onClick={() => reload.mutate()}>
                 <RefreshIcon size={14} /> {t('templates.reload')}
               </Button>
@@ -292,17 +312,24 @@ export function TemplatesPage() {
         </Notice>
       )}
       {lib && isAdmin && <ErrorsPanel errors={lib.errors} />}
+      {/* [infra-S1] S1-F8: the service templates' own count (the library line counts device templates) */}
+      {withService && (
+        <TemplateFilter value={filter} onChange={setFilter} count={serviceTemplateCount(all)} />
+      )}
       {q.data && !items.length && <Empty>{t('templates.none')}</Empty>}
       {/* prototype .three: one grid of cards, by vendor (the vendor above each name) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {groups.flatMap((g) =>
-          g.items.map((tpl) => (
-            <TemplateCard
-              key={tpl.id}
-              tpl={tpl}
-              vendor={g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric')}
-            />
-          )),
+          g.items.map((tpl) => {
+            const vendor = g.vendor ? vendorLabel(g.vendor) : t('templates.vendorGeneric');
+            const info = serviceInfo(tpl);
+            // a schema-2 summary has no entries / match (api.md [infra-F0]): only its own card
+            return isSchema1Template(tpl) ? (
+              <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
+            ) : info ? (
+              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
+            ) : null;
+          }),
         )}
       </div>
     </div>

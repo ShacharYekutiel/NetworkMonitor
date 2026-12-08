@@ -408,7 +408,8 @@
     "new_device": "התקן חדש",
     "sensor_flapping": "חיישן מהבהב",
     "alert_grouped": "התראה מקובצת",
-    "notification_held": "הודעה מושהית"
+    "notification_held": "הודעה מושהית",
+    "infra_vendor_event": "אירוע יצרן"
   },
   "pagination": {
     "range": "{{from}}–{{to}} מתוך {{total}}",
@@ -806,7 +807,16 @@
     "syslog": "Syslog",
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
-    "new_mac": "התקנים חדשים"
+    "new_mac": "התקנים חדשים",
+    "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
+    "ssh_query": "שאילתת SSH",
+    "exporter": "Prometheus exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish ‏(BMC)",
+    "ipmi": "IPMI ‏(BMC)",
+    "storage_api": "ממשק ניהול אחסון",
+    "db_query": "שאילתת מסד נתונים",
+    "app_probe": "בדיקת יישום"
   },
   "channel": {
     "latency_ms": "זמן תגובה",
@@ -836,7 +846,9 @@
     "rows": "שורות",
     "matched": "תואמות",
     "unmatched": "לא תואמות",
-    "active": "מצבים פעילים"
+    "active": "מצבים פעילים",
+    "ok": "האיסוף תקין",
+    "duration_ms": "זמן האיסוף"
   },
   "sensorConfig": {
     "ping": {
@@ -5558,7 +5570,14 @@
     "intro": "סטים בעלי שם של פרטי התחברות SNMP ו-SSH. קבוצה או התקן יכולים להשתמש בפרופיל במקום בפרטים משלהם; שינוי בפרופיל חל בכל מקום שבו הוא בשימוש, בבדיקה הבאה.",
     "kind": {
       "snmp": "SNMP",
-      "ssh": "SSH"
+      "ssh": "SSH",
+      "http_api": "API ב-HTTPS",
+      "vsphere": "vSphere",
+      "storage_api": "API אחסון",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP ‏(Exchange)",
+      "psrp": "PowerShell של Exchange"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

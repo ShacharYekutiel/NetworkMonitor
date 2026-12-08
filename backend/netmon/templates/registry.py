@@ -34,21 +34,30 @@ class Registry:
     user_count: int = 0
     overridden: list[str] = field(default_factory=list)
     user_dir: str = ""
+    # [infra-F0] schema-2 service templates (priority desc, id asc). Kept apart from
+    # `templates` / `by_id`, which every schema-1 consumer (suggest, apply, list) reads, so a
+    # schema-2 file is never suggested or applied as a device template; listed / bound only
+    # through the infra code paths, while its `requires.feature` is ON.
+    service_templates: list[dict[str, Any]] = field(default_factory=list)
+    service_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def sort_key(t: dict[str, Any]) -> tuple[int, str]:
     return (-int(t["priority"]), str(t["id"]))
 
 
-def build(builtin_root: Path, user_root: Path | None) -> Registry:
+def build(
+    builtin_root: Path, user_root: Path | None, *, user_sql_allowed: bool = False
+) -> Registry:
     """Synchronous file I/O: load both sources and merge (a valid user template replaces the
-    built-in template with the same id)."""
+    built-in template with the same id). [infra-F0] `user_sql_allowed` = the setting
+    `infra_user_sql_allowed` at load time (user `sql_query` queries)."""
     builtin, errors = load_dir(builtin_root, "builtin")
     for e in errors:
         log.error("Built-in template error in %s (%s): %s", e["file"], e["path"], e["message"])
     user: list[dict[str, Any]] = []
     if user_root is not None:
-        user, user_errors = load_dir(user_root, "user")
+        user, user_errors = load_dir(user_root, "user", user_sql_allowed=user_sql_allowed)
         for e in user_errors:
             log.warning("User template error in %s (%s): %s", e["file"], e["path"], e["message"])
         errors = errors + user_errors
@@ -60,17 +69,46 @@ def build(builtin_root: Path, user_root: Path | None) -> Registry:
             t["overrides_builtin"] = True
             overridden.append(t["id"])
         merged[t["id"]] = t
-    templates = sorted(merged.values(), key=sort_key)
+    templates = sorted((t for t in merged.values() if t.get("schema") != 2), key=sort_key)
+    services = sorted((t for t in merged.values() if t.get("schema") == 2), key=sort_key)
+    services, errors = _check_companions(services, errors)
     return Registry(
         templates=templates,
         by_id={t["id"]: t for t in templates},
+        service_templates=services,
+        service_by_id={t["id"]: t for t in services},
         errors=errors,
         loaded_at=datetime.now(UTC),
-        builtin_count=len(builtin),
+        # [infra-S1] the shipped service templates (schema 2, library/vmware) are listed as their
+        # own items; `builtin_count` stays the device-template library's, so the network
+        # screen is unchanged by them (OFF is today)
+        builtin_count=sum(1 for t in builtin if t.get("schema") != 2),
         user_count=len(user),
         overridden=sorted(overridden),
         user_dir=str(user_root.resolve()) if user_root is not None else "",
     )
+
+
+def _check_companions(
+    services: list[dict[str, Any]], errors: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """[infra-S3] A template whose dashboard companions do not resolve is refused like a file
+    that does not load (the error names the path)."""
+    from netmon.templates import schema2
+
+    by_id = {t["id"]: t for t in services}
+    keep, errs = [], list(errors)
+    for t in services:
+        problems = schema2.companion_problems(t, by_id)
+        if problems:
+            path, msg = problems[0]
+            source = "user" if t.get("source") == "user" else "builtin"
+            errs.append({"source": source, "file": t.get("file") or "", "template_id": t["id"],
+                         "path": path, "message": msg})  # fmt: skip
+            log.error("Template %s: %s (%s)", t["id"], msg, path)
+            continue
+        keep.append(t)
+    return keep, errs
 
 
 _current: Registry = Registry()
@@ -111,7 +149,8 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
     for bad user files (they are reported in `errors`)."""
     udir = user_dir(rt)
     await asyncio.to_thread(_ensure_dir, udir)
-    reg = await asyncio.to_thread(build, BUILTIN_DIR, udir)
+    sql = await user_sql_allowed(rt)
+    reg = await asyncio.to_thread(build, BUILTIN_DIR, udir, user_sql_allowed=sql)
     install(reg)
     log.info(
         "Loaded %d templates (%d built-in, %d user, %d errors)",
@@ -120,6 +159,7 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
         reg.user_count,
         len(reg.errors),
     )
+    await _after_reload(rt)  # [infra-F0] F0-07b
     if broadcast:
         rt.hub.broadcast(
             "templates.reloaded",
@@ -130,6 +170,35 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
             },
         )
     return reg
+
+
+async def _after_reload(rt: Runtime) -> None:
+    """[infra-F0] `templates_auto_upgrade` (OFF by default): bindings whose new template
+    version only adds things are upgraded now (actor system); never fails a reload."""
+    if getattr(rt, "sessionmaker", None) is None:
+        return
+    try:
+        from netmon.infra.bindings.service import auto_upgrade, infra_on
+
+        if infra_on(rt):
+            await auto_upgrade(rt)
+    except Exception:  # noqa: BLE001
+        log.exception("Automatic template upgrades failed")
+
+
+async def user_sql_allowed(rt: Runtime) -> bool:
+    """[infra-F0] The setting `infra_user_sql_allowed` (False when it cannot be read)."""
+    maker = getattr(rt, "sessionmaker", None)
+    if maker is None:
+        return False
+    try:
+        from netmon.services import settings as settings_svc
+
+        async with maker() as session:
+            return bool(await settings_svc.get(session, "infra_user_sql_allowed"))
+    except Exception:  # noqa: BLE001 - a reload never fails for this
+        log.warning("Cannot read infra_user_sql_allowed; user SQL stays off for this load")
+        return False
 
 
 def _iso(dt: datetime) -> str:

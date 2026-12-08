@@ -1,0 +1,190 @@
+{
+ "records": [
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "readonly"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "readonly"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-ro",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "scope": "cluster"
+  },
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "qa_readonly_custom"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "qa_readonly_custom"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-custom-ro",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "scope": "cluster"
+  },
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "admin"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "admin"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-admin",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "scope": "cluster"
+  },
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "qa_volumes_rw"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "qa_volumes_rw"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-custom-rw",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "scope": "cluster"
+  },
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "vsadmin-readonly"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "vsadmin-readonly"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-svm-ro",
+   "owner": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "scope": "svm"
+  },
+  {
+   "applications": [
+    {
+     "application": "http",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "readonly"
+     },
+     "second_authentication_method": "none"
+    },
+    {
+     "application": "ontapi",
+     "authentication_methods": [
+      "password"
+     ],
+     "role": {
+      "name": "readonly"
+     },
+     "second_authentication_method": "none"
+    }
+   ],
+   "locked": false,
+   "name": "qa-no-role-read",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "scope": "cluster"
+  }
+ ]
+}

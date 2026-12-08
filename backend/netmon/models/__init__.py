@@ -9,16 +9,43 @@ from netmon.models.alerts import (
     NotificationChannel,
 )
 from netmon.models.base import Base
+from netmon.models.dashboards import (  # [dash-D1]
+    Dashboard,
+    DashboardRevision,
+    KioskScreenDashboard,
+)
 from netmon.models.discovery import (
     DiscoveryKnownHost,
     DiscoveryProfile,
     DiscoveryResult,
     DiscoveryScan,
 )
+from netmon.models.infra import (  # [infra-F0]
+    InfraCollectionState,
+    InfraCredentialBackoff,
+    InfraInstance,
+    InfraInstanceSet,
+    NodeCredential,
+    TemplateBinding,
+)
+from netmon.models.infra_cluster import InfraClusterSource  # noqa: F401 [infra-S4]
+from netmon.models.infra_exchange import InfraExchangeOrg  # noqa: F401 [infra-S6]
+from netmon.models.infra_netapp import InfraQueryCursor, InfraStorageSource  # noqa: F401 [infra-S2]
+from netmon.models.infra_sharepoint import InfraSharepointFarm  # noqa: F401 [infra-S7]
+from netmon.models.infra_sql import InfraSqlSource  # noqa: F401 [infra-S5]
+from netmon.models.infra_vmware import (  # [infra-S1]
+    InfraInventoryCondition,
+    InfraObject,
+    InfraPromotionRule,
+    InfraRelation,
+    InfraVsphereSource,
+)
+from netmon.models.infra_windows import InfraVendorEventFields, InfraWinrmHost  # noqa: F401 [infra-S3]
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
 from netmon.models.settings import Setting
+from netmon.models.teams import Team, TeamMember  # [teams-T]
 from netmon.models.users import ApiToken, User
 
 __all__ = [
@@ -31,6 +58,8 @@ __all__ = [
     "Base",
     "ConnectionProfile",
     "ConnectionProfileAssignment",
+    "Dashboard",
+    "DashboardRevision",
     "Device",
     "DeviceIncident",
     "DeviceIncidentMember",
@@ -40,11 +69,25 @@ __all__ = [
     "DiscoveryScan",
     "Event",
     "Group",
+    "InfraCollectionState",
+    "InfraCredentialBackoff",
+    "InfraInstance",
+    "InfraInstanceSet",
+    "InfraInventoryCondition",
+    "InfraObject",
+    "InfraPromotionRule",
+    "InfraRelation",
+    "InfraVsphereSource",
+    "KioskScreenDashboard",
     "MaintenanceWindow",
+    "NodeCredential",
     "NotificationChannel",
     "Sensor",
     "SensorChannel",
     "Setting",
+    "Team",
+    "TeamMember",
+    "TemplateBinding",
     "TopologyLayout",
     "TopologyLink",
     "TopologyNeighbor",

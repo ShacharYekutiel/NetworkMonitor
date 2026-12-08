@@ -1,0 +1,299 @@
+name: mssql-nightly
+
+# [infra-S5] S5-D1 — nightly SQL Server container tests (CI only; plan docs/dev/infra-s5-plan.md, S5-D1 / S5-Q1).
+#
+# What it runs: the tests marked `mssql` against real SQL Server Developer-edition Linux containers
+# (2017 / 2019 / 2022 / 2025), in both DB modes (TimescaleDB, plain PostgreSQL) of our own database.
+#
+# Rules (network-lead conditions for this workflow, 2026-12-04):
+# - A separate workflow: never a required check, never part of the main ruleset; ci.yml / e2e.yml untouched.
+# - Triggers: schedule + workflow_dispatch, plus `push` to `infra` only and only when the SQL Server
+#   code, its tests, this file or backend/pyproject.toml change. GitHub runs `schedule` only from the
+#   DEFAULT branch, so before the merge the push trigger is what tests every version (evidence for the
+#   merge). Never pull_request; never a required check.
+# - SQL Server Developer edition is Microsoft's free dev / test edition. Its EULA is accepted HERE, in
+#   the CI container's environment, and nowhere else: never in Dockerfile, deploy/ or the product image
+#   (`.dockerignore` excludes .github; the "EULA stays in CI" step below fails if it ever leaks).
+# - No repository secrets. The SQL Server admin password and the TLS key are generated per run, masked,
+#   kept in $RUNNER_TEMP (0600) and deleted at the end; never echoed, never in an artifact.
+# - Images from mcr.microsoft.com, pinned by tag AND digest (digests read from the MCR registry
+#   2026-12-04; each tag's digest equalled its `<version>-latest` digest that day). amd64 only.
+# - Encryption is forced on the server (forceencryption=1, TLS 1.2, a per-run test CA): the tests take the
+#   same verified-TLS path as the product. pytds has no TDS 8 / strict mode, so strict is not tested.
+on:
+  schedule:
+    # 02:41 UTC daily (off the hour: scheduled runs at :00 are often delayed)
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [infra]
+    paths:
+      - .github/workflows/mssql-nightly.yml
+      - backend/pyproject.toml
+      - backend/netmon/infra/sql/**
+      - backend/netmon/infra/sqlcheck/**
+      - backend/netmon/templates/library/microsoft/mssql_*.yaml
+      - backend/tests/test_infra_sql*.py
+      - backend/tests/conftest_mssql.py
+
+permissions:
+  contents: read
+
+# A new run (night or push) cancels an overlapping older run.
+concurrency:
+  group: mssql-nightly
+  cancel-in-progress: true
+
+jobs:
+  mssql:
+    name: mssql ${{ matrix.sql.version }}
+    runs-on: ubuntu-latest
+    # Estimate ~12 min per job (setup ~3, image pull ~1-2, server start ~1, two pytest runs ~2x2-3).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sql:
+          - version: "2017"
+            major: "14"
+            image: mcr.microsoft.com/mssql/server:2017-CU31-GDR20-ubuntu-18.04@sha256:5f6fd78f8752390dbd3584b91dee463f1f4b2b30beef9af3fd35753d32940c52
+          - version: "2019"
+            major: "15"
+            image: mcr.microsoft.com/mssql/server:2019-CU32-GDR13-ubuntu-20.04@sha256:debdc21628cddd1a4433371c601c8dee9bad3533ae8b18fe9dc8c5596368b10d
+          - version: "2022"
+            major: "16"
+            image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd
+          - version: "2025"
+            major: "17"
+            image: mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9
+    # Both DB modes in one job (one SQL Server per version, pulled and started once): TimescaleDB on 5432,
+    # plain PostgreSQL on 5433. Same images as ci.yml's backend jobs.
+    services:
+      timescaledb:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: netmon
+          POSTGRES_PASSWORD: netmon
+          POSTGRES_DB: netmon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U netmon -d netmon"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: netmon
+          POSTGRES_PASSWORD: netmon
+          POSTGRES_DB: netmon
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U netmon -d netmon"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      NETMON_DATA_DIR: ${{ github.workspace }}/.devdata
+      # The test contract of the `mssql` marker (tests skip when NETMON_TEST_MSSQL_HOST is unset).
+      NETMON_TEST_MSSQL_HOST: localhost
+      NETMON_TEST_MSSQL_PORT: "1433"
+      NETMON_TEST_MSSQL_ADMIN_USER: sa
+      NETMON_TEST_MSSQL_MAJOR: ${{ matrix.sql.major }}
+      NETMON_TEST_MSSQL_EDITION: developer
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: EULA stays in CI (never in shipped files)
+        run: |
+          if grep -rIl -e 'ACCEPT_EULA' -e 'MSSQL_PID' Dockerfile deploy backend/netmon 2>/dev/null; then
+            echo "::error::SQL Server EULA / edition settings found in shipped files (allowed only in .github/workflows)"
+            exit 1
+          fi
+          grep -qx '.github' .dockerignore || { echo "::error::.dockerignore no longer excludes .github"; exit 1; }
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      # same as the backend job: the kerberos extra builds python-gssapi against MIT krb5
+      - name: System packages (MIT krb5 headers)
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libkrb5-dev
+
+      - name: Install backend
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,kerberos]"
+          # [infra-S5] pytds + pyOpenSSL are main dependencies (S5-D1); the TLS layer needs OpenSSL.SSL
+          python -c "import pytds, OpenSSL.SSL, importlib.metadata as m; print('python-tds', m.version('python-tds'), '/ pyOpenSSL', m.version('pyOpenSSL'))"
+
+      # Per-run secrets: a random admin password (meets the SQL Server policy: upper, lower, digit,
+      # symbol) and a throwaway CA + server key. Masked before first use, files 0600, never printed.
+      - name: Generate per-run credentials and test CA
+        run: |
+          umask 077
+          d="$RUNNER_TEMP/mssql"
+          mkdir -p "$d/tls"
+          pw="$(openssl rand -hex 24)Aa1-"
+          echo "::add-mask::$pw"
+          printf '%s' "$pw" >"$d/admin.pw"
+          # docker reads the password from an env file: it never appears in argv or `ps`
+          printf 'MSSQL_SA_PASSWORD=%s\n' "$pw" >"$d/mssql.env"
+          unset pw
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=netmon-ci-test-ca" \
+            -keyout "$d/tls/ca.key" -out "$d/tls/ca.crt" 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" \
+            -keyout "$d/tls/server.key" -out "$d/tls/server.csr" 2>/dev/null
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$d/tls/ext.cnf"
+          openssl x509 -req -in "$d/tls/server.csr" -CA "$d/tls/ca.crt" -CAkey "$d/tls/ca.key" \
+            -CAcreateserial -days 2 -extfile "$d/tls/ext.cnf" -out "$d/tls/server.crt" 2>/dev/null
+          rm -f "$d/tls/ca.key" "$d/tls/server.csr"
+          printf '[network]\ntlscert = /var/opt/mssql/netmon-tls/server.crt\ntlskey = /var/opt/mssql/netmon-tls/server.key\ntlsprotocols = 1.2\nforceencryption = 1\n' >"$d/mssql.conf"
+          # 2019+ images run as uid 10001 (mssql); 2017 runs as root
+          chmod 0644 "$d/tls/ca.crt" "$d/tls/server.crt" "$d/mssql.conf"
+          chmod 0755 "$d/tls"
+          sudo chown 10001:0 "$d/tls/server.key"
+          sudo chmod 0440 "$d/tls/server.key"
+          {
+            echo "NETMON_TEST_MSSQL_ADMIN_PASSWORD_FILE=$d/admin.pw"
+            echo "NETMON_TEST_MSSQL_CA_FILE=$d/tls/ca.crt"
+          } >>"$GITHUB_ENV"
+
+      - name: Pull SQL Server ${{ matrix.sql.version }} (pinned digest)
+        run: docker pull -q "${{ matrix.sql.image }}"
+
+      - name: Start SQL Server ${{ matrix.sql.version }} (Developer edition, EULA accepted for CI only)
+        run: |
+          d="$RUNNER_TEMP/mssql"
+          docker run -d --name mssql \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_PID=Developer \
+            --env-file "$d/mssql.env" \
+            -v "$d/mssql.conf:/var/opt/mssql/mssql.conf:ro" \
+            -v "$d/tls:/var/opt/mssql/netmon-tls:ro" \
+            -p 127.0.0.1:1433:1433 \
+            "${{ matrix.sql.image }}" >/dev/null
+          for i in $(seq 1 90); do
+            if docker logs mssql 2>&1 | grep -q 'SQL Server is now ready for client connections'; then
+              echo "ready after ~$((i * 2)) s"; exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' mssql)" != true ]; then break; fi
+            sleep 2
+          done
+          echo "::error::SQL Server did not start"
+          docker logs --tail 80 mssql 2>&1 | grep -v -i 'password' || true
+          exit 1
+
+      # Smoke: verified TLS (test CA + host name) with pytds, then the server's own facts.
+      # The password is read from the file; nothing but version facts is printed.
+      - name: Smoke (pytds over verified TLS)
+        working-directory: backend
+        run: |
+          python - <<'EOF'
+          import os, pathlib, time, pytds
+          pw = pathlib.Path(os.environ["NETMON_TEST_MSSQL_ADMIN_PASSWORD_FILE"]).read_text()
+          # "ready for client connections" is logged while the first start still upgrades the
+          # system databases and before the admin login is usable: a login in that window fails
+          # with 18456 state 7 (2025-CU11, run 47701829587: ready 21:08:36.86, login 21:08:37.21).
+          # So the first admin login waits for the login itself, bounded (60 s), only on 18456;
+          # any other error fails at once, and every wait is printed.
+          def connect():
+              return pytds.connect(
+                  server=os.environ["NETMON_TEST_MSSQL_HOST"], port=int(os.environ["NETMON_TEST_MSSQL_PORT"]),
+                  user=os.environ["NETMON_TEST_MSSQL_ADMIN_USER"], password=pw,
+                  cafile=os.environ["NETMON_TEST_MSSQL_CA_FILE"], validate_host=True,
+                  disable_connect_retry=True, login_timeout=20, autocommit=True,
+              )
+          deadline = time.monotonic() + 60
+          while True:
+              try:
+                  conn = connect()
+                  break
+              except pytds.tds_base.OperationalError as e:
+                  if "Login failed" not in str(e) or time.monotonic() > deadline:
+                      raise
+                  print("admin login not ready yet (18456), waiting 2 s")
+                  time.sleep(2)
+          with conn, conn.cursor() as cur:
+              cur.execute(
+                  "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(64)),"
+                  " CAST(SERVERPROPERTY('Edition') AS nvarchar(128)),"
+                  " (SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID)"
+              )
+              version, edition, encrypted = cur.fetchone()
+          print("SQL Server", version, "/", edition, "/ encrypted:", encrypted)
+          want = os.environ["NETMON_TEST_MSSQL_MAJOR"] + "."
+          assert version.startswith(want), f"expected major {want}, got {version}"
+          assert encrypted == "TRUE", "connection is not encrypted"
+          assert "Developer" in edition, edition
+          EOF
+
+      - name: Tests marked mssql (TimescaleDB mode)
+        id: t_timescaledb
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://netmon:netmon@localhost:5432/postgres
+        run: pytest -q -rs -m mssql --junitxml="$RUNNER_TEMP/mssql-junit-timescaledb.xml"
+
+      - name: Tests marked mssql (PostgreSQL mode)
+        id: t_postgres
+        if: always() && steps.t_timescaledb.outcome != 'skipped'
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://netmon:netmon@localhost:5433/postgres
+        run: pytest -q -rs -m mssql --junitxml="$RUNNER_TEMP/mssql-junit-postgres.xml"
+
+      # A skip for a missing SQL Server is a failure here, and so is an empty selection.
+      - name: mssql tests ran (none skipped for a missing server)
+        if: always() && steps.t_timescaledb.outcome != 'skipped'
+        run: |
+          python3 - "$RUNNER_TEMP"/mssql-junit-*.xml <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          fail = False
+          for path in sys.argv[1:]:
+              try:
+                  root = ET.parse(path).getroot()
+              except (OSError, ET.ParseError) as e:
+                  print(f"::error::{path}: no JUnit result ({e.__class__.__name__})"); fail = True; continue
+              cases = list(root.iter("testcase"))
+              bad = []
+              for c in cases:
+                  s = c.find("skipped")
+                  if s is not None:
+                      why = (s.get("message") or "") + (s.text or "")
+                      if "NETMON_TEST_MSSQL" in why or "sql server" in why.lower():
+                          bad.append(f"{c.get('classname')}::{c.get('name')}")
+              print(f"{path}: {len(cases)} mssql-marked test cases")
+              if not cases:
+                  print(f"::error::{path}: no test marked mssql was collected"); fail = True
+              if bad:
+                  print("::error::mssql tests skipped for a missing server:\n" + "\n".join(bad)); fail = True
+          sys.exit(1 if fail else 0)
+          EOF
+
+      - name: SQL Server log tail (on failure; password lines dropped)
+        if: failure()
+        run: docker logs --tail 120 mssql 2>&1 | grep -v -i 'password' || true
+
+      # JUnit XML only: never the env file, the password file, the TLS key or the server's data.
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mssql-nightly-${{ matrix.sql.version }}
+          path: ${{ runner.temp }}/mssql-junit-*.xml
+          retention-days: 5
+          if-no-files-found: ignore
+
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f mssql >/dev/null 2>&1 || true
+          sudo rm -rf "$RUNNER_TEMP/mssql"

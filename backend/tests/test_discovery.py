@@ -464,6 +464,7 @@ async def test_scan_import_end_to_end(rt, admin: httpx.AsyncClient, lab: Lab) ->
                 "device_id": created[ids[22]]["device_id"],
             }
         ],
+        "warnings": [],  # [infra-S7] MoveWarning[]
     }
 
     # apply-template is idempotent

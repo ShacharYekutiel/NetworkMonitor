@@ -1,0 +1,77 @@
+[Unit]
+Description=NetworkMonitor script runner (custom script sensors, separate identity)
+# [infra-S8] architecture § IT.13.2 / IT.13.5. Started by netmon-script-runner.socket on the
+# app's first connection; installed DISABLED by install.sh (see the socket unit).
+# install.sh adds netmon-script-runner.service.d/10-identities.conf: the app's UID (the only
+# peer the runner answers) and the database's UID (never the runner's).
+Requires=netmon-script-runner.socket
+After=netmon-script-runner.socket
+
+[Service]
+Type=simple
+# The runner's entry point (there is no `netmon` subcommand for it, by design). -I: no
+# PYTHON* variables, no user site, no current directory on sys.path.
+ExecStart=/opt/netmon/venv/bin/python -I -m netmon.scriptrunner
+# The runner's account: a dynamic UID allocated by systemd under a stable name. The installer
+# marker /etc/netmon/script-runner.identity names it (uid_dedicated, IT.13.5).
+DynamicUser=yes
+User=netmon-script-runner
+# Its configuration is these lines and the drop-in only: no EnvironmentFile, no
+# DATABASE_URL, no app secret (the runner's `runner_env_clean` check).
+Environment=NETMON_SCRIPTS_DIR=/etc/netmon/scripts
+Environment=NETMON_SCRIPT_RUNNER_SOCKET=/run/netmon-runner/runner.sock
+Environment=NETMON_RUNNER_STATE=/run/netmon-runner/state
+Environment=PYTHONUNBUFFERED=1
+# Run records (IT.13.5) must survive a crash of the server so the start sweep can read them:
+# kept across stops. Nested, so only state/ belongs to the runner; /run/netmon-runner and the
+# socket in it stay root:netmon (systemd hands the whole RuntimeDirectory tree to the dynamic
+# user when its owner differs, which would take the socket away from the app's group).
+RuntimeDirectory=netmon-runner/state
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=5
+# The server stops its runs on SIGTERM and waits up to 30 s for them.
+TimeoutStopSec=45
+
+# Outer kill layer: the whole unit cgroup (server, supervisors, every script and anything
+# they started) dies with the service, whatever its UID.
+KillMode=control-group
+# One cgroup v2 per run (pids.max, memory.max, cgroup.kill): the runner moves itself into a
+# `runner` leaf and creates run-<run_id> siblings. Do not add ProtectControlGroups=: it
+# would make the delegated subtree read-only.
+Delegate=yes
+# HARD TOTALS for all runs together (the per-run limits are app settings). Defaults:
+# custom_scripts_concurrency 4 x custom_scripts_memory_mb 512 + the runner itself, and
+# 4 x custom_scripts_max_processes 64 + the runner's own tasks. Raise them in a drop-in
+# (systemctl edit netmon-script-runner.service) if you raise those settings.
+MemoryMax=2560M
+TasksMax=512
+
+# No capability at all; no privilege gain.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# Files: the whole system read-only, the scripts directory read-only, the app's data
+# directory (secret.key, db_password, netmon.env) and the PostgreSQL socket invisible.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/etc/netmon/scripts
+InaccessiblePaths=/var/lib/netmon
+InaccessiblePaths=-/run/postgresql
+InaccessiblePaths=-/var/run/postgresql
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+# Scripts may reach the network (owner item 56: the same reach as the app); a script can
+# reach any host this machine can. Tighten with IPAddressDeny= / IPAddressAllow= in a drop-in.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

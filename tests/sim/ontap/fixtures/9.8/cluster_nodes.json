@@ -1,0 +1,102 @@
+{
+ "records": [
+  {
+   "controller": {
+    "failed_fan": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "failed_power_supply": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "over_temperature": "normal"
+   },
+   "ha": {
+    "enabled": true,
+    "giveback": {
+     "state": "nothing_to_giveback"
+    },
+    "partners": [
+     {
+      "name": "qa-cluster-01-n2",
+      "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+     }
+    ],
+    "takeover": {
+     "state": "not_attempted"
+    }
+   },
+   "location": "qa-rack-1",
+   "management_interfaces": [
+    {
+     "ip": {
+      "address": "192.0.2.11"
+     },
+     "name": "qa-cluster-01-n1_mgmt1"
+    }
+   ],
+   "model": "QA-A400",
+   "name": "qa-cluster-01-n1",
+   "serial_number": "QA0000000001",
+   "state": "up",
+   "uptime": 8640000,
+   "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+  },
+  {
+   "controller": {
+    "failed_fan": {
+     "count": 1,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "failed_power_supply": {
+     "count": 0,
+     "message": {
+      "code": "0",
+      "message": ""
+     }
+    },
+    "over_temperature": "normal"
+   },
+   "ha": {
+    "enabled": true,
+    "giveback": {
+     "state": "nothing_to_giveback"
+    },
+    "partners": [
+     {
+      "name": "qa-cluster-01-n1",
+      "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+     }
+    ],
+    "takeover": {
+     "state": "not_attempted"
+    }
+   },
+   "location": "qa-rack-1",
+   "management_interfaces": [
+    {
+     "ip": {
+      "address": "192.0.2.12"
+     },
+     "name": "qa-cluster-01-n2_mgmt1"
+    }
+   ],
+   "model": "QA-A400",
+   "name": "qa-cluster-01-n2",
+   "serial_number": "QA0000000002",
+   "state": "up",
+   "uptime": 8643600,
+   "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+  }
+ ]
+}

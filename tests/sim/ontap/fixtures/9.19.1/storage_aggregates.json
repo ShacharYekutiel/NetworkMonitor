@@ -1,0 +1,188 @@
+{
+ "records": [
+  {
+   "block_storage": {
+    "primary": {
+     "disk_class": "solid_state",
+     "disk_count": 5,
+     "raid_type": "raid_dp"
+    }
+   },
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 600,
+     "total": 900,
+     "write": 300
+    },
+    "latency": {
+     "other": 0,
+     "read": 250,
+     "total": 250,
+     "write": 290
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 24000000,
+     "total": 40000000,
+     "write": 16000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "name": "aggr1_n1",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "space": {
+    "block_storage": {
+     "available": 8356288371098,
+     "full_threshold_percent": 98,
+     "size": 21990232555520,
+     "used": 13633944184422
+    }
+   },
+   "state": "online",
+   "uuid": "4293c26b-8e2d-591c-b9e8-176c1f183f44"
+  },
+  {
+   "block_storage": {
+    "primary": {
+     "disk_class": "solid_state",
+     "disk_count": 5,
+     "raid_type": "raid_dp"
+    }
+   },
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 600,
+     "total": 900,
+     "write": 300
+    },
+    "latency": {
+     "other": 0,
+     "read": 250,
+     "total": 250,
+     "write": 290
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 24000000,
+     "total": 40000000,
+     "write": 16000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "name": "aggr2_n1",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "space": {
+    "block_storage": {
+     "available": 1979120929997,
+     "full_threshold_percent": 98,
+     "size": 21990232555520,
+     "used": 20011111625523
+    }
+   },
+   "state": "online",
+   "uuid": "771880d3-2ef9-5004-b2c8-487853684226"
+  },
+  {
+   "block_storage": {
+    "primary": {
+     "disk_class": "solid_state",
+     "disk_count": 5,
+     "raid_type": "raid_dp"
+    }
+   },
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 600,
+     "total": 900,
+     "write": 300
+    },
+    "latency": {
+     "other": 0,
+     "read": 250,
+     "total": 250,
+     "write": 290
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 24000000,
+     "total": 40000000,
+     "write": 16000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "name": "aggr1_n2",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "space": {
+    "block_storage": {
+     "available": 17152381393306,
+     "full_threshold_percent": 98,
+     "size": 32985348833280,
+     "used": 15832967439974
+    }
+   },
+   "state": "online",
+   "uuid": "aebe3144-9a6c-5764-a2fb-abb43035f2f9"
+  },
+  {
+   "block_storage": {
+    "primary": {
+     "disk_class": "solid_state",
+     "disk_count": 5,
+     "raid_type": "raid_dp"
+    }
+   },
+   "metric": {
+    "duration": "PT15S",
+    "iops": {
+     "other": 0,
+     "read": 600,
+     "total": 900,
+     "write": 300
+    },
+    "latency": {
+     "other": 0,
+     "read": 250,
+     "total": 250,
+     "write": 290
+    },
+    "status": "ok",
+    "throughput": {
+     "read": 24000000,
+     "total": 40000000,
+     "write": 16000000
+    },
+    "timestamp": "2026-12-01T12:00:00Z"
+   },
+   "name": "aggr2_n2",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "space": {
+    "block_storage": {
+     "available": 329853488333,
+     "full_threshold_percent": 98,
+     "size": 10995116277760,
+     "used": 10665262789427
+    }
+   },
+   "state": "online",
+   "uuid": "bd067770-6c85-59b4-9b39-6a4a79463090"
+  }
+ ]
+}

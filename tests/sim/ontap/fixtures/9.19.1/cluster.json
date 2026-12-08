@@ -1,0 +1,48 @@
+{
+ "contact": "qa",
+ "location": "qa-lab",
+ "management_interfaces": [
+  {
+   "ip": {
+    "address": "192.0.2.10"
+   },
+   "name": "cluster_mgmt"
+  }
+ ],
+ "metric": {
+  "duration": "PT15S",
+  "iops": {
+   "other": 0,
+   "read": 2800,
+   "total": 4200,
+   "write": 1400
+  },
+  "latency": {
+   "other": 0,
+   "read": 310,
+   "total": 310,
+   "write": 350
+  },
+  "status": "ok",
+  "throughput": {
+   "read": 108000000,
+   "total": 180000000,
+   "write": 72000000
+  },
+  "timestamp": "2026-12-01T12:00:00Z"
+ },
+ "name": "qa-cluster-01",
+ "statistics": {
+  "iops_raw": {
+   "total": 9000000
+  },
+  "status": "ok"
+ },
+ "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032",
+ "version": {
+  "full": "NetApp Release 9.19.1: Mon Nov 02 08:00:00 UTC 2026",
+  "generation": 9,
+  "major": 19,
+  "minor": 1
+ }
+}

@@ -1,0 +1,1078 @@
+# [infra-S2] S2-08 NetApp ONTAP cluster (architecture § IT.7.4 / IT.7.7 / IT.7.8 / IT.7.9;
+# data-model § [infra-S2]). Kind `rest_get`: typed fields only — our code builds every URL and
+# query string, GETs only, HTTPS only, deny-listed paths and fields refused. Paths and fields are
+# from the team's reading of the ONTAP REST reference and the S2-Q0 mock's fixtures (9.8 /
+# 9.12.1 / 9.19.1); every one is **unverified** per release until the owner's 9.12 stop (S2-Q3).
+# Risky fields sit in separate small queries: a field a release does not know makes only that
+# query "not supported on this version" (HTTP 400 on `fields` → not_present).
+schema: 2
+id: netapp_ontap
+version: 1
+vendor: netapp
+verified: false
+verified_note: "Checked against the ONTAP REST mock (synthetic fixtures) only; not yet against a real cluster"
+name: {en: "NetApp ONTAP cluster", he: "אשכול NetApp ONTAP"}
+description:
+  en: "ONTAP cluster over REST: nodes and HA, local tiers, volumes, LUNs, disks, SVMs, ports, LIFs, SnapMirror, EMS events"
+  he: "אשכול ONTAP דרך REST: צמתים ו-HA, שכבות מקומיות, volumes, LUNs, דיסקים, SVMs, פורטים, LIFs, SnapMirror, אירועי EMS"
+priority: 0
+match: []
+requires: {source: storage_api, feature: infra_storage}
+applies_to: {infra_kind: [service]}
+coverage_date: "2026-12-03"
+coverage_note:
+  en: "Dates from NetApp's support-dates knowledge-base article, read 2026-12-03; re-checked at every template version"
+  he: "התאריכים ממאמר תאריכי התמיכה במאגר הידע של NetApp, נקרא 2026-12-03; נבדקים מחדש בכל גרסת תבנית"
+supported_versions:
+  - range: ">=9.19.1,<9.20"
+    phases:
+      - {phase: full, ends: "2029-07-31"}
+      - {phase: limited, ends: "2031-07-31"}
+      - {phase: self_service, ends: "2034-07-31"}
+  - range: ">=9.18.1,<9.19"
+    phases:
+      - {phase: full, ends: "2029-01-31"}
+      - {phase: limited, ends: "2031-01-31"}
+      - {phase: self_service, ends: "2034-01-31"}
+  - range: ">=9.17.1,<9.18"
+    phases:
+      - {phase: full, ends: "2028-09-30"}
+      - {phase: limited, ends: "2030-09-30"}
+      - {phase: self_service, ends: "2033-09-30"}
+  - range: ">=9.16.1,<9.17"
+    phases:
+      - {phase: full, ends: "2028-02-26"}
+      - {phase: limited, ends: "2030-01-31"}
+      - {phase: self_service, ends: "2033-01-31"}
+  - range: ">=9.15.1,<9.16"
+    phases:
+      - {phase: full, ends: "2027-07-31"}
+      - {phase: limited, ends: "2029-07-31"}
+      - {phase: self_service, ends: "2032-07-31"}
+  - range: ">=9.14.1,<9.15"
+    phases:
+      - {phase: full, ends: "2027-01-31"}
+      - {phase: limited, ends: "2029-01-31"}
+      - {phase: self_service, ends: "2032-01-31"}
+  - range: ">=9.13.1,<9.14"
+    phases:
+      - {phase: full, ends: "2026-06-30"}
+      - {phase: limited, ends: "2028-06-30"}
+      - {phase: self_service, ends: "2031-06-30"}
+  - range: ">=9.12.1,<9.13"
+    phases:
+      - {phase: full, ends: "2026-02-28"}
+      - {phase: limited, ends: "2028-02-28"}
+      - {phase: self_service, ends: "2031-02-28"}
+  - range: ">=9.11.1,<9.12"
+    phases:
+      - {phase: full, ends: "2025-07-31"}
+      - {phase: limited, ends: "2027-07-31"}
+      - {phase: self_service, ends: "2030-07-31"}
+  - range: ">=9.10.1,<9.11"
+    phases:
+      - {phase: full, ends: "2025-01-31"}
+      - {phase: limited, ends: "2027-01-31"}
+      - {phase: self_service, ends: "2030-01-31"}
+  - range: ">=9.9.1,<9.10"
+    phases:
+      - {phase: full, ends: "2024-06-30"}
+      - {phase: limited, ends: "2026-06-30"}
+      - {phase: self_service, ends: "2029-06-30"}
+  - range: ">=9.8,<9.9"
+    phases:
+      - {phase: full, ends: "2023-12-31"}
+      - {phase: limited, ends: "2025-12-31"}
+      - {phase: self_service, ends: "2028-12-31"}
+  - range: ">=9.7,<9.8"
+    phases:
+      - {phase: full, ends: "2023-07-31"}
+      - {phase: limited, ends: "2025-07-31"}
+      - {phase: self_service, ends: "2028-07-31"}
+  - range: ">=9.6,<9.7"
+    phases:
+      - {phase: full, ends: "2022-06-30"}
+      - {phase: limited, ends: "2024-06-30"}
+      - {phase: self_service, ends: "2027-06-30"}
+best_effort_below: "9.6"
+version_probe: {query: about, field: version_full, parse: {regex: 'NetApp Release (\d+\.\d+(?:\.\d+)?)'}}
+priority_class: inventory
+params:
+  - key: ems_exclude
+    type: string_list
+    max_items: 200
+    max_len: 128
+    label: {en: "EMS events not counted (message names)", he: "אירועי EMS שלא נספרים (שמות הודעה)"}
+    help:
+      en: "Events that duplicate NetworkMonitor's own sensors; they are still written to the event log. Names unverified until the 9.12 test"
+      he: "אירועים שמכפילים את החיישנים של NetworkMonitor; הם עדיין נרשמים ביומן האירועים. השמות לא אומתו עד הבדיקה מול 9.12"
+    default:
+      - wafl.vol.full
+      - monitor.volume.full
+      - monitor.volume.nearlyFull
+      - monitor.volume.ok
+      - raid.disk.failed
+      - disk.outOfService
+      - monitor.fan.failed
+      - monitor.chassisPower.degraded
+      - snapmirror.dst.resyncFailed
+  - key: lag_warning_s
+    type: integer
+    default: 86400
+    min: 60
+    max: 31536000
+    unit: s
+    label: {en: "SnapMirror lag: warning after", he: "פיגור SnapMirror: אזהרה אחרי"}
+  - key: lag_down_s
+    type: integer
+    default: 172800
+    min: 60
+    max: 31536000
+    unit: s
+    label: {en: "SnapMirror lag: down after", he: "פיגור SnapMirror: תקלה אחרי"}
+queries:
+  - id: about
+    name: {en: "Cluster", he: "אשכול"}
+    interval_s: 3600
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/cluster
+    select: [name, uuid, version.full, version.generation, version.major, version.minor]
+    extract:
+      - {field: name, json_pointer: /name}
+      - {field: uuid, json_pointer: /uuid}
+      - {field: version_full, json_pointer: /version/full}
+      - {field: generation, json_pointer: /version/generation}
+      - {field: major, json_pointer: /version/major}
+      - {field: minor, json_pointer: /version/minor}
+  - id: nodes
+    name: {en: "Nodes", he: "צמתים"}
+    interval_s: 60
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/cluster/nodes
+    select: [name, uuid, state, model, serial_number, uptime, ha.enabled, ha.partners.name, ha.takeover.state, ha.giveback.state]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    server_timeout_param: return_timeout
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: state, json_pointer: /state}
+      - {field: model, json_pointer: /model}
+      - {field: serial, json_pointer: /serial_number}
+      - {field: uptime, json_pointer: /uptime}
+      - {field: ha_enabled, json_pointer: /ha/enabled}
+      - {field: ha_partner, json_pointer: /ha/partners/0/name}
+      - {field: takeover_state, json_pointer: /ha/takeover/state}
+      - {field: giveback_state, json_pointer: /ha/giveback/state}
+  # a separate small query: `ha.takeover_check` is not known to every release (9.8 refuses it)
+  - id: takeover_check
+    name: {en: "Takeover check", he: "בדיקת השתלטות"}
+    interval_s: 60
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/cluster/nodes
+    select: [name, uuid, ha.takeover_check.takeover_possible]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: takeover_possible, json_pointer: /ha/takeover_check/takeover_possible}
+  - id: node_health
+    name: {en: "Node hardware", he: "חומרת הצמתים"}
+    interval_s: 60
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/cluster/nodes
+    select: [name, uuid, controller.over_temperature, controller.failed_fan.count, controller.failed_power_supply.count]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: over_temperature, json_pointer: /controller/over_temperature}
+      - {field: failed_fans, json_pointer: /controller/failed_fan/count}
+      - {field: failed_psus, json_pointer: /controller/failed_power_supply/count}
+  - id: aggregates
+    name: {en: "Local tiers", he: "שכבות מקומיות"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=9.10.1"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/storage/aggregates
+        select: [name, uuid, state, node.name, space.block_storage.size, space.block_storage.used, space.block_storage.available, metric.iops.total, metric.latency.total, metric.throughput.total]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        server_timeout_param: return_timeout
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: state, json_pointer: /state}
+          - {field: node, json_pointer: /node/name}
+          - {field: size, json_pointer: /space/block_storage/size}
+          - {field: used, json_pointer: /space/block_storage/used}
+          - {field: available, json_pointer: /space/block_storage/available}
+          - {field: used_pct, json_pointer: /space/block_storage/used, convert: {pct_of: {whole: /space/block_storage/size}}}
+          - {field: iops, json_pointer: /metric/iops/total}
+          - {field: latency_ms, json_pointer: /metric/latency/total, convert: {scale: 0.001}}
+          - {field: throughput, json_pointer: /metric/throughput/total}
+      - when: {version: ">=9.6"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/storage/aggregates
+        select: [name, uuid, state, node.name, space.block_storage.size, space.block_storage.used, space.block_storage.available]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        server_timeout_param: return_timeout
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: state, json_pointer: /state}
+          - {field: node, json_pointer: /node/name}
+          - {field: size, json_pointer: /space/block_storage/size}
+          - {field: used, json_pointer: /space/block_storage/used}
+          - {field: available, json_pointer: /space/block_storage/available}
+          - {field: used_pct, json_pointer: /space/block_storage/used, convert: {pct_of: {whole: /space/block_storage/size}}}
+  - id: volumes
+    name: {en: "Volumes", he: "Volumes"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=9.10.1"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/storage/volumes
+        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected, metric.iops.total, metric.latency.total, metric.throughput.total]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        server_timeout_param: return_timeout
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
+          - {field: svm, json_pointer: /svm/name}
+          - {field: state, json_pointer: /state}
+          - {field: type, json_pointer: /type}
+          - {field: style, json_pointer: /style}
+          - {field: is_svm_root, json_pointer: /is_svm_root}
+          - {field: size, json_pointer: /space/size}
+          - {field: used, json_pointer: /space/used}
+          - {field: available, json_pointer: /space/available}
+          - {field: used_pct, json_pointer: /space/used, convert: {pct_of: {whole: /space/size}}}
+          - {field: aggregates, json_pointer: /aggregates, convert: {join: {key: name}}}
+          - {field: protected, json_pointer: /snapmirror/is_protected}
+          - {field: iops, json_pointer: /metric/iops/total}
+          - {field: latency_ms, json_pointer: /metric/latency/total, convert: {scale: 0.001}}
+          - {field: throughput, json_pointer: /metric/throughput/total}
+      - when: {version: ">=9.6"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/storage/volumes
+        select: [name, uuid, svm.name, state, type, style, is_svm_root, space.size, space.used, space.available, aggregates.name, snapmirror.is_protected]
+        rows: /records
+        paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+        server_timeout_param: return_timeout
+        extract:
+          - {field: uuid, json_pointer: /uuid}
+          - {field: name, json_pointer: /name}
+          - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
+          - {field: svm, json_pointer: /svm/name}
+          - {field: state, json_pointer: /state}
+          - {field: type, json_pointer: /type}
+          - {field: style, json_pointer: /style}
+          - {field: is_svm_root, json_pointer: /is_svm_root}
+          - {field: size, json_pointer: /space/size}
+          - {field: used, json_pointer: /space/used}
+          - {field: available, json_pointer: /space/available}
+          - {field: used_pct, json_pointer: /space/used, convert: {pct_of: {whole: /space/size}}}
+          - {field: aggregates, json_pointer: /aggregates, convert: {join: {key: name}}}
+          - {field: protected, json_pointer: /snapmirror/is_protected}
+  - id: luns
+    name: {en: "LUNs", he: "LUNs"}
+    interval_s: 300
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/storage/luns
+    select: [name, uuid, svm.name, location.volume.name, space.size, space.used, status.state, status.mapped, status.read_only, os_type, serial_number]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    server_timeout_param: return_timeout
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
+      - {field: svm, json_pointer: /svm/name}
+      - {field: volume, json_pointer: /location/volume/name}
+      - {field: size, json_pointer: /space/size}
+      - {field: used, json_pointer: /space/used}
+      - {field: state, json_pointer: /status/state}
+      - {field: mapped, json_pointer: /status/mapped}
+      - {field: read_only, json_pointer: /status/read_only}
+      - {field: os_type, json_pointer: /os_type}
+      - {field: serial, json_pointer: /serial_number}
+  - id: disks
+    name: {en: "Disks", he: "דיסקים"}
+    interval_s: 300
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/storage/disks
+    select: [name, state, container_type, node.name, type, class, model, serial_number, shelf.uid, bay, usable_size]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    server_timeout_param: return_timeout
+    extract:
+      - {field: name, json_pointer: /name}
+      - {field: state, json_pointer: /state}
+      - {field: container_type, json_pointer: /container_type}
+      - {field: node, json_pointer: /node/name}
+      - {field: type, json_pointer: /type}
+      - {field: class, json_pointer: /class}
+      - {field: model, json_pointer: /model}
+      - {field: serial, json_pointer: /serial_number}
+      - {field: shelf, json_pointer: /shelf/uid}
+      - {field: bay, json_pointer: /bay}
+      - {field: usable_size, json_pointer: /usable_size}
+  - id: svms
+    name: {en: "SVMs", he: "SVMs"}
+    interval_s: 300
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/svm/svms
+    select: [name, uuid, state, subtype]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: state, json_pointer: /state}
+      - {field: subtype, json_pointer: /subtype}
+  - id: ports
+    name: {en: "Ethernet ports", he: "פורטי Ethernet"}
+    interval_s: 120
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/network/ethernet/ports
+    select: [name, uuid, node.name, state, enabled, type, speed, mtu, broadcast_domain.name]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/node/name}:{}"}}
+      - {field: node, json_pointer: /node/name}
+      - {field: state, json_pointer: /state}
+      - {field: enabled, json_pointer: /enabled}
+      - {field: type, json_pointer: /type}
+      - {field: speed, json_pointer: /speed}
+      - {field: mtu, json_pointer: /mtu}
+      - {field: broadcast_domain, json_pointer: /broadcast_domain/name}
+      - {field: in_domain, json_pointer: /broadcast_domain/name, convert: present}
+  - id: lifs
+    name: {en: "Network interfaces (LIFs)", he: "ממשקי רשת (LIFs)"}
+    interval_s: 120
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/network/ip/interfaces
+    select: [name, uuid, svm.name, state, enabled, ip.address, location.is_home, location.home_node.name, location.node.name, location.port.name]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: name, json_pointer: /name}
+      - {field: full_name, json_pointer: /name, convert: {format: "{/svm/name}:{}"}}
+      - {field: svm, json_pointer: /svm/name}
+      - {field: state, json_pointer: /state}
+      - {field: enabled, json_pointer: /enabled}
+      - {field: address, json_pointer: /ip/address}
+      - {field: is_home, json_pointer: /location/is_home}
+      - {field: home_node, json_pointer: /location/home_node/name}
+      - {field: node, json_pointer: /location/node/name}
+      - {field: port, json_pointer: /location/port/name}
+  - id: snapmirror
+    name: {en: "SnapMirror relationships", he: "קשרי SnapMirror"}
+    interval_s: 300
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/snapmirror/relationships
+    query: {list_destinations_only: true}
+    select: [uuid, source.path, destination.path, state, healthy, unhealthy_reason.message, lag_time, transfer.state, policy.name, policy.type]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    extract:
+      - {field: uuid, json_pointer: /uuid}
+      - {field: source_path, json_pointer: /source/path}
+      - {field: destination_path, json_pointer: /destination/path}
+      - {field: state, json_pointer: /state}
+      - {field: healthy, json_pointer: /healthy}
+      - {field: unhealthy_reason, json_pointer: /unhealthy_reason/0/message}
+      - {field: lag_s, json_pointer: /lag_time, convert: duration_s}
+      - {field: transfer_state, json_pointer: /transfer/state}
+      - {field: policy, json_pointer: /policy/name}
+      - {field: policy_type, json_pointer: /policy/type}
+  # EMS: only events newer than the stored cursor, filtered on the array by severity; each new
+  # row is also written to the event log (IT.7.9)
+  - id: ems
+    name: {en: "EMS events", he: "אירועי EMS"}
+    interval_s: 60
+    timeout_s: 60
+    kind: rest_get
+    login: basic
+    path: /api/support/ems/events
+    query: {message.severity: [emergency, alert, error]}
+    select: [index, time, node.name, message.name, message.severity, log_message]
+    rows: /records
+    paging: {style: next_link, link: /_links/next/href, page_size_param: max_records}
+    cursor: {param: time, field: time, op: ">", format: iso8601}
+    extract:
+      - {field: index, json_pointer: /index}
+      - {field: time, json_pointer: /time}
+      - {field: node, json_pointer: /node/name}
+      - {field: name, json_pointer: /message/name}
+      - {field: severity, json_pointer: /message/severity}
+      - {field: text, json_pointer: /log_message}
+    events:
+      time: time
+      level: severity
+      level_map: {emergency: critical, alert: critical, error: warning, warning: warning, notice: info, informational: info, debug: info}
+      name: name
+      text: text
+      subject: node
+      prefix: EMS
+  # performance (owner list decision 4, provisional: channels without thresholds, >=9.10.1 only)
+  - id: cluster_perf
+    name: {en: "Cluster performance", he: "ביצועי האשכול"}
+    interval_s: 60
+    timeout_s: 60
+    variants:
+      - when: {version: ">=9.10.1"}
+        verified: false
+        kind: rest_get
+        login: basic
+        path: /api/cluster
+        select: [metric.iops.total, metric.latency.total, metric.throughput.total, metric.status]
+        extract:
+          - {field: iops, json_pointer: /metric/iops/total}
+          - {field: latency_ms, json_pointer: /metric/latency/total, convert: {scale: 0.001}}
+          - {field: throughput, json_pointer: /metric/throughput/total}
+          - {field: status, json_pointer: /metric/status}
+sensors:
+  - id: cluster
+    name: {en: "Cluster", he: "אשכול"}
+    query: about
+    availability: true
+    channels:
+      - key: reachable
+        name: {en: "Reachable", he: "נגיש"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+      - key: major
+        name: {en: "ONTAP major version", he: "גרסה ראשית של ONTAP"}
+        from: major
+  - id: ems
+    name: {en: "EMS events", he: "אירועי EMS"}
+    query: ems
+    channels:
+      - key: critical
+        name: {en: "Emergency / alert", he: "חירום / התראה"}
+        compute: {op: count_where, where: [{field: severity, op: in, value: [emergency, alert]}, {field: name, op: not_in, value: {param: ems_exclude}}]}
+        down_max: 0
+        primary: true
+      - key: errors
+        name: {en: "Errors", he: "שגיאות"}
+        compute: {op: count_where, where: [{field: severity, op: equals, value: error}, {field: name, op: not_in, value: {param: ems_exclude}}]}
+        warning_max: 0
+  - id: performance
+    name: {en: "Cluster performance", he: "ביצועי האשכול"}
+    query: cluster_perf
+    channels:
+      - key: iops
+        name: {en: "IOPS", he: "IOPS"}
+        unit: "/s"
+        from: iops
+        primary: true
+      - key: latency_ms
+        name: {en: "Latency", he: "השהיה"}
+        unit: ms
+        from: latency_ms
+      - key: throughput
+        name: {en: "Throughput", he: "תפוקה"}
+        unit: "B/s"
+        from: throughput
+instance_sets:
+  - id: nodes
+    name: {en: "Nodes", he: "צמתים"}
+    query: nodes
+    key: uuid
+    label: name
+    attributes: [state, model, serial, uptime, ha_enabled, ha_partner, takeover_state, giveback_state]
+    track: [state]
+    max: 64
+    missing_policy: alert
+    sensor:
+      name: {en: "Node {label}", he: "צומת {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state, map: {up: up, down: down, taken_over: down, booting: warning, waiting_for_giveback: warning, degraded: warning, unknown: warning}, default: warning}
+          primary: true
+        - key: takeover
+          name: {en: "Takeover", he: "השתלטות"}
+          compute: {op: value_map, field: takeover_state, map: {failed: down, in_progress: warning, in_takeover: warning}, default: up}
+        - key: giveback
+          name: {en: "Giveback", he: "החזרה"}
+          compute: {op: value_map, field: giveback_state, map: {failed: down, in_progress: warning, partially_done: warning}, default: up}
+        - key: uptime
+          name: {en: "Uptime", he: "זמן פעולה"}
+          unit: s
+          compute: {op: first, field: uptime}
+  - id: takeover
+    name: {en: "Takeover check", he: "בדיקת השתלטות"}
+    query: takeover_check
+    key: uuid
+    label: name
+    attributes: [takeover_possible]
+    max: 64
+    missing_policy: warning
+  - id: node_health
+    name: {en: "Node hardware", he: "חומרת הצמתים"}
+    query: node_health
+    key: uuid
+    label: name
+    attributes: [over_temperature, failed_fans, failed_psus]
+    max: 64
+    missing_policy: warning
+  - id: aggregates
+    name: {en: "Local tiers", he: "שכבות מקומיות"}
+    query: aggregates
+    key: uuid
+    label: name
+    attributes: [state, node, size, used, available, used_pct]
+    track: [state]
+    max: 200
+    missing_policy: alert
+    sensor:
+      name: {en: "Local tier {label}", he: "שכבה מקומית {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: size, free: available}
+          warning_max: 80
+          down_max: 90
+          primary: true
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state, map: {online: up, offline: down, failed: down}, default: warning}
+        - key: free
+          name: {en: "Free", he: "פנוי"}
+          unit: B
+          compute: {op: first, field: available}
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: size, free: available}
+          warning_min: 30
+          down_min: 7
+        - key: iops
+          name: {en: "IOPS", he: "IOPS"}
+          unit: "/s"
+          compute: {op: first, field: iops}
+        - key: latency_ms
+          name: {en: "Latency", he: "השהיה"}
+          unit: ms
+          compute: {op: first, field: latency_ms}
+  - id: volumes
+    name: {en: "Volumes", he: "Volumes"}
+    query: volumes
+    key: uuid
+    label: full_name  # svm:name - a volume name is unique per SVM only
+    attributes: [name, svm, state, type, style, is_svm_root, size, used, available, used_pct, aggregates, protected]
+    track: [state]
+    # owner list decision 1 (provisional): a sensor for every data volume except SVM roots
+    auto_add: [[{field: type, op: equals, value: rw}, {field: is_svm_root, op: equals, value: false}]]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+    sensor:
+      name: {en: "Volume {label}", he: "Volume {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: size, free: available}
+          warning_max: 85
+          down_max: 95
+          primary: true
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state, map: {online: up, offline: down, restricted: warning, mixed: warning}, default: warning}
+        - key: free
+          name: {en: "Free", he: "פנוי"}
+          unit: B
+          compute: {op: first, field: available}
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: size, free: available}
+          warning_min: 30
+          down_min: 7
+        - key: iops
+          name: {en: "IOPS", he: "IOPS"}
+          unit: "/s"
+          compute: {op: first, field: iops}
+        - key: latency_ms
+          name: {en: "Latency", he: "השהיה"}
+          unit: ms
+          compute: {op: first, field: latency_ms}
+  - id: luns
+    name: {en: "LUNs", he: "LUNs"}
+    query: luns
+    key: uuid
+    label: full_name  # svm:/vol/v/lun - a LUN path is unique per SVM only
+    attributes: [name, svm, volume, size, used, state, mapped, read_only, os_type, serial]
+    auto_add: [[{field: mapped, op: equals, value: true}]]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+    sensor:
+      name: {en: "LUN {label}", he: "LUN {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state, map: {online: up, offline: down, nvfail: down, space_error: down}, default: warning}
+          primary: true
+  - id: disks
+    name: {en: "Disks", he: "דיסקים"}
+    query: disks
+    key: name
+    label: name
+    attributes: [state, container_type, node, type, class, model, serial, shelf, bay, usable_size]
+    max: 500
+    missing_policy: warning
+  - id: svms
+    name: {en: "SVMs", he: "SVMs"}
+    query: svms
+    key: uuid
+    label: name
+    attributes: [state, subtype]
+    max: 500
+    missing_policy: warning
+  - id: ports
+    name: {en: "Ethernet ports", he: "פורטי Ethernet"}
+    query: ports
+    key: uuid
+    label: full_name  # node:name - a port name is unique per node only
+    attributes: [name, node, state, enabled, type, speed, mtu, broadcast_domain, in_domain]
+    max: 500
+    missing_policy: warning
+  - id: lifs
+    name: {en: "Network interfaces (LIFs)", he: "ממשקי רשת (LIFs)"}
+    query: lifs
+    key: uuid
+    label: full_name  # svm:name - a LIF name is unique per SVM only
+    attributes: [name, svm, state, enabled, address, is_home, home_node, node, port]
+    track: [is_home]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+  - id: snapmirror
+    name: {en: "SnapMirror relationships", he: "קשרי SnapMirror"}
+    query: snapmirror
+    key: uuid
+    label: destination_path
+    attributes: [source_path, state, healthy, unhealthy_reason, lag_s, transfer_state, policy, policy_type]
+    track: [state]
+    max: 500
+    missing_policy: warning
+    purge_missing: true
+    sensor:
+      name: {en: "SnapMirror {label}", he: "SnapMirror {label}"}
+      channels:
+        - key: healthy
+          name: {en: "Healthy", he: "תקין"}
+          compute: {op: value_map, field: healthy, map: {"true": up, "false": down}, default: unknown}
+          primary: true
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: state, map: {snapmirrored: up, in_sync: up, broken_off: warning, paused: warning, uninitialized: warning}, default: warning}
+        - key: lag_s
+          name: {en: "Lag", he: "פיגור"}
+          unit: s
+          compute: {op: first, field: lag_s}
+          warning_max: 86400
+          down_max: 172800
+rollups:
+  - id: volumes_full
+    name: {en: "Volumes nearly full", he: "Volumes כמעט מלאים"}
+    set: volumes
+    list_field: label
+    channels:
+      - key: over_95
+        name: {en: "Above 95 %", he: "מעל 95%"}
+        compute: {op: count_where, where: {field: used_pct, op: gt, value: 95}}
+        down_max: 0
+        primary: true
+      - key: over_85
+        name: {en: "Above 85 %", he: "מעל 85%"}
+        compute: {op: count_where, where: {field: used_pct, op: gt, value: 85}}
+        warning_max: 0
+  - id: aggregates_full
+    name: {en: "Local tiers nearly full", he: "שכבות מקומיות כמעט מלאות"}
+    set: aggregates
+    list_field: label
+    channels:
+      - key: over_90
+        name: {en: "Above 90 %", he: "מעל 90%"}
+        compute: {op: count_where, where: {field: used_pct, op: gt, value: 90}}
+        down_max: 0
+        primary: true
+      - key: over_80
+        name: {en: "Above 80 %", he: "מעל 80%"}
+        compute: {op: count_where, where: {field: used_pct, op: gt, value: 80}}
+        warning_max: 0
+  - id: takeover_not_possible
+    name: {en: "Takeover not possible", he: "השתלטות לא אפשרית"}
+    set: takeover
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: takeover_possible, op: equals, value: false}}
+        warning_max: 0
+  - id: nodes_hardware
+    name: {en: "Node hardware faults", he: "תקלות חומרה בצמתים"}
+    set: node_health
+    list_field: label
+    channels:
+      - key: over_temperature
+        name: {en: "Over temperature", he: "טמפרטורה גבוהה"}
+        compute: {op: count_where, where: {field: over_temperature, op: equals, value: true}}
+        down_max: 0
+        primary: true
+      - key: failed_fans
+        name: {en: "Failed fans", he: "מאווררים תקולים"}
+        compute: {op: sum, field: failed_fans}
+        warning_max: 0
+      - key: failed_psus
+        name: {en: "Failed power supplies", he: "ספקי כוח תקולים"}
+        compute: {op: sum, field: failed_psus}
+        warning_max: 0
+  - id: disks_broken
+    name: {en: "Broken disks", he: "דיסקים תקולים"}
+    set: disks
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: state, op: in, value: [broken, failed]}}
+        down_max: 0
+  - id: disks_spare
+    name: {en: "Spare disks", he: "דיסקים רזרביים"}
+    set: disks
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: container_type, op: equals, value: spare}}
+        warning_min: 1
+  - id: disks_reconstructing
+    name: {en: "Disks reconstructing", he: "דיסקים בשחזור"}
+    set: disks
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: state, op: equals, value: reconstructing}}
+        warning_max: 0
+  - id: disks_unassigned
+    name: {en: "Unassigned disks", he: "דיסקים לא משויכים"}
+    set: disks
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: container_type, op: equals, value: unassigned}}
+        warning_max: 0
+  - id: svms_not_running
+    name: {en: "SVMs not running", he: "SVMs שלא פועלים"}
+    set: svms
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: [{field: state, op: ne, value: running}, {field: subtype, op: ne, value: dp_destination}]}
+        warning_max: 0
+  - id: ports_down
+    name: {en: "Ports down", he: "פורטים למטה"}
+    set: ports
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: [{field: enabled, op: equals, value: true}, {field: in_domain, op: equals, value: true}, {field: state, op: equals, value: down}]}
+        down_max: 0
+  - id: lifs_down
+    name: {en: "LIFs down", he: "LIFs למטה"}
+    set: lifs
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: [{field: enabled, op: equals, value: true}, {field: state, op: equals, value: down}]}
+        down_max: 0
+  - id: lifs_not_home
+    name: {en: "LIFs not home", he: "LIFs לא בבית"}
+    set: lifs
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: is_home, op: equals, value: false}}
+        warning_max: 0
+  - id: snapmirror_unhealthy
+    name: {en: "SnapMirror unhealthy", he: "SnapMirror לא תקין"}
+    set: snapmirror
+    list_field: label
+    channels:
+      - key: unhealthy
+        name: {en: "Unhealthy", he: "לא תקין"}
+        compute: {op: count_where, where: {field: healthy, op: equals, value: false}}
+        down_max: 0
+        primary: true
+      - key: lag_down
+        name: {en: "Lag above the down limit", he: "פיגור מעל סף התקלה"}
+        compute: {op: count_where, where: {field: lag_s, op: gt, value: {param: lag_down_s}}}
+        down_max: 0
+      - key: lag_warning
+        name: {en: "Lag above the warning limit", he: "פיגור מעל סף האזהרה"}
+        compute: {op: count_where, where: {field: lag_s, op: gt, value: {param: lag_warning_s}}}
+        warning_max: 0
+views:
+  - id: nodes
+    title: {en: "Nodes", he: "צמתים"}
+    set: nodes
+    columns:
+      - {field: label, title: {en: "Node", he: "צומת"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.state, title: {en: "State", he: "מצב צומת"}}
+      - {field: attr.ha_partner, title: {en: "HA partner", he: "שותף HA"}}
+      - {field: attr.takeover_state, title: {en: "Takeover", he: "השתלטות"}}
+      - {field: attr.model, title: {en: "Model", he: "דגם"}}
+      - {field: attr.uptime, title: {en: "Uptime (s)", he: "זמן פעולה (ש')"}}
+    card_fields: [status, attr.state]
+  - id: takeover
+    title: {en: "Takeover check", he: "בדיקת השתלטות"}
+    set: takeover
+    columns:
+      - {field: label, title: {en: "Node", he: "צומת"}}
+      - {field: attr.takeover_possible, title: {en: "Takeover possible", he: "השתלטות אפשרית"}}
+    card_fields: [attr.takeover_possible]
+  - id: aggregates
+    title: {en: "Local tiers", he: "שכבות מקומיות"}
+    set: aggregates
+    columns:
+      - {field: label, title: {en: "Local tier", he: "שכבה מקומית"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.node, title: {en: "Node", he: "צומת"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: channel.free, title: {en: "Free", he: "פנוי"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]
+  - id: volumes
+    title: {en: "Volumes", he: "Volumes"}
+    set: volumes
+    columns:
+      - {field: label, title: {en: "Volume", he: "Volume"}}
+      - {field: attr.svm, title: {en: "SVM", he: "SVM"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.used_pct, title: {en: "Used %", he: "% בשימוש"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+      - {field: attr.state, title: {en: "State", he: "מצב volume"}}
+      - {field: attr.type, title: {en: "Type", he: "סוג"}}
+      - {field: attr.aggregates, title: {en: "Local tiers", he: "שכבות מקומיות"}}
+    default_sort: [{field: attr.used_pct, dir: desc}]
+    card_fields: [status, attr.used_pct]
+  - id: luns
+    title: {en: "LUNs", he: "LUNs"}
+    set: luns
+    columns:
+      - {field: label, title: {en: "LUN", he: "LUN"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.svm, title: {en: "SVM", he: "SVM"}}
+      - {field: attr.volume, title: {en: "Volume", he: "Volume"}}
+      - {field: attr.mapped, title: {en: "Mapped", he: "ממופה"}}
+      - {field: attr.state, title: {en: "State", he: "מצב LUN"}}
+    card_fields: [status, attr.mapped]
+  - id: disks
+    title: {en: "Disks", he: "דיסקים"}
+    set: disks
+    columns:
+      - {field: label, title: {en: "Disk", he: "דיסק"}}
+      - {field: attr.state, title: {en: "State", he: "מצב"}}
+      - {field: attr.container_type, title: {en: "Container", he: "שימוש"}}
+      - {field: attr.node, title: {en: "Node", he: "צומת"}}
+      - {field: attr.class, title: {en: "Class", he: "סוג"}}
+      - {field: attr.shelf, title: {en: "Shelf", he: "מדף"}}
+      - {field: attr.bay, title: {en: "Bay", he: "מקום"}}
+    card_fields: [attr.state, attr.container_type]
+  - id: svms
+    title: {en: "SVMs", he: "SVMs"}
+    set: svms
+    columns:
+      - {field: label, title: {en: "SVM", he: "SVM"}}
+      - {field: attr.state, title: {en: "State", he: "מצב"}}
+      - {field: attr.subtype, title: {en: "Subtype", he: "תת-סוג"}}
+    card_fields: [attr.state]
+  - id: ports
+    title: {en: "Ethernet ports", he: "פורטי Ethernet"}
+    set: ports
+    columns:
+      - {field: label, title: {en: "Port", he: "פורט"}}
+      - {field: attr.node, title: {en: "Node", he: "צומת"}}
+      - {field: attr.state, title: {en: "State", he: "מצב"}}
+      - {field: attr.enabled, title: {en: "Enabled", he: "מופעל"}}
+      - {field: attr.speed, title: {en: "Speed", he: "מהירות"}}
+      - {field: attr.broadcast_domain, title: {en: "Broadcast domain", he: "תחום שידור"}}
+    card_fields: [attr.state, attr.node]
+  - id: lifs
+    title: {en: "Network interfaces (LIFs)", he: "ממשקי רשת (LIFs)"}
+    set: lifs
+    columns:
+      - {field: label, title: {en: "LIF", he: "LIF"}}
+      - {field: attr.svm, title: {en: "SVM", he: "SVM"}}
+      - {field: attr.state, title: {en: "State", he: "מצב"}}
+      - {field: attr.is_home, title: {en: "Home", he: "בבית"}}
+      - {field: attr.address, title: {en: "Address", he: "כתובת"}}
+      - {field: attr.node, title: {en: "Node", he: "צומת"}}
+      - {field: attr.port, title: {en: "Port", he: "פורט"}}
+    default_sort: [{field: attr.is_home, dir: asc}]
+    card_fields: [attr.state, attr.is_home]
+  - id: snapmirror
+    title: {en: "SnapMirror relationships", he: "קשרי SnapMirror"}
+    set: snapmirror
+    columns:
+      - {field: label, title: {en: "Destination", he: "יעד"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.source_path, title: {en: "Source", he: "מקור"}}
+      - {field: attr.state, title: {en: "State", he: "מצב קשר"}}
+      - {field: attr.lag_s, title: {en: "Lag (s)", he: "פיגור (ש')"}}
+      - {field: attr.unhealthy_reason, title: {en: "Reason", he: "סיבה"}}
+    default_sort: [{field: attr.lag_s, dir: desc}]
+    card_fields: [status, attr.lag_s]
+dashboards:
+  - id: cluster
+    title: {en: "NetApp cluster", he: "אשכול NetApp"}
+    variables:
+      - {key: cluster, type: binding, label: {en: "Cluster", he: "אשכול"}, default: null, filter: {template: netapp_ontap}}
+    widgets:
+      - id: takeover
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Takeover not possible", he: "השתלטות לא אפשרית"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: takeover_not_possible, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: disks_broken
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Broken disks", he: "דיסקים תקולים"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: disks_broken, channel: count, scope: {var: cluster}}}
+        options: {}
+      - id: snapmirror_unhealthy
+        type: value
+        x: 6
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "SnapMirror unhealthy", he: "SnapMirror לא תקין"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: snapmirror_unhealthy, channel: unhealthy, scope: {var: cluster}}}
+        options: {}
+      - id: ems_critical
+        type: value
+        x: 9
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "EMS critical (last collection)", he: "EMS קריטי (באיסוף האחרון)"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: ems, channel: critical, scope: {var: cluster}}}
+        options: {}
+      - id: aggregates
+        type: table
+        x: 0
+        y: 3
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: netapp_ontap, view: aggregates, scope: {var: cluster}}}
+        options: {}
+      - id: volumes
+        type: table
+        x: 6
+        y: 3
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: netapp_ontap, view: volumes, scope: {var: cluster}}}
+        options: {}
+      - id: snapmirror
+        type: table
+        x: 0
+        y: 9
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: netapp_ontap, view: snapmirror, scope: {var: cluster}}}
+        options: {}
+      - id: lifs
+        type: table
+        x: 6
+        y: 9
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: netapp_ontap, view: lifs, scope: {var: cluster}}}
+        options: {}
+      - id: iops
+        type: chart
+        x: 0
+        y: 15
+        w: 4
+        h: 5
+        title: {en: "Cluster IOPS", he: "IOPS של האשכול"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: performance, channel: iops, scope: {var: cluster}}}
+        options: {}
+      - id: latency
+        type: chart
+        x: 4
+        y: 15
+        w: 4
+        h: 5
+        title: {en: "Cluster latency", he: "השהיית האשכול"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: performance, channel: latency_ms, scope: {var: cluster}}}
+        options: {}
+      - id: throughput
+        type: chart
+        x: 8
+        y: 15
+        w: 4
+        h: 5
+        title: {en: "Cluster throughput", he: "תפוקת האשכול"}
+        bind: {template_sensor: {template: netapp_ontap, sensor: performance, channel: throughput, scope: {var: cluster}}}
+        options: {}
+    mobile: {order: [takeover, disks_broken, snapmirror_unhealthy, ems_critical, aggregates, volumes, snapmirror, lifs, iops, latency, throughput], heights: {}}

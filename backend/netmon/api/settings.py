@@ -9,7 +9,7 @@ from netmon.api.deps import DB, RT, Admin, Audit, feature_on
 from netmon.api.errors import ApiError
 from netmon.db.timescale import reapply_retention
 from netmon.flows import settings as flow_settings
-from netmon.schemas import SettingsPut, SmtpTestIn
+from netmon.schemas import SettingsPut, SmtpTestIn, infra_settings
 from netmon.services import audit
 from netmon.services import security as security_svc
 from netmon.services import settings as settings_svc
@@ -41,7 +41,11 @@ async def public_settings(rt: RT, session: DB) -> dict:
 
 @router.get("/api/settings")
 async def get_settings(_: Admin, rt: RT, session: DB) -> dict:
-    return settings_svc.settings_out(await settings_svc.get_all(session), rt.secret_key)
+    return settings_svc.settings_out(
+        await settings_svc.get_all(session),
+        rt.secret_key,
+        await settings_svc.automatic_keys(session),  # [infra-F0] IT-X9
+    )
 
 
 @router.put("/api/settings")
@@ -54,6 +58,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _put_3_plain(body, fields, current, session)
     await _put_3c(body, fields, current, rt, session)  # [3] SSO toggles, reports, chat ack
     await flow_settings.put(body, fields, session)  # [3] flows
+    await infra_settings.put_limits(body, fields, session)  # [dash-D1] limit keys (D1-B9)
     for key in (
         *settings_svc.NOISE_KEYS,  # [if-noise]
         *settings_svc.IMPORTANT_PORT_KEYS,
@@ -117,13 +122,18 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _apply_2b3_ingest(rt, current, values)
     await _apply_3(rt, current, values)
     await flow_settings.after_put(rt, current, values)  # [3] flows
+    await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     await _apply_noise(rt, current, values)  # [if-noise]
     if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(
         "alert_grouping_enabled"
     ):  # [grouping] collecting incidents of devices now off are released at once
         await rt.alerts.grouping_changed(None)
-    return settings_svc.settings_out(values, rt.secret_key)
+    return settings_svc.settings_out(
+        values,
+        rt.secret_key,
+        await settings_svc.automatic_keys(session),  # [infra-F0] IT-X9
+    )
 
 
 async def _put_2b3_auth(

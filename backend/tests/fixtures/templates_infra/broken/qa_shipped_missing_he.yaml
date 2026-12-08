@@ -1,0 +1,27 @@
+# [infra QA] F0-Q1 broken fixture, load it as a SHIPPED file (templates/library): the name has no Hebrew
+# expected: name.he: missing Hebrew text (shipped templates need en and he)
+schema: 2
+id: qa_shipped_missing_he
+version: 1
+vendor: null
+verified: false
+name: {en: "QA shipped without Hebrew"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+queries:
+  - id: about
+    kind: http_get
+    interval_s: 3600
+    scheme: http
+    port: 8080
+    path: /api/about
+    extract:
+      - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}
