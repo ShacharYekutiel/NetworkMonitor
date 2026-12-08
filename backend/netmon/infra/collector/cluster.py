@@ -15,7 +15,16 @@ under the collector import rule.
   vendor events see every node's rows). The stored cursor of a node is kept under
   `<query id>@<node device id>` (`schema2.node_cursor_id`): each node result's cursor rides the
   merged result as an empty `ok` result of that id, which the writer stores like any cursor.
-- **All nodes unusable** → one failed result naming each node's reason.
+- **All nodes unusable** → one failed result naming each node's reason. When the only reason is
+  that no node has a WinRM credential (none resolved, or the stored one could not be opened) the
+  failure is the single-device one (`auth` / `no_credentials`, never back-off), not a connect
+  failure.
+- **Credentials are resolved at job time.** Every pass resolves each member node's credential
+  afresh (owner finding, RC day: a node is never "no WinRM credentials" from an earlier answer),
+  and a node whose job failed for lack of a credential is not put in its retry time: it is asked
+  again at the next pass (a credential saved meanwhile is used at once).
+- **No member node known** (none linked yet, or every one disabled): the binding is not collected
+  at all; its sensors read unknown "no data yet" (`NO_MEMBERS_MESSAGE`), never down.
 - The merged result belongs to the cluster device and binding (the writer attributes it to the
   cluster; the collection state of (cluster device, winrm) mirrors the serving node).
 """
@@ -36,6 +45,10 @@ MOVE_CLASSES = frozenset(
     {"timeout", "tls", "unreachable", "refused", "auth_failed", "no_credentials"}
 )
 FAILURE_MESSAGE_MAX = 300  # infra_collection_state.error
+NO_CREDENTIALS = "no WinRM credentials"  # a node's reason when no credential resolves for it
+CREDENTIAL_CLASSES = frozenset({"no_credentials"})  # a node job that failed for lack of one
+# the sensors of a cluster binding with no member node to collect through (not a failure)
+NO_MEMBERS_MESSAGE = "No data yet: the cluster has no enabled member node to collect through"
 
 
 @dataclass
@@ -80,6 +93,12 @@ def moves_on(res: CollectResult) -> bool:
     return err.step in MOVE_STEPS or err.cls in MOVE_CLASSES
 
 
+def lacks_credential(res: CollectResult) -> bool:
+    """Whether a node's failed job failed for lack of a usable credential (configuration, not a
+    node failure: no retry time)."""
+    return res.outcome == "failed" and res.error is not None and res.error.cls in CREDENTIAL_CLASSES
+
+
 def reason_of(res: CollectResult) -> str:
     err = res.error
     if err is None:
@@ -88,9 +107,16 @@ def reason_of(res: CollectResult) -> str:
 
 
 def all_failed(
-    cluster: ClusterPlan, reasons: list[tuple[int, str]], started: str, finished: str, job_id: str
+    cluster: ClusterPlan,
+    reasons: list[tuple[int, str]],
+    started: str,
+    finished: str,
+    job_id: str,
+    *,
+    no_credentials: bool = False,
 ) -> CollectResult:
-    """One failed result for the cluster naming each node's reason."""
+    """One failed result for the cluster naming each node's reason. `no_credentials`: every node
+    lacked a credential — the single-device failure (`auth` / `no_credentials`)."""
     if reasons:
         text = "; ".join(f"{cluster.names.get(d, str(d))}: {r}" for d, r in reasons)
     else:
@@ -105,7 +131,9 @@ def all_failed(
         started,
         finished,
         "failed",
-        error=CollectError("connect", "all_nodes_failed", msg),
+        error=CollectError("auth", "no_credentials", msg)
+        if no_credentials and reasons
+        else CollectError("connect", "all_nodes_failed", msg),
     )
 
 
@@ -119,6 +147,7 @@ def merge(
     started: str,
     finished: str,
     reasons: list[tuple[int, str]] | None = None,
+    no_credentials: bool = False,
 ) -> CollectResult:
     """The cluster's result of one pass: the ordinary query results of the serving node's job,
     and per `each_node` query one result with every node's rows (`node` added; `ok` when at
@@ -176,7 +205,9 @@ def merge(
                     QueryResult(node_cursor_id(qid, nid), cluster.binding_id, "ok", cursor=r.cursor)
                 )
     if serving is None:  # every node unusable for the ordinary queries
-        base = all_failed(cluster, reasons or [], started, finished, "")
+        base = all_failed(
+            cluster, reasons or [], started, finished, "", no_credentials=no_credentials
+        )
         return replace(base, results=results)
     outcome = serving.outcome
     if outcome == "ok" and (incomplete or any(r.status != "ok" for r in results)):
@@ -210,7 +241,7 @@ def node_problem(
 ) -> str | None:
     """Why a node cannot serve now (None: usable)."""
     if not has_credential:
-        return "no WinRM credentials"
+        return NO_CREDENTIALS
     if blocked:
         return blocked
     if retry_until is not None and now < retry_until:
