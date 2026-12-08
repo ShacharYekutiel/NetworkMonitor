@@ -364,6 +364,48 @@ def _words(statement: str) -> set[str]:
     return {t.text.lower() for t in toks if t.kind in ("word", "qident")}
 
 
+def identifiers(statement: str) -> frozenset[str]:
+    """The names a statement itself writes (words and `[quoted]` identifiers, lower case): a
+    server error naming one of these tells the reader nothing the catalog statement does not."""
+    return frozenset(_words(statement))
+
+
+def objects(statement: str) -> list[str]:
+    """The three-part names `<database>.<schema>.<object>` a statement reads (lower case, in
+    order, once each; `db..object` reads schema `dbo`): the objects of another database, whose
+    rights a DBA grants there (the `msdb` objects of the shipped SQL Server statements)."""
+    try:
+        toks = sqlcheck.tokenize(_neutral(statement), "mssql")
+    except sqlcheck.SqlCheckError:
+        return []
+    ident = ("word", "qident")
+    dot = ("punct", ".")
+    out: list[str] = []
+    for i, t in enumerate(toks):
+        if t.kind not in ident or (i and toks[i - 1].text == "."):
+            continue
+        r = [(x.kind, x.text) for x in toks[i + 1 : i + 5]]
+        if len(r) >= 4 and r[0] == dot and r[1][0] in ident and r[2] == dot and r[3][0] in ident:
+            name = (t.text, r[1][1], r[3][1])
+        elif len(r) >= 3 and r[0] == dot and r[1] == dot and r[2][0] in ident:
+            name = (t.text, "dbo", r[2][1])
+        else:
+            continue
+        full = ".".join(n.lower() for n in name)
+        if full not in out:
+            out.append(full)
+    return out
+
+
+# [infra-owner] the msdb read set of the shipped SQL Server statements (mssql_instance.yaml):
+# `databases` reads dbo.backupset, `jobs` dbo.sysjobs + dbo.sysjobhistory. SQL Agent's msdb
+# roles do not grant SELECT on these base tables (they read through sysjobs_view and the
+# sp_help_job* procedures), so each needs its own GRANT (owner finding: error 229 on sysjobs).
+MSDB_SELECT_OBJECTS = ("dbo.backupset", "dbo.sysjobs", "dbo.sysjobhistory")
+# kept in the read-access set (owner item 58, decided b); no shipped statement needs it now
+MSDB_AGENT_ROLE = "SQLAgentReaderRole"
+
+
 def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
     """[IT-X8] The GRANTs a DBA runs for this statement (the setup guide's read set). `<login>`
     stands for the login of the device's database credential."""
@@ -376,8 +418,8 @@ def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
     if "msdb" in words:
         msdb = (
             " In msdb: CREATE USER [<login>] FOR LOGIN [<login>]; "
-            "ALTER ROLE SQLAgentReaderRole ADD MEMBER [<login>]; "
-            "GRANT SELECT ON dbo.backupset TO [<login>];"
+            f"ALTER ROLE {MSDB_AGENT_ROLE} ADD MEMBER [<login>]; "
+            + " ".join(f"GRANT SELECT ON {o} TO [<login>];" for o in MSDB_SELECT_OBJECTS)
         )
     grants = " ".join(server)
     return {

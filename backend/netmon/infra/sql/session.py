@@ -56,6 +56,7 @@ SECRET_FIELDS = ("password",)
 DENIED_NUMBERS = frozenset({229, 230, 262, 297, 300, 916, 15247, 15151})
 NOT_PRESENT_NUMBERS = frozenset({207, 208, 911, 2812, 4060, 40515})
 TIMEOUT_NUMBERS = frozenset({1222})  # lock request time out (our LOCK_TIMEOUT)
+DENIED_OBJECT_NUMBERS = frozenset({229, 230})  # a permission denied on an object / column
 
 
 # ------------------------------------------------------------------ NL-3 sanitising
@@ -63,9 +64,36 @@ _QUOTED = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\[[^\]]*\]")
 _NUMBER = re.compile(r"(?<![A-Za-z_])\d+(?:\.\d+)?")
 
 
-def sanitize(text: str, login: str | None = None) -> str:
+# SQL Server's error 229 ("The SELECT permission was denied on the object 'sysjobs', database
+# 'msdb', schema 'dbo'."): the server names the object. Only these three names may be kept, and
+# only when the statement sent names each of them itself (`names`).
+_DENIED_OBJECT = re.compile(
+    r"^The (?P<perm>[A-Z][A-Z ]{0,40}) permission was denied on the object "
+    r"'(?P<o>[^'\x00-\x1f]{1,128})', database '(?P<d>[^'\x00-\x1f]{1,128})', "
+    r"schema '(?P<s>[^'\x00-\x1f]{1,128})'(?P<tail>\.?)$"
+)
+
+
+def _denied_object(text: str, names: frozenset[str]) -> str | None:
+    m = _DENIED_OBJECT.match(" ".join(str(text).split()))
+    if m is None or not all(m.group(g).lower() in names for g in ("o", "d", "s")):
+        return None
+    return (
+        f"The {m.group('perm')} permission was denied on the object '{m.group('o')}', "
+        f"database '{m.group('d')}', schema '{m.group('s')}'{m.group('tail')}"
+    )
+
+
+def sanitize(text: str, login: str | None = None, names: frozenset[str] = frozenset()) -> str:
     """A server text without its literals: quoted text and numbers become `?` (the login name
-    is kept where it is quoted), whitespace collapsed, ≤ 300 characters."""
+    is kept where it is quoted), whitespace collapsed, ≤ 300 characters. `names`: the
+    identifiers of the statement sent (lower case); a permission-denied error (229) whose
+    object, database and schema are all among them keeps those three names — the statement
+    names them already, and the operator needs them to grant the right."""
+    if names:
+        denied = _denied_object(text, names)
+        if denied is not None:
+            return denied[:SANITIZED_MAX]
     keep = (login or "").strip()
 
     def quoted(m: re.Match[str]) -> str:
@@ -77,8 +105,8 @@ def sanitize(text: str, login: str | None = None) -> str:
     return " ".join(out.split())[:SANITIZED_MAX]
 
 
-def sanitizer(login: str | None) -> Callable[[str], str]:
-    return lambda t: sanitize(t, login)
+def sanitizer(login: str | None, names: frozenset[str] = frozenset()) -> Callable[[str], str]:
+    return lambda t: sanitize(t, login, names)
 
 
 # ------------------------------------------------------------------ settings and target
@@ -258,7 +286,8 @@ def _run_blocking(
     if HOOKS.before_send is not None:
         text = HOOKS.before_send(text)
     sql_query.check(text)  # IT.10.5 (2): on the exact text the driver writes next
-    return conn.query(text, max_rows, san)
+    names = sql_query.identifiers(text) | ({database.lower()} if database else set())
+    return conn.query(text, max_rows, sanitizer(login, names))
 
 
 async def run_on(
@@ -317,6 +346,15 @@ def status_of(err: SqlError) -> str:
     if err.number in NOT_PRESENT_NUMBERS:
         return "not_present"
     return "error"
+
+
+def denied_context(q: ResolvedQuery) -> str:
+    """Appended to a query's permission-denied message (229 / 230): which query was refused and
+    the objects of other databases it reads (the `msdb` grants of the read-access guide), so
+    the operator knows what to grant even where the server masks the names."""
+    reads = sql_query.objects(str(q.fields.get("statement") or ""))
+    tail = f", which reads {', '.join(reads)}" if reads else ""
+    return f" (query {q.query_id}{tail})"
 
 
 def error_text(err: SqlError) -> str:
@@ -540,7 +578,10 @@ async def run_query(session: SqlSession, q: ResolvedQuery, ctx: ExecCtx) -> Quer
     except sqlcheck.SqlCheckError as exc:
         return _result(q, started, "error", message=clip_message(f"not sent: {exc}"))
     except SqlError as exc:
-        return _result(q, started, status_of(exc), message=error_text(exc))
+        text = error_text(exc)
+        if exc.number in DENIED_OBJECT_NUMBERS:
+            text = clip_message(text + denied_context(q)) or text
+        return _result(q, started, status_of(exc), message=text)
     finally:
         await client.in_thread(conn.close)
     try:

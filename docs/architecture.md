@@ -6670,7 +6670,10 @@ unchanged (byte-identical, as IT.8.3). NTLM only while `infra_ntlm_allowed`.
 Logs, events, audit values, exports, capture files, API answers and WebSocket frames never carry: a statement's text
 with its literals, a connection string, the password, or pytds's connection parameters. Statements are named by their
 template **query id** (plus the binding's template digest); `describe` replaces literals with `?`; server error texts
-are sanitised (string and numeric literals cut, ≤ 300 characters, the login name kept). Shipped queries never read
+are sanitised (string and numeric literals cut, ≤ 300 characters, the login name kept; a permission-denied error 229
+keeps its object, database and schema names only when the statement sent names all three itself, and a query's 229 /
+230 message ends with `(query <id>, which reads <db.schema.object>, …)`, the other-database objects of its own
+statement). Shipped queries never read
 `sys.dm_exec_sql_text`, `sys.dm_exec_input_buffer` or `sql_handle` text: blocking rows carry session ids, wait type,
 wait time and database only. A leak test (`tests/test_infra_sql_no_leak.py`) runs the full flow with a password and a
 literal marker and greps every output listed.

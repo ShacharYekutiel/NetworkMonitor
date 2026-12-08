@@ -10,6 +10,15 @@ the 1.9 test rounds. A binding is upgraded from its card ("a newer version is av
 | `windows_server` | 2 → 3 | Volumes without a drive letter or mount point (recovery, EFI, system reserved) are excluded by default (`include_volumes_without_letter` = off). Their existing instances become **missing** (a warning, per the set's missing policy; nothing is deleted). Turning the parameter on brings them back, named readably ("Recovery (614 MB)"), with their history. The cpu / memory queries wait 60 s instead of 30 s. |
 | `netapp_ontap` | 2 → 4 | `takeover_check` reads `ha.takeover.state` on ONTAP before 9.14.1 (instead of failing). Cluster-scoped LIFs (no SVM) are kept, labelled by their name; SVM LIFs keep their label and key. |
 
+
+## SQL Server read-access login: two more grants (no template change)
+
+The `mssql_instance` "Agent jobs" set reads `msdb.dbo.sysjobs` and `msdb.dbo.sysjobhistory`. `SQLAgentReaderRole` does
+not grant `SELECT` on these tables, so a login set up by the earlier guide gets `SQL error 229` on that set. In `msdb`,
+run `GRANT SELECT ON [dbo].[sysjobs] TO [<login>];` and `GRANT SELECT ON [dbo].[sysjobhistory] TO [<login>];` (not on
+Express). Nothing else changes: the template version, the bindings and the role stay as they are
+(`docs/setup/sqlserver-read-access.md` § 3).
+
 ---
 
 # הערות שדרוג — תבניות תשתית ששונו בסבב השחרור של 1.9
@@ -23,3 +32,11 @@ the 1.9 test rounds. A binding is upgraded from its card ("a newer version is av
 | `windows_failover_cluster` | 2 → 3 | התצוגות מציגות את מצבי האשכול במילים (צומת פעיל / מושהה, מצב ריקון, תפקיד מקוון / לא מקוון וסוגו, מצבי משאבים, רשתות וממשקים, תפקיד הרשת; ערך שאינו מתועד מוצג כמספר), את הגרסה הגבוהה של הצומת כ-`12.6` במקום `786,438`, ואת הרשת והמסכה של רשתות האשכול. תצוגת התפקידים מציגה את המצב של כל תפקיד במקום מצב החיישן (שלקבוצות הליבה של האשכול אין: "—"). הקבוצות הפנימיות של האשכול (סוג 124, ‏"User Manager Group") מוחרגות כברירת מחדל (`include_internal_roles` כבוי); קבוצה קיימת הופכת **לחסרה**, ומכיוון שקבוצת התפקידים מתריעה על תפקיד חסר **החיישן שלה עובר למצב מושבת** ("Instance no longer present") — מסמנים אותה כלא מנוטרת, מוחקים את החיישן שלה, או מפעילים את הפרמטר (שמחזיר אותה עם ההיסטוריה). שום דבר לא נמחק. |
 | `windows_server` | 2 → 3 | כרכים ללא אות כונן או נקודת עגינה (שחזור, EFI, שמור למערכת) מוחרגים כברירת מחדל (`include_volumes_without_letter` כבוי). המופעים הקיימים שלהם הופכים **לחסרים** (אזהרה, לפי מדיניות החוסר של הקבוצה; שום דבר לא נמחק). הפעלת הפרמטר מחזירה אותם, עם שם קריא ("Recovery (614 MB)") ועם ההיסטוריה. שאילתות ה-cpu / הזיכרון ממתינות 60 שניות במקום 30. |
 | `netapp_ontap` | 2 → 4 | `takeover_check` קורא את `ha.takeover.state` ב-ONTAP לפני 9.14.1 (במקום להיכשל). ממשקי LIF ברמת האשכול (ללא SVM) נשמרים, בתווית לפי שמם; LIF של SVM שומרים את התווית והמפתח שלהם. |
+
+## כניסת הקריאה של SQL Server: שתי הרשאות נוספות (ללא שינוי בתבנית)
+
+קבוצת "משימות Agent" של `mssql_instance` קוראת את `msdb.dbo.sysjobs` ואת `msdb.dbo.sysjobhistory`. ‏`SQLAgentReaderRole`
+לא נותן `SELECT` על הטבלאות האלה, ולכן כניסה שהוגדרה לפי המדריך הקודם מקבלת `SQL error 229` בקבוצה הזו. ב-`msdb`
+מריצים `GRANT SELECT ON [dbo].[sysjobs] TO [<login>];` ו-`GRANT SELECT ON [dbo].[sysjobhistory] TO [<login>];` (לא
+ב-Express). שום דבר אחר לא משתנה: גרסת התבנית, השיוכים והתפקיד נשארים כמו שהם
+(`docs/setup/sqlserver-read-access.he.md` סעיף 3).

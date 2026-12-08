@@ -47,17 +47,24 @@ counts **every `VIEW …` permission** as read.
 ```sql
 USE [msdb];
 CREATE USER [netmon_ro] FOR LOGIN [netmon_ro];
-ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [netmon_ro];  -- job list and job history (not on Express: no Agent)
+ALTER ROLE [SQLAgentReaderRole] ADD MEMBER [netmon_ro];  -- SQL Agent's reader role (not on Express: no Agent)
 GRANT SELECT ON [dbo].[backupset] TO [netmon_ro];         -- last full / differential / log backup per database
+GRANT SELECT ON [dbo].[sysjobs] TO [netmon_ro];           -- the job list (not on Express)
+GRANT SELECT ON [dbo].[sysjobhistory] TO [netmon_ro];     -- each job's last run (not on Express)
 ```
 
-On Express, skip the `SQLAgentReaderRole` line; NetworkMonitor skips the jobs query on Express.
+On Express, skip the `SQLAgentReaderRole`, `sysjobs` and `sysjobhistory` lines; NetworkMonitor skips the jobs query on
+Express.
+
+The Agent jobs query reads the tables `msdb.dbo.sysjobs` and `msdb.dbo.sysjobhistory` directly. Microsoft's SQL Agent
+roles (`SQLAgentReaderRole` included) do **not** grant `SELECT` on these tables (they read through `sysjobs_view` and
+the `sp_help_job…` procedures), so without the two `GRANT SELECT` lines the "Agent jobs" set fails with
+`SQL error 229: The SELECT permission was denied on the object 'sysjobs', database 'msdb', schema 'dbo'.`
 
 Good to know: Microsoft's `SQLAgentReaderRole` includes `SQLAgentUserRole`, so this login can also create and manage
 SQL Agent jobs of its own (they run with the login's own rights only). NetworkMonitor only reads: it never creates or
 changes jobs. The connection test (and the login's rights check) shows this as an **information** line, not a warning;
-it never blocks collection. If your policy forbids even that, tell the team: granting `SELECT` on `dbo.sysjobs` and
-`dbo.sysjobhistory` instead is **unverified** for the jobs query.
+it never blocks collection. If your policy forbids even that, tell the team before you leave the role out.
 
 ## 4. Connection
 
@@ -103,7 +110,8 @@ found.
 `deploy/sqlserver-read-access/check-netmon-login.sql` is a **read-only** report. Open it in SSMS connected as an
 administrator, set the login name in the `DECLARE @login` line under the header, and run it as
 one batch. It:
-- lists the login, its server roles and server permissions, its `msdb` user, roles and the `backupset` grant;
+- lists the login, its server roles and server permissions, its `msdb` user, roles and the `SELECT` grants on
+  `backupset`, `sysjobs` and `sysjobhistory`;
 - lists, in every online database, the login's user, roles and database permissions;
 - repeats the product's own check **as the login** (`EXECUTE AS LOGIN … REVERT`, the same statements NetworkMonitor
   sends), and ends with one line: `RESULT: READ-ONLY`, `RESULT: EXCESS (…)` or `RESULT: MISSING (…)`

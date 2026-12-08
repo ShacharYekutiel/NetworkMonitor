@@ -50,7 +50,8 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 1. Login חדש, למשל `netmon_ro`, עם הסיסמה (מקלידים **רק** ב-SSMS ובטופס של NetworkMonitor). אפשר גם Login של
    חשבון הדומיין מסבב S3.
 2. הרשאות שרת: `VIEW SERVER STATE`, `VIEW ANY DEFINITION`, `CONNECT ANY DATABASE`.
-3. ב-`msdb`: משתמש ל-Login, חבר ב-`SQLAgentReaderRole`, עם `SELECT` על `dbo.backupset`.
+3. ב-`msdb`: משתמש ל-Login, חבר ב-`SQLAgentReaderRole`, עם `SELECT` על `dbo.backupset`, ‏`dbo.sysjobs`
+   ו-`dbo.sysjobhistory` (התפקיד לא נותן `SELECT` על שתי טבלאות המשימות).
 4. **לא** `sysadmin`, ולא `db_owner` באף מסד.
 
 ### 2. בדיקה מקומית של ההרשאות (אצל ה-DBA; קריאה בלבד)
@@ -172,7 +173,7 @@ Events).
 | 5 | Bind preview: version probe (`SERVERPROPERTY`), support phase, topology, database counts | the version table of the plan on the owner's version (2025 major number 17 **unverified**); owner item 20 default | template `verified` (owner's version) |
 | 6 | Databases, recovery model, size, log used vs SSMS / `DBCC SQLPERF(LOGSPACE)` | `sys.databases`, `sys.dm_db_log_stats` (2016 SP2+) or the perf-counter variant, `sys.master_files` + `sys.dm_os_volume_stats` | § 12 |
 | 7 | Last full / log backup vs SSMS backup report; third-party backups | `msdb.dbo.backupset` rights and semantics (snapshot / VSS backups); owner item 19 thresholds in action | § 12; item 19 |
-| 8 | Agent jobs vs SSMS; optional failing test job | `sysjobs` / `sysjobhistory` with `SQLAgentReaderRole`; Express detection; owner item 21 colours | § 12; item 21 |
+| 8 | Agent jobs vs SSMS; optional failing test job | `sysjobs` / `sysjobhistory` with their `SELECT` grants (and `SQLAgentReaderRole`); Express detection; owner item 21 colours | § 12; item 21 |
 | 9 | Optional blocking in a test database | `sys.dm_exec_requests` / `sys.dm_tran_active_transactions` read under our `LOCK_TIMEOUT` (our query must never wait on the block) | § 12 |
 | 10 | AG: replicas / sync / queues vs AG Dashboard, AG device offer (item 22). FCI: owner node from the S4 cluster binding | `sys.dm_hadr_*` with the minimum login; the AG device assembled from replicas with no connection to the listener; the `cluster_role` cross-binding lookup | § 12; item 22 |
 | 11 | Page life expectancy, batch requests vs PerfMon | `sys.dm_os_performance_counters` units (per-second counters need two samples) | § 12 |
