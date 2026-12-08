@@ -927,3 +927,17 @@ by channel and alert rules naming a channel); c. a "retired" channel flag (a mig
 **Decided (network lead for the owner, 2026-12-07): a for 1.9, b in 1.9.1** as the general mechanism, since other
 templates will drop channels too. No production installation has a v1 cluster binding (infra arrives in 1.9). Backlog:
 **1.9.1 — channel removal on template upgrade (option b)**. 1.9 upgrade notes: `docs/upgrade-notes-1.9-infra.md`.
+
+## 60. Backlog 1.9.1 — "Logged-on users" on windows_server and linux_server (owner request, 2026-12-08)
+
+Not for 1.9. Recorded so it is planned, not started.
+
+- **Optional**, a bind-form parameter (checkbox), **off by default** (a new feature behind an off toggle).
+- One sensor **"Logged-on users"** with channels `active_sessions` and `disconnected_sessions`; thresholds are the
+  user's (none by default).
+- A **"Sessions"** view: user, type (console / RDP / SSH / TTY), source, logon time, idle, state. Usernames are
+  **never shown on kiosks** (wall screens).
+- **Read-only.** Windows: verify what a non-admin read-only account can see (`Win32_LogonSession` /
+  `Win32_LoggedOnUser` versus the session enumeration) and document any extra right in `docs/setup/windows-read-access.*`.
+  Linux: `who` / `loginctl` over SSH (read-only commands).
+- **Out of scope for now:** alerting on a specific user logging on (security / audit).
