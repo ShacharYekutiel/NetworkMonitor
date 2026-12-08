@@ -65,7 +65,10 @@ GOLDEN_DIGESTS = {
     # owner's cluster recheck: version 3 — the views name the MSCluster_* enumerations (column
     # `map`) and show NodeHighestVersion as major.minor (`format: packed_version`) (a template
     # change); before (v2): 01e0d47a376ab96026cad439007219e2d050e47d97401b5e5b54ea549b9cf8df
-    "windows_failover_cluster": "d388a9407d896564b64d2e49b85bf0bd6ee0848177a5f31783f433086d54cb82",
+    # (still version 3, unreleased) finding 3: the roles view shows the role's State, not the
+    # sensor status that core groups lack; before:
+    # d388a9407d896564b64d2e49b85bf0bd6ee0848177a5f31783f433086d54cb82
+    "windows_failover_cluster": "78a72bfffeb64cfb1d64b0116b9fc75d36192e45623b4e6c5fca169ff60528aa",
 }
 
 COUNTERS = {
