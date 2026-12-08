@@ -1014,6 +1014,17 @@ lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
   `<HelpTip helpKey="help.<area>.<field>" fieldId="<input id>" />`; keys in the he / en catalogs; a vitest helper
   `expectEveryFieldHasHelp(container)` for the coverage; built first on infra in 1.9.1, its SHA then given to the ops
   lead, who consumes it without a fork.
+  The ops lead's additions (agreed, release coordinator):
+  1. The (i) button: `aria-label` "Help: <field label>" (he / en), `aria-expanded`, `aria-controls` → the popover;
+     focus stays on the button, and Esc returns it there.
+  2. `role="tooltip"` for text, `role="dialog"` when the text holds links; screen readers reach it through
+     `aria-describedby`, never only on hover.
+  3. Texts take `{{default}}` / `{{min}}` / `{{max}}` from the source the form itself uses (ops `SETTINGS_RANGES`,
+     the infra settings registry, a template parameter's definition) — no number written in a catalog; a test
+     resolves every placeholder.
+  4. The coverage helper has an explicit, named opt-out list (search boxes, table filters), a reason per entry;
+     any other field without help fails.
+  5. A test: no help text ever interpolates a field's value — catalog and metadata only, never a secret.
 - **Content (he + en, 1–2 sentences):** what it is; the default; its effect and when to change it; where relevant the
   unit and the allowed range (taken from the setting's own definition, never a second copy that can drift); whether
   it is read-only, or write-only (a secret: "stored encrypted, never shown again").
