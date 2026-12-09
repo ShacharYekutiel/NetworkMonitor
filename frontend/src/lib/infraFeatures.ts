@@ -13,6 +13,8 @@ export const INFRA_FEATURE_NAMES = [
   'infra_applications',
   // [infra-S6] option B: the Exchange management cmdlets (each organisation also opts in on its card)
   'infra_mgmt_cmdlets',
+  // [1.10] AWS inventory and the cloud map (read-only towards AWS; docs/dev/aws-inventory-1.10.md)
+  'aws_inventory',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 
