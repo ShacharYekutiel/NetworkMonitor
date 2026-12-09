@@ -60,5 +60,5 @@ name, owner_kind, owner_id, ip_kind, deleted_at)`.
 
 ## Milestones
 P1 projections / registry / diff · P2 EC2 reader · P3 structure graph · P4 lookup — pure, before the `aws` branch.
-M5 migration 0045 + accounts API · M6 collector · M7 API + e2e · M8 `aws_tgw_attachment` sensor · M9 UI (he / en) ·
+M5 migration 0044 (`0044_aws_inventory`, after 0043_aws_connections) + accounts API · M6 collector · M7 API + e2e · M8 `aws_tgw_attachment` sensor · M9 UI (he / en) ·
 M10 docs (setup guide en / he, expected IAM policy, upgrade notes).
