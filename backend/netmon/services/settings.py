@@ -427,6 +427,28 @@ STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_rest_cursor_lookback_s": (900, 60, 86_400),
     "infra_vendor_events_max_per_poll": (100, 0, 10_000),
 }
+# [1.10] AWS inventory (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md "No hard-coded
+# ceilings": every fixed bound of the contract is a setting whose default is the contract value)
+AWS_LIMITS: dict[str, tuple[int, int, int]] = {
+    "aws_inventory_interval_min": (15, 5, 1440),
+    "aws_change_retention_days": (180, 7, 3650),
+    "aws_inventory_max_pages": (200, 0, 1_000_000),  # pages per Describe call; 0 = no limit
+    "aws_inventory_concurrency": (4, 1, 64),  # API calls at a time per account
+    "aws_inventory_max_row_kb": (256, 0, 65_536),  # one stored projection; 0 = no limit
+    "aws_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
+}
+AWS_REASONS: dict[str, str] = {
+    "aws_inventory_interval_min": "minutes between two inventory refreshes of each account and "
+    "region",
+    "aws_change_retention_days": "days the record of created, changed and deleted AWS resources "
+    "is kept",
+    "aws_inventory_max_pages": "pages read from one AWS list call before it is recorded as "
+    "truncated; 0 = no limit",
+    "aws_inventory_concurrency": "AWS API calls made at the same time for one account",
+    "aws_inventory_max_row_kb": "largest stored detail of one AWS resource; longer lists are "
+    "shortened and marked truncated; 0 = no limit",
+    "aws_inventory_max_page_mb": "largest answer accepted from one AWS API call; 0 = no limit",
+}
 STORAGE_REASONS: dict[str, str] = {
     "infra_storage_block_excess_privileges": "a storage account that can change the system "
     "collects nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
@@ -657,6 +679,7 @@ DEFAULTS: dict[str, Any] = {
     **SP_FLAGS,  # [infra-S7]
     **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
     **SP_OTHER,  # [infra-S7]
+    **{k: v[0] for k, v in AWS_LIMITS.items()},  # [1.10] AWS inventory
     # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
     **CEILING_DEFAULTS,
     # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
@@ -851,6 +874,7 @@ def settings_out(
         **{k: bool(values[k]) for k in SP_FLAGS},  # [infra-S7]
         **{k: values[k] for k in SP_LIMITS},  # [infra-S7]
         **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
+        **{k: values[k] for k in AWS_LIMITS},  # [1.10] AWS inventory
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]

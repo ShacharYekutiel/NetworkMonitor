@@ -407,7 +407,8 @@ test('F0 pieces are invisible while OFF: server page, Templates, sensor types, F
   const dev = fx!.deviceIds[0];
   // [infra-S6] + infra_mgmt_cmdlets: a switch in the same section (nested under Applications), not an area, so not in
   // dash.ts INFRA_FEATURES (whose users turn areas ON)
-  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets'];
+  // [1.10] + aws_inventory: its switch is in the same section (not a template area either)
+  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets', 'aws_inventory'];
   const registered = Object.keys(await publicFeatures(admin)).filter((n) => sectionFeatures.includes(n));
   const types = (await admin.get('/api/sensor-types')).items as any[];
   expect(types.filter((t) => 'binding_only' in t || 'source' in t), 'no binding-only type listed while OFF').toEqual([]);

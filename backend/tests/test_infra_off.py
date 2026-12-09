@@ -94,6 +94,7 @@ NEW_FEATURES = (
     "infra_hardware",
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B
+    "aws_inventory",  # [1.10] AWS inventory
     "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.
@@ -240,6 +241,13 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sharepoint_content_db_down_gb": 0,
     "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],
     "infra_sharepoint_app_pool_stopped_status": "down",
+    # [1.10] AWS inventory (services.settings.AWS_LIMITS: the contract values as defaults)
+    "aws_inventory_interval_min": 15,
+    "aws_change_retention_days": 180,
+    "aws_inventory_max_pages": 200,
+    "aws_inventory_concurrency": 4,
+    "aws_inventory_max_row_kb": 256,
+    "aws_inventory_max_page_mb": 64,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

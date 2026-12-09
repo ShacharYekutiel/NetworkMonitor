@@ -154,19 +154,21 @@ def test_lookup_for_order(monkeypatch: Any) -> None:
         pass
 
     rt = Rt()
-    assert not nm.lookup_for(rt).available()  # nothing provided: NullLookup
-    full = MemoryLookup([_res("eni-0aaaaaaaaaaaaaaaa", "vpc-1", "subnet-1", "10.0.0.1")])
-    rt.cloud_lookup = full  # type: ignore[attr-defined]
-    assert nm.lookup_for(rt) is full
+    # no database on this runtime: infra's for_runtime gives NullLookup
+    assert not nm.lookup_for(rt).available()
     other = MemoryLookup([_res("eni-0bbbbbbbbbbbbbbbb", "vpc-2", "subnet-2", "10.0.0.2")])
     monkeypatch.setattr(nm, "_MOD", type("M", (), {"for_runtime": staticmethod(lambda r: other)}))
-    assert nm.lookup_for(rt) is other  # for_runtime wins over rt.cloud_lookup
+    assert nm.lookup_for(rt) is other  # the infra accessor
+    full = MemoryLookup([_res("eni-0aaaaaaaaaaaaaaaa", "vpc-1", "subnet-1", "10.0.0.1")])
+    rt.cloud_lookup = full  # type: ignore[attr-defined]
+    assert nm.lookup_for(rt) is full  # an explicit override wins over the accessor
+    del rt.cloud_lookup  # type: ignore[attr-defined]
 
     def broken(r: Any) -> Any:
         raise RuntimeError("x")
 
     monkeypatch.setattr(nm, "_MOD", type("M", (), {"for_runtime": staticmethod(broken)}))
-    assert not nm.lookup_for(rt).available()
+    assert not nm.lookup_for(rt).available()  # an accessor error: NullLookup, never a failure
 
 
 async def test_available_but_empty_is_not_partial() -> None:

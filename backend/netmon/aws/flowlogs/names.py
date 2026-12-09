@@ -8,9 +8,8 @@ never an error and never a wait.
 
 The infra contract (`netmon.cloud.lookup.Lookup`) answers `CloudRef` objects (`name`, `vpc_id`,
 `subnet_id`, …); consumers read them with `getattr`; `resolve_ips` takes `(ip, vpc_id)` queries.
-The contract defines no runtime accessor yet (design § 15.2.19 question 2): `lookup_for` uses
-`netmon.cloud.lookup.for_runtime(rt)` (or `rt.cloud_lookup`) when present, else the contract's
-`NullLookup`."""
+`lookup_for` uses `rt.cloud_lookup` (an override) or infra's `netmon.cloud.lookup.for_runtime(rt)`
+(design § 15.2.19 question 2), else the contract's `NullLookup`."""
 
 from __future__ import annotations
 
@@ -51,13 +50,15 @@ NULL = NullLookup()
 
 
 def lookup_for(rt: Any) -> Any:
-    """`netmon.cloud.lookup.for_runtime(rt)` when the infra module provides it, else
-    `rt.cloud_lookup`, else `NullLookup`. No feature name is checked: the inventory gates itself
-    (its lookup answers `available() == False` while OFF or empty), and callers use names only
-    while `available()` is True."""
+    """An explicit `rt.cloud_lookup` (an override, e.g. a MemoryLookup in tests), else the infra
+    module's `netmon.cloud.lookup.for_runtime(rt)` (DbLookup), else `NullLookup`. No feature name
+    is checked: the inventory gates itself (`available()` is False while `aws_inventory` is OFF;
+    ON but empty answers give plain ids), and callers use names only while `available()`."""
     accessor = getattr(_MOD, "for_runtime", None) if _MOD is not None else None
     try:
-        lk = accessor(rt) if accessor is not None else getattr(rt, "cloud_lookup", None)
+        lk = getattr(rt, "cloud_lookup", None)
+        if lk is None and accessor is not None:
+            lk = accessor(rt)
     except Exception:  # noqa: BLE001 - the views never fail because of the lookup
         log.exception("The inventory lookup is unavailable")
         return NULL

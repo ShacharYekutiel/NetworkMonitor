@@ -21,7 +21,7 @@ import ipaddress
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from netmon.cloud.graph import Res
 
@@ -192,3 +192,149 @@ class MemoryLookup:
             if r is not None and r.name:
                 out[key] = r.name
         return out
+
+
+# ---------------------------------------------------------------- the runtime's lookup
+_RES_COLS = (
+    "id, account_id, region, type, resource_id, parent_id, vpc_id, name, state, data, deleted_at"
+)
+
+
+def _res(row: Any) -> tuple[Res, datetime | None]:
+    m = row._mapping
+    data = m["data"] if isinstance(m["data"], dict) else {}
+    r = Res(
+        int(m["id"]),
+        str(m["account_id"]).strip(),
+        str(m["region"]),
+        str(m["type"]),
+        str(m["resource_id"]),
+        m["parent_id"],
+        m["vpc_id"],
+        m["name"],
+        m["state"],
+        data,
+    )
+    return r, m["deleted_at"]
+
+
+class DbLookup:
+    """The lookup over the stored inventory (`aws_ip_index`, `aws_resources`, `aws_accounts`):
+    per call, one batch read of the rows it needs, then MemoryLookup's rules on them, so the
+    two never differ. While the feature is OFF every answer is empty (checked per call: one
+    instance can be kept)."""
+
+    def __init__(self, rt: Any) -> None:
+        self.rt = rt
+
+    def available(self) -> bool:
+        features = getattr(self.rt, "features", None)
+        return bool(features is not None and features.enabled("aws_inventory"))
+
+    async def _memory(
+        self, session: Any, eni_ids: Iterable[str], other_ids: Iterable[str] = ()
+    ) -> MemoryLookup:
+        from sqlalchemy import text
+
+        enis = sorted({str(e) for e in eni_ids})
+        rows = (
+            await session.execute(
+                text(
+                    f"SELECT {_RES_COLS} FROM aws_resources WHERE type = 'eni' "
+                    "AND resource_id = ANY(:e)"
+                ),
+                {"e": enis},
+            )
+        ).all()
+        parsed = [_res(r) for r in rows]
+        inst = sorted(
+            {str(r.data.get("instance_id")) for r, _ in parsed if r.data.get("instance_id")}
+        )
+        more = sorted(set(inst) | {str(i) for i in other_ids})
+        if more:
+            extra = (
+                await session.execute(
+                    text(
+                        f"SELECT {_RES_COLS} FROM aws_resources WHERE resource_id = ANY(:i) "
+                        "AND type <> 'eni'"
+                    ),
+                    {"i": more},
+                )
+            ).all()
+            parsed += [_res(r) for r in extra]
+        deleted = {r.resource_id: d for r, d in parsed if d is not None and r.type == "eni"}
+        return MemoryLookup([r for r, _ in parsed], deleted=deleted)
+
+    async def resolve_ips(
+        self, ips: Iterable[IpQuery], *, vpc_id: str | None = None, account_id: str | None = None
+    ) -> dict[Hashable, CloudRef]:
+        if not self.available():
+            return {}
+        from sqlalchemy import text
+
+        queries = list(ips)
+        addrs = sorted(
+            {a for a in (norm_ip(q[0] if isinstance(q, tuple) else q) for q in queries) if a}
+        )
+        if not addrs:
+            return {}
+        async with self.rt.sessionmaker() as session:
+            enis = (
+                (
+                    await session.execute(
+                        text("SELECT DISTINCT eni_id FROM aws_ip_index WHERE host(ip) = ANY(:a)"),
+                        {"a": addrs},
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            mem = await self._memory(session, enis)
+        return await mem.resolve_ips(queries, vpc_id=vpc_id, account_id=account_id)
+
+    async def resolve_enis(self, eni_ids: Iterable[str]) -> dict[str, CloudRef]:
+        if not self.available():
+            return {}
+        ids = [str(e) for e in eni_ids]
+        if not ids:
+            return {}
+        async with self.rt.sessionmaker() as session:
+            mem = await self._memory(session, ids)
+        return await mem.resolve_enis(ids)
+
+    async def names(self, ids: Iterable[str]) -> dict[str, str]:
+        if not self.available():
+            return {}
+        from sqlalchemy import text
+
+        keys = sorted({str(i) for i in ids})
+        if not keys:
+            return {}
+        async with self.rt.sessionmaker() as session:
+            accts = {
+                str(a).strip(): str(n)
+                for a, n in (
+                    await session.execute(
+                        text(
+                            "SELECT account_id, name FROM aws_accounts WHERE account_id = ANY(:k)"
+                        ),
+                        {"k": keys},
+                    )
+                ).all()
+            }
+            rows = (
+                await session.execute(
+                    text(f"SELECT {_RES_COLS} FROM aws_resources WHERE resource_id = ANY(:k)"),
+                    {"k": keys},
+                )
+            ).all()
+        mem = MemoryLookup([_res(r)[0] for r in rows], account_names=accts)
+        return await mem.names(keys)
+
+
+def for_runtime(rt: Any) -> Lookup:
+    """The lookup the flow views use: NullLookup without a runtime database, else the stored
+    inventory's (empty answers while `aws_inventory` is OFF, checked per call)."""
+    if rt is None or getattr(rt, "sessionmaker", None) is None:
+        return NullLookup()
+    return DbLookup(rt)

@@ -29,6 +29,7 @@ const SEVERITY_FEATURES = ['alert_severity'];
 const INFRA_FEATURES = [
   'dashboards', 'user_teams', 'infra_servers', 'infra_virtualization', 'infra_storage', 'infra_hardware', 'infra_applications',
   'infra_mgmt_cmdlets', // [infra-S6] not an area: needs infra_applications (stored OFF on a fresh install, one switch)
+  'aws_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)
 ];
 
 // [1.10.0] part 2 (network line): VPC Flow Logs, OFF on a fresh install, switched on the Features tab (Network
