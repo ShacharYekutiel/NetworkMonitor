@@ -27,7 +27,7 @@ gone="$(missing "$@")"
 [ -z "$gone" ] && exit 0
 
 echo "::warning::apt has no candidate for: $gone — adding the Ubuntu archive for this runner"
-# shellcheck disable=SC1091
+# shellcheck disable=SC1090,SC1091  # the release file is the runner's own (overridable in tests)
 . "${OS_RELEASE:-/etc/os-release}"
 codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
 if [ "${ID:-}" != "ubuntu" ] || [ -z "$codename" ]; then
