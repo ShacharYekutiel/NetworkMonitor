@@ -25,6 +25,7 @@ from netmon.api import (  # [3]
     audit,
     auth,
     aws_connections,  # [4] shared AWS connections
+    aws_flowlogs,  # [1.10.0] part 2: VPC Flow Logs
     chatack,
     configbackup,
     conn_profiles,  # [profiles]
@@ -196,6 +197,7 @@ ROUTERS = (
     assistant_export.router,  # [1.8.0]
     assistant_settings.router,  # [3b] connection, test, usage, knowledge
     aws_connections.router,  # [4] shared AWS connections (PR 4-0a; 1.10.0)
+    aws_flowlogs.router,  # [1.10.0] part 2: VPC Flow Logs configuration
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations
