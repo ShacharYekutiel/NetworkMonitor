@@ -569,11 +569,116 @@ class FlowLogCollector:
                 )
                 await s.commit()
             await self.refresh_dirty(now)
+            await self.retire_exporters(now)
+            await self.fill_from_lookup(now)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Flow-log maintenance failed")
         del storage
+
+    async def retire_exporters(self, now: datetime) -> int:
+        """Cloud exporters unseen for `flow_rollup_retention_days + 1` days, with no source and
+        no row left in the 1-minute (and fallback hourly) tables, are deleted (architecture
+        § 15.2.9 "Retention"). "No source": an unresolved exporter whose source is gone, or a
+        VPC exporter no source's records went to (`stats.cloud_keys`). Device exporters are
+        never touched (`kind <> 'device'` on every statement)."""
+        from netmon.flows import storage
+
+        rollup_d = int(self.cfg.get("flow_rollup_retention_days", 30))
+        cut = now - timedelta(days=rollup_d + 1)
+        tables = list(storage.MINUTE_TABLES)
+        if getattr(self.rt, "flows_rollup", None) == "table":
+            tables += list(storage.HOURLY)
+        no_rows = " AND ".join(
+            f"NOT EXISTS (SELECT 1 FROM {t} x WHERE x.exporter_id = e.id)" for t in tables
+        )
+        async with self.rt.sessionmaker() as s:
+            keys: set[str] = set()
+            for r in await srcs.list_rows(s):
+                keys |= set((r.get("stats") or {}).get("cloud_keys") or [])
+            res = await s.execute(
+                text(
+                    "DELETE FROM flow_exporters e WHERE e.kind <> 'device' AND e.last_seen < :c "
+                    "AND ((e.kind = 'aws_unresolved' AND (e.source_id IS NULL OR NOT EXISTS "
+                    "(SELECT 1 FROM aws_flowlog_sources s WHERE s.id = e.source_id))) OR "
+                    "(e.kind = 'aws_vpc' AND NOT (e.cloud_key = ANY(:keys)))) AND "  # noqa: S608
+                    + no_rows
+                    + " RETURNING e.id"
+                ),
+                {"c": cut, "keys": sorted(keys)},
+            )
+            n = len(res.all())
+            await s.commit()
+        if n:
+            log.info("Removed %d cloud flow exporters without data or source", n)
+        return n
+
+    async def fill_from_lookup(self, now: datetime, batch: int = 500) -> int:
+        """When the inventory lookup is available: fill VPC / subnet / account / region of the
+        ENIs seen without them and the ENIs' addresses (origin `lookup`), in batches of 500,
+        each time-boxed like a view (`aws_flowlogs_lookup_timeout_ms`). Off the ingest path:
+        later batches resolve these ENIs' VPC through the interface rows."""
+        from netmon.aws.flowlogs import names as nm
+
+        names = nm.names_for(self.rt, self.cfg)
+        if not names.available:
+            return 0
+        filled = 0
+        async with self.rt.sessionmaker() as s:
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT cloud_key, eni_id, vpc_id, subnet_id FROM aws_flow_interfaces "
+                        "WHERE vpc_id IS NULL OR subnet_id IS NULL OR NOT EXISTS (SELECT 1 FROM "
+                        "aws_flow_addresses a WHERE a.cloud_key = aws_flow_interfaces.cloud_key "
+                        "AND a.eni_id = aws_flow_interfaces.eni_id) ORDER BY last_seen DESC "
+                        "LIMIT 50000"
+                    )
+                )
+            ).all()
+        for i in range(0, len(rows), batch):
+            part = rows[i : i + batch]
+            refs = await names.resolve_enis([r.eni_id for r in part])
+            if not refs:
+                continue
+            async with self.rt.sessionmaker() as s:
+                for r in part:
+                    ref = refs.get(r.eni_id)
+                    if ref is None:
+                        continue
+                    await s.execute(
+                        text(
+                            "UPDATE aws_flow_interfaces SET vpc_id = coalesce(vpc_id, :vpc), "
+                            "subnet_id = coalesce(subnet_id, :sub), account_id = "
+                            "coalesce(account_id, :acct), region = coalesce(region, :region), "
+                            "resolved_by = coalesce(resolved_by, 'lookup') WHERE cloud_key = :ck "
+                            "AND eni_id = :eni"
+                        ),
+                        {
+                            "vpc": getattr(ref, "vpc_id", None),
+                            "sub": getattr(ref, "subnet_id", None),
+                            "acct": getattr(ref, "account_id", None),
+                            "region": getattr(ref, "region", None),
+                            "ck": r.cloud_key,
+                            "eni": r.eni_id,
+                        },
+                    )
+                    ip = getattr(ref, "ip", None)
+                    if ip:
+                        await s.execute(
+                            text(
+                                "INSERT INTO aws_flow_addresses (cloud_key, ip, eni_id, origin, "
+                                "last_seen) VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', :now) "
+                                "ON CONFLICT (cloud_key, ip) DO UPDATE SET "
+                                "eni_id = EXCLUDED.eni_id,"
+                                " origin = 'lookup', last_seen = EXCLUDED.last_seen"
+                            ),
+                            {"ck": r.cloud_key, "ip": ip, "eni": r.eni_id, "now": now},
+                        )
+                    filled += 1
+                await s.commit()
+        return filled
 
     async def refresh_dirty(self, now: datetime) -> int:
         """Recompute the hourly flow objects of the hours batches wrote in the past; the hours

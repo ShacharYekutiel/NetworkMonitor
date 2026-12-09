@@ -1,7 +1,7 @@
 """[1.10.0] part 2: names through the infrastructure line's lookup (architecture § 15.2.10).
 
-`lookup_for(rt)` returns the infra lookup (`netmon.cloud.lookup`) when that module is installed
-and `aws_inventory` is ON, else `NullLookup` (flow-only mode: ids only). The import is guarded,
+`lookup_for(rt)` returns the infra lookup (`netmon.cloud.lookup`) when one is provided and says
+`available()`, else `NullLookup` (flow-only mode: ids only). The import is guarded,
 so flow logs land and test without the inventory. Every call is time-boxed by
 `aws_flowlogs_lookup_timeout_ms`: a timeout or an error gives ids only (`names: "partial"`),
 never an error and never a wait.
@@ -51,25 +51,22 @@ NULL = NullLookup()
 
 
 def lookup_for(rt: Any) -> Any:
-    features = getattr(rt, "features", None)
-    try:
-        on = bool(features.enabled("aws_inventory")) if features is not None else False
-    except Exception:  # noqa: BLE001 - an unknown feature name on this branch
-        on = False
-    if not on:
-        return NULL
+    """`netmon.cloud.lookup.for_runtime(rt)` when the infra module provides it, else
+    `rt.cloud_lookup`, else `NullLookup`. No feature name is checked: the inventory gates itself
+    (its lookup answers `available() == False` while OFF or empty), and callers use names only
+    while `available()` is True."""
     accessor = getattr(_MOD, "for_runtime", None) if _MOD is not None else None
-    if accessor is None:
-        accessor = getattr(rt, "cloud_lookup", None)  # an instance-providing attribute, if any
-        accessor = (lambda _rt, lk=accessor: lk) if accessor is not None else None
-    if accessor is None:
-        return NULL
     try:
-        lk = accessor(rt)
-    except Exception:  # noqa: BLE001
+        lk = accessor(rt) if accessor is not None else getattr(rt, "cloud_lookup", None)
+    except Exception:  # noqa: BLE001 - the views never fail because of the lookup
         log.exception("The inventory lookup is unavailable")
         return NULL
-    return lk if lk is not None else NULL
+    if lk is None:
+        return NULL
+    try:
+        return lk if lk.available() else NULL
+    except Exception:  # noqa: BLE001
+        return NULL
 
 
 class Names:
