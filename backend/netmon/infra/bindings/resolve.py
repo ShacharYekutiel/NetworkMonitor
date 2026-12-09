@@ -175,6 +175,18 @@ def substitute_fields(
         return None
     whole = kind == "http_get" and schema2.param_ref(fields.get("path")) is not None
     out = schema2.substitute_refs(dict(fields), params)
+    # [hotfix 1.9.1] a `vhost` from a parameter (http_get, probe tls_cert): bound empty → no vhost
+    # at all (the request is exactly the one without the key); bound → a host name, checked here
+    # so a bad value is refused at bind instead of failing every run
+    vref = schema2.param_ref(fields.get("vhost")) if kind in ("http_get", "probe") else None
+    if vref is not None:
+        if out.get("vhost") in (None, ""):
+            out.pop("vhost", None)
+        else:
+            try:
+                out["vhost"] = http_get.check_vhost(out["vhost"])
+            except KindFieldError as exc:
+                raise ParamError(vref, exc.message) from None
     if whole:  # [infra-S3] a whole path from a param: checked like a path in the file
         try:
             http_get.check_path(out.get("path"))
