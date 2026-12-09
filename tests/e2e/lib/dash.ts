@@ -176,6 +176,15 @@ export const OPS_ADDITIONS = [
   },
 ] as const;
 
+// [1.10.0] Always-on additions of the AWS line, applied like OPS_ADDITIONS to the 1.8.0 side only.
+export const AWS_ADDITIONS = [
+  {
+    id: 'settings-tab:aws',
+    reason:
+      'the Settings › "AWS" tab (shared AWS connections), right before "Assistant (AI)" — architecture § 19 / § 15.1, owner decision (1.10.0 scope): the AWS sign-in of the assistant, always visible in 1.8.0 inside the Assistant tab, moved to its own tab; it has no feature toggle',
+  },
+] as const;
+
 // Intended 1.9.0 bug fixes that change a text 1.8.0 renders (not features; no toggle). Like OPS_ADDITIONS,
 // each is named with its one-line reason and applied ONLY to the 1.8.0 side of a comparison, so this build's
 // text is compared as is and any other difference still fails.
@@ -229,6 +238,17 @@ export function withOpsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] 
   const at = dump.flatMap((t, i) => (t === last && dump[i - 1]?.startsWith('button[tab]:') ? [i + 1] : []));
   if (at.length !== 1) throw new Error(`withOpsSettingsTab: ${at.length} "${last}" tabs in the 1.8.0 dump (want 1)`);
   return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.operations', {}, lang), ...dump.slice(at[0])];
+}
+
+/**
+ * AWS_ADDITIONS `settings-tab:aws`: a 1.8.0 `bodyDump` of a /settings page with the "AWS" tab (not selected)
+ * inserted right before the tab bar's "Assistant (AI)" tab.
+ */
+export function withAwsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] {
+  const asst = tr('settings.tab.assistant', {}, lang);
+  const at = dump.flatMap((t, i) => (t === asst && dump[i - 1]?.startsWith('button[tab]:') ? [i - 1] : []));
+  if (at.length !== 1) throw new Error(`withAwsSettingsTab: ${at.length} "${asst}" tabs in the 1.8.0 dump (want 1)`);
+  return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.aws', {}, lang), ...dump.slice(at[0])];
 }
 
 /** The ☰ screens list of 1.8.0 (frontend/src/lib/menu.ts at main): [href, label key] in order. */

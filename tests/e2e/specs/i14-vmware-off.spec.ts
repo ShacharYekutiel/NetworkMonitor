@@ -29,6 +29,7 @@ import {
   useBaseSpa,
   type AccountState,
   type Fixture,
+  withAwsSettingsTab,
   withOpsSettingsTab,
 } from '../lib/dash';
 
@@ -264,7 +265,7 @@ test('1.8.0 SPA vs this SPA: dependency editors, maintenance page, connection pr
     for (let attempt = 0; attempt < 3; attempt++) {
       a = await dumps(today.page);
       b = await dumps(now.page);
-      a = { ...a, profiles: withOpsSettingsTab(a.profiles, lang) };
+      a = { ...a, profiles: withAwsSettingsTab(withOpsSettingsTab(a.profiles, lang), lang) };
       if (JSON.stringify(a) === JSON.stringify(b)) break;
     }
     expect(Object.keys(b), `${lang} ${width}px: same dumps`).toEqual(Object.keys(a));
