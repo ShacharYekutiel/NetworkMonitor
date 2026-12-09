@@ -17,10 +17,9 @@ priority: 180
 #   except User EXEC.
 match:
   templates: ['lenovo_enos']
-  # The exact sysObjectID only (no 1.3.6.1.4.1.19046. prefix: other Lenovo products share it).
-  # The matcher has no strict-equality form; without a trailing dot an entry matches this OID
-  # and OIDs below it (…19046.1.18.27.x), never …19046.1.18.270 or a sibling.
-  sys_object_id: ['1.3.6.1.4.1.19046.1.18.27']
+  # The exact sysObjectID only (`$`: strict equality; no 1.3.6.1.4.1.19046. prefix: other Lenovo
+  # products share it).
+  sys_object_id: ['1.3.6.1.4.1.19046.1.18.27$']
 mode: shell
 prompt: '^[\w.\-]{1,64}[>#] ?$'
 pre_prompt: []

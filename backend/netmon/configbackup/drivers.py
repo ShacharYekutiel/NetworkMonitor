@@ -381,8 +381,12 @@ def validate_driver(data: Any, file_id: str | None = None) -> Driver:
     templates = _str_list(match.get("templates"), "match.templates")
     oids = _str_list(match.get("sys_object_id"), "match.sys_object_id")
     for o in oids:
-        if not re.match(r"^[0-9.]+$", o):
-            raise DriverError(f"match.sys_object_id: {o!r} is not an OID prefix")
+        # [1.10] a prefix (digits and dots), or an exact OID: digits and dots ending in a digit,
+        # then one trailing `$` (`1.3.6.1.4.1.19046.1.18.27$`)
+        if not re.fullmatch(r"[0-9.]+|[0-9.]*[0-9]\$", o):
+            raise DriverError(
+                f"match.sys_object_id: {o!r} is not an OID prefix or an exact OID ending in '$'"
+            )
     mode = data.get("mode")
     if mode not in ("shell", "exec"):
         raise DriverError("mode: must be shell or exec")
@@ -511,6 +515,10 @@ def match_driver(
         for d in order:
             for prefix in d.match_sys_object_id:
                 p = prefix.lstrip(".")
+                if p.endswith("$"):  # [1.10] exact OID only
+                    if oid == p[:-1]:
+                        return d.id, "sys_object_id"
+                    continue
                 if oid == p.rstrip(".") or oid.startswith(p if p.endswith(".") else p + "."):
                     return d.id, "sys_object_id"
     return None, None

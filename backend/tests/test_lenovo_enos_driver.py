@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from netmon.configbackup import drivers, normalize
 from netmon.configbackup.credentials import SshCreds
@@ -41,7 +42,7 @@ def test_driver_validates_read_only() -> None:
     assert d.session_setup == ("terminal-length 0",)
     assert [c.command for c in d.commands] == ["show running-config"]
     assert d.match_templates == ("lenovo_enos",)
-    assert d.match_sys_object_id == ("1.3.6.1.4.1.19046.1.18.27",)
+    assert d.match_sys_object_id == ("1.3.6.1.4.1.19046.1.18.27$",)
     assert "show" in d.notes and "Privileged EXEC" in d.notes
     # every command the driver can send is a show command, enable or the session paging command
     for c in d.commands:
@@ -69,7 +70,9 @@ def test_paging_allow_list_is_exact(setup: str) -> None:
         (["lenovo_enos"], None, ("lenovo_enos", "template")),
         ([], "1.3.6.1.4.1.19046.1.18.27", ("lenovo_enos", "sys_object_id")),
         ([], ".1.3.6.1.4.1.19046.1.18.27", ("lenovo_enos", "sys_object_id")),
-        # other Lenovo products share the enterprise number: never matched
+        # exact OID only: not below it; other Lenovo products share the enterprise number
+        ([], "1.3.6.1.4.1.19046.1.18.27.1", (None, None)),
+        ([], "1.3.6.1.4.1.19046.1.18.27.", (None, None)),
         ([], "1.3.6.1.4.1.19046.1.18.270", (None, None)),
         ([], "1.3.6.1.4.1.19046.1.18.28", (None, None)),
         ([], "1.3.6.1.4.1.19046.1.18", (None, None)),
@@ -79,6 +82,44 @@ def test_paging_allow_list_is_exact(setup: str) -> None:
 )  # fmt: skip
 def test_match(templates: list[str], oid: str | None, want: tuple) -> None:
     assert drivers.match_driver(D, templates, oid) == want
+
+
+@pytest.mark.parametrize(
+    ("entries", "oid", "want"),
+    [
+        (["1.3.6.1.4.1.9.1$"], "1.3.6.1.4.1.9.1", "x_drv"),
+        (["1.3.6.1.4.1.9.1$"], "1.3.6.1.4.1.9.1.5", None),
+        (["1.3.6.1.4.1.9.1$"], "1.3.6.1.4.1.9.10", None),
+        (["1.3.6.1.4.1.9.1$"], ".1.3.6.1.4.1.9.1", "x_drv"),
+        ([".1.3.6.1.4.1.9.1$"], "1.3.6.1.4.1.9.1", "x_drv"),
+        (["1.3.6.1.4.1.9.1"], "1.3.6.1.4.1.9.1.5", "x_drv"),  # prefix semantics unchanged
+        (["1.3.6.1.4.1.9.1."], "1.3.6.1.4.1.9.1", "x_drv"),
+        (["1.3.6.1.4.1.9.1."], "1.3.6.1.4.1.9.10", None),
+    ],
+)  # fmt: skip
+def test_exact_oid_form(entries: list[str], oid: str, want: str | None) -> None:
+    base = yaml.safe_load(
+        (
+            drivers.resources.files("netmon.configbackup") / "drivers" / "lenovo_enos.yaml"
+        ).read_text()
+    )
+    d = drivers.validate_driver({**base, "id": "x_drv", "match": {"sys_object_id": entries}})
+    got, _ = drivers.match_driver({"x_drv": d}, [], oid)
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [".$", "$", "", "1.3.6$.1", "1.3.6.$", "1.3.6$$", "$1.3.6", "1.3.6.1 $", "1.3.a$", "1.3.6$ "],
+)
+def test_exact_oid_form_rejected(bad: str) -> None:
+    base = yaml.safe_load(
+        (
+            drivers.resources.files("netmon.configbackup") / "drivers" / "lenovo_enos.yaml"
+        ).read_text()
+    )
+    with pytest.raises(drivers.DriverError):
+        drivers.validate_driver({**base, "match": {"sys_object_id": [bad]}}, "lenovo_enos")
 
 
 # ------------------------------------------------------------------ masking

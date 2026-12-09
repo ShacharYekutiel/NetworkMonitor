@@ -2003,7 +2003,7 @@ Feature `config_backup`.
 
 #### 13.2.2 Drivers (data-driven, like the 2b-2 template library)
 One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 10 shipped drivers:
-data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes),
+data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes; [1.10] or an exact OID ending in `$`),
 connection mode (`shell` = PTY interactive, or `exec` = one SSH exec channel per command), prompt regex,
 optional `enable` step, pre-prompt handling (`Press any key to continue`), session setup commands, the backup
 commands (optionally with an exec `fallback`), error patterns, `ignore_lines` (volatile lines such as
@@ -2023,7 +2023,7 @@ timeouts, `confidence` (`verified` only after a test on real equipment).
 
 **Driver resolution** for a device: `devices.config_backup_driver` when set (admin override), else the first
 driver (file order by `priority`) whose `match.templates` contains one of the device's applied template ids,
-else whose `match.sys_object_id` prefixes match `identity.sys_object_id` (pure `match_driver`, vectors in
+else whose `match.sys_object_id` prefixes (or [1.10] exact `…$` OIDs) match `identity.sys_object_id` (pure `match_driver`, vectors in
 data-model). No driver → state `no_driver` (shown, not an error).
 
 #### 13.2.3 SSH session engine and host-key policy

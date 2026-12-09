@@ -131,6 +131,7 @@ def test_load_texts_skips_invalid() -> None:
         (["lenovo_enos"], None, None, ("lenovo_enos", "template")),
         ([], "1.3.6.1.4.1.19046.1.18.27", None, ("lenovo_enos", "sys_object_id")),
         ([], "1.3.6.1.4.1.19046.1.18.270", None, (None, None)),
+        ([], "1.3.6.1.4.1.19046.1.18.27.1", None, (None, None)),
     ],
 )  # fmt: skip
 def test_match_driver(templates: list, oid: str | None, override: str | None, want: tuple) -> None:
