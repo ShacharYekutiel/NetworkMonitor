@@ -29,6 +29,7 @@ export const ACCOUNT_ONLY_PREF_KEYS = [
   'operations.toast_own_screen', // also toast on the operation's own screen (default false)
   'exports.mode', // "direct" | "background": the export buttons' preselected choice
   'operations.scheduled', // [ops-sched] also record and show scheduled runs I configured
+  'flows_cloud', // [1.10.0] Flows page, cloud scope: {scope, action, group, breakdown_by}
 ] as const;
 export type PrefKey =
   (typeof PREF_KEYS)[number] | (typeof ACCOUNT_ONLY_PREF_KEYS)[number] | `table.${string}`;

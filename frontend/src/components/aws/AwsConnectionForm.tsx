@@ -5,6 +5,7 @@ import { isApiError } from '../../api/client';
 import { endpoints4, qk4 } from '../../api/endpoints4';
 import {
   AWS_AUTH_MODES,
+  AWS_FLOWLOG_OVERRIDE_SERVICES,
   AWS_OVERRIDE_SERVICES,
   AWS_PROXY_MODES,
   type AwsAccess,
@@ -86,12 +87,15 @@ export function AwsConnectionForm({
   connection: c,
   connections,
   assistantOn,
+  flowLogsOn = false,
   onClose,
   onCreated,
 }: {
   connection: AwsConnection | null;
   connections: AwsConnection[];
   assistantOn: boolean;
+  /** [1.10.0] `aws_flow_logs` ON: the s3 / logs / ec2 endpoint overrides are offered */
+  flowLogsOn?: boolean;
   onClose: () => void;
   onCreated: (c: AwsConnection) => void;
 }) {
@@ -134,6 +138,13 @@ export function AwsConnectionForm({
     : ({} as ReturnType<typeof accessErrors>);
   const hopInvalid = Object.keys(hopErrs).length > 0;
   const refresh = () => void qc.invalidateQueries({ queryKey: qk4.connections });
+  // [1.10.0] the flow-log services only while the feature is ON (or already in use)
+  const overrideServices: AwsOverrideService[] = [
+    ...AWS_OVERRIDE_SERVICES,
+    ...AWS_FLOWLOG_OVERRIDE_SERVICES.filter(
+      (x) => flowLogsOn || f.overrides.some((o) => o.service === x),
+    ),
+  ];
 
   const save = useMutation({
     mutationFn: () =>
@@ -170,7 +181,7 @@ export function AwsConnectionForm({
     if (!invalid && !needsTest) save.mutate();
   };
   const usedList = (c?.used_by ?? [])
-    .map((u) => t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name }))
+    .map((u) => t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name, name: u.name }))
     .join(', ');
 
   return (
@@ -439,7 +450,7 @@ export function AwsConnectionForm({
                         aria-label={t('aws.form.overrideService')}
                         onChange={(ev) => upd({ service: ev.target.value as AwsOverrideService })}
                       >
-                        {AWS_OVERRIDE_SERVICES.map((s) => (
+                        {overrideServices.map((s) => (
                           <option key={s} value={s}>
                             {s}
                           </option>

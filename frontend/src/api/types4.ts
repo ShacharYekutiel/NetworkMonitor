@@ -17,7 +17,10 @@ export type AwsAccess = {
 
 /** 4-0a services with an endpoint override (later PRs add more). */
 export const AWS_OVERRIDE_SERVICES = ['sts', 'rolesanywhere'] as const;
-export type AwsOverrideService = (typeof AWS_OVERRIDE_SERVICES)[number];
+/** [1.10.0] services of VPC Flow Logs (offered while `aws_flow_logs` is ON, or already used). */
+export const AWS_FLOWLOG_OVERRIDE_SERVICES = ['s3', 'logs', 'ec2'] as const;
+export type AwsOverrideService =
+  (typeof AWS_OVERRIDE_SERVICES)[number] | (typeof AWS_FLOWLOG_OVERRIDE_SERVICES)[number];
 export type AwsEndpointOverride = { service: AwsOverrideService; region: string; url: string };
 
 export type AwsCertInfo = CertInfo & {
@@ -56,7 +59,8 @@ export const AWS_CONNECTION_WARNINGS = [
 ] as const;
 
 export type AwsUsedBy = {
-  kind: 'assistant';
+  /** [1.10.0] `flowlog_source`: a VPC flow-log source (`id`, `name`) */
+  kind: 'assistant' | 'flowlog_source';
   id: number | null;
   name: string;
   access_mode: AwsAccessMode;

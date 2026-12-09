@@ -1,0 +1,399 @@
+// [1.10.0] Fixtures of the VPC Flow Logs UI (Vitest only; never imported by the app). Built from
+// the examples of docs/api.md "[1.10.0] Phase 4, part 2" (the frozen shapes): the S3 source
+// `central-logs`, the CloudWatch Logs source `prod-cwl`, the failed `list` step, the cloud talkers.
+import type {
+  CloudBreakdown,
+  CloudFlowStatus,
+  CloudTop,
+  FlowLogCounter,
+  FlowLogDiscoverResult,
+  FlowLogSource,
+  FlowLogTestResult,
+} from '../api/types';
+import { FLOWLOG_COUNTERS } from '../api/types';
+import type { Route } from './aws';
+
+export const READER_ROLE = 'arn:aws:iam::123456789010:role/netmon-flowlogs-reader';
+export const EXT_ID = 'Zq81kP0wNw2s7XbD4mVc9LrT6aYe3HfG';
+export const VPC = 'vpc-0a1b2c3d4e5f67890';
+export const ENI_A = 'eni-0aaaaaaaaaaaaaaaa';
+
+const zero = Object.fromEntries(FLOWLOG_COUNTERS.map((k) => [k, 0])) as Record<
+  FlowLogCounter,
+  number
+>;
+
+/** api.md "Example POST /api/aws/flowlogs/sources (S3)" as stored. */
+export function mkSource(id: number, extra: Partial<FlowLogSource> = {}): FlowLogSource {
+  return {
+    id,
+    name: 'central-logs',
+    enabled: true,
+    destination: 's3',
+    connection_id: null,
+    connection: { id: 1, name: 'Default', is_default: true },
+    access: { mode: 'assume_role', role_arn: READER_ROLE, external_id: EXT_ID },
+    region: 'eu-west-1',
+    bucket: 'example-flow-logs',
+    bucket_owner: '123456789010',
+    prefix: 'central/',
+    layout: 'auto',
+    hourly: null,
+    log_accounts: [],
+    log_regions: ['eu-west-1'],
+    flow_log_ids: [],
+    log_group: null,
+    stream_prefix: null,
+    fields: null,
+    kms_key_arn: null,
+    lookback_h: 6,
+    max_records_per_poll: 2_000_000,
+    cwl_overlap_s: 1200,
+    cwl_safety_s: 60,
+    cwl_tail_s: 300,
+    cwl_slice_s: 300,
+    detected: { layout: 'hive', hourly: true, accounts: ['123456789010'] },
+    health: 'ok',
+    health_reasons: [],
+    stats: {
+      since: '2026-12-01T00:00:00Z',
+      counters: { ...zero, objects: 40, records: 120_000, skipped_old: 12 },
+      last_poll: {
+        at: '2026-12-09T02:55:00Z',
+        ms: 820,
+        objects: 3,
+        events: 0,
+        records: 4200,
+        ok: true,
+      },
+      lag_s: 420,
+      newest_object_at: '2026-12-09T02:50:00Z',
+      delay_p99_s: 300,
+      delay_max_s: 540,
+      last_ok: '2026-12-09T02:55:00Z',
+      last_error: null,
+    },
+    last_test: { ok: true, at: '2026-12-08T10:00:00Z', by: 'admin', error_code: null },
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-08T10:00:00Z',
+    ...extra,
+  };
+}
+
+/** api.md example CloudWatch Logs source (disabled). */
+export const cwlSource = mkSource(2, {
+  name: 'prod-cwl',
+  enabled: false,
+  destination: 'cwl',
+  access: { mode: 'direct', role_arn: null, external_id: null },
+  bucket: null,
+  bucket_owner: null,
+  prefix: '',
+  log_regions: [],
+  log_group: '/aws/vpc/flowlogs',
+  fields: ['version', 'vpc-id', 'subnet-id', 'interface-id', 'srcaddr', 'dstaddr', 'bytes'],
+  health: 'disabled',
+  last_test: null,
+});
+
+const step = (s: string, hop: 0 | 1 | null, ok = true) => ({
+  step: s,
+  hop,
+  ok,
+  detail: '',
+  ms: 10,
+  error_code: null,
+  hints: [],
+});
+
+export const okTest: FlowLogTestResult = {
+  ok: true,
+  test_id: 't_5f0c',
+  expires_at: new Date(Date.now() + 900_000).toISOString(),
+  steps: [
+    step('config', null),
+    step('credentials', 0),
+    step('identity', 0),
+    step('hop', 1),
+    step('hop_identity', 1),
+    {
+      ...step('describe_flow_logs', 1),
+      hints: [{ code: 'describe_flow_logs_optional', text: 'optional', values: {} }],
+    },
+    step('list', 1),
+    step('read', 1),
+    step('parse', null),
+  ],
+  warnings: ['describe_denied'],
+  error: null,
+  identity: { account: '111111111111', arn: 'arn:aws:iam::111111111111:role/netmon-base' },
+  hop_identity: { account: '123456789010', arn: READER_ROLE },
+  detected: {
+    layout: 'hive',
+    hourly: true,
+    accounts: ['123456789010'],
+    regions: ['eu-west-1'],
+    fields: ['version', 'account-id', 'interface-id', 'srcaddr', 'dstaddr', 'bytes'],
+    field_source: 'header',
+    newest_object_key_time: '2026-12-09T02:50:00Z',
+    newest_record_end: '2026-12-09T02:49:00Z',
+    sample: {
+      lines: 1001,
+      records: 1000,
+      parse_errors: 0,
+      nodata: 1,
+      skipdata: 0,
+      accept: 950,
+      reject: 50,
+      enis: [ENI_A],
+      vpcs: [VPC],
+      subnets: [],
+    },
+  },
+};
+
+/** api.md "Example Test step (failed list)". */
+export const failedListTest: FlowLogTestResult = {
+  ...okTest,
+  ok: false,
+  test_id: null,
+  expires_at: null,
+  warnings: [],
+  error: { code: 'aws_s3_access_denied', message: 'refused' },
+  steps: [
+    step('config', null),
+    step('credentials', 0),
+    step('identity', 0),
+    {
+      step: 'list',
+      hop: 1,
+      ok: false,
+      ms: 182,
+      error_code: 'aws_s3_access_denied',
+      detail: 'ListObjectsV2 example-flow-logs/central/AWSLogs/ was refused',
+      hints: [
+        {
+          code: 's3_list_permission',
+          text: 'Allow s3:ListBucket on arn:aws:s3:::example-flow-logs with the condition s3:prefix = central/AWSLogs/* for arn:aws:iam::123456789010:role/netmon-flowlogs-reader.',
+          values: {
+            bucket: 'example-flow-logs',
+            prefix: 'central/AWSLogs/*',
+            role_arn: READER_ROLE,
+          },
+        },
+      ],
+    },
+  ],
+  detected: { newest_object_key_time: null, newest_record_end: null, sample: null },
+};
+
+export const discovered: FlowLogDiscoverResult = {
+  truncated: false,
+  error: null,
+  items: [
+    {
+      flow_log_id: 'fl-0123456789abcdef0',
+      resource_id: VPC,
+      level: 'vpc',
+      destination_type: 's3',
+      destination: 'example-flow-logs/central/',
+      log_format: '${version} ${account-id} ${interface-id} ${srcaddr} ${dstaddr}',
+      fields: ['version', 'account-id', 'interface-id', 'srcaddr', 'dstaddr'],
+      max_aggregation_s: 600,
+      file_format: 'plain-text',
+      hive: true,
+      hourly: true,
+      status: 'ACTIVE',
+      traffic_type: 'ALL',
+      supported: true,
+      reason: null,
+      source_id: null,
+      prefill: {
+        name: 'fl-0123456789abcdef0',
+        destination: 's3',
+        region: 'eu-west-1',
+        bucket: 'example-flow-logs',
+        bucket_owner: '123456789010',
+        prefix: 'central/',
+        layout: 'hive',
+        hourly: true,
+        flow_log_ids: ['fl-0123456789abcdef0'],
+      },
+    },
+    {
+      flow_log_id: 'fl-0fedcba9876543210',
+      resource_id: 'vpc-0ffffffffffffffff',
+      level: 'vpc',
+      destination_type: 's3',
+      destination: 'example-flow-logs/parquet/',
+      log_format: '${version} ${srcaddr}',
+      fields: ['version', 'srcaddr'],
+      max_aggregation_s: 60,
+      file_format: 'parquet',
+      hive: false,
+      hourly: false,
+      status: 'ACTIVE',
+      traffic_type: 'ALL',
+      supported: false,
+      reason: 'parquet',
+      source_id: null,
+      prefill: null,
+    },
+  ],
+};
+
+/** api.md "Example GET /api/flows/top/talkers?scope=cloud&…&action=reject". */
+export const cloudTalkers: CloudTop = {
+  since: '2026-12-09T02:00:00Z',
+  until: '2026-12-09T03:00:00Z',
+  source: 'minute',
+  scope: 'cloud',
+  total_bytes: 180,
+  other_bytes: 0,
+  approximate: false,
+  names: 'ids',
+  degraded: [],
+  items: [
+    {
+      key: '10.0.1.10',
+      label: '10.0.1.10',
+      ip: '10.0.1.10',
+      hostname: null,
+      device_id: null,
+      eni_id: ENI_A,
+      vpc_id: VPC,
+      subnet_id: null,
+      name: null,
+      group_kind: 'ip',
+      bytes: 120,
+      packets: 2,
+      flows: 1,
+      share: 0.667,
+    },
+    {
+      key: '198.51.100.7',
+      label: '198.51.100.7',
+      ip: '198.51.100.7',
+      hostname: null,
+      device_id: null,
+      eni_id: null,
+      vpc_id: null,
+      subnet_id: null,
+      name: null,
+      group_kind: 'ip',
+      bytes: 60,
+      packets: 1,
+      flows: 1,
+      share: 0.333,
+    },
+  ],
+};
+
+export const emptyTop: CloudTop = { ...cloudTalkers, total_bytes: 0, items: [] };
+
+export const cloudStatus: CloudFlowStatus = {
+  names: 'ids',
+  records_per_s: 1200.5,
+  budget_per_s: 20000,
+  sources: [
+    {
+      id: 1,
+      name: 'central-logs',
+      destination: 's3',
+      enabled: true,
+      health: 'warning',
+      health_reasons: ['falling_behind'],
+      lag_s: 420,
+      last_poll: '2026-12-09T02:55:00Z',
+      last_ok: '2026-12-09T02:55:00Z',
+      newest_object_at: '2026-12-09T02:50:00Z',
+      records_last_poll: 4200,
+      last_error: null,
+    },
+  ],
+  degraded: [
+    {
+      source_id: 1,
+      source_name: 'central-logs',
+      code: 'skipped_old',
+      count: 12,
+      since: '2026-12-09T02:00:00Z',
+      setting: null,
+    },
+  ],
+};
+
+export const breakdownVpc: CloudBreakdown = {
+  since: '2026-12-09T02:00:00Z',
+  until: '2026-12-09T03:00:00Z',
+  source: 'minute',
+  by: 'vpc',
+  total_bytes: 1000,
+  items: [
+    {
+      key: VPC,
+      label: VPC,
+      name: null,
+      accept_bytes: 900,
+      reject_bytes: 100,
+      sent_bytes: null,
+      received_bytes: null,
+      packets: 10,
+      flows: 4,
+      share: 1,
+    },
+  ],
+  other: { accept_bytes: 0, reject_bytes: 0 },
+  approximate: false,
+  names: 'ids',
+  degraded: [],
+};
+
+/** Path of a URL without its query. */
+export const pathOf = (url: string) => url.split('?')[0];
+/** Query of a URL as an object (single values). */
+export const queryOf = (url: string) =>
+  Object.fromEntries(new URLSearchParams(url.split('?')[1] ?? '').entries());
+
+/** Handlers of the cloud flows read endpoints (api.md examples). */
+export const cloudFlowRoutes: Route = (m, url) => {
+  if (m !== 'GET') return undefined;
+  const p = pathOf(url);
+  if (p === '/api/flows/cloud/status') return { status: 200, body: cloudStatus };
+  if (p === '/api/flows/cloud/entities') {
+    const kind = queryOf(url).kind;
+    const ids: Record<string, string> = { vpc: VPC, eni: ENI_A };
+    const items = ids[kind]
+      ? [
+          {
+            kind,
+            id: ids[kind],
+            name: null,
+            account_id: '123456789010',
+            region: 'eu-west-1',
+            vpc_id: VPC,
+            subnet_id: null,
+            last_seen: null,
+            deleted: false,
+          },
+        ]
+      : [];
+    return { status: 200, body: { items, names: 'ids' } };
+  }
+  if (p === '/api/flows/cloud/breakdown') return { status: 200, body: breakdownVpc };
+  if (p === '/api/flows/top/talkers') return { status: 200, body: cloudTalkers };
+  if (p.startsWith('/api/flows/top/')) return { status: 200, body: emptyTop };
+  if (p === '/api/flows/series')
+    return {
+      status: 200,
+      body: {
+        since: cloudTalkers.since,
+        until: cloudTalkers.until,
+        bucket_s: 60,
+        source: 'minute',
+        interface: null,
+        series: [],
+      },
+    };
+  return undefined;
+};

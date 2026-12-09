@@ -16,6 +16,7 @@ import type {
 export * from './types3';
 export * from './types3b';
 export * from './types4';
+export * from './typesFlowLogs';
 import type { AssistantMessage, AssistantState, Incident, Settings3b, SnmpWalk } from './types3b';
 
 export type Status = 'up' | 'warning' | 'down' | 'paused' | 'unknown' | 'unreachable'; // [2b-1] unreachable
@@ -2356,7 +2357,9 @@ export type FeatureName =
   | 'ai_chat_ask'
   | 'ai_report_summary'
   // [severity]
-  | 'alert_severity';
+  | 'alert_severity'
+  // [1.10.0] VPC Flow Logs (network line)
+  | 'aws_flow_logs';
 export const FEATURE_NAMES: FeatureName[] = [
   'traps',
   'syslog',
@@ -2389,6 +2392,8 @@ export const FEATURE_NAMES: FeatureName[] = [
   'ai_report_summary',
   // [severity]
   'alert_severity',
+  // [1.10.0]
+  'aws_flow_logs',
 ];
 export type Features = Record<FeatureName, boolean>;
 

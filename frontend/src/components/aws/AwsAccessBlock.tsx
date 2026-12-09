@@ -78,12 +78,15 @@ export function AwsAccessBlock({
   errors,
   onChange,
   service = 'Bedrock',
+  showPolicies = true,
 }: {
   value: AccessValue;
   connections: AwsConnection[] | undefined;
   errors: AccessErrors;
   onChange: (v: AccessValue) => void;
   service?: string;
+  /** [1.10.0] false: the consumer shows its own policies panel (flow-log sources) */
+  showPolicies?: boolean;
 }) {
   const { t } = useTranslation();
   const list = connections ?? [];
@@ -188,7 +191,7 @@ export function AwsAccessBlock({
           )}
         </div>
       )}
-      {selected && (
+      {selected && showPolicies && (
         <AwsPoliciesPanel
           connectionId={selected.id}
           roleArn={roleOk ? value.role_arn.trim() : null}
