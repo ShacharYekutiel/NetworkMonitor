@@ -586,6 +586,16 @@ jobs:
           echo "127.0.0.1 $FQDN" | sudo tee -a /etc/hosts
           export NETMON_ETC_DIR="$etc" NETMON_IMAGE=networkmonitor:local
           $PCOMPOSE config -q
+          # Caddy binds the host's 80 / 443. Nothing earlier in this job does; if the runner
+          # already has a listener there, name it (process, container) and stop, so a red here
+          # carries its cause instead of the daemon's bare "address already in use".
+          busy="$(sudo ss -Hltnp '( sport = :80 or sport = :443 )' || true)"
+          if [ -n "$busy" ]; then
+            echo "::error::host port 80/443 is already in use on this runner, before the production stack starts"
+            echo "$busy"
+            docker ps --format '{{.Names}} {{.Image}} {{.Ports}}' || true
+            exit 1
+          fi
           $PCOMPOSE up -d --wait --wait-timeout 300
           B="https://$FQDN"
           curl -fsS --cacert ca.pem "$B/api/health" | tee health.json; echo
