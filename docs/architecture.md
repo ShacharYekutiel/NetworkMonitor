@@ -9641,4 +9641,4 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 #### IT.13.14 Work breakdown
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
-**`infra_custom_scripts`** (provisional number `0045` or later, after 1.10.0's `0043_aws_connections` and the reserved `0044`).
+**`infra_custom_scripts`** (provisional: the next free number when it lands, after 1.10.0's `0043_aws_connections`).
