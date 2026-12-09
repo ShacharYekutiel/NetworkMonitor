@@ -1063,3 +1063,50 @@ lead's (the same request, `docs/backlog-1.9.1.md` on `ops`).
 - **Tests (when built):** the coverage test above; a template parameter without a description fails the template
   lint; the popover in he (390 px) and en (1280 px): opened by click and by
   Enter / Space, closed by Esc and an outside click, `aria-describedby` present, placed inside the viewport.
+
+## 66. Backlog 1.9.2 — Exchange HTTPS probes against the service name (owner finding in production, 2026-12-09)
+
+**Finding.** `generic/exchange_endpoints` probes OWA, EWS, Autodiscover (`http_get`) and the 443 certificate
+(`tls_cert`) by the **device's own name** (the server FQDN, e.g. `mni-exse01.mnidom.net`). On the owner's Exchange,
+as usual behind a load balancer, the 443 certificate is issued to the **service namespace** (`CN = mail`, SAN
+`mail.*` / `autodiscover.*`), not to each server's name. With the chain trusted, every HTTPS query fails with
+"Hostname mismatch, certificate is not valid for 'mni-exse01.mnidom.net'". So on a normal deployment the HTTPS part of
+the template cannot go green unless verification is turned off — and turning verification off is never the advice.
+`tls_443` itself is not failed (a name failure is shown as `name_ok = 0`), but OWA / EWS / Autodiscover are.
+
+**What exists.** `http_get` and `tls_cert` already take `vhost` (IT.12.2, S7: SNI, the certificate name check and the
+Host header; the connection still goes only to the device's own checked address; never a credential). The SharePoint
+farm template uses it per web application (`vhost: {item: host}`), so **SharePoint does not have this problem**:
+every web application is probed and checked under its own published name.
+
+**Proposal (recommendation; template v3 + a small engine rule):**
+1. A new optional template parameter `service_name` (a host name; **empty by default**: exactly today's behaviour).
+   Help text: "The name the HTTPS certificate is issued to (the Exchange namespace, e.g. mail.example.com). Empty =
+   the server's own name."
+2. `owa`, `ews`, `autodiscover` and `tls_443` get `vhost: {param: service_name}`.
+3. Engine rule (http_get and probe `tls_cert`): a `vhost` that comes from a parameter **bound empty** is dropped at
+   substitution, so the request is byte-for-byte today's. A non-empty value is checked as today (`check_vhost`: a host
+   name, never an IP, a port or a path).
+4. The OWA / EWS / Autodiscover channel `ok` must work for both request shapes. With a `vhost` every answer is a row
+   (`alive`, `status_code`, `tls_ok`, `tls_error`) — a certificate failure included — so today's `compute: count`
+   would read "answered" even on a failure. The channel becomes `alive` (1 = the answer was in `expect_status`
+   over a verified connection), and a plain (no-vhost) `http_get` row gains the same `alive = 1` field, additive for
+   every other template. The certificate failure is then shown on the sensor (`tls_error`) instead of failing the
+   query.
+5. Upgrade: template v2 → v3 keeps every binding's values; `service_name` starts empty, so nothing changes until the
+   admin fills it in (protections stay as they are: verification always on).
+6. Tests: the HTTP target simulator with a certificate for `mail.example.test` only — empty `service_name` → today's
+   rows (mismatch error), set → green over a verified connection, SNI / Host equal to the name, still connecting to
+   the device's address, no credential sent; the engine rule (empty param → no `vhost` key); upgrade v2 → v3.
+7. Docs: `docs/setup/exchange-read-access` en / he — "If the HTTPS certificate is issued to the namespace (mail.…),
+   not to each server, set **Service name** on the Exchange endpoints binding."
+
+**Workaround that works today (verification stays on; not yet tried on a real Exchange):** add a second device whose
+host is the namespace name (e.g. `mail.mnidom.net`, infra kind *server*) and bind *Exchange endpoints* to it instead of
+(or as well as) the server device. The probes then connect to that name and the certificate matches. Trade-off: they
+go through whatever the name resolves to (the load balancer), so they test the published service rather than each
+server, and SMTP 25 / 587 are probed on that name too. The `exchange_server` binding (WinRM, Kerberos by the server
+FQDN) stays on the server device.
+
+**Owner decision needed:** none for the direction (it is an improvement of existing behaviour, default unchanged);
+the coordinator schedules it in 1.9.2.
