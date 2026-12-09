@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { endpoints3b, qk3b } from '../../api/endpoints3b';
+import { isApiError } from '../../api/client';
 import { endpoints4, qk4 } from '../../api/endpoints4';
 import type { AwsAccess, AwsConnection, AwsTestResult } from '../../api/types';
+import { reentryFromError, type ConnReentry } from '../../lib/assistant';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { CheckIcon, PlusIcon, XIcon } from '../icons';
@@ -17,6 +19,7 @@ import {
   ErrorBox,
   Loading,
   Modal,
+  Notice,
   Table,
   TAG,
   TAG_TONE,
@@ -25,6 +28,13 @@ import {
   TR_SELECTED,
 } from '../ui';
 import { AwsConnectionForm, AwsTestResultView } from './AwsConnectionForm';
+import {
+  EMPTY_REENTRY,
+  ReentryFields,
+  reentryBlocked,
+  reentryBody,
+  type ReentryValues,
+} from './ReentryFields';
 
 function DefaultBadge() {
   const { t } = useTranslation();
@@ -47,10 +57,22 @@ function deleteBlock(c: AwsConnection, count: number, t: TFunction): string | nu
   return null;
 }
 
+/** `422 test_required` with `reason: "implicit_default"` (the default switch needs a Test). */
+function implicitDefaultError(e: unknown): boolean {
+  return (
+    isApiError(e) &&
+    e.code === 'test_required' &&
+    (e.details ?? []).some((d) => (d as { reason?: unknown }).reason === 'implicit_default')
+  );
+}
+
 /**
  * *Set as default*: while the assistant is ON and uses "the default connection" (`connection_id:
  * null`), the new default is tested first (with the assistant's hop) and changed only after a
- * successful Test — the configure-first rule (coordinator decision for 4-0a).
+ * successful Test — the configure-first rule (coordinator decision for 4-0a). The server's
+ * `422 test_required` (`reason: "implicit_default"`) switches the dialog to that mode as well.
+ * [1.10.0] When the assistant has endpoint overrides, the new default's stored secret / session
+ * token is entered again (`422 credentials_required_for_endpoint_change`; never stored).
  */
 function SetDefaultDialog({
   c,
@@ -65,6 +87,12 @@ function SetDefaultDialog({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [result, setResult] = useState<AwsTestResult | null>(null);
+  // the server said a Test is needed although the page did not know (e.g. turned on meanwhile)
+  const [serverNeedsTest, setServerNeedsTest] = useState(false);
+  const [needed, setNeeded] = useState<ConnReentry[]>([]);
+  const [confirm, setConfirm] = useState<ReentryValues>(EMPTY_REENTRY);
+  const testFirst = !!implicitAccess || serverNeedsTest;
+  const access = implicitAccess ?? { mode: 'direct' as const, role_arn: null, external_id: null };
   const done = (list: AwsConnection[]) => {
     qc.setQueryData(qk4.connections, list);
     void qc.invalidateQueries({ queryKey: qk3b.settings });
@@ -72,21 +100,28 @@ function SetDefaultDialog({
   };
   const run = useMutation({
     mutationFn: async () => {
-      if (!implicitAccess) return endpoints4.setDefault(c.id);
+      const body = reentryBody(needed, confirm);
+      if (!testFirst) return endpoints4.setDefault(c.id, null, body);
       setResult(null);
       const r = await endpoints4.test({
         connection_id: c.id,
         connection: null,
-        access: implicitAccess.mode === 'direct' ? null : implicitAccess,
+        access: access.mode === 'direct' ? null : access,
       });
       setResult(r);
       if (!r.ok || !r.test_id) return null;
-      return endpoints4.setDefault(c.id, r.test_id);
+      return endpoints4.setDefault(c.id, r.test_id, body);
     },
     onSuccess: (list) => {
       if (list) done(list);
     },
+    onError: (e) => {
+      if (implicitDefaultError(e)) setServerNeedsTest(true);
+      const n = reentryFromError(e);
+      if (n) setNeeded(n);
+    },
   });
+  const quiet = implicitDefaultError(run.error) || !!reentryFromError(run.error);
   return (
     <Modal
       open
@@ -99,23 +134,39 @@ function SetDefaultDialog({
           <Button
             variant="primary"
             busy={run.isPending}
+            disabled={reentryBlocked(needed, confirm)}
             onClick={() => run.mutate()}
             data-testid="set-default-confirm"
           >
-            {implicitAccess
+            {testFirst
               ? t('aws.connections.testAndSetDefault')
-              : t('aws.connections.setDefault')}
+              : needed.length > 0
+                ? t('aws.connections.retry')
+                : t('aws.connections.setDefault')}
           </Button>
         </>
       }
     >
       <div className="space-y-3 text-sm">
         <p>
-          {implicitAccess
+          {testFirst
             ? t('aws.connections.setDefaultImplicit', { name: c.name })
             : t('aws.connections.setDefaultPlain', { name: c.name })}
         </p>
-        <ErrorBox error={run.error} />
+        {implicitDefaultError(run.error) && (
+          <Notice tone="warning" className="text-[13.5px]">
+            <span data-testid="implicit-default">
+              {t('aws.connections.implicitDefaultRequired', { name: c.name })}
+            </span>
+          </Notice>
+        )}
+        <ReentryFields
+          needed={needed}
+          values={confirm}
+          onChange={setConfirm}
+          connectionName={c.name}
+        />
+        <ErrorBox error={quiet ? null : run.error} />
         {result && <AwsTestResultView r={result} />}
       </div>
     </Modal>
@@ -151,12 +202,8 @@ export function AwsConnectionsCard({ assistantOn }: { assistantOn: boolean }) {
   });
   const list = q.data ?? [];
   const current = typeof editing === 'number' ? (list.find((c) => c.id === editing) ?? null) : null;
-  // [1.10] the assistant moves onto the shared connections with the backend (api.md "[4]
-  // Assistant endpoints"); until its settings carry `connection_id` / `access`, a new default
-  // is set without the pre-Test (the server still answers 422 test_required when it needs one)
-  const asstAws = asst.data as { connection_id?: number | null; access?: AwsAccess } | undefined;
   const implicitAccess =
-    assistantOn && asstAws?.access && asstAws.connection_id === null ? asstAws.access : null;
+    assistantOn && asst.data && asst.data.connection_id === null ? asst.data.access : null;
 
   return (
     <div className="space-y-4">

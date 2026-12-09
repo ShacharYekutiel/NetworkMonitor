@@ -723,26 +723,10 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
     tab: 'assistant',
     titleKey: 'assistant.settings.connection',
     hintKey: 'assistant.settings.connectionIntro',
+    // [1.10] the authentication moved to Settings → AWS (cards aws*); its old terms ("roles
+    // anywhere", "access key", "certificate") now find those cards
     terms: ['bedrock', 'aws', 'ai', 'assistant', 'claude', 'llm'],
     fields: [
-      {
-        labelKey: 'assistant.settings.authMode',
-        terms: ['roles anywhere', 'iam', 'access key', 'credentials'],
-      },
-      { labelKey: 'assistant.settings.raTrustAnchor', terms: ['arn', 'roles anywhere'] },
-      { labelKey: 'assistant.settings.raProfile', terms: ['arn', 'roles anywhere'] },
-      { labelKey: 'assistant.settings.raRole', terms: ['arn', 'roles anywhere'] },
-      { labelKey: 'assistant.settings.raRegion', hintKey: 'assistant.settings.raRegionHint' },
-      { labelKey: 'assistant.settings.raSession', hintKey: 'assistant.settings.raSessionHint' },
-      { labelKey: 'assistant.settings.raEndpoint', hintKey: 'assistant.settings.raEndpointHint' },
-      { labelKey: 'assistant.settings.accessKeyId', terms: ['iam', 'access key'] },
-      { labelKey: 'assistant.settings.secretKey', terms: ['iam'] },
-      { labelKey: 'assistant.settings.keyCreated', hintKey: 'assistant.settings.keyCreatedHint' },
-      {
-        labelKey: 'assistant.settings.sessionToken',
-        hintKey: 'assistant.settings.sessionTokenHint',
-        terms: ['sts'],
-      },
       { labelKey: 'assistant.settings.region', hintKey: 'assistant.settings.regionHint' },
       {
         labelKey: 'assistant.settings.modelId',
@@ -760,7 +744,6 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         hintKey: 'assistant.settings.endpointHint',
         terms: ['privatelink', 'vpc'],
       },
-      { labelKey: 'assistant.settings.proxyMode', extraKeys: ['assistant.settings.proxyUrl'] },
       {
         labelKey: 'assistant.settings.controlEndpoint',
         hintKey: 'assistant.settings.controlEndpointHint',
@@ -771,6 +754,32 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         terms: ['cache'],
       },
       { labelKey: 'assistant.settings.test', terms: ['test'] },
+    ],
+  },
+  // [1.10] the assistant's AWS connection and access (architecture § 15.1.10)
+  {
+    id: 'assistantAwsAccess',
+    tab: 'assistant',
+    titleKey: 'aws.access.title',
+    hintKey: 'aws.access.intro',
+    terms: ['aws', 'assume role', 'external id', 'role arn', 'connection', 'bedrock'],
+    fields: [
+      { labelKey: 'aws.access.connection', extraKeys: ['aws.access.manage'] },
+      {
+        labelKey: 'aws.access.how',
+        extraKeys: [
+          'aws.access.mode.direct',
+          'aws.access.mode.assume_role',
+          'aws.access.mode.ra_role',
+        ],
+        terms: ['sts', 'cross-account', 'hop'],
+      },
+      { labelKey: 'aws.access.roleArn', terms: ['arn', 'iam'] },
+      {
+        labelKey: 'aws.access.externalId',
+        hintKey: 'aws.access.externalIdHint',
+        terms: ['externalid', 'confused deputy'],
+      },
     ],
   },
   {

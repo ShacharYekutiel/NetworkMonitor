@@ -16,7 +16,16 @@ import {
   type SettingsInput,
   type Settings3b,
 } from '../../api/types';
-import { compactTokens, formatCost, kbReentry, parseCidrs, pctTone } from '../../lib/assistant';
+import {
+  compactTokens,
+  formatCost,
+  kbReentry,
+  parseCidrs,
+  pctTone,
+  resolveConnection,
+  type ReentrySource,
+} from '../../lib/assistant';
+import { endpoints4, qk4 } from '../../api/endpoints4';
 import { featureHints, featuresFromSettings } from '../../lib/features';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
@@ -929,8 +938,15 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
           <bdi dir="ltr" className="font-display">
             {s.model_id}
           </bdi>
-          {' · '}
-          {t(`assistant.settings.auth.${s.auth_mode}`, { defaultValue: s.auth_mode })}
+          {s.connection?.name && (
+            <>
+              {' · '}
+              {t('aws.access.current', {
+                name: s.connection.name,
+                mode: t(`aws.access.mode.${s.access.mode}`),
+              })}
+            </>
+          )}
         </span>
         {s.state_error && <span className="text-sm text-status-down">{err(s.state_error)}</span>}
       </span>
@@ -980,8 +996,8 @@ export function KnowledgeCard({
   conn,
 }: {
   assistantKey: string;
-  /** the assistant connection (its stored credentials sign the KB calls) */
-  conn?: AssistantSettings;
+  /** [1.10] the AWS connection the assistant uses (its stored credentials sign the KB calls) */
+  conn?: ReentrySource | null;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -1293,6 +1309,8 @@ export function KnowledgeCard({
 export function AssistantSettingsTab({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: qk3b.settings, queryFn: endpoints3b.settings });
+  // [1.10] the AWS connection the assistant resolves to (its material signs the KB calls)
+  const conns = useQuery({ queryKey: qk4.connections, queryFn: endpoints4.connections });
   const f = featuresFromSettings(settings);
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
@@ -1340,8 +1358,8 @@ export function AssistantSettingsTab({ settings }: { settings: Settings }) {
       </div>
       <div id="as-kb">
         <KnowledgeCard
-          assistantKey={`${s.auth_mode}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
-          conn={s}
+          assistantKey={`${s.connection_id ?? ''}|${JSON.stringify(s.access)}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
+          conn={resolveConnection(s.connection_id, conns.data)}
         />
       </div>
     </div>

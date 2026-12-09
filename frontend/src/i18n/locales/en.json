@@ -3871,7 +3871,7 @@
         "chatModels": "Chat models"
       },
       "connection": "Amazon Bedrock connection",
-      "connectionIntro": "Fill in the connection, run Test connection, then turn the assistant on at the bottom. Recommended: region us-east-1 with a us. inference profile, authenticated with IAM Roles Anywhere.",
+      "connectionIntro": "Fill in the Bedrock settings, choose the AWS connection, run Test connection, then turn the assistant on at the bottom. Recommended: region us-east-1 with a us. inference profile.",
       "authMode": "Authentication",
       "recommended": "Recommended",
       "auth": {
@@ -3955,7 +3955,8 @@
       "missing": {
         "certificate": "Upload a certificate (or generate a CSR) first.",
         "secret": "Enter the secret access key.",
-        "sessionToken": "A temporary key (ASIA…) needs the session token."
+        "sessionToken": "A temporary key (ASIA…) needs the session token.",
+        "connection": "Add an AWS connection first (Settings → AWS)."
       },
       "enableNeedsTest": "Run a successful Test connection with these values first.",
       "changeNeedsTest": "Connection fields changed: run Test connection before saving.",
@@ -6404,7 +6405,9 @@
         "ok": "working",
         "error": "failing",
         "idle": "idle"
-      }
+      },
+      "implicitDefaultRequired": "The assistant is on and uses the default AWS connection, so the default can change only after a successful Test of “{{name}}” (with the assistant’s access). Run the Test below.",
+      "retry": "Confirm and set as default"
     },
     "auth": {
       "roles_anywhere": "IAM Roles Anywhere (certificate)",
@@ -6613,7 +6616,8 @@
       "externalIdHint": "Put the same value into the target role's trust policy (sts:ExternalId).",
       "generate": "Generate",
       "noConnection": "No AWS connection yet: add one in Settings → AWS.",
-      "current": "Now: {{name}} — {{mode}}"
+      "current": "Now: {{name}} — {{mode}}",
+      "defaultConnection": "the default connection"
     },
     "test": {
       "step": {
@@ -6651,6 +6655,20 @@
       "vpc_endpoint_or_proxy": "Allow {{host}} through the proxy, or add an interface VPC endpoint for {{service}} and enter it under Endpoint overrides as ({{service}}, {{region}}).",
       "cn_not_source_identity_safe": "The CN {{cert_cn}} contains characters a source identity cannot carry. Prefer a CN of letters, digits and . - _ @.",
       "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}."
+    },
+    "reentry": {
+      "title": "An endpoint changed: enter the stored credentials again",
+      "intro": "Requests to the new endpoint would be signed with the stored credentials of the AWS connection “{{name}}”. Enter them again to confirm: they must match the stored values and are not saved anywhere.",
+      "secret": "Secret access key of “{{name}}”",
+      "sessionToken": "Session token of “{{name}}”",
+      "certificate": "The certificate of “{{name}}” would sign these requests: delete it on Settings → AWS, save this change, then upload the certificate again.",
+      "csr": "“{{name}}” has a pending CSR: delete it on Settings → AWS, save this change, then generate a new CSR.",
+      "connection": {
+        "secret_access_key": "Enter the secret access key again (Secret access key field).",
+        "session_token": "Enter the session token again, or clear it.",
+        "certificate": "Delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
+        "csr": "Delete the pending CSR, save the endpoint change, then generate a new CSR."
+      }
     }
   }
 }

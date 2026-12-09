@@ -1,58 +1,42 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qk } from '../../api/endpoints';
 import { useServerForm } from '../../hooks/serverForm';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 import { endpoints3b, qk3b } from '../../api/endpoints3b';
+import { endpoints4, qk4 } from '../../api/endpoints4';
+import type { AssistantSettings, AssistantTestResult, ModelListItem } from '../../api/types';
 import {
-  AUTH_MODES,
-  PROXY_MODES,
-  type AssistantSettings,
-  type AssistantTestResult,
-  type CertInfo,
-  type KnowledgeSettings,
-  type ModelListItem,
-} from '../../api/types';
-import {
-  arnAccountsDiffer,
-  certTone,
   connErrors,
   connFormFrom,
   connInput,
   connKey,
   connMissing,
   connReentry,
-  daysUntil,
+  formAccess,
   profileScope,
+  reentryFromError,
+  resolveConnection,
   SUGGESTED_REGIONS,
   type ConnForm,
+  type ConnReentry,
 } from '../../lib/assistant';
+import { accessErrors, certVersion } from '../../lib/aws';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
-import { Toggle } from '../features/common';
-import { CheckIcon, CopyIcon, XIcon } from '../icons';
-import { SecretField } from '../SnmpEditor';
-import { useToast } from '../toast';
+import { AwsAccessBlock } from '../aws/AwsAccessBlock';
+import { AwsTestSteps, TestWarnings } from '../aws/AwsTestSteps';
 import {
-  BANNER,
-  BANNER_TONE,
-  Button,
-  buttonClass,
-  Card,
-  Checkbox,
-  ConfirmDialog,
-  cx,
-  ErrorBox,
-  Field,
-  FieldGroup,
-  Input,
-  Notice,
-  Select,
-  TAG,
-  TAG_TONE,
-  Textarea,
-} from '../ui';
+  EMPTY_REENTRY,
+  ReentryFields,
+  reentryBlocked as isReentryBlocked,
+  reentryBody,
+  type ReentryValues,
+} from '../aws/ReentryFields';
+import { Toggle } from '../features/common';
+import { useToast } from '../toast';
+import { BANNER, BANNER_TONE, Button, Card, Checkbox, cx, ErrorBox, Field, Input } from '../ui';
 import { AssistantStateBadge, useAssistantErrorText } from './common';
 
 /** A successful test in this page session (module scope: survives switching settings tabs). */
@@ -62,19 +46,16 @@ export function sessionTestFor(key: string): string | null {
   return sessionTest.id;
 }
 
-function certVersion(c: CertInfo | null): string {
-  return c ? `${c.sha256}|${c.uploaded_at ?? ''}|${c.source}` : '';
-}
-
 const ERR_KEYS: Record<string, string> = {
   region: 'assistant.settings.err.region',
   model: 'assistant.settings.err.model',
   url: 'assistant.settings.err.url',
-  proxy: 'assistant.settings.err.proxy',
-  arn: 'assistant.settings.err.arn',
-  session: 'assistant.settings.err.session',
-  accessKey: 'assistant.settings.err.accessKey',
-  sessionToken: 'assistant.settings.err.sessionToken',
+  arn: 'aws.err.arn',
+  arnTwice: 'aws.err.arnTwice',
+  required: 'aws.err.required',
+  externalId: 'aws.err.externalId',
+  raOnly: 'aws.err.raOnly',
+  profileAccount: 'aws.err.profileAccount',
 };
 
 function Hint({ err, hint }: { err?: string; hint?: string }) {
@@ -103,336 +84,12 @@ function GeoNote({ modelId, region }: { modelId: string; region: string }) {
   );
 }
 
-function CertDetails({ c, onDelete }: { c: CertInfo; onDelete?: () => void }) {
-  const { t } = useTranslation();
-  const days = daysUntil(c.not_after);
-  const tone = certTone(days);
-  return (
-    <div className="space-y-1 text-xs" data-testid="cert-info">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        <dt className="text-ink-muted">{t('assistant.cert.subject')}</dt>
-        <dd dir="ltr" className="break-all text-start">
-          {c.subject}
-        </dd>
-        <dt className="text-ink-muted">{t('assistant.cert.issuer')}</dt>
-        <dd dir="ltr" className="break-all text-start">
-          {c.issuer}
-        </dd>
-        <dt className="text-ink-muted">{t('assistant.cert.serial')}</dt>
-        <dd dir="ltr" className="break-all text-start font-mono">
-          {c.serial_hex}
-        </dd>
-        <dt className="text-ink-muted">{t('assistant.cert.validity')}</dt>
-        <dd>
-          {formatDateTime(c.not_before)} → {formatDateTime(c.not_after)}{' '}
-          <span
-            className={cx(
-              tone === 'error' && 'text-status-down',
-              tone === 'warn' && 'text-status-warning',
-              tone === 'ok' && 'text-status-up',
-            )}
-          >
-            (
-            {days !== null && days < 0
-              ? t('assistant.cert.expired')
-              : t('assistant.cert.daysLeft', { count: days ?? 0 })}
-            )
-          </span>
-        </dd>
-        <dt className="text-ink-muted">{t('assistant.cert.key')}</dt>
-        <dd>
-          {c.key_type.toUpperCase()} {c.key_bits}
-          {c.key_unreadable && (
-            <span className="ms-2 text-status-down">{t('assistant.cert.keyUnreadable')}</span>
-          )}
-        </dd>
-        <dt className="text-ink-muted">SHA-256</dt>
-        <dd dir="ltr" className="break-all text-start font-mono text-[10px]">
-          {c.sha256}
-        </dd>
-        {c.chain.length > 0 && (
-          <>
-            <dt className="text-ink-muted">{t('assistant.cert.chain')}</dt>
-            <dd>
-              {c.chain.map((x, i) => (
-                <span key={i} className="block" dir="ltr">
-                  {x.subject} ({formatDateTime(x.not_after)})
-                </span>
-              ))}
-            </dd>
-          </>
-        )}
-        <dt className="text-ink-muted">{t('assistant.cert.source')}</dt>
-        <dd>
-          {c.source === 'files'
-            ? t('assistant.cert.fromFiles')
-            : t('assistant.cert.uploaded', { time: formatDateTime(c.uploaded_at) })}
-        </dd>
-      </dl>
-      {onDelete && c.source === 'uploaded' && (
-        <Button size="sm" variant="ghost" onClick={onDelete}>
-          {t('assistant.cert.delete')}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** Roles Anywhere certificate: upload (PEM / PKCS#12) or "Generate CSR" → upload the issued cert. */
-function CertificateCard({ s, locked }: { s: AssistantSettings; locked: boolean }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const pending = s.csr?.pem ? s.csr : null;
-  const [mode, setMode] = useState<'upload' | 'csr'>(pending ? 'csr' : 'upload');
-  const [file, setFile] = useState<File | null>(null);
-  const [key, setKey] = useState<File | null>(null);
-  const [password, setPassword] = useState('');
-  const [cn, setCn] = useState('netmonitor-bedrock');
-  const [keyType, setKeyType] = useState<'rsa' | 'ec'>('rsa');
-  const [deleting, setDeleting] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const keyRef = useRef<HTMLInputElement>(null);
-  const isPfx = !!file && /\.(pfx|p12)$/i.test(file.name);
-  const refresh = () => void qc.invalidateQueries({ queryKey: qk3b.settings });
-  const upload = useMutation({
-    mutationFn: () => endpoints3b.uploadCert(file!, mode === 'csr' ? null : key, password),
-    onSuccess: () => {
-      toast.push('success', t('assistant.cert.uploadedOk'));
-      setFile(null);
-      setKey(null);
-      setPassword('');
-      if (fileRef.current) fileRef.current.value = '';
-      if (keyRef.current) keyRef.current.value = '';
-      refresh();
-    },
-  });
-  const makeCsr = useMutation({
-    mutationFn: () => endpoints3b.createCsr({ common_name: cn.trim(), key_type: keyType }),
-    onSuccess: refresh,
-  });
-  const discardCsr = useMutation({ mutationFn: endpoints3b.deleteCsr, onSuccess: refresh });
-  const del = useMutation({
-    mutationFn: () => endpoints3b.deleteCert(),
-    onSuccess: () => {
-      setDeleting(false);
-      refresh();
-    },
-  });
-  const fromFiles = s.certificate?.source === 'files' || !!s.certificate_host_files;
-  return (
-    <div className="space-y-3 rounded-lg border border-line px-4 py-3.5" data-testid="cert-card">
-      <h4 className="text-sm font-semibold">{t('assistant.cert.title')}</h4>
-      {s.certificate ? (
-        <CertDetails c={s.certificate} onDelete={locked ? undefined : () => setDeleting(true)} />
-      ) : (
-        <p className="text-xs text-status-warning">{t('assistant.cert.none')}</p>
-      )}
-      {fromFiles ? (
-        <p className="text-xs text-ink-muted">{t('assistant.cert.filesReadOnly')}</p>
-      ) : (
-        <>
-          <div role="radiogroup" className="flex flex-wrap gap-4 text-sm">
-            {(['upload', 'csr'] as const).map((m) => (
-              <label key={m} className="inline-flex items-center gap-1.5">
-                <input type="radio" checked={mode === m} onChange={() => setMode(m)} />
-                {t(`assistant.cert.mode.${m}`)}
-              </label>
-            ))}
-          </div>
-          {mode === 'csr' && (
-            <div className="space-y-2">
-              <p className="text-xs text-ink-muted">{t('assistant.cert.csrIntro')}</p>
-              {pending ? (
-                <div className="space-y-1" data-testid="csr-pending">
-                  <p className="text-xs">
-                    {t('assistant.cert.csrPending', {
-                      subject: pending.subject ?? '',
-                      time: formatDateTime(pending.created_at),
-                    })}
-                  </p>
-                  {pending.key_unreadable && (
-                    <p className="text-xs text-status-down">{t('assistant.cert.keyUnreadable')}</p>
-                  )}
-                  <Textarea
-                    readOnly
-                    value={pending.pem ?? ''}
-                    rows={6}
-                    dir="ltr"
-                    className="font-mono text-[11px]"
-                    data-testid="csr-pem"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(pending.pem ?? '');
-                        toast.push('success', t('assistant.copied'));
-                      }}
-                    >
-                      <CopyIcon size={12} /> {t('assistant.copy')}
-                    </Button>
-                    <a
-                      className={buttonClass('secondary', 'sm')}
-                      href={endpoints3b.csrDownloadUrl()}
-                      download
-                    >
-                      {t('assistant.cert.downloadCsr')}
-                    </a>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => discardCsr.mutate()}
-                      busy={discardCsr.isPending}
-                    >
-                      {t('assistant.cert.discardCsr')}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-ink-muted">{t('assistant.cert.csrNext')}</p>
-                  <ErrorBox error={discardCsr.error} />
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <Field label={t('assistant.cert.cn')} className="sm:col-span-2">
-                      <Input
-                        value={cn}
-                        onChange={(e) => setCn(e.target.value)}
-                        dir="ltr"
-                        maxLength={64}
-                      />
-                    </Field>
-                    <Field label={t('assistant.cert.keyType')}>
-                      <Select
-                        value={keyType}
-                        onChange={(e) => setKeyType(e.target.value as 'rsa' | 'ec')}
-                      >
-                        <option value="rsa">RSA 2048</option>
-                        <option value="ec">ECDSA P-256</option>
-                      </Select>
-                    </Field>
-                  </div>
-                  <Button
-                    size="sm"
-                    onClick={() => makeCsr.mutate()}
-                    busy={makeCsr.isPending}
-                    disabled={!cn.trim()}
-                    data-testid="csr-generate"
-                  >
-                    {t('assistant.cert.generateCsr')}
-                  </Button>
-                  <ErrorBox error={makeCsr.error} />
-                </>
-              )}
-            </div>
-          )}
-          {(mode === 'upload' || pending) && (
-            <>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <Field
-                  label={mode === 'csr' ? t('assistant.cert.signedFile') : t('assistant.cert.file')}
-                  hint={
-                    mode === 'csr' ? t('assistant.cert.signedHint') : t('assistant.cert.fileHint')
-                  }
-                >
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".pem,.crt,.cer,.pfx,.p12"
-                    className="block w-full text-xs"
-                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                    data-testid="cert-file"
-                  />
-                </Field>
-                {mode === 'upload' && !isPfx && (
-                  <Field label={t('assistant.cert.keyFile')} hint={t('assistant.cert.keyHint')}>
-                    <input
-                      ref={keyRef}
-                      type="file"
-                      accept=".pem,.key"
-                      className="block w-full text-xs"
-                      onChange={(e) => setKey(e.target.files?.[0] ?? null)}
-                      data-testid="cert-key"
-                    />
-                  </Field>
-                )}
-                {mode === 'upload' && (
-                  <Field
-                    label={t('assistant.cert.password')}
-                    hint={t('assistant.cert.passwordHint')}
-                  >
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      dir="ltr"
-                      data-testid="cert-password"
-                    />
-                  </Field>
-                )}
-              </div>
-              <Button
-                size="sm"
-                onClick={() => upload.mutate()}
-                busy={upload.isPending}
-                disabled={!file || (mode === 'upload' && !isPfx && !key)}
-                data-testid="cert-upload"
-              >
-                {t('assistant.cert.upload')}
-              </Button>
-              <ErrorBox error={upload.error} />
-            </>
-          )}
-        </>
-      )}
-      <p className="text-xs text-ink-muted">{t('assistant.cert.requirements')}</p>
-      <ConfirmDialog
-        open={deleting}
-        title={t('assistant.cert.delete')}
-        message={t('assistant.cert.deleteConfirm')}
-        onConfirm={() => del.mutate()}
-        onClose={() => {
-          setDeleting(false);
-          del.reset();
-        }}
-        busy={del.isPending}
-        error={del.error}
-      />
-    </div>
-  );
-}
-
 function TestResultView({ r }: { r: AssistantTestResult }) {
   const { t } = useTranslation();
   const errText = useAssistantErrorText();
   return (
     <div className="space-y-1 text-xs" data-testid="test-result" data-ok={r.ok}>
-      <ul className="space-y-0.5">
-        {r.steps.map((s) => (
-          <li key={s.step} className="flex flex-wrap items-start gap-1.5" data-step={s.step}>
-            {s.ok ? (
-              <CheckIcon size={13} className="mt-0.5 text-status-up" />
-            ) : (
-              <XIcon size={13} className="mt-0.5 text-status-down" />
-            )}
-            <span className="font-medium">{t(`assistant.test.step.${s.step}`)}</span>
-            <span className="text-ink-subtle">{s.ms} ms</span>
-            <span dir="auto" className="basis-full ps-5 text-ink-muted">
-              {s.error_code ? errText({ code: s.error_code, message: s.detail }) : s.detail}
-            </span>
-            {s.error_code && s.detail && (
-              <bdi
-                dir="ltr"
-                className="basis-full ps-5 font-mono text-[11px] text-ink-muted"
-                data-testid="test-step-raw"
-              >
-                {s.detail}
-              </bdi>
-            )}
-          </li>
-        ))}
-      </ul>
+      <AwsTestSteps steps={r.steps} />
       <p className="text-ink-muted">
         {r.endpoint_host && (
           <>
@@ -450,11 +107,7 @@ function TestResultView({ r }: { r: AssistantTestResult }) {
         {r.usage &&
           ` · ${t('assistant.tokens', { n: r.usage.input_tokens + r.usage.output_tokens })}`}
       </p>
-      {r.warnings.map((w) => (
-        <p key={w} className="text-status-warning">
-          {t(`assistant.warning.${w}`, { defaultValue: w })}
-        </p>
-      ))}
+      <TestWarnings warnings={r.warnings} />
       {r.error && !r.steps.some((s) => s.error_code) && (
         <p className="text-status-down">{errText(r.error)}</p>
       )}
@@ -464,82 +117,12 @@ function TestResultView({ r }: { r: AssistantTestResult }) {
 }
 
 /**
- * Optional session token of temporary credentials (ASIA… keys, e.g. IAM Identity Center): write-only
- * like the secret — the stored value is never shown; type a new one to replace it, or clear it.
- */
-function SessionTokenField({
-  value,
-  isSet,
-  clear,
-  err,
-  reentry,
-  onValue,
-  onClear,
-}: {
-  value: string;
-  isSet: boolean;
-  clear: boolean;
-  err?: string;
-  /** an endpoint URL changed: the stored token must be pasted again (or cleared) */
-  reentry?: boolean;
-  onValue: (v: string) => void;
-  onClear: (v: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="session-token-field" data-set={isSet}>
-      <Field
-        label={t('assistant.settings.sessionToken')}
-        required={reentry}
-        hint={
-          reentry && !err ? (
-            <span className="text-status-warning" data-reentry="">
-              {t('assistant.settings.reentry.sessionToken')}
-            </span>
-          ) : (
-            <Hint
-              err={err}
-              hint={
-                isSet
-                  ? t('assistant.settings.sessionTokenStored')
-                  : t('assistant.settings.sessionTokenHint')
-              }
-            />
-          )
-        }
-      >
-        <Textarea
-          value={value}
-          rows={3}
-          disabled={clear}
-          placeholder={isSet ? t('secret.stored') : ''}
-          onChange={(e) => onValue(e.target.value)}
-          dir="ltr"
-          autoComplete="off"
-          spellCheck={false}
-          className="font-mono text-[11px]"
-          aria-invalid={!!err}
-          aria-required={reentry || undefined}
-          data-testid="session-token"
-        />
-      </Field>
-      {isSet && (
-        <span className="mt-1 block">
-          <Checkbox
-            label={t('assistant.settings.sessionTokenClear')}
-            checked={clear}
-            onChange={onClear}
-          />
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
  * [3b] Settings → Assistant → Connection (configure-first, § 14.2.6): the form is always shown;
  * Test connection + the enable switch at the bottom; the switch is locked until a test of the
  * current form values succeeded in this page session (any connection edit locks it again).
+ * [1.10] The authentication moved to Settings → AWS: this form picks the AWS connection and how
+ * Bedrock is reached (*AWS access*, architecture § 15.1.10). An endpoint change that the stored
+ * material of that connection would sign asks for it again (re-entry, never stored).
  */
 type SettingsBody = Parameters<typeof endpoints3b.updateSettings>[0];
 
@@ -548,6 +131,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const qc = useQueryClient();
   const toast = useToast();
   const errText = useAssistantErrorText();
+  const conns = useQuery({ queryKey: qk4.connections, queryFn: endpoints4.connections });
   // [1.9] refilled only when the stored connection fields change and the form has no unsaved
   // edits; otherwise the edits are kept and a notice offers the saved values
   const form = useServerForm<ConnForm>(connFormFrom(s));
@@ -555,35 +139,56 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const setF = form.setValues;
   const [models, setModels] = useState<ModelListItem[] | null>(null);
   const [testResult, setTestResult] = useState<AssistantTestResult | null>(null);
+  // re-entry: what the server asked for in its last 422 (until the values change) + typed inputs
+  const [asked, setAsked] = useState<{ key: string; needed: ConnReentry[] } | null>(null);
+  const [confirm, setConfirm] = useState<ReentryValues>(EMPTY_REENTRY);
   const [, force] = useState(0);
   const set = <K extends keyof ConnForm>(k: K, v: ConnForm[K]) => setF((x) => ({ ...x, [k]: v }));
-  const errs = connErrors(f);
+  const list = conns.data;
+  const selected = resolveConnection(f.connection_id, list);
+  const errs = connErrors(f, selected?.auth_mode ?? null, selected?.ra_profile_arn);
   const invalid = Object.keys(errs).length > 0;
-  const missing = connMissing(f, s);
-  // owner decision: a new or changed endpoint URL needs the stored credentials entered again
-  const kb = qc.getQueryData<KnowledgeSettings>(qk3b.knowledge);
-  const reentry = connReentry(f, s, kb?.endpoint_url);
-  const reentryBlocked = reentry.length > 0;
-  const key = useMemo(() => connKey(f, certVersion(s.certificate)), [f, s.certificate]);
+  const missing = connMissing(list);
+  // the connection's certificate / update time: a change there needs a new test as well
+  const connVersion = selected
+    ? `${selected.id}|${selected.updated_at ?? ''}|${certVersion(selected.certificate)}`
+    : '';
+  const key = useMemo(() => connKey(f, connVersion), [f, connVersion]);
   const testId = sessionTestFor(key);
-  const storedKey = connKey(connFormFrom(s), certVersion(s.certificate));
+  const storedKey = connKey(connFormFrom(s), connVersion);
   const dirty = key !== storedKey;
+  // owner decision (1.9, [1.10.0] on the shared connections): a new or changed endpoint URL
+  // needs the connection's stored material entered again in the same request
+  const predicted = connReentry(f, s, selected);
+  const needed = [
+    ...new Set([...predicted, ...(asked && asked.key === key ? asked.needed : [])]),
+  ] as ConnReentry[];
+  const blocked = isReentryBlocked(needed, confirm);
+  const withConfirm = <T extends object>(body: T) => ({ ...body, ...reentryBody(needed, confirm) });
+  const onReentry = (e: unknown, k: string) => {
+    const n = reentryFromError(e);
+    if (n) setAsked({ key: k, needed: n });
+  };
   const onSaved = (r: AssistantSettings) => {
     form.reset(connFormFrom(r));
+    setConfirm(EMPTY_REENTRY);
+    setAsked(null);
     qc.setQueryData(qk3b.settings, r);
     void qc.invalidateQueries({ queryKey: qk.publicSettings });
     void qc.invalidateQueries({ queryKey: qk.settings });
     void qc.invalidateQueries({ queryKey: qk3b.status });
+    void qc.invalidateQueries({ queryKey: qk4.connections });
   };
   // Every request body (and the tested key) comes from the click / submit handler: a mutationFn
   // reading `f` or `testId` would run the previous render's closure for a click right after the
   // form was refilled from the stored settings, or right after a test unlocked the switch.
   const save = useMutation({
-    mutationFn: (body: SettingsBody) => endpoints3b.updateSettings(body),
+    mutationFn: (v: { body: SettingsBody; key: string }) => endpoints3b.updateSettings(v.body),
     onSuccess: (r) => {
       onSaved(r);
       toast.push('success', t('common.saved'));
     },
+    onError: (e, v) => onReentry(e, v.key),
   });
   const test = useMutation({
     mutationFn: (v: { input: Record<string, unknown>; key: string }) => endpoints3b.test(v.input),
@@ -599,24 +204,30 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
         force((n) => n + 1);
       }
     },
+    onError: (e, v) => onReentry(e, v.key),
   });
   const listModels = useMutation({
-    mutationFn: (input: Record<string, unknown>) => endpoints3b.models(input),
+    mutationFn: (v: { input: Record<string, unknown>; key: string }) => endpoints3b.models(v.input),
     onSuccess: (r) => setModels(r.items),
+    onError: (e, v) => onReentry(e, v.key),
   });
   const toggle = useMutation({
-    mutationFn: (body: SettingsBody) => endpoints3b.updateSettings(body),
+    mutationFn: (v: { body: SettingsBody; key: string }) => endpoints3b.updateSettings(v.body),
     onSuccess: (r) => onSaved(r),
+    onError: (e, v) => onReentry(e, v.key),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     // only the changed fields: the server merges them over the stored settings (a field another
     // admin changed meanwhile is kept, and the connection test covers the merged result)
-    if (!invalid && !reentryBlocked)
-      save.mutate({ ...form.diff(connInput), ...(testId ? { test_id: testId } : {}) });
+    if (!invalid && !blocked)
+      save.mutate({
+        body: withConfirm({ ...form.diff(connInput), ...(testId ? { test_id: testId } : {}) }),
+        key,
+      });
   };
-  const accessKeyAge = daysUntil(f.access_key_created_at || null);
-  const locked = s.enabled && f.auth_mode === 'roles_anywhere';
+  // a re-entry 422 is explained by the prompt (the fields), not repeated as an error box
+  const shown = (e: unknown) => (reentryFromError(e) ? null : e);
 
   return (
     <Card
@@ -638,210 +249,55 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             {t(`assistant.warning.${w}`, { defaultValue: w })}
           </p>
         ))}
-        <FieldGroup label={t('assistant.settings.authMode')}>
-          <div role="radiogroup" className="flex flex-col gap-1">
-            {AUTH_MODES.map((m) => (
-              <label key={m} className="inline-flex items-start gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="auth_mode"
-                  className="mt-1"
-                  checked={f.auth_mode === m}
-                  onChange={() => set('auth_mode', m)}
-                />
-                <span>
-                  <span className="font-medium">{t(`assistant.settings.auth.${m}`)}</span>
-                  {m === 'roles_anywhere' && (
-                    <span className={cx(TAG, TAG_TONE.up, 'ms-1')}>
-                      {t('assistant.settings.recommended')}
-                    </span>
-                  )}
-                  <span className="block text-xs text-ink-muted">
-                    {t(`assistant.settings.authHint.${m}`)}
-                  </span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </FieldGroup>
 
-        {f.auth_mode === 'roles_anywhere' && (
-          <div className="space-y-3">
-            {(reentry.includes('certificate') || reentry.includes('csr')) && (
-              <Notice tone="warning" className="text-[13.5px]">
-                <span data-testid="reentry-certificate">
-                  {t(
-                    reentry.includes('certificate')
-                      ? 'assistant.settings.reentry.certificate'
-                      : 'assistant.settings.reentry.csr',
-                  )}
-                </span>
-              </Notice>
+        <section
+          className="space-y-2 rounded-lg border border-line px-4 py-3.5"
+          data-anchor={cardAnchor('assistantAwsAccess')}
+          data-testid="assistant-aws-access"
+        >
+          <h3 className="text-sm font-semibold">{t('aws.access.title')}</h3>
+          <p className="text-xs text-ink-muted">{t('aws.access.intro')}</p>
+          {s.connection && (
+            <p className="text-xs" data-testid="assistant-aws-current">
+              {t('aws.access.current', {
+                name: s.connection.name ?? '—',
+                mode: t(`aws.access.mode.${s.access.mode}`),
+              })}
+              {s.connection.account && (
+                <>
+                  {' · '}
+                  <bdi dir="ltr" className="font-mono">
+                    {s.connection.account}
+                  </bdi>
+                </>
+              )}
+            </p>
+          )}
+          <AwsAccessBlock
+            value={{
+              connection_id: f.connection_id,
+              mode: f.access_mode,
+              role_arn: f.role_arn,
+              external_id: f.external_id,
+            }}
+            connections={list}
+            errors={accessErrors(
+              formAccess(f),
+              selected?.auth_mode ?? null,
+              selected?.ra_profile_arn,
             )}
-            <CertificateCard s={s} locked={locked} />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field
-                label={t('assistant.settings.raTrustAnchor')}
-                className="sm:col-span-2"
-                hint={<Hint err={errs.ra_trust_anchor_arn} />}
-              >
-                <Input
-                  value={f.ra_trust_anchor_arn}
-                  onChange={(e) => set('ra_trust_anchor_arn', e.target.value)}
-                  dir="ltr"
-                  placeholder="arn:aws:rolesanywhere:us-east-1:123456789012:trust-anchor/…"
-                  aria-invalid={!!errs.ra_trust_anchor_arn}
-                />
-              </Field>
-              <Field
-                label={t('assistant.settings.raProfile')}
-                className="sm:col-span-2"
-                hint={<Hint err={errs.ra_profile_arn} />}
-              >
-                <Input
-                  value={f.ra_profile_arn}
-                  onChange={(e) => set('ra_profile_arn', e.target.value)}
-                  dir="ltr"
-                  placeholder="arn:aws:rolesanywhere:us-east-1:123456789012:profile/…"
-                  aria-invalid={!!errs.ra_profile_arn}
-                />
-              </Field>
-              <Field
-                label={t('assistant.settings.raRole')}
-                className="sm:col-span-2"
-                hint={<Hint err={errs.ra_role_arn} />}
-              >
-                <Input
-                  value={f.ra_role_arn}
-                  onChange={(e) => set('ra_role_arn', e.target.value)}
-                  dir="ltr"
-                  placeholder="arn:aws:iam::123456789012:role/netmonitor-bedrock"
-                  aria-invalid={!!errs.ra_role_arn}
-                />
-              </Field>
-              <Field
-                label={t('assistant.settings.raRegion')}
-                hint={<Hint err={errs.ra_region} hint={t('assistant.settings.raRegionHint')} />}
-              >
-                <Input
-                  value={f.ra_region}
-                  onChange={(e) => set('ra_region', e.target.value)}
-                  dir="ltr"
-                  placeholder={f.region}
-                />
-              </Field>
-              <Field
-                label={t('assistant.settings.raSession')}
-                hint={
-                  <Hint
-                    err={errs.ra_session_seconds}
-                    hint={t('assistant.settings.raSessionHint')}
-                  />
-                }
-              >
-                <Input
-                  type="number"
-                  min={900}
-                  max={43200}
-                  value={f.ra_session_seconds}
-                  onChange={(e) => set('ra_session_seconds', e.target.value)}
-                  dir="ltr"
-                />
-              </Field>
-              <Field
-                label={t('assistant.settings.raEndpoint')}
-                className="sm:col-span-2"
-                hint={
-                  <Hint err={errs.ra_endpoint_url} hint={t('assistant.settings.raEndpointHint')} />
-                }
-              >
-                <Input
-                  value={f.ra_endpoint_url}
-                  onChange={(e) => set('ra_endpoint_url', e.target.value)}
-                  dir="ltr"
-                  placeholder="https://rolesanywhere.us-east-1.amazonaws.com"
-                />
-              </Field>
-            </div>
-            {arnAccountsDiffer(f) && (
-              <p className="text-xs text-status-warning">{t('assistant.settings.arnAccounts')}</p>
-            )}
-          </div>
-        )}
-
-        {f.auth_mode === 'access_key' && (
-          <div className="space-y-2">
-            <p className="text-xs text-status-warning">{t('assistant.settings.accessKeyAdvice')}</p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field
-                label={t('assistant.settings.accessKeyId')}
-                hint={<Hint err={errs.access_key_id} />}
-              >
-                <Input
-                  value={f.access_key_id}
-                  onChange={(e) => set('access_key_id', e.target.value)}
-                  dir="ltr"
-                  autoComplete="off"
-                  aria-invalid={!!errs.access_key_id}
-                />
-              </Field>
-              <SecretField
-                label={t('assistant.settings.secretKey')}
-                value={f.secret_access_key}
-                isSet={s.secret_access_key_set}
-                clear={f.clear_secret}
-                onValue={(v) => set('secret_access_key', v)}
-                onClear={(v) => set('clear_secret', v)}
-                error={
-                  reentry.includes('secret_access_key')
-                    ? t('assistant.settings.reentry.secret')
-                    : undefined
-                }
-                testId="secret-access-key"
-              />
-              <Field
-                label={t('assistant.settings.keyCreated')}
-                hint={
-                  accessKeyAge !== null && accessKeyAge < -90 ? (
-                    <span className="text-status-warning">
-                      {t('assistant.settings.keyOld', { days: -accessKeyAge })}
-                    </span>
-                  ) : (
-                    t('assistant.settings.keyCreatedHint')
-                  )
-                }
-              >
-                <Input
-                  type="date"
-                  value={f.access_key_created_at.slice(0, 10)}
-                  onChange={(e) => set('access_key_created_at', e.target.value)}
-                  dir="ltr"
-                />
-              </Field>
-            </div>
-            {s.secret_access_key_unreadable && (
-              <p className="text-xs text-status-down">{t('assistant.settings.secretUnreadable')}</p>
-            )}
-            <SessionTokenField
-              value={f.session_token}
-              isSet={!!s.session_token_set}
-              clear={f.clear_session_token}
-              err={errs.session_token}
-              reentry={reentry.includes('session_token')}
-              onValue={(v) => set('session_token', v)}
-              onClear={(v) => set('clear_session_token', v)}
-            />
-            {s.session_token_unreadable && (
-              <p className="text-xs text-status-down" data-testid="session-token-unreadable">
-                {t('assistant.settings.sessionTokenUnreadable')}
-              </p>
-            )}
-          </div>
-        )}
-
-        {f.auth_mode === 'default_chain' && (
-          <p className="text-xs text-ink-muted">{t('assistant.settings.defaultChainInfo')}</p>
-        )}
+            onChange={(v) =>
+              setF((x) => ({
+                ...x,
+                connection_id: v.connection_id,
+                access_mode: v.mode,
+                role_arn: v.role_arn,
+                external_id: v.external_id,
+              }))
+            }
+          />
+          <ErrorBox error={conns.error} />
+        </section>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field
@@ -880,9 +336,9 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
               />
               <Button
                 size="sm"
-                onClick={() => listModels.mutate(connInput(f))}
+                onClick={() => listModels.mutate({ input: withConfirm(connInput(f)), key })}
                 busy={listModels.isPending}
-                disabled={reentryBlocked}
+                disabled={blocked}
               >
                 {t('assistant.settings.listModels')}
               </Button>
@@ -893,7 +349,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
         {listModels.data?.error && (
           <p className="text-xs text-status-down">{errText(listModels.data.error)}</p>
         )}
-        <ErrorBox error={listModels.error} />
+        <ErrorBox error={shown(listModels.error)} />
         {models && (
           <div className="max-h-48 overflow-y-auto rounded-lg border border-line bg-surface">
             {models.length === 0 && (
@@ -943,31 +399,6 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             />
           </Field>
           <Field
-            label={t('assistant.settings.proxyMode')}
-            hint={t(`assistant.settings.proxyHint.${f.proxy_mode}`)}
-          >
-            <Select
-              value={f.proxy_mode}
-              onChange={(e) => set('proxy_mode', e.target.value as ConnForm['proxy_mode'])}
-            >
-              {PROXY_MODES.map((m) => (
-                <option key={m} value={m}>
-                  {t(`assistant.settings.proxy.${m}`)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {f.proxy_mode === 'custom' && (
-            <Field label={t('assistant.settings.proxyUrl')} hint={<Hint err={errs.proxy_url} />}>
-              <Input
-                value={f.proxy_url}
-                onChange={(e) => set('proxy_url', e.target.value)}
-                dir="ltr"
-                placeholder="http://proxy:8080"
-              />
-            </Field>
-          )}
-          <Field
             label={t('assistant.settings.controlEndpoint')}
             hint={
               <Hint
@@ -991,13 +422,15 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
           />
           <p className="ms-6 text-xs text-ink-muted">{t('assistant.settings.promptCachingHint')}</p>
         </div>
-        <ErrorBox error={save.error} />
+        <ReentryFields
+          needed={needed}
+          values={confirm}
+          onChange={setConfirm}
+          connectionName={selected?.name ?? ''}
+        />
+        <ErrorBox error={shown(save.error)} />
         <div className="flex justify-end">
-          <Button
-            type="submit"
-            busy={save.isPending}
-            disabled={invalid || !dirty || reentryBlocked}
-          >
+          <Button type="submit" busy={save.isPending} disabled={invalid || !dirty || blocked}>
             {t('common.save')}
           </Button>
         </div>
@@ -1006,9 +439,9 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
         <div className="space-y-3 border-t border-line pt-4">
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              onClick={() => test.mutate({ input: connInput(f), key })}
+              onClick={() => test.mutate({ input: withConfirm(connInput(f)), key })}
               busy={test.isPending}
-              disabled={invalid || reentryBlocked}
+              disabled={invalid || blocked}
               data-testid="test-connection"
             >
               {t('assistant.settings.test')}
@@ -1026,11 +459,11 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             )}
           </div>
           {missing.length > 0 && (
-            <p className="text-xs text-status-warning">
+            <p className="text-xs text-status-warning" data-testid="assistant-missing">
               {missing.map((m) => t(`assistant.settings.missing.${m}`)).join(' · ')}
             </p>
           )}
-          <ErrorBox error={test.error} />
+          <ErrorBox error={shown(test.error)} />
           {testResult && <TestResultView r={testResult} />}
           <div
             className="flex flex-wrap items-center gap-2"
@@ -1040,15 +473,16 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             <Toggle
               checked={s.enabled}
               onChange={(v) =>
-                toggle.mutate(
-                  v
-                    ? { ...connInput(f), enabled: true, test_id: testId ?? undefined }
+                toggle.mutate({
+                  body: v
+                    ? withConfirm({ ...connInput(f), enabled: true, test_id: testId ?? undefined })
                     : { enabled: false },
-                )
+                  key,
+                })
               }
               label={t('features.name.assistant')}
               busy={toggle.isPending}
-              disabled={!s.enabled && (!testId || invalid || !auditOn)}
+              disabled={!s.enabled && (!testId || invalid || !auditOn || blocked)}
             />
             <span className="text-sm font-medium">{t('features.name.assistant')}</span>
             <span className={cx('text-xs', s.enabled ? 'text-status-up' : 'text-ink-muted')}>
@@ -1066,7 +500,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
           {s.enabled && dirty && !testId && (
             <p className="text-xs text-status-warning">{t('assistant.settings.changeNeedsTest')}</p>
           )}
-          <ErrorBox error={toggle.error} />
+          <ErrorBox error={shown(toggle.error)} />
         </div>
       </form>
     </Card>

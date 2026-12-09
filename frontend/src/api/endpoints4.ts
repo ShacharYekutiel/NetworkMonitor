@@ -1,7 +1,7 @@
 // [4] Shared AWS connections (docs/api.md "[4] Shared AWS connections"). Paths and fields are exact.
 import { api, buildUrl } from './client';
 import { postForm } from './endpoints3b';
-import type { CsrRequest } from './types3b';
+import type { CsrRequest, ReentryConfirmation } from './types3b';
 import type {
   AwsCertInfo,
   AwsConnection,
@@ -27,14 +27,24 @@ export const endpoints4 = {
   updateConnection: (id: number, body: AwsConnectionInput & { test_id?: string }) =>
     api.patch<AwsConnection>(base(id), body),
   deleteConnection: (id: number) => api.del(base(id)),
-  /** `test_id` is needed while an ON consumer uses the default implicitly (422 test_required) */
-  setDefault: (id: number, testId?: string | null) =>
-    api.post<AwsConnection[]>(`${base(id)}/default`, testId ? { test_id: testId } : undefined),
+  /**
+   * `test_id` is needed while an ON consumer uses the default implicitly (422 test_required,
+   * reason `implicit_default`); `confirm` = the [1.10.0] re-entry confirmation (the new
+   * default's stored secret / session token, compared by the server and never stored).
+   */
+  setDefault: (id: number, testId?: string | null, confirm?: ReentryConfirmation) => {
+    const body = { ...(testId ? { test_id: testId } : {}), ...(confirm ?? {}) };
+    return api.post<AwsConnection[]>(
+      `${base(id)}/default`,
+      Object.keys(body).length ? body : undefined,
+    );
+  },
   test: (body: AwsTestRequest) => api.post<AwsTestResult>('/aws/connections/test', body),
+  /** [1.10.0] POST: the ExternalId travels in the body, never in a URL */
   policies: (id: number, roleArn?: string | null, externalId?: string | null) =>
-    api.get<AwsPolicies>(`${base(id)}/policies`, {
-      role_arn: roleArn || undefined,
-      external_id: externalId || undefined,
+    api.post<AwsPolicies>(`${base(id)}/policies`, {
+      role_arn: roleArn || null,
+      external_id: externalId || null,
     }),
   uploadCert: (id: number, file: File, key: File | null, password: string) => {
     const fd = new FormData();

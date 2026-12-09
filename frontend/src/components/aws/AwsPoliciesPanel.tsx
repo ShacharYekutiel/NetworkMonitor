@@ -13,7 +13,7 @@ const PARTS = ['base_trust_policy', 'hop_caller_policy', 'hop_trust_policy'] as 
 
 /**
  * *Expected IAM policies* (architecture § 15.1.10): the JSON this connection (and one hop)
- * needs, rendered by the server from the stored values (`GET …/policies`), with copy buttons.
+ * needs, rendered by the server from the stored values (`POST …/policies`), with copy buttons.
  * Collapsible; fetched when opened.
  */
 export function AwsPoliciesPanel({

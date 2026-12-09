@@ -213,4 +213,37 @@ describe('[4] AwsConnectionForm', () => {
       /vpce-1\.sts\.us-east-1\.vpce\.amazonaws\.com\. Saved anyway/,
     );
   });
+
+  it('[1.10] an override change answered with the endpoint re-entry 422 says what to enter again', async () => {
+    const keys = mkConn(1, 'Keys', {
+      auth_mode: 'access_key',
+      access_key_id: 'AKIAABCDEFGHIJKLMNOP',
+      secret_access_key_set: true,
+      certificate: null,
+    });
+    const calls = mockAwsFetch((m, url) =>
+      m === 'PATCH' && url === '/api/aws/connections/1'
+        ? {
+            status: 422,
+            body: {
+              error: {
+                code: 'credentials_required_for_endpoint_change',
+                message: 'The endpoint URL changed',
+                details: [{ loc: ['body', 'secret_access_key'], msg: 'enter it again' }],
+              },
+            },
+          }
+        : undefined,
+    );
+    form(keys);
+    fireEvent.click(screen.getByTestId('add-override'));
+    fireEvent.change(screen.getByLabelText('URL'), {
+      target: { value: 'https://vpce-1.sts.us-east-1.vpce.amazonaws.com' },
+    });
+    fireEvent.click(screen.getByTestId('aws-save'));
+    const n = await screen.findByTestId('connection-reentry');
+    expect(n.getAttribute('data-needed')).toBe('secret_access_key');
+    expect(n.textContent).toMatch(/secret access key again/);
+    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('secret_access_key');
+  });
 });

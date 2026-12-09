@@ -158,16 +158,30 @@ describe('[4] AwsConnectionsCard', () => {
     });
   });
 
-  it('[1.10] an ON assistant whose settings have no connection_id yet: plain set default', async () => {
-    const calls = mockAwsFetch((m, url) => {
-      if (m === 'GET' && url === '/api/aws/connections') return { status: 200, body: list };
-      // the 1.9 assistant settings (authentication of its own, no connection_id / access)
-      if (m === 'GET' && url === '/api/assistant/settings')
-        return { status: 200, body: { enabled: true, region: 'us-east-1' } };
-      if (m === 'POST' && url === '/api/aws/connections/2/default')
-        return { status: 200, body: list };
-      return undefined;
-    });
+  it('[1.10] a server 422 test_required (implicit_default) is explained and switches to Test first', async () => {
+    let n = 0;
+    const calls = mockAwsFetch(
+      routes((m, url) => {
+        if (m === 'POST' && url === '/api/aws/connections/2/default')
+          return n++ === 0
+            ? {
+                status: 422,
+                body: {
+                  error: {
+                    code: 'test_required',
+                    message: 'The assistant uses the default AWS connection: run a successful Test',
+                    details: [
+                      { connection_id: 2, used_by: ['assistant'], reason: 'implicit_default' },
+                    ],
+                  },
+                },
+              }
+            : { status: 200, body: list };
+        if (m === 'POST' && url === '/api/aws/connections/test')
+          return { status: 200, body: okChain };
+        return undefined;
+      }, 1), // the page saw an explicit connection: no pre-Test
+    );
     render(
       <Wrap>
         <AwsConnectionsCard assistantOn />
@@ -176,9 +190,54 @@ describe('[4] AwsConnectionsCard', () => {
     await rowOf('Default');
     await waitFor(() => expect(calls.some((c) => c.url === '/api/assistant/settings')).toBe(true));
     fireEvent.click(screen.getByTestId('aws-set-default'));
-    expect(screen.getByText(/Everything that uses/)).toBeTruthy();
     fireEvent.click(screen.getByTestId('set-default-confirm'));
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/2/default'))).toBe(true));
-    expect(calls.some((c) => c.url === '/api/aws/connections/test')).toBe(false);
+    expect((await screen.findByTestId('implicit-default')).textContent).toMatch(
+      /successful Test of “Network account”/,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('set-default-confirm').textContent).toMatch(/Test and set/);
+    fireEvent.click(screen.getByTestId('set-default-confirm'));
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/2/default'))).toHaveLength(2));
+    expect(calls.filter((c) => c.url.endsWith('/2/default'))[1].body).toEqual({ test_id: 't-ok' });
+  });
+
+  it('[1.10] the endpoint re-entry of a default switch: the secret is asked for and sent in the body', async () => {
+    let n = 0;
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/aws/connections/2/default'
+          ? n++ === 0
+            ? {
+                status: 422,
+                body: {
+                  error: {
+                    code: 'credentials_required_for_endpoint_change',
+                    message: 'The endpoint URL changed',
+                    details: [{ loc: ['body', 'secret_access_key'], msg: 'enter it again' }],
+                  },
+                },
+              }
+            : { status: 200, body: list }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap>
+        <AwsConnectionsCard assistantOn={false} />
+      </Wrap>,
+    );
+    await rowOf('Default');
+    fireEvent.click(screen.getByTestId('aws-set-default'));
+    fireEvent.click(screen.getByTestId('set-default-confirm'));
+    const secret = (await screen.findByTestId('reentry-secret')) as HTMLInputElement;
+    expect(secret.type).toBe('password');
+    const go = screen.getByTestId('set-default-confirm') as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(secret, { target: { value: 'typed-secret' } });
+    fireEvent.click(go);
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/2/default'))).toHaveLength(2));
+    const second = calls.filter((c) => c.url.endsWith('/2/default'))[1];
+    expect(second.body).toEqual({ secret_access_key: 'typed-secret' });
+    expect(second.url).not.toMatch(/secret/);
   });
 });

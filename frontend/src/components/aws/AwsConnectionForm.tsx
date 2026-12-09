@@ -27,6 +27,7 @@ import {
   type AwsErrKey,
   type AwsForm,
 } from '../../lib/aws';
+import { reentryFromError } from '../../lib/assistant';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { SecretField } from '../SnmpEditor';
@@ -44,6 +45,7 @@ import {
 } from '../ui';
 import { AwsPoliciesPanel } from './AwsPoliciesPanel';
 import { AwsTestSteps, TestWarnings } from './AwsTestSteps';
+import { ConnectionReentryNotice } from './ReentryFields';
 import { RolesAnywhereCertificateCard } from './RolesAnywhereCertificateCard';
 import { ExternalIdField } from './AwsAccessBlock';
 
@@ -485,7 +487,9 @@ export function AwsConnectionForm({
           </FieldGroup>
         </fieldset>
 
-        <ErrorBox error={save.error} />
+        {/* [1.10.0] an endpoint override / proxy change: the stored material entered again */}
+        <ConnectionReentryNotice needed={reentryFromError(save.error) ?? []} />
+        <ErrorBox error={reentryFromError(save.error) ? null : save.error} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           {needsTest && (
             <p className="me-auto text-xs text-status-warning" data-testid="needs-test">
@@ -578,6 +582,8 @@ export function AwsConnectionForm({
             <p role="alert" className="text-sm text-status-down" data-testid="test-rate-limited">
               {t('aws.form.rateLimited')}
             </p>
+          ) : reentryFromError(test.error) ? (
+            <ConnectionReentryNotice needed={reentryFromError(test.error) ?? []} />
           ) : (
             <ErrorBox error={test.error} />
           )}
