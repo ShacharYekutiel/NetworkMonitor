@@ -45,14 +45,18 @@ the path-trace continuation. `DescribeFlowLogs` belongs to the flow-log part (ne
    `elb`, `lambda`, `nat_gateway`, `vpc_endpoint`, `tgw`, `efs`, `rds`, `other_requester_managed`, `unknown`.
 5. **Lookup interface** for the flow views (below) — not in the contract.
 
-## Lookup (inventory ↔ flow views)
-`netmon.cloud.lookup`: `Lookup` protocol with `available()`, `resolve_ips(ips)`, `resolve_enis(eni_ids)`,
-`names(ids)`; result type `CloudRef(ip, eni_id, subnet_id, vpc_id, account_id, region, name, owner_kind, owner_id,
-ip_kind)`. Batch calls; unknown keys are absent; never raises for "not found". Feature OFF or no inventory →
-`NullLookup` (all empty, `available()` False), so flow-only mode is untouched. Deleted ENIs stay resolvable while
-their rows are kept. When one private IP exists in several VPCs, the live ENI wins, then a stable order; callers
-that know the VPC should resolve by ENI id. HTTP: `GET /api/cloud/ip/{ip}` (contract) and `POST /api/cloud/lookup`
-`{"ips": [...], "ids": [...]}`.
+## Lookup (inventory ↔ flow views; agreed with the network lead)
+`netmon.cloud.lookup`: `Lookup` protocol with `available()`, `resolve_ips(ips, *, vpc_id=None, account_id=None)`,
+`resolve_enis(eni_ids)`, `names(ids)`; result type `CloudRef(ip, eni_id, subnet_id, vpc_id, account_id, region,
+name, owner_kind, owner_id, ip_kind, deleted_at)`.
+- Batch calls; unknown keys are absent; never raises for "not found".
+- Feature OFF or no inventory → `NullLookup` (all empty, `available()` False): flow-only mode is untouched.
+- Colliding private IPs (overlapping ranges in several VPCs / accounts): scope the batch with `vpc_id=` /
+  `account_id=`, or pass `(ip, vpc_id)` pairs (result keys are the queries as given). Without a scope the live ENI
+  wins, then a stable order. The flow views resolve by ENI id first whenever a record has it.
+- Deleted ENIs stay resolvable while their rows are kept (30 days); `deleted_at` lets the views mark them.
+- `names` takes resource ids and 12-digit account ids (the name typed on the Accounts form).
+- HTTP: `GET /api/cloud/ip/{ip}` (contract) and `POST /api/cloud/lookup` `{"ips": [...], "ids": [...]}`.
 
 ## Milestones
 P1 projections / registry / diff · P2 EC2 reader · P3 structure graph · P4 lookup — pure, before the `aws` branch.
