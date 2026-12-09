@@ -192,6 +192,11 @@ the per-service cases above.
     controllers) in the WinRM credential**. Without it, the credential shows a warning, and the connection test fails
     with "Kerberos sign-in for the NetworkMonitor web login is on, so domain controllers are not looked up in DNS: enter
     the KDC (a domain controller) in this credential".
+  - This also applies when the servers are in **the same domain as SSO** (the usual case): enter the domain
+    controllers in the credential, and NetworkMonitor adds them to the SSO realm's configuration without changing
+    SSO's own settings. A credential whose user has no `@REALM` and no realm field uses the SSO realm, and its KDCs are
+    added to that realm. (Version 1.9.0 ignored these KDCs and the test failed with "No KDC can be found for the
+    realm"; fixed in the 1.9.0.x hotfix.)
 - **Nested realms.** If a WinRM realm is the parent domain of the SSO realm (for example WinRM realm `EXAMPLE.COM`
   and SSO realm `CORP.EXAMPLE.COM`), the generated `krb5.conf` also maps the SSO domain to the SSO realm, with a
   comment line saying why. Hosts in `corp.example.com` keep the SSO realm, and hosts elsewhere in `example.com` use

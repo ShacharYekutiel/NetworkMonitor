@@ -6590,6 +6590,16 @@ for the process), so:
   `auth` with reason **`kdc_required_with_sso`** ("Kerberos sign-in for the NetworkMonitor web login is on, so domain
   controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential"). Documented in
   `docs/setup/windows-read-access.md`.
+  **Same realm as SSO (hotfix 1.9.0.x):** SSO's file has no `[realms]` section, so a WinRM / db / psrp realm that is
+  also an SSO realm still gets its `[realms] NAME = { kdc = … }` entry from the credentials' KDCs (nothing of SSO's is
+  overridden; SSO's lines stay byte-identical; `qualify_shortname` is merged as for every infra realm). No
+  `[domain_realm]` line for SSO's `default_realm` (an unmapped host already uses it); a non-default SSO realm gets its
+  mapping. A credential with KDCs but no realm (no `realm`, no `user@REALM`) uses the default realm: its KDCs are
+  written under SSO's `default_realm`. (1.9.0 dropped these entries with a warning, so the realm had no KDC at all and
+  every login failed `realm_unknown` — the common case of SSO and the servers in one AD domain.)
+  Trust: whoever may edit credentials (admin) thereby sets the KDC of the SSO realm too — the same trust the `kdc`
+  field already carries for every realm. It affects only NetworkMonitor's outgoing infra logins; the SSO acceptor
+  validates tickets with its keytab and never contacts a KDC.
 - **SSO Kerberos OFF:** a WinRM-only file with its own `[libdefaults]`: `dns_lookup_kdc = true`, `dns_lookup_realm =
   false`, `rdns = false`, `dns_canonicalize_hostname = false` (the SPN is the configured name),
   `udp_preference_limit = 0`, **no `default_realm`**; plus the realms entries (KDCs named in a credential are listed
@@ -7604,6 +7614,12 @@ true`), `tls_cert` on 443, `http_get` of `/owa/`, `/EWS/Exchange.asmx`, `/autodi
 `expect_status: [200, 302, 401]` (alive without authentication; redirects never followed). Channel `days_left` per
 certificate with item 25 bounds `warning_min: {setting: infra_exchange_cert_warning_days, param:
 cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}`.
+**v3 (hotfix 1.9.1):** an optional string param `service_name` (empty default) is the `vhost` of the three `http_get`
+queries and of `tls_443` — for a 443 certificate issued to the namespace behind a load balancer, not to each server.
+Engine rule (`resolve.substitute_fields`): a `vhost` from a parameter bound empty is dropped (the request is the plain
+one, no vhost guard); a set value is checked as a host name at bind (`422` on `params.service_name`). "Answered" is
+`count_where alive ne 0`: a plain row (no `alive`) counts as v2's `count`, a vhost row only when it was in
+`expect_status` over a verified connection.
 
 **`microsoft/exchange_org`** (`applies_to: [service]`, `requires.source: ldap`; one binding per organisation device;
 "Exchange organisation" dashboard):

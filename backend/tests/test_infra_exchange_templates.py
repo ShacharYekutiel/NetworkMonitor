@@ -151,7 +151,11 @@ def test_endpoints_v2_adds_only_the_cn_sets() -> None:
         / "fixtures/templates_infra/previous/exchange_endpoints-v1.yaml"
     )
     v1 = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")  # never git show
-    v2 = _tpl("exchange_endpoints")
+    # [hotfix 1.9.1] the shipped file is v3 (service_name, test_infra_exchange_service_name.py)
+    v2 = load(
+        yaml.safe_load(prev.with_name("exchange_endpoints-v2.yaml").read_text(encoding="utf-8")),
+        "shipped",
+    )
     assert (v1["version"], v2["version"]) == (1, 2)
     assert v1["instance_sets"] == []
     assert [
@@ -652,8 +656,18 @@ async def test_endpoints_web_against_the_http_target(exch_http: int, certs: Any)
     from tests.test_infra_probe_kind import _run
 
     t = _tpl("exchange_endpoints")
+    # [hotfix 1.9.1] v3's `vhost: {param: service_name}`: substituted with the defaults, as a
+    # binding does (empty → no vhost: the requests are v2's)
+    defaults = {p["key"]: p.get("default") for p in t["params"]}
+    snap = {q["id"]: q for q in resolve.resolve(t, defaults)["queries"]}
     res = await _run(
-        *(_resolved(t, q, port=exch_http) for q in ("owa", "ews", "autodiscover")), host="localhost"
+        *(
+            ResolvedQuery(
+                1, q, snap[q]["kind"], {**snap[q]["fields"], "port": exch_http}, timeout_s=30
+            )
+            for q in ("owa", "ews", "autodiscover")
+        ),
+        host="localhost",
     )
     assert [(r.query_id, r.status) for r in res.results] == [
         ("owa", "ok"), ("ews", "ok"), ("autodiscover", "ok"),
