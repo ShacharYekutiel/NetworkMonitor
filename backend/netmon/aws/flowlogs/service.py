@@ -400,6 +400,8 @@ class FlowLogCollector:
         committed = dict(st.committed) if st is not None else {}
         if err_code == "db_error":
             delta["db_error"] = delta.get("db_error", 0) + 1
+        if err_code == "aws_throttled":  # S3 / EC2 throttling ends the poll; nothing moved
+            delta["throttled"] = delta.get("throttled", 0) + 1
         stats = src.get("stats") or {}
         ok = err_code is None
         self.fails[sid] = 0 if ok else self.fails.get(sid, 0) + 1

@@ -29,6 +29,15 @@ from netmon.services.serialize import iso, now_utc
 from netmon.services.testids import FLOWLOG_TTL
 
 router = APIRouter(dependencies=[Depends(feature_disabled("aws_flow_logs"))])
+
+
+def _cached(provider: object) -> object:
+    """A provider with `get()` (the caching wrapper) over the Test's fixed credentials."""
+    from netmon.aws.credentials import CachingProvider
+
+    return CachingProvider(provider)  # type: ignore[arg-type]
+
+
 KIND = "aws_flowlog_source"
 
 
@@ -478,7 +487,7 @@ async def discover(
     try:
         caller = AwsCaller(
             http,
-            awstest.FixedProvider(chain.creds),
+            _cached(awstest.FixedProvider(chain.creds)),
             view,  # type: ignore[arg-type]
             max_page_bytes=fls.num(cfg, "aws_flowlogs_max_page_mb") * 1024 * 1024,
             now=rt.clock.now,

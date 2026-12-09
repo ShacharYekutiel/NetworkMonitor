@@ -28,6 +28,14 @@ from netmon.aws.flowlogs.s3api import S3Api
 from netmon.aws.sts import role_arn_of_session
 from netmon.services.serialize import iso
 
+
+def _cached(provider: object) -> object:
+    """A provider with `get()` (the caching wrapper) over the Test's fixed credentials."""
+    from netmon.aws.credentials import CachingProvider
+
+    return CachingProvider(provider)  # type: ignore[arg-type]
+
+
 READ_RANGE = 1024 * 1024 - 1
 SAMPLE_LINES = 5000
 
@@ -169,7 +177,7 @@ async def run_test(
 
     caller = AwsCaller(
         http,
-        awstest.FixedProvider(chain.creds),
+        _cached(awstest.FixedProvider(chain.creds)),
         view,  # type: ignore[arg-type]
         max_page_bytes=fls.num(cfg, "aws_flowlogs_max_page_mb") * 1024 * 1024,
         now=rt.clock.now,

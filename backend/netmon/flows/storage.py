@@ -405,7 +405,10 @@ async def refresh_hours(rt: Runtime, hours: list[datetime]) -> int:
         for frm, to in _ranges(hours):
             for name in HOURLY:
                 await conn.execute(
-                    text(f"CALL refresh_continuous_aggregate('{name}', :frm, :to)"),
+                    text(
+                        f"CALL refresh_continuous_aggregate('{name}', CAST(:frm "
+                        "AS timestamptz), CAST(:to AS timestamptz))"
+                    ),
                     {"frm": frm, "to": to},
                 )
             n += 1

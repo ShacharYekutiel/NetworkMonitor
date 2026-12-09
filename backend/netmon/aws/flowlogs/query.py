@@ -25,6 +25,19 @@ from netmon.services.serialize import iso
 CODE = 4294967296  # exporter_id * CODE + if_index
 
 
+# RFC 1918, shared address space (RFC 6598) and IPv6 unique-local: grouped by prefix length;
+# everything else (documentation ranges included) is "Internet"
+PRIVATE_NETS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+)
+UNRESOLVED_PREFIX = "unresolved:"  # `vpc_id` / breakdown key of a source's "VPC unknown"
+
+
+def unresolved_label(source_name: str | None) -> str:
+    return f"VPC unknown (source {source_name or '(deleted source)'})"
+
+
 class ScopeError(ValueError):
     def __init__(self, loc: str, msg: str) -> None:
         super().__init__(msg)
@@ -68,6 +81,12 @@ async def scope_of(session: Any, f: dict[str, Any]) -> Scope:
         if action != "all":
             where.append("action = :act")
             p["act"] = action
+    vpc = f.get("vpc_id")
+    if vpc and str(vpc).startswith(UNRESOLVED_PREFIX):  # a source's "VPC unknown" exporters
+        tail = str(vpc)[len(UNRESOLVED_PREFIX) :]
+        where.append("kind = 'aws_unresolved' AND source_id = :usid")
+        p["usid"] = int(tail) if tail.isdigit() else -1
+        f = {**f, "vpc_id": None}
     for k in ("account_id", "region", "vpc_id"):
         if f.get(k):
             where.append(f"{k} = :{k}")
@@ -259,7 +278,7 @@ def cidr_group(ip: str, cfg: dict[str, Any]) -> tuple[str, str, str]:
             best = (net, b.get("name") or str(net))
     if best is not None:
         return str(best[0]), f"{best[1]} ({best[0]})", "named_cidr"
-    if addr.is_private:
+    if any(addr in n for n in PRIVATE_NETS if n.version == addr.version):
         plen = fls.num(
             cfg,
             "aws_flowlogs_group_prefix_v4" if addr.version == 4 else "aws_flowlogs_group_prefix_v6",
@@ -773,19 +792,26 @@ async def breakdown(
     )
     top, rest = ordered[:limit], ordered[limit:]
     nm = await names.names([k for k, _ in top]) if by in ("vpc", "subnet", "account") else {}
+    srcnames = {r["id"]: r["name"] for r in await srcs.list_rows(session)}
     items = []
     for k, a in top:
         tb = a["accept_bytes"] + a["reject_bytes"]
-        label = a.pop("_label", None) or (
-            f"VPC unknown (source {k.split(':', 1)[1]})" if k.startswith("unresolved:") else k
-        )
+        unresolved = k.startswith("unresolved:")
+        usid = int(k.split(":", 1)[1]) if unresolved and k.split(":", 1)[1].isdigit() else None
+        if unresolved:
+            label = unresolved_label(srcnames.get(usid) if usid is not None else None)
+            a.pop("_label", None)
+        else:
+            label = a.pop("_label", None) or k
         items.append(
             {
                 "key": k,
                 "label": label,
-                "name": nm.get(k),
+                "name": label if unresolved else nm.get(k),
                 **a,
                 "share": round(tb / total, 4) if total else 0.0,
+                "unresolved": unresolved,
+                "source_id": usid if unresolved else (int(k) if by == "source" else None),
             }
         )
     return {
@@ -820,6 +846,8 @@ async def entities(session: Any, kind: str, f: dict[str, Any], limit: int) -> li
                     "subnet_id": None,
                     "last_seen": None,
                     "deleted": False,
+                    "unresolved": False,
+                    "source_id": r["id"],
                 }
             )
         return out[:limit]
@@ -854,8 +882,38 @@ async def entities(session: Any, kind: str, f: dict[str, Any], limit: int) -> li
                     "subnet_id": None,
                     "last_seen": iso(r.last_seen),
                     "deleted": False,
+                    "unresolved": False,
+                    "source_id": None,
                 }
             )
+        if kind == "vpc" and not f.get("account_id") and not f.get("region"):
+            # the per-source "VPC unknown" exporters (marker `unresolved`, id `unresolved:<id>`)
+            names = {r["id"]: r["name"] for r in await srcs.list_rows(session)}
+            urows = await session.execute(
+                text(
+                    "SELECT source_id, max(last_seen) AS last_seen FROM flow_exporters WHERE "
+                    "kind = 'aws_unresolved' GROUP BY source_id ORDER BY source_id"
+                )
+            )
+            for r in urows:
+                label = unresolved_label(names.get(r.source_id))
+                if q and q not in label.lower():
+                    continue
+                out.append(
+                    {
+                        "kind": "vpc",
+                        "id": f"{UNRESOLVED_PREFIX}{r.source_id}",
+                        "name": label,
+                        "account_id": None,
+                        "region": None,
+                        "vpc_id": None,
+                        "subnet_id": None,
+                        "last_seen": iso(r.last_seen),
+                        "deleted": r.source_id is None or r.source_id not in names,
+                        "unresolved": True,
+                        "source_id": r.source_id,
+                    }
+                )
         return out[:limit]
     col = "subnet_id" if kind == "subnet" else "eni_id"
     where, p = [f"{col} IS NOT NULL"], {}
