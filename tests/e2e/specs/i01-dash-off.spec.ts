@@ -39,6 +39,7 @@ import {
   type AccountState,
   type Fixture,
   withOpsMenu,
+  withAwsSettingsTab,
   withOpsSettingsTab,
   as190,
   asNav190,
@@ -241,8 +242,10 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
       const now = await signedIn(browser, ADMIN, width);
       await now.reload();
       for (const route of routes) {
-        // OPS_ADDITIONS settings-tab:operations — every /settings page of 1.9.0 has the Operations tab
-        const want = (d: string[]) => (route.startsWith('/settings') ? withOpsSettingsTab(d, lang) : d);
+        // OPS_ADDITIONS settings-tab:operations — every /settings page of 1.9.0 has the Operations tab;
+        // AWS_ADDITIONS settings-tab:aws — and of 1.10.0 the AWS tab
+        const want = (d: string[]) =>
+          route.startsWith('/settings') ? withAwsSettingsTab(withOpsSettingsTab(d, lang), lang) : d;
         let a: string[] = [];
         let b: string[] = [];
         for (let attempt = 0; attempt < 3; attempt++) {

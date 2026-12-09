@@ -51,6 +51,7 @@ import { SsoTab } from '../components/features/SsoSettings';
 import { NocTab } from '../components/features/NocSettings';
 import { cardAnchor } from '../lib/settingsIndex';
 import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsTab';
+import { AwsTab } from '../components/aws/AwsTab';
 import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
 import { OperationsSettingsTab } from '../components/settings/OperationsSettings';
@@ -572,6 +573,11 @@ export function SettingsPage() {
       {q.data && tab === 'chatAck' && (
         <SectionBoundary name="settings-chatAck" resetKey={tab}>
           <ChatAckSettingsTab settings={q.data} />
+        </SectionBoundary>
+      )}
+      {q.data && tab === 'aws' && (
+        <SectionBoundary name="settings-aws" resetKey={tab}>
+          <AwsTab settings={q.data} />
         </SectionBoundary>
       )}
       {q.data && tab === 'assistant' && (

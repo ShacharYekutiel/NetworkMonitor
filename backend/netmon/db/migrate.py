@@ -87,6 +87,11 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("operations", "operation_results", None),
     ("operations", "discovery_profiles", "configured_by"),  # [ops-sched]
     ("operations", "reports", "configured_by"),  # [ops-sched]
+    # [1.10.0] `0043_aws_connections` (was `0013_phase4_aws_connections` on the phase4-0a branch,
+    # after 1.4.2's 0012; a phase4-0a test database stamped `0013` has this table and is refused)
+    ("aws_connections", "aws_connections", None),
+    # [1.10.0] `0044_aws_inventory` (numbers are taken in the order migrations land on `aws`)
+    ("aws_inventory", "aws_accounts", None),
 )
 
 

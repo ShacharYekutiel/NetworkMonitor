@@ -2439,7 +2439,9 @@ not be able to point an endpoint at their own host. `PUT /api/assistant/settings
   (when stored) and `session_token` (when stored; `""` clears it, which also satisfies the rule);
   `roles_anywhere` → the uploaded certificate key (`certificate`) and a pending CSR key (`csr`). These cannot travel
   in a `PUT`: delete the certificate (or the CSR), save the endpoint change, then upload the certificate and its key
-  again (or generate a new CSR).
+  again (or generate a new CSR). **[1.10.0]** An uploaded certificate is confirmed with its private key
+  (`certificate_private_key`, proof of possession; see "[1.10.0] Endpoint change re-entry" under the AWS
+  connections); a CSR as before.
 
 `PUT /api/assistant/knowledge` and `POST /api/assistant/knowledge/test` apply the same rule to the Knowledge Base
 `endpoint_url` (added or changed) with the material of the assistant connection: they accept the write-only
@@ -2582,6 +2584,7 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `list_notification_channels` | `{}` | 100 | `id, name, type, enabled` (rule drafts only) |
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
 | `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
+| `list_aws_connections` [1.10.0] | `{}` | 50 | `id, name (untrusted), is_default, auth_mode, region, proxy_mode, endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code, account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]` — admins only (others `feature_disabled`), offered while `assistant` is ON; never a secret, key id, ExternalId or full URL (architecture § 15.1.19) |
 
 ### [1.8.0] Assistant table export (Excel / CSV)
 Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
@@ -2650,7 +2653,7 @@ Tool errors are sent with `"status": "error"` and the error envelope as `json`. 
 | `POST /api/assistant/template-drafts` | `ai_template_drafts` | `{"walk_id": 5, "template_id": "acme_x100" \| null, "notes": "…" \| null}` | `200 TemplateDraft` (≤ 90 s; `yaml: ""` + `cannot_draft` when no template is possible); audited `assistant.template_draft` |
 | `POST /api/device-templates/user` | **always available** (admin, not an assistant endpoint; API tokens refused) | `{"yaml": "…" (≤ 256 KiB), "overwrite": false}` | `201 {"template": DeviceTemplate, "file": "acme/acme_x100.yaml", "library": TemplateLibraryStatus}`; `422 invalid_template`; `409 template_exists`; registry reloaded, `templates.reloaded` WS; audited `device_template.create_user` |
 | `GET /api/assistant/knowledge` | (prepare: allowed while `ai_knowledge` OFF; needs `assistant` settings) | — | `{"enabled": false, "knowledge_base_id": "…", "region": null, "endpoint_url": null, "results": 5, "min_score": 0, "description": "…", "last_test": {…} \| null}` |
-| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` (+ write-only `secret_access_key`, `session_token`: see "Endpoint change → stored credentials entered again") | same shape; `422 credentials_required_for_endpoint_change` when `endpoint_url` is added or changed without the connection's stored credentials; `422 assistant_test_required` for OFF→ON or KB field change while ON |
+| `PUT /api/assistant/knowledge` | same | writable fields + `"enabled"`, `"test_id"` (+ write-only `secret_access_key`, `session_token`, **[1.10.0]** `certificate_private_key`: see "Endpoint change → stored credentials entered again") | same shape; `422 credentials_required_for_endpoint_change` when `endpoint_url` is added or changed without the connection's stored credentials; `422 assistant_test_required` for OFF→ON or KB field change while ON |
 | `POST /api/assistant/knowledge/test` | same | `{"settings": <partial, optional>}` (+ the same write-only fields) | `200 {"ok", "test_id", "expires_at", "results": 3, "first_source": {"title", "url"}, "ms", "error"}`; `422 credentials_required_for_endpoint_change` as for the PUT (nothing is sent); audited `assistant.kb_test` |
 | `GET /api/assistant/usage` | (allowed while `assistant` OFF) | Query `month` (`YYYY-MM`, default current) | `UsageReport` |
 
@@ -7714,3 +7717,164 @@ it, a `PUT` of it is ignored like any unknown key, and a row of it stored by an 
 
 `ApplyTemplateResult` gains `truncated_tables: {oid: string; max_rows: number}[]` — always present, `[]` unless a
 table column had more rows than `snmp_template_table_max_rows`. Clients should show a warning when it is non-empty.
+
+## [1.10.0] Phase 4, part 1: shared AWS connections
+<a id="aws-connections-1-10"></a>
+
+Ported from the phase-4 contract of branch `phase4-0a` (PR #37, api.md "[4] Phase 4 contract"), trimmed to the
+connections and the assistant's AWS access; the flow-log sections come with part 2. Everything below is the
+phase4-0a text except where marked **[1.10.0]**; the full list of changes is architecture § 15.1.20. Connections are
+configuration, not a feature: no toggle, always available, admin and session only (`/api/aws/*` is barred for API
+tokens).
+
+### [4] Errors (connections part)
+| HTTP | code | When / `message` |
+|---|---|---|
+| 422 | `test_required` | `PATCH` of a credential field (anything but `name`) of a connection an ON configure-first consumer uses, or `POST …/default` while the assistant (ON) uses the default implicitly, without a valid `aws_connection` `test_id` (`details: [{"connection_id", "used_by": ["assistant"]}]`, **[1.10.0]** + `"reason": "implicit_default"` on the default switch). The 3b code `assistant_test_required` stays for the assistant. |
+| 422 | `credentials_required_for_endpoint_change` | **[1.10.0]** 1.9's rule on the connections and the assistant's endpoints (below, *Endpoint change re-entry*); `details: [{"loc": ["body", "<input>"], "msg"}]` with `<input>` ∈ `secret_access_key`, `session_token`, `certificate`, `csr` (`from_connection_id` on a certificate copy); field names only, never values; `certificate` is satisfied by `certificate_private_key` (the stored uploaded certificate's key, compared, never stored) |
+| 502 | `aws_assume_role_denied` | STS refused a hop; `details: [{"hop": 1, "from_arn": "…", "role_arn": "…", "action": "sts:SetSourceIdentity" \| "sts:TagSession" \| "sts:AssumeRole" \| null}]`; in a Test the step carries the `hints` |
+| 502 | `aws_assume_role_invalid` | STS rejected the request (role ARN, region disabled, duration) |
+| 422 | `key_mismatch` | (3b code) certificate upload in CSR mode that does not match the pending CSR's key; `details: [{"csr_subject", "csr_created_at", "cert_subject"}]` |
+| 409 | `aws_connection_unconfigured` | A consumer's connection is missing or incomplete |
+| 500 | `aws_write_refused` | **[1.10.0]** the transport's read-only allowlist refused a request (architecture § 15.1.18); nothing was sent |
+| 502 | `aws_throttled`, `aws_network`, `aws_auth_failed`, `aws_token_expired`, `aws_clock_skew` | as 3b, for any AWS service |
+
+```ts
+type TestResult = { ok: boolean; test_id: string | null; expires_at: string | null; steps: TestStep[];
+  warnings: string[]; error: { code: string; message: string } | null };
+```
+
+### [4] Shared AWS connections (admin, session only; always available — it is configuration)
+Implementation spec: [architecture § 15.1](architecture.md#spec-4-0a) (1.10.0: [§ 19](architecture.md#aws-1-10)). API tokens get `403` on `/api/aws/*` (as on
+`/api/assistant*`).
+```ts
+type AwsAccess = { mode: "direct" | "assume_role" | "ra_role"; role_arn: string | null; external_id: string | null };
+type AwsEndpointOverride = { service: "sts" | "rolesanywhere" /* later PRs add services */; region: string; url: string };
+type AwsCertInfo = /* 3b CertInfo */ { subject: string; issuer: string; serial_hex: string; not_before: string;
+  not_after: string; sha256: string; key_type: string; key_bits: number; chain: object[]; source: "uploaded" | "files";
+  uploaded_at: string | null; key_unreadable: boolean;
+  /* [4] */ subject_cn: string | null; issuer_cn: string | null; source_identity: string; warnings: string[] };
+type AwsCsrInfo = { subject: string; created_at: string; pem: string; key_unreadable: boolean };
+type AwsChainHop = { hop: 0 | 1; kind: "roles_anywhere" | "access_key" | "default_chain" | "assume_role" | "ra_role";
+  arn: string | null; account: string | null; expires_at: string | null; last_refresh: string | null };
+type AwsConnection = { id: number; name: string; is_default: boolean;
+  auth_mode: "roles_anywhere" | "access_key" | "default_chain"; region: string;
+  proxy_mode: "env" | "direct" | "custom"; proxy_url: string | null; endpoint_overrides: AwsEndpointOverride[];
+  /* mode fields, 3b secret rules */ access_key_id: string | null; secret_access_key: null; secret_access_key_set: boolean;
+  secret_access_key_unreadable: boolean; session_token: null; session_token_set: boolean;
+  session_token_unreadable: boolean; access_key_created_at: string | null;
+  ra_region: string | null; ra_trust_anchor_arn: string | null; ra_profile_arn: string | null;
+  ra_role_arn: string | null; ra_session_seconds: number;
+  certificate: AwsCertInfo | null; certificate_host_files: boolean; csr: AwsCsrInfo | null;
+  /* [1.10.0] read-only: where the stored certificate's key came from ("upload": uploaded with the certificate or copied
+     from such a connection; "csr": created on the server for a Generate CSR, never left it); null = no stored
+     certificate or an older row (unknown) */
+  certificate_key_source: "upload" | "csr" | null;
+  used_by: { kind: "assistant" /* later: "aws_account" | "flowlog_source" | "s3_backup" | "ha_dns" */;
+             id: number | null; name: string; access_mode: AwsAccess["mode"] }[];
+  chains: { consumer: string; hops: AwsChainHop[]; state: "ok" | "error" | "idle"; error_code: string | null }[];
+  last_test: { ok: boolean; at: string; by: string; error_code: string | null; account: string | null; arn: string | null } | null;
+  warnings: string[]; /* 4-0a: + "endpoint_unresolved" */ unresolved_hosts: string[];
+  created_at: string; updated_at: string };
+type AwsConnectionIn = Partial<Pick<AwsConnection, "name" | "auth_mode" | "region" | "proxy_mode" | "proxy_url"
+  | "endpoint_overrides" | "access_key_id" | "access_key_created_at" | "ra_region" | "ra_trust_anchor_arn"
+  | "ra_profile_arn" | "ra_role_arn" | "ra_session_seconds">> & {
+  secret_access_key?: string | null;   // null keep, "" clear, string replace (3b rule)
+  session_token?: string | null };
+type Hint = { code: string; text: string; values: Record<string, string> };
+type TestStep = { step: string; hop: 0 | 1 | null; ok: boolean; detail: string; ms: number; error_code: string | null;
+  hints: Hint[] };
+```
+Hint codes: `ra_trust_policy`, `ra_subject_cn`, `ra_issuer_cn`, `ra_profile_role`, `ra_untrusted_cert`,
+`ra_disabled`, `ra_revoked`, `set_source_identity`, `tag_session`, `caller_policy`, `trust_policy`, `external_id`,
+`scp`, `sts_region`, `role_arn_invalid`, `max_session`, `vpc_endpoint_or_proxy`, `cn_not_source_identity_safe`,
+and (4-0a implementation, additive) `model_access` on the assistant's `converse` step (texts and values:
+architecture § 15.1.7; implementation notes § 15.1.16). `TestResult` of these endpoints also carries
+`identity` / `hop_identity` (`{account, arn, user_id}` or null).
+
+| Method & path | Request | Response / errors |
+|---|---|---|
+| `GET /api/aws/connections` | — | `AwsConnection[]` (default first, then by name) |
+| `POST /api/aws/connections` | `AwsConnectionIn` with `name`, `auth_mode`, `region` required | `201 AwsConnection` (the first connection gets `is_default: true`); `422 validation_error` with `loc` per field (netguard message for URLs — a host resolving to a blocked address; a host that does not resolve now is accepted with the warning `endpoint_unresolved`; "the ARN appears twice — paste it once"); `409 conflict` duplicate name; audited `aws_connection.create` |
+| `GET /api/aws/connections/{id}` | — | `AwsConnection`; `404` |
+| `PATCH /api/aws/connections/{id}` | `AwsConnectionIn` + optional `test_id` | `AwsConnection`; `422 test_required` (`details: [{"connection_id", "used_by": ["assistant"]}]`) when a credential field (anything but `name`) changes while an ON configure-first consumer uses the connection and `test_id` is not a valid `aws_connection` test of the new values; audited `aws_connection.update` (changed field names; secrets as `*_set`) |
+| `DELETE /api/aws/connections/{id}` | — | `204`; `409 conflict` with `details: [{"used_by": [...]}]` while used, or `[{"reason": "default"}]` while it is the default and another connection exists; audited |
+| `POST /api/aws/connections/{id}/default` | optional `{"test_id", "secret_access_key", "session_token", "certificate_private_key"}` (the last three: confirmation only, § re-entry) | `AwsConnection[]`; `422 test_required` ("The assistant uses the default AWS connection: run a successful Test of this connection first", `details: [{"connection_id", "used_by": ["assistant"], "reason": "implicit_default"}]`) while an ON consumer uses the default implicitly (`connection_id: null`) and `test_id` is not a valid `aws_connection` test of this connection's values; audited `aws_connection.set_default` |
+| `POST /api/aws/connections/test` | `{"connection_id": 3 \| null, "connection": AwsConnectionIn \| null, "access": AwsAccess \| null}` — `connection_id: null` + `connection` = an unsaved form; both = a saved connection with unsaved edits; `access` adds the hop | `200 TestResult` (also when `ok` is false): steps `config`, `credentials`, `identity`, [`hop`, `hop_identity`]; without `access`, one hop per distinct access of the connection's current consumers. `test_id` (kind `aws_connection`) on success; `429 rate_limited` (10 per admin per 10 min, shared with the 3b tests); audited `aws_connection.test` |
+| `POST /api/aws/connections/{id}/policies` [1.10.0: was `GET` with a query] | `{"role_arn": str \| null, "external_id": str \| null}` (optional body: the hop to render; the ExternalId never travels in a URL; `GET` → `405`) | `{"base_trust_policy": object \| null, "hop_caller_policy": object \| null, "hop_trust_policy": object \| null, "notes": string[]}` — JSON rendered from the stored values: `aws:SourceArn` = the trust anchor ARN (once), `aws:PrincipalTag/x509Subject/CN` = the certificate's CN, `aws:PrincipalTag/x509Issuer/CN` = its issuer CN, hop trust policy with principal = `ra_role_arn` (or the key's user ARN from the last test), `sts:ExternalId`, `aws:SourceIdentity` = the certificate's source identity; null parts when values are missing (`notes` says which) |
+| `POST /api/aws/connections/{id}/cert` | `multipart`: `file` (PEM, DER, PKCS#12, PKCS#7 `.p7b`; ≤ 64 KiB), optional `key`, `password` | `AwsCertInfo`; while a CSR is pending and no key is uploaded, the CSR's key is used; `422 invalid_certificate`, `invalid_private_key`, `key_mismatch` (`details: [{"csr_subject", "csr_created_at", "cert_subject"}]` in CSR mode); `409 conflict` with host files; audited `aws_connection.cert_upload` |
+| `DELETE /api/aws/connections/{id}/cert` | — | `204`; `409 conflict` while an ON consumer uses this `roles_anywhere` connection; audited |
+| `POST /api/aws/connections/{id}/cert/csr` | `{"common_name", "key_type": "rsa" \| "ec", "key_size": null, "organization": null, "organizational_unit": null}` | `AwsCsrInfo` + `warnings` (`cn_not_source_identity_safe`); audited `aws_connection.csr_create` |
+| `GET /api/aws/connections/{id}/cert/csr` | — | `application/pkcs10` download (`netmonitor-<connection name slug>.csr`); `404` |
+| `DELETE /api/aws/connections/{id}/cert/csr` | — | `204`; audited |
+| `POST /api/aws/connections/{id}/cert/copy` | `{"from_connection_id": 1}` | `AwsConnection` (certificate, chain and key decrypted with the source AAD, encrypted with the target's); `422` when the source has no certificate or an unreadable key; audited `aws_connection.cert_copy` |
+| `POST /api/aws/external-id` | — | `{"external_id": "<32 characters [A-Za-z0-9]>"}` (nothing stored) |
+
+**Assistant endpoints (changed by 4-0a):**
+- `GET /api/assistant/settings` — the authentication fields of 1.4.x are **removed** (`auth_mode`, `access_key_id`,
+  `secret_access_key*`, `session_token*`, `access_key_created_at`, `ra_*`, `proxy_mode`, `proxy_url`,
+  `certificate`, `certificate_host_files`, `csr`); added `connection_id: number | null`, `access: AwsAccess`,
+  `connection: {id, name, auth_mode, is_default, account, arn, state} | null` (read-only). `warnings` keeps the
+  Bedrock warnings; certificate / key warnings move to the connection.
+- `PUT /api/assistant/settings` — accepts `connection_id` and `access` (validated as "Consumer access"); changing
+  either while the assistant is ON needs a `test_id` (`422 assistant_test_required`, unchanged code). A removed field
+  in the body → `422 validation_error`, `loc: ["body", "<field>"]`, message "moved to Settings → AWS".
+- `POST /api/assistant/test` — body `{"settings": partial}` may carry `connection_id` / `access`; the result's steps
+  are `config`, `credentials`, `identity`, [`hop`, `hop_identity`], `endpoint`, `converse` (each with `hop` and
+  `hints`); `via`, `endpoint_host`, `address_class` as 3b.
+- `/api/assistant/cert*` — **removed** (use `/api/aws/connections/{id}/cert*`).
+- `GET /api/assistant/status` gains `aws: {"connection_id", "connection_name", "access_mode", "hops": AwsChainHop[],
+  "last_error": {"code", "message", "at"} | null}`.
+- `POST /api/assistant/models`, `/api/assistant/knowledge*` use the assistant's chain; shapes unchanged.
+- **[1.10.0]** `PUT /api/assistant/settings`, `POST /api/assistant/test`, `POST /api/assistant/models` also accept
+  `secret_access_key` / `session_token` as **confirmation inputs** (never stored, never echoed; no longer "moved to
+  Settings → AWS"); the moved fields are `auth_mode`, `access_key_id`, `access_key_created_at`, `ra_region`,
+  `ra_endpoint_url`, `ra_trust_anchor_arn`, `ra_profile_arn`, `ra_role_arn`, `ra_session_seconds`, `proxy_mode`,
+  `proxy_url`.
+
+**Assistant settings shape after 1.10.0** (`GET`/`PUT /api/assistant/settings`; the frontend's *AWS access* block):
+`connection_id: number | null` (null = the default connection), `access: {mode: "direct" | "assume_role" |
+"ra_role", role_arn: string | null, external_id: string | null}`, `connection: {id, name, auth_mode, is_default,
+account, arn, state} | null` (read-only), plus the unchanged Bedrock fields `region`, `model_id`, `model_id_light`,
+`endpoint_url`, `control_endpoint_url`, `prompt_caching`, the data-sharing options, `prices`, `chat_models`,
+`last_test`, `warnings`, `enabled`, `state`.
+
+### [1.10.0] Endpoint change re-entry
+1.9's rule (`422 credentials_required_for_endpoint_change`) on the shared connections (architecture § 15.1.17):
+
+| Request | When | What to enter in the same request |
+|---|---|---|
+| `PATCH /api/aws/connections/{id}`; `POST /api/aws/connections/test` with `connection_id` + `connection` | an endpoint override or the custom proxy URL is added or changed (case and trailing slash ignored; removal free), or the auth mode switches back onto stored material while an endpoint (the connection's or its consumer's) is configured | `secret_access_key` (and `session_token` when stored: the value, or `""` to clear); `certificate`: `certificate_private_key` (in the PATCH body / in the draft `connection` of the test), or delete, save, upload again; `csr`: delete, save, generate again |
+| `PUT /api/assistant/settings`, `POST /api/assistant/test`, `POST /api/assistant/models` | `endpoint_url` / `control_endpoint_url` added or changed, or `connection_id` moves the assistant onto other material (another secret / key) while it has endpoints | the connection's `secret_access_key` (and `session_token`) — **must equal** the stored value; `certificate`: `certificate_private_key` — **must be** the stored key (or delete it on *Settings → AWS*, save, upload again); `csr`: delete it, save, generate again |
+| `PUT /api/assistant/knowledge`, `POST /api/assistant/knowledge/test` | the KB `endpoint_url` added or changed | as the row above (1.9 behaviour) |
+| `POST /api/aws/connections/{id}/default` | the assistant uses the default implicitly, has endpoints, and this connection's material differs | as the row above, in the body |
+| `POST /api/aws/connections/{id}/cert/copy` | the target or its consumer uses an endpoint / proxy the source was not saved with | refused (`from_connection_id`): upload the certificate instead |
+
+**Proof of possession of an uploaded certificate (owner decision, 1.10.0).** Wherever `certificate` is listed, the
+request may carry `certificate_private_key`: the private key of the stored uploaded certificate (`ra_key_enc`) as PEM
+(PKCS#8, or PKCS#1 / SEC1; whitespace and line endings ignored; at most 16384 characters). The server parses it and
+compares the key material (canonical PKCS#8 DER, constant time) with the stored key; an encrypted, unreadable or
+other key is no match (`422 credentials_required_for_endpoint_change`, `certificate`, same message). The key is a
+confirmation input only: never stored (the connection row and its ciphertext are unchanged), logged, returned,
+audited or put in events or error details (field names only). It replaces delete-and-upload-again, so e.g. an ON
+assistant with its own Bedrock endpoint moves onto a Roles Anywhere connection in one step (Test and Save each carry
+the key). A pending CSR (`ra_csr_key_enc`) and a certificate issued for one keep the old rule: their key was created
+on the server and never left it, so nobody can prove possession — delete, save, generate a new CSR (or upload a
+certificate with its key). The connection records the key's origin (`settings.ra_key_source`, shown read-only as
+`certificate_key_source`): for `"csr"` the `certificate` detail `msg` says the key never left the server and asks
+for delete, save, a new CSR (no key offer; a key sent anyway never matches); for `"upload"` and for `null` (older
+rows, unknown) it offers the private key as above. Host certificate files (`NETMON_AWS_RA_*_FILE`) are not stored
+material.
+
+`default_chain` is never blocked; audited with hosts only: `aws_connection.endpoint_override_change` (override / proxy
+change, switch into `default_chain` with endpoints), `aws_connection.endpoint_probe` (a Test with overrides), and
+1.9's `assistant.endpoint_override_change` / `assistant.endpoint_probe` for the assistant's own endpoints.
+
+### [4] Audit actions (connections part)
+`aws_connection.create|update|delete|set_default|test|cert_upload|cert_delete|cert_copy|csr_create|csr_delete`
+(details: name, mode, role ARNs, changed field names — never ExternalId values or secrets; secrets as `*_set`),
+**[1.10.0]** `aws_connection.endpoint_override_change`, `aws_connection.endpoint_probe` (hosts only, reason
+`default_chain_endpoint_override`). The assistant's settings rows show `access.external_id_set`, never the value.
+
+### [4] Assistant AWS tool
+`list_aws_connections` **[1.10.0]** (row in the [3b] tools table): read-only, admins only.

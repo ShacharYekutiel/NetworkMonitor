@@ -42,6 +42,33 @@ pytest_plugins = [
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
 __import__("netmon.services.dependencies", fromlist=["x"]).CASCADE_DEBOUNCE_S = 0.02
+
+
+def migration_head() -> str:
+    """[4] The migration head of this tree (phase-4 revision numbers are re-assigned at merge
+    time, so no test writes a number down)."""
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    head = ScriptDirectory.from_config(_alembic_config()).get_current_head()
+    assert head is not None
+    return str(head)
+
+
+def revision_of(placeholder: str) -> tuple[str, str]:
+    """[4] `(revision, down_revision)` of the phase-4 migration whose module declares
+    `PLACEHOLDER = placeholder` (e.g. "P4-1")."""
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    for rev in ScriptDirectory.from_config(_alembic_config()).walk_revisions():
+        if getattr(rev.module, "PLACEHOLDER", None) == placeholder:
+            return str(rev.revision), str(rev.down_revision)
+    raise LookupError(placeholder)
+
+
 requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
 TABLES = (
@@ -74,7 +101,8 @@ TABLES = (
     "revoked_sessions, "  # [1.4.1]
     "user_sessions, "  # [premium] signed-in browsers (migration 0014)
     # [profiles] connection profiles (assignments also cascade with groups / devices)
-    "connection_profile_assignments, connection_profiles"
+    "connection_profile_assignments, connection_profiles, "
+    "aws_connections"  # [4] PR 4-0a (1.10.0)
 )
 
 
@@ -318,6 +346,10 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()
+    rt.aws.invalidate()  # [4] credential chains of the removed connections
+    rt.aws.tests.clear()
+    if rt.assistant is not None:
+        rt.assistant.view = None
     rt.clock.set_offset(0)
     if rt.maintenance is not None:
         rt.maintenance.reset_state()
@@ -379,3 +411,22 @@ async def make_sensor(
     )
     assert r.status_code == 201, r.text
     return r.json()
+
+
+@pytest.fixture
+async def fresh_db() -> AsyncIterator[tuple[str, Any]]:
+    """[4] An empty database of its own (url, engine); migrate it to the revision a test needs."""
+    from netmon.db.engine import make_engine
+
+    assert TEST_DATABASE_URL
+    name = f"netmon_test_gate_{secrets.token_hex(3)}"
+    admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    await admin.execute(f'CREATE DATABASE "{name}"')
+    url = db_url_for(name)
+    engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+    try:
+        yield url, engine
+    finally:
+        await engine.dispose()
+        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await admin.close()

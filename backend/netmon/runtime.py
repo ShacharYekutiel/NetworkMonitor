@@ -104,6 +104,10 @@ class Runtime:
         self.telegram_pollers: Any = None
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
+        # [4] shared AWS credential chains + configure-first test ids (netmon.aws.credcache)
+        from netmon.aws.credcache import AwsRuntime
+
+        self.aws: Any = AwsRuntime(self)
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
@@ -473,6 +477,8 @@ class Runtime:
                 await asyncio.wait_for(self.operations.stop(), OPERATIONS_STOP_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 - the next start's sweep marks the rest
                 log.warning("Stopping the operations service failed: %s", type(exc).__name__)
+        with contextlib.suppress(Exception):
+            await self.aws.aclose()  # [4] credential chains and their HTTP clients
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:

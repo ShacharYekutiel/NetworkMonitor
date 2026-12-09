@@ -5,13 +5,21 @@ Stored rows: `assistant` (connection and data-sharing object), `assistant_kb` (K
 object) and the scalar keys of `SCALAR_DEFAULTS` (registered in
 `netmon.services.settings.DEFAULTS`, so they appear in `GET/PUT /api/settings`). The two
 objects are never part of `GET /api/settings`; they are served by `/api/assistant/settings`
-and `/api/assistant/knowledge` (secrets write-only)."""
+and `/api/assistant/knowledge` (secrets write-only).
+
+[4] PR 4-0a: the AWS authentication moved to the shared AWS connections (`netmon.aws`). The
+`assistant` object gains `connection_id` (null = the default connection) and `access`; its
+1.4.x authentication keys stay in the row (mirrored from the `aad_scope = 'assistant'`
+connection for a container rollback, `netmon.aws.connections.sync_legacy`) and are no longer
+read by the app. The 1.4.x helpers below (`merge`, `field_errors`, `required_errors`,
+`connection_hash`) keep their 1.4.x meaning (the "1.4.x reader" of the rollback tests); the
+4-0a settings use `merge_settings`, `settings_field_errors`, `settings_required_errors`,
+`assistant_hash`."""
 
 from __future__ import annotations
 
 import copy
 import hashlib
-import hmac
 import ipaddress
 import json
 import os
@@ -19,8 +27,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from netmon.aws import endpoints as _endpoints
 from netmon.services import crypto
-from netmon.util import netguard
 
 AAD_SECRET_ACCESS_KEY = b"assistant.secret_access_key"
 AAD_SESSION_TOKEN = b"assistant.session_token"
@@ -80,6 +88,9 @@ DEFAULT_ASSISTANT: dict[str, Any] = {
     # [3b owner] models offered in the chat composer: [{"id", "label"|null}] (≤ 8);
     # [] = the main model (+ the light model when set). Not a connection field (no new test).
     "chat_models": [],
+    # [4] shared AWS connection + access (architecture § 15.1.1)
+    "connection_id": None,
+    "access": {"mode": "direct", "role_arn": None, "external_id": None},
 }
 
 DEFAULT_KB: dict[str, Any] = {
@@ -155,7 +166,7 @@ WRITABLE_FIELDS = (
 )
 KB_WRITABLE_FIELDS = (*KB_CONNECTION_FIELDS, "description")
 
-REGION_RE = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
+REGION_RE = _endpoints.REGION_RE
 MODEL_RE = re.compile(r"^[A-Za-z0-9.:/_-]{1,256}$")
 CHAT_MODELS_MAX = 8
 CHAT_MODEL_LABEL_MAX = 60
@@ -303,42 +314,14 @@ def merge_kb(stored: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- validation (pure)
 def endpoint_error(url: str | None, *, test_mode: bool) -> str | None:
-    """`https://host[:port]` only (no path, query or user info); `http://` only in test mode."""
-    if url is None or url == "":
-        return None
-    try:
-        parts = urlsplit(url)
-        _ = parts.port
-    except ValueError:
-        return "invalid URL"
-    if parts.scheme not in ("https", "http") or not parts.hostname:
-        return "must be https://host"
-    if parts.scheme == "http" and not test_mode:
-        return "must use https://"
-    if parts.username or parts.password:
-        return "must not contain credentials"
-    if parts.path not in ("", "/") or parts.query or parts.fragment:
-        return "must not contain a path"
-    # SSRF: block loopback (except in test mode), link-local / cloud-metadata, unspecified
-    # and multicast targets. Ordinary private VPC-endpoint IPs stay allowed.
-    return netguard.blocked_endpoint_host(parts.hostname, allow_loopback=test_mode)
+    """`https://host[:port]` only (no path, query or user info); `http://` only in test mode
+    ([4] moved to `netmon.aws.endpoints.endpoint_error`). The assistant's own Bedrock / KB URLs
+    keep the 1.4.x save-time DNS lookup (netguard's default resolver)."""
+    return _endpoints.endpoint_error(url, test_mode=test_mode, resolver=None)
 
 
 def proxy_error(url: str | None, *, test_mode: bool = False) -> str | None:
-    if not url:
-        return "required for proxy mode custom"
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return "invalid URL"
-    if parts.scheme not in ("http", "https") or not parts.hostname or port is None:
-        return "must be http(s)://host:port"
-    if parts.username or parts.password:
-        return "credentials in the proxy URL are not supported"
-    if parts.path not in ("", "/"):
-        return "must not contain a path"
-    return netguard.blocked_endpoint_host(parts.hostname, allow_loopback=test_mode)
+    return _endpoints.proxy_error(url, test_mode=test_mode, resolver=None)
 
 
 def cidr_error(values: list[str]) -> str | None:
@@ -541,27 +524,11 @@ def kb_field_errors(kb: dict[str, Any], *, test_mode: bool) -> list[dict[str, An
     return errs
 
 
-# ---------------------------------------------------------------- endpoint change re-entry (pure)
+# ---------------------------------------------------------------- endpoint change re-entry
+# [1.10.0] the rule moved to `netmon.aws.reentry` (the credentials live on the AWS connections);
+# the pure helpers below serve the default_chain audit of the assistant's own endpoints.
 REENTRY_CODE = "credentials_required_for_endpoint_change"
 ENDPOINT_FIELDS = ("endpoint_url", "control_endpoint_url", "ra_endpoint_url")
-# Stored credential material per auth mode, and the input that re-enters it. Requests signed
-# with it (Bedrock calls, Roles Anywhere `CreateSession`, KB `Retrieve`) and the session token
-# reach the endpoint, and a signed request can be replayed to AWS within its validity window.
-# `certificate` / `csr` cannot travel in a PUT: delete, save the endpoint change, upload again.
-REENTRY_MATERIAL: dict[str, tuple[tuple[str, str], ...]] = {
-    "access_key": (
-        ("secret_access_key_enc", "secret_access_key"),
-        ("session_token_enc", "session_token"),
-    ),
-    "roles_anywhere": (("ra_key_enc", "certificate"), ("ra_csr_key_enc", "csr")),
-}
-REENTRY_MSG = {
-    "secret_access_key": "enter the secret access key again",
-    "session_token": "enter the session token again (or clear it)",
-    "certificate": "delete the stored certificate, save the endpoint change, then upload the "
-    "certificate and its key again",
-    "csr": "delete the pending CSR, save the endpoint change, then generate a new CSR",
-}
 
 
 def endpoint_urls(cfg: dict[str, Any], kb: dict[str, Any] | None = None) -> dict[str, str]:
@@ -570,82 +537,6 @@ def endpoint_urls(cfg: dict[str, Any], kb: dict[str, Any] | None = None) -> dict
     out = {f: str(cfg[f]).strip().rstrip("/").lower() for f in ENDPOINT_FIELDS if cfg.get(f)}
     if kb and kb.get("endpoint_url"):
         out["kb.endpoint_url"] = str(kb["endpoint_url"]).strip().rstrip("/").lower()
-    return out
-
-
-def endpoints_changed(before: dict[str, str], after: dict[str, str]) -> bool:
-    """An override was added or its URL changed (a removed one, back to AWS, is no change)."""
-    return any(before.get(k) != url for k, url in after.items())
-
-
-def stored_credentials(cfg: dict[str, Any], *, host_files: bool = False) -> list[str]:
-    """Input names of the stored material the auth mode of `cfg` uses (host certificate files
-    take precedence over the upload and are not stored material)."""
-    if cfg.get("auth_mode") == "roles_anywhere" and host_files:
-        return []
-    pairs = REENTRY_MATERIAL.get(str(cfg.get("auth_mode")), ())
-    return [name for stored, name in pairs if cfg.get(stored)]
-
-
-def reentry_required(
-    before: dict[str, Any],
-    after: dict[str, Any],
-    fields: dict[str, Any],
-    *,
-    kb: dict[str, Any] | None = None,
-    host_files: bool = False,
-) -> list[str]:
-    """Owner decision: stored credentials are never used against an endpoint URL that was not
-    saved with them. `before` = stored settings, `after` = with this request's `fields`
-    merged, `kb` = the stored Knowledge Base settings. Returns the inputs to enter again in
-    the same request (empty = allowed):
-
-    - an endpoint URL is added or changed and stored material the new auth mode uses is not
-      entered in this request; or
-    - the auth mode changes so that stored material it did not use before is now used while
-      any endpoint override (KB included) is configured (switching away and back).
-
-    Removing overrides only, and `default_chain`, never need re-entry."""
-    changed = endpoints_changed(endpoint_urls(before), endpoint_urls(after))
-    has_overrides = bool(endpoint_urls(after, kb))
-    used_before = set(stored_credentials(before, host_files=host_files))
-    out: list[str] = []
-    for name in stored_credentials(after, host_files=host_files):
-        if fields.get(name) is not None:  # entered (or cleared) in this request
-            continue
-        if changed or (name not in used_before and has_overrides):
-            out.append(name)
-    return out
-
-
-def kb_reentry_required(
-    before: dict[str, Any],
-    after: dict[str, Any],
-    cfg: dict[str, Any],
-    fields: dict[str, Any],
-    secret_key: str,
-    *,
-    host_files: bool = False,
-) -> list[str]:
-    """The Knowledge Base `endpoint_url` receives `Retrieve` calls signed with the assistant
-    connection's credentials. An added or changed KB endpoint needs that material entered
-    again in the same request; the KB has no credentials of its own, so an entered secret /
-    session token must equal the stored one (compared in constant time)."""
-    if not endpoints_changed(endpoint_urls({}, before), endpoint_urls({}, after)):
-        return []
-    out: list[str] = []
-    for name in stored_credentials(cfg, host_files=host_files):
-        given = fields.get(name)
-        if name not in SECRET_INPUTS or not given:
-            out.append(name)
-            continue
-        stored_field, aad = SECRET_INPUTS[name]
-        try:
-            plain = decrypt_opt(secret_key, cfg.get(stored_field), aad) or ""
-        except Unreadable:
-            plain = ""
-        if not plain or not hmac.compare_digest(plain.encode(), str(given).encode()):
-            out.append(name)
     return out
 
 
@@ -755,10 +646,6 @@ def default_chain_probe_changes(
     return out
 
 
-def reentry_details(missing: list[str]) -> list[dict[str, Any]]:
-    return [{"loc": ["body", f], "msg": REENTRY_MSG[f]} for f in missing]
-
-
 # ---------------------------------------------------------------- endpoints (pure)
 def runtime_endpoint(cfg: dict[str, Any]) -> str:
     url = cfg.get("endpoint_url")
@@ -799,3 +686,103 @@ def kb_endpoint(kb: dict[str, Any], cfg: dict[str, Any]) -> str:
 def prices_set(prices: dict[str, Any] | None) -> bool:
     p = prices or {}
     return p.get("input_per_mtok") is not None and p.get("output_per_mtok") is not None
+
+
+# ---------------------------------------------------------------- [4] 4-0a settings shape
+# the Bedrock connection fields of the assistant (test binding)
+BEDROCK_FIELDS = (
+    "region",
+    "model_id",
+    "model_id_light",
+    "endpoint_url",
+    "control_endpoint_url",
+    "prompt_caching",
+)
+# 1.4.x fields that moved to Settings → AWS (a PUT carrying one → 422 "moved to Settings → AWS")
+MOVED_FIELDS = (
+    "auth_mode",
+    "access_key_id",
+    "access_key_created_at",
+    "ra_region",
+    "ra_endpoint_url",
+    "ra_trust_anchor_arn",
+    "ra_profile_arn",
+    "ra_role_arn",
+    "ra_session_seconds",
+    "proxy_mode",
+    "proxy_url",
+)
+MOVED_MESSAGE = "moved to Settings → AWS"
+SETTINGS_WRITABLE = (
+    *BEDROCK_FIELDS,
+    "connection_id",
+    "access",
+    "send_config_excerpts",
+    "redact_internal_ips",
+    "internal_cidrs",
+    "chat_redact_ips",
+    "prices",
+    "chat_models",
+)
+
+
+def merge_settings(stored: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """[4] Merge the 4-0a writable fields over the stored object."""
+    out = copy.deepcopy(stored)
+    for key, value in fields.items():
+        if key == "prices" and isinstance(value, dict):
+            out["prices"] = {**out.get("prices", {}), **value}
+        elif key in SETTINGS_WRITABLE:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def settings_field_errors(cfg: dict[str, Any], *, test_mode: bool) -> list[dict[str, Any]]:
+    """[4] Syntax errors of the Bedrock / data-sharing fields (no authentication fields)."""
+    errs: list[dict[str, Any]] = []
+
+    def bad(field: str, msg: str) -> None:
+        errs.append({"loc": ["body", field], "msg": msg})
+
+    if cfg.get("region") and not REGION_RE.match(cfg["region"]):
+        bad("region", "invalid AWS region")
+    for f in ("model_id", "model_id_light"):
+        if cfg.get(f) and not MODEL_RE.match(cfg[f]):
+            bad(f, "invalid model / inference profile id")
+    for f in ("endpoint_url", "control_endpoint_url"):
+        e = endpoint_error(cfg.get(f), test_mode=test_mode)
+        if e:
+            bad(f, e)
+    cid = cfg.get("connection_id")
+    if cid is not None and (not isinstance(cid, int) or isinstance(cid, bool) or cid < 1):
+        bad("connection_id", "must be a connection id or null")
+    e = cidr_error(list(cfg.get("internal_cidrs") or []))
+    if e:
+        bad("internal_cidrs", e)
+    e = chat_models_error(cfg.get("chat_models"))
+    if e:
+        bad("chat_models", e)
+    return errs
+
+
+def settings_required_errors(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    errs = []
+    for f in ("region", "model_id"):
+        if not cfg.get(f):
+            errs.append({"loc": ["body", f], "msg": "required"})
+    return errs
+
+
+def assistant_hash(cfg: dict[str, Any], conn_id: int | None, conn_hash: str | None) -> str:
+    """[4] Test binding of the assistant (data-model "`assistant` settings object after P4-1"):
+    the Bedrock fields, the resolved connection id, its `connection_hash`, the access (the
+    ExternalId as SHA-256)."""
+    access = cfg.get("access") if isinstance(cfg.get("access"), dict) else {}
+    data = {f: cfg.get(f) for f in BEDROCK_FIELDS}
+    data["connection_id"] = conn_id
+    data["connection_hash"] = conn_hash
+    data["access_mode"] = access.get("mode") or "direct"
+    data["access_role_arn"] = access.get("role_arn") or None
+    data["access_external_id"] = _sha(access.get("external_id") or None)
+    blob = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()

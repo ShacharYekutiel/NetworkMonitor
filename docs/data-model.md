@@ -6660,7 +6660,7 @@ integration of `infra` into `ops`, after the infra chain `0031`–`0041` (file n
 this paragraph). Lineage markers (`netmon.db.migrate.LINEAGE_MARKERS`, slug `operations`): the tables `operations`,
 `operation_failures`, `operation_results` and `discovery_profiles.configured_by` / `reports.configured_by` exist
 exactly when the recorded revision reaches `0042`, so an ops test database stamped `0031` is refused at start-up
-(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` follows as `0043`. The id is the only place the number appears in the
+(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` takes the next free number (1.10.0 takes `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so the flow-log sources take the next free one when they land). The id is the only place the number appears in the
 file; nothing else (tests, code) refers to it.
 
 `upgrade()` (idempotent; plain SQL, the same in both database modes):
@@ -7889,7 +7889,7 @@ find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards"
 
 **Renumbered at the 1.8.1 merge** (main's head `0030_dropped_sources`, after `0028_security_181` and
 `0029_config_mask_rev`): every infra migration +3, `0031_infra_teams` revises `0030`. Chain now:
-`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; S8 then adds `0043_infra_custom_scripts`, `down_revision = "0042"`). Infra databases are throw-away
+`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; 1.10.0 adds `0043_aws_connections` and `0044_aws_inventory`; the flow-log sources and S8's `infra_custom_scripts` take the next free numbers in the order they land). Infra databases are throw-away
 (docs/dev/infra-team.md § Migrations): a database stamped with an old provisional number is recreated, never
 migrated in place. Start-up refuses it: `netmon.db.migrate.lineage_mismatch` compares the recorded revision with
 schema markers (`config_versions.mask_rev` ↔ `0029_config_mask_rev`, `ingest_dropped_sources` ↔
@@ -9565,9 +9565,9 @@ As architecture § IT.13.10: entity types `custom_script_file` (id, path) and `s
 never hold a secret value: secret `args` items appear as `{"name", "type": "secret", "pass", "value": "***"}`, and
 `redact()` runs on top. Content of a script is never audited (only `path` + `sha256` of a view).
 
-## [infra-S8] Migration (`0043_infra_custom_scripts`, provisional)
+## [infra-S8] Migration (`infra_custom_scripts`, provisional: the next free number)
 
-`revision = "0043"`, `down_revision = "0042"` (after `0042_operations`, 1.9.0 integration; `revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
+`revision` / `down_revision` provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
 
 **Upgrade:**
 1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
@@ -9584,8 +9584,129 @@ never hold a secret value: secret `args` items appear as `{"name", "type": "secr
    in Settings › Custom scripts first")` **before anything is changed**. Never deleted by the migration.
 2. **`custom_script_runner` events (history) → deleted**, explicitly, as `0036` does for `infra_vendor_event`:
    `DELETE FROM events WHERE kind = 'custom_script_runner'`; the exact row count is **printed and logged**
-   (`log.warning("0043_infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
+   (`log.warning("infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
 3. Drop the three tables; re-add both CHECKs without the new values (`NOT VALID`, then `VALIDATE`).
 Test `tests/test_infra_migration_scripts.py`: up / down / up in both modes; downgrade with one sensor → refused, the
 message carries the count, sensor and events untouched; downgrade with no sensor and 3 runner events → succeeds, the
 log line says 3, no such event left; `test_sensor_types_check.py` green. ORM: `models/infra_scripts.py`.
+
+# **[1.10.0]** Phase 4, part 1: shared AWS connections
+<a id="aws-connections-1-10"></a>
+
+Ported from the phase-4 data model of branch `phase4-0a` (PR #37, "[4] Phase 4 additions"), trimmed to the
+connections; the cloud / flow-log tables come with part 2. The text below is phase4-0a's; read "1.4.x" as **1.9.0**
+(the release the legacy mirror serves for a container rollback). Changes against the PR: architecture § 15.1.20.
+
+## [4] Enum changes (connections part)
+| Name | Values |
+|---|---|
+| **[4]** `aws_auth_mode` | `roles_anywhere`, `access_key`, `default_chain` |
+| **[4]** `aws_access_mode` | `direct`, `assume_role`, `ra_role` |
+
+No feature toggle and no settings key (a connection is configuration).
+
+## [4] AWS connections (migration P4-1 = `0043_aws_connections`)
+
+Implementation spec: [architecture § 15.1](architecture.md#spec-4-0a) (1.10.0: [§ 19](architecture.md#aws-1-10)). Partition `aws` only; one hop per consumer.
+
+### `aws_connections`
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | PK identity |
+| name | varchar(64) | NOT NULL UNIQUE; 1–64 printable characters, trimmed |
+| is_default | boolean | NOT NULL DEFAULT false; partial unique index `aws_connections_one_default ON (is_default) WHERE is_default` |
+| auth_mode | text | NOT NULL CHECK in aws_auth_mode |
+| region | varchar(32) | NOT NULL — 3b `REGION_RE`; the STS region and the default Roles Anywhere region |
+| proxy_mode | text | NOT NULL DEFAULT 'env' CHECK in (`env`, `direct`, `custom`) |
+| proxy_url | varchar(512) | NULL — required for `custom`; 3b `proxy_error` rules (http(s)://host:port, no credentials, netguard) |
+| endpoint_overrides | jsonb | NOT NULL DEFAULT '[]' — `[{"service": "sts", "region": "il-central-1", "url": "https://vpce-0abc-xyz.sts.il-central-1.vpce.amazonaws.com"}]`; ≤ 40 rows; unique (service, region); `service` in the registered list (4-0a: `sts`, `rolesanywhere`; later PRs add `ec2`, `directconnect`, `logs`, `monitoring`, `s3`, `route53`, `sns`); `region` matches `REGION_RE`; `url` passes the 3b `endpoint_error` (https://host[:port], no path / query / credentials, netguard) |
+| settings | jsonb | NOT NULL DEFAULT '{}' — the mode's fields, same names and rules as the 3b `assistant` object: `access_key_id`, `secret_access_key_enc`, `session_token_enc`, `access_key_created_at`, `ra_region` (null = `region`), `ra_trust_anchor_arn`, `ra_profile_arn`, `ra_role_arn`, `ra_session_seconds` (900–43200, default 3600), `ra_cert_pem`, `ra_chain_pem`, `ra_key_enc`, `ra_cert_uploaded_at`, **[1.10.0]** `ra_key_source` (`"upload"` \| `"csr"` \| null = unknown: where the stored certificate's key came from; set when the certificate is stored, copied with it, cleared with it; not a secret, no migration), `ra_csr_pem`, `ra_csr_key_enc`, `ra_csr_subject`, `ra_csr_created_at` |
+| aad_scope | varchar(48) | NOT NULL — `assistant` for the row created by P4-1; `aws.conn.<16 hex>` for every other row (generated at create, never changed) |
+| last_test | jsonb | NULL — `{"ok", "at", "by", "error_code", "account", "arn"}` |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+- **Secrets**: AES-GCM (`services/crypto.py`) with AAD `f"{aad_scope}.{field}".encode()`, `field` ∈
+  `secret_access_key`, `session_token`, `ra_key`, `ra_csr_key`. For `aad_scope = 'assistant'` these are exactly the
+  1.4.x AADs (`AAD_SECRET_ACCESS_KEY` … in `assistant/config.py`), so P4-1 copies ciphertexts verbatim.
+- **Validation** (pure `aws.connections.field_errors` / `required_errors`): the 3b rules for the mode's fields
+  (`TRUST_ANCHOR_RE`, `PROFILE_RE`, `ROLE_RE` narrowed to `arn:aws:`; `ACCESS_KEY_RE`; session token ≤ 4096); an ARN
+  value containing `arn:` twice → "the ARN appears twice — paste it once"; required fields per mode as 3b
+  `required_errors` (without the Bedrock `model_id`).
+- **Host certificate files** (`NETMON_AWS_RA_CERT_FILE`, `…_KEY_FILE`, `…_CHAIN_FILE`, 3b) apply to the **default**
+  connection only, when it is `roles_anywhere`; certificate upload / CSR on that connection then answer `409
+  conflict` (as 3b).
+- `connection_hash(view)` (pure, test binding and cache key) = SHA-256 of the canonical JSON of `auth_mode`, `region`,
+  `proxy_mode`, `proxy_url`, `endpoint_overrides` (sorted), the non-secret `settings` fields, and SHA-256 of each
+  secret / certificate / chain / key (3b `connection_hash` method).
+- **Delete**: `409 conflict` while a consumer references it (explicitly, or implicitly through `connection_id: null`
+  while it is the default — for the assistant only while it is ON or has a model configured, architecture
+  § 15.1.16), or while it is the default and another connection exists. Deleting the last connection
+  is allowed when nothing uses it.
+
+### Consumer access (the same shape everywhere)
+`connection_id integer NULL` (FK `aws_connections.id` ON DELETE RESTRICT where it is a column; null = the default
+connection) and `access jsonb NOT NULL DEFAULT '{"mode": "direct"}'` = `{"mode": aws_access_mode, "role_arn": str |
+null, "external_id": str | null}`.
+- `assume_role`: `role_arn` required (`^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,512}$`); `external_id` optional,
+  2–1224 characters of `[\w+=,.@:/-]`.
+- `ra_role`: `role_arn` required, the connection must be `roles_anywhere`, the role's account must equal the
+  profile ARN's account (`422` "must be in the profile's account"); `external_id` must be null.
+- `direct`: `role_arn` and `external_id` null.
+- `external_id` is stored in clear (it is not a secret in the AWS model), returned to admins, never written to audit
+  rows or logs (audit shows `external_id_set: true`).
+- Stored in: the settings object `assistant` (4-0a); later `aws_accounts`, `aws_flowlog_sources` (columns),
+  `s3_backup`, `ha.dns` (keys).
+
+### `assistant` settings object (3b) after P4-1
+- Gains `"connection_id": <id> | null` and `"access": {"mode": "direct", "role_arn": null, "external_id": null}`.
+- `region` (Bedrock region), `model_id*`, `endpoint_url`, `control_endpoint_url`, `prompt_caching`, the
+  data-sharing options, `prices`, `chat_models`, `last_test` are unchanged.
+- **Legacy authentication keys** (`auth_mode`, `access_key_id`, `secret_access_key_enc`, `session_token_enc`,
+  `access_key_created_at`, every `ra_*` incl. `ra_endpoint_url`, `proxy_mode`, `proxy_url`) stay in the row, are no
+  longer read by the app, and are **mirrored** from the `aad_scope = 'assistant'` connection while the assistant uses
+  it with access `direct` (architecture § 15.1.4). Dropped by the first migration of the release after phase 4.
+- `connection_hash` of the assistant (test binding): SHA-256 over `region`, `model_id`, `model_id_light`,
+  `endpoint_url`, `control_endpoint_url`, `prompt_caching`, the resolved connection id, that connection's
+  `connection_hash`, `access.mode`, `access.role_arn` and SHA-256 of `access.external_id`.
+- `assistant_kb` is unchanged (the Knowledge Base uses the assistant's chain).
+
+### Pure vectors (`aws.credcache.chain_key`, `aws.sts.session_name`, `aws.errors.map_sts`, `aws.errors.hints_for`, `aws.certs.source_identity`)
+- Chain key: connection 1 (hash `h1`), access `direct` → `(1, "h1", "direct", None, None)`; access `{assume_role,
+  arn:aws:iam::222222222222:role/netmon-bedrock, "ext"}` → `(1, "h1", "assume_role", "arn:…:role/netmon-bedrock",
+  sha256("ext"))`; after a save of connection 1 (hash `h2`) both keys change.
+- `session_name("assistant")` → `netmon-assistant`; with `NETMON_NODE_NAME=office 1` → `netmon-assistant-office-1`;
+  a 70-character result is cut to 64.
+- `source_identity`: CN `netmonitor.example.net` → `CN=netmonitor.example.net`; a CN of 62 characters → the CN
+  itself; no CN, serial 291 → `ID=0123`; CN `NetMonitor Server` → `CN=NetMonitor Server` + warning
+  `cn_not_source_identity_safe`.
+- `map_sts` (HTTP 403, `<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>User:
+  arn:aws:sts::111111111111:assumed-role/netmon-base/1f71c5 is not authorized to perform: sts:SetSourceIdentity on
+  resource: arn:aws:iam::222222222222:role/netmon-bedrock</Message></Error></ErrorResponse>`) →
+  `aws_assume_role_denied`, `details[0] = {"hop": 1, "from_arn": "arn:aws:sts::111111111111:assumed-role/netmon-base/1f71c5",
+  "role_arn": "arn:aws:iam::222222222222:role/netmon-bedrock", "action": "sts:SetSourceIdentity"}`.
+- `hints_for`: action `sts:SetSourceIdentity` → `["set_source_identity"]`; `sts:TagSession` → `["tag_session"]`;
+  `sts:AssumeRole` with a Roles Anywhere base → `["caller_policy", "trust_policy", "external_id",
+  "set_source_identity", "scp"]`; the same with an access-key base → without `set_source_identity`;
+  `RegionDisabledException` → `["sts_region"]`; `CreateSession` 403 "Unable to assume role" →
+  `["ra_trust_policy", "ra_subject_cn", "ra_issuer_cn", "ra_profile_role"]` with `values` `{trust_anchor_arn,
+  cert_cn, issuer_cn, profile_arn, role_arn}` taken from the connection and its certificate; "Untrusted signing
+  certificate" → `["ra_untrusted_cert"]`; an `httpx.ConnectError` to `sts.il-central-1.amazonaws.com` →
+  `["vpc_endpoint_or_proxy"]` with `values.host`.
+- `awsxml` refuses `<!DOCTYPE` and `<!ENTITY` (→ `aws_network` "invalid response") and inputs over the size cap.
+
+## [1.10.0] Migration `0043_aws_connections`
+- `revision = "0043"`, `down_revision = "0042"` (1.9.0's `0042_operations`); placeholder `PLACEHOLDER = "P4-1"`
+  (tests find it by placeholder). It was `0013_phase4_aws_connections` on `0012` on the phase4-0a branch.
+- Upgrade: the table, the partial unique index, and — when the 1.9.0 `assistant` row holds authentication values —
+  "Default" (`aad_scope = 'assistant'`, ciphertexts copied verbatim, `connection_id` / `access` set on the
+  assistant). Plain SQL, idempotent, both database modes (a plain table; never a hypertable). No `secret.key` needed.
+- Downgrade: refused while another connection exists or the assistant uses a hop / another connection, unless
+  `NETMON_FORCE_DOWNGRADE=1`; removes `connection_id` / `access` and drops the table (the 1.9.0 keys hold the last
+  mirrored state).
+- Lineage (`netmon.db.migrate.LINEAGE_MARKERS`): `("aws_connections", "aws_connections", None)` — a database stamped
+  by the phase4-0a numbering (`0013` with `aws_connections`) is refused unchanged.
+- Secrets: `netmon secrets rekey` re-encrypts `settings.secret_access_key_enc`, `session_token_enc`, `ra_key_enc`,
+  `ra_csr_key_enc` of every row (AAD `<aad_scope>.<field>`) in the same transaction as every other secret; a value
+  shared byte-identically with the mirrored `assistant` keys stays identical after the re-key.
+- Upgrade 1.9.0 → 1.10.0 with a configured assistant: no admin action; tested in both modes
+  (`tests/test_aws_upgrade_19.py`, `tests/test_p4_aws_migration.py`).

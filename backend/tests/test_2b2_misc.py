@@ -19,7 +19,13 @@ from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
 from netmon.ports import collect
 from tests import ports_sims as sims
-from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, make_device, requires_db
+from tests.conftest import (
+    TEST_DATABASE_URL,
+    _plain,
+    db_url_for,
+    make_device,
+    requires_db,
+)
 from tests.snmpsim_agents import Record, start_agent, system
 from tests.test_migrations import _alembic, _tables
 

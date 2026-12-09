@@ -227,6 +227,7 @@ async def test_every_tool_runs_and_cites(rt: Any, admin: httpx.AsyncClient, asst
         "config_versions": {"device_id": core},
         "config_search": {"text": "ntp server"},
         "list_notification_channels": {},
+        "list_aws_connections": {},  # [1.10.0]
     }
     results: dict[str, tools.ToolRun] = {}
     for name, args in cases.items():
@@ -310,6 +311,7 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
         "config_diff": [{"device_id": core, "from_version_id": vids[0], "to_version_id": vids[1]}],
         "config_search": [{"text": "password"}, {"text": "cipher"}, {"text": MARK}],
         "list_notification_channels": [{}],
+        "list_aws_connections": [{}],  # [1.10.0]
     }  # fmt: skip
     # export_table returns no data of its own (a download_ready status for a table_ref)
     assert set(broad) | {"search_knowledge", "export_table"} == set(tools.ORDER)

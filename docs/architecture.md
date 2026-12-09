@@ -4784,6 +4784,700 @@ Shared-file rules:
 
 ---
 
+## 19. Phase 4, part 1 (1.10.0): shared AWS connections
+<a id="aws-1-10"></a>
+
+Release 1.10.0 ports the shared AWS connections of the phase-4 plan (branch `phase4-0a`, PR #37, built on 1.4.x)
+onto 1.9.0. The text of § 15.1 below is the phase4-0a specification, kept with its numbering (the code cites
+"architecture § 15.1.x"); where 1.10.0 differs, § 15.1.17 – § 15.1.20 win, and § 15.1.20 lists every change made
+against the PR. Read the phase4-0a text with these substitutions:
+
+- "1.4.x" / "1.4.1" / "1.4.2" (the release the PR was built on, the rollback target) → **1.9.0**; "P4-1" =
+  migration **`0043_aws_connections`** (`down_revision` `0042`); the "1.4.x keys" of the `assistant` row are the
+  **1.9.0** authentication keys, mirrored for a container rollback to 1.9.0.
+- Rollback rule R1 (§ 15.1.9) is already in 1.9.0 (`netmon.db.migrate.newer_database_revision`: an image that does
+  not know the database's revision starts without migrating).
+- Other phase-4 sections cited from § 15.1 (§ 15.0, § 15.2 ff., § 15.13, § 15.15, § 15.16) and PR 4-0b
+  (Terraform, `render-policies.py`, `assistant-net.sh`) are **not** part of 1.10.0 part 1; they stay in the phase-4
+  plan on that branch. § 15.2 (cloud view, VPC Flow Logs) is planned for 1.10.0 part 2 (stub below).
+
+### 15.1 Shared AWS connections — PR 4-0a specification [4]
+<a id="spec-4-0a"></a>
+
+1.4.x keeps the AWS authentication inside the `assistant` settings object (`netmon.assistant.config`,
+`.credentials`, `.sigv4`, `.transport`, `.certs`, `.errors`, `.testconn`, `.service`; API `api/assistant_settings.py`;
+UI `frontend/src/components/assistant/ConnectionSettings.tsx` with its `CertificateCard`). PR 4-0a moves the
+authentication into **AWS connections** shared by the assistant and every later phase-4 AWS feature, adds **one
+optional role hop per consumer**, and ships a **Test that names the failing hop** with hints that cover the mistakes
+the owner met when setting up Roles Anywhere by hand. 4-0a builds on release 1.4.1 (connect-time egress guard) and
+does **not** depend on 1.4.2, except for the rollback rule R1 (§ 15.1.9).
+
+#### 15.1.1 Scope and model
+<a id="spec-4-0a-model"></a>
+
+```
+ connection (base identity, aws_connections row)            consumer (4-0a: the assistant)
+ ┌────────────────────────────────────────────┐            ┌──────────────────────────────────────────────┐
+ │ auth_mode  roles_anywhere | access_key |    │◄───────────│ connection_id   (null = the default connection) │
+ │            default_chain                    │            │ access.mode     direct | assume_role | ra_role  │
+ │ region (STS + Roles Anywhere region)        │            │ access.role_arn, access.external_id             │
+ │ proxy_mode / proxy_url                      │            └──────────────────────────────────────────────┘
+ │ endpoint_overrides [(service, region, url)] │   effective credentials = base  →  [ one hop ]
+ └────────────────────────────────────────────┘
+```
+
+- **Connection** = a named base identity. `auth_mode`:
+  - `roles_anywhere` — X.509 `CreateSession` (the 3b `RolesAnywhereProvider`: certificate, key, chain, trust anchor
+    ARN, profile ARN, role ARN, session 900–43200 s);
+  - `access_key` — static or temporary key (3b `StaticProvider`, incl. the session token of `ASIA…` keys);
+  - `default_chain` — environment → container credentials → IMDSv2 (3b `DefaultChainProvider`).
+- **Exactly one connection is the default** when at least one exists. The first connection created becomes the
+  default. An installation upgraded from 1.4.x with a configured assistant has one connection, "Default" (§ 15.1.4).
+- **Consumer access** (same shape everywhere; data-model "Consumer access"): `connection_id` (null = default) and
+  `access = {mode, role_arn, external_id}`:
+  - `direct` — the connection's own credentials. Also covers a resource in another account that grants the
+    connection's role through a resource policy (a bucket policy, a KMS key policy);
+  - `assume_role` — `sts:AssumeRole(role_arn, ExternalId?)` with the connection's credentials; any account;
+  - `ra_role` — only with a `roles_anywhere` connection: a second `CreateSession` with the same certificate, trust
+    anchor and profile and this role ARN (the role must be in the profile's account and listed in the profile). No
+    chaining, so the session may exceed 1 h and the certificate's principal tags are present.
+- **Exactly one hop at most.** Base → optional hop. Nothing chains through another connection (cut C2).
+- Consumers: 4-0a — `assistant` (the Knowledge Base uses the assistant's credentials, cut C9); later PRs —
+  `aws_accounts` rows, `aws_flowlog_sources` rows, `s3_backup`, `ha.dns` (Route 53 method). The witness uses its own
+  instance role or key (it is a separate host).
+- Partition: `aws` only (endpoint suffix `amazonaws.com`, ARNs `arn:aws:`; cut C1).
+
+#### 15.1.2 AWS facts this design relies on (checked against the AWS documentation, 2026-11-13; sources § 15.1.14)
+<a id="spec-4-0a-facts"></a>
+
+1. Roles Anywhere resources and the roles they vend belong to one account; a role in another account is reached with
+   `sts:AssumeRole`.
+2. The Roles Anywhere role's trust policy must allow `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity`
+   for the principal `rolesanywhere.amazonaws.com`; `aws:SourceArn` is set to the **trust anchor ARN** used in
+   `CreateSession`; the certificate's subject, issuer and first SAN values become `aws:PrincipalTag/x509Subject/*`,
+   `…/x509Issuer/*`, `…/x509SAN/*` (multi-valued RDNs joined with `/`).
+3. Roles Anywhere **sets the source identity**: `CN=<subject CN>` when the CN has ≤ 61 characters; the bare CN for
+   62–256 characters; `ID=<hex serial>` when there is no CN. The session name is the hex serial of the certificate.
+4. A source identity persists through role chaining and cannot be changed. For the next `AssumeRole`,
+   `sts:SetSourceIdentity` is required **both** in the permissions policy of the calling role **and** in the trust
+   policy of the target role, "otherwise the assume role operation will fail". In the target's trust policy the
+   inherited value is checked with `aws:SourceIdentity` (both `aws:SourceIdentity` and `sts:SourceIdentity` are in
+   the request context). The app never passes `SourceIdentity` (a different value is refused by STS).
+5. **`sts:TagSession` on the second hop — settled from the documentation: not needed.** STS "does not pass tags to
+   subsequent role sessions" unless they were set transitive (`TransitiveTagKeys`), and `sts:TagSession` is the
+   permission "to add session tags". The app's `AssumeRole` passes no `Tags` and no `TransitiveTagKeys`, and the
+   Roles Anywhere documentation describes the certificate values as principal tags of its own session without
+   marking them transitive. Consequence: the certificate tags (`aws:PrincipalTag/x509Subject/CN`) are **not**
+   available in the target role's trust policy; it conditions on the calling role ARN, the ExternalId and
+   `aws:SourceIdentity`. Belt and braces: the Test still recognises an `AccessDenied … sts:TagSession` answer and
+   the hint says what to add (§ 15.1.7), and the owner's acceptance run records the working policy (§ 15.1.12).
+6. A role-chained session lasts **at most 1 hour**. The app requests `DurationSeconds = 3600` for every hop and
+   refreshes 5 minutes before expiry.
+7. Credentials issued by a regional STS endpoint are valid in every region; the app always calls
+   `https://sts.<connection region>.amazonaws.com` (or the `(sts, region)` override), never the global endpoint.
+8. Source identity values may contain only letters, digits and `_ . , + = @ -`. A certificate CN with other
+   characters (a space) gives a value AWS documents as invalid — **not verified** what Roles Anywhere does then; the
+   app warns at upload and at CSR creation (`cn_not_source_identity_safe`) and recommends a CN like
+   `netmonitor.example.net`.
+
+#### 15.1.3 Backend modules (real 1.4.1 APIs)
+<a id="spec-4-0a-modules"></a>
+
+New package `backend/netmon/aws/`. Moved modules keep a **re-export shim** at the old path for one release (`from
+netmon.aws.sigv4 import *` plus the names tests import), so the 3b code and tests change only where they build
+credentials.
+
+| Module | Origin | Responsibility in 4-0a |
+|---|---|---|
+| `netmon.aws.sigv4` | moved from `assistant/sigv4.py` | unchanged (SigV4 + Roles Anywhere X.509 signing); adds a helper for the STS Query protocol (`application/x-www-form-urlencoded` body, `Action`, `Version=2011-06-15`) |
+| `netmon.aws.credentials` | moved from `assistant/credentials.py` | `Credentials`, `StaticProvider`, `RolesAnywhereProvider`, `DefaultChainProvider`, `CachingProvider`, `REFRESH_BEFORE` unchanged. `RolesAnywhereProvider(cfg, material, client, now)` now takes `cfg` = the **connection view** (§ "Connection view" below) plus an optional `role_arn` override (used by `ra_role`). New `AssumeRoleProvider(source: CachingProvider, role_arn, external_id, session_name, sts: StsClient, now)`: `fetch()` = `await source.get()` → `sts.assume_role(...)` → `Credentials(source="assume_role", expiration=…, detail={"role_arn", "assumed_role_arn", "source_identity"})`. |
+| `netmon.aws.sts` | new | `StsClient(http, region, endpoint)`: `get_caller_identity(creds) -> {"account", "arn", "user_id"}`, `assume_role(creds, role_arn, session_name, external_id, duration=3600) -> Credentials`. Query protocol, SigV4 service `sts`. No `Tags`, `TransitiveTagKeys`, `SourceIdentity`, `Policy` or `PolicyArns`. `session_name(consumer)` = `netmon-<consumer>` plus `-<NETMON_NODE_NAME>` when set; characters outside `[A-Za-z0-9+=,.@_-]` → `-`; cut to 64. |
+| `netmon.aws.awsxml` | new | **pure** STS XML reader: stdlib `xml.etree.ElementTree` behind a guard that rejects `<!DOCTYPE` / `<!ENTITY` before parsing, input ≤ 1 MiB in 4-0a (16 MiB from 4d), namespace stripping. Parses `AssumeRoleResult`, `GetCallerIdentityResult` and `<ErrorResponse><Error><Code/><Message/>`. |
+| `netmon.aws.endpoints` | new | **pure** `endpoint(service, region, overrides) -> str`: the override for `(service, region)` if present, else `https://<service>.<region>.amazonaws.com` (`rolesanywhere`, `sts`; later PRs add `ec2`, `directconnect`, `logs`, `monitoring`, `s3`, `route53`, `sns`). `service` and `region` are validated against fixed patterns (`REGION_RE` of 3b) before they reach a URL. |
+| `netmon.aws.transport` | moved from `assistant/transport.py` | `make_client(view)` unchanged (proxy modes `env` / `direct` / `custom`, `tlsutil.httpx_verify(True)`, `follow_redirects=False`) and **now wrapped with `netmon.util.egress.guard_client(...)`** (1.4.1): direct connections are pinned to checked addresses, proxy mounts are checked. `metadata_client()` stays **unguarded** (it reaches only the fixed IMDS / ECS addresses `169.254.169.254` / `169.254.170.2`, never admin input, never a proxy). `set_transport_factory` (tests) unchanged; injected transports get the guard's `NAMES` mode, so tests call `egress.override_loopback(True)` as 1.4.1 tests do. |
+| `netmon.aws.errors` | moved from `assistant/errors.py` | `AssistantError` stays the class (alias `AwsError`); `CODES`, `make`, `map_exception`, `map_rolesanywhere` kept; new codes and the hint builder of § 15.1.7. |
+| `netmon.aws.certs` | moved from `assistant/certs.py` | as 3b plus: **PKCS#7 bundles** (`.p7b`, PEM or DER, via `cryptography.hazmat.primitives.serialization.pkcs7.load_pem_pkcs7_certificates` / `load_der_pkcs7_certificates`) accepted by `parse_upload`; the leaf is the non-CA certificate; `cert_info` gains `subject_cn`, `issuer_cn` and `source_identity` (the value of fact 3); `validate_cn` keeps accepting spaces but `cn_warnings(cn)` returns `cn_not_source_identity_safe`. |
+| `netmon.aws.connections` | new | storage and validation of `aws_connections` (load, `merge`, `field_errors`, `required_errors`, secrets with the row's AAD scope, the legacy mirror of § 15.1.4), the **connection view**, `connection_hash(view, material)` (the 3b `config.connection_hash` over the connection fields), `used_by(session, id)`. |
+| `netmon.aws.credcache` | new | `CredentialCache` on `rt.aws`: `chain(consumer, connection_id, access) -> CachingProvider`; key `(connection id, connection hash, access.mode, role_arn, sha256(external_id))`; LRU 32 chains; a connection save drops its chains (in-flight calls finish on the old ones, as the 3b client generations with `OLD_CLIENT_GRACE_S`); `invalidate(connection_id)`; `status()` for the API (`chain` entries, § 15.1.6). |
+| `netmon.aws.testconn` | new | the chain Test of § 15.1.7 (`run_chain_test(view, access, consumers) -> TestResult`); `assistant.testconn.run_test` calls it for its first steps. |
+| `netmon.services.testids` | moved from `assistant/testconn.TestRegistry` | shared `test_id` registry (kinds `assistant`, `kb`, `aws_connection`, later `aws_inventory` …). |
+| `api/aws_connections.py` | new | the endpoints of api.md § [4] "Shared AWS connections". |
+
+**Connection view.** `connections.view(row) -> dict` returns the flat dictionary the 3b code consumes, so
+`RolesAnywhereProvider`, `make_client`, `via`, `ra_region`, `ra_endpoint` and `required_errors` work unchanged:
+`auth_mode`, `region` (the connection region), `proxy_mode`, `proxy_url`, every key of `settings` (`access_key_id`,
+`secret_access_key_enc`, `session_token_enc`, `access_key_created_at`, `ra_region`, `ra_trust_anchor_arn`,
+`ra_profile_arn`, `ra_role_arn`, `ra_session_seconds`, `ra_cert_pem`, `ra_chain_pem`, `ra_key_enc`,
+`ra_cert_uploaded_at`, `ra_key_source` [1.10.0], `ra_csr_*`), `ra_endpoint_url` (from the `(rolesanywhere, ra_region)` override),
+`sts_endpoint_url` (from the `(sts, region)` override), and `_aad_scope`. The assistant's own Bedrock fields
+(`region`, `model_id*`, `endpoint_url`, `control_endpoint_url`, `prompt_caching`) stay in the `assistant` object; the
+`BedrockClient` gets `{**assistant_cfg, "proxy_mode": view["proxy_mode"], "proxy_url": view["proxy_url"]}` and the
+credentials from `rt.aws.chain("assistant", …)`.
+
+**Assistant service changes** (`assistant/service.py`): `make_provider` and `ra_material` move to
+`netmon.aws.connections` (per connection; host certificate files apply to the **default** connection only, as before
+to the assistant); `build_client(cfg)` resolves the connection view + access and asks `rt.aws` for the chain;
+`connection_hash(cfg)` = SHA-256 over the 1.4.0 non-auth connection fields (`region`, `model_id`, `model_id_light`,
+`endpoint_url`, `control_endpoint_url`, `prompt_caching`) + `connection_id` (resolved, never null) + the connection's
+`connection_hash` + `access` (ExternalId as SHA-256); `_conn_view` compares the same; `configured()` asks the
+connection; `cert_status` / `refresh_flags` (the "certificate expires" system event) iterate over **all**
+`roles_anywhere` connections; `settings_out` loses the auth fields (§ 15.1.6).
+
+#### 15.1.4 Storage and migration P4-1
+<a id="spec-4-0a-storage"></a>
+
+Tables and columns: data-model § [4] "AWS connections (migration P4-1)". Summary:
+- `aws_connections` (id, name, is_default, auth_mode, region, proxy_mode, proxy_url, endpoint_overrides, settings,
+  aad_scope, last_test, created_at, updated_at).
+- **Secrets** in `settings` (`secret_access_key_enc`, `session_token_enc`, `ra_key_enc`, `ra_csr_key_enc`) use AAD
+  `f"{aad_scope}.{field}"` with `field` ∈ `secret_access_key`, `session_token`, `ra_key`, `ra_csr_key`. New rows get
+  `aad_scope = "aws.conn." + secrets.token_hex(8)`; the row created by P4-1 gets `aad_scope = "assistant"`, so its
+  AADs are **byte-identical to 1.4.x** (`b"assistant.secret_access_key"` …) and the migration copies the ciphertexts
+  verbatim — no re-encryption, no `secret.key` in the migration, no first-start job. Copying a certificate between
+  connections decrypts with the source AAD and encrypts with the target's.
+- `assistant` settings object gains `connection_id` (null = default) and `access` (`{"mode": "direct"}`).
+
+**P4-1 `upgrade()`** (plain SQL, idempotent):
+1. `CREATE TABLE aws_connections …`; partial unique index `aws_connections_one_default ON (is_default) WHERE
+   is_default`.
+2. If the `settings` row `assistant` exists **and** holds any authentication value (`auth_mode` = `default_chain`,
+   or any of `access_key_id`, `secret_access_key_enc`, `ra_trust_anchor_arn`, `ra_cert_pem`, `ra_csr_pem`): insert
+   "Default" with `is_default = true`, `auth_mode` = the row's (default `roles_anywhere`), `region` =
+   `COALESCE(NULLIF(ra_region,''), region, 'us-east-1')`, `proxy_mode` / `proxy_url` from the row,
+   `endpoint_overrides` = `[{"service": "rolesanywhere", "region": <region>, "url": ra_endpoint_url}]` when
+   `ra_endpoint_url` is set else `[]`, `settings` = the auth keys copied as they are (`ra_region` set to null, it now
+   equals the connection region), `aad_scope = 'assistant'`. Then `UPDATE settings SET value = value ||
+   '{"connection_id": <id>, "access": {"mode": "direct"}}'` on the `assistant` row.
+3. Otherwise (fresh install, assistant never configured) the table stays empty; the assistant's `connection_id`
+   resolves to "no connection" → `assistant_unconfigured` exactly as an unconfigured 1.4.x.
+4. The legacy auth keys of the `assistant` row are **not removed** (rollback, § 15.1.9).
+
+**`downgrade()`**: remove `connection_id` / `access` from the `assistant` row, drop the table. Refused when a
+connection other than the `aad_scope = 'assistant'` row exists or the assistant uses a hop, unless
+`NETMON_FORCE_DOWNGRADE=1` (the legacy keys then still hold the last mirrored state).
+
+**Legacy mirror (one release).** While the assistant uses the connection with `aad_scope = 'assistant'` with
+access `direct`, every write of that connection's authentication fields (`auth_mode`, access key, secret, token,
+`ra_*` incl. certificate, chain, key and CSR, `proxy_mode`, `proxy_url`, the `rolesanywhere` override as
+`ra_endpoint_url`, region as `ra_region`) is also written into the legacy keys of the `assistant` row **in the same
+transaction** (ciphertexts copied verbatim — same AAD). When the assistant moves to another connection or to a hop,
+mirroring stops and the legacy keys keep the last mirrored state. The legacy keys are dropped by the first migration
+of the release after phase 4 (roadmap *Later*).
+
+#### 15.1.5 Credential chain, cache and refresh
+<a id="spec-4-0a-chain"></a>
+
+- `rt.aws.chain(consumer, connection_id, access)`:
+  - `direct`: `CachingProvider(base provider)`;
+  - `assume_role`: `CachingProvider(AssumeRoleProvider(source=CachingProvider(base), role_arn, external_id,
+    session_name(consumer), sts))`;
+  - `ra_role`: `CachingProvider(RolesAnywhereProvider(view, material, http, role_arn=access.role_arn))`.
+  The base `CachingProvider` of a connection is shared by all chains of that connection (one `CreateSession` serves
+  the assistant and, later, every other consumer).
+- Refresh: each `CachingProvider` refreshes 5 min before its own expiry (`REFRESH_BEFORE`), single-flight (existing
+  lock). A hop's `fetch()` calls `source.get()` first, so an expired base is refreshed lazily; a still-valid hop
+  credential is used even when its base expired.
+- Authentication errors from a service (`ExpiredToken`, `ExpiredTokenException`, `RequestExpired`,
+  `InvalidClientTokenId`, `UnrecognizedClientException`): one `get(force=True)` on the hop **and** its base, one
+  retry, then the mapped error (3b behaviour, now for the whole chain).
+- STS answers are mapped by `awsxml` + `errors.map_sts` (§ 15.1.7). Credentials, session tokens and ExternalIds are
+  never logged, audited or put in error details.
+- `GET /api/assistant/status` and `GET /api/aws/connections` report the live chain (no secrets):
+  `[{hop: 0, kind: "roles_anywhere"|"access_key"|"default_chain", arn, account, expires_at, last_refresh}, {hop: 1,
+  kind: "assume_role"|"ra_role", arn, account, expires_at, last_refresh}]`.
+- A chain that starts failing (or recovers) emits WS `aws.connection` (admins) and, for the assistant, the 3b state
+  change (`state_error`, system event as today).
+
+#### 15.1.6 API (summary; full shapes in api.md § [4] "Shared AWS connections")
+<a id="spec-4-0a-api"></a>
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/aws/connections` | list with `used_by`, `chain`, `last_test`, `warnings` |
+| `POST /api/aws/connections` | create (`201`); first one becomes default |
+| `GET /api/aws/connections/{id}` | one connection |
+| `PATCH /api/aws/connections/{id}` | edit; `422 test_required` when a credential field changes while an ON configure-first consumer uses it (4-0a: the assistant) |
+| `DELETE /api/aws/connections/{id}` | `409 conflict` while used (`details.used_by`) or while it is the default and others exist |
+| `POST /api/aws/connections/{id}/default` | make default |
+| `POST /api/aws/connections/test` | chain Test of an unsaved or saved connection (+ an optional access hop) → `TestResult` |
+| `POST /api/aws/connections/{id}/policies` | the IAM JSON this connection needs, rendered from its real values (trust anchor ARN, certificate CN / issuer CN, base role ARN; with `{"role_arn", "external_id"}` in the body also the hop policies) — [1.10.0] POST, was a GET with query parameters |
+| `POST /api/aws/connections/{id}/cert`, `DELETE …/cert` | upload / delete the Roles Anywhere certificate (PEM, DER, PKCS#12, PKCS#7) |
+| `POST /api/aws/connections/{id}/cert/csr`, `GET …/cert/csr`, `DELETE …/cert/csr` | server-side key + CSR (3b behaviour, per connection) |
+| `POST /api/aws/connections/{id}/cert/copy` | copy certificate, chain and key from another connection |
+| `POST /api/aws/external-id` | a random ExternalId (32 characters `[A-Za-z0-9]`; nothing stored) |
+
+Assistant endpoints in 4-0a: `GET /api/assistant/settings` **drops** the authentication fields (`auth_mode`,
+`access_key_id`, `secret_access_key*`, `session_token*`, `access_key_created_at`, `ra_*`, `proxy_mode`, `proxy_url`,
+`certificate`, `certificate_host_files`, `csr`) and gains `connection_id`, `access` and `connection` (`{id, name,
+auth_mode, is_default, account, arn, state}` read-only). `PUT` accepts `connection_id` and `access` (a change needs a
+`test_id` while the assistant is ON — the existing `assistant_test_required`); a moved field in the body → `422
+validation_error` with `loc ["body", "<field>"]` and message "moved to Settings → AWS". `POST /api/assistant/test`
+returns the chain steps before `endpoint` / `converse`. `/api/assistant/cert*` are **removed** (the frontend moves
+in the same PR; API tokens are barred from `/api/assistant*`, so no script uses them). `POST /api/assistant/models`
+uses the assistant's chain.
+
+#### 15.1.7 Test connection: steps per hop, error mapping and hints
+<a id="spec-4-0a-test"></a>
+
+`POST /api/aws/connections/test` runs steps 1–5; `POST /api/assistant/test` runs 1–5 for the assistant's
+connection and access, then the 3b steps `endpoint` and `converse`. Budget 45 s (3b `TEST_BUDGET_S`). A failed step
+ends the run; earlier steps stay green. `TestStep` = `{step, hop, ok, detail, ms, error_code, hints: Hint[]}` with
+`Hint = {code, text, values}` (`values`: the concrete ARNs, CN, region the text refers to).
+
+| # | `step` | `hop` | What | Success detail | Failure → `error_code` |
+|---|---|---|---|---|---|
+| 1 | `config` | null | field validation (`field_errors`, `required_errors`), netguard on every URL at save-time rules | `auth roles_anywhere, region il-central-1` | `validation_error` |
+| 2 | `credentials` | 0 | base credentials: `CreateSession` / static key present / default chain | `source roles_anywhere, expires …, subject <subjectArn>, role <assumedRoleUser>` | `rolesanywhere_failed`, `aws_auth_failed`, `aws_clock_skew`, `aws_network`, `aws_session_token_required` |
+| 3 | `identity` | 0 | `sts:GetCallerIdentity` with the base credentials | `account 111111111111, arn …:assumed-role/netmon-base/<serial>` | with access `direct`: an STS network error is a **warning** `sts_unreachable` (the assistant does not need STS today) and the run continues; with a hop: `aws_network` (fatal) |
+| 4 | `hop` | 1 | `AssumeRole` (`assume_role`) or `CreateSession` with `role_arn` (`ra_role`); skipped for `direct` | `role arn:aws:iam::222222222222:role/netmon-bedrock, expires … (1 h), source identity CN=…` | `aws_assume_role_denied`, `aws_assume_role_invalid`, `rolesanywhere_failed`, `aws_network` |
+| 5 | `hop_identity` | 1 | `GetCallerIdentity` with the hop credentials | `account 222222222222` | — |
+| 6+ | consumer steps | null | assistant: `endpoint`, `converse` (3b) | as 3b | as 3b |
+
+Warnings (`TestResult.warnings`): `sts_unreachable`, `account_mismatch` (account of a step ≠ the account in the ARN
+it used), `arn_accounts_differ` (trust anchor, profile and role ARNs of one connection in different accounts — 3b),
+`cn_not_source_identity_safe`, `cert_expiring`, `temporary_credentials`, `access_key_old` (3b), `vpce_via_proxy`
+(3b, also for an STS override reached through the proxy).
+
+**Hints.** The hint builder is pure (`errors.hints_for(step, error, context)`; vectors in data-model) and uses only
+the AWS error code and message plus values the app already knows (it never calls IAM). Every hint shows the exact
+value to compare and links to the rendered policy (`POST …/policies`).
+
+| Situation (how it is recognised) | `hint.code` | Text (en; he in the locale files) |
+|---|---|---|
+| `CreateSession` 403 `AccessDeniedException` "Unable to assume role" | `ra_trust_policy` | "The role's trust policy must allow `sts:AssumeRole`, `sts:TagSession`, `sts:SetSourceIdentity` for `rolesanywhere.amazonaws.com`, with `aws:SourceArn` **exactly** `{trust_anchor_arn}` — once. A trust anchor ARN pasted into a template that already contains `…:trust-anchor/` gives a doubled value (`…:trust-anchor/arn:aws:rolesanywhere:…`) that never matches." |
+| same | `ra_subject_cn` | "If the trust policy checks `aws:PrincipalTag/x509Subject/CN`, its value must equal the certificate's CN: `{cert_cn}` (from the uploaded certificate). The CN typed in the CSR or in the template request is not always the CN the CA issued — compare with the certificate." |
+| same | `ra_issuer_cn` | "If it checks `aws:PrincipalTag/x509Issuer/CN`, the value must be `{issuer_cn}`." |
+| same | `ra_profile_role` | "The profile `{profile_arn}` must list the role `{role_arn}`, be enabled, and be in the same account as the role." |
+| `CreateSession` "Untrusted signing certificate" / "certificate chain" | `ra_untrusted_cert` | "The trust anchor `{trust_anchor_arn}` does not trust the CA that issued this certificate (issuer `{issuer_cn}`). Upload the chain with the intermediate CA, or register the issuing CA in the trust anchor." |
+| "Trust anchor is disabled" / "Profile is disabled" | `ra_disabled` | "Enable the trust anchor / profile in IAM Roles Anywhere." |
+| revoked (CRL) | `ra_revoked` | "The certificate is revoked in an imported CRL or a CRL distribution point." |
+| `AssumeRole` `AccessDenied` naming `sts:SetSourceIdentity` | `set_source_identity` | "Roles Anywhere set the source identity `{source_identity}`, so this hop needs `sts:SetSourceIdentity` in **two** places: the permissions policy of `{from_arn}` (resource `{role_arn}`) **and** the trust policy of `{role_arn}` (in its `Action` list)." |
+| `AssumeRole` `AccessDenied` naming `sts:TagSession` | `tag_session` | "AWS asks for `sts:TagSession` on this hop: add it to the trust policy of `{role_arn}` and to the permissions policy of `{from_arn}`. The app passes no session tags; this appears only when tags were made transitive in your organisation." |
+| `AssumeRole` `AccessDenied` naming `sts:AssumeRole` (or no action) | `caller_policy`, `trust_policy`, `external_id`, `scp` (in this order; `set_source_identity` added when the base is Roles Anywhere) | "`{from_arn}` needs `sts:AssumeRole` on `{role_arn}`"; "the trust policy of `{role_arn}` must name the principal `{base_role_arn}` (the role, not the assumed-role session ARN)"; "the trust policy's `sts:ExternalId` must equal the ExternalId in this form"; "a service control policy of the organisation may deny `sts:AssumeRole`" |
+| `RegionDisabledException` | `sts_region` | "STS is not activated in `{region}` for account `{account}`; activate it (IAM → Account settings) or choose another connection region." |
+| `ValidationError` on `RoleArn` / `DurationSeconds` | `role_arn_invalid` / `max_session` | "Check the role ARN"; "the role's maximum session duration must be ≥ 1 h" |
+| network error to `sts.<region>.amazonaws.com` | `vpc_endpoint_or_proxy` | "Allow `{host}` through the proxy, or add an interface VPC endpoint for STS and enter it under *Endpoint overrides* as (sts, `{region}`)." |
+| `CreateSession` network error | `vpc_endpoint_or_proxy` | same for `rolesanywhere.{region}.amazonaws.com` |
+| certificate CN with a character outside the source-identity set (warning) | `cn_not_source_identity_safe` | "The CN `{cert_cn}` contains characters a source identity cannot carry. Prefer a CN of letters, digits and `. - _ @`." |
+
+The error codes are those of § 15.1.8 (data-model vectors list the message → hint mapping).
+
+#### 15.1.8 Errors (additions to the 3b table)
+
+| Code | HTTP | When |
+|---|---|---|
+| `aws_assume_role_denied` | 502 | STS `AccessDenied` on `AssumeRole`; `details: [{"hop": 1, "from_arn", "role_arn", "action": "sts:SetSourceIdentity" \| "sts:TagSession" \| "sts:AssumeRole" \| null}]` |
+| `aws_assume_role_invalid` | 502 | STS `ValidationError`, `MalformedPolicyDocument`, `RegionDisabledException` |
+| `aws_connection_unconfigured` | 409 | a consumer's connection is missing or incomplete (the assistant keeps `assistant_unconfigured`) |
+| `test_required` | 422 | `PATCH` of a credential field of a connection used by an ON configure-first consumer without a valid `test_id` (`details: [{"connection_id": 1, "used_by": ["assistant"]}]`) |
+| `key_mismatch` (3b code, new details) | 422 | upload in CSR mode of a certificate not issued from the pending CSR: `details: [{"csr_subject", "csr_created_at", "cert_subject"}]` |
+
+`rolesanywhere_failed`, `aws_auth_failed`, `aws_network`, `aws_clock_skew`, `aws_token_expired`,
+`aws_session_token_required` keep their 3b meaning and HTTP status for every connection.
+
+#### 15.1.9 Upgrade, rollback and the no-downtime move
+<a id="spec-4-0a-upgrade"></a>
+
+**Upgrade (automatic).** P4-1 (§ 15.1.4) creates "Default" from the assistant settings; the assistant keeps answering
+(the client generation changes once; in-flight calls finish on the old client). The admin sees *Settings → AWS* with
+"Default" and, on the assistant tab, the AWS access block set to "Default — direct".
+
+**Container rollback to 1.4.x.** The production GitOps rolls the containers back automatically when a new image is
+unhealthy; the database is **not** restored. Two rules make the assistant survive that:
+- **R1 (prerequisite, outside phase 4):** the rollback target must start against a database whose revision it does
+  not know. Today `netmon.db.migrate.run_migrations` calls `command.upgrade(cfg, "head")`, which fails with "Can't
+  locate revision" when the database is at a newer revision — so **no** release with a migration can currently be
+  rolled back by containers alone. Fix: when the current database revision is not in the image's script directory,
+  log a warning, skip the upgrade and start (phase-4 migrations are additive). This must ship in the release that
+  phase 4 rolls back to (1.4.2, or a 1.4.3) — decision for the coordinator (§ 15.16).
+- **R2 (4-0a):** the legacy keys stay in the `assistant` row and are mirrored while the assistant uses "Default"
+  directly (§ 15.1.4), so a 1.4.x image finds current settings. After the assistant moved to a hop, a 1.4.x image
+  finds the last mirrored state — the old Bedrock-account Roles Anywhere setup — which works until step 7 below.
+
+**Moving an installation that runs Roles Anywhere in the Bedrock account to the network-account base** (the owner's
+case; every step is reversible and none interrupts the assistant):
+
+| # | Where | Step | Assistant uses |
+|---|---|---|---|
+| 0 | — | deploy the release with PR 4-0a | "Default" (Bedrock account), `direct` |
+| 1 | AWS network account | trust anchor (same PKI CA), profile, base role with the trust policy shown by *Expected IAM policies* of the new connection (or Terraform `network-base`, PR 4-0b) | unchanged |
+| 2 | AWS Bedrock account | new role with the same Bedrock policy, trust policy from *Expected IAM policies* (principal = the base role ARN; `sts:AssumeRole` + `sts:SetSourceIdentity`; `sts:ExternalId`; `aws:SourceIdentity = CN=<cert CN>`). The old role is **not** touched | unchanged |
+| 3 | *Settings → AWS* | *Add connection* "Network account": `roles_anywhere`, *Copy certificate from* "Default", the new ARNs → *Test* (`credentials`, `identity` green; account = network account) → *Save* | unchanged |
+| 4 | *Settings → Assistant* → *AWS access* | connection "Network account", *Assume a role*, role ARN, ExternalId (*Generate*, paste it into step 2's trust policy) → *Test* (`credentials`, `identity`, `hop`, `hop_identity`, `endpoint`, `converse`) → *Save*. A failed test changes nothing | the new chain, from the next question |
+| 5 | — | run for some days; `GET /api/assistant/status` shows the chain and its refreshes (every ≈ 55 min) | new chain |
+| 6 | *Settings → AWS* | *Set as default* on "Network account"; delete "Default" (allowed once nothing uses it) | new chain |
+| 7 | AWS Bedrock account | remove the old trust anchor, profile and role. From now on a container rollback to 1.4.x has no working assistant (documented; alerts are unaffected) | new chain |
+
+Rollback at steps 4–6: select the old connection / `direct` again and save (its test passes while step 7 is not
+done). The opposite move and single-account installations use the same screens.
+
+#### 15.1.10 UI
+<a id="spec-4-0a-ui"></a>
+
+- **New settings tab `aws`** ("AWS") in `SETTINGS_TABS` (`frontend/src/lib/features.ts`), placed before
+  `assistant`; always visible (no feature). Components in `frontend/src/components/aws/`:
+  - `AwsConnectionsCard` (`data-anchor="settings-awsConnections"`): table — name, *Default* badge, authentication,
+    account and ARN of the last test, last test (time, ok / error code), used by; buttons *Add connection*, *Edit*,
+    *Set as default*, *Delete* (disabled with the reason while used).
+  - `AwsConnectionForm` (`data-anchor="settings-awsConnection"`, opens inline under the table): *Name*;
+    *Authentication* (Roles Anywhere / access key / default chain); *Region* (STS and Roles Anywhere region); mode
+    fields as in 3b (trust anchor ARN, profile ARN, role ARN, Roles Anywhere region (optional), session duration;
+    access key id, secret, session token, key created; default chain: the sources it will try); **Network** — proxy
+    mode + URL, **Endpoint overrides** (rows: service `sts` / `rolesanywhere`, region, `https://` URL; later PRs add
+    services); *Test* with the step list; *Save*.
+  - `RolesAnywhereCertificateCard` — **moved** from `ConnectionSettings.tsx` (`CertificateCard`) into the form of
+    a `roles_anywhere` connection, endpoints switched to `/api/aws/connections/{id}/cert*`, plus *Copy certificate
+    from …* (select another connection). Fixes from the owner's manual setup:
+    - **CSR pending → one upload path.** While a CSR is pending the card shows only *Upload the issued certificate*
+      with a single file field (accept `.cer,.crt,.pem,.der,.p7b`) and the note "the private key stays on the
+      server"; no key or password field, and the upload button is enabled with just the file (1.4.x required a key
+      when the mode switch was on *Upload*). A link *This certificate has its own key* reveals the key / password
+      fields. A `key_mismatch` answer shows the CSR's subject and creation time next to the certificate's subject.
+    - **AD CS template name.** The CSR panel shows a ready command with a *template name* input (not stored):
+      `certreq -submit -attrib "CertificateTemplate:<TemplateName>" netmonitor.csr netmonitor.cer`, with the help
+      text "Use the template **name** (Certificate Templates console → template → *General* → *Template name*, no
+      spaces), not its *display name*. Error 0x80094800 (`CERTSRV_E_UNSUPPORTED_CERT_TYPE`) means the CA does not
+      know that name or does not publish the template."
+    - **CN check.** After upload the card shows *Subject CN*, *Issuer CN* and *Source identity* (`CN=…`) prominently,
+      with copy buttons; the CSR form warns on a CN with spaces (`cn_not_source_identity_safe`).
+    - **Doubled ARN.** The ARN inputs refuse a value that contains `arn:` twice with the message "the ARN appears
+      twice — paste it once".
+  - `AwsPoliciesPanel` (*Expected IAM policies*, collapsible, in the connection form and in the access block):
+    rendered JSON from `POST …/policies` with copy buttons — base role trust policy (Roles Anywhere), base role
+    permissions for the hop, target role trust policy.
+- **Shared `AwsAccessBlock`** (`frontend/src/components/aws/AwsAccessBlock.tsx`): connection selector (default
+  marked; link *Manage connections* to the AWS tab), *How to reach the service*: *Use the connection directly* /
+  *Assume a role* (role ARN, ExternalId with *Generate*) / *Another role of the same Roles Anywhere profile* (role
+  ARN; offered only for a `roles_anywhere` connection), and the chain shown in the Test steps. Used by the assistant
+  in 4-0a and by every later AWS form.
+- **Assistant tab** (`AssistantSettingsTab` / `ConnectionSettings.tsx`): the authentication block and the
+  certificate card are replaced by `AwsAccessBlock` in a card *AWS access* (`data-anchor="settings-assistantAwsAccess"`);
+  Bedrock region, model, endpoints, prompt caching stay. Proxy fields move to the connection. The bottom switch and
+  the `sessionTestFor` / `test_id` logic stay; the Test result view renders the new steps with `hop` and `hints`.
+- **`ConfigureFirstForm`** is extracted from the assistant page (form, Test button, step list with hints, bottom
+  switch locked until a passing test in this session) for the later configure-first features.
+- **Settings search** (`frontend/src/lib/settingsIndex.ts`, en + he keys in `frontend/src/i18n/locales/`):
+  - card `awsConnections` (tab `aws`; terms `aws`, `iam`, `connection`, `default`, `account`, `arn`): fields
+    *Connections*, *Default connection*;
+  - card `awsConnection` (tab `aws`; terms `roles anywhere`, `trust anchor`, `profile`, `role`, `arn`, `access key`,
+    `session token`, `default chain`, `imds`, `proxy`, `vpc endpoint`, `sts`, `endpoint override`, `region`):
+    fields *Authentication*, *Region*, *Trust anchor ARN*, *Profile ARN*, *Role ARN*, *Roles Anywhere region*,
+    *Session duration*, *Access key ID*, *Secret access key*, *Session token*, *Proxy*, *Endpoint overrides*;
+  - card `awsCertificate` (tab `aws`; terms `certificate`, `csr`, `pkcs12`, `pfx`, `p7b`, `pem`, `x509`, `cn`,
+    `certreq`, `template`, `pki`): fields *Upload certificate*, *Generate CSR*, *Copy certificate*;
+  - card `awsPolicies` (tab `aws`; terms `trust policy`, `iam policy`, `source identity`, `sourcearn`,
+    `setsourceidentity`, `tagsession`, `external id`);
+  - card `assistantAwsAccess` (tab `assistant`; terms `aws`, `assume role`, `external id`, `role arn`,
+    `connection`): fields *Connection*, *How to reach Bedrock*, *Role ARN*, *ExternalId*;
+  - the `assistantConnection` card loses its authentication fields; its old terms (`roles anywhere`, `access key`,
+    `certificate`) now match the AWS cards. The index test (every card of every tab is indexed; every key exists in
+    both languages) covers the new tab.
+- Hebrew RTL and 390 px layouts; ARNs, account ids, URLs, PEM and ExternalIds always `dir="ltr"`.
+
+#### 15.1.11 Tests
+<a id="spec-4-0a-tests"></a>
+
+**Mocks** (`tests/sim/aws/`, grown from `tests/sim/bedrock/`; the Bedrock mock keeps its path and imports):
+- `mock_sts.py` — STS Query API on the shared Starlette app: `GetCallerIdentity`; `AssumeRole` evaluating a small
+  **trust model** configured per test through `POST /_sts/roles`: per role `{arn, trusted_principals: [role ARN],
+  external_id, trust_allows: ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:TagSession"],
+  require_source_identity: "CN=…" | null, require_tag_session: false}`; per calling identity `{arn,
+  allows: ["sts:AssumeRole", "sts:SetSourceIdentity"] on [role ARNs], source_identity}`. Answers with the real XML
+  error shape and messages ("User: <arn> is not authorized to perform: sts:SetSourceIdentity on resource: <arn>"),
+  `ValidationError`, `RegionDisabledException`, `ExpiredToken`; sessions expire on the mock clock (≤ 3600 s for a
+  chained call). Signature verified with botocore `SigV4Auth` (test-only dependency, as 3b).
+- Roles Anywhere mock (existing `/sessions`): sets `sourceIdentity` like AWS (`CN=` rule of fact 3) and accepts an
+  optional allowed-role list per profile (for `ra_role`); new modes `untrusted_cert`, `unable_to_assume`,
+  `profile_disabled` already exist.
+- PKI fixtures (`tests/sim/bedrock/pki.py`): + a PKCS#7 bundle (PEM and DER), a certificate whose CN has a space, a
+  certificate issued for a different key than the pending CSR.
+
+**pytest** (backend):
+| File | Covers |
+|---|---|
+| `test_p4_aws_migration.py` | P4-1 up/down on TimescaleDB and plain PostgreSQL ("the head" rule); 1.4.x assistant rows in each auth mode (incl. host files, CSR pending, `ra_endpoint_url`) → "Default" with the right fields, `aad_scope = 'assistant'`, ciphertexts decrypt with the same `secret.key`; no auth values → no connection; legacy keys byte-identical after upgrade; downgrade refusal rules |
+| `test_p4_aws_mirror.py` | cert upload, CSR, key copy, secret change, proxy change on the migrated connection are mirrored into the legacy keys in the same transaction; mirroring stops after the assistant moves to a hop; the 1.4.x reader (`assistant.config.load` + the 1.4.x `make_provider`) builds a working provider from the legacy keys |
+| `test_p4_aws_chain.py` | chain key and session-name vectors; `AssumeRoleProvider` against the STS mock — success, wrong ExternalId, principal not trusted, `SetSourceIdentity` missing in the caller policy / in the target trust policy, `TagSession` required (mock option), region disabled; refresh after 55 min on the test clock; base expired while hop valid; `ExpiredToken` from Bedrock → one forced refresh of hop and base; 50 concurrent `get()` → one `AssumeRole` |
+| `test_p4_aws_api.py` | CRUD; first connection becomes default; set default; delete in use / default → 409; secrets write-only (`*_set`, `*_unreadable`); `PATCH` of a credential field while the assistant (ON) uses it → `422 test_required`, with a `test_id` → 200; audit rows contain no secret and no ExternalId; `POST …/policies` renders the trust anchor ARN once, the certificate CN and issuer CN, `CN=<cn>` as source identity |
+| `test_p4_aws_testconn.py` | step sequences per mode (`direct`, `assume_role`, `ra_role`); `sts_unreachable` warning only with `direct`; every row of the hint table (message → `hint.code` + values) |
+| `test_p4_aws_egress.py` | save time: overrides / proxy URL with `169.254.169.254`, `metadata.google.internal`, `localhost`, `[::1]` → 422; `10.x` / `172.16.x` accepted; connect time: an override host resolving to `127.0.0.1` at connect time → `EgressBlocked` → `aws_network` with the 1.4.1 blocked text; IMDS reached only through `metadata_client` |
+| `test_p4_aws_certs.py` | PKCS#7 PEM / DER upload in CSR mode (no key) → stored, CSR cleared; wrong certificate → `key_mismatch` with details; `cn_not_source_identity_safe`; copy between connections re-encrypts with the target AAD |
+| `test_p4_assistant_compat.py` | settings shape (auth fields gone, `connection*` / `access` present); moved field in `PUT` → 422 with `loc`; `connection_id` / `access` change while ON needs `test_id`; questions, KB retrieval and models list through a hop (mock); every 3b assistant test green after the import paths moved (shims) |
+
+**vitest** (frontend): `AwsConnectionsCard.test.tsx` (list, default badge, delete disabled with reason),
+`AwsConnectionForm.test.tsx` (fields per mode, override rows validation, doubled-ARN message, Test step list with
+the failing hop highlighted and its hints with values), `RolesAnywhereCertificateCard.test.tsx` (CSR pending → only
+the file field and the button enabled without a key; *own key* link; `key_mismatch` details; `certreq` command with
+the template name), `AwsAccessBlock.test.tsx` (`ra_role` only for Roles Anywhere connections, *Generate*,
+role ARN pattern), `AwsPoliciesPanel.test.tsx`, the assistant settings tests updated, `settingsIndex.test.ts`
+extended (new cards in en and he).
+
+**E2E** (Playwright; phase-4 specs start at 90): `90-aws-connections.spec.ts` — upgrade fixture (a 1.4.x database
+with a configured assistant) → "Default" listed, the assistant answers; add a second connection with an access-key
+base against the mocks; switch the assistant to `assume_role` → Test shows `hop` green → save → ask; break the mock
+trust policy (`SetSourceIdentity` removed) → Test fails at `hop` with the `set_source_identity` hint; CSR flow with a
+PKCS#7 upload; find *ExternalId* and *Trust anchor* through settings search in English and Hebrew; RTL screenshot of
+the AWS tab at 390 px.
+
+#### 15.1.12 Acceptance checklist on real AWS (owner; PR 4-0a)
+<a id="spec-4-0a-acceptance"></a>
+
+Layout: Roles Anywhere in the **network account** → `sts:AssumeRole` into the **Bedrock account**, reached from the
+1.4.x layout (Roles Anywhere in the Bedrock account) without downtime. Prepared in AWS: steps 1–2 of § 15.1.9; STS
+reachable (`assistant-net.sh check` from PR 4-0b, or the `identity` step).
+
+| # | Check | Pass when |
+|---|---|---|
+| A1 | Deploy the 4-0a release | the assistant answers a question without any admin action; *Settings → AWS* shows "Default" (Roles Anywhere, Bedrock account), its Test is green (`identity` may warn `sts_unreachable` — note it) |
+| A2 | *Expected IAM policies* of "Default" | the trust policy shown matches the one in the Bedrock account (trust anchor ARN once; CN equals the certificate CN) |
+| A3 | Add "Network account" (copy certificate, new ARNs), Test | `credentials` and `identity` green, account = network account |
+| A4 | Assistant → AWS access → "Network account", *Assume a role*, Bedrock role ARN, ExternalId; Test; Save; ask | Test steps `credentials`, `identity`, `hop`, `hop_identity`, `endpoint`, `converse` green; answer arrives; status shows the chain |
+| A5 | Wait 65 minutes, ask again | answer arrives; status shows a refreshed hop (`last_refresh` < 60 min, new `expires_at`) |
+| A6 | Negative (restore after each): remove `sts:SetSourceIdentity` from the Bedrock role trust policy; then use a wrong ExternalId; then remove `sts:AssumeRole` from the base role's permissions | Test fails at `hop` each time with `set_source_identity`; `external_id` / `trust_policy`; `caller_policy` hints and the concrete ARNs |
+| A7 | Record the working policies (copy from the console into the PR) | the Bedrock role trust policy has **no** `sts:TagSession` and the hop works (fact 5 confirmed); `aws:SourceIdentity` equals `CN=<certificate CN>` |
+| A8 | *Set as default* "Network account"; after some days delete "Default" | assistant unaffected |
+| A9 | (optional, after A8, before removing the old AWS resources) a container rollback drill on the test machine with a copy of the database | the 1.4.x image starts (needs R1) and its assistant answers with the old Bedrock-account setup |
+
+#### 15.1.13 Threat note
+
+| Threat | Design answer |
+|---|---|
+| SSRF through an endpoint override or proxy URL (the signed `Authorization` header would go to it) | `https://host[:port]` only, `netguard.blocked_endpoint_host` at save time, `egress.guard_client` at connect time (resolve, check every address, connect to the checked one; proxy mounts checked); RFC 1918 allowed for VPC endpoints; redirects never followed; every other URL is built by `endpoints.endpoint()` from validated tokens |
+| Confused deputy across accounts | ExternalId per consumer (generated, 32 characters); the rendered target trust policy binds the base role ARN, the ExternalId and `aws:SourceIdentity` |
+| Credential leak | secrets AES-GCM with the row's AAD scope; write-only in the API (`*_set` / `*_unreadable`); temporary credentials only in memory; never logged; ExternalId shown to admins only, never in audit rows |
+| Metadata service abuse | IMDS / ECS endpoints reached only by `DefaultChainProvider` through `metadata_client` at fixed addresses, never from admin input, never through a proxy |
+| Hostile XML from STS or an override host | `awsxml` guard: no DTD, no entities, size cap |
+| Privilege creep | one role per consumer possible; rendered policies are minimal; the Test shows the identity actually used |
+
+#### 15.1.14 Sources (AWS documentation, read 2026-11-13)
+- IAM Roles Anywhere trust model (trust policy actions, `aws:SourceArn`, principal tags, source identity rules):
+  <https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html>
+- IAM Roles Anywhere introduction (account-level trust boundary):
+  <https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html>
+- Source identity, role chaining, `sts:SetSourceIdentity` in both places, `aws:SourceIdentity` vs
+  `sts:SourceIdentity`, allowed characters: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html>
+- Session tags (not passed to later sessions unless transitive; `sts:TagSession` is the permission to add tags):
+  <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_session-tags.html>
+- Role chaining limited to one hour: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use.html>
+- Flow-log files in S3 (paths, Hive prefixes, hourly partitions, text / Parquet, 5-minute publishing):
+  <https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-s3-path.html>
+- Flow-log record fields, versions 2–11, Parquet data types:
+  <https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html>
+- Transit Gateway flow logs: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-flow-logs.html>,
+  <https://docs.aws.amazon.com/vpc/latest/tgw/flow-logs-s3.html>
+
+#### 15.1.16 Implementation notes of the backend (PR 4-0a) — contract corrections
+<a id="spec-4-0a-impl"></a>
+
+Found while implementing against the real 1.4.1 code; the sections above stay the design, these
+points are what the code does where the text was silent, ambiguous or not implementable:
+
+1. **Migration id.** P4-1 is `backend/netmon/migrations/versions/0013_phase4_aws_connections.py`
+   (`revision = "0013"`, `down_revision = "0012"` — the only place the number is written; the
+   module declares `PLACEHOLDER = "P4-1"` and the tests find it by that, and read the head from
+   the script directory). It was `0012` on this branch until release 1.4.2 took `0012` (secrets
+   at rest); renumbered to `0013` when `main` (1.4.2) was merged in.
+2. **Who uses a connection** (`used_by`, delete `409`, `test_required`): the assistant counts as
+   a consumer of the connection it names, or of the default when `connection_id` is null **and**
+   the assistant is ON or has a model configured. Otherwise a fresh install that never set up the
+   assistant could never delete its only connection.
+3. **Set as default** (coordinator decision): while an ON consumer uses the default
+   implicitly (`connection_id: null`), `POST …/{id}/default` needs `{"test_id"}` of a
+   successful Test of that connection's current values by the same admin (`422 test_required`,
+   `details: [{"connection_id", "used_by": ["assistant"]}]` otherwise) — the "configure first,
+   the switch unlocks after a successful Test" rule. With the assistant OFF, or with an
+   explicit `connection_id`, no test is needed. The test_id is consumed.
+4. **1.4.x helpers kept.** `netmon.assistant.config.merge` / `field_errors` / `required_errors` /
+   `connection_hash` keep their 1.4.x meaning (they are the "1.4.x reader" of the rollback tests);
+   the 4-0a assistant uses `merge_settings`, `settings_field_errors`, `settings_required_errors`,
+   `assistant_hash`. The 1.4.x request fields stay *declared* in the schema; the endpoints take
+   them out before validation and answer `422 validation_error`, `loc ["body", "<field>"]`,
+   "moved to Settings → AWS" (also for `POST /api/assistant/test` and `/models`).
+5. **Mirroring triggers.** `connections.sync_legacy` runs in the same transaction after every
+   connection write (create, patch, certificate, CSR, copy, set default) **and** after
+   `PUT /api/assistant/settings`, so moving the assistant back to "Default" / `direct` resumes the
+   mirror at once.
+6. **Test result.** `TestResult` additionally carries `identity` / `hop_identity`
+   (`{account, arn, user_id}` of the two `GetCallerIdentity` calls, no secrets). The
+   `sts_unreachable` case is an `identity` step with `ok: true`, the warning in `detail`, the
+   `vpc_endpoint_or_proxy` hint and `warnings: ["sts_unreachable"]`. An unsaved form may omit
+   `name`. `RegionDisabledException` already fails `GetCallerIdentity`, so with a hop the run
+   ends at `identity` (`aws_assume_role_invalid`, hint `sts_region`).
+7. **Additive hint** `model_access` on the assistant's `converse` step (`bedrock_model_access`):
+   "Enable access to this model in the Bedrock console of {region} … for the account {account}".
+   Roles Anywhere answers naming a missing resource / an invalid ARN map to `ra_profile_role` +
+   `role_arn_invalid`.
+8. **Save-time host check** (coordinator decision: lenient and non-blocking). The syntax
+   check of endpoint overrides and the proxy URL (`netmon.aws.endpoints.endpoint_error` /
+   `proxy_error`) does no DNS lookup: it refuses IP literals and names that are blocked
+   without DNS (loopback outside test mode, link-local, metadata). The host names are then
+   resolved **off the event loop** (`connections.host_checks`: `asyncio.to_thread`, 3 s cap):
+   a name resolving to a blocked address → `422 validation_error` (`loc` the field); a name
+   that does **not resolve right now** (a VPC endpoint name only the VPC resolver knows, a DNS
+   outage) is accepted and reported as the connection warning `endpoint_unresolved` with
+   `unresolved_hosts` (re-checked on every read). The 1.4.1 connect-time egress guard stays
+   the enforcement. The assistant's own Bedrock / KB URLs keep the 1.4.x lookup.
+9. **Warnings moved.** `access_key_old`, `temporary_credentials`, `arn_accounts_differ`,
+   `cert_expiring`, `key_file_mode`, `cn_not_source_identity_safe` (and the new
+   `endpoint_unresolved`, `vpce_via_proxy`) are connection warnings
+   (`AwsConnection.warnings`); the assistant settings keep the Bedrock ones.
+10. **Mock.** The STS mock is `tests/sim/aws/mock_sts.py`, served at `POST /` of the shared mock
+    app; its trust model is set with `POST /_sts/roles` or `MockBedrock.sts_config(...)`; the
+    Roles Anywhere mock now names the session like AWS (`…:assumed-role/<role>/<hex serial>`,
+    source identity per fact 3) and accepts `profile_roles` (`{profile ARN: [role ARNs]}`).
+11. **Test files.** The pytest files are `test_p4_aws_units.py` (pure vectors), `test_p4_aws_chain.py`,
+    `test_p4_aws_api.py` (CRUD, Test per layout and the hint table, egress, certificates),
+    `test_p4_assistant_compat.py` and `test_p4_aws_migration.py` (P4-1 + the mirror / rollback
+    reader) instead of the eight files of § 15.1.11; the coverage is the same.
+
+12. **Frontend (PR 4-0a).** Components in `frontend/src/components/aws/`: `AwsConnectionsCard`
+    (list + *Set as default* dialog + delete with the reason), `AwsConnectionForm` (editor; an
+    optional role hop that is only used for the Test and the rendered policies, never stored),
+    `RolesAnywhereCertificateCard`, `AwsPoliciesPanel`, `AwsAccessBlock`, `AwsTestSteps` (the
+    step list per hop with the hints; the assistant's Test uses it too). Hint texts are
+    translated per `hint.code` (`aws.hint.*`, en + he) with the backend `values` interpolated as
+    left-to-right isolates and listed under the hint; the server text is the fallback for an
+    unknown code. *Set as default* runs the connection Test first (with the assistant's hop)
+    whenever the ON assistant uses the default implicitly, then sends the `test_id` (note 3).
+    The settings-search cards of the editor, the certificate and the policies fall back to the
+    list card while no connection is open. **Not built in 4-0a:** the `ConfigureFirstForm`
+    extraction (§ 15.1.10) waits for its second user (PR 4d), the assistant keeps its own
+    configure-first form; the E2E "upgrade fixture" (a 1.4.x database) is covered by the
+    migration tests (`test_p4_aws_migration.py`) instead of spec 90.
+13. **With 1.4.2 (secrets at rest).** `netmon secrets rekey` (`netmon.services.rekey`)
+    re-encrypts `aws_connections.settings` (`secret_access_key_enc`, `session_token_enc`,
+    `ra_key_enc`, `ra_csr_key_enc`; AAD `<aad_scope>.<field>`) in the same transaction as
+    everything else; a value stored verbatim in two places (the "Default" connection and its
+    legacy mirror in `assistant`) gets the same new ciphertext, so the mirror stays verbatim.
+    The table is skipped on a database at `0012`. The 1.4.2 startup synchronisation and the
+    `netmon secrets` commands run at `0012` **or any later revision this release knows**
+    (`netmon.db.migrate.revision_at_or_after`), not only at `0012`; an unmigrated / older
+    database or one migrated by a newer release is still left alone (the CLI says which).
+    The connection secrets were never plaintext, so `transform_all` / `remove-plaintext` do not
+    touch them.
+
+#### 15.1.17 [1.10.0] Endpoint change re-entry (`netmon.aws.reentry`)
+<a id="aws-1-10-reentry"></a>
+
+1.9's owner rule — stored credentials are never sent to an endpoint URL they were not saved with unless they are
+entered again in the same request (`422 credentials_required_for_endpoint_change`, field names only, never values)
+— applies to the AWS connections at two levels:
+
+- **Connection** (`PATCH /api/aws/connections/{id}`; `POST /api/aws/connections/test` with `connection_id` and an
+  unsaved `connection`): an endpoint override (`override:<service>:<region>`) or the custom proxy URL is added or
+  changed (lower case, no trailing slash; removing one is free), **or** the auth mode changes so that stored material
+  the old mode did not use is used again while any endpoint is configured (the connection's own, or one of a
+  consumer that resolves to it). Material per mode: `access_key` → `secret_access_key`, `session_token` (entered or
+  cleared in the request); `roles_anywhere` → `certificate` (its private key in `certificate_private_key`, below, or
+  delete, save, upload again), `csr` (delete, save, generate again) — host certificate files are not stored
+  material. `POST …/cert/copy` is not a re-entry: refused (same code) when the
+  target or its consumer uses an endpoint / proxy the source was not saved with.
+- **Consumer** (the assistant: `endpoint_url`, `control_endpoint_url` on `PUT /api/assistant/settings`,
+  `POST /api/assistant/test`, `POST /api/assistant/models`; the Knowledge Base `endpoint_url` on
+  `PUT /api/assistant/knowledge` and its test; `connection_id`; `POST /api/aws/connections/{id}/default` while the
+  assistant uses the default implicitly): an endpoint is added or changed, or the assistant moves onto material its
+  endpoints were not saved with. The assistant owns no secret, so the request carries `secret_access_key` /
+  `session_token` as **confirmation inputs** (never stored) and they must **equal** the connection's stored values
+  (constant-time compare). A move onto another connection is free when its material is the same (same secret, same
+  key — e.g. a certificate copied between connections, layout A → B of § 15.1.9). An uploaded certificate is
+  confirmed with its private key (below); a CSR: delete it on *Settings → AWS*, save, generate again (as 1.9's
+  rule).
+- **Proof of possession** (owner decision, 1.10.0): for an uploaded certificate (`ra_key_enc`) the request may carry
+  the certificate's private key, `certificate_private_key` (PEM, PKCS#8 or PKCS#1 / SEC1, ≤ 16384 characters; in
+  the PATCH body, the draft `connection` of a test, the assistant / Knowledge Base bodies and the default switch).
+  `reentry.key_proven` parses it (`certs.load_key`, no password) and compares the canonical PKCS#8 DER with the
+  decrypted stored key (`hmac.compare_digest`); an encrypted, unreadable or other key is no match. It satisfies
+  `certificate` at both levels (connection: `reentry.proven` → `connection_required(proved=…)`; consumer:
+  `consumer_required`). It replaces delete-and-upload-again (an ON assistant moves onto a Roles Anywhere connection
+  in one step: Test and Save each carry the key) and is never stored, logged, returned, audited or put in events /
+  error details. A CSR key (`ra_csr_key_enc`), and the key of a certificate issued for a CSR, never left the server:
+  nobody can prove them, so the CSR rule stays (delete, save, new CSR). `settings.ra_key_source` records the key's
+  origin (`"upload"` on an upload with the key, `"csr"` on the certificate for the pending CSR, copied with a
+  certificate copy, cleared with the certificate; no migration, null = unknown on older rows; not a secret, so the
+  rekey is unaffected); the view shows it as `certificate_key_source`, and `reentry.details(view=…)` gives a
+  `"csr"` certificate the delete-and-new-CSR message without the key offer. The UI (`ReentryFields` /
+  `PrivateKeyInput`) takes a key file or pasted PEM, masked, and keeps it only until the request that carries it
+  settles; it offers the key unless the source is `"csr"`.
+- `default_chain` (nothing stored) is never blocked; it is audited (hosts only, `scheme://host[:port]`): an override
+  / proxy change of a `default_chain` connection, or a switch into `default_chain` with endpoints configured (the
+  consumer's endpoints included) → `aws_connection.endpoint_override_change`; a connection Test of a
+  `default_chain` connection with overrides / a custom proxy → `aws_connection.endpoint_probe` (committed before the
+  probe). The assistant keeps 1.9's `assistant.endpoint_override_change` / `assistant.endpoint_probe` for its own
+  endpoints, with the auth mode of the connection it uses.
+
+#### 15.1.18 [1.10.0] Read-only toward AWS
+<a id="aws-1-10-readonly"></a>
+
+NetworkMonitor never creates or changes anything in AWS. Every client built by `netmon.aws.transport.make_client`
+carries a request hook that refuses — before anything is sent — any request that is not on the read allowlist
+(`transport.classify`):
+
+| Protocol | Allowed |
+|---|---|
+| any | `GET`, `HEAD` |
+| Query (`application/x-www-form-urlencoded`, `Action=`) | `Describe*`, `List*`, `Get*` (e.g. `sts:GetCallerIdentity`), `sts:AssumeRole` |
+| JSON (`X-Amz-Target: <Service>.<Operation>`) | `Describe*`, `List*`, `Get*`, `logs:FilterLogEvents` |
+| REST `POST` | only the fixed read paths in use: `/sessions` (Roles Anywhere `CreateSession`, temporary credentials), `/model/{id}/converse`, `/converse-stream`, `/invoke`, `/invoke-with-response-stream` (Bedrock inference), `/knowledgebases/{id}/retrieve` (Knowledge Base search) |
+
+A refusal raises `transport.ReadOnlyViolation` → error `aws_write_refused` (500, never sent). The instance-metadata
+client (IMDSv2 token `PUT`) is not an AWS API client and is unaffected. Part 2 (flow logs) adds no write: it reads
+S3 (`GET`) and CloudWatch Logs (`FilterLogEvents`).
+
+#### 15.1.19 [1.10.0] Assistant tool `list_aws_connections`
+<a id="aws-1-10-tool"></a>
+
+The assistant's AWS access in 1.10.0 is (a) its Bedrock / Knowledge Base credentials through a shared connection
+(§ 15.1.1 – § 15.1.9) and (b) one read-only tool in the 1.9 registry (`netmon.assistant.tools_aws`, appended to
+`tools.ORDER`): `list_aws_connections` `{}` → ≤ 50 rows `id, name, is_default, auth_mode, region, proxy_mode,
+endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code,
+account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]`. Offered while `assistant` is
+ON; answers `feature_disabled` for a non-admin (the connections are admin configuration). Never a secret, a key, a
+certificate body, an access key id, an ExternalId or a full URL; it calls nothing in AWS (database + in-memory chain
+status only).
+
+#### 15.1.20 [1.10.0] Deviations from phase4-0a
+<a id="aws-1-10-deviations"></a>
+
+1. **Migration** `0013_phase4_aws_connections` (on 1.4.2's `0012`) → `0043_aws_connections` (`down_revision`
+   `0042`, 1.9.0's head). `LINEAGE_MARKERS` gains `("aws_connections", "aws_connections", None)`: a phase4-0a test
+   database stamped `0013` (this chain's `0013` is `premium`) is refused unchanged.
+2. **Revision gate** of phase4-0a (`AT_REST_REVISION`, `revision_at_or_after`, `cli._revision_error`) not ported:
+   1.9.0 already has the equivalent `revision_reaches` / `migration_head`; `test_p4_revision_gate.py` dropped, and
+   phase4-0a's "1.4.2 image on a phase-4 database" test (`test_142_script_directory_starts_on_phase4_head`) is
+   covered by 1.9's own newer-revision start test.
+3. **Endpoint re-entry** (§ 15.1.17) added on connections, the assistant's endpoints, the default switch and the
+   certificate copy (phase4-0a predates 1.9's rule and moved the authentication away from where 1.9 checks it).
+   `secret_access_key` / `session_token` in an assistant body are confirmation inputs, no longer "moved to
+   Settings → AWS"; `DefaultIn` gains the same two inputs. An uploaded certificate is confirmed by
+   `certificate_private_key` (proof of possession, owner decision; § 15.1.17). 1.9's `test_3b_reentry.py` is replaced by
+   `test_aws_reentry.py`; `assistant.config.reentry_required` / `kb_reentry_required` / `stored_credentials` are
+   removed (the rule lives in `netmon.aws.reentry`).
+4. **`default_chain` audit** (1.9 owner decision 6) extended to connections (`aws_connection.endpoint_override_change`,
+   `aws_connection.endpoint_probe`).
+5. **Read-only allowlist** in the transport (§ 15.1.18), new error `aws_write_refused`.
+6. **Expected IAM policies**: `GET /api/aws/connections/{id}/policies?role_arn=&external_id=` →
+   `POST /api/aws/connections/{id}/policies` with `{"role_arn", "external_id"}` in the body (the ExternalId never in a
+   URL or an access log); the GET answers 405.
+7. **Set as default**: the `422 test_required` while the assistant uses the default implicitly says so
+   (message "The assistant uses the default AWS connection: …", `details[0].reason = "implicit_default"` next to
+   `used_by: ["assistant"]`).
+8. **Assistant tool** `list_aws_connections` added (§ 15.1.19); phase4-0a had no AWS tool.
+9. **Secrets at rest**: the connection secrets use the same `secret.key` AES-GCM (`netmon.services.crypto`) as the
+   1.9 assistant secrets (AAD `<aad_scope>.<field>`, so the 1.9 ciphertexts move verbatim), not the
+   `netmon.services.secretbox` `_enc` envelope; `netmon secrets rekey` (`services/rekey.py`) re-seals every
+   `aws_connections` secret column (`secret_access_key_enc`, `session_token_enc`, `ra_key_enc`, `ra_csr_key_enc`)
+   in the same transaction as everything else (tested).
+10. **No feature toggle and no settings key** (as phase4-0a: a connection is configuration); nothing added to the
+    infra-off golden lists.
+11. **Test fixtures**: the QA leaf CN is `netmonitor.example.net` and the issuing CA `QA Example Issuing CA`
+    (`tests/sim/bedrock/pki.py`, as phase4-0a); `tests/sim/aws/mock_sts.py` is new. The assistant's Bedrock
+    endpoints are saved before a connection holds material in the API tests (the order the re-entry rule needs).
+12. Organisation names in ported text and code replaced with example names (as 1.9.0 did).
+
+### 15.2 AWS cloud view and VPC Flow Logs — planned (1.10.0 part 2)
+Not in this part. The phase-4 plan's § 15.2 (inventory, flow-log sources, cloud topology) is ported with part 2; it
+uses the connections above (consumer access per account / source) and stays within § 15.1.18.
+
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
@@ -8966,4 +9660,4 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 #### IT.13.14 Work breakdown
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
-**`0043_infra_custom_scripts`** (provisional, after `0042_operations`, the ops line at the 1.9.0 integration).
+**`infra_custom_scripts`** (provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so Flow Logs takes the next free one when it lands).
