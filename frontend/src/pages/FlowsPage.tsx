@@ -3,9 +3,19 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpoints3, qk3 } from '../api/endpoints3';
-import type { FlowExporter, FlowSeries, FlowTop, FlowTopItem } from '../api/types3';
+import type { FlowExporter } from '../api/types3';
 import { FLOW_DROP_REASONS } from '../api/types3';
 import { EChart } from '../components/flows/EChart';
+import { BigStat, TopCard, TrafficBars } from '../components/flows/FlowParts';
+import {
+  CLOUD_TABS,
+  CloudFlowsView,
+  FlowScopeSwitch,
+  useFlowsCloudPref,
+  type CloudTab,
+} from '../components/flows/CloudFlows';
+import type { FlowsCloudPref } from '../api/types';
+import { effectiveScope } from '../lib/flowLogs';
 import { DevicePicker } from '../components/Dependency';
 import { TabBar } from '../components/TabBar';
 import { useToast } from '../components/toast';
@@ -34,8 +44,8 @@ import {
 import { useAuth } from '../hooks/auth';
 import { FeatureOffNotice, useFeatures } from '../hooks/features';
 import { useLiveMessages } from '../hooks/live';
-import { formatDateTime, formatRelative, formatShortTime } from '../lib/format';
-import { Banner, ShareBar } from '../components/kit';
+import { formatDateTime, formatRelative } from '../lib/format';
+import { Banner } from '../components/kit';
 import {
   conversationsAllowed,
   effectiveSampling,
@@ -44,7 +54,6 @@ import {
   formatBits,
   formatBytes,
   formatCount,
-  formatShare,
   mirroredSeries,
   peakRate,
   samplingError,
@@ -59,158 +68,6 @@ function useRange(preset: FlowPreset) {
   // re-anchored once a minute so queries stay cached between renders
   const minute = Math.floor(Date.now() / 60_000);
   return useMemo(() => flowRange(preset, minute * 60_000), [preset, minute]);
-}
-
-/** A big number with its unit small after it (prototype .big). */
-function BigStat({ label, text }: { label: string; text: string }) {
-  const m = /^([-+]?[\d.,]+)\s*(.*)$/.exec(text);
-  return (
-    <div className="grid gap-1">
-      <span className="text-[13px] text-ink-muted">{label}</span>
-      <bdi dir="ltr" className="num text-[44px] font-semibold leading-none tracking-[-0.03em]">
-        {m ? m[1] : text}
-        {m?.[2] && (
-          <small className="ms-1 text-[18px] font-medium tracking-normal text-ink-muted">
-            {m[2]}
-          </small>
-        )}
-      </bdi>
-    </div>
-  );
-}
-
-/**
- * Traffic over the range as flat bars (prototype "תעבורה": .bars, time left → right): the inbound
- * rate per bucket summed over every series, with five time labels under it.
- */
-function TrafficBars({ series }: { series: FlowSeries }) {
-  const { t } = useTranslation();
-  const sums = new Map<string, number>();
-  for (const x of series.series)
-    if (x.direction === 'in') for (const [tm, v] of x.points) sums.set(tm, (sums.get(tm) ?? 0) + v);
-  const pts = [...sums.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
-  const max = Math.max(1, ...pts.map(([, v]) => v));
-  const since = Date.parse(series.since);
-  const until = Date.parse(series.until);
-  const ticks = [0, 1, 2, 3, 4].map((i) => since + ((until - since) * i) / 4);
-  return (
-    <div className="mt-5" data-testid="flows-bars">
-      <div
-        className="flex h-[120px] items-end gap-[3px]"
-        dir="ltr"
-        role="img"
-        aria-label={t('flows.overTime')}
-      >
-        {pts.map(([tm, v]) => (
-          <i
-            key={tm}
-            title={`${formatShortTime(tm)} — ${formatBits(v)}`}
-            className="min-h-[3px] flex-1 rounded-b-[2px] rounded-t-[4px] bg-[color-mix(in_srgb,var(--ink)_22%,transparent)]"
-            style={{ height: `${(v / max) * 100}%` }}
-          />
-        ))}
-      </div>
-      <div dir="ltr" className="num mt-2.5 flex justify-between text-xs text-ink-subtle">
-        {ticks.map((x, i) => (
-          <span key={i}>
-            {i === 4 ? t('flows.now') : formatShortTime(new Date(x).toISOString())}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A top list (prototype "מי מדבר הכי הרבה" / "אפליקציות" / "שיחות"): the name and its volume, a
- * share bar under the name. A table, so each value is a cell.
- */
-function TopTable({ top, kind }: { top: FlowTop; kind: 'talkers' | 'apps' | 'conversations' }) {
-  const { t } = useTranslation();
-  const max = Math.max(1, ...top.items.map((x) => x.bytes));
-  const cell = 'border-b border-line py-2.5 align-top';
-  return (
-    <table className="w-full text-[14.5px] [&_tbody>tr:last-child>td]:border-b-0">
-      <thead className="sr-only">
-        <tr>
-          <th>{t(`flows.col.${kind}`)}</th>
-          <th>{t('flows.bytes')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {top.items.map((x: FlowTopItem) => (
-          <tr key={x.key} title={`${formatCount(x.packets)} ${t('flows.packets')}`}>
-            <td className={cx(cell, 'pe-3')}>
-              <div className="grid gap-1.5">
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <bdi dir="ltr" className="num min-w-0 truncate">
-                    {x.label}
-                  </bdi>
-                  {x.device_id ? (
-                    <Link
-                      to={`/devices/${x.device_id}`}
-                      className="shrink-0 text-xs text-ink-muted hover:text-ink hover:underline"
-                    >
-                      {t('flows.device')}
-                    </Link>
-                  ) : null}
-                </span>
-                <ShareBar pct={(x.bytes / max) * 100} />
-              </div>
-            </td>
-            <td className={cx(cell, 'w-0 whitespace-nowrap text-end')}>
-              <b className="num block font-medium">
-                <bdi dir="ltr">{formatBytes(x.bytes)}</bdi>
-              </b>
-              <span className="num text-xs text-ink-subtle">{formatShare(x.share)}</span>
-            </td>
-          </tr>
-        ))}
-        {top.other_bytes > 0 && (
-          <tr className="text-ink-muted">
-            <td className={cell}>{t('flows.other')}</td>
-            <td className={cx(cell, 'whitespace-nowrap text-end')}>
-              <span className="num block">
-                <bdi dir="ltr">{formatBytes(top.other_bytes)}</bdi>
-              </span>
-              <span className="num text-xs text-ink-subtle">
-                {top.total_bytes ? formatShare(top.other_bytes / top.total_bytes) : ''}
-              </span>
-            </td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-function TopCard({
-  title,
-  q,
-  kind,
-  actions,
-  children,
-  testId,
-}: {
-  title: string;
-  q: { isLoading: boolean; error: unknown; data?: FlowTop };
-  kind: 'talkers' | 'apps' | 'conversations';
-  actions?: React.ReactNode;
-  children?: React.ReactNode;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Card title={title} actions={actions} bodyClassName="px-[22px] pb-3 pt-0">
-      <div data-testid={testId}>
-        {children}
-        {q.isLoading && <Loading />}
-        <ErrorBox error={q.error} />
-        {q.data && !q.data.items.length && <Empty>{t('flows.noData')}</Empty>}
-        {q.data && q.data.items.length > 0 && <TopTable top={q.data} kind={kind} />}
-      </div>
-    </Card>
-  );
 }
 
 function TopView({
@@ -751,18 +608,29 @@ function StatusView() {
   );
 }
 
-/** [3] Flows (/flows): tops, interface traffic, exporters, receiver status. */
+/**
+ * [3] Flows (/flows): tops, interface traffic, exporters, receiver status. [1.10.0] Shown when
+ * `flows` or `aws_flow_logs` is ON (owner decision): device data (NetFlow / IPFIX / sFlow) and
+ * cloud data (VPC Flow Logs) stay separate behind a source switch that offers only the sources
+ * whose feature is ON.
+ */
 export function FlowsPage() {
   const { t } = useTranslation();
   const { features } = useFeatures();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const p = params.get('tab') as FlowTab | null;
-  const tab: FlowTab = p && TABS.includes(p) ? p : 'top';
   const [preset, setPreset] = useState<FlowPreset>('1h');
   const [exporterId, setExporterId] = useState<number | null>(null);
   const range = useRange(preset);
   const on = features.flows;
+  const cloudOn = features.aws_flow_logs;
+  const [cloudPref, setCloudPrefValue] = useFlowsCloudPref();
+  const setCloudPref = (p: Partial<FlowsCloudPref>) => setCloudPrefValue((x) => ({ ...x, ...p }));
+  const scope = effectiveScope(cloudPref.scope, on, cloudOn);
+  const cloud = scope === 'cloud';
+  const tabs: readonly string[] = cloud ? CLOUD_TABS : TABS;
+  const p = params.get('tab');
+  const tab = (p && tabs.includes(p) ? p : 'top') as FlowTab;
   const exporters = useQuery({
     queryKey: qk3.flowExporters,
     queryFn: () => endpoints3.flowExporters(),
@@ -774,13 +642,16 @@ export function FlowsPage() {
   );
   const accepted = (exporters.data?.items ?? []).filter((e) => e.state === 'accepted');
   const pending = (exporters.data?.items ?? []).filter((e) => e.state === 'pending').length;
+  const device = on && !cloud;
   return (
     <div className="space-y-4">
       <PageHeader
         title={t('flows.title')}
-        subtitle={on && t('flows.subline', { count: accepted.length })}
+        subtitle={
+          cloud ? t('awsFlow.page.subline') : on && t('flows.subline', { count: accepted.length })
+        }
         actions={
-          on &&
+          device &&
           (tab === 'top' || tab === 'interfaces') && (
             <>
               <Select
@@ -800,19 +671,28 @@ export function FlowsPage() {
           )
         }
       />
-      {!on && <FeatureOffNotice feature="flows" />}
-      {on && (
+      {!on && !cloudOn && <FeatureOffNotice feature="flows" />}
+      {on && cloudOn && (
+        <FlowScopeSwitch
+          value={scope}
+          onChange={(v) => {
+            setCloudPref({ scope: v });
+            setParams({}, { replace: true });
+          }}
+        />
+      )}
+      {(on || cloudOn) && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabBar
-              tabs={[...TABS]}
+              tabs={[...tabs]}
               value={tab}
               label={t('flows.title')}
               onChange={(k) => setParams(k === 'top' ? {} : { tab: k }, { replace: true })}
               render={(k) => (
                 <>
                   {t(`flows.tab.${k}`)}
-                  {k === 'exporters' && pending > 0 && (
+                  {device && k === 'exporters' && pending > 0 && (
                     <span className={cx(TAG, TAG_TONE.warning)}>{pending}</span>
                   )}
                 </>
@@ -829,7 +709,16 @@ export function FlowsPage() {
               />
             )}
           </div>
-          {tab === 'top' && (
+          {cloud && (
+            <CloudFlowsView
+              tab={tab as CloudTab}
+              range={range}
+              preset={preset}
+              pref={cloudPref}
+              setPref={setCloudPref}
+            />
+          )}
+          {device && tab === 'top' && (
             <TopView
               range={range}
               preset={preset}
@@ -837,13 +726,13 @@ export function FlowsPage() {
               multiExporter={accepted.length > 1}
             />
           )}
-          {tab === 'interfaces' && (
+          {device && tab === 'interfaces' && (
             <InterfacesView range={range} exporters={accepted} exporterId={exporterId} />
           )}
-          {tab === 'exporters' && (
+          {device && tab === 'exporters' && (
             <ExportersView exporters={exporters.data?.items} error={exporters.error} />
           )}
-          {tab === 'status' && <StatusView />}
+          {device && tab === 'status' && <StatusView />}
         </>
       )}
     </div>

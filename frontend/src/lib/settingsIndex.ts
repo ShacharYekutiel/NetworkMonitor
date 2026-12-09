@@ -5,6 +5,7 @@
 import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
 import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
+import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from './flowLogs';
 
 export type SettingsFieldDef = {
   labelKey: string;
@@ -715,6 +716,83 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       'external id',
     ],
     fields: [],
+  },
+  // --- [1.10.0] Settings → AWS → VPC Flow Logs (only while aws_flow_logs is ON). The source form
+  // is a drawer opened on demand: its results fall back to the card.
+  {
+    id: 'awsFlowLogs',
+    tab: 'aws',
+    titleKey: 'awsFlow.title',
+    hintKey: 'awsFlow.intro',
+    feature: ['aws_flow_logs'],
+    terms: [
+      'vpc',
+      'flow logs',
+      's3',
+      'cloudwatch',
+      'eni',
+      'subnet',
+      'reject',
+      'bucket',
+      'log group',
+      'aws',
+    ],
+    fields: [
+      { labelKey: 'awsFlow.sources.add' },
+      { labelKey: 'awsFlow.sources.discover', terms: ['describeflowlogs'] },
+      {
+        labelKey: 'awsFlow.limits.requireTest',
+        hintKey: 'awsFlow.limits.requireTestHint',
+        anchor: 'flowlog-limits',
+      },
+      {
+        labelKey: 'awsFlow.limits.cidrBlocks',
+        hintKey: 'awsFlow.limits.cidrBlocksHint',
+        terms: ['cidr', 'prefix'],
+        anchor: 'flowlog-limits',
+      },
+      ...FLOWLOG_LIMITS.map(({ key: k }) => ({
+        labelKey: `awsFlow.limit.${k}.label`,
+        hintKey: `awsFlow.limit.${k}.reason`,
+        terms: [k],
+        anchor: 'flowlog-limits',
+      })),
+    ],
+  },
+  {
+    id: 'awsFlowLogSource',
+    tab: 'aws',
+    titleKey: 'awsFlow.form.titleNew',
+    fallback: 'awsFlowLogs',
+    feature: ['aws_flow_logs'],
+    terms: ['vpc', 'flow logs', 's3', 'cloudwatch', 'bucket', 'log group', 'prefix', 'hive'],
+    fields: [
+      {
+        labelKey: 'awsFlow.form.destination',
+        extraKeys: ['awsFlow.destination.s3', 'awsFlow.destination.cwl'],
+      },
+      { labelKey: 'awsFlow.form.bucket' },
+      { labelKey: 'awsFlow.form.bucketOwner', hintKey: 'awsFlow.form.bucketOwnerHint' },
+      { labelKey: 'awsFlow.form.prefix', hintKey: 'awsFlow.form.prefixHint', terms: ['awslogs'] },
+      { labelKey: 'awsFlow.form.layout', terms: ['hive'] },
+      { labelKey: 'awsFlow.form.hourly' },
+      { labelKey: 'awsFlow.form.logAccounts' },
+      { labelKey: 'awsFlow.form.logRegions' },
+      { labelKey: 'awsFlow.form.flowLogIds' },
+      { labelKey: 'awsFlow.form.logGroup', hintKey: 'awsFlow.form.logGroupHint' },
+      { labelKey: 'awsFlow.form.streamPrefix' },
+      {
+        labelKey: 'awsFlow.form.fields',
+        hintKey: 'awsFlow.form.fieldsHint',
+        terms: ['log format'],
+      },
+      { labelKey: 'awsFlow.form.kms', terms: ['kms', 'sse-kms'] },
+      ...SOURCE_LIMIT_KEYS.map((k) => ({
+        labelKey: `awsFlow.form.limit.${k}.label`,
+        hintKey: `awsFlow.form.limit.${k}.reason`,
+      })),
+      { labelKey: 'awsFlow.policies.title', terms: ['iam policy', 'bucket policy'] },
+    ],
   },
   // --- [3b] Assistant (AI). Configure-first: the cards are always shown; the per-feature
   // settings of Capabilities are rendered only while that AI feature is on.

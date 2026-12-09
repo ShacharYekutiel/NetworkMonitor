@@ -31,6 +31,16 @@ const HINT_PLACEHOLDERS = Object.fromEntries(
     'account',
     'host',
     'service',
+    // [1.10.0] flow-log hints (awsFlow.hint.*)
+    'bucket',
+    'prefix',
+    'bucket_owner',
+    'bucket_region',
+    'key_arn',
+    'log_group',
+    'stream_prefix',
+    'lookback_h',
+    'fields',
   ].map((k) => [k, '?']),
 );
 
@@ -38,7 +48,8 @@ const HINT_PLACEHOLDERS = Object.fromEntries(
 export function HintItem({ h }: { h: AwsHint }) {
   const { t } = useTranslation();
   // a value the backend did not know stays a readable "?" instead of "{{x}}"
-  const text = t(`aws.hint.${h.code}`, {
+  // [1.10.0] the flow-log hints have their own namespace (awsFlow.hint.<code>)
+  const text = t([`aws.hint.${h.code}`, `awsFlow.hint.${h.code}`], {
     ...HINT_PLACEHOLDERS,
     ...isolateValues(h.values),
     defaultValue: h.text,
@@ -66,7 +77,7 @@ export function HintItem({ h }: { h: AwsHint }) {
 }
 
 function stepLabel(t: TFunction, s: ChainStep): string {
-  const aws = t(`aws.test.step.${s.step}`, { defaultValue: '' });
+  const aws = t([`aws.test.step.${s.step}`, `awsFlow.test.step.${s.step}`], { defaultValue: '' });
   return aws || t(`assistant.test.step.${s.step}`, { defaultValue: s.step });
 }
 
@@ -145,7 +156,7 @@ export function TestWarnings({ warnings }: { warnings: string[] }) {
     <>
       {warnings.map((w) => (
         <p key={w} className="text-status-warning" data-warning={w}>
-          {t(`aws.warning.${w}`, {
+          {t([`aws.warning.${w}`, `awsFlow.warning.${w}`], {
             defaultValue: t(`assistant.warning.${w}`, { defaultValue: w }),
           })}
         </p>

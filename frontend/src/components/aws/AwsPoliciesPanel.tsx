@@ -70,15 +70,41 @@ function PolicyParts({
   onCopy: (p: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation();
-  const shown = PARTS.filter((k) => p[k]);
+  return (
+    <PolicyList
+      parts={PARTS.filter((k) => p[k]).map((k) => ({
+        key: k,
+        title: t(`aws.policies.${k}`),
+        policy: p[k]!,
+      }))}
+      notes={p.notes}
+      onCopy={onCopy}
+    />
+  );
+}
+
+/**
+ * The rendered policies with a copy button each, then the server's notes (known notes in the UI
+ * language, others as sent). [1.10.0] Shared with the flow-log sources' policies panel.
+ */
+export function PolicyList({
+  parts,
+  notes,
+  onCopy,
+}: {
+  parts: { key: string; title: string; policy: Record<string, unknown> }[];
+  notes: string[];
+  onCopy: (p: Record<string, unknown>) => void;
+}) {
+  const { t } = useTranslation();
   return (
     <>
-      {shown.length === 0 && <p className="text-ink-muted">{t('aws.policies.none')}</p>}
-      {shown.map((k) => (
+      {parts.length === 0 && <p className="text-ink-muted">{t('aws.policies.none')}</p>}
+      {parts.map(({ key: k, title, policy }) => (
         <section key={k} className="space-y-1" data-policy={k}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h5 className="font-medium">{t(`aws.policies.${k}`)}</h5>
-            <Button size="sm" onClick={() => onCopy(p[k]!)} data-testid={`copy-${k}`}>
+            <h5 className="font-medium">{title}</h5>
+            <Button size="sm" onClick={() => onCopy(policy)} data-testid={`copy-${k}`}>
               <CopyIcon size={12} /> {t('aws.policies.copy')}
             </Button>
           </div>
@@ -86,15 +112,15 @@ function PolicyParts({
             dir="ltr"
             className="max-h-72 overflow-auto rounded bg-surface-sunken p-2 text-start font-mono text-[11px] leading-snug text-ink ring-1 ring-inset ring-line"
           >
-            {policyJson(p[k]!)}
+            {policyJson(policy)}
           </pre>
         </section>
       ))}
-      {p.notes.length > 0 && (
+      {notes.length > 0 && (
         <div className="space-y-0.5" data-testid="policy-notes">
           <p className="font-medium text-ink-muted">{t('aws.policies.notes')}</p>
           <ul className="list-disc ps-4 text-ink-muted">
-            {p.notes.map((n) => {
+            {notes.map((n) => {
               const k = noteKey(n);
               return k ? (
                 <li key={n} data-note={k}>
