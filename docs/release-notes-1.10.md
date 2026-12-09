@@ -29,7 +29,7 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
   unchanged, and the assistant keeps answering. The stored secrets move as they are (still encrypted with your
   `secret.key`; never decrypted, logged or shown). Nothing to do.
 - **No assistant configured in 1.9:** no connection is created; add one under *Settings → AWS* when needed.
-- **Where things are now:** *Settings → Assistant → AWS access* chooses the connection and the optional role hop;
+- **Where things are now:** *Settings → Assistant (AI) → AWS access* (in the Amazon Bedrock connection card) chooses the connection and the optional role hop;
   authentication, proxy and certificate are edited under *Settings → AWS*. The old `/api/assistant/cert*` endpoints
   are gone (use `/api/aws/connections/{id}/cert*`).
 - **Rollback to 1.9.0:** the 1.9 authentication keys stay in the assistant settings (encrypted) and are kept in step

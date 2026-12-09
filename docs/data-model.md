@@ -6660,7 +6660,7 @@ integration of `infra` into `ops`, after the infra chain `0031`–`0041` (file n
 this paragraph). Lineage markers (`netmon.db.migrate.LINEAGE_MARKERS`, slug `operations`): the tables `operations`,
 `operation_failures`, `operation_results` and `discovery_profiles.configured_by` / `reports.configured_by` exist
 exactly when the recorded revision reaches `0042`, so an ops test database stamped `0031` is refused at start-up
-(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` follows as `0043`. The id is the only place the number appears in the
+(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` follows as `0045` or later (1.10.0 takes `0043_aws_connections` and reserves `0044` for the flow-log sources). The id is the only place the number appears in the
 file; nothing else (tests, code) refers to it.
 
 `upgrade()` (idempotent; plain SQL, the same in both database modes):
@@ -7889,7 +7889,7 @@ find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards"
 
 **Renumbered at the 1.8.1 merge** (main's head `0030_dropped_sources`, after `0028_security_181` and
 `0029_config_mask_rev`): every infra migration +3, `0031_infra_teams` revises `0030`. Chain now:
-`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; S8 then adds `0043_infra_custom_scripts`, `down_revision = "0042"`). Infra databases are throw-away
+`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; 1.10.0 adds `0043_aws_connections` and reserves `0044`; S8 then adds `infra_custom_scripts` as `0045` or later). Infra databases are throw-away
 (docs/dev/infra-team.md § Migrations): a database stamped with an old provisional number is recreated, never
 migrated in place. Start-up refuses it: `netmon.db.migrate.lineage_mismatch` compares the recorded revision with
 schema markers (`config_versions.mask_rev` ↔ `0029_config_mask_rev`, `ingest_dropped_sources` ↔
@@ -9565,9 +9565,9 @@ As architecture § IT.13.10: entity types `custom_script_file` (id, path) and `s
 never hold a secret value: secret `args` items appear as `{"name", "type": "secret", "pass", "value": "***"}`, and
 `redact()` runs on top. Content of a script is never audited (only `path` + `sha256` of a view).
 
-## [infra-S8] Migration (`0043_infra_custom_scripts`, provisional)
+## [infra-S8] Migration (`infra_custom_scripts`, provisional number `0045` or later)
 
-`revision = "0043"`, `down_revision = "0042"` (after `0042_operations`, 1.9.0 integration; `revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
+`revision` / `down_revision` provisional: `0045` or later, after 1.10.0's `0043_aws_connections` and the reserved `0044` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
 
 **Upgrade:**
 1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
@@ -9584,7 +9584,7 @@ never hold a secret value: secret `args` items appear as `{"name", "type": "secr
    in Settings › Custom scripts first")` **before anything is changed**. Never deleted by the migration.
 2. **`custom_script_runner` events (history) → deleted**, explicitly, as `0036` does for `infra_vendor_event`:
    `DELETE FROM events WHERE kind = 'custom_script_runner'`; the exact row count is **printed and logged**
-   (`log.warning("0043_infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
+   (`log.warning("infra_custom_scripts downgrade: deleted %d event(s) of kind custom_script_runner", n)`).
 3. Drop the three tables; re-add both CHECKs without the new values (`NOT VALID`, then `VALIDATE`).
 Test `tests/test_infra_migration_scripts.py`: up / down / up in both modes; downgrade with one sensor → refused, the
 message carries the count, sensor and events untouched; downgrade with no sensor and 3 runner events → succeeds, the
