@@ -205,6 +205,7 @@ ORDER = (
     "list_notification_channels",
     "search_knowledge",
     "export_table",  # [1.8.0] a table as an Excel / CSV download (purpose ask)
+    "list_aws_connections",  # [1.10.0] shared AWS connections, admins only (tools_aws)
 )
 
 
@@ -223,6 +224,7 @@ def ensure_loaded() -> None:
     if _loaded:
         return
     from netmon.assistant import (  # noqa: F401
+        tools_aws,
         tools_core,
         tools_export,
         tools_flows,

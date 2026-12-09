@@ -15,8 +15,9 @@ import pytest
 
 from netmon.assistant import config as acfg
 from tests import test_3b_conn_api as base
+from tests.aws_helpers import split
 from tests.conftest import requires_db
-from tests.test_3b_conn_api import AKID, SECRET, conn, enable, feats
+from tests.test_3b_conn_api import AKID, SECRET, conn, enable, feats, put_conn
 
 mock = base.mock
 env = base.env
@@ -24,6 +25,17 @@ env = base.env
 pytestmark = requires_db
 ACTION = "assistant.endpoint_probe"
 DEAD = "http://127.0.0.1:9"  # nothing listens: the probe fails
+
+
+def asst(mock: Any, mode: str = "default_chain", **kw: Any) -> dict[str, Any]:
+    """[1.10.0] The assistant part of the 1.9-shaped `conn()` (the auth part lives on the AWS
+    connection, `put_conn`)."""
+    return split(conn(mock, mode, **kw))[1]
+
+
+async def dc_connection(c: httpx.AsyncClient, mock: Any) -> None:
+    """A `default_chain` AWS connection; the assistant saved without endpoint overrides."""
+    await put_conn(c, mock, "default_chain", endpoint_url=None, control_endpoint_url=None)
 
 
 @pytest.fixture
@@ -60,10 +72,9 @@ async def test_test_and_models_with_draft_override(
 ) -> None:
     c = env
     await feats(c, audit=True)
-    saved = conn(mock, "default_chain", endpoint_url=None, control_endpoint_url=None)
-    assert (await c.put("/api/assistant/settings", json=saved)).status_code == 200
+    await dc_connection(c, mock)
     assert await rows(c) == []
-    draft = conn(mock, "default_chain", endpoint_url=mock.url.upper() + "/")
+    draft = asst(mock, endpoint_url=mock.url.upper() + "/")
     res = (await c.post("/api/assistant/test", json={"settings": draft})).json()
     assert res["ok"], res
     got = await rows(c)
@@ -102,17 +113,19 @@ async def test_no_row_without_override_or_in_other_modes(
     c = env
     await feats(c, audit=True)
     # default_chain without any override: the requests go to AWS itself
-    plain = conn(mock, "default_chain", endpoint_url=None, control_endpoint_url=None)
+    await dc_connection(c, mock)
+    plain = asst(mock, endpoint_url=None, control_endpoint_url=None)
     await c.post("/api/assistant/test", json={"settings": plain})
     await c.post("/api/assistant/models", json={"settings": plain})
     # an override the operation does not use (models never calls the runtime endpoint)
-    rt_only = conn(mock, "default_chain", control_endpoint_url=None)
+    rt_only = asst(mock, control_endpoint_url=None)
     await c.post("/api/assistant/models", json={"settings": rt_only})
     assert await rows(c) == []
     # access_key with draft overrides: stored-secret rule (re-entry), no probe row
-    res = (await c.post("/api/assistant/test", json={"settings": conn(mock)})).json()
+    settings = await put_conn(c, mock)
+    res = (await c.post("/api/assistant/test", json={"settings": settings})).json()
     assert res["ok"], res
-    r = await c.post("/api/assistant/models", json={"settings": conn(mock)})
+    r = await c.post("/api/assistant/models", json={"settings": settings})
     assert r.status_code == 200 and r.json()["error"] is None, r.text
     assert await rows(c) == []
 
@@ -122,15 +135,14 @@ async def test_row_written_when_probe_fails(
 ) -> None:
     c = env
     await feats(c, audit=True)
+    await dc_connection(c, mock)
     res = (
-        await c.post(
-            "/api/assistant/test", json={"settings": conn(mock, "default_chain", endpoint_url=DEAD)}
-        )
+        await c.post("/api/assistant/test", json={"settings": asst(mock, endpoint_url=DEAD)})
     ).json()
     assert not res["ok"] and res["error"]["code"] == "aws_network", res
     r = await c.post(
         "/api/assistant/models",
-        json={"settings": conn(mock, "default_chain", control_endpoint_url=DEAD)},
+        json={"settings": asst(mock, control_endpoint_url=DEAD)},
     )
     assert r.status_code == 200 and r.json()["error"] is not None, r.text
     got = await rows(c)
@@ -145,7 +157,7 @@ async def test_knowledge_test_with_draft_override(
     env: httpx.AsyncClient, mock: Any, host_creds: None
 ) -> None:
     c = env
-    await enable(c, conn(mock, "default_chain"))
+    await enable(c, await put_conn(c, mock, "default_chain"))
     r = await c.put("/api/assistant/knowledge", json={"knowledge_base_id": "QAKBTEST01"})
     assert r.status_code == 200, r.text
     n = len(await rows(c))  # enable() ran the connection test with overrides
