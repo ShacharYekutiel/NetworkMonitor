@@ -36,6 +36,15 @@ def _alembic(action: str, rev: str) -> Any:
     return run
 
 
+def _lineage(head: str) -> set[str]:
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    script = ScriptDirectory.from_config(_alembic_config())
+    return {r.revision for r in script.walk_revisions("base", head)}
+
+
 async def _tables(url: str) -> set[str]:
     c = await asyncpg.connect(url)
     try:
@@ -55,7 +64,7 @@ async def test_up_down_up(mode: str, rt: Runtime) -> None:
         pytest.skip("suite runs in forced fallback mode")
     rev, before = revision_of("AWS-INV")
     assert (rev, before) == ("0044", "0043")  # coordinator: numbers in landing order
-    assert rev == migration_head()
+    assert rev in _lineage(migration_head())  # 0045 (flow-log sources) may follow
     name = f"netmon_test_awsinv_{secrets.token_hex(3)}"
     adm = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     await adm.execute(f'CREATE DATABASE "{name}"')
