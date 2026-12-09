@@ -90,6 +90,9 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     # [1.10.0] `0043_aws_connections` (was `0013_phase4_aws_connections` on the phase4-0a branch,
     # after 1.4.2's 0012; a phase4-0a test database stamped `0013` has this table and is refused)
     ("aws_connections", "aws_connections", None),
+    # [1.10.0] part 2: `0045_aws_flow_logs` (provisional number, set at landing; a database
+    # stamped by another numbering of the flow-log migration is refused unchanged)
+    ("aws_flow_logs", "aws_flowlog_sources", None),
 )
 
 

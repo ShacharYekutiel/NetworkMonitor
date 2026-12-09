@@ -160,6 +160,16 @@ async def _db() -> tuple[str, str]:
     return name, db_url_for(name)
 
 
+def _lineage() -> set[str]:
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    return {
+        str(r.revision) for r in ScriptDirectory.from_config(_alembic_config()).walk_revisions()
+    }
+
+
 def _alembic(action: str, rev: str) -> Any:
     from alembic import command
 
@@ -189,7 +199,8 @@ async def test_p4_1_up_down_up_per_auth_mode(
     if mode == "timescale" and rt.settings.netmon_disable_timescale:
         pytest.skip("suite runs in forced fallback mode")
     p41, before = revision_of("P4-1")
-    assert p41 == migration_head()  # the last migration of this branch
+    # [1.10.0] part 2: later migrations follow P4-1; it is in this tree's lineage
+    assert p41 in _lineage()
     name, url = await _db()
     engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
     try:

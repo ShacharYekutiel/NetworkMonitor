@@ -85,6 +85,8 @@ FEATURES: tuple[str, ...] = (
     # [infra-S6] option B of the applications area (management cmdlets, design § 9.1): not an
     # area of its own; it needs `infra_applications` and a per-organisation opt-in as well
     "infra_mgmt_cmdlets",
+    # [1.10.0] part 2 (network line): VPC Flow Logs (netmon.aws.flowlogs); no FEATURE_REQUIRES
+    "aws_flow_logs",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
 # tests count `FEATURES` without these, so neither line's additions break the other's count.

@@ -2,7 +2,8 @@
 § 15.0). Moved from `netmon.assistant.testconn.TestRegistry` (PR 4-0a; re-exported there).
 
 A `test_id` (128-bit, 30 min, in memory) is bound to `(kind, user id, SHA-256 of the canonical
-connection fields)`; kinds: `assistant`, `kb`, `aws_connection` (later `aws_inventory` …).
+connection fields)`; kinds: `assistant`, `kb`, `aws_connection`, `aws_flowlog_source` ([1.10.0]
+part 2: 15 min, `FLOWLOG_TTL`) (later `aws_inventory` …).
 The per-admin rate limit (10 tests per 10 min) is shared by every kind."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 
 TEST_TTL = timedelta(minutes=30)
+FLOWLOG_TTL = timedelta(minutes=15)  # [1.10.0] kind `aws_flowlog_source` (api.md)
 RATE_LIMIT = 10
 RATE_WINDOW_S = 600.0
 
@@ -25,12 +27,17 @@ class TestRegistry:
         self._hits: dict[int, deque[float]] = {}
 
     def issue(
-        self, kind: str, user_id: int, conn_hash: str, now: datetime | None = None
+        self,
+        kind: str,
+        user_id: int,
+        conn_hash: str,
+        now: datetime | None = None,
+        ttl: timedelta | None = None,
     ) -> tuple[str, datetime]:
         now = now or datetime.now(UTC)
         self._purge(now)
         tid = secrets.token_hex(16)
-        exp = now + TEST_TTL
+        exp = now + (ttl or TEST_TTL)
         self._ids[tid] = (kind, user_id, conn_hash, exp)
         return tid, exp
 

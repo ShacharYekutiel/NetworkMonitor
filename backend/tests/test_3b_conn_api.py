@@ -158,7 +158,7 @@ def pki_file(mock: Any, name: str) -> bytes:
 async def test_feature_registration_and_dependencies(rt: Runtime, env: httpx.AsyncClient) -> None:
     c = env
     assert (
-        len([f for f in FEATURES if f not in INFRA_FEATURES]) == 29  # infra: test_infra_features
+        len([f for f in FEATURES if f not in INFRA_FEATURES]) == 30  # infra: test_infra_features
         and PHASE3B_FEATURES[0] == "assistant"
         and len(PHASE3B_FEATURES) == 11
     )

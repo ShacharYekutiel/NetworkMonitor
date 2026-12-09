@@ -7,6 +7,7 @@ from netmon.alerts.email import SmtpError, send_email
 from netmon.api.common import merge_secret
 from netmon.api.deps import DB, RT, Admin, Audit, feature_on
 from netmon.api.errors import ApiError
+from netmon.aws.flowlogs import settings as flowlog_settings
 from netmon.db.timescale import reapply_retention
 from netmon.flows import settings as flow_settings
 from netmon.schemas import SettingsPut, SmtpTestIn, infra_settings
@@ -58,6 +59,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _put_3_plain(body, fields, current, session)
     await _put_3c(body, fields, current, rt, session)  # [3] SSO toggles, reports, chat ack
     await flow_settings.put(body, fields, session)  # [3] flows
+    await flowlog_settings.put(body, fields, session)  # [1.10.0] part 2: VPC Flow Logs
     await infra_settings.put_limits(body, fields, session)  # [dash-D1] limit keys (D1-B9)
     for key in (
         *settings_svc.NOISE_KEYS,  # [if-noise]
@@ -125,6 +127,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _apply_2b3_ingest(rt, current, values)
     await _apply_3(rt, current, values)
     await flow_settings.after_put(rt, current, values)  # [3] flows
+    await flowlog_settings.after_put(rt, current, values)  # [1.10.0] part 2
     await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     rt.hub.configure(values)  # [ws-burst] open sockets follow at once
