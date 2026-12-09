@@ -9990,9 +9990,8 @@ statement on `arn:aws:s3:::example-flow-logs` with `"s3:prefix": ["central/AWSLo
 
 ## [1.10.0] Migration `0045_aws_flow_logs` (provisional number)
 - File `backend/netmon/migrations/versions/0045_aws_flow_logs.py`, `revision = "0045"`, `down_revision = "0044"`
-  (the infrastructure line's `0044_aws_inventory`, which lands first). **The number is set at landing**: the next
-  free one after the then-current head (if the inventory lands as `0045`, this becomes `0046` / `down_revision
-  "0045"`; nothing in the code depends on the number — tests find it by `PLACEHOLDER = "P4-FL"`).
+  (the infrastructure line's `0044_aws_inventory`, landed first). Nothing in the code depends on the number — tests
+  find it by `PLACEHOLDER = "P4-FL"`.
 - **Upgrade** (plain SQL, idempotent: `IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS`, constraint checks through
   `pg_constraint`): create `aws_flowlog_sources`, `aws_flowlog_objects`, `aws_flowlog_cwl_tail`,
   `aws_flow_interfaces`, `aws_flow_addresses` with their indexes; alter `flow_exporters` (columns, constraints and

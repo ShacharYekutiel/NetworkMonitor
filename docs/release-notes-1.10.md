@@ -44,8 +44,10 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
 - **Read-only:** only `s3:ListBucket`, `s3:GetObject`, `logs:FilterLogEvents`, `ec2:DescribeFlowLogs` (optional) and
   the credential calls; the flow-log clients refuse anything else before it is sent.
 - Not in 1.10.0: Transit Gateway flow logs, Parquet files, Firehose delivery, alert rules on traffic, the cloud map.
-- Migration `0045_aws_flow_logs` (number set at release; both database modes). A rollback with sources configured
-  is refused unless `NETMON_FORCE_DOWNGRADE=1`, which deletes the cloud flow data.
+- Setup guide: [setup/aws-flow-logs.md](setup/aws-flow-logs.md) (Hebrew:
+  [setup/aws-flow-logs.he.md](setup/aws-flow-logs.he.md)).
+- Migration `0045_aws_flow_logs` (after `0044_aws_inventory`; both database modes). A rollback with sources
+  configured is refused unless `NETMON_FORCE_DOWNGRADE=1`, which deletes the cloud flow data.
 
 ## Config backup
 
@@ -75,5 +77,9 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
   now remembers whether its certificate's key was uploaded or created for a CSR, so the prompt offers the key only
   when it can work (certificates stored before this change: offered, as the origin is unknown). With the server's
   default credential chain the change is allowed and audited.
+- **VPC Flow Logs (part 2):** the upgrade adds the flow-log tables and new columns on `flow_exporters` (existing
+  NetFlow / IPFIX / sFlow exporters become `kind = 'device'`; their data and every Flows view are unchanged). The
+  feature is OFF: nothing calls AWS until you turn it on and add a source. Turning `flows` OFF does not affect flow
+  logs, and the Flows page shows when either feature is ON.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).

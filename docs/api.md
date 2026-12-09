@@ -7922,6 +7922,14 @@ see bucket, prefix, log group, connection or access fields (only source id, name
 | 502 | `aws_throttled`, `aws_network`, `aws_auth_failed`, `aws_token_expired`, `aws_clock_skew`, `aws_assume_role_denied`, `aws_assume_role_invalid` | as § [4] connections |
 
 AWS error **messages** are never returned, stored or logged (codes only; Test hints carry our own text with values).
+
+**[backend 1.10.0] implementation notes (additive to the shapes below):** `FlowLogStats.counters` also carries
+`invalid_id` (ids in records that do not match their pattern, architecture § 15.2.14); `FlowLogSource.last_test`
+also carries `account` and `arn` (the reading identity of that Test, used to render the bucket policy); a Test's
+`error.message` is our own step detail, never AWS's text; `POST /api/aws/flowlogs/discover` answers `409
+aws_connection_unconfigured` for a missing / incomplete connection and `422 validation_error` for an invalid region
+or access; the `/api/flows/*` gate: `scope=device` (default) needs `flows` (the 409 body is unchanged:
+`details: [{"feature": "flows"}]`), `scope=cloud`, `kind=aws_*` and `/api/flows/cloud/*` need `aws_flow_logs`.
 In a Test these codes appear as `steps[].error_code` of a `200` answer.
 
 ### [4] Shapes
@@ -8055,17 +8063,20 @@ Cloud responses add, on `FlowTop` / `FlowSeries`: `scope: "cloud"`, `approximate
 `FlowSeries.interface` for an ENI: `{exporter_id, if_index, name, eni_id, speed_bps: null}` and series
 `direction` `in` = "sent by the ENI", `out` = "received by the ENI".
 
-`GET /api/flows/exporters` gains `?kind=device|aws_vpc|aws_unresolved` (default `device`); `FlowExporter` gains
-`kind`, `ext_key`, `cloud_key`, `action`, `account_id`, `region`, `vpc_id`, `source_id`, `name` (lookup name or
-null); `address` becomes `string | null`. `PATCH` / `DELETE` of a cloud exporter → `409 conflict`.
+`GET /api/flows/exporters` gains `?kind=device|aws_vpc|aws_unresolved` (default `device`). With `kind=aws_vpc` /
+`aws_unresolved` (needs `aws_flow_logs`) each `FlowExporter` also carries `kind`, `ext_key`, `cloud_key`, `action`,
+`account_id`, `region`, `vpc_id`, `source_id`, `name` (lookup name or null) and `address: null`. **[backend
+1.10.0]** the default `kind=device` listing is byte-identical to 1.10.0 part 1 (no new keys: the binding rule
+"device scope unchanged" wins over adding the fields there). `PATCH` / `DELETE` of a cloud exporter → `409
+conflict`.
 
 **New endpoints:**
 
 | Method & path | Request | Response |
 |---|---|---|
 | `GET /api/flows/cloud/status` | Query `since`, `until` (optional; for `degraded`) | `{"names": FlowNames, "records_per_s": 1200.5, "budget_per_s": 20000, "sources": [{"id", "name", "destination", "enabled", "health", "health_reasons", "lag_s", "last_poll", "last_ok", "newest_object_at", "records_last_poll", "last_error": {"code", "at"} \| null}], "degraded": FlowDegraded[]}` |
-| `GET /api/flows/cloud/entities` | `kind=account\|region\|vpc\|subnet\|eni\|source`, optional `account_id`, `region`, `vpc_id`, `subnet_id`, `q` (id / name substring), `limit` (1–500, default 100) | `{"items": [{"kind", "id", "name": string \| null, "account_id", "region", "vpc_id", "subnet_id", "last_seen", "deleted": boolean}], "names": FlowNames}` — entities that have flow data (from `flow_exporters` / `aws_flow_interfaces`) |
-| `GET /api/flows/cloud/breakdown` | `by=vpc\|subnet\|eni\|account\|region\|action\|source`, `since`, `until`, the cloud filters, `limit` (1–200, default 20) | `{"since", "until", "source": "minute" \| "hour", "by", "total_bytes", "items": [{"key", "label", "name", "accept_bytes", "reject_bytes", "sent_bytes": number \| null, "received_bytes": number \| null, "packets", "flows", "share"}], "other": {"accept_bytes", "reject_bytes"}, "approximate", "names", "degraded"}` (`sent` / `received` for `subnet` / `eni` only) |
+| `GET /api/flows/cloud/entities` | `kind=account\|region\|vpc\|subnet\|eni\|source`, optional `account_id`, `region`, `vpc_id`, `subnet_id`, `q` (id / name substring), `limit` (1–500, default 100) | `{"items": [{"kind", "id", "name": string \| null, "account_id", "region", "vpc_id", "subnet_id", "last_seen", "deleted": boolean, "unresolved": boolean, "source_id": number \| null}], "names": FlowNames}` — entities that have flow data (from `flow_exporters` / `aws_flow_interfaces`). `kind=vpc` also lists each source's "VPC unknown" exporters: `id: "unresolved:<source id>"`, `unresolved: true`, `source_id`, `name: "VPC unknown (source <name>)"` (`deleted: true` when the source is gone); that id is accepted as the `vpc_id` filter everywhere |
+| `GET /api/flows/cloud/breakdown` | `by=vpc\|subnet\|eni\|account\|region\|action\|source`, `since`, `until`, the cloud filters, `limit` (1–200, default 20) | `{"since", "until", "source": "minute" \| "hour", "by", "total_bytes", "items": [{"key", "label", "name", "accept_bytes", "reject_bytes", "sent_bytes": number \| null, "received_bytes": number \| null, "packets", "flows", "share", "unresolved": boolean, "source_id": number \| null}], "other": {"accept_bytes", "reject_bytes"}, "scope": "cloud", "approximate", "names", "degraded"}` (`sent` / `received` for `subnet` / `eni` only). Needs `aws_flow_logs` only; `scope` is not required; `action` defaults to `all` here (each row splits accepted / rejected bytes). With `by=vpc` a source's "VPC unknown" row has `key: "unresolved:<source id>"`, `unresolved: true`, `source_id`, `label` = `name` = "VPC unknown (source <name>)"; with `by=source`, `source_id` is the row's source |
 
 Example `GET /api/flows/top/talkers?scope=cloud&vpc_id=vpc-0a1b2c3d4e5f67890&action=reject&group=ip&side=src&limit=2`:
 ```json
