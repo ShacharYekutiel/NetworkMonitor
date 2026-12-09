@@ -197,6 +197,30 @@ def _require_test(
         )
 
 
+async def _apply_test_memo(
+    rt: Any, session: Any, user: Any, test_id: str | None, h: str, sid: int
+) -> bool:
+    """A source saved with the test_id of a passing Test of exactly these values gets that
+    Test's (non-secret) `last_test` / `detected`."""
+    if not rt.aws.tests.valid(KIND, test_id, user.id, h):
+        return False
+    memo = rt.aws.tests.memo(test_id)
+    if not memo:
+        return False
+    await session.execute(
+        text(
+            "UPDATE aws_flowlog_sources SET last_test = CAST(:l AS jsonb), "
+            "detected = CAST(:d AS jsonb) WHERE id = :id"
+        ),
+        {
+            "l": json.dumps(memo["last_test"]),
+            "d": json.dumps(memo["detected"], default=str),
+            "id": sid,
+        },
+    )
+    return True
+
+
 def _svc(rt: Any) -> Any:
     return getattr(rt, "flowlogs", None)
 
@@ -238,6 +262,7 @@ async def create_source(
     if needs:
         _require_test(rt, user, body.test_id, h, None, "enable")
     sid = await srcs.insert(session, src)
+    used = await _apply_test_memo(rt, session, user, body.test_id, h, sid)
     if src["enabled"]:
         await session.execute(
             text("UPDATE aws_flowlog_sources SET health = 'ok' WHERE id = :id"), {"id": sid}
@@ -245,7 +270,7 @@ async def create_source(
     row = await _row_or_404(session, sid)
     await audit.record(session, ctx, "aws_flowlog_source.create", _entity(row), _details(row))
     await session.commit()
-    if needs and body.test_id:
+    if (needs or used) and body.test_id:
         rt.aws.tests.consume(body.test_id)
     return await _out(session, row)
 
@@ -281,6 +306,7 @@ async def patch_source(
             needs = True
             _require_test(rt, user, body.test_id, h_new, sid, "changed")
     await srcs.update(session, sid, src)
+    used = await _apply_test_memo(rt, session, user, body.test_id, h_new, sid)
     reset_cwl = src["destination"] != before["destination"] or any(
         src.get(k) != before.get(k) for k in srcs.RESET_CWL
     )
@@ -319,7 +345,7 @@ async def patch_source(
         action = "aws_flowlog_source.enable" if src["enabled"] else "aws_flowlog_source.disable"
         await audit.record(session, ctx, action, _entity(after))
     await session.commit()
-    if needs and body.test_id:
+    if (needs or used) and body.test_id:
         rt.aws.tests.consume(body.test_id)
     svc = _svc(rt)
     if svc is not None and (reset_s3 or reset_cwl or not src["enabled"]):
@@ -384,27 +410,35 @@ async def test_source(
     result, _ = await testsrc.run_test(
         rt, src, conn_row, test_mode=bool(getattr(rt.settings, "netmon_test_mode", False))
     )
-    if result["ok"]:
-        tid, exp = rt.aws.tests.issue(KIND, user.id, _hash(rt, src, conn_row), ttl=FLOWLOG_TTL)
-        result["test_id"], result["expires_at"] = tid, iso(exp)
     failing = next((s for s in result["steps"] if not s["ok"]), None)
     ident = result.get("hop_identity") or result.get("identity") or {}
+    det = {
+        k: v
+        for k, v in result["detected"].items()
+        if k not in ("sample", "newest_object_key_time", "newest_record_end")
+    }
+    det = {**((row or {}).get("detected") or {}), **det, "at": iso(now_utc())}
+    last = {
+        "ok": bool(result["ok"]),
+        "at": iso(now_utc()),
+        "by": user.username,
+        "error_code": (result.get("error") or {}).get("code"),
+        "account": ident.get("account"),
+        "arn": ident.get("arn"),
+    }
+    if result["ok"]:
+        # a Test of unsaved values: its (non-secret) last_test / detected are applied when the
+        # values are saved with this test_id (create or edit)
+        tid, exp = rt.aws.tests.issue(
+            KIND,
+            user.id,
+            _hash(rt, src, conn_row),
+            ttl=FLOWLOG_TTL,
+            memo={"last_test": last, "detected": det},
+        )
+        result["test_id"], result["expires_at"] = tid, iso(exp)
     async with rt.sessionmaker() as s2:
         if row is not None:
-            det = {
-                k: v
-                for k, v in result["detected"].items()
-                if k not in ("sample", "newest_object_key_time", "newest_record_end")
-            }
-            det = {**(row.get("detected") or {}), **det, "at": iso(now_utc())}
-            last = {
-                "ok": bool(result["ok"]),
-                "at": iso(now_utc()),
-                "by": user.username,
-                "error_code": (result.get("error") or {}).get("code"),
-                "account": ident.get("account"),
-                "arn": ident.get("arn"),
-            }
             await s2.execute(
                 text(
                     "UPDATE aws_flowlog_sources SET last_test = CAST(:l AS jsonb), "

@@ -7058,7 +7058,7 @@
       "s3_get_permission": "יש לאפשר s3:GetObject על arn:aws:s3:::{{bucket}}/{{prefix}} עבור {{role_arn}}.",
       "s3_kms_decrypt": "הדלי מוצפן ב-SSE-KMS: יש לאפשר kms:Decrypt על מפתח הדלי, ומדיניות המפתח חייבת לאפשר את {{role_arn}}.",
       "s3_not_gzip": "האובייקט אינו קובץ טקסט בדחיסת gzip.",
-      "logs_permission": "יש לאפשר logs:FilterLogEvents על קבוצת היומנים {{log_group}} עבור {{role_arn}}.",
+      "logs_permission": "יש לאפשר logs:FilterLogEvents על קבוצת היומנים {{log_group_arn}} עבור {{role_arn}}.",
       "logs_group_name": "אין קבוצת יומנים {{log_group}} באזור {{region}}: יש לבדוק את השם, האזור והחשבון.",
       "logs_cross_account": "קבוצת יומנים של חשבון אחר נקראת דרך תפקיד באותו חשבון (גישה: קבלת תפקיד).",
       "logs_empty_window": "אין אירועים בשעה האחרונה: האם יומן הזרימה פעיל, והאם תחילית הזרם נכונה?",

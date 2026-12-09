@@ -132,10 +132,6 @@ test('CloudWatch Logs source with a typed field list: a refused FilterLogEvents 
 
 // Contract of the Test hints (api.md: "Hint texts carry the exact values"): the SPA renders awsFlow.hint.<code>
 // with the hint's `values`, so every {{variable}} of that text must be among them — else the admin reads "?".
-// KNOWN PRODUCT BUG (QA 1.10.0 part 2): awsFlow.hint.logs_permission (en + he) uses {{log_group}}, the backend
-// sends log_group_arn / role_arn (netmon/aws/flowlogs/testsrc.py HINTS["logs_permission"]); the UI reads
-// "Allow logs:FilterLogEvents on the log group ? for …". Exactly that mismatch is marked as an expected failure;
-// any other mismatch fails, and once it is fixed the test simply passes.
 test('every variable of a flow-log hint text is in the hint values (logs_permission)', async () => {
   await flowMock({ modes: { logs: { denied: 1 } } });
   const r = await raw(api, 'POST', '/api/aws/flowlogs/test', {
@@ -153,8 +149,6 @@ test('every variable of a flow-log hint text is in the hint values (logs_permiss
       .awsFlow.hint.logs_permission;
     for (const m of tpl.matchAll(/\{\{\s*(\w+)\s*\}\}/g)) if (!(m[1] in h.values)) missing.push(`${lang}:${m[1]}`);
   }
-  test.fail(JSON.stringify(missing) === JSON.stringify(['en:log_group', 'he:log_group']),
-    'known bug: awsFlow.hint.logs_permission needs {{log_group}}, the backend sends log_group_arn');
   expect(missing, `hint values ${JSON.stringify(Object.keys(h.values))}`).toEqual([]);
 });
 

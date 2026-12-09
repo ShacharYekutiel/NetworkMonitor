@@ -25,6 +25,9 @@ class TestRegistry:
     def __init__(self) -> None:
         self._ids: dict[str, tuple[str, int, str, datetime]] = {}
         self._hits: dict[int, deque[float]] = {}
+        # non-secret results of a Test of unsaved values (e.g. `last_test` / `detected` of a
+        # flow-log source), applied when the values are saved with that test_id
+        self._memo: dict[str, dict] = {}
 
     def issue(
         self,
@@ -33,13 +36,19 @@ class TestRegistry:
         conn_hash: str,
         now: datetime | None = None,
         ttl: timedelta | None = None,
+        memo: dict | None = None,
     ) -> tuple[str, datetime]:
         now = now or datetime.now(UTC)
         self._purge(now)
         tid = secrets.token_hex(16)
         exp = now + (ttl or TEST_TTL)
         self._ids[tid] = (kind, user_id, conn_hash, exp)
+        if memo is not None:
+            self._memo[tid] = memo
         return tid, exp
+
+    def memo(self, test_id: str | None) -> dict | None:
+        return self._memo.get(test_id) if test_id else None
 
     def valid(
         self,
@@ -60,10 +69,12 @@ class TestRegistry:
 
     def consume(self, test_id: str) -> None:
         self._ids.pop(test_id, None)
+        self._memo.pop(test_id, None)
 
     def _purge(self, now: datetime) -> None:
         for k in [k for k, v in self._ids.items() if v[3] <= now]:
             del self._ids[k]
+            self._memo.pop(k, None)
 
     def allow(self, user_id: int) -> bool:
         now = time.monotonic()

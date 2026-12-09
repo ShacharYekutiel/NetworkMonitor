@@ -135,6 +135,12 @@ async def test_crud_test_required_and_secrets(
     src = r.json()
     assert src["health"] == "ok" and src["access"]["external_id"] == EXT_ID
     assert src["connection"]["is_default"] is True
+    # the draft Test's last_test / detected are kept with the saved source (non-secret)
+    assert src["last_test"]["ok"] is True and src["last_test"]["error_code"] is None
+    assert src["last_test"]["arn"] and src["last_test"]["by"]
+    assert src["detected"]["layout"] == "plain" and "sample" not in src["detected"]
+    assert EXT_ID not in json.dumps(src["last_test"]) + json.dumps(src["detected"])
+    assert rt.aws.tests.memo(res["test_id"]) is None  # consumed with the test_id
     sid = src["id"]
     # duplicate name
     r = await admin.post("/api/aws/flowlogs/sources", json={**body, "enabled": False})

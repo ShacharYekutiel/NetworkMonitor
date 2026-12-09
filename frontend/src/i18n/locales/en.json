@@ -6877,7 +6877,7 @@
       "s3_get_permission": "Allow s3:GetObject on arn:aws:s3:::{{bucket}}/{{prefix}} for {{role_arn}}.",
       "s3_kms_decrypt": "The bucket uses SSE-KMS: allow kms:Decrypt on the bucket key, and the key policy must allow {{role_arn}}.",
       "s3_not_gzip": "The object is not a gzip text file.",
-      "logs_permission": "Allow logs:FilterLogEvents on the log group {{log_group}} for {{role_arn}}.",
+      "logs_permission": "Allow logs:FilterLogEvents on the log group {{log_group_arn}} for {{role_arn}}.",
       "logs_group_name": "No log group {{log_group}} in {{region}}: check the name, region and account.",
       "logs_cross_account": "A log group of another account is read through a role in that account (access: assume a role).",
       "logs_empty_window": "No events in the last hour: is the flow log active, and is the stream prefix right?",
