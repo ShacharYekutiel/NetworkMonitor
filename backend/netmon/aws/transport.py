@@ -101,15 +101,107 @@ async def read_only_hook(request: httpx.Request) -> None:
         raise ReadOnlyViolation(f"NetworkMonitor is read-only toward AWS: {why}", request=request)
 
 
-def make_client(cfg: dict[str, Any]) -> httpx.AsyncClient:
+# ---------------------------------------------------------------- [1.10.0] part 2: exact ops
+# The flow-log clients' exact operation allowlist (architecture § 15.2.4), on top of the class
+# rule above: anything else is refused before it is sent, even a read.
+FLOWLOG_OPERATIONS = frozenset(
+    {
+        "s3:ListObjectsV2",
+        "s3:GetObject",
+        "logs:FilterLogEvents",
+        "ec2:DescribeFlowLogs",
+        "sts:GetCallerIdentity",
+        "sts:AssumeRole",
+        "rolesanywhere:CreateSession",
+    }
+)
+CREDENTIAL_OPERATIONS = frozenset(
+    {"sts:GetCallerIdentity", "sts:AssumeRole", "rolesanywhere:CreateSession"}
+)
+LIST_V2_KEYS = frozenset(
+    {"list-type", "prefix", "delimiter", "start-after", "continuation-token", "max-keys",
+     "encoding-type"}
+)  # fmt: skip
+S3_ROOT_EXT = "netmon_s3_root"  # request extension: the bucket root path ("/" or "/<bucket>")
+
+
+def _scope_service(headers: Any) -> str | None:
+    auth = str(headers.get("authorization") or "") if headers is not None else ""
+    i = auth.find("Credential=")
+    if i < 0:
+        return None
+    parts = auth[i + len("Credential=") :].split(",", 1)[0].split("/")
+    return parts[3] if len(parts) == 5 else None
+
+
+def operation(
+    method: str, path: str, query: str, headers: Any, body: bytes, s3_root: str | None = None
+) -> str | None:
+    """`<service>:<Operation>` of a signed request, or None when it is none of the operations
+    the flow-log clients may send (the service comes from the SigV4 credential scope)."""
+    method = method.upper()
+    service = _scope_service(headers)
+    if service == "s3":
+        if method != "GET" or s3_root is None:
+            return None
+        root = s3_root.rstrip("/") or ""
+        q = parse_qs(query, keep_blank_values=True)
+        if path in (root or "/", root + "/"):
+            if q.get("list-type") == ["2"] and set(q) <= LIST_V2_KEYS:
+                return "s3:ListObjectsV2"
+            return None
+        if path.startswith(root + "/") and len(path) > len(root) + 1 and not query:
+            return "s3:GetObject"
+        return None
+    if service == "logs":
+        target = str(headers.get("x-amz-target") or "")
+        if method == "POST" and path == "/" and target == "Logs_20140328.FilterLogEvents":
+            return "logs:FilterLogEvents"
+        return None
+    if service in ("ec2", "sts"):
+        if method != "POST" or path != "/":
+            return None
+        action = (parse_qs(body.decode("utf-8", "replace")).get("Action") or [None])[0]
+        return f"{service}:{action}" if action else None
+    if service == "rolesanywhere":
+        return "rolesanywhere:CreateSession" if method == "POST" and path == "/sessions" else None
+    return None
+
+
+def operations_hook(allowed: frozenset[str]) -> Callable[[httpx.Request], Any]:
+    async def hook(request: httpx.Request) -> None:
+        body = request.content if isinstance(request.stream, httpx.ByteStream) else b""
+        op = operation(
+            request.method,
+            request.url.path,
+            request.url.query.decode("ascii", "replace"),
+            request.headers,
+            body,
+            request.extensions.get(S3_ROOT_EXT),
+        )
+        if op is None or op not in allowed:
+            raise ReadOnlyViolation(
+                "NetworkMonitor is read-only toward AWS: "
+                f"{request.method} {request.url.path} is not an allowed flow-log operation",
+                request=request,
+            )
+
+    return hook
+
+
+def make_client(cfg: dict[str, Any], operations: frozenset[str] | None = None) -> httpx.AsyncClient:
+    """`operations`: an exact allowlist (`FLOWLOG_OPERATIONS`) checked after the class rule."""
     mode = cfg.get("proxy_mode") or "env"
+    hooks: list[Any] = [read_only_hook]  # [1.10.0] read-only toward AWS
+    if operations is not None:
+        hooks.append(operations_hook(frozenset(operations)))
     kwargs: dict[str, Any] = {
         "verify": tlsutil.httpx_verify(True),
         "trust_env": mode == "env",
         "timeout": httpx.Timeout(NONSTREAM_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
         "headers": {"User-Agent": USER_AGENT},
         "follow_redirects": False,
-        "event_hooks": {"request": [read_only_hook]},  # [1.10.0] read-only toward AWS
+        "event_hooks": {"request": hooks},
     }
     if mode == "custom" and cfg.get("proxy_url"):
         kwargs["proxy"] = cfg["proxy_url"]

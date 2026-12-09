@@ -20,7 +20,7 @@ from netmon.util import netguard
 REGION_RE = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
 # 4-0a services with an endpoint override; later PRs add ec2, directconnect, logs, monitoring,
 # s3, route53, sns
-SERVICES = ("sts", "rolesanywhere")
+SERVICES = ("sts", "rolesanywhere", "s3", "logs", "ec2")  # [1.10.0] part 2: + s3, logs, ec2
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 MAX_OVERRIDES = 40
 
