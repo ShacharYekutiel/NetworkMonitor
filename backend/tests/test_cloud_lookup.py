@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from netmon.cloud.graph import Res
 from netmon.cloud.lookup import CloudRef, MemoryLookup, NullLookup, ip_entries, norm_ip
 
@@ -85,8 +87,29 @@ async def test_overlapping_ip_prefers_live_then_stable_order():
     assert (await lk.resolve_ips(["10.0.1.10"]))[
         "10.0.1.10"
     ].eni_id == "eni-dup"  # stable: sorted by id
-    lk = MemoryLookup(ROWS, deleted=["eni-dup"])
-    assert (await lk.resolve_ips(["10.0.1.10"]))["10.0.1.10"].eni_id == "eni-web"
+    gone = datetime(2026, 12, 1, tzinfo=UTC)
+    lk = MemoryLookup(ROWS, deleted={"eni-dup": gone})
+    ref = (await lk.resolve_ips(["10.0.1.10"]))["10.0.1.10"]
+    assert ref.eni_id == "eni-web" and ref.deleted_at is None
+    dup = (await lk.resolve_enis(["eni-dup"]))["eni-dup"]
+    assert dup.deleted_at == gone  # still resolvable, marked deleted
+
+
+async def test_scope_for_colliding_private_ips():
+    lk = MemoryLookup(ROWS)
+    assert (await lk.resolve_ips(["10.0.1.10"], vpc_id="vpc-1"))["10.0.1.10"].eni_id == "eni-web"
+    assert (await lk.resolve_ips(["10.0.1.10"], account_id=B))["10.0.1.10"].eni_id == "eni-dup"
+    assert await lk.resolve_ips(["10.0.1.10"], vpc_id="vpc-404") == {}
+    got = await lk.resolve_ips([("10.0.1.10", "vpc-1"), ("10.0.1.10", "vpc-9"), "10.0.2.5"])
+    assert got[("10.0.1.10", "vpc-1")].eni_id == "eni-web"
+    assert got[("10.0.1.10", "vpc-9")].eni_id == "eni-dup"
+    assert got["10.0.2.5"].eni_id == "eni-alb"
+    # a pair's own vpc overrides the batch scope; (ip, None) falls back to it
+    got = await lk.resolve_ips([("10.0.1.10", None), ("10.0.1.10", "vpc-9")], vpc_id="vpc-1")
+    assert (
+        got[("10.0.1.10", None)].eni_id == "eni-web"
+        and got[("10.0.1.10", "vpc-9")].eni_id == "eni-dup"
+    )
 
 
 async def test_resolve_enis_and_names():
@@ -99,6 +122,8 @@ async def test_resolve_enis_and_names():
         "10.0.2.5",
     )
     assert await lk.names(["vpc-1", "i-1", "eni-web", "nope"]) == {"vpc-1": "prod", "i-1": "web-1"}
+    lk = MemoryLookup(ROWS, account_names={A: "Prod account", B: ""})
+    assert await lk.names([A, B, "vpc-1"]) == {A: "Prod account", "vpc-1": "prod"}
 
 
 def test_ip_entries_and_norm():
