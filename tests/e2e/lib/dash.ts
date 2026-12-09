@@ -183,7 +183,38 @@ export const AWS_ADDITIONS = [
     reason:
       'the Settings › "AWS" tab (shared AWS connections), right before "Assistant (AI)" — architecture § 19 / § 15.1, owner decision (1.10.0 scope): the AWS sign-in of the assistant, always visible in 1.8.0 inside the Assistant tab, moved to its own tab; it has no feature toggle',
   },
+  {
+    id: 'features-row:aws_flow_logs',
+    reason:
+      'the Settings › Features switch row "AWS VPC Flow Logs" (OFF; name, Off, description, "Configured in Settings → AWS" hint), in the Network group right after the "lag" row — architecture § 15.2.15 "Features" (1.10.0 part 2): the feature is OFF by default and this row is the switch that turns it on; with it OFF nothing else of the feature is visible',
+  },
 ] as const;
+
+/** AWS_ADDITIONS `features-row:aws_flow_logs`: the row's `bodyDump` while the feature is OFF. */
+export function awsFlowLogsFeatureRow(lang: 'en' | 'he'): string[] {
+  const name = tr('features.name.aws_flow_logs', {}, lang);
+  return [
+    `button[switch]:${name}:false`,
+    name,
+    tr('features.off', {}, lang),
+    tr('features.desc.aws_flow_logs', {}, lang),
+    tr('features.hint.awsFlowLogsConfigured', {}, lang),
+  ];
+}
+
+/**
+ * AWS_ADDITIONS `features-row:aws_flow_logs`: a 1.8.0 `bodyDump` of /settings?tab=features with the OFF
+ * "AWS VPC Flow Logs" row inserted right after the "lag" row (`lagRow`: that row's own `bodyDump` on the
+ * 1.8.0 page, which must occur exactly once in `dump`).
+ */
+export function withAwsFlowLogsFeatureRow(dump: string[], lagRow: string[], lang: 'en' | 'he'): string[] {
+  if (!lagRow.length) throw new Error('withAwsFlowLogsFeatureRow: empty "lag" row dump');
+  const at: number[] = [];
+  for (let i = 0; i + lagRow.length <= dump.length; i++)
+    if (lagRow.every((t, k) => dump[i + k] === t)) at.push(i + lagRow.length);
+  if (at.length !== 1) throw new Error(`withAwsFlowLogsFeatureRow: the "lag" row occurs ${at.length} times in the 1.8.0 dump (want 1)`);
+  return [...dump.slice(0, at[0]), ...awsFlowLogsFeatureRow(lang), ...dump.slice(at[0])];
+}
 
 // Intended 1.9.0 bug fixes that change a text 1.8.0 renders (not features; no toggle). Like OPS_ADDITIONS,
 // each is named with its one-line reason and applied ONLY to the 1.8.0 side of a comparison, so this build's

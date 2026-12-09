@@ -35,6 +35,11 @@
 #                  test PKI in $BEDROCK_PKI, whose trust.pem is appended to NETMON_EXTRA_CA_FILE); request log
 #                  copied to test-results/logs/bedrock.jsonl. The backend gets AWS_EC2_METADATA_SERVICE_ENDPOINT
 #                  pointing at the mock and runs WITHOUT inherited AWS_* credentials / container URIs.
+#                  [1.10.0] part 2: the same mock serves the VPC Flow Logs stubs (S3 path style, CloudWatch Logs,
+#                  EC2 DescribeFlowLogs; tests/sim/aws/mock_*.py), configured per spec through
+#                  $BEDROCK_URL/_flowlogs (fixtures built at test time by tests/sim/aws/flowlogs/build.py, see
+#                  mock_flowlogs_control.py). NetworkMonitor reaches them only through a connection's s3 / logs /
+#                  ec2 endpoint overrides (the read-only flow-log transport); specs 100 / 101, lib/flowlogs.ts.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
