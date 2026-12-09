@@ -54,6 +54,33 @@ GOLDEN_SSO_INFRA = (
 CORP = kc.WinrmRealm("CORP.EXAMPLE", ("dc1.corp.example", "dc2.corp.example:88"))
 
 
+def _profile(text: str) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The file's `[realms]` (realm -> KDC list) and `[domain_realm]` (domain -> realm) as data,
+    so the checks compare parsed values, never substrings of host names."""
+    realms: dict[str, list[str]] = {}
+    maps: dict[str, str] = {}
+    section, current = "", None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("["):
+            section, current = line.strip("[] "), None
+            continue
+        key, _, value = (x.strip() for x in line.partition("="))
+        if section == "realms":
+            if value == "{":
+                current = key
+                realms[current] = []
+            elif line == "}":
+                current = None
+            elif current is not None and key == "kdc":
+                realms[current].append(value)
+        elif section == "domain_realm":
+            maps[key] = value
+    return realms, maps
+
+
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     kc.reset()
@@ -171,8 +198,9 @@ def test_sso_realm_gets_the_credential_kdcs() -> None:
     same = kc.WinrmRealm("EXAMPLE.NET", ("dc9.example.net",))
     c = kc.compose(["EXAMPLE.NET", "OTHER.NET"], [same, CORP])
     assert c is not None and c.warnings == ()
-    assert "    EXAMPLE.NET = {\n        kdc = dc9.example.net\n    }" in c.text
-    assert ".example.net =" not in c.text  # the default realm is not mapped
+    realms, maps = _profile(c.text)
+    assert realms["EXAMPLE.NET"] == ["dc9.example.net"]
+    assert set(maps.values()) == {"CORP.EXAMPLE"}  # the default realm is not mapped
     assert c.text.startswith(GOLDEN_SSO_INFRA)
     assert c.winrm_realms == ("EXAMPLE.NET", "CORP.EXAMPLE")
 
@@ -311,11 +339,11 @@ async def test_sso_realm_credential_kdcs_written(stub: SimpleNamespace, tmp_path
     await kc.refresh(stub.rt)
     text = conf.read_text()
     assert text.startswith(GOLDEN_SSO_INFRA)
-    assert "    EXAMPLE.NET = {\n        kdc = dc9.example.net\n    }" in text
+    assert _profile(text)[0]["EXAMPLE.NET"] == ["dc9.example.net"]
     assert stub.events == []
     stub.rows.append({"auth": "kerberos", "realm": "CORP.EXAMPLE", "kdc": ["dc1.corp.example"]})
     await kc.refresh(stub.rt)
-    assert stub.events == [] and "CORP.EXAMPLE = {" in conf.read_text()
+    assert stub.events == [] and "CORP.EXAMPLE" in _profile(conf.read_text())[0]
 
 
 async def test_winrm_only_sets_and_restores_env(stub: SimpleNamespace, tmp_path: Path) -> None:
@@ -674,7 +702,7 @@ async def test_db_sso_realm_kdcs_written(db_stub: SimpleNamespace, tmp_path: Pat
     await kc.refresh(db_stub.rt)
     text = (run / "krb5.conf").read_text()
     assert text.startswith(GOLDEN_SSO_INFRA)  # SSO's lines unchanged
-    assert "    EXAMPLE.NET = {\n        kdc = evil.example.net\n    }" in text
+    assert _profile(text)[0] == {"EXAMPLE.NET": ["evil.example.net"]}
     assert "BAD" not in text
     assert any("SQL Server Kerberos realm" in e for e in db_stub.events)
 
@@ -740,7 +768,10 @@ async def test_psrp_realms_only_while_both_toggles_on(
     await kc.refresh(db_stub.rt)
     text = conf.read_text()
     assert text.startswith(GOLDEN_SSO_INFRA) and "EXCH.EXAMPLE = {" in text
-    assert "dc1.exch.example" in text and "kdc = evil.example.net" in text
+    assert _profile(text)[0] == {
+        "EXCH.EXAMPLE": ["dc1.exch.example"],
+        "EXAMPLE.NET": ["evil.example.net"],
+    }
     feats["infra_mgmt_cmdlets"] = False
     await kc.refresh(db_stub.rt)
     assert conf.read_text() == GOLDEN_SSO
