@@ -409,6 +409,7 @@ export type ReentrySource = Pick<
   | 'session_token_set'
   | 'certificate'
   | 'certificate_host_files'
+  | 'certificate_key_source'
   | 'csr'
 >;
 

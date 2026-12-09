@@ -41,7 +41,9 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
   certificate is confirmed by choosing its private key file (or pasting it): the server compares it with the stored
   key and never saves it, so the assistant can move onto a Roles Anywhere connection in one step, even while ON
   (Test, then Save, each with the key). Alternatively delete the certificate, save, upload again. A pending CSR (or
-  a certificate issued for one, whose key never left the server): delete, save, generate a new CSR. With the
-  server's default credential chain the change is allowed and audited.
+  a certificate issued for one, whose key never left the server): delete, save, generate a new CSR. The connection
+  now remembers whether its certificate's key was uploaded or created for a CSR, so the prompt offers the key only
+  when it can work (certificates stored before this change: offered, as the origin is unknown). With the server's
+  default credential chain the change is allowed and audited.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).

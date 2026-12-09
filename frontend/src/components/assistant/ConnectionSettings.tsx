@@ -164,7 +164,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
   const needed = [
     ...new Set([...predicted, ...(asked && asked.key === key ? asked.needed : [])]),
   ] as ConnReentry[];
-  const blocked = isReentryBlocked(needed, confirm);
+  const blocked = isReentryBlocked(needed, confirm, selected?.certificate_key_source);
   const withConfirm = <T extends object>(body: T) => ({ ...body, ...reentryBody(needed, confirm) });
   const onReentry = (e: unknown, k: string) => {
     const n = reentryFromError(e);
@@ -434,6 +434,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
           values={confirm}
           onChange={setConfirm}
           connectionName={selected?.name ?? ''}
+          keySource={selected?.certificate_key_source}
         />
         <ErrorBox error={shown(save.error)} />
         <div className="flex justify-end">

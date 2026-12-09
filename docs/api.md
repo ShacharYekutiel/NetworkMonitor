@@ -7766,6 +7766,10 @@ type AwsConnection = { id: number; name: string; is_default: boolean;
   ra_region: string | null; ra_trust_anchor_arn: string | null; ra_profile_arn: string | null;
   ra_role_arn: string | null; ra_session_seconds: number;
   certificate: AwsCertInfo | null; certificate_host_files: boolean; csr: AwsCsrInfo | null;
+  /* [1.10.0] read-only: where the stored certificate's key came from ("upload": uploaded with the certificate or copied
+     from such a connection; "csr": created on the server for a Generate CSR, never left it); null = no stored
+     certificate or an older row (unknown) */
+  certificate_key_source: "upload" | "csr" | null;
   used_by: { kind: "assistant" /* later: "aws_account" | "flowlog_source" | "s3_backup" | "ha_dns" */;
              id: number | null; name: string; access_mode: AwsAccess["mode"] }[];
   chains: { consumer: string; hops: AwsChainHop[]; state: "ok" | "error" | "idle"; error_code: string | null }[];
@@ -7856,7 +7860,11 @@ audited or put in events or error details (field names only). It replaces delete
 assistant with its own Bedrock endpoint moves onto a Roles Anywhere connection in one step (Test and Save each carry
 the key). A pending CSR (`ra_csr_key_enc`) and a certificate issued for one keep the old rule: their key was created
 on the server and never left it, so nobody can prove possession — delete, save, generate a new CSR (or upload a
-certificate with its key). Host certificate files (`NETMON_AWS_RA_*_FILE`) are not stored material.
+certificate with its key). The connection records the key's origin (`settings.ra_key_source`, shown read-only as
+`certificate_key_source`): for `"csr"` the `certificate` detail `msg` says the key never left the server and asks
+for delete, save, a new CSR (no key offer; a key sent anyway never matches); for `"upload"` and for `null` (older
+rows, unknown) it offers the private key as above. Host certificate files (`NETMON_AWS_RA_*_FILE`) are not stored
+material.
 
 `default_chain` is never blocked; audited with hosts only: `aws_connection.endpoint_override_change` (override / proxy
 change, switch into `default_chain` with endpoints), `aws_connection.endpoint_probe` (a Test with overrides), and

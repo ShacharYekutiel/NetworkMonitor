@@ -64,7 +64,7 @@ def _validation(errors: list[dict[str, Any]], message: str = "Invalid assistant 
         raise ApiError(422, "validation_error", message, errors)
 
 
-def _require_reentry(missing: list[str]) -> None:
+def _require_reentry(missing: list[str], view: dict[str, Any] | None = None) -> None:
     """Owner decision (1.9, [1.10.0] onto the AWS connections): a new or changed endpoint URL
     never receives requests signed with stored credentials that were not entered again in the
     same request (field names, never values). The assistant owns no secret: the entered value
@@ -76,7 +76,7 @@ def _require_reentry(missing: list[str]) -> None:
             "The endpoint URL changed: enter the stored credentials again ("
             + ", ".join(missing)
             + ")",
-            reentry.details(missing, consumer=True),
+            reentry.details(missing, consumer=True, view=view),
         )
 
 
@@ -94,7 +94,8 @@ async def _check_reentry(
         reentry.consumer_required(
             reentry.consumer_urls(stored, kb), reentry.consumer_urls(cfg, kb),
             before_view, after_view, entered, svc.secret_key,
-        )
+        ),
+        after_view,
     )  # fmt: skip
 
 
@@ -479,7 +480,8 @@ async def _check_kb_reentry(session: Any, svc: Any, before: dict[str, Any],
         reentry.consumer_required(
             reentry.consumer_urls(cfg, before), reentry.consumer_urls(cfg, after),
             view, view, entered, svc.secret_key,
-        )
+        ),
+        view,
     )  # fmt: skip
 
 

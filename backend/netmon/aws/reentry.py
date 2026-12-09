@@ -25,7 +25,9 @@ certificate and key (`ra_key_enc`): the request carries the private key (PEM, PK
 PKCS#1 / SEC1), the server parses it and compares the key material (canonical PKCS#8 DER,
 constant time) with the stored key. An encrypted or unreadable key never matches. The key is
 never stored, logged, returned or audited. A key from Generate CSR (`ra_csr_key_enc`) never left
-the server, so nobody can prove possession: a new CSR as before.
+the server, so nobody can prove possession: a new CSR as before. The same holds for a
+certificate issued for such a CSR (`ra_key_source: "csr"`): its `certificate` message says to
+delete it and generate a new CSR, without the key offer (`key_proven` simply never matches).
 
 Removing endpoints, and `default_chain` (nothing stored), never need re-entry; `default_chain`
 endpoint changes and probes are audited instead (hosts only, `endpoint_host`).
@@ -75,6 +77,17 @@ CONSUMER_MSG = {
 KEY_INPUT = "certificate_private_key"
 KEY_INPUT_MAX = 16384
 CONFIRM_INPUTS = ("secret_access_key", "session_token", KEY_INPUT)
+# `certificate` of a certificate issued for a Generate CSR (`ra_key_source: "csr"`): no key offer
+CSR_CERT_CONNECTION_MSG = (
+    "the certificate was issued for a CSR whose key was created on the server and never left "
+    "it, so it cannot be confirmed: delete the certificate, save the endpoint change, then "
+    "generate a new CSR and upload the issued certificate"
+)
+CSR_CERT_CONSUMER_MSG = (
+    "the AWS connection's certificate would sign these requests; it was issued for a CSR whose "
+    "key never left the server, so it cannot be confirmed: delete it on Settings → AWS, save "
+    "this change, then generate a new CSR and upload the issued certificate"
+)
 SECRET_STORED = {"secret_access_key": "secret_access_key_enc", "session_token": "session_token_enc"}
 
 
@@ -244,8 +257,19 @@ def consumer_required(
     return out
 
 
-def details(missing: list[str], *, consumer: bool = False) -> list[dict[str, Any]]:
-    msgs = CONSUMER_MSG if consumer else CONNECTION_MSG
+def key_from_csr(v: dict[str, Any] | None) -> bool:
+    """The stored certificate's key was created on the server for a CSR (nobody holds it)."""
+    return bool(v and v.get("ra_key_source") == "csr")
+
+
+def details(
+    missing: list[str], *, consumer: bool = False, view: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """`view` = the connection whose material is missing (the `certificate` message of a
+    CSR-issued certificate offers no key)."""
+    msgs = dict(CONSUMER_MSG if consumer else CONNECTION_MSG)
+    if key_from_csr(view):
+        msgs["certificate"] = CSR_CERT_CONSUMER_MSG if consumer else CSR_CERT_CONNECTION_MSG
     return [{"loc": ["body", f], "msg": msgs[f]} for f in missing]
 
 

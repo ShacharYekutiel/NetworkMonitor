@@ -488,6 +488,125 @@ async def test_set_default_with_certificate_key(
     assert clean_evil.requests() == []
 
 
+async def issue_for_csr(c: httpx.AsyncClient, mock: Any, cid: int) -> None:
+    """Generate a CSR on the connection, sign it with the mock's issuing CA, upload the issued
+    certificate without a key (the key stays the server's CSR key)."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+
+    r = await c.post(f"/api/aws/connections/{cid}/cert/csr", json={"common_name": "netmon-csr"})
+    assert r.status_code == 200, r.text
+    csr = x509.load_pem_x509_csr((await c.get(f"/api/aws/connections/{cid}/cert/csr")).content)
+    ca = x509.load_pem_x509_certificate(pki_file(mock, "issuing.pem"))
+    ca_key: Any = serialization.load_pem_private_key(pki_file(mock, "issuing.key"), None)
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(csr.subject)
+        .issuer_name(ca.subject)
+        .public_key(csr.public_key())
+        .serial_number(0xC5C5)
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=200))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(csr.extensions.get_extension_for_class(x509.KeyUsage).value, critical=True)
+        .add_extension(
+            csr.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value, critical=False
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    r = await c.post(f"/api/aws/connections/{cid}/cert", files={"file": ("issued.pem", pem)})
+    assert r.status_code == 200, r.text
+
+
+async def key_source(rt: Runtime, cid: int) -> Any:
+    async with rt.engine.connect() as db:
+        r = await db.execute(
+            text("SELECT settings->>'ra_key_source' FROM aws_connections WHERE id = :i"),
+            {"i": cid},
+        )
+        return r.scalar_one()
+
+
+async def test_certificate_key_source(
+    rt: Runtime, env: httpx.AsyncClient, mock: Any, clean_evil: Any
+) -> None:
+    """[1.10.0] `ra_key_source` records where the stored certificate's key came from: an upload
+    with the key ("upload", a proof can match), a CSR ("csr", the key never left the server:
+    the `certificate` message says delete + new CSR, no key offer); cleared with the certificate,
+    copied with it, exposed read-only as `certificate_key_source`."""
+    c, evil = env, clean_evil
+    await put_conn(c, mock, "roles_anywhere")
+    cid = await conn_id(c)
+    url = f"/api/aws/connections/{cid}"
+    assert (await c.get(url)).json()["certificate_key_source"] is None  # no certificate
+    await upload_leaf(c, mock)
+    view = await c.get(url)
+    assert view.json()["certificate_key_source"] == "upload"
+    assert await key_source(rt, cid) == "upload"
+    assert "ra_key_source" not in view.text and "PRIVATE" not in view.text
+    for frag in fragments(pki_file(mock, "leaf-rsa.key").decode()):
+        assert frag not in view.text
+    bad = [{"service": "rolesanywhere", "region": "us-east-1", "url": evil.url}]
+    r = await c.patch(url, json={"endpoint_overrides": bad})
+    assert fields_of(r) == ["certificate"]
+    assert r.json()["error"]["details"][0]["msg"] == reentry.CONNECTION_MSG["certificate"]
+    # deleted: cleared
+    assert (await c.delete(f"{url}/cert")).status_code == 204
+    assert await key_source(rt, cid) is None
+    assert (await c.get(url)).json()["certificate_key_source"] is None
+    # issued for a Generate CSR: "csr"; the messages offer no key
+    await issue_for_csr(c, mock, cid)
+    view = await c.get(url)
+    assert view.json()["certificate_key_source"] == "csr" and view.json()["csr"] is None
+    assert await key_source(rt, cid) == "csr"
+    assert "PRIVATE" not in view.text
+    r1 = await c.patch(url, json={"endpoint_overrides": bad})
+    r2 = await c.post(
+        "/api/aws/connections/test",
+        json={"connection_id": cid, "connection": {"endpoint_overrides": bad}},
+    )
+    r3 = await c.put("/api/assistant/settings", json={"endpoint_url": evil.url})
+    assert fields_of(r1) == fields_of(r2) == fields_of(r3) == ["certificate"]
+    for r in (r1, r2):
+        assert r.json()["error"]["details"][0]["msg"] == reentry.CSR_CERT_CONNECTION_MSG
+    assert r3.json()["error"]["details"][0]["msg"] == reentry.CSR_CERT_CONSUMER_MSG
+    assert "private key" not in reentry.CSR_CERT_CONNECTION_MSG
+    assert "new CSR" in reentry.CSR_CERT_CONSUMER_MSG
+    # a key offered anyway (the uploaded leaf's) never matches the server's CSR key
+    forms = key_forms(pki_file(mock, "leaf-rsa.key"))
+    r = await c.patch(url, json={"endpoint_overrides": bad, KEY: forms["pkcs8"]})
+    assert fields_of(r) == ["certificate"]
+    assert evil.requests() == []
+    # a copy carries the origin of its key
+    sts_mock = [{"service": "sts", "region": "us-east-1", "url": mock.url}]
+    body = {"name": "Copy", "auth_mode": "roles_anywhere", "region": "us-east-1"}
+    body["endpoint_overrides"] = sts_mock
+    dst = (await c.post("/api/aws/connections", json=body)).json()["id"]
+    r = await c.post(f"/api/aws/connections/{dst}/cert/copy", json={"from_connection_id": cid})
+    assert r.status_code == 200, r.text
+    assert r.json()["certificate_key_source"] == "csr" and await key_source(rt, dst) == "csr"
+
+
+def test_key_source_details_units() -> None:
+    v = {"auth_mode": "roles_anywhere", "ra_key_source": "csr"}
+    assert reentry.details(["certificate"], view=v)[0]["msg"] == reentry.CSR_CERT_CONNECTION_MSG
+    assert (
+        reentry.details(["certificate"], consumer=True, view=v)[0]["msg"]
+        == reentry.CSR_CERT_CONSUMER_MSG
+    )
+    for src in ("upload", None):
+        u = {**v, "ra_key_source": src}
+        assert (
+            reentry.details(["certificate"], view=u)[0]["msg"]
+            == reentry.CONNECTION_MSG["certificate"]
+        )
+    assert reentry.details(["csr"], view=v)[0]["msg"] == reentry.CONNECTION_MSG["csr"]
+
+
 def test_key_proof_units() -> None:
     """`key_proven` with views whose stored key is encrypted like the real ones."""
     from netmon.aws import connections as conns

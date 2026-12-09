@@ -137,7 +137,7 @@ function SetDefaultDialog({
           <Button
             variant="primary"
             busy={run.isPending}
-            disabled={reentryBlocked(needed, confirm)}
+            disabled={reentryBlocked(needed, confirm, c.certificate_key_source)}
             onClick={() => run.mutate()}
             data-testid="set-default-confirm"
           >
@@ -168,6 +168,7 @@ function SetDefaultDialog({
           values={confirm}
           onChange={setConfirm}
           connectionName={c.name}
+          keySource={c.certificate_key_source}
         />
         <ErrorBox error={quiet ? null : run.error} />
         {result && <AwsTestResultView r={result} />}

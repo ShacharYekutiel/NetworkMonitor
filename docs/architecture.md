@@ -4908,7 +4908,7 @@ credentials.
 `auth_mode`, `region` (the connection region), `proxy_mode`, `proxy_url`, every key of `settings` (`access_key_id`,
 `secret_access_key_enc`, `session_token_enc`, `access_key_created_at`, `ra_region`, `ra_trust_anchor_arn`,
 `ra_profile_arn`, `ra_role_arn`, `ra_session_seconds`, `ra_cert_pem`, `ra_chain_pem`, `ra_key_enc`,
-`ra_cert_uploaded_at`, `ra_csr_*`), `ra_endpoint_url` (from the `(rolesanywhere, ra_region)` override),
+`ra_cert_uploaded_at`, `ra_key_source` [1.10.0], `ra_csr_*`), `ra_endpoint_url` (from the `(rolesanywhere, ra_region)` override),
 `sts_endpoint_url` (from the `(sts, region)` override), and `_aad_scope`. The assistant's own Bedrock fields
 (`region`, `model_id*`, `endpoint_url`, `control_endpoint_url`, `prompt_caching`) stay in the `assistant` object; the
 `BedrockClient` gets `{**assistant_cfg, "proxy_mode": view["proxy_mode"], "proxy_url": view["proxy_url"]}` and the
@@ -5391,9 +5391,13 @@ entered again in the same request (`422 credentials_required_for_endpoint_change
   `consumer_required`). It replaces delete-and-upload-again (an ON assistant moves onto a Roles Anywhere connection
   in one step: Test and Save each carry the key) and is never stored, logged, returned, audited or put in events /
   error details. A CSR key (`ra_csr_key_enc`), and the key of a certificate issued for a CSR, never left the server:
-  nobody can prove them, so the CSR rule stays (delete, save, new CSR). The UI (`ReentryFields` /
+  nobody can prove them, so the CSR rule stays (delete, save, new CSR). `settings.ra_key_source` records the key's
+  origin (`"upload"` on an upload with the key, `"csr"` on the certificate for the pending CSR, copied with a
+  certificate copy, cleared with the certificate; no migration, null = unknown on older rows; not a secret, so the
+  rekey is unaffected); the view shows it as `certificate_key_source`, and `reentry.details(view=…)` gives a
+  `"csr"` certificate the delete-and-new-CSR message without the key offer. The UI (`ReentryFields` /
   `PrivateKeyInput`) takes a key file or pasted PEM, masked, and keeps it only until the request that carries it
-  settles.
+  settles; it offers the key unless the source is `"csr"`.
 - `default_chain` (nothing stored) is never blocked; it is audited (hosts only, `scheme://host[:port]`): an override
   / proxy change of a `default_chain` connection, or a switch into `default_chain` with endpoints configured (the
   consumer's endpoints included) → `aws_connection.endpoint_override_change`; a connection Test of a

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { ReentryConfirmation } from '../../api/types';
+import type { AwsKeySource, ReentryConfirmation } from '../../api/types';
 import type { ConnReentry } from '../../lib/assistant';
 import { Field, Input, Notice, Textarea } from '../ui';
 
@@ -35,10 +35,22 @@ export function reentryBody(needed: ConnReentry[], v: ReentryValues): ReentryCon
   return out;
 }
 
-/** True while something asked for cannot be sent yet (a CSR, or an empty input). */
-export function reentryBlocked(needed: ConnReentry[], v: ReentryValues): boolean {
+/**
+ * [1.10.0] The private key can confirm `certificate` unless the key was created on the server
+ * for a CSR (`certificate_key_source: "csr"`: nobody holds it). Unknown (null) → offered.
+ */
+export const keyCanConfirm = (needed: ConnReentry[], source?: AwsKeySource | null): boolean =>
+  needed.includes('certificate') && !needed.includes('csr') && source !== 'csr';
+
+/** True while something asked for cannot be sent yet (a CSR, a CSR-issued certificate, or an
+ *  empty input). */
+export function reentryBlocked(
+  needed: ConnReentry[],
+  v: ReentryValues,
+  source?: AwsKeySource | null,
+): boolean {
   return (
-    (needed.includes('certificate') && !v.certificate_private_key.trim()) ||
+    (needed.includes('certificate') && (source === 'csr' || !v.certificate_private_key.trim())) ||
     needed.includes('csr') ||
     (needed.includes('secret_access_key') && !v.secret_access_key) ||
     (needed.includes('session_token') && !v.session_token.replace(/\s+/g, ''))
@@ -58,17 +70,20 @@ export function ReentryFields({
   values,
   onChange,
   connectionName,
+  keySource,
 }: {
   needed: ConnReentry[];
   values: ReentryValues;
   onChange: (v: ReentryValues) => void;
   connectionName: string;
+  /** the connection's `certificate_key_source` ("csr": no key offer, a new CSR instead) */
+  keySource?: AwsKeySource | null;
 }) {
   const { t } = useTranslation();
   if (needed.length === 0) return null;
   const name = connectionName || t('aws.access.defaultConnection');
   const cert = needed.includes('certificate') || needed.includes('csr');
-  const askKey = needed.includes('certificate') && !needed.includes('csr');
+  const askKey = keyCanConfirm(needed, keySource);
   return (
     <div className="space-y-3" data-testid="reentry" data-needed={needed.join(' ')}>
       <Notice tone="warning" className="text-[13.5px]">
@@ -76,9 +91,14 @@ export function ReentryFields({
         <p className="mt-0.5">{t('aws.reentry.intro', { name })}</p>
         {cert && (
           <p className="mt-1" data-testid="reentry-certificate">
-            {t(needed.includes('certificate') ? 'aws.reentry.certificate' : 'aws.reentry.csr', {
-              name,
-            })}{' '}
+            {t(
+              !needed.includes('certificate')
+                ? 'aws.reentry.csr'
+                : keySource === 'csr'
+                  ? 'aws.reentry.certificateCsr'
+                  : 'aws.reentry.certificate',
+              { name },
+            )}{' '}
             <Link to="/settings?tab=aws" className="font-medium text-accent-ink hover:underline">
               {t('aws.access.manage')}
             </Link>
@@ -238,14 +258,17 @@ export function ConnectionReentryNotice({
   needed,
   keyValue,
   onKeyChange,
+  keySource,
 }: {
   needed: ConnReentry[];
   keyValue?: string;
   onKeyChange?: (v: string) => void;
+  /** the connection's `certificate_key_source` ("csr": no key offer, a new CSR instead) */
+  keySource?: AwsKeySource | null;
 }) {
   const { t } = useTranslation();
   if (needed.length === 0) return null;
-  const askKey = needed.includes('certificate') && !needed.includes('csr') && !!onKeyChange;
+  const askKey = keyCanConfirm(needed, keySource) && !!onKeyChange;
   return (
     <div className="space-y-3">
       <Notice tone="warning" className="text-[13.5px]">
@@ -253,7 +276,13 @@ export function ConnectionReentryNotice({
           <p className="font-medium">{t('aws.reentry.title')}</p>
           <ul className="mt-0.5 list-disc ps-4">
             {needed.map((k) => (
-              <li key={k}>{t(`aws.reentry.connection.${k}`)}</li>
+              <li key={k}>
+                {t(
+                  k === 'certificate' && keySource === 'csr'
+                    ? 'aws.reentry.connection.certificateCsr'
+                    : `aws.reentry.connection.${k}`,
+                )}
+              </li>
             ))}
           </ul>
         </div>

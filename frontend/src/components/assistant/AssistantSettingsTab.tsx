@@ -69,7 +69,7 @@ import {
 import { useAssistantErrorText, useAssistantStatus, useStatusLineText } from './common';
 import { ChatModelsCard } from './ChatModelsCard';
 import { ConnectionSettings } from './ConnectionSettings';
-import { PrivateKeyInput } from '../aws/ReentryFields';
+import { keyCanConfirm, PrivateKeyInput } from '../aws/ReentryFields';
 
 // ---------------------------------------------------------------------------
 // Scalar settings (PUT /api/settings)
@@ -1019,11 +1019,11 @@ export function KnowledgeCard({
   const dropKey = () => setCertKey('');
   const [, force] = useState(0);
   const reentry = kbReentry(q.data?.endpoint_url, f.endpoint, conn);
-  const askKey = reentry.includes('certificate') && !reentry.includes('csr');
+  const askKey = keyCanConfirm(reentry, conn?.certificate_key_source);
   const keyBody = () => (askKey && certKey.trim() ? { certificate_private_key: certKey } : {});
   const tokenValue = token.replace(/\s+/g, '');
   const reentryBlocked =
-    (reentry.includes('certificate') && !certKey.trim()) ||
+    (reentry.includes('certificate') && (!askKey || !certKey.trim())) ||
     reentry.includes('csr') ||
     (reentry.includes('secret_access_key') && !secret) ||
     (reentry.includes('session_token') && !tokenValue);
@@ -1222,7 +1222,9 @@ export function KnowledgeCard({
               {t(
                 reentry.includes('csr')
                   ? 'assistant.kb.reentry.csr'
-                  : 'assistant.kb.reentry.certificate',
+                  : conn?.certificate_key_source === 'csr'
+                    ? 'assistant.kb.reentry.certificateCsr'
+                    : 'assistant.kb.reentry.certificate',
               )}
             </span>
           </Notice>

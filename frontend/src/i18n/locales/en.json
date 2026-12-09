@@ -4149,6 +4149,7 @@
         "secret": "The endpoint changed: enter the connection's secret access key again (the stored one) to save or test.",
         "sessionToken": "The endpoint changed: paste the connection's session token again (the stored one) to save or test.",
         "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the certificate on Settings → AWS, save this endpoint, then upload the certificate and its key again.",
+        "certificateCsr": "The endpoint changed: the connection's certificate was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed. Delete the certificate on Settings → AWS, save this endpoint, then generate a new CSR and upload the issued certificate.",
         "csr": "The endpoint changed: the connection's pending CSR key is only used with the endpoints it was created with. Delete the CSR, save this endpoint, then generate a new CSR."
       }
     },
@@ -6662,6 +6663,7 @@
       "secret": "Secret access key of “{{name}}”",
       "sessionToken": "Session token of “{{name}}”",
       "certificate": "The certificate of “{{name}}” would sign these requests: upload its private key below to confirm (it is compared with the stored key and never saved). Or delete the certificate on Settings → AWS, save this change, then upload it again.",
+      "certificateCsr": "The certificate of “{{name}}” would sign these requests. It was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed: delete it on Settings → AWS, save this change, then generate a new CSR and upload the issued certificate.",
       "privateKey": "Private key of the certificate of “{{name}}”",
       "privateKeyStored": "Private key of the stored certificate",
       "privateKeyHint": "The key file (PEM, PKCS#8 or PKCS#1, not encrypted) or its pasted text. It is only compared with the stored key: never saved, logged or shown, and sent with this request only (choose it again for the next one).",
@@ -6675,6 +6677,7 @@
         "secret_access_key": "Enter the secret access key again (Secret access key field).",
         "session_token": "Enter the session token again, or clear it.",
         "certificate": "Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
+        "certificateCsr": "The certificate was issued for a CSR whose key never left the server, so it cannot be confirmed: delete the certificate, save the endpoint change, then generate a new CSR and upload the issued certificate.",
         "csr": "Delete the pending CSR, save the endpoint change, then generate a new CSR."
       }
     }

@@ -149,6 +149,12 @@ async def connection_out(rt: Any, session: Any, row: dict[str, Any]) -> dict[str
         "ra_role_arn": v.get("ra_role_arn"),
         "ra_session_seconds": v.get("ra_session_seconds"),
         "certificate": info,
+        # [1.10.0] "upload" | "csr" | null (no stored certificate, or an older row: unknown)
+        "certificate_key_source": (
+            v.get("ra_key_source") if v.get("ra_key_source") in conns.KEY_SOURCES else None
+        )
+        if v.get("ra_cert_pem") and v.get("ra_key_enc")
+        else None,
         "certificate_host_files": conns.uses_host_files(v),
         "csr": csr,
         "used_by": await conns.used_by(session, row, assistant_on=_assistant_on(rt)),
@@ -224,7 +230,7 @@ async def _consumer_urls(session: Any, row: dict[str, Any]) -> dict[str, str]:
     return reentry.consumer_urls(asst, await acfg.load_kb(session))
 
 
-def _require_reentry(missing: list[str]) -> None:
+def _require_reentry(missing: list[str], view: dict[str, Any] | None = None) -> None:
     if missing:
         raise ApiError(
             422,
@@ -232,7 +238,7 @@ def _require_reentry(missing: list[str]) -> None:
             "An endpoint or the proxy changed: enter the stored credentials again ("
             + ", ".join(missing)
             + ")",
-            reentry.details(missing),
+            reentry.details(missing, view=view),
         )
 
 
@@ -251,7 +257,8 @@ async def _check_reentry(
         reentry.connection_required(
             conns.view(row), after, fields, await _consumer_urls(session, row),
             reentry.proven(after, proof, secret_key),
-        )
+        ),
+        after,
     )  # fmt: skip
 
 
@@ -398,7 +405,8 @@ async def make_default(
                 reentry.consumer_required(
                     urls, urls, conns.view(before) if before else None, conns.view(row),
                     confirm, rt.secret_key,
-                )
+                ),
+                conns.view(row),
             )  # fmt: skip
         # coordinator decision (PR 4-0a): an ON consumer that uses the default implicitly
         # (`connection_id: null`) would switch to these credentials, so the same rule as
@@ -602,6 +610,7 @@ async def upload_cert(
     used_csr_key = pending is not None and mat.key_pem == certs.key_to_pkcs8_pem(
         certs.key_from_pkcs8_pem(pending)
     )
+    settings["ra_key_source"] = "csr" if used_csr_key else "upload"
     if used_csr_key:
         for k in conns.CSR_KEYS:
             settings[k] = None
@@ -787,6 +796,8 @@ async def copy_cert(
     s["ra_chain_pem"] = sv.get("ra_chain_pem")
     s["ra_key_enc"] = conns.encrypt_field(row["aad_scope"], "ra_key_enc", key_pem, sk)
     s["ra_cert_uploaded_at"] = iso(now_utc())
+    # the key's origin travels with the key (a CSR key copied is still one nobody holds)
+    s["ra_key_source"] = sv.get("ra_key_source")
     await conns.update(session, row)
     found = certs.load_pem_certs(sv["ra_cert_pem"].encode())
     await audit.record(

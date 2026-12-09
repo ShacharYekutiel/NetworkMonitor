@@ -60,6 +60,7 @@ export function mkConn(
     ra_role_arn: BASE_ROLE,
     ra_session_seconds: 3600,
     certificate: mkCert(),
+    certificate_key_source: null,
     certificate_host_files: false,
     csr: null,
     used_by: [],

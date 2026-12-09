@@ -26,6 +26,7 @@ export type AwsCertInfo = CertInfo & {
   source_identity: string;
   warnings?: string[];
 };
+export type AwsKeySource = 'upload' | 'csr';
 export type AwsCsrInfo = {
   subject: string | null;
   created_at: string | null;
@@ -93,6 +94,10 @@ export type AwsConnection = {
   ra_role_arn: string | null;
   ra_session_seconds: number;
   certificate: AwsCertInfo | null;
+  /** [1.10.0] where the stored certificate's key came from: "upload" (uploaded with it; its
+   *  private key can confirm an endpoint change), "csr" (created on the server for a CSR, never
+   *  left it), null (no stored certificate, or an older row: unknown) */
+  certificate_key_source: AwsKeySource | null;
   certificate_host_files: boolean;
   csr: AwsCsrInfo | null;
   used_by: AwsUsedBy[];

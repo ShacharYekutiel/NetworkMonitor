@@ -68,6 +68,10 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "ra_chain_pem": None,
     "ra_key_enc": None,
     "ra_cert_uploaded_at": None,
+    # [1.10.0] where the stored certificate's key came from: "upload" (uploaded with the
+    # certificate, or copied from one), "csr" (created on the server for a CSR; it never left
+    # it), None = unknown (older rows). Not a secret; settings JSON only, no migration.
+    "ra_key_source": None,
     "ra_csr_pem": None,
     "ra_csr_key_enc": None,
     "ra_csr_subject": None,
@@ -95,7 +99,8 @@ SETTINGS_INPUTS = (
 WRITABLE_FIELDS = (*COLUMN_FIELDS, *SETTINGS_INPUTS, *SECRET_INPUTS)
 # fields whose change is a credential change (everything but the name)
 CREDENTIAL_FIELDS = tuple(f for f in WRITABLE_FIELDS if f != "name")
-CERT_KEYS = ("ra_cert_pem", "ra_chain_pem", "ra_key_enc", "ra_cert_uploaded_at")
+CERT_KEYS = ("ra_cert_pem", "ra_chain_pem", "ra_key_enc", "ra_cert_uploaded_at", "ra_key_source")
+KEY_SOURCES = ("upload", "csr")
 CSR_KEYS = ("ra_csr_pem", "ra_csr_key_enc", "ra_csr_subject", "ra_csr_created_at")
 # 1.4.x authentication keys of the `assistant` settings row (mirrored, § 15.1.4)
 LEGACY_KEYS = (

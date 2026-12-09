@@ -499,6 +499,7 @@ export function AwsConnectionForm({
           needed={reentryFromError(save.error) ?? []}
           keyValue={certKey}
           onKeyChange={setCertKey}
+          keySource={c?.certificate_key_source}
         />
         <ErrorBox error={reentryFromError(save.error) ? null : save.error} />
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -598,6 +599,7 @@ export function AwsConnectionForm({
               needed={reentryFromError(test.error) ?? []}
               keyValue={certKey}
               onKeyChange={setCertKey}
+              keySource={c?.certificate_key_source}
             />
           ) : (
             <ErrorBox error={test.error} />

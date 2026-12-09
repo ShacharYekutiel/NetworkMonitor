@@ -182,6 +182,8 @@ test('create "Network account" in the UI; CSR → PKCS#7 upload of the issued ce
   const saved = await netConn();
   expect(saved.last_test).toMatchObject({ ok: true, account: NET });
   expect(saved.certificate).toMatchObject({ subject_cn: LEAF_CN, source_identity: `CN=${LEAF_CN}` });
+  // [1.10.0] its key was created for the CSR and never left the server
+  expect(saved.certificate_key_source).toBe('csr');
 });
 
 test('Test with the assume-role hop (layout b); Expected IAM policies render the trust anchor once, CN, ExternalId', async ({ page }) => {
@@ -225,6 +227,7 @@ test('the assistant moves onto the hop (Test shows the hop steps; answers throug
   expect((await assistantSettings(api)).enabled, 'the assistant is ON before the move').toBe(true);
   const up = await uploadCert(api, 'leaf-rsa', { pfx: true, connectionId: net.id });
   expect(up.status, up.text).toBe(200);
+  expect((await netConn()).certificate_key_source).toBe('upload');
   // a wrong key (another leaf's) is refused with the re-entry code, nothing saved
   const wrongKey = readFileSync(pkiFile('leaf-ec.sec1.key'), 'utf8');
   const refused = await raw(api, 'PUT', '/api/assistant/settings', {

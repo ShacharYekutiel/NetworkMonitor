@@ -290,4 +290,31 @@ describe('[4] AwsConnectionForm', () => {
     expect(second.url).not.toMatch(/key/i);
     expect(document.body.textContent).not.toContain(KEY_BODY);
   });
+
+  it('[1.10] a certificate issued for a CSR: the notice says new CSR, no key input', async () => {
+    mockAwsFetch((m, url) =>
+      m === 'PATCH' && url === '/api/aws/connections/1'
+        ? {
+            status: 422,
+            body: {
+              error: {
+                code: 'credentials_required_for_endpoint_change',
+                message: 'An endpoint or the proxy changed',
+                details: [{ loc: ['body', 'certificate'], msg: 'new CSR' }],
+              },
+            },
+          }
+        : undefined,
+    );
+    form(mkConn(1, 'Default', { certificate_key_source: 'csr' }));
+    fireEvent.click(screen.getByTestId('add-override'));
+    fireEvent.change(screen.getByLabelText('URL'), {
+      target: { value: 'https://vpce-1.sts.us-east-1.vpce.amazonaws.com' },
+    });
+    fireEvent.click(screen.getByTestId('aws-save'));
+    const notice = await screen.findByTestId('connection-reentry');
+    expect(notice.textContent).toMatch(/never left the server/);
+    expect(notice.textContent).toMatch(/generate a new CSR/);
+    expect(screen.queryByTestId('reentry-private-key')).toBeNull();
+  });
 });

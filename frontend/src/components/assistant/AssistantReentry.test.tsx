@@ -232,6 +232,27 @@ describe('assistant connection form', () => {
       certificate_private_key: FAKE_KEY,
     });
   });
+  it('a certificate issued for a CSR (key never left the server): a new CSR, no key offer', async () => {
+    connections = [keys, { ...ra, certificate_key_source: 'csr' }, chain];
+    render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
+    const text = (await screen.findByTestId('reentry-certificate')).textContent ?? '';
+    expect(text).toMatch(/never left it/);
+    expect(text).toMatch(/generate a new CSR/);
+    expect(text).not.toMatch(/private key below/);
+    expect(screen.queryByTestId('reentry-private-key')).toBeNull();
+    expect((screen.getByTestId('test-connection') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('an uploaded key ("upload") offers the private key input', async () => {
+    connections = [keys, { ...ra, certificate_key_source: 'upload' }, chain];
+    render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
+    expect(await screen.findByTestId('reentry-private-key')).toBeTruthy();
+    expect(screen.getByTestId('reentry-certificate').textContent).toMatch(/private key below/);
+  });
   it('a pending CSR cannot be confirmed with a key', async () => {
     const csr = { subject: 'CN=x', created_at: null, pem: null, key_unreadable: false };
     connections = [keys, { ...ra, csr }, chain];
@@ -284,6 +305,12 @@ describe('assistant connection form', () => {
 });
 
 describe('re-entry values', () => {
+  it('a CSR-issued certificate stays blocked even with a key; unknown / upload are unblocked', () => {
+    const v = { ...EMPTY_REENTRY, certificate_private_key: FAKE_KEY };
+    expect(reentryBlocked(['certificate'], v, 'csr')).toBe(true);
+    expect(reentryBlocked(['certificate'], v, 'upload')).toBe(false);
+    expect(reentryBlocked(['certificate'], v, null)).toBe(false);
+  });
   it('the key is sent only when asked for, unblocks a certificate (never a CSR), and is dropped', () => {
     const v = { ...EMPTY_REENTRY, certificate_private_key: FAKE_KEY };
     expect(reentryBody(['certificate'], v)).toEqual({ certificate_private_key: FAKE_KEY });
@@ -296,6 +323,19 @@ describe('re-entry values', () => {
 });
 
 describe('Knowledge Base form', () => {
+  it('a new KB endpoint of a CSR-issued certificate explains a new CSR, no key input', async () => {
+    render(
+      wrap(<KnowledgeCard assistantKey="k" conn={{ ...ra, certificate_key_source: 'csr' }} />),
+    );
+    const ep = await screen.findByPlaceholderText(
+      'https://bedrock-agent-runtime.us-east-1.amazonaws.com',
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('QAKBTEST01')).toBeTruthy());
+    fireEvent.change(ep, { target: { value: EVIL } });
+    expect(screen.getByTestId('kb-reentry-certificate').textContent).toMatch(/new CSR/);
+    expect(screen.queryByTestId('reentry-private-key')).toBeNull();
+    expect((screen.getByTestId('kb-test') as HTMLButtonElement).disabled).toBe(true);
+  });
   it('a new KB endpoint of a certificate connection asks for the private key', async () => {
     render(wrap(<KnowledgeCard assistantKey="k" conn={ra} />));
     const ep = await screen.findByPlaceholderText(
