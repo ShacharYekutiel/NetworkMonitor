@@ -1,9 +1,8 @@
 """[1.10.0] Phase 4 part 2 — VPC Flow Logs (architecture § 15.2, data-model § "[1.10.0] Phase 4,
 part 2: VPC Flow Logs").
 
-Provisional number: the design names this `0045_aws_flow_logs` after the infrastructure line's
-`0044_aws_inventory`. That migration is not on this branch yet, so `down_revision` is "0043" here
-and is set at landing (tests find this migration by `PLACEHOLDER = "P4-FL"`, never by number).
+Revision 0045 after the infrastructure line's `0044_aws_inventory` (tests find this migration by
+`PLACEHOLDER = "P4-FL"`, never by number).
 
 upgrade (plain SQL, idempotent; every new table is a plain table in both database modes):
 1. `aws_flowlog_sources`, `aws_flowlog_objects`, `aws_flowlog_cwl_tail`, `aws_flow_interfaces`,
@@ -20,7 +19,7 @@ columns / constraints / indexes dropped, `address NOT NULL` + `flow_exporters_ad
 restored, the five tables dropped.
 
 Revision ID: 0045
-Revises: 0043 (provisional; 0044_aws_inventory at landing)
+Revises: 0044 (aws_inventory)
 Create Date: 2026-12-09
 """
 
@@ -30,8 +29,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0045"
-# down_revision set at landing: the next free number after 0044_aws_inventory
-down_revision = "0043"
+down_revision = "0044"  # 0044_aws_inventory (the infrastructure line's, landed first)
 branch_labels = None
 depends_on = None
 

@@ -73,7 +73,7 @@ async def test_upgrade_from_1_9_keeps_the_assistant_working(
     if mode == "timescale" and rt.settings.netmon_disable_timescale:
         pytest.skip("suite runs in forced fallback mode")
     p41, before = revision_of("P4-1")
-    assert (p41, before) == ("0043", "0042")  # [1.10.0] part 2: no longer the head
+    assert (p41, before) == ("0043", "0042")  # [1.10] 0044_aws_inventory follows
     name = f"netmon_test_up19_{secrets.token_hex(3)}"
     adm = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     await adm.execute(f'CREATE DATABASE "{name}"')

@@ -6,10 +6,11 @@ so flow logs land and test without the inventory. Every call is time-boxed by
 `aws_flowlogs_lookup_timeout_ms`: a timeout or an error gives ids only (`names: "partial"`),
 never an error and never a wait.
 
-The infra contract (`netmon.cloud.lookup.Lookup` on aws-infra) answers `CloudRef` objects
-(`name`, `vpc_id`, `subnet_id`, …); consumers read them with `getattr`. It defines no accessor
-yet (design § 15.2.19 question 2): `lookup_for` uses `netmon.cloud.lookup.for_runtime(rt)` when
-it exists, else `NullLookup`."""
+The infra contract (`netmon.cloud.lookup.Lookup`) answers `CloudRef` objects (`name`, `vpc_id`,
+`subnet_id`, …); consumers read them with `getattr`; `resolve_ips` takes `(ip, vpc_id)` queries.
+The contract defines no runtime accessor yet (design § 15.2.19 question 2): `lookup_for` uses
+`netmon.cloud.lookup.for_runtime(rt)` (or `rt.cloud_lookup`) when present, else the contract's
+`NullLookup`."""
 
 from __future__ import annotations
 
@@ -21,30 +22,32 @@ from typing import Any
 log = logging.getLogger("netmon.aws.flowlogs")
 
 
-class NullLookup:
-    """No inventory: nothing is known (flow-only mode)."""
+def _module() -> Any:
+    try:
+        return importlib.import_module("netmon.cloud.lookup")
+    except ImportError:  # the inventory line is not installed: flow-only
+        return None
+
+
+class _LocalNull:
+    """Used only when `netmon.cloud.lookup` cannot be imported (its `NullLookup` otherwise)."""
 
     def available(self) -> bool:
         return False
 
-    async def names(self, ids: list[str]) -> dict[str, str]:
+    async def names(self, ids: Any) -> dict[str, str]:
         return {}
 
-    async def resolve_enis(self, eni_ids: list[str]) -> dict[str, Any]:
+    async def resolve_enis(self, eni_ids: Any) -> dict[str, Any]:
         return {}
 
-    async def resolve_ips(self, pairs: list[tuple[str, str]]) -> dict[Any, Any]:
+    async def resolve_ips(self, ips: Any, **kw: Any) -> dict[Any, Any]:
         return {}
 
 
+_MOD = _module()
+NullLookup: Any = getattr(_MOD, "NullLookup", _LocalNull) if _MOD is not None else _LocalNull
 NULL = NullLookup()
-
-
-def _module() -> Any:
-    try:
-        return importlib.import_module("netmon.cloud.lookup")
-    except ImportError:
-        return None
 
 
 def lookup_for(rt: Any) -> Any:
@@ -55,8 +58,10 @@ def lookup_for(rt: Any) -> Any:
         on = False
     if not on:
         return NULL
-    mod = _module()
-    accessor = getattr(mod, "for_runtime", None) if mod is not None else None
+    accessor = getattr(_MOD, "for_runtime", None) if _MOD is not None else None
+    if accessor is None:
+        accessor = getattr(rt, "cloud_lookup", None)  # an instance-providing attribute, if any
+        accessor = (lambda _rt, lk=accessor: lk) if accessor is not None else None
     if accessor is None:
         return NULL
     try:

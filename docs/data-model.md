@@ -6666,7 +6666,7 @@ integration of `infra` into `ops`, after the infra chain `0031`–`0041` (file n
 this paragraph). Lineage markers (`netmon.db.migrate.LINEAGE_MARKERS`, slug `operations`): the tables `operations`,
 `operation_failures`, `operation_results` and `discovery_profiles.configured_by` / `reports.configured_by` exist
 exactly when the recorded revision reaches `0042`, so an ops test database stamped `0031` is refused at start-up
-(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` follows as the next free number when it lands (1.10.0 takes `0043_aws_connections`; numbers go in landing order). The id is the only place the number appears in the
+(§ [infra-F0] Migration numbering). **Provisional:** [infra-S8] `infra_custom_scripts` takes the next free number (1.10.0 takes `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so the flow-log sources take the next free one when they land). The id is the only place the number appears in the
 file; nothing else (tests, code) refers to it.
 
 `upgrade()` (idempotent; plain SQL, the same in both database modes):
@@ -7895,7 +7895,7 @@ find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards"
 
 **Renumbered at the 1.8.1 merge** (main's head `0030_dropped_sources`, after `0028_security_181` and
 `0029_config_mask_rev`): every infra migration +3, `0031_infra_teams` revises `0030`. Chain now:
-`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; 1.10.0 adds `0043_aws_connections`; S8's `infra_custom_scripts` takes the next free number when it lands). Infra databases are throw-away
+`0031_infra_teams` → `0032_infra_dashboards` → `0033_infra_foundations` → `0034_infra_kiosk_display` → `0035_infra_vmware` → `0036_infra_netapp` → `0037_infra_windows` → `0038_infra_cluster` → `0039_infra_sql` → `0040_infra_exchange` → `0041_infra_sharepoint` (the ops line's `0042_operations` follows at the 1.9.0 integration; 1.10.0 adds `0043_aws_connections` and `0044_aws_inventory`; the flow-log sources and S8's `infra_custom_scripts` take the next free numbers in the order they land). Infra databases are throw-away
 (docs/dev/infra-team.md § Migrations): a database stamped with an old provisional number is recreated, never
 migrated in place. Start-up refuses it: `netmon.db.migrate.lineage_mismatch` compares the recorded revision with
 schema markers (`config_versions.mask_rev` ↔ `0029_config_mask_rev`, `ingest_dropped_sources` ↔
@@ -9571,9 +9571,9 @@ As architecture § IT.13.10: entity types `custom_script_file` (id, path) and `s
 never hold a secret value: secret `args` items appear as `{"name", "type": "secret", "pass", "value": "***"}`, and
 `redact()` runs on top. Content of a script is never audited (only `path` + `sha256` of a view).
 
-## [infra-S8] Migration (`infra_custom_scripts`, number: the next free one when it lands)
+## [infra-S8] Migration (`infra_custom_scripts`, provisional: the next free number)
 
-`revision` / `down_revision` provisional: the next free number when it lands, after 1.10.0's `0043_aws_connections` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
+`revision` / `down_revision` provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
 
 **Upgrade:**
 1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
