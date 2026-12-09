@@ -45,8 +45,9 @@ Infra screens: docs/dev/infra-pending-owner.md §65.
 The owner's device reports sysDescr "Lenovo ThinkSystem NE2552E Flex Switch" (a Flex System chassis I/O module) and
 today can only bind "Generic SNMP device". Wanted, in the usual vendor-neutral template structure:
 
-- Classification by sysObjectID (the owner sends it; the coordinator forwards it) or, failing that, by a probe as
-  `checkpoint_gaia` does.
+- Classification by sysObjectID: the owner's NE2552E reports `1.3.6.1.4.1.19046.1.18.27` (read off the device). Match
+  that exact OID; no wider 19046 prefix unless Lenovo's MIB documents it (CNOS and ENOS models share the enterprise
+  number). Note: this device runs ENOS (the 1.10.0 config-backup driver is `lenovo_enos`), not CNOS.
 - Version and model in the device identity.
 - CPU, memory, temperature, fans / power supplies where the switch exposes them. As a chassis I/O module its fans
   and power supplies may live on the chassis management module (CMM) instead: the template says so rather than
