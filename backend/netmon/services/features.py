@@ -74,6 +74,9 @@ FEATURES: tuple[str, ...] = (
     "ai_report_summary",
     # [severity] alert severity (netmon.services.severity)
     "alert_severity",
+    # [1.10.0] part 2 (network line): VPC Flow Logs (netmon.aws.flowlogs); no FEATURE_REQUIRES.
+    # Before the infra block: every network feature precedes the infra ones (test_infra_features)
+    "aws_flow_logs",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
     # [infra-F0] infrastructure areas: a schema-2 template's `requires.feature` names one
@@ -85,8 +88,6 @@ FEATURES: tuple[str, ...] = (
     # [infra-S6] option B of the applications area (management cmdlets, design § 9.1): not an
     # area of its own; it needs `infra_applications` and a per-organisation opt-in as well
     "infra_mgmt_cmdlets",
-    # [1.10.0] part 2 (network line): VPC Flow Logs (netmon.aws.flowlogs); no FEATURE_REQUIRES
-    "aws_flow_logs",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
 # tests count `FEATURES` without these, so neither line's additions break the other's count.

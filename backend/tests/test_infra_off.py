@@ -57,6 +57,7 @@ import websockets
 
 from netmon import kiosk
 from netmon.app import create_app
+from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
 from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
 from netmon.runtime import Runtime
@@ -93,10 +94,13 @@ NEW_FEATURES = (
     "infra_hardware",
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B
+    "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.
 NEW_SETTINGS: dict[str, Any] = {
     **{f"feature_{n}_enabled": False for n in NEW_FEATURES},
+    # [1.10.0] part 2 (network line): the VPC Flow Logs limits at their code defaults
+    **FLOWLOG_DEFAULTS,
     # [teams-T]
     "teams_ldap_max_groups_per_login": 50,
     # [dash-D1] Limits
