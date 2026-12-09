@@ -6597,6 +6597,9 @@ for the process), so:
   mapping. A credential with KDCs but no realm (no `realm`, no `user@REALM`) uses the default realm: its KDCs are
   written under SSO's `default_realm`. (1.9.0 dropped these entries with a warning, so the realm had no KDC at all and
   every login failed `realm_unknown` — the common case of SSO and the servers in one AD domain.)
+  Trust: whoever may edit credentials (admin) thereby sets the KDC of the SSO realm too — the same trust the `kdc`
+  field already carries for every realm. It affects only NetworkMonitor's outgoing infra logins; the SSO acceptor
+  validates tickets with its keytab and never contacts a KDC.
 - **SSO Kerberos OFF:** a WinRM-only file with its own `[libdefaults]`: `dns_lookup_kdc = true`, `dns_lookup_realm =
   false`, `rdns = false`, `dns_canonicalize_hostname = false` (the SPN is the configured name),
   `udp_preference_limit = 0`, **no `default_realm`**; plus the realms entries (KDCs named in a credential are listed
