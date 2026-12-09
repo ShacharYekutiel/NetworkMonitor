@@ -63,6 +63,7 @@ if str(AWS_SIM) not in sys.path:
 
 import es_codec  # noqa: E402
 import mock_ec2_flowlogs  # noqa: E402  [1.10.0] part 2
+import mock_flowlogs_control  # noqa: E402  [1.10.0] part 2: HTTP control of the stubs (E2E)
 import mock_logs  # noqa: E402  [1.10.0] part 2
 import mock_s3  # noqa: E402  [1.10.0] part 2
 import mock_sts  # noqa: E402
@@ -942,6 +943,8 @@ def create_app(state: MockState) -> Starlette:
         Route("/_config", c_config, methods=["GET", "POST"]),
         Route("/_usage", c_usage, methods=["GET"]),
         Route("/_reset", c_reset, methods=["POST"]),
+        # [1.10.0] part 2: the flow-log stubs' model over HTTP (tests/e2e, mock_flowlogs_control.py)
+        Route("/_flowlogs", mock_flowlogs_control.make_handler(state), methods=["GET", "POST"]),
         # [1.10.0] part 2: S3 (path style), after every fixed route
         Route("/{bucket}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),
         Route("/{bucket}/{key:path}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),
