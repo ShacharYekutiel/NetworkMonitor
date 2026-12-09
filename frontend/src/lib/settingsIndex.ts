@@ -28,6 +28,8 @@ export type SettingsCardDef = {
   feature?: FeatureName[];
   terms?: string[];
   fields: SettingsFieldDef[];
+  /** [4] a card shown only on demand (an open editor): scroll to this card when it is absent */
+  fallback?: string;
 };
 
 // [ops] the keys of the three cards of Settings → Operations and exports (same order as the cards)
@@ -612,6 +614,108 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       hintKey: `opsSettings.key.${k}.reason`,
     })),
   })),
+  // --- [4] Settings → AWS: shared AWS connections (always shown; no feature). The editor, the
+  // certificate card and the policies panel exist while a connection is open: their results
+  // fall back to the list.
+  {
+    id: 'awsConnections',
+    tab: 'aws',
+    titleKey: 'aws.connections.title',
+    hintKey: 'aws.tabIntro',
+    terms: ['aws', 'iam', 'connection', 'default', 'account', 'arn'],
+    fields: [
+      { labelKey: 'aws.connections.connections', extraKeys: ['aws.connections.add'] },
+      {
+        labelKey: 'aws.connections.defaultConnection',
+        extraKeys: ['aws.connections.setDefault'],
+      },
+    ],
+  },
+  {
+    id: 'awsConnection',
+    tab: 'aws',
+    titleKey: 'aws.form.titleNew',
+    fallback: 'awsConnections',
+    terms: [
+      'roles anywhere',
+      'trust anchor',
+      'profile',
+      'role',
+      'arn',
+      'access key',
+      'session token',
+      'default chain',
+      'imds',
+      'proxy',
+      'vpc endpoint',
+      'sts',
+      'endpoint override',
+      'region',
+    ],
+    fields: [
+      {
+        labelKey: 'aws.form.authMode',
+        extraKeys: ['aws.auth.roles_anywhere', 'aws.auth.access_key', 'aws.auth.default_chain'],
+        terms: ['credentials', 'iam'],
+      },
+      { labelKey: 'aws.form.region', hintKey: 'aws.form.regionHint' },
+      { labelKey: 'aws.form.raTrustAnchor', terms: ['trust anchor', 'arn'] },
+      { labelKey: 'aws.form.raProfile', terms: ['arn'] },
+      { labelKey: 'aws.form.raRole', terms: ['arn'] },
+      { labelKey: 'aws.form.raRegion', hintKey: 'aws.form.raRegionHint' },
+      { labelKey: 'aws.form.raSession', hintKey: 'aws.form.raSessionHint' },
+      { labelKey: 'aws.form.accessKeyId', terms: ['akia', 'asia'] },
+      { labelKey: 'aws.form.secretKey' },
+      { labelKey: 'aws.form.sessionToken', hintKey: 'aws.form.sessionTokenHint' },
+      { labelKey: 'aws.form.proxyMode', extraKeys: ['aws.form.proxyUrl'] },
+      {
+        labelKey: 'aws.form.overrides',
+        hintKey: 'aws.form.overridesHint',
+        terms: ['vpce', 'privatelink'],
+      },
+    ],
+  },
+  {
+    id: 'awsCertificate',
+    tab: 'aws',
+    titleKey: 'aws.cert.title',
+    fallback: 'awsConnections',
+    terms: [
+      'certificate',
+      'csr',
+      'pkcs12',
+      'pfx',
+      'p7b',
+      'pem',
+      'x509',
+      'cn',
+      'certreq',
+      'template',
+      'pki',
+    ],
+    fields: [
+      { labelKey: 'aws.cert.mode.upload', extraKeys: ['aws.cert.upload'] },
+      { labelKey: 'aws.cert.mode.csr', extraKeys: ['aws.cert.templateName'] },
+      { labelKey: 'aws.cert.copyFrom' },
+    ],
+  },
+  {
+    id: 'awsPolicies',
+    tab: 'aws',
+    titleKey: 'aws.policies.title',
+    hintKey: 'aws.policies.intro',
+    fallback: 'awsConnections',
+    terms: [
+      'trust policy',
+      'iam policy',
+      'source identity',
+      'sourcearn',
+      'setsourceidentity',
+      'tagsession',
+      'external id',
+    ],
+    fields: [],
+  },
   // --- [3b] Assistant (AI). Configure-first: the cards are always shown; the per-feature
   // settings of Capabilities are rendered only while that AI feature is on.
   {
@@ -874,6 +978,7 @@ export function settingsEntries(): SettingsEntry[] {
   const out: SettingsEntry[] = [];
   for (const c of SETTINGS_CARDS) {
     const card = anchorSel(cardAnchor(c.id));
+    const fb = c.fallback ? [anchorSel(cardAnchor(c.fallback))] : [];
     out.push({
       id: `${c.id}`,
       tab: c.tab,
@@ -883,7 +988,7 @@ export function settingsEntries(): SettingsEntry[] {
       extraKeys: [],
       terms: c.terms ?? [],
       feature: c.feature,
-      selectors: [card],
+      selectors: [card, ...fb],
     });
     c.fields.forEach((f, i) =>
       out.push({
@@ -895,7 +1000,7 @@ export function settingsEntries(): SettingsEntry[] {
         extraKeys: f.extraKeys ?? [],
         terms: [...(f.terms ?? []), ...(c.terms ?? [])],
         feature: c.feature,
-        selectors: f.anchor ? [anchorSel(f.anchor), card] : [card],
+        selectors: f.anchor ? [anchorSel(f.anchor), card, ...fb] : [card, ...fb],
       }),
     );
   }

@@ -58,7 +58,7 @@ export type IncidentQuery = {
   page_size?: number;
 };
 
-async function postForm<T>(path: string, fd: FormData): Promise<T> {
+export async function postForm<T>(path: string, fd: FormData): Promise<T> {
   let res: Response;
   try {
     res = await fetch(buildUrl(path), {

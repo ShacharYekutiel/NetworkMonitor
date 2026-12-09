@@ -163,4 +163,30 @@ describe('[1.3.1] settings search index', () => {
     expect(sw.tab).toBe('assistant');
     expect(sw.cardTitleKey).toBe('assistant.settings.capabilities');
   });
+
+  it('[4] the AWS tab is found in English and Hebrew', () => {
+    const enDocs = buildDocs(settingsEntries(), tEn);
+    const heDocs = buildDocs(settingsEntries(), tHe, tEn);
+    const ids = (docs: typeof enDocs, q: string) =>
+      searchSettings(docs, q, 200).map((d) => d.entry.id);
+    for (const id of ['awsConnections', 'awsConnection', 'awsCertificate', 'awsPolicies'])
+      expect(settingsEntries().find((e) => e.id === id)?.tab).toBe('aws');
+    // the editor / certificate / policies exist only while a connection is open: their
+    // results fall back to the list card
+    const ta = settingsEntries().find((e) => e.id === 'awsConnection.2')!;
+    expect(ta.labelKey).toBe('aws.form.raTrustAnchor');
+    expect(ta.selectors).toEqual([
+      '[data-anchor="settings-awsConnection"]',
+      '[data-anchor="settings-awsConnections"]',
+    ]);
+    expect(ids(enDocs, 'trust anchor')).toContain('awsConnection.2');
+    expect(ids(heDocs, 'trust anchor')).toContain('awsConnection.2');
+    expect(ids(heDocs, 'עוגן האמון')).toContain('awsConnection.2');
+    expect(ids(enDocs, 'certreq')).toContain('awsCertificate');
+    expect(ids(enDocs, 'setsourceidentity')).toContain('awsPolicies');
+    expect(ids(enDocs, 'roles anywhere')).toEqual(expect.arrayContaining(['awsConnection']));
+    // always available (no feature)
+    const off = Object.fromEntries(FEATURE_NAMES.map((n) => [n, false])) as Features;
+    expect(entryAvailable(ta, off)).toBe(true);
+  });
 });

@@ -260,6 +260,7 @@ export const SETTINGS_TABS = [
   'noc',
   'chatAck',
   'audit',
+  'aws', // [4] shared AWS connections (always visible; no feature)
   'assistant', // [3b]
   'operations', // [ops] always present (no feature toggle)
 ] as const;
