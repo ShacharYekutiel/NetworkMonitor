@@ -128,6 +128,9 @@ export type AwsConnectionInput = {
   /** null/omitted keeps, "" clears, a string replaces */
   secret_access_key?: string | null;
   session_token?: string | null;
+  /** [1.10.0] confirmation only (endpoint re-entry): the stored uploaded certificate's private
+   *  key (PEM), compared with the stored key; never stored or echoed */
+  certificate_private_key?: string;
 };
 
 export type AwsHint = { code: string; text: string; values: Record<string, string> };

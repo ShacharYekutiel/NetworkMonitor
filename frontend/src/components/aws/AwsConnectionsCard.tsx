@@ -34,6 +34,7 @@ import {
   reentryBlocked,
   reentryBody,
   type ReentryValues,
+  withoutKey,
 } from './ReentryFields';
 
 function DefaultBadge() {
@@ -120,6 +121,8 @@ function SetDefaultDialog({
       const n = reentryFromError(e);
       if (n) setNeeded(n);
     },
+    // [1.10.0] the certificate's private key is kept only until the request is sent
+    onSettled: () => setConfirm(withoutKey),
   });
   const quiet = implicitDefaultError(run.error) || !!reentryFromError(run.error);
   return (

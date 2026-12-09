@@ -492,7 +492,7 @@ async def put_knowledge(
     fields = body.model_dump(exclude_unset=True)
     fields.pop("enabled", None)
     fields.pop("test_id", None)
-    entered = {k: fields.pop(k, None) for k in config.SECRET_INPUTS}
+    entered = {k: fields.pop(k, None) for k in (*config.SECRET_INPUTS, reentry.KEY_INPUT)}
     if "knowledge_base_id" in fields and fields["knowledge_base_id"] is None:
         fields["knowledge_base_id"] = ""
     if "description" in fields and fields["description"] is None:
@@ -563,7 +563,7 @@ async def test_knowledge(
         raise ApiError(429, "rate_limited", "Too many connection tests; try again in a few minutes")
     stored = await config.load_kb(session)
     fields = body.settings.model_dump(exclude_unset=True) if body.settings is not None else {}
-    entered = {k: fields.pop(k, None) for k in config.SECRET_INPUTS}
+    entered = {k: fields.pop(k, None) for k in (*config.SECRET_INPUTS, reentry.KEY_INPUT)}
     if fields.get("knowledge_base_id") is None:
         fields.pop("knowledge_base_id", None)
     kb = config.merge_kb(stored, {k: v for k, v in fields.items() if v is not None or k in (

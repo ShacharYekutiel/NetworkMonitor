@@ -101,6 +101,11 @@ export function AwsConnectionForm({
   const [f, setF] = useState<AwsForm>(() => awsFormFrom(c));
   const [hop, setHop] = useState<Hop>({ mode: 'none', role_arn: '', external_id: '' });
   const [result, setResult] = useState<AwsTestResult | null>(null);
+  // [1.10.0] endpoint re-entry of an uploaded certificate: its private key (proof of possession),
+  // kept only until the request that carries it is sent; compared by the server, never stored
+  const [certKey, setCertKey] = useState('');
+  const withKey = <T extends object>(body: T) =>
+    certKey.trim() ? { ...body, certificate_private_key: certKey } : body;
   const [, force] = useState(0);
   const id = c?.id ?? null;
   useEffect(() => {
@@ -133,11 +138,12 @@ export function AwsConnectionForm({
   const save = useMutation({
     mutationFn: () =>
       c
-        ? endpoints4.updateConnection(c.id, {
-            ...awsInput(f),
-            ...(testId ? { test_id: testId } : {}),
-          })
+        ? endpoints4.updateConnection(
+            c.id,
+            withKey({ ...awsInput(f), ...(testId ? { test_id: testId } : {}) }),
+          )
         : endpoints4.createConnection(awsInput(f)),
+    onSettled: () => setCertKey(''),
     onSuccess: (r) => {
       toast.push('success', t('common.saved'));
       refresh();
@@ -147,8 +153,9 @@ export function AwsConnectionForm({
   });
   const test = useMutation({
     mutationFn: () =>
-      endpoints4.test({ connection_id: id, connection: awsInput(f), access: hopAccess }),
+      endpoints4.test({ connection_id: id, connection: withKey(awsInput(f)), access: hopAccess }),
     onMutate: () => setResult(null),
+    onSettled: () => setCertKey(''),
     onSuccess: (r) => {
       setResult(r);
       if (r.ok && r.test_id) {
@@ -488,7 +495,11 @@ export function AwsConnectionForm({
         </fieldset>
 
         {/* [1.10.0] an endpoint override / proxy change: the stored material entered again */}
-        <ConnectionReentryNotice needed={reentryFromError(save.error) ?? []} />
+        <ConnectionReentryNotice
+          needed={reentryFromError(save.error) ?? []}
+          keyValue={certKey}
+          onKeyChange={setCertKey}
+        />
         <ErrorBox error={reentryFromError(save.error) ? null : save.error} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           {needsTest && (
@@ -583,7 +594,11 @@ export function AwsConnectionForm({
               {t('aws.form.rateLimited')}
             </p>
           ) : reentryFromError(test.error) ? (
-            <ConnectionReentryNotice needed={reentryFromError(test.error) ?? []} />
+            <ConnectionReentryNotice
+              needed={reentryFromError(test.error) ?? []}
+              keyValue={certKey}
+              onKeyChange={setCertKey}
+            />
           ) : (
             <ErrorBox error={test.error} />
           )}

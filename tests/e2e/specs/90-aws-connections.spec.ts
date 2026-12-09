@@ -8,7 +8,7 @@
 // move the assistant onto the hop and back, a broken trust policy fails at `hop` with the set_source_identity hint,
 // settings search in English and Hebrew, RTL layout at 390 px. Leaves the assistant ON on the E2E connection, direct.
 import { expect, test, type Page } from '@playwright/test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loginViaApi, type Api, apiAs } from '../lib/helpers';
@@ -217,37 +217,54 @@ test('the assistant moves onto the hop (Test shows the hop steps; answers throug
   await stsTrust();
   const net = await netConn();
   // [1.10.0] endpoint re-entry: the assistant's Bedrock endpoint (the mock) would receive requests signed with
-  // this connection's certificate, which no request can confirm: the documented order is assistant OFF, the
-  // certificate deleted, the move saved, the certificate uploaded again (api.md "Endpoint change re-entry")
-  expect((await raw(api, 'PUT', '/api/assistant/settings', { enabled: false })).status).toBe(200);
-  expect((await raw(api, 'DELETE', `/api/aws/connections/${net.id}/cert`)).status).toBe(204);
-  const moved = await raw(api, 'PUT', '/api/assistant/settings', {
-    connection_id: net.id, access: { mode: 'direct', role_arn: null, external_id: null },
-  });
-  expect(moved.status, moved.text).toBe(200);
+  // this connection's certificate. Owner decision: the certificate's private key in the same request proves
+  // possession (compared with the stored key, never stored), so the ON assistant moves in one step: Test and Save
+  // each carry the key (api.md "Endpoint change re-entry"). The certificate issued for the CSR above has a key that
+  // never left the server (nobody can prove it): an uploaded certificate + key is put on the connection first, while
+  // the assistant does not use it yet.
+  expect((await assistantSettings(api)).enabled, 'the assistant is ON before the move').toBe(true);
   const up = await uploadCert(api, 'leaf-rsa', { pfx: true, connectionId: net.id });
   expect(up.status, up.text).toBe(200);
+  // a wrong key (another leaf's) is refused with the re-entry code, nothing saved
+  const wrongKey = readFileSync(pkiFile('leaf-ec.sec1.key'), 'utf8');
+  const refused = await raw(api, 'PUT', '/api/assistant/settings', {
+    connection_id: net.id, access: { mode: 'direct', role_arn: null, external_id: null }, certificate_private_key: wrongKey,
+  });
+  expect(refused.status, refused.text).toBe(422);
+  expect(refused.body.error.code).toBe('credentials_required_for_endpoint_change');
+  expect(refused.body.error.details.map((d: any) => d.loc.at(-1))).toEqual(['certificate']);
+  expect(refused.text).not.toContain(wrongKey.split('\n')[1]);
+  expect((await assistantSettings(api)).connection_id).not.toBe(net.id);
   await loginViaApi(page, ADMIN4, '/settings?tab=assistant');
   const access = page.getByTestId('assistant-aws-access');
   await expect(access).toBeVisible({ timeout: 20_000 });
-  await expect(access.getByTestId('access-connection')).toHaveValue(String(net.id));
+  await access.getByTestId('access-connection').selectOption(String(net.id));
   await access.getByTestId('access-assume_role').check();
   await access.getByTestId('access-role-arn').fill(BEDROCK_ROLE);
   await access.getByTestId('external-id').fill(EXT_ID);
+  // the server asks for the certificate (a move onto other material): the prompt offers the private key
+  await page.getByTestId('test-connection').click();
+  const prompt = page.getByTestId('reentry');
+  await expect(prompt).toHaveAttribute('data-needed', 'certificate', { timeout: 15_000 });
+  await expect(page.getByTestId('test-connection')).toBeDisabled();
+  // the key file (PKCS#1 form of the uploaded PKCS#12's key) for the Test ...
+  await prompt.getByTestId('reentry-private-key-file').setInputFiles(pkiFile('leaf-rsa.pkcs1.key'));
+  await expect(prompt.getByTestId('reentry-private-key-loaded')).toBeVisible();
   await page.getByTestId('test-connection').click();
   const res = page.getByTestId('test-result');
   await expect(res).toHaveAttribute('data-ok', 'true', { timeout: 90_000 });
   for (const st of ['config', 'credentials', 'identity', 'hop', 'hop_identity', 'endpoint', 'converse'])
     await expect(res.locator(`[data-step="${st}"]`), st).toHaveAttribute('data-ok', 'true');
   await shot(page, 'assistant-picker');
+  // ... and again (PKCS#8 form) for the Save: the key is kept only until the request that carries it is sent
+  await expect(prompt.getByTestId('reentry-private-key-loaded')).toHaveCount(0);
+  await prompt.getByTestId('reentry-private-key-file').setInputFiles(pkiFile('leaf-rsa.key'));
   await page.getByTestId('assistant-connection').getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(async () => (await assistantSettings(api)).access.mode, { timeout: 15_000 }).toBe('assume_role');
-  // on again with a Test of the saved values (it was turned off for the certificate re-upload)
-  const on = await raw(api, 'POST', '/api/assistant/test', {});
-  expect(on.body.ok, JSON.stringify(on.body.steps)).toBe(true);
-  expect((await raw(api, 'PUT', '/api/assistant/settings', { enabled: true, test_id: on.body.test_id })).status).toBe(200);
   const s = await assistantSettings(api);
-  expect(s).toMatchObject({ connection_id: net.id, access: { role_arn: BEDROCK_ROLE, external_id: EXT_ID }, connection: { name: NET_NAME } });
+  expect(s).toMatchObject({
+    enabled: true, connection_id: net.id, access: { role_arn: BEDROCK_ROLE, external_id: EXT_ID }, connection: { name: NET_NAME },
+  });
   // a question goes through the chain: Bedrock is called with the credentials AssumeRole issued
   await mock.clearRequests();
   await askOk(api, 'Which devices are down right now?');

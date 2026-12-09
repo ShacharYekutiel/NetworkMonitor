@@ -19,6 +19,7 @@ import {
 } from '../../lib/assistant';
 import { mkCert, mkConn } from '../../test/aws';
 import { ConnectionSettings } from './ConnectionSettings';
+import { EMPTY_REENTRY, reentryBlocked, reentryBody, withoutKey } from '../aws/ReentryFields';
 import { KnowledgeCard } from './AssistantSettingsTab';
 import { stubFetch } from '../../test/mutationRace';
 
@@ -62,6 +63,9 @@ const base: AssistantSettings = {
   warnings: [],
 };
 const EVIL = 'https://attacker.example';
+// not a key: a placeholder the server would refuse; the UI only carries it
+const KEY_BODY = 'UExBQ0VIT0xERVItTk9ULUEtS0VZLWZvci11aS10ZXN0cw==';
+const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${KEY_BODY}\n-----END PRIVATE KEY-----\n`;
 
 let calls: Call[] = [];
 let connections: AwsConnection[] = [keys, ra, chain];
@@ -75,6 +79,11 @@ beforeEach(async () => {
     if (method === 'GET' && url === '/api/aws/connections')
       return { status: 200, body: connections };
     if (method === 'PUT' && url === '/api/assistant/settings') return putAnswer();
+    if (method === 'POST' && url === '/api/assistant/test')
+      return {
+        status: 200,
+        body: { ok: false, test_id: null, steps: [], warnings: [], error: null },
+      };
     if (method === 'GET' && url === '/api/assistant/knowledge')
       return {
         status: 200,
@@ -173,13 +182,66 @@ describe('assistant connection form', () => {
     expect(put.body).toMatchObject({ endpoint_url: EVIL, secret_access_key: 'typed-secret' });
     expect(put.url).not.toMatch(/secret/);
   });
-  it('roles anywhere: explains delete on Settings → AWS, save, upload', async () => {
+  it('roles anywhere: the private key confirms (or delete on Settings → AWS, save, upload)', async () => {
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
-    expect((await screen.findByTestId('reentry-certificate')).textContent).toMatch(
-      /delete it on Settings → AWS/,
+    const text = (await screen.findByTestId('reentry-certificate')).textContent ?? '';
+    expect(text).toMatch(/upload its private key below to confirm/);
+    expect(text).toMatch(/never saved/);
+    expect(text).toMatch(/delete the certificate on Settings → AWS/);
+    const test = screen.getByTestId('test-connection') as HTMLButtonElement;
+    expect(test.disabled).toBe(true);
+    const area = screen.getByTestId('reentry-private-key-text') as HTMLTextAreaElement;
+    expect(area.className).toMatch(/text-security:disc/);
+    fireEvent.change(area, { target: { value: FAKE_KEY } });
+    expect(test.disabled).toBe(false);
+    fireEvent.click(test);
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/assistant/test')).toBe(true));
+    const post = calls.find((c) => c.url === '/api/assistant/test')!;
+    expect((post.body as { settings: object }).settings).toMatchObject({
+      endpoint_url: EVIL,
+      certificate_private_key: FAKE_KEY,
+    });
+    expect(post.url).not.toMatch(/key/i);
+    // kept only until the request was sent: cleared, asked again for the next request
+    await waitFor(() =>
+      expect((screen.getByTestId('reentry-private-key-text') as HTMLTextAreaElement).value).toBe(
+        '',
+      ),
     );
+    expect(test.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(KEY_BODY);
+  });
+  it('roles anywhere: a key file is read and sent with Save, never shown', async () => {
+    render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
+    const file = new File([FAKE_KEY], 'leaf.key', { type: 'application/x-pem-file' });
+    fireEvent.change(await screen.findByTestId('reentry-private-key-file'), {
+      target: { files: [file] },
+    });
+    expect((await screen.findByTestId('reentry-private-key-loaded')).textContent).toMatch(
+      /leaf\.key/,
+    );
+    expect(document.body.textContent).not.toContain(KEY_BODY);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({
+      endpoint_url: EVIL,
+      certificate_private_key: FAKE_KEY,
+    });
+  });
+  it('a pending CSR cannot be confirmed with a key', async () => {
+    const csr = { subject: 'CN=x', created_at: null, pem: null, key_unreadable: false };
+    connections = [keys, { ...ra, csr }, chain];
+    render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
+    expect((await screen.findByTestId('reentry')).getAttribute('data-needed')).toBe(
+      'certificate csr',
+    );
+    expect(screen.queryByTestId('reentry-private-key')).toBeNull();
     expect((screen.getByTestId('test-connection') as HTMLButtonElement).disabled).toBe(true);
   });
   it("the server's 422 on a connection move is prompted, then sent with the confirmation", async () => {
@@ -221,7 +283,42 @@ describe('assistant connection form', () => {
   });
 });
 
+describe('re-entry values', () => {
+  it('the key is sent only when asked for, unblocks a certificate (never a CSR), and is dropped', () => {
+    const v = { ...EMPTY_REENTRY, certificate_private_key: FAKE_KEY };
+    expect(reentryBody(['certificate'], v)).toEqual({ certificate_private_key: FAKE_KEY });
+    expect(reentryBody(['secret_access_key'], v)).toEqual({});
+    expect(reentryBlocked(['certificate'], EMPTY_REENTRY)).toBe(true);
+    expect(reentryBlocked(['certificate'], v)).toBe(false);
+    expect(reentryBlocked(['certificate', 'csr'], v)).toBe(true);
+    expect(withoutKey(v)).toEqual(EMPTY_REENTRY);
+  });
+});
+
 describe('Knowledge Base form', () => {
+  it('a new KB endpoint of a certificate connection asks for the private key', async () => {
+    render(wrap(<KnowledgeCard assistantKey="k" conn={ra} />));
+    const ep = await screen.findByPlaceholderText(
+      'https://bedrock-agent-runtime.us-east-1.amazonaws.com',
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('QAKBTEST01')).toBeTruthy());
+    fireEvent.change(ep, { target: { value: EVIL } });
+    expect(screen.getByTestId('kb-reentry-certificate').textContent).toMatch(/private key/);
+    const test = screen.getByTestId('kb-test') as HTMLButtonElement;
+    expect(test.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('reentry-private-key-text'), {
+      target: { value: FAKE_KEY },
+    });
+    expect(test.disabled).toBe(false);
+    fireEvent.click(test);
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.method === 'POST')!;
+    expect((post.body as { settings: object }).settings).toMatchObject({
+      endpoint_url: EVIL,
+      certificate_private_key: FAKE_KEY,
+    });
+    await waitFor(() => expect(test.disabled).toBe(true));
+  });
   it('a new KB endpoint asks for the connection secret and sends it with Test', async () => {
     render(wrap(<KnowledgeCard assistantKey="k" conn={keys} />));
     const ep = await screen.findByPlaceholderText(

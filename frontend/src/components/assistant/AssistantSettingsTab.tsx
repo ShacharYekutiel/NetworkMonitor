@@ -69,6 +69,7 @@ import {
 import { useAssistantErrorText, useAssistantStatus, useStatusLineText } from './common';
 import { ChatModelsCard } from './ChatModelsCard';
 import { ConnectionSettings } from './ConnectionSettings';
+import { PrivateKeyInput } from '../aws/ReentryFields';
 
 // ---------------------------------------------------------------------------
 // Scalar settings (PUT /api/settings)
@@ -1012,11 +1013,17 @@ export function KnowledgeCard({
   // owner decision: a new or changed KB endpoint needs the connection's stored secret again
   const [secret, setSecret] = form.field('secret');
   const [token, setToken] = form.field('token');
+  // [1.10.0] an uploaded certificate: its private key (proof of possession), kept only until the
+  // request that carries it is sent; compared by the server, never stored
+  const [certKey, setCertKey] = useState('');
+  const dropKey = () => setCertKey('');
   const [, force] = useState(0);
   const reentry = kbReentry(q.data?.endpoint_url, f.endpoint, conn);
+  const askKey = reentry.includes('certificate') && !reentry.includes('csr');
+  const keyBody = () => (askKey && certKey.trim() ? { certificate_private_key: certKey } : {});
   const tokenValue = token.replace(/\s+/g, '');
   const reentryBlocked =
-    reentry.includes('certificate') ||
+    (reentry.includes('certificate') && !certKey.trim()) ||
     reentry.includes('csr') ||
     (reentry.includes('secret_access_key') && !secret) ||
     (reentry.includes('session_token') && !tokenValue);
@@ -1033,7 +1040,7 @@ export function KnowledgeCard({
       ...(reentry.includes('session_token') && tok ? { session_token: tok } : {}),
     };
   };
-  const input = () => inputOf(form.values);
+  const input = (): KnowledgeInput => ({ ...inputOf(form.values), ...keyBody() });
   const errs = {
     id: !/^[0-9A-Z]{10}$/.test(f.id.trim()),
     region: !!f.region.trim() && !/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(f.region.trim()),
@@ -1071,6 +1078,7 @@ export function KnowledgeCard({
       onSaved();
       toast.push('success', t('common.saved'));
     },
+    onSettled: dropKey,
   });
   const test = useMutation({
     mutationFn: (v: { input: KnowledgeInput; key: string }) => endpoints3b.testKnowledge(v.input),
@@ -1086,6 +1094,7 @@ export function KnowledgeCard({
         force((n) => n + 1);
       }
     },
+    onSettled: dropKey,
   });
   const toggle = useMutation({
     mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
@@ -1093,6 +1102,7 @@ export function KnowledgeCard({
       form.reset(kbForm(r));
       onSaved();
     },
+    onSettled: dropKey,
   });
   const enabled = !!q.data?.enabled;
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -1210,19 +1220,30 @@ export function KnowledgeCard({
           <Notice tone="warning" className="text-[13.5px]">
             <span data-testid="kb-reentry-certificate">
               {t(
-                reentry.includes('certificate')
-                  ? 'assistant.kb.reentry.certificate'
-                  : 'assistant.kb.reentry.csr',
+                reentry.includes('csr')
+                  ? 'assistant.kb.reentry.csr'
+                  : 'assistant.kb.reentry.certificate',
               )}
             </span>
           </Notice>
+        )}
+        {askKey && (
+          <PrivateKeyInput
+            label={t('aws.reentry.privateKeyStored')}
+            value={certKey}
+            onChange={setCertKey}
+          />
         )}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button
             onClick={() =>
               // only the changed fields (another admin's change to the others is kept)
-              save.mutate({ ...form.diff(inputOf), ...(testId ? { test_id: testId } : {}) })
+              save.mutate({
+                ...form.diff(inputOf),
+                ...keyBody(),
+                ...(testId ? { test_id: testId } : {}),
+              })
             }
             busy={save.isPending}
             disabled={invalid || reentryBlocked}

@@ -33,6 +33,7 @@ import {
   reentryBlocked as isReentryBlocked,
   reentryBody,
   type ReentryValues,
+  withoutKey,
 } from '../aws/ReentryFields';
 import { Toggle } from '../features/common';
 import { useToast } from '../toast';
@@ -169,6 +170,8 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
     const n = reentryFromError(e);
     if (n) setAsked({ key: k, needed: n });
   };
+  // [1.10.0] the certificate's private key is kept only until the request that carries it is sent
+  const dropKey = () => setConfirm(withoutKey);
   const onSaved = (r: AssistantSettings) => {
     form.reset(connFormFrom(r));
     setConfirm(EMPTY_REENTRY);
@@ -189,6 +192,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
       toast.push('success', t('common.saved'));
     },
     onError: (e, v) => onReentry(e, v.key),
+    onSettled: dropKey,
   });
   const test = useMutation({
     mutationFn: (v: { input: Record<string, unknown>; key: string }) => endpoints3b.test(v.input),
@@ -205,16 +209,19 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
       }
     },
     onError: (e, v) => onReentry(e, v.key),
+    onSettled: dropKey,
   });
   const listModels = useMutation({
     mutationFn: (v: { input: Record<string, unknown>; key: string }) => endpoints3b.models(v.input),
     onSuccess: (r) => setModels(r.items),
     onError: (e, v) => onReentry(e, v.key),
+    onSettled: dropKey,
   });
   const toggle = useMutation({
     mutationFn: (v: { body: SettingsBody; key: string }) => endpoints3b.updateSettings(v.body),
     onSuccess: (r) => onSaved(r),
     onError: (e, v) => onReentry(e, v.key),
+    onSettled: dropKey,
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();

@@ -37,7 +37,11 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
   move the assistant to another connection or a role hop, a rollback finds the last mirrored state.
 - **Key rotation:** `netmon secrets rekey` now also re-encrypts the AWS connection secrets.
 - **Endpoint changes need the secret again** (as in 1.9): changing a connection's endpoint override or proxy, or the
-  assistant's Bedrock / Knowledge Base endpoint, asks for the stored secret in the same request (a certificate:
-  delete, save, upload again). With the server's default credential chain the change is allowed and audited.
+  assistant's Bedrock / Knowledge Base endpoint, asks for the stored secret in the same request. An uploaded
+  certificate is confirmed by choosing its private key file (or pasting it): the server compares it with the stored
+  key and never saves it, so the assistant can move onto a Roles Anywhere connection in one step, even while ON
+  (Test, then Save, each with the key). Alternatively delete the certificate, save, upload again. A pending CSR (or
+  a certificate issued for one, whose key never left the server): delete, save, generate a new CSR. With the
+  server's default credential chain the change is allowed and audited.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).

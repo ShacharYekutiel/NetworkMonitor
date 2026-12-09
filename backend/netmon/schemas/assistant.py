@@ -289,10 +289,11 @@ class AssistantFieldsIn(AssistantFields):
     taken out before validation and remembered in `moved` (the endpoint answers 422 "moved to
     Settings → AWS" with their `loc`).
 
-    [1.10.0] `secret_access_key` / `session_token` are confirmation inputs only (`confirm`):
+    [1.10.0] `secret_access_key` / `session_token` / `certificate_private_key` are confirmation
+    inputs only (`confirm`):
     an endpoint change of the assistant needs the AWS connection's stored secret entered again
     (`credentials_required_for_endpoint_change`, `netmon.aws.reentry`); they are compared with
-    the stored values and never stored."""
+    the stored values (the private key with the uploaded certificate's key) and never stored."""
 
     _moved: list[str] = PrivateAttr(default_factory=list)
     _confirm: dict[str, str] = PrivateAttr(default_factory=dict)
@@ -301,7 +302,7 @@ class AssistantFieldsIn(AssistantFields):
     @classmethod
     def _take_moved(cls, data: Any, handler: Any) -> Any:
         from netmon.assistant.config import MOVED_FIELDS
-        from netmon.aws.reentry import CONFIRM_INPUTS
+        from netmon.aws.reentry import CONFIRM_INPUTS, KEY_INPUT, KEY_INPUT_MAX
 
         moved: list[str] = []
         confirm: dict[str, str] = {}
@@ -309,7 +310,8 @@ class AssistantFieldsIn(AssistantFields):
             moved = [k for k in data if k in MOVED_FIELDS]
             for k in CONFIRM_INPUTS:
                 v = data.get(k)
-                if isinstance(v, str) and v and len(v) <= SESSION_TOKEN_MAX:
+                limit = KEY_INPUT_MAX if k == KEY_INPUT else SESSION_TOKEN_MAX
+                if isinstance(v, str) and v and len(v) <= limit:
                     confirm[k] = "".join(v.split()) if k == "session_token" else v
             data = {
                 k: v for k, v in data.items() if k not in MOVED_FIELDS and k not in CONFIRM_INPUTS
@@ -356,6 +358,8 @@ class KnowledgeFields(_Strict):
     # entered again when the KB endpoint changes (`credentials_required_for_endpoint_change`)
     secret_access_key: str | None = Field(default=None, max_length=256)
     session_token: str | None = Field(default=None, max_length=SESSION_TOKEN_MAX)
+    # [1.10.0] confirmation only, never stored: the uploaded certificate's private key
+    certificate_private_key: str | None = Field(default=None, max_length=16384, repr=False)
 
     _kb = field_validator("knowledge_base_id")(_opt(KB_ID_RE, "Knowledge Base id"))
     _region = field_validator("region")(_opt(REGION_RE, "AWS region"))

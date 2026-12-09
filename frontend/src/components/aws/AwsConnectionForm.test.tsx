@@ -246,4 +246,48 @@ describe('[4] AwsConnectionForm', () => {
     expect(n.textContent).toMatch(/secret access key again/);
     expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('secret_access_key');
   });
+
+  it('[1.10] an uploaded certificate is confirmed with its private key, sent once, not kept', async () => {
+    const KEY_BODY = 'UExBQ0VIT0xERVItTk9ULUEtS0VZLWZvci11aS10ZXN0cw==';
+    const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${KEY_BODY}\n-----END PRIVATE KEY-----\n`;
+    let n = 0;
+    const calls = mockAwsFetch((m, url) =>
+      m === 'PATCH' && url === '/api/aws/connections/1'
+        ? n++ === 0
+          ? {
+              status: 422,
+              body: {
+                error: {
+                  code: 'credentials_required_for_endpoint_change',
+                  message: 'An endpoint or the proxy changed',
+                  details: [{ loc: ['body', 'certificate'], msg: 'upload the private key' }],
+                },
+              },
+            }
+          : { status: 200, body: mkConn(1, 'Default') }
+        : undefined,
+    );
+    form(mkConn(1, 'Default'));
+    fireEvent.click(screen.getByTestId('add-override'));
+    fireEvent.change(screen.getByLabelText('URL'), {
+      target: { value: 'https://vpce-1.sts.us-east-1.vpce.amazonaws.com' },
+    });
+    fireEvent.click(screen.getByTestId('aws-save'));
+    const notice = await screen.findByTestId('connection-reentry');
+    expect(notice.getAttribute('data-needed')).toBe('certificate');
+    expect(notice.textContent).toMatch(/private key below to confirm/);
+    expect(notice.textContent).toMatch(/or delete the stored certificate/);
+    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty(
+      'certificate_private_key',
+    );
+    fireEvent.change(screen.getByTestId('reentry-private-key-text'), {
+      target: { value: FAKE_KEY },
+    });
+    fireEvent.click(screen.getByTestId('aws-save'));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
+    const second = calls.filter((c) => c.method === 'PATCH')[1];
+    expect(second.body).toMatchObject({ certificate_private_key: FAKE_KEY });
+    expect(second.url).not.toMatch(/key/i);
+    expect(document.body.textContent).not.toContain(KEY_BODY);
+  });
 });

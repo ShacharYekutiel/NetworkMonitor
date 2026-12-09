@@ -5368,8 +5368,9 @@ entered again in the same request (`422 credentials_required_for_endpoint_change
   changed (lower case, no trailing slash; removing one is free), **or** the auth mode changes so that stored material
   the old mode did not use is used again while any endpoint is configured (the connection's own, or one of a
   consumer that resolves to it). Material per mode: `access_key` → `secret_access_key`, `session_token` (entered or
-  cleared in the request); `roles_anywhere` → `certificate`, `csr` (delete, save, upload / generate again — host
-  certificate files are not stored material). `POST …/cert/copy` is not a re-entry: refused (same code) when the
+  cleared in the request); `roles_anywhere` → `certificate` (its private key in `certificate_private_key`, below, or
+  delete, save, upload again), `csr` (delete, save, generate again) — host certificate files are not stored
+  material. `POST …/cert/copy` is not a re-entry: refused (same code) when the
   target or its consumer uses an endpoint / proxy the source was not saved with.
 - **Consumer** (the assistant: `endpoint_url`, `control_endpoint_url` on `PUT /api/assistant/settings`,
   `POST /api/assistant/test`, `POST /api/assistant/models`; the Knowledge Base `endpoint_url` on
@@ -5378,8 +5379,21 @@ entered again in the same request (`422 credentials_required_for_endpoint_change
   endpoints were not saved with. The assistant owns no secret, so the request carries `secret_access_key` /
   `session_token` as **confirmation inputs** (never stored) and they must **equal** the connection's stored values
   (constant-time compare). A move onto another connection is free when its material is the same (same secret, same
-  key — e.g. a certificate copied between connections, layout A → B of § 15.1.9). A certificate / CSR cannot be
-  confirmed: delete it on *Settings → AWS*, save, upload again (as 1.9's rule).
+  key — e.g. a certificate copied between connections, layout A → B of § 15.1.9). An uploaded certificate is
+  confirmed with its private key (below); a CSR: delete it on *Settings → AWS*, save, generate again (as 1.9's
+  rule).
+- **Proof of possession** (owner decision, 1.10.0): for an uploaded certificate (`ra_key_enc`) the request may carry
+  the certificate's private key, `certificate_private_key` (PEM, PKCS#8 or PKCS#1 / SEC1, ≤ 16384 characters; in
+  the PATCH body, the draft `connection` of a test, the assistant / Knowledge Base bodies and the default switch).
+  `reentry.key_proven` parses it (`certs.load_key`, no password) and compares the canonical PKCS#8 DER with the
+  decrypted stored key (`hmac.compare_digest`); an encrypted, unreadable or other key is no match. It satisfies
+  `certificate` at both levels (connection: `reentry.proven` → `connection_required(proved=…)`; consumer:
+  `consumer_required`). It replaces delete-and-upload-again (an ON assistant moves onto a Roles Anywhere connection
+  in one step: Test and Save each carry the key) and is never stored, logged, returned, audited or put in events /
+  error details. A CSR key (`ra_csr_key_enc`), and the key of a certificate issued for a CSR, never left the server:
+  nobody can prove them, so the CSR rule stays (delete, save, new CSR). The UI (`ReentryFields` /
+  `PrivateKeyInput`) takes a key file or pasted PEM, masked, and keeps it only until the request that carries it
+  settles.
 - `default_chain` (nothing stored) is never blocked; it is audited (hosts only, `scheme://host[:port]`): an override
   / proxy change of a `default_chain` connection, or a switch into `default_chain` with endpoints configured (the
   consumer's endpoints included) → `aws_connection.endpoint_override_change`; a connection Test of a
@@ -5430,7 +5444,8 @@ status only).
 3. **Endpoint re-entry** (§ 15.1.17) added on connections, the assistant's endpoints, the default switch and the
    certificate copy (phase4-0a predates 1.9's rule and moved the authentication away from where 1.9 checks it).
    `secret_access_key` / `session_token` in an assistant body are confirmation inputs, no longer "moved to
-   Settings → AWS"; `DefaultIn` gains the same two inputs. 1.9's `test_3b_reentry.py` is replaced by
+   Settings → AWS"; `DefaultIn` gains the same two inputs. An uploaded certificate is confirmed by
+   `certificate_private_key` (proof of possession, owner decision; § 15.1.17). 1.9's `test_3b_reentry.py` is replaced by
    `test_aws_reentry.py`; `assistant.config.reentry_required` / `kb_reentry_required` / `stored_credentials` are
    removed (the rule lives in `netmon.aws.reentry`).
 4. **`default_chain` audit** (1.9 owner decision 6) extended to connections (`aws_connection.endpoint_override_change`,

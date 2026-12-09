@@ -390,9 +390,10 @@ export function resolveConnection<C extends { id: number; is_default: boolean }>
 
 /**
  * Stored credential material of an AWS connection that must be entered again after an endpoint
- * change ([1.10.0] api.md "Endpoint change re-entry"). Only the secret and the session token can
- * be confirmed in the same request; a certificate / CSR is deleted and uploaded again on
- * Settings → AWS.
+ * change ([1.10.0] api.md "Endpoint change re-entry"). The secret and the session token are
+ * entered again, an uploaded certificate is confirmed with its private key (proof of possession,
+ * compared and never stored) or deleted and uploaded again; a pending CSR is deleted and
+ * generated again on Settings → AWS.
  */
 export type ConnReentry = 'secret_access_key' | 'session_token' | 'certificate' | 'csr';
 export const REENTRY_INPUTS: ConnReentry[] = [
@@ -465,7 +466,8 @@ export function connReentry(
 /**
  * The Knowledge Base endpoint receives Retrieve calls signed with the connection's credentials: an
  * added or changed KB endpoint needs the connection's stored secret (and session token) entered
- * again — they must equal the stored ones; a certificate key is deleted and uploaded again.
+ * again — they must equal the stored ones; an uploaded certificate is confirmed with its private
+ * key (compared, never stored); a pending CSR is deleted and generated again.
  */
 export function kbReentry(
   storedEndpoint: string | null | undefined,

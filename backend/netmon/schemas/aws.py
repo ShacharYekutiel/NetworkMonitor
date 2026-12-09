@@ -61,6 +61,9 @@ class AwsConnectionFields(_Strict):
     ra_session_seconds: int | None = Field(default=None, ge=900, le=43200)
     secret_access_key: str | None = Field(default=None, max_length=256)  # write-only
     session_token: str | None = Field(default=None, max_length=4096)  # write-only
+    # [1.10.0] confirmation only, never stored: proof of possession of the stored uploaded
+    # certificate's key for an endpoint change (`netmon.aws.reentry.key_proven`)
+    certificate_private_key: str | None = Field(default=None, max_length=16384, repr=False)
 
     @field_validator(
         "name", "region", "access_key_id", "ra_region", "ra_trust_anchor_arn", "ra_profile_arn",
@@ -89,10 +92,17 @@ class AwsConnectionFields(_Strict):
             raise ValueError("invalid session token (base64 characters expected)")
         return v
 
+    def proof(self) -> dict[str, str]:
+        """The confirmation input (never part of `changes`, never stored)."""
+        k = self.certificate_private_key
+        return {"certificate_private_key": k} if k else {}
+
     def changes(self) -> dict:
         out: dict = {}
         for k in self.model_fields_set:
             v = getattr(self, k)
+            if k == "certificate_private_key":
+                continue  # confirmation only (`proof`)
             if k == "endpoint_overrides":
                 out[k] = [o.model_dump() for o in v] if v else []
             elif k == "access_key_created_at":
@@ -128,11 +138,13 @@ class DefaultIn(_Strict):
     connection, needed while an ON consumer uses the default implicitly. [1.10.0]
     `secret_access_key` / `session_token`: confirmation only (never stored), needed when the
     assistant uses the default and has endpoint overrides (`credentials_required_for_endpoint_
-    change`); they must equal the connection's stored values."""
+    change`); they must equal the connection's stored values. `certificate_private_key`: the
+    uploaded certificate's private key, compared with the stored key (never stored)."""
 
     test_id: str | None = Field(default=None, max_length=64)
     secret_access_key: str | None = Field(default=None, max_length=256)
     session_token: str | None = Field(default=None, max_length=4096)
+    certificate_private_key: str | None = Field(default=None, max_length=16384, repr=False)
 
     def confirm(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -140,6 +152,8 @@ class DefaultIn(_Strict):
             out["secret_access_key"] = self.secret_access_key
         if self.session_token:
             out["session_token"] = "".join(self.session_token.split())
+        if self.certificate_private_key:
+            out["certificate_private_key"] = self.certificate_private_key
         return out
 
 

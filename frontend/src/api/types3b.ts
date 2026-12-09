@@ -115,9 +115,14 @@ export type AssistantConnectionInput = {
 /**
  * [1.10.0] Confirmation inputs of the endpoint re-entry rule (`422
  * credentials_required_for_endpoint_change`): the AWS connection's stored secret / session token,
- * entered again; they must equal the stored ones and are never stored or echoed.
+ * entered again; they must equal the stored ones and are never stored or echoed. An uploaded
+ * certificate is confirmed with its private key (PEM; compared with the stored key, never stored).
  */
-export type ReentryConfirmation = { secret_access_key?: string; session_token?: string };
+export type ReentryConfirmation = {
+  secret_access_key?: string;
+  session_token?: string;
+  certificate_private_key?: string;
+};
 
 export type AssistantSettingsInput = Partial<AssistantConnectionInput> &
   ReentryConfirmation & {
@@ -541,6 +546,8 @@ export type KnowledgeInput = {
    *  endpoint changes (`credentials_required_for_endpoint_change`); never stored by the KB */
   secret_access_key?: string;
   session_token?: string;
+  /** write-only: the uploaded certificate's private key (PEM), compared, never stored */
+  certificate_private_key?: string;
 };
 export type KnowledgeTestResult = {
   ok: boolean;

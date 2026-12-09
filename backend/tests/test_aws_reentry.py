@@ -8,13 +8,19 @@ request unless the secret was entered in the same request. Replaces 1.9's
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from sqlalchemy import text
 
 from netmon.aws import reentry
+from netmon.runtime import Runtime
 from tests import test_3b_conn_api as base
+from tests.aws_helpers import split
 from tests.conftest import requires_db
 from tests.test_3b_conn_api import (
     AKID,
@@ -25,6 +31,7 @@ from tests.test_3b_conn_api import (
     STATIC_KEYS,
     MockBedrock,
     _register_session,
+    conn,
     conn_id,
     feats,
     pki_file,
@@ -227,6 +234,307 @@ async def test_certificate_copy_is_not_a_reentry(
     r = await c.post(f"/api/aws/connections/{dst}/cert/copy", json={"from_connection_id": src})
     assert r.status_code == 200, r.text
     assert evil.requests() == []
+
+
+# ---------------------------------------------------------------- [1.10.0] proof of possession
+KEY = reentry.KEY_INPUT
+
+
+def key_forms(pem: bytes) -> dict[str, str]:
+    """The stored key in PKCS#8 and PKCS#1 (traditional) PEM, with CRLF / indentation noise,
+    and the same key encrypted (never a match: no password input)."""
+    k = serialization.load_pem_private_key(pem, None)
+    p8 = k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    p1 = k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    enc = k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"pw-not-sent"),
+    ).decode()  # fmt: skip
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    assert "BEGIN RSA PRIVATE KEY" in p1 and "BEGIN PRIVATE KEY" in p8
+    return {
+        "pkcs8": "\n  " + p8.replace("\n", "\r\n") + "\n\n",
+        "pkcs1": p1,
+        "encrypted": enc,
+        "other": other,
+        "garbage": "-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n",
+    }
+
+
+def fragments(pem: str) -> list[str]:
+    """Distinctive pieces of a key PEM (every base64 line, a slice of the joined body)."""
+    lines = [x.strip() for x in pem.splitlines() if x.strip() and not x.startswith("-----")]
+    body = "".join(lines)
+    return [*lines, body[40:80]]
+
+
+async def conn_row(rt: Runtime, cid: int) -> str:
+    """The stored settings (secrets as ciphertext) and AAD scope of a connection."""
+    async with rt.engine.connect() as db:
+        r = await db.execute(
+            text("SELECT settings::text || aad_scope FROM aws_connections WHERE id = :i"),
+            {"i": cid},
+        )
+        return str(r.scalar_one())
+
+
+async def leaks(rt: Runtime, c: httpx.AsyncClient, caplog: Any, forms: dict[str, str]) -> None:
+    async with rt.engine.connect() as db:
+        events = " ".join(
+            r[0] for r in (await db.execute(text("SELECT row_to_json(e)::text FROM events e")))
+        )
+        rows = " ".join(
+            r[0]
+            for r in (await db.execute(text("SELECT row_to_json(c)::text FROM aws_connections c")))
+        )
+        asst = " ".join(
+            r[0] for r in (await db.execute(text("SELECT row_to_json(s)::text FROM settings s")))
+        )
+    where = {
+        "audit": await audit_text(c),
+        "audit_csv": (await c.get("/api/audit/export.csv")).text,
+        "events": events,
+        "logs": caplog.text,
+        "connections": rows,
+        "settings": asst,
+    }
+    for name in ("pkcs8", "pkcs1", "other"):
+        for frag in fragments(forms[name]):
+            for w, blob in where.items():
+                assert frag not in blob, (w, name)
+
+
+async def test_connection_certificate_key_proof(
+    rt: Runtime,
+    env: httpx.AsyncClient,
+    mock: Any,
+    clean_evil: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Owner decision (1.10.0): the uploaded certificate's private key in the request replaces
+    delete-and-upload-again; it is compared (key material, any PEM form), never stored."""
+    c, evil = env, clean_evil
+    caplog.set_level(logging.DEBUG)
+    await feats(c, audit=True)
+    await put_conn(c, mock, "roles_anywhere")
+    await upload_leaf(c, mock)
+    cid = await conn_id(c)
+    forms = key_forms(pki_file(mock, "leaf-rsa.key"))
+    before = await conn_row(rt, cid)
+    bad = [{"service": "rolesanywhere", "region": "us-east-1", "url": evil.url}]
+    seen: list[str] = []
+    for name in ("other", "encrypted", "garbage"):
+        r1 = await c.patch(
+            f"/api/aws/connections/{cid}", json={"endpoint_overrides": bad, KEY: forms[name]}
+        )
+        r2 = await c.post(
+            "/api/aws/connections/test",
+            json={
+                "connection_id": cid,
+                "connection": {"endpoint_overrides": bad, KEY: forms[name]},
+            },
+        )
+        assert fields_of(r1) == fields_of(r2) == ["certificate"], name
+        assert r1.json()["error"]["details"][0]["msg"] == reentry.CONNECTION_MSG["certificate"]
+        seen += [r1.text, r2.text]
+    assert evil.requests() == [], "a request signed with the stored key reached the new host"
+    assert await conn_row(rt, cid) == before  # nothing saved
+    # the matching key, PKCS#8 (with CRLF / blank noise): a draft test goes where it says
+    r = await c.post(
+        "/api/aws/connections/test",
+        json={"connection_id": cid, "connection": {"endpoint_overrides": bad, KEY: forms["pkcs8"]}},
+    )
+    assert r.status_code == 200, r.text
+    seen.append(r.text)
+    assert evil.requests(), "the proven draft test was not sent"
+    assert await conn_row(rt, cid) == before
+    # the matching key, PKCS#1: the endpoint change is saved, the key is not
+    r = await c.patch(
+        f"/api/aws/connections/{cid}", json={"endpoint_overrides": bad, KEY: forms["pkcs1"]}
+    )
+    assert r.status_code == 200, r.text
+    seen.append(r.text)
+    after = await conn_row(rt, cid)
+    enc = lambda row: row.split('"ra_key_enc":')[1].split(",")[0]  # noqa: E731
+    assert enc(after) == enc(before)  # the ciphertext is unchanged (not re-encrypted)
+    assert KEY not in after and after.count("PRIVATE") == before.count("PRIVATE") == 0
+    s = (await c.get(f"/api/aws/connections/{cid}")).json()
+    assert s["endpoint_overrides"] == bad and KEY not in str(s)
+    seen.append(str(s))
+    # back to the mock with the PKCS#8 form
+    ok = [{"service": "rolesanywhere", "region": "us-east-1", "url": mock.url}]
+    r = await c.patch(
+        f"/api/aws/connections/{cid}", json={"endpoint_overrides": ok, KEY: forms["pkcs8"]}
+    )
+    assert r.status_code == 200, r.text
+    seen.append(r.text)
+    for name in ("pkcs8", "pkcs1", "other"):
+        for frag in fragments(forms[name]):
+            assert frag not in " ".join(seen), name
+    await leaks(rt, c, caplog, forms)
+
+
+async def test_csr_key_cannot_be_proven(env: httpx.AsyncClient, mock: Any, clean_evil: Any) -> None:
+    """A Generate CSR key never left the server: a new CSR as before (the uploaded key proves
+    only the uploaded certificate)."""
+    c, evil = env, clean_evil
+    await put_conn(c, mock, "roles_anywhere")
+    await upload_leaf(c, mock)
+    cid = await conn_id(c)
+    r = await c.post(f"/api/aws/connections/{cid}/cert/csr", json={"common_name": "netmon-x"})
+    assert r.status_code == 200, r.text
+    forms = key_forms(pki_file(mock, "leaf-rsa.key"))
+    bad = [{"service": "rolesanywhere", "region": "us-east-1", "url": evil.url}]
+    r = await c.patch(
+        f"/api/aws/connections/{cid}", json={"endpoint_overrides": bad, KEY: forms["pkcs8"]}
+    )
+    assert fields_of(r) == ["csr"]
+    assert r.json()["error"]["details"][0]["msg"] == reentry.CONNECTION_MSG["csr"]
+    assert evil.requests() == []
+
+
+async def test_assistant_moves_onto_a_certificate_in_one_step(
+    rt: Runtime,
+    env: httpx.AsyncClient,
+    mock: Any,
+    clean_evil: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The case of spec 90: an ON assistant with its own Bedrock endpoint moves onto a Roles
+    Anywhere connection in one step (Test + save carry the private key), instead of OFF → delete
+    the certificate → save → upload again → Test → ON."""
+    c = env
+    caplog.set_level(logging.DEBUG)
+    settings = await put_conn(c, mock)  # "Default": access key; assistant endpoints = the mock
+    await base.enable(c, settings)
+    cf, _ = split({**conn(mock, "roles_anywhere"), "sts_endpoint_url": mock.url})
+    r = await c.post("/api/aws/connections", json={**cf, "name": "Cert"})
+    assert r.status_code == 201, r.text
+    rid = r.json()["id"]
+    files = {
+        "file": ("leaf.pem", pki_file(mock, "leaf-rsa.pem")),
+        "key": ("leaf.key", pki_file(mock, "leaf-rsa.key")),
+    }
+    assert (await c.post(f"/api/aws/connections/{rid}/cert", files=files)).status_code == 200
+    forms = key_forms(pki_file(mock, "leaf-rsa.key"))
+    before = await conn_row(rt, rid)
+    move = {"connection_id": rid}
+    seen: list[str] = []
+    r = await c.post("/api/assistant/test", json={"settings": move})
+    assert fields_of(r) == ["certificate"]
+    assert r.json()["error"]["details"][0]["msg"] == reentry.CONSUMER_MSG["certificate"]
+    for name in ("other", "encrypted"):
+        r1 = await c.post("/api/assistant/test", json={"settings": {**move, KEY: forms[name]}})
+        r2 = await c.put("/api/assistant/settings", json={**move, KEY: forms[name]})
+        assert fields_of(r1) == fields_of(r2) == ["certificate"], name
+        seen += [r1.text, r2.text]
+    r = await c.post("/api/assistant/test", json={"settings": {**move, KEY: forms["pkcs1"]}})
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    seen.append(r.text)
+    test_id = r.json()["test_id"]
+    r = await c.put(
+        "/api/assistant/settings", json={**move, KEY: forms["pkcs8"], "test_id": test_id}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["connection_id"] == rid and r.json()["enabled"] is True
+    seen.append(r.text)
+    assert await conn_row(rt, rid) == before  # the connection is not changed
+    # the Knowledge Base endpoint (signed with the same certificate) and the default connection
+    r = await c.put(
+        "/api/assistant/knowledge",
+        json={"knowledge_base_id": "QAKBTEST01", "endpoint_url": clean_evil.url},
+    )
+    assert fields_of(r) == ["certificate"]
+    r = await c.put(
+        "/api/assistant/knowledge",
+        json={"knowledge_base_id": "QAKBTEST01", "endpoint_url": clean_evil.url,
+              KEY: forms["pkcs1"]},
+    )  # fmt: skip
+    assert r.status_code == 200, r.text
+    seen.append(r.text)
+    for name in ("pkcs8", "pkcs1", "other"):
+        for frag in fragments(forms[name]):
+            assert frag not in " ".join(seen), name
+    await leaks(rt, c, caplog, forms)
+    await feats(c, assistant=False)
+
+
+async def test_set_default_with_certificate_key(
+    env: httpx.AsyncClient, mock: Any, clean_evil: Any
+) -> None:
+    c = env
+    await put_conn(c, mock)  # the assistant uses the default implicitly, with endpoints
+    cf, _ = split({**conn(mock, "roles_anywhere"), "sts_endpoint_url": mock.url})
+    rid = (await c.post("/api/aws/connections", json={**cf, "name": "Cert"})).json()["id"]
+    files = {
+        "file": ("leaf.pem", pki_file(mock, "leaf-rsa.pem")),
+        "key": ("leaf.key", pki_file(mock, "leaf-rsa.key")),
+    }
+    assert (await c.post(f"/api/aws/connections/{rid}/cert", files=files)).status_code == 200
+    forms = key_forms(pki_file(mock, "leaf-rsa.key"))
+    r = await c.post(f"/api/aws/connections/{rid}/default", json={KEY: forms["other"]})
+    assert fields_of(r) == ["certificate"]
+    r = await c.post(f"/api/aws/connections/{rid}/default", json={KEY: forms["pkcs1"]})
+    assert r.status_code == 200 and r.json()[0]["id"] == rid, r.text
+    assert clean_evil.requests() == []
+
+
+def test_key_proof_units() -> None:
+    """`key_proven` with views whose stored key is encrypted like the real ones."""
+    from netmon.aws import connections as conns
+
+    sk = "unit-test-secret-key-" + "0" * 32
+    k = ec.generate_private_key(ec.SECP256R1())
+    p8 = k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    sec1 = k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    der = k.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )  # fmt: skip
+    scope = conns.new_scope()
+    v = {
+        "auth_mode": "roles_anywhere",
+        "_aad_scope": scope,
+        "ra_key_enc": conns.encrypt_field(scope, "ra_key_enc", p8, sk),
+    }
+    assert reentry.key_proven(v, p8, sk) and reentry.key_proven(v, "  " + sec1 + "\n", sk)
+    assert not reentry.key_proven(v, der.hex(), sk)
+    other = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    for given in (other, "", None, 5, "x" * (reentry.KEY_INPUT_MAX + 1)):
+        assert not reentry.key_proven(v, given, sk)
+    assert not reentry.key_proven(v, p8, "another-secret-key-" + "1" * 32)  # unreadable
+    assert not reentry.key_proven({**v, "ra_key_enc": None}, p8, sk)
+    assert reentry.proven(v, {KEY: sec1}, sk) == {"certificate"}
+    moved = {**v, "endpoint_overrides": sts("https://x.example")}
+    assert reentry.connection_required(v, moved, {}) == ["certificate"]
+    assert reentry.connection_required(v, moved, {}, None, {"certificate"}) == []
+    # a CSR key is never proven by an uploaded key
+    csr = {**moved, "ra_csr_key_enc": "c"}
+    assert reentry.connection_required(v, csr, {}, None, {"certificate"}) == ["csr"]
+    assert reentry.consumer_required({}, {"endpoint_url": "https://b"}, None, v, {}, sk) == [
+        "certificate"
+    ]
+    assert (
+        reentry.consumer_required({}, {"endpoint_url": "https://b"}, None, v, {KEY: sec1}, sk) == []
+    )
 
 
 # ---------------------------------------------------------------- consumer level (assistant)

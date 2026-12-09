@@ -4003,7 +4003,7 @@
       "reentry": {
         "secret": "An endpoint URL changed: enter the secret access key again to save or test.",
         "sessionToken": "An endpoint URL changed: paste the session token again (or clear it) to save or test.",
-        "certificate": "An endpoint URL changed: the stored certificate key is only used with the endpoints it was saved with. Turn the assistant off, delete the certificate, save the endpoint change, then upload the certificate and its key again.",
+        "certificate": "An endpoint URL changed: the stored certificate key is only used with the endpoints it was saved with. Upload the certificate's private key to confirm (it is compared with the stored key and never saved), or delete the certificate, save the endpoint change, then upload the certificate and its key again.",
         "csr": "An endpoint URL changed: the pending CSR's key is only used with the endpoints it was created with. Delete the CSR, save the endpoint change, then generate a new CSR."
       }
     },
@@ -4148,7 +4148,7 @@
       "reentry": {
         "secret": "The endpoint changed: enter the connection's secret access key again (the stored one) to save or test.",
         "sessionToken": "The endpoint changed: paste the connection's session token again (the stored one) to save or test.",
-        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Turn the assistant off, delete its certificate, save this endpoint, then upload the certificate and its key again.",
+        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the certificate on Settings → AWS, save this endpoint, then upload the certificate and its key again.",
         "csr": "The endpoint changed: the connection's pending CSR key is only used with the endpoints it was created with. Delete the CSR, save this endpoint, then generate a new CSR."
       }
     },
@@ -6661,12 +6661,20 @@
       "intro": "Requests to the new endpoint would be signed with the stored credentials of the AWS connection “{{name}}”. Enter them again to confirm: they must match the stored values and are not saved anywhere.",
       "secret": "Secret access key of “{{name}}”",
       "sessionToken": "Session token of “{{name}}”",
-      "certificate": "The certificate of “{{name}}” would sign these requests: delete it on Settings → AWS, save this change, then upload the certificate again.",
+      "certificate": "The certificate of “{{name}}” would sign these requests: upload its private key below to confirm (it is compared with the stored key and never saved). Or delete the certificate on Settings → AWS, save this change, then upload it again.",
+      "privateKey": "Private key of the certificate of “{{name}}”",
+      "privateKeyStored": "Private key of the stored certificate",
+      "privateKeyHint": "The key file (PEM, PKCS#8 or PKCS#1, not encrypted) or its pasted text. It is only compared with the stored key: never saved, logged or shown, and sent with this request only (choose it again for the next one).",
+      "privateKeyFile": "Private key file",
+      "privateKeyPaste": "Or paste the private key (PEM)",
+      "privateKeyLoaded": "loaded (not shown, not saved)",
+      "privateKeyClear": "Clear",
+      "privateKeyTooLarge": "This file is too large for a private key (16 KiB at most).",
       "csr": "“{{name}}” has a pending CSR: delete it on Settings → AWS, save this change, then generate a new CSR.",
       "connection": {
         "secret_access_key": "Enter the secret access key again (Secret access key field).",
         "session_token": "Enter the session token again, or clear it.",
-        "certificate": "Delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
+        "certificate": "Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
         "csr": "Delete the pending CSR, save the endpoint change, then generate a new CSR."
       }
     }

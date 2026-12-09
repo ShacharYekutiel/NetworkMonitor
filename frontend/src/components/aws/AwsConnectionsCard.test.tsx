@@ -240,4 +240,44 @@ describe('[4] AwsConnectionsCard', () => {
     expect(second.body).toEqual({ secret_access_key: 'typed-secret' });
     expect(second.url).not.toMatch(/secret/);
   });
+
+  it('[1.10] a default switch onto an uploaded certificate: its private key confirms it', async () => {
+    const FAKE_KEY = '-----BEGIN PRIVATE KEY-----\nUExBQ0VIT0xERVI=\n-----END PRIVATE KEY-----\n';
+    let n = 0;
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/aws/connections/2/default'
+          ? n++ === 0
+            ? {
+                status: 422,
+                body: {
+                  error: {
+                    code: 'credentials_required_for_endpoint_change',
+                    message: 'The endpoint URL changed',
+                    details: [{ loc: ['body', 'certificate'], msg: 'upload the private key' }],
+                  },
+                },
+              }
+            : { status: 200, body: list }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap>
+        <AwsConnectionsCard assistantOn={false} />
+      </Wrap>,
+    );
+    await rowOf('Default');
+    fireEvent.click(screen.getByTestId('aws-set-default'));
+    fireEvent.click(screen.getByTestId('set-default-confirm'));
+    const area = await screen.findByTestId('reentry-private-key-text');
+    const go = screen.getByTestId('set-default-confirm') as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(area, { target: { value: FAKE_KEY } });
+    fireEvent.click(go);
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/2/default'))).toHaveLength(2));
+    expect(calls.filter((c) => c.url.endsWith('/2/default'))[1].body).toEqual({
+      certificate_private_key: FAKE_KEY,
+    });
+  });
 });

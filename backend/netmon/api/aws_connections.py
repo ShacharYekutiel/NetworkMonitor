@@ -237,13 +237,22 @@ def _require_reentry(missing: list[str]) -> None:
 
 
 async def _check_reentry(
-    session: Any, row: dict[str, Any], merged: dict[str, Any], fields: dict[str, Any]
+    session: Any,
+    row: dict[str, Any],
+    merged: dict[str, Any],
+    fields: dict[str, Any],
+    proof: dict[str, str],
+    secret_key: str,
 ) -> None:
+    """`proof` = the request's `certificate_private_key` (compared with the stored uploaded
+    certificate's key, never stored)."""
+    after = conns.view(merged)
     _require_reentry(
         reentry.connection_required(
-            conns.view(row), conns.view(merged), fields, await _consumer_urls(session, row)
+            conns.view(row), after, fields, await _consumer_urls(session, row),
+            reentry.proven(after, proof, secret_key),
         )
-    )
+    )  # fmt: skip
 
 
 async def _audit_override_changes(
@@ -311,7 +320,7 @@ async def patch_connection(
     v_new = await _validate_row(rt, merged)
     if merged["name"] != row["name"] and await conns.name_taken(session, merged["name"], conn_id):
         raise ApiError(409, "conflict", "A connection with this name exists", [{"field": "name"}])
-    await _check_reentry(session, row, merged, fields)
+    await _check_reentry(session, row, merged, fields, body.proof(), rt.secret_key)
     sk = rt.secret_key
     new_hash = conns.connection_hash(v_new, sk)
     credential_change = conns.connection_hash(conns.view(row), sk) != new_hash
@@ -447,7 +456,8 @@ async def test_connection(
         row = await _row_or_404(session, body.connection_id)
         test_row = conns.merge(row, fields, rt.secret_key)
         # stored secrets never go to a draft endpoint / proxy that was not saved with them
-        await _check_reentry(session, row, test_row, fields)
+        proof = body.connection.proof() if body.connection is not None else {}
+        await _check_reentry(session, row, test_row, fields, proof, rt.secret_key)
     elif body.connection is not None:
         test_row = conns.new_row(fields, rt.secret_key)
         if not fields.get("name"):
@@ -770,7 +780,7 @@ async def copy_cert(
             422, reentry.REENTRY_CODE,
             "This connection (or its consumer) uses endpoints the source certificate was not "
             "saved with: upload the certificate and its key instead",
-            [{"loc": ["body", "from_connection_id"], "msg": reentry.CONNECTION_MSG["certificate"]}],
+            [{"loc": ["body", "from_connection_id"], "msg": reentry.COPY_MSG}],
         )  # fmt: skip
     s = row["settings"]
     s["ra_cert_pem"] = sv["ra_cert_pem"]
