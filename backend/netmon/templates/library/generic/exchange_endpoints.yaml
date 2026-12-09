@@ -9,9 +9,17 @@
 # certificate probe keeps the certificate's CN exactly as the probe reports it (`subject_cn`,
 # keyed by the certificate's SHA-256); nothing else of the certificate is stored, nothing new is
 # read from the server.
+# v3 (hotfix 1.9.1, owner finding in production): an optional `service_name` — the name the HTTPS
+# certificate is issued to (the Exchange namespace behind a load balancer, e.g. mail.example.com).
+# Set, it is the `vhost` of OWA / EWS / autodiscover and the name the 443 certificate is checked
+# against: the TLS SNI, the certificate name check and the Host header; the connection still goes
+# only to the device's own address and never carries a credential. Empty (the default) = exactly
+# v2's requests. With a vhost every answer is a row (a certificate failure too, `tls_ok` 0), so
+# "Answered" counts the rows whose `alive` is not 0; a plain answer has no `alive` and counts as
+# before.
 schema: 2
 id: exchange_endpoints
-version: 2
+version: 3
 vendor: microsoft
 verified: false
 verified_note: "Checked against the SMTP sink and the HTTP target simulators only; not yet a real Exchange server"
@@ -41,6 +49,14 @@ params:
     unit: d
     label: {en: "Certificate down (days left)", he: "תעודה לתקלה (ימים שנותרו)"}
     help: {en: "0 = the setting infra_exchange_cert_down_days", he: "0 = ההגדרה infra_exchange_cert_down_days"}
+  - key: service_name
+    type: string
+    default: ""
+    max_len: 253
+    label: {en: "Service name (HTTPS certificate)", he: "שם השירות (תעודת HTTPS)"}
+    help:
+      en: "The name the HTTPS certificate is issued to, when it is the Exchange namespace (e.g. mail.example.com) rather than this server's own name. OWA, EWS, autodiscover and the 443 certificate are then checked under that name, still on this server's address and without a credential. Empty = this server's name."
+      he: "השם שאליו הונפקה תעודת ה-HTTPS, כשזה מרחב השמות של Exchange (למשל mail.example.com) ולא השם של השרת עצמו. אז OWA,‏ EWS,‏ autodiscover ותעודת 443 נבדקים לפי השם הזה, עדיין בכתובת של השרת הזה ובלי פרטי גישה. ריק = השם של השרת."
 queries:
   - id: smtp_25
     name: {en: "SMTP 25", he: "SMTP 25"}
@@ -65,12 +81,14 @@ queries:
     kind: probe
     mode: tls_cert
     port: 443
+    vhost: {param: service_name}
   - id: owa
     name: {en: "OWA", he: "OWA"}
     interval_s: 120
     timeout_s: 20
     kind: http_get
     path: /owa/
+    vhost: {param: service_name}
     http_auth: false
     expect_status: [200, 302, 401]
     extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
@@ -80,6 +98,7 @@ queries:
     timeout_s: 20
     kind: http_get
     path: /EWS/Exchange.asmx
+    vhost: {param: service_name}
     http_auth: false
     expect_status: [200, 302, 401]
     extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
@@ -89,6 +108,7 @@ queries:
     timeout_s: 20
     kind: http_get
     path: /autodiscover/autodiscover.xml
+    vhost: {param: service_name}
     http_auth: false
     expect_status: [200, 302, 401]
     extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
@@ -158,7 +178,7 @@ sensors:
     channels:
       - key: ok
         name: {en: "Answered", he: "ענה"}
-        compute: {op: count}
+        compute: {op: count_where, where: {field: alive, op: ne, value: 0}}
         down_min: 1
         primary: true
   - id: ews
@@ -167,7 +187,7 @@ sensors:
     channels:
       - key: ok
         name: {en: "Answered", he: "ענה"}
-        compute: {op: count}
+        compute: {op: count_where, where: {field: alive, op: ne, value: 0}}
         down_min: 1
         primary: true
   - id: autodiscover
@@ -176,7 +196,7 @@ sensors:
     channels:
       - key: ok
         name: {en: "Answered", he: "ענה"}
-        compute: {op: count}
+        compute: {op: count_where, where: {field: alive, op: ne, value: 0}}
         down_min: 1
         primary: true
 instance_sets:

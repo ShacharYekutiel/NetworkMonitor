@@ -981,7 +981,11 @@ the Exchange PowerShell (cmdlets) credential, and types the same username and pa
 - **Tests (when built):** reference / dereference per protocol, rotation reaching every referrer, delete refused with
   the referrer list, no secret in any API response / log / event / export, and existing profiles unchanged.
 
-## 66. Backlog 1.9.2 — Exchange HTTPS probes against the service name (owner finding in production, 2026-12-09)
+## 66. Exchange HTTPS probes against the service name (owner finding in production, 2026-12-09) — in the 1.9.1 hotfix
+
+**Decided (owner, 2026-12-09): in the 1.9.1 hotfix.** Implemented as `exchange_endpoints` v3 with points 1–3 and 5–7
+below. Point 4 was done without touching other templates: "Answered" is `count_where alive ne 0` (a missing field
+matches `ne`), so a plain row counts exactly as v2's `count` and no other `http_get` row changes.
 
 **Finding.** `generic/exchange_endpoints` probes OWA, EWS, Autodiscover (`http_get`) and the 443 certificate
 (`tls_cert`) by the **device's own name** (the server FQDN, e.g. `mni-exse01.mnidom.net`). On the owner's Exchange,

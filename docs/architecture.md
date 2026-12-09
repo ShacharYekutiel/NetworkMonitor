@@ -7614,6 +7614,12 @@ true`), `tls_cert` on 443, `http_get` of `/owa/`, `/EWS/Exchange.asmx`, `/autodi
 `expect_status: [200, 302, 401]` (alive without authentication; redirects never followed). Channel `days_left` per
 certificate with item 25 bounds `warning_min: {setting: infra_exchange_cert_warning_days, param:
 cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}`.
+**v3 (hotfix 1.9.1):** an optional string param `service_name` (empty default) is the `vhost` of the three `http_get`
+queries and of `tls_443` — for a 443 certificate issued to the namespace behind a load balancer, not to each server.
+Engine rule (`resolve.substitute_fields`): a `vhost` from a parameter bound empty is dropped (the request is the plain
+one, no vhost guard); a set value is checked as a host name at bind (`422` on `params.service_name`). "Answered" is
+`count_where alive ne 0`: a plain row (no `alive`) counts as v2's `count`, a vhost row only when it was in
+`expect_status` over a verified connection.
 
 **`microsoft/exchange_org`** (`applies_to: [service]`, `requires.source: ldap`; one binding per organisation device;
 "Exchange organisation" dashboard):
