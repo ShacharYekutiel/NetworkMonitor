@@ -312,7 +312,8 @@ class FlowCollector:
                         text(
                             "SELECT id, host(address) AS address, device_id, state, protocols, "
                             "sampling_override, sampling_seen, first_seen, last_seen, "
-                            "records_total FROM flow_exporters"
+                            # [1.10.0] part 2: cloud exporters are the flow-log collector's
+                            "records_total FROM flow_exporters WHERE kind = 'device'"
                         )
                     )
                 ).mappings()
@@ -373,7 +374,9 @@ class FlowCollector:
                         text(
                             "INSERT INTO flow_exporters (address, device_id, state, protocols, "
                             "first_seen, last_seen) VALUES (CAST(:a AS inet), :d, :s, "
-                            "CAST(:p AS text[]), :fs, :ls) ON CONFLICT (address) DO UPDATE SET "
+                            "CAST(:p AS text[]), :fs, :ls) ON CONFLICT (address) "
+                            "WHERE kind = 'device' "
+                            "DO UPDATE SET "
                             "last_seen = EXCLUDED.last_seen RETURNING id, state, device_id, "
                             "sampling_override"
                         ),
