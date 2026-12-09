@@ -89,7 +89,10 @@ def test_sso_realm_gets_the_credential_kdcs_and_sso_lines_stay_identical() -> No
 def test_sso_realm_without_kdc_writes_nothing_and_warns() -> None:
     c = kc.compose(["EXAMPLE.NET"], [kc.WinrmRealm("EXAMPLE.NET")])
     assert c is not None and c.text == SSO
-    assert len(c.warnings) == 1 and "no KDC" in c.warnings[0] and "EXAMPLE.NET" in c.warnings[0]
+    assert c.warnings == (
+        "WinRM realm EXAMPLE.NET has no KDC listed and Kerberos SSO turns DNS KDC lookup off: "
+        "enter the KDC in the WinRM credential",
+    )
 
 
 def test_non_default_sso_realm_gets_its_mapping() -> None:

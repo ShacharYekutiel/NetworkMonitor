@@ -343,7 +343,10 @@ async def test_sso_realm_credential_kdcs_written(stub: SimpleNamespace, tmp_path
     assert stub.events == []
     stub.rows.append({"auth": "kerberos", "realm": "CORP.EXAMPLE", "kdc": ["dc1.corp.example"]})
     await kc.refresh(stub.rt)
-    assert stub.events == [] and "CORP.EXAMPLE" in _profile(conf.read_text())[0]
+    assert stub.events == [] and set(_profile(conf.read_text())[0]) == {
+        "EXAMPLE.NET",
+        "CORP.EXAMPLE",
+    }
 
 
 async def test_winrm_only_sets_and_restores_env(stub: SimpleNamespace, tmp_path: Path) -> None:
