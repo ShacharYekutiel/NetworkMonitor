@@ -6023,6 +6023,13 @@ for the process), so:
   `auth` with reason **`kdc_required_with_sso`** ("Kerberos sign-in for the NetworkMonitor web login is on, so domain
   controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential"). Documented in
   `docs/setup/windows-read-access.md`.
+  **Same realm as SSO (hotfix 1.9.0.x):** SSO's file has no `[realms]` section, so a WinRM / db / psrp realm that is
+  also an SSO realm still gets its `[realms] NAME = { kdc = … }` entry from the credentials' KDCs (nothing of SSO's is
+  overridden; SSO's lines stay byte-identical; `qualify_shortname` is merged as for every infra realm). No
+  `[domain_realm]` line for SSO's `default_realm` (an unmapped host already uses it); a non-default SSO realm gets its
+  mapping. A credential with KDCs but no realm (no `realm`, no `user@REALM`) uses the default realm: its KDCs are
+  written under SSO's `default_realm`. (1.9.0 dropped these entries with a warning, so the realm had no KDC at all and
+  every login failed `realm_unknown` — the common case of SSO and the servers in one AD domain.)
 - **SSO Kerberos OFF:** a WinRM-only file with its own `[libdefaults]`: `dns_lookup_kdc = true`, `dns_lookup_realm =
   false`, `rdns = false`, `dns_canonicalize_hostname = false` (the SPN is the configured name),
   `udp_preference_limit = 0`, **no `default_realm`**; plus the realms entries (KDCs named in a credential are listed
