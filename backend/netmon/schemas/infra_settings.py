@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from netmon.services.settings import (
+    AWS_LIMITS,
     DASHBOARD_LIMITS,
     EXCH_FLAGS,
     EXCH_LIMITS,
@@ -53,6 +54,7 @@ def _limit(key: str) -> Any:
         **SQL_LIMITS,
         **EXCH_LIMITS,  # [infra-S6]
         **SP_LIMITS,  # [infra-S7]
+        **AWS_LIMITS,  # [1.10]
     }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
@@ -67,6 +69,7 @@ class InfraSettingsPut(BaseModel):
     feature_infra_hardware_enabled: bool | None = None
     feature_infra_applications_enabled: bool | None = None
     feature_infra_mgmt_cmdlets_enabled: bool | None = None  # [infra-S6] option B
+    feature_aws_inventory_enabled: bool | None = None  # [1.10] AWS inventory
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)
@@ -216,6 +219,13 @@ class InfraSettingsPut(BaseModel):
     infra_sharepoint_health_score_down: int | None = _limit("infra_sharepoint_health_score_down")
     infra_sharepoint_cert_warning_days: int | None = _limit("infra_sharepoint_cert_warning_days")
     infra_sharepoint_cert_down_days: int | None = _limit("infra_sharepoint_cert_down_days")
+    # [1.10] AWS inventory (AWS_LIMITS)
+    aws_inventory_interval_min: int | None = _limit("aws_inventory_interval_min")
+    aws_change_retention_days: int | None = _limit("aws_change_retention_days")
+    aws_inventory_max_pages: int | None = _limit("aws_inventory_max_pages")
+    aws_inventory_concurrency: int | None = _limit("aws_inventory_concurrency")
+    aws_inventory_max_row_kb: int | None = _limit("aws_inventory_max_row_kb")
+    aws_inventory_max_page_mb: int | None = _limit("aws_inventory_max_page_mb")
     infra_each_member_requests_max: int | None = _limit("infra_each_member_requests_max")
     infra_sharepoint_app_pool_sensor_max: int | None = _limit(
         "infra_sharepoint_app_pool_sensor_max"
@@ -300,6 +310,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         *SQL_LIMITS,  # [infra-S5]
         *EXCH_LIMITS,  # [infra-S6]
         *SP_LIMITS,  # [infra-S7]
+        *AWS_LIMITS,  # [1.10]
     ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
