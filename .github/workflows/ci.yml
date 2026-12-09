@@ -126,6 +126,7 @@ jobs:
       - name: System packages (MIT krb5 headers + KDC for the Kerberos tests)
         run: |
           sudo apt-get update -q
+          bash .github/scripts/apt-ensure-candidates.sh libkrb5-dev krb5-kdc krb5-admin-server krb5-user
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             libkrb5-dev krb5-kdc krb5-admin-server krb5-user
 
@@ -951,6 +952,7 @@ jobs:
       - name: System packages (MIT krb5 headers + KDC)
         run: |
           sudo apt-get update -q
+          bash .github/scripts/apt-ensure-candidates.sh libkrb5-dev krb5-kdc krb5-admin-server krb5-user
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             libkrb5-dev krb5-kdc krb5-admin-server krb5-user
 
@@ -1245,6 +1247,7 @@ jobs:
       - name: System packages (MIT krb5 headers)
         run: |
           sudo apt-get update -q
+          bash .github/scripts/apt-ensure-candidates.sh libkrb5-dev
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libkrb5-dev
 
       - name: Install backend

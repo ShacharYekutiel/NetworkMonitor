@@ -124,6 +124,7 @@ jobs:
       - name: System packages (MIT krb5 headers)
         run: |
           sudo apt-get update -q
+          bash .github/scripts/apt-ensure-candidates.sh libkrb5-dev
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libkrb5-dev
 
       - name: Install backend
