@@ -92,6 +92,10 @@ HINTS: dict[str, str] = {
         "the custom format."
     ),
     "parquet_unsupported": "Parquet flow-log files are not supported; use the text format.",
+    "clock_skew": (
+        "The server clock differs from AWS time by {skew_s} s; reading CloudWatch Logs needs "
+        "less than {limit_s} s (cwl_safety_s / 2). Synchronise the clock (NTP)."
+    ),
     "data_old": "The newest record ({newest}) is older than the lookback ({lookback_h} h).",
 }
 
@@ -469,6 +473,20 @@ async def _cwl(
         elif err.code == "aws_logs_not_found":
             hints = [hint("logs_group_name", **v)]
         run.fail("filter", hop, err.code, f"FilterLogEvents {g_name} was refused", t0, hints)
+        return
+    from netmon.aws.flowlogs.logsapi import skew_s
+
+    skew = skew_s(rt.clock.now(), api.last_date)
+    limit = int(src["cwl_safety_s"]) / 2
+    if skew is not None and skew > limit:
+        run.fail(
+            "filter",
+            hop,
+            "aws_clock_skew",
+            f"the server clock differs from AWS time by {round(skew)} s",
+            t0,
+            [hint("clock_skew", skew_s=round(skew), limit_s=limit)],
+        )
         return
     if not events:
         run.fail(

@@ -64,6 +64,29 @@ class CwlPoll:
         self.st.detected = dict(src.get("detected") or {})
         self.p = cur.params_of(src)
 
+    async def check_clock(self) -> None:
+        """Clock-skew pre-check (architecture § 15.2.14): the cursor is computed from this
+        server's clock, so a skew above `cwl_safety_s / 2` fails the poll BEFORE reading, the
+        cursor unchanged (one small FilterLogEvents call; AWS's `Date` header)."""
+        from netmon.aws.flowlogs.logsapi import skew_s
+
+        now_ms = int(self.rt.clock.now().timestamp() * 1000)
+        await self.api.page(now_ms - 1000, now_ms, limit=1)
+        skew = skew_s(self.rt.clock.now(), self.api.last_date)
+        limit = self.p.safety_s / 2
+        if skew is not None and skew > limit:
+            log.warning(
+                "Flow-log source %s: the server clock differs from AWS time by %.0f s (more than "
+                "cwl_safety_s / 2 = %.0f s); not reading",
+                self.src["id"],
+                skew,
+                limit,
+            )
+            raise make(
+                "aws_clock_skew",
+                details=[{"skew_s": round(skew), "limit_s": limit, "setting": "cwl_safety_s"}],
+            )
+
     async def _tail(self, c_prev: int) -> set[int]:
         async with self.rt.sessionmaker() as s:
             rows = await s.execute(
@@ -105,6 +128,7 @@ class CwlPoll:
         if flf.unusable(fields):
             raise make("flowlog_format_unusable")
         parser = Parser(fields)
+        await self.check_clock()
         now_ms = int(self.now.timestamp() * 1000)
         stored = dict(src.get("cursor") or {})
         c = cur.plan_poll(stored, now_ms, self.p, src["log_group"], src.get("stream_prefix"))

@@ -265,3 +265,33 @@ async def test_no_such_bucket_is_an_error(
     )
     ev = await rows(rt, "SELECT message FROM events WHERE kind = 'system'")
     assert any("is in error" in e.message for e in ev)
+
+
+async def test_truncated_body_is_a_failed_read(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """The S3 stub's `truncate` mode sends half the object: a gzip stream cut short is a
+    `gzip_error` (no aggregate written, registered failed with a retry), read again later."""
+    mock = fl_env["mock"]
+    k, b = _obj(rt, 30, 4000)
+    put(mock, k, b)
+    sid = await insert_source(rt)
+    mock.state.s3["modes"]["truncate"] = 1
+    out = await poll(rt, sid)
+    assert out["ok"] and out["committed"]["failed_objects"] == 1
+    assert any(e.get("truncated") for e in gets(mock))
+    r = (
+        await rows(
+            rt, "SELECT state, reason, attempts FROM aws_flowlog_objects WHERE key = :k", k=k
+        )
+    )[0]
+    assert (r.state, r.reason, r.attempts) == ("failed", "gzip_error", 1)
+    assert sum((await totals(rt)).values()) == 0
+    await execute(
+        rt,
+        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
+        k=k,
+    )
+    out = await poll(rt, sid)
+    assert await scalar(rt, "SELECT state FROM aws_flowlog_objects WHERE key = :k", k=k) == "done"
+    assert (await totals(rt))["flow_app_1m"] == 4060

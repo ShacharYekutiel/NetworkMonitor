@@ -8035,7 +8035,7 @@ Hint codes (texts: architecture § 15.2.12; values never secret): `describe_flow
 `s3_bucket_policy`, `s3_expected_owner`, `s3_bucket_region`, `s3_bucket_name`, `s3_no_objects`,
 `s3_prefix_has_awslogs`, `s3_get_permission`, `s3_kms_decrypt`, `s3_not_gzip`, `logs_permission`, `logs_group_name`,
 `logs_cross_account`, `logs_empty_window`, `format_mismatch`, `format_unusable`, `format_fields`, `format_vpc_id`,
-`parquet_unsupported`, `data_old`, and the connection hints of § [4] connections for the chain steps.
+`parquet_unsupported`, `data_old`, `clock_skew` (**[backend 1.10.0]** CWL: the server clock differs from AWS's `Date` by more than `cwl_safety_s / 2`; step `filter` fails with `aws_clock_skew`, and a poll fails before reading with health `error` / reason `aws_clock_skew`, cursor unchanged), and the connection hints of § [4] connections for the chain steps.
 
 **Connections (changed, additive):** `AwsConnection.used_by[].kind` gains `"flowlog_source"` (`id`, `name`,
 `access_mode`); `DELETE /api/aws/connections/{id}` → `409 conflict` while a source uses it (explicitly or as the

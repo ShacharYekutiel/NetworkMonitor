@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from netmon.aws import endpoints
@@ -14,6 +16,22 @@ from netmon.aws.flowlogs.client import AwsCaller, map_logs
 TARGET = "Logs_20140328.FilterLogEvents"
 CONTENT_TYPE = "application/x-amz-json-1.1"
 PAGE_LIMIT = 10_000
+
+
+def parse_http_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def skew_s(local: datetime, server: datetime | None) -> float | None:
+    """|local − AWS| in seconds (the `Date` header has a 1-second resolution)."""
+    if server is None:
+        return None
+    return abs((local - server).total_seconds())
 
 
 @dataclass
@@ -40,6 +58,7 @@ class LogsApi:
         self.log_group = log_group
         self.stream_prefix = stream_prefix
         self.url = endpoints.endpoint("logs", region, overrides).rstrip("/") + "/"
+        self.last_date: datetime | None = None  # the `Date` header of the last answer
 
     async def page(
         self, start_ms: int, end_ms: int, token: str | None = None, limit: int = PAGE_LIMIT
@@ -54,7 +73,7 @@ class LogsApi:
         if token:
             body["nextToken"] = token
         raw = json.dumps(body, separators=(",", ":")).encode()
-        _, data = await self.caller.call(
+        resp, data = await self.caller.call(
             "POST",
             self.url,
             service="logs",
@@ -63,6 +82,7 @@ class LogsApi:
             body=raw,
             mapper=map_logs,
         )
+        self.last_date = parse_http_date(resp.headers.get("date"))
         try:
             doc = json.loads(data or b"{}")
         except ValueError:

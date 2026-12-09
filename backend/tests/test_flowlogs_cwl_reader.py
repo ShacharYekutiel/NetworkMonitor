@@ -46,13 +46,21 @@ async def _src(rt: Runtime, **kw: Any) -> int:
     )
 
 
+async def _no_clock_check(self: Any) -> None:
+    """These tests move the server clock forward to simulate later polls; the skew pre-check
+    (tested in `test_clock_skew_precheck`) would refuse that, so it is skipped here."""
+
+
 def _now_ms(rt: Runtime) -> int:
     return int(rt.clock.now().timestamp() * 1000)
 
 
 async def test_poll_late_events_and_no_duplicates(
-    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, monkeypatch: Any
 ) -> None:
+    from netmon.aws.flowlogs.cwlreader import CwlPoll
+
+    monkeypatch.setattr(CwlPoll, "check_clock", _no_clock_check)
     mock = fl_env["mock"]
     group(mock)
     now = _now_ms(rt)
@@ -121,6 +129,9 @@ async def test_restart_mid_poll(rt: Runtime, admin: httpx.AsyncClient, fl_env: A
 async def test_delayed_visibility_and_throttle(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, monkeypatch: Any
 ) -> None:
+    from netmon.aws.flowlogs.cwlreader import CwlPoll
+
+    monkeypatch.setattr(CwlPoll, "check_clock", _no_clock_check)
     mock = fl_env["mock"]
     group(mock)
 
@@ -154,3 +165,32 @@ async def test_unknown_group_and_unusable_fields(
     assert out["error_code"] == "aws_logs_not_found"
     assert (await source(rt, sid))["health"] == "error"
     assert await rows(rt, "SELECT 1 FROM aws_flowlog_cwl_tail") == []
+
+
+async def test_clock_skew_precheck(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
+    """Skew above cwl_safety_s / 2: the poll fails before reading (cursor unchanged, health
+    error `aws_clock_skew`), and the Test's `filter` step fails with the `clock_skew` hint."""
+    from tests.flowlogs_helpers import feats
+
+    mock = fl_env["mock"]
+    group(mock)
+    events(mock, [_ev(_now_ms(rt), 600, 500, 100)])
+    sid = await _src(rt)
+    rt.clock.set_offset(200)  # > 60 / 2; within the stub's 5-minute signature tolerance
+    try:
+        out = await poll(rt, sid)
+        assert out["error_code"] == "aws_clock_skew"
+        src = await source(rt, sid)
+        assert src["cursor"] == {} and src["health"] == "error"
+        assert src["health_reasons"] == ["aws_clock_skew"]
+        assert (await totals(rt))["flow_app_1m"] == 0
+        await feats(admin, aws_flow_logs=True)
+        res = (await admin.post("/api/aws/flowlogs/test", json={"source_id": sid})).json()
+        st = next(s for s in res["steps"] if not s["ok"])
+        assert st["step"] == "filter" and st["error_code"] == "aws_clock_skew"
+        assert st["hints"][0]["code"] == "clock_skew"
+        assert st["hints"][0]["values"]["limit_s"] == "30.0"
+    finally:
+        rt.clock.set_offset(0)
+    out = await poll(rt, sid)
+    assert out["ok"] and (await totals(rt))["flow_app_1m"] == 100
