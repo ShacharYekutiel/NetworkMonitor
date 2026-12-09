@@ -21,6 +21,10 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
 - **Read-only toward AWS:** NetworkMonitor only reads. Every AWS request is checked against a read-only allowlist
   before it is sent; anything else is refused.
 
+## Config backup
+
+- **New driver, Lenovo ENOS** (unverified; ThinkSystem / RackSwitch NE- and G-series): `enable`, the session-only `terminal-length 0`, `show running-config` (show only), matched by the template `lenovo_enos` or the exact sysObjectID `1.3.6.1.4.1.19046.1.18.27`; needs an account that can enter Privileged EXEC.
+
 ## Upgrade notes — what moves, no action needed
 
 - **The assistant's AWS settings move automatically.** If the assistant was configured in 1.9 (access key, Roles

@@ -1,0 +1,64 @@
+id: lenovo_enos
+name: 'Lenovo Enterprise Network OS (ENOS)'
+version: 1
+confidence: unverified
+priority: 180
+# [1.10] Lenovo ThinkSystem / RackSwitch NE- and G-series running ENOS (ISCLI). Not tested on a
+# real device. Source for the commands, modes and secret-bearing command shapes:
+#   "Lenovo ThinkSystem NE2552E Flex Switch ISCLI - Industry Standard CLI Command Reference For
+#   Lenovo Enterprise Network Operating System 8.4" (Third Edition, August 2018),
+#   https://serveroption-pdf.s3.amazonaws.com/flex_system/NE2552E_CR_8-4_rev2.pdf
+#   (also linked from pic.dhe.ibm.com/infocenter/flexsys/.../NE2552E_CR_8-4_rev2.pdf).
+# - Table 1 "ISCLI Command Modes": User EXEC "NE2552E>", `enable` -> Privileged EXEC "NE2552E#".
+# - Table 143 "System Configuration Commands": `terminal-length <0-300>` "Configures the number of
+#   lines per screen displayed in the CLI for the current session. A value of 0 disables paging.",
+#   Command mode: All (a session setting, not configuration; never `line vty length`).
+# - Table 142 "General Configuration Commands": `show running-config [diff]`, Command mode: All
+#   except User EXEC.
+match:
+  templates: ['lenovo_enos']
+  # The exact sysObjectID only (no 1.3.6.1.4.1.19046. prefix: other Lenovo products share it).
+  # The matcher has no strict-equality form; without a trailing dot an entry matches this OID
+  # and OIDs below it (…19046.1.18.27.x), never …19046.1.18.270 or a sibling.
+  sys_object_id: ['1.3.6.1.4.1.19046.1.18.27']
+mode: shell
+prompt: '^[\w.\-]{1,64}[>#] ?$'
+pre_prompt: []
+enable:
+  when: '>\s*$'
+  command: 'enable'
+  password_prompt: '[Pp]assword:\s*$'
+session_setup: ['terminal-length 0']
+commands:
+  - command: 'show running-config'
+error_patterns: ['^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command)', '^\s*Error: ']
+ignore_lines: []
+# Value forms: "quoted" (the quotes stay) or a bare word. Command shapes from the reference above
+# (Tables 148, 149, 152, 153, 155, 159, 163, 167, 168 and the routing chapters); the `encrypted`,
+# `ekey` / `md5-ekey` / `epassword` print forms are from memory (unverified) and masked as well.
+secrets:
+  # access user administrator-password / operator-password / user-password, access user <n>
+  # password, snmp-server user <n> authentication-password / privacy-password, BGP neighbor and
+  # VRRP interface passwords
+  - '(?<![\w-])(?:administrator-|operator-|user-|authentication-|privacy-)?e?password\s+(?:encrypted\s+)?(?:"([^"]*)"|([^"\s]\S*))'
+  # RADIUS / TACACS+ primary-host / secondary-host ... key <secret>; OSPF / RIP keys (not the
+  # numeric `lacp key`, `adminkey`, `ntp primary-key` / `secondary-key` / `trusted-key` ids)
+  - '(?<![\w-])(?<!lacp )e?key\s+(?:encrypted\s+)?(?:"([^"]*)"|([^"\s]\S*))'
+  - '^\s*(?:radius|tacacs)-server (?:primary-|secondary-)?e?key\s+(?:encrypted\s+)?(?:"([^"]*)"|([^"\s]\S*))'
+  # ntp message-digest-key <n> md5-key <secret>, OSPF md5-key, IPsec auth-key / cipher-key
+  - '(?<![\w-])(?:md5|auth|cipher)-e?key\s+(?:encrypted\s+)?(?:"([^"]*)"|([^"\s]\S*))'
+  - '^\s*ntp (?:message-digest-key|authentication-key) \d+ (?:md5|sha\S*)\s+(?:"([^"]*)"|([^"\s]\S*))'
+  # SNMP communities: read / write (and -additional), the community table, v1/v2c trap hosts
+  - '^\s*snmp-server (?:read|write)-community(?:-additional)?\s+(?:"([^"]*)"|([^"\s]\S*))'
+  - '^\s*snmp-server community \d+ (?:name|user-name)\s+(?:"([^"]*)"|([^"\s]\S*))'
+  - '^\s*snmp-server host \S+\s+(?:"([^"]*)"|([^"\s]\S*))'
+  # any other value printed after `encrypted`
+  - '(?<![\w-])encrypted\s+(?:"([^"]*)"|([^"\s]\S*))'
+notes: >-
+  Not verified on real equipment. Read-only (show only): enable, the session-only `terminal-length 0`
+  and show running-config; never a configuration command. The ENOS 8.4 command reference lists
+  show running-config as "All except User EXEC", so the account must reach Privileged EXEC
+  (enable, with the enable password if one is asked). The reference does not say whether the
+  read-only "user" class may enter Privileged EXEC (it "may display information that has no
+  security or privacy implications"); use an oper or admin class account if the user class is
+  refused.

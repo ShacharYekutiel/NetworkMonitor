@@ -27,6 +27,7 @@ def test_builtin_drivers_load() -> None:
         "fortigate",
         "hpe_arubaos_switch",
         "hpe_comware",
+        "lenovo_enos",
         "mellanox_onyx",
         "mikrotik_routeros",
         "nvidia_cumulus",
@@ -127,6 +128,9 @@ def test_load_texts_skips_invalid() -> None:
         ([], None, "nope", (None, None)),
         (["fortinet_fortigate"], None, None, ("fortigate", "template")),
         (["mikrotik_routeros"], None, None, ("mikrotik_routeros", "template")),
+        (["lenovo_enos"], None, None, ("lenovo_enos", "template")),
+        ([], "1.3.6.1.4.1.19046.1.18.27", None, ("lenovo_enos", "sys_object_id")),
+        ([], "1.3.6.1.4.1.19046.1.18.270", None, (None, None)),
     ],
 )  # fmt: skip
 def test_match_driver(templates: list, oid: str | None, override: str | None, want: tuple) -> None:

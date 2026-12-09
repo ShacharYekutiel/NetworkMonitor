@@ -30,6 +30,9 @@ SESSION_SETUP_ALLOWED = frozenset(
         "terminal pager 0",
         "set clienv rows 0",
         "no cli session paging enable",  # Onyx: "Configures CLI options for this session only"
+        # [1.10] Lenovo ENOS: "Configures the number of lines per screen displayed in the CLI for
+        # the current session. A value of 0 disables paging." (ENOS 8.4 command reference)
+        "terminal-length 0",
     }
 )
 BACKUP_PREFIXES = ("display ", "show ", "/export", 'clish -c "show ')
