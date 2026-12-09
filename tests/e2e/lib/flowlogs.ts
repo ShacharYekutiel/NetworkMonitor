@@ -184,7 +184,9 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
   const before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
   const end = Date.now() + timeout;
   let queued = false;
+  let queuedAt = 0;
   while (!queued && Date.now() < end) {
+    queuedAt = Date.now();
     const r = await raw(api, 'POST', `/api/aws/flowlogs/sources/${id}/poll`);
     expect(r.status, r.text).toBe(202);
     queued = !!r.body.queued;
@@ -194,13 +196,18 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
     }
   }
   expect(queued, 'poll queued').toBe(true);
+  // wait for THE poll queued above: a scheduled poll that was already running when it was queued (it
+  // started before new objects / events existed) can finish first and change last_poll.at too — so
+  // the finished poll must have started (at − ms) after the request (1 s slack: same host clock)
   let src: any = null;
   await expect
     .poll(async () => {
       src = await api.get(`/api/aws/flowlogs/sources/${id}`);
-      return src.stats?.last_poll?.at ?? null;
+      const lp = src.stats?.last_poll;
+      if (!lp?.at || lp.at === before) return false;
+      return Date.parse(lp.at) - (lp.ms ?? 0) >= queuedAt - 1000;
     }, { timeout: Math.max(5_000, end - Date.now()), intervals: [500, 1000] })
-    .not.toBe(before);
+    .toBe(true);
   return src;
 }
 
