@@ -37,6 +37,33 @@ SSO = kp.krb5_conf("EXAMPLE.NET")  # SSO's own file, alone
 QUALIFY = "\n".join(kc.QUALIFY_SHORTNAME) + "\n"
 
 
+def _profile(text: str) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The file's `[realms]` (realm -> KDC list) and `[domain_realm]` (domain -> realm) as data,
+    so the checks compare parsed values, never substrings of host names."""
+    realms: dict[str, list[str]] = {}
+    maps: dict[str, str] = {}
+    section, current = "", None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("["):
+            section, current = line.strip("[] "), None
+            continue
+        key, _, value = (x.strip() for x in line.partition("="))
+        if section == "realms":
+            if value == "{":
+                current = key
+                realms[current] = []
+            elif line == "}":
+                current = None
+            elif current is not None and key == "kdc":
+                realms[current].append(value)
+        elif section == "domain_realm":
+            maps[key] = value
+    return realms, maps
+
+
 # ---------------------------------------------------------------- pure
 def test_sso_realm_gets_the_credential_kdcs_and_sso_lines_stay_identical() -> None:
     same = kc.WinrmRealm("EXAMPLE.NET", ("dc1.example.net", "dc2.example.net:88"))
@@ -69,9 +96,9 @@ def test_non_default_sso_realm_gets_its_mapping() -> None:
     other = kc.WinrmRealm("OTHER.NET", ("dc.other.net",))
     c = kc.compose(["EXAMPLE.NET", "OTHER.NET"], [other])
     assert c is not None and c.warnings == ()
-    assert "    OTHER.NET = {\n        kdc = dc.other.net\n    }" in c.text
-    assert "    .other.net = OTHER.NET\n    other.net = OTHER.NET" in c.text
-    assert "example.net = " not in c.text  # the default realm is never mapped
+    realms, maps = _profile(c.text)
+    assert realms == {"OTHER.NET": ["dc.other.net"]}
+    assert maps == {".other.net": "OTHER.NET", "other.net": "OTHER.NET"}  # never the default
 
 
 def test_sso_and_other_realms_together() -> None:
@@ -80,8 +107,9 @@ def test_sso_and_other_realms_together() -> None:
     c = kc.compose(["EXAMPLE.NET"], [same, corp])
     assert c is not None and c.warnings == ()
     assert c.text.count("[libdefaults]") == 1 and c.text.count("qualify_shortname") == 1
-    assert "EXAMPLE.NET = {" in c.text and "CORP.EXAMPLE = {" in c.text
-    assert ".corp.example = CORP.EXAMPLE" in c.text and ".example.net =" not in c.text
+    realms, maps = _profile(c.text)
+    assert realms == {"EXAMPLE.NET": ["dc1.example.net"], "CORP.EXAMPLE": ["dc1.corp.example"]}
+    assert maps == {".corp.example": "CORP.EXAMPLE", "corp.example": "CORP.EXAMPLE"}
     assert c.winrm_realms == ("EXAMPLE.NET", "CORP.EXAMPLE")
 
 
@@ -96,15 +124,13 @@ def test_realmless_credential_kdcs_bind_to_the_sso_default_realm() -> None:
     assert realms == [kc.WinrmRealm(kc.DEFAULT_REALM, ("dc1.example.net", "dc2.example.net"))]
     c = kc.compose(["EXAMPLE.NET"], realms)
     assert c is not None and c.warnings == ()
-    assert (
-        "    EXAMPLE.NET = {\n        kdc = dc1.example.net\n        kdc = dc2.example.net\n"
-        in c.text
-    )
+    assert _profile(c.text) == ({"EXAMPLE.NET": ["dc1.example.net", "dc2.example.net"]}, {})
     # merged with the same realm named explicitly by another credential
     c = kc.compose(["EXAMPLE.NET"], [*realms, kc.WinrmRealm("EXAMPLE.NET", ("dc3.example.net",))])
-    assert (
-        c is not None and c.text.count("EXAMPLE.NET = {") == 1 and "kdc = dc3.example.net" in c.text
-    )
+    assert c is not None
+    assert _profile(c.text)[0] == {
+        "EXAMPLE.NET": ["dc1.example.net", "dc2.example.net", "dc3.example.net"]
+    }
 
 
 def test_realmless_kdcs_without_sso_or_without_default_realm() -> None:
@@ -112,10 +138,11 @@ def test_realmless_kdcs_without_sso_or_without_default_realm() -> None:
     # no SSO: the process's own configuration decides, nothing written for it (as before)
     assert kc.compose(None, [realmless]) is None
     c = kc.compose(None, [realmless, kc.WinrmRealm("CORP.EXAMPLE", ("dc.corp.example",))])
-    assert c is not None and "dc1.example.net" not in c.text and c.winrm_realms == ("CORP.EXAMPLE",)
+    assert c is not None and c.winrm_realms == ("CORP.EXAMPLE",)
+    assert _profile(c.text)[0] == {"CORP.EXAMPLE": ["dc.corp.example"]}
     # SSO without a default realm: cannot be placed, said so
     c = kc.compose([""], [realmless])
-    assert c is not None and c.text == kp.krb5_conf("") and "dc1.example.net" not in c.text
+    assert c is not None and c.text == kp.krb5_conf("")  # SSO's file exactly: no realm added
     assert len(c.warnings) == 1 and "no realm" in c.warnings[0]
 
 
@@ -128,7 +155,7 @@ def test_db_credentials_get_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
     realms, _ = kc.realms_of(rows, "SQL Server")
     c = kc.compose(["EXAMPLE.NET"], kc.merge_realms(realms))
     assert c is not None and c.warnings == ()
-    assert "kdc = dc1.example.net" in c.text and "kdc = dc2.example.net" in c.text
+    assert _profile(c.text)[0] == {"EXAMPLE.NET": ["dc1.example.net", "dc2.example.net"]}
 
 
 def test_kdc_required_with_sso_unchanged() -> None:
