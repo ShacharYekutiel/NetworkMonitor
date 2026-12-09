@@ -31,6 +31,10 @@ const INFRA_FEATURES = [
   'infra_mgmt_cmdlets', // [infra-S6] not an area: needs infra_applications (stored OFF on a fresh install, one switch)
 ];
 
+// [1.10.0] part 2 (network line): VPC Flow Logs, OFF on a fresh install, switched on the Features tab (Network
+// group, no tab of its own while OFF) and not in the read-only overview
+const AWS_FEATURES = ['aws_flow_logs'];
+
 let admin: Api;
 let viewer: Api;
 
@@ -50,7 +54,11 @@ test('fresh install: every feature OFF in settings and /api/settings/public (als
   for (const f of FEATURES) expect.soft(s[`feature_${f}_enabled`], `settings feature_${f}_enabled`).toBe(false);
   const pub = await publicFeatures(admin);
   // [3] the 8 phase-3 toggles are listed too (api.md [3] Type changes); [3b] + the 11 assistant toggles
-  expect(Object.keys(pub).sort()).toEqual([...FEATURES, ...PHASE3_FEATURES, ...PHASE3B_FEATURES, ...SEVERITY_FEATURES, ...INFRA_FEATURES].sort());
+  expect(Object.keys(pub).sort()).toEqual([...FEATURES, ...PHASE3_FEATURES, ...PHASE3B_FEATURES, ...SEVERITY_FEATURES, ...INFRA_FEATURES, ...AWS_FEATURES].sort());
+  for (const f of AWS_FEATURES) {
+    expect.soft((pub as Record<string, boolean>)[f], `public features.${f}`).toBe(false);
+    expect.soft(s[`feature_${f}_enabled`], `settings feature_${f}_enabled`).toBe(false);
+  }
   for (const f of SEVERITY_FEATURES) expect.soft((pub as Record<string, boolean>)[f], `public features.${f}`).toBe(false);
   for (const f of INFRA_FEATURES) {
     expect.soft((pub as Record<string, boolean>)[f], `public features.${f}`).toBe(false);
@@ -260,7 +268,13 @@ test('UI: each feature is switched in one place (own tab, else Features); overvi
   for (const gone of ['teams', 'api_tokens']) await expect(page.locator(`[data-feature="${gone}"]`)).toHaveCount(0);
   const toggles = page.getByRole('switch').or(page.getByRole('checkbox'));
   // + [infra] the infrastructure section's switches (one per INFRA_FEATURES toggle, all OFF)
-  await expect(toggles).toHaveCount(own.length + INFRA_FEATURES.length);
+  // + [1.10.0] the VPC Flow Logs switch (AWS_FEATURES)
+  await expect(toggles).toHaveCount(own.length + INFRA_FEATURES.length + AWS_FEATURES.length);
+  for (const f of AWS_FEATURES) {
+    await expect(page.locator(`[data-feature="${f}"]`)).toHaveCount(1); // one place only
+    await expect(page.locator(`[data-feature="${f}"]`).getByRole('switch')).not.toBeChecked();
+    await expect(page.locator(`[data-feature-overview="${f}"]`)).toHaveCount(0);
+  }
   for (const f of own) await expect(page.locator(`[data-feature="${f}"]`).getByRole('switch')).toBeVisible();
   for (const f of INFRA_FEATURES) {
     await expect(page.locator(`[data-feature="${f}"]`)).toHaveCount(1); // one place only

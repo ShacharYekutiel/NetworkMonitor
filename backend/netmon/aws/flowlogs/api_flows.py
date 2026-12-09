@@ -190,8 +190,11 @@ async def breakdown(
 
 
 async def status(rt: Any, session: Any, since: str | None, until: str | None) -> dict[str, Any]:
-    s = fq.parse_time(since, "since") if since else None
-    u = fq.parse_time(until, "until") if until else None
+    try:
+        s = fq.parse_time(since, "since") if since else None
+        u = fq.parse_time(until, "until") if until else None
+    except fq.QueryError as exc:
+        raise validation_error(["query", exc.loc], exc.msg) from None
     names = nm.names_for(rt, await _cfg(session))
     svc = getattr(rt, "flowlogs", None)
     out = (
