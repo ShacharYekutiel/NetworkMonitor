@@ -219,7 +219,7 @@ async def test_migration_up_down_up(mode: str, rt: Runtime) -> None:
 
 # ---------------------------------------------------------------------------- units
 def test_registry_is_complete() -> None:
-    assert len(registry.KINDS) == 25
+    assert len(registry.KINDS) == 26  # [1.10.0 search] + export.flow_records_csv
     api_kinds = {k for k, v in registry.KINDS.items() if v.api}
     assert api_kinds == {
         "discovery.import",
@@ -236,6 +236,7 @@ def test_registry_is_complete() -> None:
         "export.config_zip",
         "export.ports_csv",
         "export.assistant_table",
+        "export.flow_records_csv",  # [1.10.0 search]
     }
     for k in registry.KINDS.values():
         assert k.unit is None or k.unit in registry.UNITS
