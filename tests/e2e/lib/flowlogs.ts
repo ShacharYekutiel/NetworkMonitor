@@ -332,3 +332,53 @@ export function restartBackend(): void {
   const r = spawnSync('bash', [BACKEND_RESTART], { encoding: 'utf8', timeout: 120_000 });
   if (r.status !== 0) throw new Error(`backend restart failed: ${r.status} ${r.stdout} ${r.stderr}`);
 }
+
+// ------------------------------------------------------------------------------------------------ [1.10.0 search]
+// docs/architecture.md § 15.2.21–15.2.33, api.md "[1.10.0 search]". Milestone A (record store) is testable on its
+// own; the search bar of the Flows page (milestone B) needs GET /api/flows/cloud/filter before it renders the page
+// under any `q`, and sends `filter=` to the summaries.
+
+/** Why a step of the search bar cannot run yet (skip reason; exact, so the report names what is missing). */
+export const SEARCH_API_MISSING =
+  'blocked on backend milestone B: GET /api/flows/cloud/filter is not served (404), so the Flows page renders ' +
+  'nothing under a `q` and the summaries do not take `filter=`';
+/** True when the backend serves the 1.10.0 search API (milestone B): `/api/flows/cloud/filter` exists. */
+export async function searchApiServed(api: Api): Promise<boolean> {
+  const r = await raw(api, 'GET', `/api/flows/cloud/filter?filter=${encodeURIComponent('action = ACCEPT')}`);
+  return r.status !== 404 && r.status !== 405;
+}
+
+/** `GET /api/flows/cloud/records/status` (FlowRecordsStatus). */
+export async function recordsStatus(api: Api): Promise<any> {
+  const r = await raw(api, 'GET', '/api/flows/cloud/records/status');
+  expect(r.status, r.text).toBe(200);
+  return r.body;
+}
+/** One source's record-store usage from the records status (viewer view, no bucket). */
+export async function recordsUsage(api: Api, sourceId: number): Promise<any> {
+  const st = await recordsStatus(api);
+  const s = (st.sources as any[]).find((x) => x.id === sourceId);
+  expect(s, `source ${sourceId} in /api/flows/cloud/records/status`).toBeTruthy();
+  return s.usage;
+}
+/** The record-store requests of the SPA (records status, records, records.csv): exact paths. */
+export const RECORDS_PATHS = ['/api/flows/cloud/records/status', '/api/flows/cloud/records', '/api/flows/cloud/records.csv'];
+
+/**
+ * The parent revision of the record-store migration (`down_revision` of 0048_aws_flow_records): read from the
+ * migration itself, so the upgrade check follows the chain the branch has (0046 or 0047).
+ */
+export function recordsParentRevision(): string {
+  const dir = join(__dirname, '..', '..', '..', 'backend', 'netmon', 'migrations', 'versions');
+  const text = readFileSync(join(dir, '0048_aws_flow_records.py'), 'utf8');
+  const m = text.match(/^down_revision\s*=\s*"([0-9a-z_]+)"/m);
+  if (!m) throw new Error('down_revision of 0048_aws_flow_records not found');
+  return m[1];
+}
+/** restart_backend.sh --to REV (the server stopped while `netmon migrate --to REV` runs): status and stderr. */
+export function restartBackendTo(rev: string, env: Record<string, string> = {}): { ok: boolean; out: string } {
+  const r = spawnSync('bash', [BACKEND_RESTART, '--to', rev], {
+    encoding: 'utf8', timeout: 180_000, env: { ...process.env, ...env },
+  });
+  return { ok: r.status === 0, out: `${r.stdout}\n${r.stderr}` };
+}
