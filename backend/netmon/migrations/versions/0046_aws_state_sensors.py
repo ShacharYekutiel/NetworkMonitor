@@ -9,12 +9,16 @@ after `new_mac`, before the nine binding-only types. Plain DDL, idempotent, iden
 database modes; no row and no setting is touched (the type is usable only while the feature
 `aws_inventory` is ON).
 
-downgrade: deletes the `aws_tgw_attachment` sensors (their channel rows cascade; measurements
-age out with the retention), then restores the CHECK of `0045`.
+downgrade: refused while `aws_tgw_attachment` sensors exist unless NETMON_FORCE_DOWNGRADE=1
+(the 0043 / 0045 precedent: never a silent deletion); then those sensors are deleted (their
+channel rows cascade; measurements age out with the retention) and the CHECK of `0045` restored.
 """
 
 from __future__ import annotations
 
+import os
+
+import sqlalchemy as sa
 from alembic import op
 
 revision = "0046"
@@ -50,6 +54,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    n = bind.execute(
+        sa.text("SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'")
+    ).scalar_one()
+    if n and os.environ.get("NETMON_FORCE_DOWNGRADE") != "1":
+        raise RuntimeError(
+            f"0046 downgrade refused: {n} AWS transit gateway attachment sensors exist. Delete "
+            "them first (or set NETMON_FORCE_DOWNGRADE=1 to delete them with the downgrade)."
+        )
     op.execute("DELETE FROM sensors WHERE type = 'aws_tgw_attachment'")
     for stmt in _check(NETWORK_TYPES + BINDING_ONLY_TYPES):
         op.execute(stmt)

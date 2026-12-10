@@ -125,9 +125,12 @@ async def test_up_down_up(mode: str, rt: Runtime) -> None:
 
 
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
-async def test_state_sensor_type_up_down_up(mode: str, rt: Runtime) -> None:
+async def test_state_sensor_type_up_down_up(
+    mode: str, rt: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """[1.10 M8] `PLACEHOLDER = "AWS-SENSOR"`: the CHECK gains `aws_tgw_attachment` (equal to
-    SENSOR_TYPES_ORDER); the downgrade removes those sensors and restores the 0045 list."""
+    SENSOR_TYPES_ORDER); with such a sensor the downgrade is refused (nothing changed) unless
+    NETMON_FORCE_DOWNGRADE=1, which deletes them and restores the 0045 list."""
     from netmon.db import timescale
     from netmon.db.engine import make_engine
     from netmon.poller.sensor_types import SENSOR_TYPES_ORDER
@@ -185,11 +188,28 @@ async def test_state_sensor_type_up_down_up(mode: str, rt: Runtime) -> None:
                 )
             finally:
                 await c.close()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE", raising=False)
+            with pytest.raises(RuntimeError, match="0046 downgrade refused: 1 AWS transit"):
+                async with engine.connect() as ac:
+                    await ac.run_sync(_alembic("downgrade", before))
+            c = await asyncpg.connect(url)
+            try:  # refused: nothing changed
+                assert await c.fetchval("SELECT version_num FROM alembic_version") == rev
+                assert await check(c) == SENSOR_TYPES_ORDER
+                n = await c.fetchval(
+                    "SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'"
+                )
+                assert n == 1
+            finally:
+                await c.close()
+            monkeypatch.setenv("NETMON_FORCE_DOWNGRADE", "1")
             async with engine.connect() as ac:
                 await ac.run_sync(_alembic("downgrade", before))
                 await ac.commit()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE")
             c = await asyncpg.connect(url)
             try:
+                assert await c.fetchval("SELECT version_num FROM alembic_version") == before
                 assert await check(c) == old
                 n = await c.fetchval(
                     "SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'"
