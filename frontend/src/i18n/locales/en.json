@@ -7338,6 +7338,8 @@
       "aws_network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
       "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
       "validation_error": "Some values are invalid; correct them and test again.",
+      "aws_ec2_throttle": "AWS throttled the EC2 calls (RequestLimitExceeded). Test again in a minute; for the refresh, lower Parallel calls.",
+      "aws_invalid_response": "AWS answered with something that is not a valid EC2 response (a proxy page?). Check the proxy and the EC2 endpoint.",
       "other": "The test of this account failed."
     },
     "hint": {

@@ -22,6 +22,8 @@ export const INVENTORY_TEST_ERRORS = [
   'aws_network',
   'aws_connection_unconfigured',
   'validation_error',
+  'aws_ec2_throttle',
+  'aws_invalid_response',
 ] as const;
 
 /** hint codes added by the inventory Test (awsInventory.hint.<code>) */

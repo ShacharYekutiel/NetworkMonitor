@@ -1,4 +1,6 @@
 // [1.10] AWS inventory: every enum-driven key exists in he and en.
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import en from './locales/en.json';
 import he from './locales/he.json';
@@ -85,5 +87,43 @@ describe('[1.10] awsInventory i18n', () => {
       'The credentials belong to another AWS account',
     );
     expect(en.awsInventory.allRegions).toBe('All enabled regions');
+  });
+});
+
+// ops lead's request: a step / hint / error code the backend sends must never show as a raw code
+describe('[1.10] awsInventory i18n parity', () => {
+  function flat(t: Tree, prefix = ''): string[] {
+    return Object.entries(t).flatMap(([k, v]) =>
+      typeof v === 'string' ? [`${prefix}${k}`] : flat(v, `${prefix}${k}.`),
+    );
+  }
+
+  it('awsInventory.* has the same keys in en and he', () => {
+    const e = flat((en as unknown as Tree).awsInventory as Tree).sort();
+    const h = flat((he as unknown as Tree).awsInventory as Tree).sort();
+    expect(h).toEqual(e);
+  });
+
+  it("the backend Test's hint codes, steps and error codes are all known to the UI", () => {
+    const src = resolve(__dirname, '../../../backend/netmon/cloud/testacct.py');
+    if (!existsSync(src)) return; // a frontend-only checkout
+    const py = readFileSync(src, 'utf8');
+    const hints = [
+      ...py
+        .slice(py.indexOf('HINTS:'), py.indexOf('\n}\n', py.indexOf('HINTS:')))
+        .matchAll(/^\s{4}"([a-z0-9_]+)":/gm),
+    ].map((m) => m[1]);
+    expect(hints.length).toBeGreaterThan(3);
+    expect([...INVENTORY_HINT_CODES].sort()).toEqual(expect.arrayContaining(hints.sort()));
+    const steps = new Set(
+      [...py.matchAll(/run\.(?:ok|fail)\(\s*"([a-z0-9_]+)"/g)].map((m) => m[1]).concat(['ec2']),
+    );
+    steps.delete('config'); // the connection Test's own step (aws.test.step.config)
+    for (const s of steps) expect(INVENTORY_TEST_STEPS as readonly string[], s).toContain(s);
+    const codes = new Set(
+      [...py.matchAll(/run\.fail\(\s*[^,]+,\s*[^,]+,\s*"([a-z0-9_]+)"/g)].map((m) => m[1]),
+    );
+    codes.delete('validation_error'); // shown through the shared errors.*
+    for (const c of codes) expect(INVENTORY_TEST_ERRORS as readonly string[], c).toContain(c);
   });
 });
