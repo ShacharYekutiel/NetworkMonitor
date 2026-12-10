@@ -6,6 +6,7 @@ import type { AwsAccessMode, AwsConnection } from '../../api/types';
 import { accessModesFor, type AccessErrors } from '../../lib/aws';
 import { Button, ErrorBox, Field, FieldGroup, Input, Select } from '../ui';
 import { AwsPoliciesPanel } from './AwsPoliciesPanel';
+import { useHelpFieldId } from '../HelpTip';
 
 /** ExternalId with *Generate* (`POST /api/aws/external-id`, 32 characters; nothing stored). */
 export function ExternalIdField({
@@ -18,6 +19,7 @@ export function ExternalIdField({
   onChange: (v: string) => void;
 }) {
   const { t } = useTranslation();
+  const fieldId = useHelpFieldId();
   const gen = useMutation({
     mutationFn: endpoints4.externalId,
     onSuccess: (r) => onChange(r.external_id),
@@ -25,6 +27,7 @@ export function ExternalIdField({
   return (
     <Field
       label={t('aws.access.externalId')}
+      help={{ key: 'help.aws.externalId', fieldId }}
       hint={
         err ? (
           <span className="text-status-down">{t(`aws.err.${err}`)}</span>
@@ -35,6 +38,7 @@ export function ExternalIdField({
     >
       <div className="flex gap-2">
         <Input
+          id={fieldId}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           dir="ltr"
@@ -108,7 +112,11 @@ export function AwsAccessBlock({
         </p>
       )}
       <div className="flex flex-wrap items-end gap-3">
-        <Field label={t('aws.access.connection')} className="min-w-[16rem] flex-1">
+        <Field
+          label={t('aws.access.connection')}
+          className="min-w-[16rem] flex-1"
+          help="help.awsAccess.connection"
+        >
           <Select
             value={value.connection_id}
             onChange={(e) => {
@@ -144,7 +152,11 @@ export function AwsAccessBlock({
           {t('aws.access.manage')}
         </Link>
       </div>
-      <FieldGroup label={t('aws.access.how', { service })} hint={errText(errors.mode)}>
+      <FieldGroup
+        label={t('aws.access.how', { service })}
+        hint={errText(errors.mode)}
+        help="help.awsAccess.mode"
+      >
         <div role="radiogroup" className="flex flex-col gap-1">
           {modes.map((m) => (
             <label key={m} className="inline-flex items-start gap-2 text-sm">
@@ -170,6 +182,7 @@ export function AwsAccessBlock({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field
             label={t('aws.access.roleArn')}
+            help="help.awsAccess.roleArn"
             required
             hint={value.role_arn.trim() ? errText(errors.role_arn) : undefined}
           >

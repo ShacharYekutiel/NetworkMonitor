@@ -10,6 +10,8 @@ import type {
   AwsProxyMode,
 } from '../api/types';
 
+/** [help] Roles Anywhere session duration, seconds (api.md: 900–43200, default 3600) */
+export const RA_SESSION = { min: 900, max: 43200, def: 3600 };
 export const DEFAULT_AWS_REGION = 'us-east-1';
 
 const REGION_RE = /^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$/;
@@ -125,7 +127,7 @@ export function awsFormFrom(c: AwsConnection | null): AwsForm {
     ra_trust_anchor_arn: c?.ra_trust_anchor_arn ?? '',
     ra_profile_arn: c?.ra_profile_arn ?? '',
     ra_role_arn: c?.ra_role_arn ?? '',
-    ra_session_seconds: String(c?.ra_session_seconds ?? 3600),
+    ra_session_seconds: String(c?.ra_session_seconds ?? RA_SESSION.def),
   };
 }
 
@@ -152,7 +154,7 @@ export function awsInput(f: AwsForm): AwsConnectionInput {
     ra_trust_anchor_arn: orNull(f.ra_trust_anchor_arn),
     ra_profile_arn: orNull(f.ra_profile_arn),
     ra_role_arn: orNull(f.ra_role_arn),
-    ra_session_seconds: Number(f.ra_session_seconds) || 3600,
+    ra_session_seconds: Number(f.ra_session_seconds) || RA_SESSION.def,
   };
   if (f.clear_secret) body.secret_access_key = '';
   else if (f.secret_access_key) body.secret_access_key = f.secret_access_key;
@@ -222,7 +224,8 @@ export function awsErrors(f: AwsForm): AwsFormErrors {
     }
     if (f.ra_region.trim() && !isRegion(f.ra_region)) e.ra_region = 'region';
     const n = Number(f.ra_session_seconds);
-    if (!Number.isInteger(n) || n < 900 || n > 43200) e.ra_session_seconds = 'session';
+    if (!Number.isInteger(n) || n < RA_SESSION.min || n > RA_SESSION.max)
+      e.ra_session_seconds = 'session';
   }
   if (f.auth_mode === 'access_key') {
     if (!ACCESS_KEY_RE.test(f.access_key_id.trim())) e.access_key_id = 'accessKey';

@@ -3,6 +3,8 @@
 // test setup; help.test.ts resolves every placeholder of every `help.*` text through it.
 // One block per area; an area's module may also register its own values (and be imported here).
 import { rangeValues, registerHelpResolver, registerHelpValues } from './helpValues';
+import { RA_SESSION } from './aws';
+import { FLOWLOG_LIMITS, SOURCE_LIMITS } from './flowLogs';
 import { GROUPING_RANGE } from './groupingOverride';
 import { FRAME_ANCESTORS_MAX } from './security';
 import { SETTING_RANGES, type SettingRange } from './settingsRanges';
@@ -36,4 +38,17 @@ registerHelpResolver('help.groupingOverride.', (key) => {
     key.slice('help.groupingOverride.'.length)
   ];
   return r ? rangeValues(r) : undefined;
+});
+
+// --- Settings → AWS
+registerHelpValues({ 'help.aws.raSession': () => rangeValues(RA_SESSION) });
+registerHelpResolver('help.awsFlowSource.', (key) => {
+  const r = (SOURCE_LIMITS as Record<string, { min: number; max: number; def: number }>)[
+    key.slice('help.awsFlowSource.'.length)
+  ];
+  return r ? rangeValues(r) : undefined;
+});
+registerHelpResolver('help.awsFlowLimits.', (key) => {
+  const d = FLOWLOG_LIMITS.find((x) => x.key === key.slice('help.awsFlowLimits.'.length));
+  return d ? rangeValues(d) : undefined;
 });

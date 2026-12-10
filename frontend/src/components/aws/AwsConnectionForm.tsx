@@ -27,7 +27,9 @@ import {
   rememberAwsTest,
   type AwsErrKey,
   type AwsForm,
+  RA_SESSION,
 } from '../../lib/aws';
+import { useHelpFieldId } from '../HelpTip';
 import { reentryFromError } from '../../lib/assistant';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
@@ -100,6 +102,7 @@ export function AwsConnectionForm({
   onCreated: (c: AwsConnection) => void;
 }) {
   const { t } = useTranslation();
+  const regionId = useHelpFieldId();
   const qc = useQueryClient();
   const toast = useToast();
   const [f, setF] = useState<AwsForm>(() => awsFormFrom(c));
@@ -206,7 +209,7 @@ export function AwsConnectionForm({
           <p className="text-xs text-ink-muted">{t('aws.form.used', { list: usedList })}</p>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label={t('aws.form.name')} required hint={hint(errs.name)}>
+          <Field label={t('aws.form.name')} required hint={hint(errs.name)} help="help.aws.name">
             <Input
               value={f.name}
               onChange={(e) => set('name', e.target.value)}
@@ -217,11 +220,13 @@ export function AwsConnectionForm({
           </Field>
           <Field
             label={t('aws.form.region')}
+            help={{ key: 'help.aws.region', fieldId: regionId }}
             required
             className="sm:col-span-2"
             hint={hint(errs.region, t('aws.form.regionHint'))}
           >
             <Input
+              id={regionId}
               value={f.region}
               onChange={(e) => set('region', e.target.value)}
               dir="ltr"
@@ -237,7 +242,7 @@ export function AwsConnectionForm({
           </Field>
         </div>
 
-        <FieldGroup label={t('aws.form.authMode')}>
+        <FieldGroup label={t('aws.form.authMode')} help="help.aws.authMode">
           <div role="radiogroup" className="flex flex-col gap-1">
             {AWS_AUTH_MODES.map((m) => (
               <label key={m} className="inline-flex items-start gap-2 text-sm">
@@ -284,6 +289,7 @@ export function AwsConnectionForm({
                 <Field
                   key={k}
                   label={t(`aws.form.${label}`)}
+                  help={`help.aws.${label}`}
                   required
                   className="sm:col-span-2"
                   hint={hint(f[k].trim() ? errs[k] : undefined)}
@@ -300,6 +306,7 @@ export function AwsConnectionForm({
               ))}
               <Field
                 label={t('aws.form.raRegion')}
+                help="help.aws.raRegion"
                 hint={hint(errs.ra_region, t('aws.form.raRegionHint'))}
               >
                 <Input
@@ -311,12 +318,13 @@ export function AwsConnectionForm({
               </Field>
               <Field
                 label={t('aws.form.raSession')}
+                help="help.aws.raSession"
                 hint={hint(errs.ra_session_seconds, t('aws.form.raSessionHint'))}
               >
                 <Input
                   type="number"
-                  min={900}
-                  max={43200}
+                  min={RA_SESSION.min}
+                  max={RA_SESSION.max}
                   value={f.ra_session_seconds}
                   onChange={(e) => set('ra_session_seconds', e.target.value)}
                   dir="ltr"
@@ -342,7 +350,11 @@ export function AwsConnectionForm({
           <div className="space-y-2">
             <p className="text-xs text-status-warning">{t('aws.form.accessKeyAdvice')}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label={t('aws.form.accessKeyId')} hint={hint(errs.access_key_id)}>
+              <Field
+                label={t('aws.form.accessKeyId')}
+                hint={hint(errs.access_key_id)}
+                help="help.aws.accessKeyId"
+              >
                 <Input
                   value={f.access_key_id}
                   onChange={(e) => set('access_key_id', e.target.value)}
@@ -359,8 +371,13 @@ export function AwsConnectionForm({
                 clear={f.clear_secret}
                 onValue={(v) => set('secret_access_key', v)}
                 onClear={(v) => set('clear_secret', v)}
+                help="help.aws.secretKey"
               />
-              <Field label={t('aws.form.keyCreated')} hint={t('aws.form.keyCreatedHint')}>
+              <Field
+                label={t('aws.form.keyCreated')}
+                hint={t('aws.form.keyCreatedHint')}
+                help="help.aws.keyCreated"
+              >
                 <Input
                   type="date"
                   value={f.access_key_created_at.slice(0, 10)}
@@ -374,6 +391,7 @@ export function AwsConnectionForm({
             )}
             <Field
               label={t('aws.form.sessionToken')}
+              help="help.aws.sessionToken"
               hint={hint(
                 errs.session_token,
                 c?.session_token_set
@@ -398,6 +416,7 @@ export function AwsConnectionForm({
                 label={t('aws.form.sessionTokenClear')}
                 checked={f.clear_session_token}
                 onChange={(v) => set('clear_session_token', v)}
+                help="help.common.secretClear"
               />
             )}
           </div>
@@ -410,7 +429,11 @@ export function AwsConnectionForm({
         <fieldset className="space-y-3 border-t border-line pt-3">
           <legend className="text-sm font-semibold">{t('aws.form.network')}</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={t('aws.form.proxyMode')} hint={t(`aws.form.proxyHint.${f.proxy_mode}`)}>
+            <Field
+              label={t('aws.form.proxyMode')}
+              hint={t(`aws.form.proxyHint.${f.proxy_mode}`)}
+              help="help.aws.proxyMode"
+            >
               <Select
                 value={f.proxy_mode}
                 onChange={(e) => set('proxy_mode', e.target.value as AwsForm['proxy_mode'])}
@@ -423,7 +446,11 @@ export function AwsConnectionForm({
               </Select>
             </Field>
             {f.proxy_mode === 'custom' && (
-              <Field label={t('aws.form.proxyUrl')} hint={hint(errs.proxy_url)}>
+              <Field
+                label={t('aws.form.proxyUrl')}
+                hint={hint(errs.proxy_url)}
+                help="help.aws.proxyUrl"
+              >
                 <Input
                   value={f.proxy_url}
                   onChange={(e) => set('proxy_url', e.target.value)}
@@ -433,7 +460,11 @@ export function AwsConnectionForm({
               </Field>
             )}
           </div>
-          <FieldGroup label={t('aws.form.overrides')} hint={t('aws.form.overridesHint')}>
+          <FieldGroup
+            label={t('aws.form.overrides')}
+            hint={t('aws.form.overridesHint')}
+            help="help.aws.overrides"
+          >
             <div className="space-y-2" data-testid="aws-overrides">
               {f.overrides.map((o, i) => {
                 const e = errs[`override.${i}`];
@@ -532,7 +563,11 @@ export function AwsConnectionForm({
 
         {/* Test: the step list per hop, with an optional role hop (not stored) */}
         <div className="space-y-3 border-t border-line pt-4">
-          <FieldGroup label={t('aws.form.hopTitle')} hint={t('aws.form.hopHint')}>
+          <FieldGroup
+            label={t('aws.form.hopTitle')}
+            hint={t('aws.form.hopHint')}
+            help="help.aws.hop"
+          >
             <div className="space-y-2">
               <div role="radiogroup" className="flex flex-wrap gap-4 text-sm">
                 {(['none', 'assume_role', 'ra_role'] as const)
@@ -554,6 +589,7 @@ export function AwsConnectionForm({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field
                     label={t('aws.access.roleArn')}
+                    help="help.aws.hopRoleArn"
                     hint={hint(hop.role_arn.trim() ? hopErrs.role_arn : undefined)}
                   >
                     <Input

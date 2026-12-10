@@ -93,6 +93,7 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
           label={t('awsFlow.limits.requireTest')}
           checked={v.requireTest}
           onChange={(c) => set((x) => ({ ...x, requireTest: c }))}
+          help="help.awsFlowLimits.aws_flowlogs_require_test"
         />
       </FieldGroup>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -100,6 +101,7 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
           <Field
             key={d.key}
             label={t(`awsFlow.limit.${d.key}.label`)}
+            help={`help.awsFlowLimits.${d.key}`}
             hint={
               <>
                 <span className={cx('block', bad[d.key] && 'text-status-down')}>
@@ -123,7 +125,11 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
           </Field>
         ))}
       </div>
-      <FieldGroup label={t('awsFlow.limits.cidrBlocks')} hint={t('awsFlow.limits.cidrBlocksHint')}>
+      <FieldGroup
+        label={t('awsFlow.limits.cidrBlocks')}
+        hint={t('awsFlow.limits.cidrBlocksHint')}
+        help="help.awsFlowLimits.aws_flowlogs_cidr_blocks"
+      >
         <div className="space-y-2" data-testid="cidr-blocks">
           {v.blocks.map((b, i) => {
             const upd = (patch: Partial<Block>) =>

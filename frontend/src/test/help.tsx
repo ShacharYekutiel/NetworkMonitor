@@ -1,6 +1,7 @@
 // [help] Test helpers for the (i) help (HelpTip): turn it on, and check that every field of a form has one.
 import type { ReactNode } from 'react';
 import { expect } from 'vitest';
+import i18n from '../i18n';
 
 /**
  * The (i) help is always on (owner decision, 2026-12-10): this wrapper changes nothing and is kept so
@@ -140,11 +141,16 @@ export function expectEveryFieldHasHelp(
     if (h.hasAttribute('data-help-missing') || !text.trim())
       noText.push(`${fieldName(el)} → ${h.getAttribute('data-help-text')}`);
     const v = (el as HTMLInputElement).value;
+    // a value in the rendered text that the catalog text itself does not hold (an example
+    // like "eu-west-1" written in the catalog is not an interpolation)
+    const key = h.getAttribute('data-help-text') ?? '';
+    const raw = String(i18n.getResource(i18n.language, 'translation', key) ?? '');
     if (
       typeof v === 'string' &&
       v.trim().length >= 4 &&
       !/^[\d\s.,:-]+$/.test(v) &&
-      text.includes(v.trim())
+      text.includes(v.trim()) &&
+      !raw.includes(v.trim())
     )
       leaks.push(`${fieldName(el)}: help text contains the field value`);
   }

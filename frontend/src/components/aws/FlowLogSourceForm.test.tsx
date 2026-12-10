@@ -5,6 +5,7 @@ import { Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
 import { cwlSource, failedListTest, mkSource, okTest } from '../../test/flowLogs';
 import { FlowLogSourceForm } from './FlowLogSourceForm';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -196,4 +197,33 @@ describe('[1.10.0] FlowLogSourceForm', () => {
       source: { bucket: 'example-flow-logs' },
     });
   });
+});
+
+describe('[help] FlowLogSourceForm: every field has its (i) help', () => {
+  for (const [what, source] of [
+    ['S3', mkSource(1)],
+    ['CloudWatch Logs', cwlSource],
+  ] as const) {
+    it(`${what}, with a role hop`, async () => {
+      mockAwsFetch(routes());
+      render(
+        <Wrap>
+          <HelpOn>
+            <FlowLogSourceForm
+              source={source}
+              requireTest
+              onClose={() => undefined}
+              onSaved={() => undefined}
+            />
+          </HelpOn>
+        </Wrap>,
+      );
+      await screen.findByTestId(what === 'S3' ? 'flowlog-s3' : 'flowlog-cwl');
+      fireEvent.click(screen.getByTestId('access-assume_role'));
+      const form = screen.getByTestId('flowlog-source-form');
+      const r = expectEveryFieldHasHelp(form);
+      expect(r.covered).toBe(r.fields);
+      expect(r.fields).toBe(21);
+    });
+  }
 });
