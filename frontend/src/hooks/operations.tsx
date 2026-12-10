@@ -129,30 +129,54 @@ export type StartInput = Omit<OperationStart, 'request_id'> & { request_id?: str
  * again after an error) reuses it, so the server answers the operation it already started
  * (`replayed: true`) instead of starting a second one. `reset()` (a new confirm) makes a new one.
  * A `request_id` in the input wins (the caller manages it).
+ *
+ * `ownScreen` (a dialog that shows the operation itself): the start is an own-screen start
+ * (`beginOwnStart`): finish frames arriving while it is in flight wait for it, and the returned
+ * id is held as an own screen (`holdOwnScreen`) from the moment the response arrives until the
+ * dialog's progress body registers it (`useOwnScreen`), `releaseOwn()` (the dialog closed) or
+ * the hook unmounts. So a finish frame that beats the response, or the dialog's first render,
+ * never toasts over the open dialog (backlog-1.9.1 § 5).
  */
-export function useStartOperation() {
+export function useStartOperation({ ownScreen = false }: { ownScreen?: boolean } = {}) {
   const qc = useQueryClient();
   const requestId = useRef<string | null>(null);
+  const held = useRef(new Map<number, () => void>());
   const m = useMutation({
-    mutationFn: (input: StartInput) => {
+    mutationFn: async (input: StartInput) => {
       if (!requestId.current) requestId.current = newRequestId();
-      return opsApi.start({
+      const body = {
         kind: input.kind,
         params: input.params,
         request_id: input.request_id ?? requestId.current,
-      });
+      };
+      if (!ownScreen) return opsApi.start(body);
+      const settle = beginOwnStart();
+      try {
+        const r = await opsApi.start(body);
+        // before the start settles: a held finish frame of this id is then decided as own
+        const id = r.operation.id;
+        if (!held.current.has(id)) held.current.set(id, holdOwnScreen(id));
+        return r;
+      } finally {
+        settle();
+      }
     },
     onSuccess: (r) => {
       primeOperation(qc, r.operation);
       void qc.invalidateQueries({ queryKey: qkOps.summary });
     },
   });
+  const releaseOwn = useCallback(() => {
+    held.current.forEach((release) => release());
+    held.current.clear();
+  }, []);
+  useEffect(() => releaseOwn, [releaseOwn]);
   const { reset } = m;
   const resetAll = useCallback(() => {
     requestId.current = null;
     reset();
   }, [reset]);
-  return { ...m, reset: resetAll };
+  return { ...m, reset: resetAll, releaseOwn };
 }
 
 export function useCancelOperation() {
@@ -215,32 +239,111 @@ export function useMarkSeen() {
 // --- own screens (dialogs) ----------------------------------------------------------------------
 
 const ownDialogs = new Map<number, number>();
+/** Ids held by a dialog between its start response and its progress body's registration. */
+const ownHolds = new Map<number, number>();
+const holdReleases = new Map<number, Array<() => void>>();
+/** Own-screen starts (`POST /api/operations` of a dialog) still in flight. */
+let ownStarts = 0;
+/** Finish decisions waiting for those starts (a frame may beat the start's HTTP response). */
+let heldDecisions: Array<() => void> = [];
+let heldTimer: ReturnType<typeof setTimeout> | null = null;
+/** A decision never waits longer than this, even if a start hangs. */
+export const OWN_START_HOLD_MAX_MS = 10_000;
+/** A hold whose dialog never registered the id ends after this. */
+export const OWN_HOLD_MAX_MS = 10_000;
 
-/** Is the dialog that started this operation open (useOwnScreen)? */
+function bump(m: Map<number, number>, id: number, by: 1 | -1): void {
+  const n = (m.get(id) ?? 0) + by;
+  if (n > 0) m.set(id, n);
+  else m.delete(id);
+}
+
+function flushHeldDecisions(): void {
+  if (heldTimer) clearTimeout(heldTimer);
+  heldTimer = null;
+  const list = heldDecisions;
+  heldDecisions = [];
+  list.forEach((f) => f());
+}
+
+/** Is the dialog that started this operation open (useOwnScreen, or held since its start)? */
 export function isOwnScreenDialog(id: number): boolean {
-  return (ownDialogs.get(id) ?? 0) > 0;
+  return (ownDialogs.get(id) ?? 0) > 0 || (ownHolds.get(id) ?? 0) > 0;
+}
+
+/**
+ * An own-screen start begins (before its POST is sent). Returns `settle`, called once when the
+ * POST answered (after the id is held) or failed: the decisions held meanwhile are then made.
+ */
+export function beginOwnStart(): () => void {
+  ownStarts += 1;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    ownStarts -= 1;
+    if (ownStarts === 0) flushHeldDecisions();
+  };
+}
+
+/**
+ * Runs `decide` now, or — while an own-screen start is in flight — once every such start settled
+ * (at most OWN_START_HOLD_MAX_MS later): the finish may be of the operation that start creates.
+ */
+export function afterOwnStarts(decide: () => void): void {
+  if (ownStarts === 0) {
+    decide();
+    return;
+  }
+  heldDecisions.push(decide);
+  if (!heldTimer) heldTimer = setTimeout(flushHeldDecisions, OWN_START_HOLD_MAX_MS);
+}
+
+/**
+ * Holds `id` as an own screen until the returned release is called, the dialog's progress body
+ * registers it (useOwnScreen), or OWN_HOLD_MAX_MS passed.
+ */
+export function holdOwnScreen(id: number): () => void {
+  bump(ownHolds, id, 1);
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    bump(ownHolds, id, -1);
+    const rest = (holdReleases.get(id) ?? []).filter((r) => r !== release);
+    if (rest.length) holdReleases.set(id, rest);
+    else holdReleases.delete(id);
+  };
+  const timer = setTimeout(release, OWN_HOLD_MAX_MS);
+  holdReleases.set(id, [...(holdReleases.get(id) ?? []), release]);
+  return release;
 }
 
 /**
  * Registers the mounted dialog (or screen) as the operation's own screen: its completion toast is
  * not shown (unless `operations.toast_own_screen`), and the finish is marked seen, because the
  * dialog shows the result itself. Pass null / undefined while there is no operation yet.
+ * The registration takes over the start's hold (holdOwnScreen) of the same id.
  */
 export function useOwnScreen(id: number | null | undefined): void {
   useEffect(() => {
     if (typeof id !== 'number') return;
-    ownDialogs.set(id, (ownDialogs.get(id) ?? 0) + 1);
-    return () => {
-      const n = (ownDialogs.get(id) ?? 1) - 1;
-      if (n > 0) ownDialogs.set(id, n);
-      else ownDialogs.delete(id);
-    };
+    bump(ownDialogs, id, 1);
+    [...(holdReleases.get(id) ?? [])].forEach((release) => release());
+    return () => bump(ownDialogs, id, -1);
   }, [id]);
 }
 
 /** Tests only. */
 export function resetOwnScreens(): void {
   ownDialogs.clear();
+  ownHolds.clear();
+  holdReleases.clear();
+  ownStarts = 0;
+  if (heldTimer) clearTimeout(heldTimer);
+  heldTimer = null;
+  heldDecisions = [];
 }
 
 /** Calls `handler` for every operation that finishes live (frames, not refetches). */

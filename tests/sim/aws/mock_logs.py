@@ -61,10 +61,17 @@ def make_handler(state: Any, finish: Any, base_entry: Any, verify: Any) -> Any:
             return finish(entry, _err(400, "InvalidSignatureException", "signature"))
         if take(state, "throttle"):
             return finish(entry, _err(400, "ThrottlingException", "Rate exceeded"))
-        if take(state, "denied") or state.logs["modes"].get("denied_always"):
-            return finish(entry, _err(400, "AccessDeniedException", "User is not authorized"))
         req = json.loads(body or b"{}")
         name = req.get("logGroupName") or (req.get("logGroupIdentifier") or "").rsplit(":", 1)[-1]
+        # `denied_groups`: refused for exactly these log groups until cleared — unlike the one-shot
+        # `denied`, a background poll of another (or the same, saved) source cannot use it up
+        denied_groups = state.logs["modes"].get("denied_groups") or []
+        if (
+            name in denied_groups
+            or take(state, "denied")
+            or state.logs["modes"].get("denied_always")
+        ):
+            return finish(entry, _err(400, "AccessDeniedException", "User is not authorized"))
         g = state.logs["groups"].get(name)
         if g is None or g["region"] != info.get("region"):
             return finish(entry, _err(400, "ResourceNotFoundException",

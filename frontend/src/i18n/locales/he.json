@@ -5998,6 +5998,11 @@
     "download": "הורדה",
     "fileExpired": "פג תוקף הקובץ",
     "fileRemoved": "הקובץ הוסר",
+    "fileAvailableUntilLabel": "זמין עד",
+    "fileAvailableUntil": "זמין עד {{date}}",
+    "fileExpiredHint": "הקובץ נמחק כשתם זמן השמירה שלו. כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "fileRemovedHint": "הקובץ הוסר (שינוי מגבלה על ידי מנהל, או שהקובץ חסר). כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "finishWithFile": "{{text}} · {{until}}",
     "cancel": "ביטול",
     "cancelling": "מבטל…",
     "cancelConfirmTitle": "לבטל את הפעולה?",
@@ -7125,7 +7130,13 @@
       "skipdata": "AWS דילגה על רשומות",
       "stale": "אין נתונים חדשים",
       "describe_denied": "DescribeFlowLogs אינו מותר (אופציונלי)",
-      "limit": "הגעה למגבלה: {{setting}}"
+      "limit": "הגעה למגבלה: {{setting}}",
+      "failedObjects": "אובייקטים שלא נקראו: {{error}}",
+      "objectError": {
+        "gzip_error": "האובייקט אינו gzip תקין",
+        "read_error": "לא ניתן היה לקרוא את האובייקט במלואו",
+        "format_unusable": "בתבנית האובייקט חסרים שדות נדרשים"
+      }
     },
     "policies": {
       "title": "מדיניות IAM צפויה",

@@ -295,3 +295,87 @@ def test_lookup_for_flow_only() -> None:
         features = None
 
     assert not nm.lookup_for(Rt()).available()
+
+
+async def test_breakdown_by_source_attributes_only_unresolved_exporters(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """`by=source` (api.md "GET /api/flows/cloud/breakdown"): a VPC exporter is shared by every
+    source whose records went to that VPC (§ 15.2.9: one exporter pair per VPC, not per source),
+    so its bytes cannot be split by source without double counting. Only a source's own
+    "VPC unknown" (unresolved) exporters are attributed to it; the VPC traffic is absent from
+    `by=source` (its `total_bytes` is the unresolved traffic only). The `source_id` FILTER is a
+    different thing: the source's unresolved exporters plus the VPCs its records went to."""
+    mock = fl_env["mock"]
+    await feats(admin, aws_flow_logs=True)
+    t = rt.clock.now() - timedelta(minutes=20)
+    ts = int(t.timestamp())
+    other_fl = "fl-0ddddddddddddddd1"
+    for prefix, vpc_bytes, unres_bytes, eni in (
+        ("central/", 1000, 33, "eni-0ccccccccccccccc1"),
+        ("other/", 500, 44, "eni-0ccccccccccccccc2"),
+    ):
+        put(
+            mock,
+            build.key(prefix, ACCT, REGION, FL, t),
+            build.obj(
+                [
+                    build.v5(
+                        VPC,
+                        SUB,
+                        A,
+                        "10.0.1.10",
+                        "198.51.100.7",
+                        51000,
+                        443,
+                        vpc_bytes,
+                        ts,
+                        ts,
+                        "egress",
+                    )
+                ],
+                build.CUSTOM_V5,
+            ),
+        )
+        # v2 without vpc-id, no DescribeFlowLogs, no inventory: the source's "VPC unknown"
+        put(
+            mock,
+            build.key(prefix, ACCT, REGION, other_fl, t),
+            build.obj([build.v2(eni, "10.9.0.1", "10.9.0.2", 1, 53, 17, 1, unres_bytes, ts, ts)]),
+        )
+    s1 = await insert_source(rt)
+    s2 = await insert_source(rt, name="other-logs", prefix="other/")
+    for sid in (s1, s2):
+        out = await poll(rt, sid)
+        assert out["ok"], out
+    rng = {
+        "since": (t - timedelta(hours=1)).isoformat(),
+        "until": (t + timedelta(hours=1)).isoformat(),
+    }
+    bs = (await admin.get("/api/flows/cloud/breakdown", params={**rng, "by": "source"})).json()
+    assert bs["by"] == "source" and bs["total_bytes"] == 33 + 44
+    got = {i["key"]: i for i in bs["items"]}
+    assert set(got) == {str(s1), str(s2)}
+    assert got[str(s1)]["accept_bytes"] == 33 and got[str(s1)]["source_id"] == s1
+    assert got[str(s1)]["label"] == "central-logs" and got[str(s1)]["unresolved"] is False
+    assert got[str(s2)]["accept_bytes"] == 44 and got[str(s2)]["label"] == "other-logs"
+    # the VPC's 1500 bytes are in by=vpc (once), never split across the two sources
+    bv = (await admin.get("/api/flows/cloud/breakdown", params={**rng, "by": "vpc"})).json()
+    vrows = {i["key"]: i["accept_bytes"] for i in bv["items"]}
+    assert vrows == {VPC: 1500, f"unresolved:{s1}": 33, f"unresolved:{s2}": 44}
+    assert bv["total_bytes"] == 1500 + 33 + 44
+    # the source_id filter: the source's unresolved exporter AND the (shared) VPC exporter
+    f1 = (
+        await admin.get("/api/flows/cloud/breakdown", params={**rng, "by": "vpc", "source_id": s1})
+    ).json()
+    assert {i["key"]: i["accept_bytes"] for i in f1["items"]} == {
+        VPC: 1500,
+        f"unresolved:{s1}": 33,
+    }
+    # by=source with the filter: that source's unresolved row only
+    fs = (
+        await admin.get(
+            "/api/flows/cloud/breakdown", params={**rng, "by": "source", "source_id": s2}
+        )
+    ).json()
+    assert [(i["key"], i["accept_bytes"]) for i in fs["items"]] == [(str(s2), 44)]
