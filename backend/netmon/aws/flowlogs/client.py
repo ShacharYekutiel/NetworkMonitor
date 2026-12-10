@@ -133,13 +133,14 @@ def map_ec2(status: int, headers: Mapping[str, str], body: bytes) -> AwsError:
 
 
 def map_exc(exc: BaseException, url: str, cfg: dict[str, Any]) -> AwsError:
-    from netmon.aws.errors import map_exception
+    """A transport failure → `aws_network` with its cause (`errors.network_cause`: TLS not
+    trusted, proxy refused, DNS, refused, timeout) in the message and `details[0].cause`."""
+    from netmon.aws.errors import map_exception, network_error
 
     host = tp.host_of(url)
     err = map_exception(exc, host=host, via=tp.via(url, cfg))
     if err.code == "assistant_timeout":
-        err = make("aws_network", host=host, aws="timed out")
-        err.details = [{"host": host, "via": tp.via(url, cfg)}]
+        err = network_error(host, tp.via(url, cfg), "timed out", "timeout")
     return err
 
 

@@ -9698,6 +9698,14 @@ null, "external_id": str | null}`.
   cert_cn, issuer_cn, profile_arn, role_arn}` taken from the connection and its certificate; "Untrusted signing
   certificate" → `["ra_untrusted_cert"]`; an `httpx.ConnectError` to `sts.il-central-1.amazonaws.com` →
   `["vpc_endpoint_or_proxy"]` with `values.host`.
+- [1.10.0] network causes (`errors.network_cause` → `details[0].cause`, `errors.network_hints`; also on the flow-log
+  Test's `describe_flow_logs` / `list` / `read` / `filter` steps with service `ec2` / `s3` / `logs`):
+  `ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate")`
+  → `tls_untrusted`, `["tls_corporate_ca", "vpc_endpoint_or_proxy"]`; `ProxyError("403 Forbidden")` → `proxy`,
+  `["vpc_endpoint_or_proxy"]`; `ConnectError("[Errno 11001] getaddrinfo failed")` → `dns`, `["dns_resolve",
+  "vpc_endpoint_or_proxy"]`; `ConnectError("[Errno 111] Connection refused")` → `refused`, `["vpc_endpoint_or_proxy"]`;
+  `ConnectTimeout` → `timeout`, `["network_timeout", "vpc_endpoint_or_proxy"]`; an `aws_network` with an HTTP status
+  (an AWS answer) → `[]`; a Bedrock host → `[]`. A full URL in the exception text becomes `scheme://host`.
 - `awsxml` refuses `<!DOCTYPE` and `<!ENTITY` (→ `aws_network` "invalid response") and inputs over the size cap.
 
 ## [1.10.0] Migration `0043_aws_connections`
