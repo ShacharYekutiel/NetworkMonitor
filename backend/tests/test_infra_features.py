@@ -15,6 +15,7 @@ EXPECTED = (
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B (not an area)
     "aws_inventory",  # [1.10] AWS inventory (not a template area)
+    "connection_health",  # [idea-S4] connection health page (not a template area)
 )
 
 

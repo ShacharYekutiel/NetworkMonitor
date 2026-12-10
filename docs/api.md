@@ -3910,6 +3910,39 @@ UI: Find shows "Across the system" under the search line; a name that is not a M
 filtered by name (`/infra/vms?q=`) or the vCenter's page; the cloud map's resource panel
 (`/cloud?tab=resources&resource=<id>`).
 
+## [idea-S4] Connection health
+
+`GET /api/connection-health` (viewer). Feature `connection_health` (Settings › Features › Infrastructure and
+dashboards; OFF by default: `409 feature_disabled`; the page `/connection-health` and its menu entry exist only
+while ON). Read only: what is already stored about every connection to the outside; nothing is tested or asked
+of a monitored system here (each card keeps its own Test).
+
+```json
+{ "generated_at": "…",
+  "summary": {"ok": 2, "failing": 3, "paused": 1, "disabled": 1, "unknown": 0},
+  "aws_connections": [ {"id", "name", "auth_mode", "region", "health",
+      "last_test": {"ok", "at", "error_code"} | null,
+      "certificate": {"subject", "not_after", "days_left", "expiring"} | null,
+      "password_expires_at": null} ],
+  "aws_accounts": [ {"id", "account_id", "name", "health", "last_refresh", "error_code",
+      "last_test": {"ok", "at"} | null} ],
+  "infra": [ {"device_id", "device_name", "host", "source", "health", "state", "last_success_at",
+      "last_attempt_at", "error_step", "error_class", "error", "auth_failures", "backoff_until",
+      "credential": {"kind": "profile" | "manual", "name"} | null, "password_expires_at": null} ],
+  "paused_credentials": [ {"credential": {"kind", "name", "profile_kind"}, "paused_until", "since",
+      "failed_targets"} ] }
+```
+
+- `health`: `ok` | `failing` | `paused` | `disabled` | `unknown` (never tested / never run). AWS connection:
+  from its last Test (an expired Roles Anywhere certificate is `failing`); inventory account: disabled, the
+  last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
+  failing, `backoff` → paused, `disabled` / `blocked` → disabled).
+- `aws_accounts` only while `aws_inventory` is ON; `infra` and `paused_credentials` only while an infra area
+  is ON. `certificate.expiring` below `EXPIRING_DAYS` (30) or the connection's own `cert_expiring` warning.
+- A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null). No secret in any
+  field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
+  device's collection status).
+
 ## [if-noise] Interface sensor event noise
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:
