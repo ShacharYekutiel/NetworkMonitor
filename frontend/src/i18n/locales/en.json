@@ -815,6 +815,7 @@
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
     "new_mac": "New devices",
+    "aws_tgw_attachment": "AWS transit gateway attachment",
     "win_query": "Windows query (WinRM / PowerShell)",
     "ssh_query": "SSH query",
     "exporter": "Prometheus exporter",
@@ -844,6 +845,7 @@
     "status_code": "Status code",
     "ssl_days_left": "Certificate days left",
     "connect_time_ms": "Connect time",
+    "available": "Available",
     "resolve_time_ms": "Resolve time",
     "value": "Value",
     "disk_used_pct": "Disk used",
@@ -882,6 +884,11 @@
       "verify_tls": "Verify TLS certificate",
       "follow_redirects": "Follow redirects",
       "headers": "Request headers"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "AWS account (12 digits)",
+      "attachment_id": "Attachment ID (tgw-attach-…)",
+      "region": "Region (optional)"
     },
     "tcp_port": {
       "port": "Port",

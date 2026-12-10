@@ -832,6 +832,7 @@
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
     "new_mac": "התקנים חדשים",
+    "aws_tgw_attachment": "חיבור Transit Gateway ב־AWS",
     "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
     "ssh_query": "שאילתת SSH",
     "exporter": "Prometheus exporter",
@@ -861,6 +862,7 @@
     "status_code": "קוד סטטוס",
     "ssl_days_left": "ימים לתפוגת התעודה",
     "connect_time_ms": "זמן התחברות",
+    "available": "זמין",
     "resolve_time_ms": "זמן פענוח",
     "value": "ערך",
     "disk_used_pct": "ניצול דיסק",
@@ -899,6 +901,11 @@
       "verify_tls": "אימות תעודת TLS",
       "follow_redirects": "מעקב אחר הפניות",
       "headers": "כותרות הבקשה"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "חשבון AWS ‏(12 ספרות)",
+      "attachment_id": "מזהה החיבור (tgw-attach-…)",
+      "region": "אזור (רשות)"
     },
     "tcp_port": {
       "port": "פורט",
