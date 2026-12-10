@@ -3080,5 +3080,23 @@
       "username": "Enter a username (up to 256 characters).",
       "password": "Enter a password (up to 1024 characters)."
     }
+  },
+  "find2": {
+    "title": "Across the system",
+    "help": "Also finds devices, VMs, Windows servers and AWS resources by IP address or by name.",
+    "devices": "Devices",
+    "vsphere": "VMs and ESXi hosts",
+    "cloud": "AWS",
+    "windowsServer": "Windows server",
+    "type": {
+      "vm": "VM",
+      "host": "ESXi host"
+    },
+    "via": "via {{name}}",
+    "aws": "AWS",
+    "deleted": "Deleted",
+    "openCloud": "Open in the cloud map",
+    "none": "Nothing else in the system matches.",
+    "truncated": "(first results only: refine the search)"
   }
 }

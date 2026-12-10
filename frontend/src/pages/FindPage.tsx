@@ -25,6 +25,10 @@ import {
   th as baseTh,
 } from '../components/ui';
 import { formatDateTime, formatRelative } from '../lib/format';
+// [idea-S2] one Find across the system (only while an infra area or the AWS inventory is ON)
+import { SystemResults } from '../components/find/SystemResults';
+import { useInfraT } from '../i18n/infra';
+import { useInfraAreasOn, useInfraFeature } from '../hooks/infraFeatures';
 import { colonMac, parseSearchInput, portLink } from '../lib/ports';
 
 const th = baseTh;
@@ -222,6 +226,11 @@ function BestCard({ best, others }: { best: MacLocation; others: MacLocation[] }
   );
 }
 
+function SystemHelp() {
+  const ti = useInfraT();
+  return <p className="m-0 mx-1 text-[13px] text-ink-subtle">{ti('find2.help')}</p>;
+}
+
 export function FindPage() {
   const menu = useEntityMenu();
   const { t } = useTranslation();
@@ -231,10 +240,18 @@ export function FindPage() {
     : params.get('q')
       ? { q: params.get('q') as string }
       : null;
-  const [input, setInput] = useState(params.get('ip') ?? params.get('q') ?? '');
+  const infraOn = useInfraAreasOn(); // [idea-S2]
+  const awsOn = useInfraFeature('aws_inventory').on;
+  const system = infraOn || awsOn;
+  // [idea-S2] a name (not a MAC / IP) is searched across the system only: `?name=`
+  const nameQuery = system ? (params.get('name') ?? '') : '';
+  const term = params.get('ip') ?? params.get('q') ?? nameQuery;
+  const [input, setInput] = useState(
+    params.get('ip') ?? params.get('q') ?? params.get('name') ?? '',
+  );
   const [invalid, setInvalid] = useState(false);
   useEffect(() => {
-    setInput(params.get('ip') ?? params.get('q') ?? '');
+    setInput(params.get('ip') ?? params.get('q') ?? params.get('name') ?? '');
   }, [params]);
 
   const q = useQuery({
@@ -246,6 +263,11 @@ export function FindPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const parsed = parseSearchInput(input);
+    if (!parsed && system && input.trim().length >= 2) {
+      setInvalid(false);
+      setParams({ name: input.trim() });
+      return;
+    }
     setInvalid(!parsed);
     if (!parsed) return;
     setParams('ip' in parsed ? { ip: parsed.ip } : { q: parsed.q });
@@ -282,7 +304,11 @@ export function FindPage() {
           {t('find.search')}
         </Button>
       </form>
-      {!urlQuery && <p className="m-0 mx-1 text-[13px] text-ink-subtle">{t('find.help')}</p>}
+      {!urlQuery && !term && (
+        <p className="m-0 mx-1 text-[13px] text-ink-subtle">{t('find.help')}</p>
+      )}
+      {system && !term && <SystemHelp />}
+      {system && term && <SystemResults term={term} />}
       {invalid && (
         <ErrorBox error={new Error(t('errors.validation_error') + ' ' + t('find.invalidHint'))} />
       )}
