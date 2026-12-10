@@ -56,7 +56,7 @@ export const AWS_CONNECTION_WARNINGS = [
 ] as const;
 
 export type AwsUsedBy = {
-  kind: 'assistant';
+  kind: 'assistant' | 'aws_inventory'; // [1.10] an inventory account names it
   id: number | null;
   name: string;
   access_mode: AwsAccessMode;

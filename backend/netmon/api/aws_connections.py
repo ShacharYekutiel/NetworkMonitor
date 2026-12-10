@@ -212,7 +212,8 @@ async def _in_use_by_on_consumer(rt: Any, session: Any, row: dict[str, Any]) -> 
     """Configure-first consumers that are ON and use the connection (4-0a: the assistant)."""
     if not _assistant_on(rt):
         return []
-    return [u["kind"] for u in await conns.used_by(session, row, assistant_on=True)]
+    used = await conns.used_by(session, row, assistant_on=True)
+    return [u["kind"] for u in used if u["kind"] == "assistant"]  # [1.10] not inventory accounts
 
 
 # ---------------------------------------------------------------- [1.10.0] endpoint re-entry

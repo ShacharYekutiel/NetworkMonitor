@@ -122,7 +122,8 @@ export function AwsConnectionForm({
   const credDirty = !c || key !== storedKey;
   const dirty = credDirty || f.name.trim() !== (c?.name ?? '');
   const testId = awsTestFor(key);
-  const usedByOn = assistantOn && (c?.used_by.length ?? 0) > 0;
+  // [1.10] only the assistant needs a Test first; inventory accounts are listed, not gated
+  const usedByOn = assistantOn && (c?.used_by ?? []).some((u) => u.kind === 'assistant');
   const needsTest = !!c && usedByOn && credDirty && !testId;
   const missing = awsMissing(f, c);
   const hopAccess: AwsAccess | null =
