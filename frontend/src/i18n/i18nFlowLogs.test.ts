@@ -219,3 +219,24 @@ describe('[1.10.0 search] B: search labels, fields and error codes', () => {
     }
   });
 });
+
+describe('[1.10.0 search] C: requests-vs-replies labels of the design table', () => {
+  it.each([
+    ['awsFlow.rr.title', 'Requests vs replies', 'בקשות מול תשובות'],
+    [
+      'awsFlow.rr.red',
+      'Received {{req}} packets, sent {{rep}} replies ({{pct}}%)',
+      'התקבלו {{req}} מנות, נשלחו {{rep}} תשובות ({{pct}}%)',
+    ],
+    [
+      'awsFlow.rr.syn',
+      '{{n}} connection attempts (SYN) without SYN-ACK',
+      '{{n}} ניסיונות התחברות (SYN) ללא SYN-ACK',
+    ],
+    ['awsFlow.rr.missing', 'Missing data (AWS: {{status}})', 'חסרים נתונים (AWS: {{status}})'],
+    ['awsFlow.rr.pending', 'Not delivered by AWS yet', 'עדיין לא נמסר מ-AWS'],
+  ])('%s', (k, e, h) => {
+    expect(lookup(en as Tree, k)).toBe(e);
+    expect(lookup(he as Tree, k)).toBe(h);
+  });
+});

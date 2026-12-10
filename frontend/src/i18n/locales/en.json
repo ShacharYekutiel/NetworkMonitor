@@ -7527,6 +7527,34 @@
         "count": "At most {{max}} filters can be saved. Delete one first.",
         "size": "Not saved: your account preferences hold at most {{max}} KiB and this filter would bring them to {{size}} KiB. Delete or shorten a saved filter first."
       }
+    },
+    "rr": {
+      "title": "Requests vs replies",
+      "requests": "Requests ({{dir}})",
+      "replies": "Replies ({{dir}})",
+      "red": "Received {{req}} packets, sent {{rep}} replies ({{pct}}%)",
+      "syn": "{{n}} connection attempts (SYN) without SYN-ACK",
+      "missing": "Missing data (AWS: {{status}})",
+      "pending": "Not delivered by AWS yet",
+      "pendingFrom": "From {{time}} AWS has not delivered both directions yet; these windows are never red.",
+      "legendRed": "Unanswered",
+      "legendMissing": "Missing data",
+      "legendSyn": "SYN without SYN-ACK",
+      "side": "Requests: {{dir}}; service port {{port}}{{proto}}",
+      "source": {
+        "filter_port": "(the filter's port)",
+        "lower_port": "(the lower of the two ports)",
+        "request": "(chosen here)"
+      },
+      "windows1": "1-minute windows; red below {{pct}}% answered with at least {{min}} request packets.",
+      "windows10": "10-minute windows (AWS aggregation); red below {{pct}}% answered with at least {{min}} request packets.",
+      "swap": "Treat {{dir}} as requests",
+      "swapHint": "Swap which direction counts as the requests",
+      "open": "Open the records",
+      "empty": "No requests or replies in this range.",
+      "allOk": "Every window with requests was answered (at least {{pct}}%).",
+      "chartLabel": "{{req}} and {{rep}} per time window; red: unanswered, hatched: missing data",
+      "hint": "Requests vs replies: narrow the filter to one port (e.g. port = 3343) or one conversation (two addresses, or an address and an instance) to see them."
     }
   },
   "awsInventory": {

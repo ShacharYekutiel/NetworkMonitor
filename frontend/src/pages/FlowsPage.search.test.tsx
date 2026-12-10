@@ -18,6 +18,7 @@ import {
   recordB,
   recordPage,
   recordsStatus,
+  rrSeries,
   suggestWeb,
 } from '../test/flowLogs';
 import { FlowsPage } from './FlowsPage';
@@ -93,6 +94,7 @@ function setup(
         status: 200,
         body: opts.records ? opts.records(url) : recordPage(qy.filter ?? ''),
       };
+    if (m === 'GET' && p === '/api/flows/cloud/rr') return { status: 200, body: rrSeries() };
     if (m === 'GET' && p === '/api/flows/cloud/suggest')
       return {
         status: 200,

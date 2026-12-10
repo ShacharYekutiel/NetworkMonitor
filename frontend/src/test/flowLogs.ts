@@ -20,6 +20,8 @@ import type {
   FlowRecord,
   FlowRecordPage,
   FlowSuggest,
+  RrPoint,
+  RrSeries,
 } from '../api/types';
 import { FLOWLOG_COUNTERS } from '../api/types';
 import type { Route } from './aws';
@@ -592,10 +594,24 @@ export function fakeFilterInfo(expr: string, labels: Record<string, string> = {}
     empty: !expr.trim(),
     conjuncts,
     coarse: allCoarse ? coarse : null,
-    rr: { eligible: false, kind: null, port: null, protocol: null, reason: 'not_narrow' },
+    rr: rrOf(conjuncts),
     warnings: [],
     resolved: [],
   };
+}
+
+/** The stand-in `rr` eligibility: one simple `port|src_port|dst_port = <number>` conjunct. */
+function rrOf(conjuncts: FilterTerm[]): FilterInfo['rr'] {
+  const p = conjuncts.find(
+    (c) =>
+      c.simple &&
+      !c.negated &&
+      ['port', 'src_port', 'dst_port'].includes(c.field ?? '') &&
+      /^\d+$/.test(c.values[0] ?? ''),
+  );
+  return p
+    ? { eligible: true, kind: 'port', port: Number(p.values[0]), protocol: null, reason: null }
+    : { eligible: false, kind: null, port: null, protocol: null, reason: 'not_narrow' };
 }
 
 /** api.md: `instance = web-1 AND prt = 1` → 422 filter_invalid. */
@@ -736,3 +752,77 @@ export const suggestWeb: FlowSuggest = {
     },
   ],
 };
+
+// --- [1.10.0 search] C: requests vs replies (api.md "Example GET /api/flows/cloud/rr") ----------
+
+/**
+ * The 3343 walkthrough, 14:00–14:40 in 1-minute buckets: 60 in / 60 out, except 14:10–14:24 with
+ * 37 / 38 replies (one red span: 900 received, 560 replies, 62%), a NODATA minute at 14:30 and the
+ * last three minutes pending. `tcp` adds SYN-without-SYN-ACK at 14:05.
+ */
+export function rrSeries(extra: Partial<RrSeries> = {}, tcp = false): RrSeries {
+  const t0 = Date.parse('2026-12-10T14:00:00Z');
+  const points: RrPoint[] = Array.from({ length: 40 }, (_, i) => {
+    const t = new Date(t0 + i * 60_000).toISOString();
+    const red = i >= 10 && i < 25;
+    const rep = red ? (i < 20 ? 37 : 38) : 60;
+    const state: RrPoint['state'] = i === 30 ? 'missing' : i >= 37 ? 'pending' : red ? 'red' : 'ok';
+    return {
+      t,
+      req_packets: i === 30 ? 0 : 60,
+      rep_packets: i === 30 ? 0 : rep,
+      answered_packets: i === 30 ? 0 : rep,
+      ratio: i === 30 ? null : Math.round((rep / 60) * 1000) / 1000,
+      req_rejected_packets: 0,
+      rep_rejected_packets: 0,
+      conversations: 1,
+      syn: tcp ? (i === 5 ? 3 : 0) : null,
+      syn_ack: tcp ? 0 : null,
+      syn_unanswered: tcp ? (i === 5 ? 3 : 0) : null,
+      state,
+      missing: i === 30 ? 'nodata' : null,
+    };
+  });
+  return {
+    since: '2026-12-10T14:00:00Z',
+    until: '2026-12-10T14:40:00Z',
+    records_since: '2026-12-10T14:00:00Z',
+    clipped: false,
+    retention_h: 72,
+    bucket_s: 60,
+    window_s: 60,
+    orientation: 'in',
+    orientation_source: 'filter_port',
+    service: { port: 3343, protocol: 17 },
+    threshold_pct: 80,
+    min_requests: 10,
+    tcp_flags: tcp,
+    pending_from: '2026-12-10T14:37:00Z',
+    points,
+    spans: [
+      {
+        start: '2026-12-10T14:10:00Z',
+        end: '2026-12-10T14:25:00Z',
+        state: 'red',
+        req_packets: 900,
+        rep_packets: 560,
+        answered_packets: 560,
+        ratio: 0.622,
+        pct: 62,
+      },
+    ],
+    sources: [
+      {
+        id: 3,
+        name: 'central-logs',
+        raw_store: true,
+        records_from: '2026-12-08T09:12:00Z',
+        deleted: false,
+      },
+    ],
+    filter: fakeFilterInfo('port = 3343 AND instance = sql-node-2'),
+    names: 'inventory',
+    degraded: [],
+    ...extra,
+  };
+}

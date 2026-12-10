@@ -51,6 +51,7 @@ import { ExportButton } from '../operations/ExportButton';
 import { FilterPickProvider, FilterValue } from './FilterValue';
 import { FlowLimitsPanel } from './FlowLimitsPanel';
 import { FlowRecordsTable } from './FlowRecordsTable';
+import { FlowRequestsReplies, RrHint } from './FlowRequestsReplies';
 import { CopyLinkButton, SavedFiltersButton } from './FlowSavedFilters';
 import { FlowSearchBar } from './FlowSearchBar';
 import {
@@ -1067,6 +1068,17 @@ export function CloudFlowsView({
         }
       : null;
   const notSearched = sources.filter((s) => !s.raw_store).map((s) => s.name);
+  const scrollTo = (id: string) =>
+    setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block: 'nearest' }), 0);
+  const openLimits = () => {
+    setLimitsOpen(true);
+    scrollTo('flow-limits');
+  };
+  // [1.10.0 search] C: a window of the requests-vs-replies chart → its records (both directions)
+  const openWindow = (w: { start: string; end: string }) => {
+    setUrl({ range: 'custom', since: w.start, until: w.end, sym: true });
+    scrollTo('flow-records-anchor');
+  };
   return (
     <div className="space-y-4" data-testid="flows-cloud">
       {tab === 'interfaces' && (
@@ -1132,16 +1144,7 @@ export function CloudFlowsView({
                 className="text-accent-ink hover:underline"
                 aria-controls="flow-limits"
                 aria-expanded={limitsOpen}
-                onClick={() => {
-                  setLimitsOpen(true);
-                  setTimeout(
-                    () =>
-                      document
-                        .getElementById('flow-limits')
-                        ?.scrollIntoView?.({ block: 'nearest' }),
-                    0,
-                  );
-                }}
+                onClick={openLimits}
                 data-testid="limits-link"
               >
                 {t('awsFlow.limitsPanel.title')}
@@ -1199,14 +1202,31 @@ export function CloudFlowsView({
             boundary={boundary}
             records={
               storing ? (
-                <FlowRecordsTable
-                  filter={q}
-                  since={range.since}
-                  until={range.until}
-                  action={action}
-                  symmetric={url.sym}
-                  enabled={ready}
-                />
+                <>
+                  {/* [1.10.0 search] C: requests vs replies, when the filter is narrow enough */}
+                  {recordsBasis && fi?.rr.eligible && (
+                    <FlowRequestsReplies
+                      filter={q}
+                      since={range.since}
+                      until={range.until}
+                      orientation={url.rr}
+                      setOrientation={(o) => setUrl({ rr: o })}
+                      onOpen={openWindow}
+                      onOpenLimits={openLimits}
+                    />
+                  )}
+                  {recordsBasis && fi && !fi.rr.eligible && <RrHint />}
+                  <div id="flow-records-anchor">
+                    <FlowRecordsTable
+                      filter={q}
+                      since={range.since}
+                      until={range.until}
+                      action={action}
+                      symmetric={url.sym}
+                      enabled={ready}
+                    />
+                  </div>
+                </>
               ) : null
             }
           />

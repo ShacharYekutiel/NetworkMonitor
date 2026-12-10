@@ -26,6 +26,8 @@ import type {
   FlowRecordsQuery,
   FlowRecordsStatus,
   FlowSuggest,
+  RrQuery,
+  RrSeries,
 } from './types';
 
 export const qkFlowLogs = {
@@ -42,6 +44,7 @@ export const qkFlowLogs = {
   filterCheck: (filter: string) => ['flows-cloud-filter', filter] as const,
   records: (q: object) => ['flows-cloud-records', q] as const,
   suggest: (q: object) => ['flows-cloud-suggest', q] as const,
+  rr: (q: object) => ['flows-cloud-rr', q] as const,
 };
 
 const src = (id: number) => `/aws/flowlogs/sources/${id}`;
@@ -93,6 +96,8 @@ export const endpointsFlowLogs = {
   records: (q: FlowRecordsQuery) => api.get<FlowRecordPage>('/flows/cloud/records', q as Query),
   suggest: (q: { field?: FilterField | 'any' | 'fields'; q?: string; limit?: number }) =>
     api.get<FlowSuggest>('/flows/cloud/suggest', q as Query),
+  /** requests vs replies of a filter narrowed to one port or one conversation (`rr.eligible`) */
+  rr: (q: RrQuery) => api.get<RrSeries>('/flows/cloud/rr', q as Query),
   /** the direct CSV download (same parameters as records, no order / limit / cursor) */
   recordsCsvUrl: (q: Omit<FlowRecordsQuery, 'order' | 'limit' | 'cursor'>) =>
     buildUrl('/flows/cloud/records.csv', q as Query),
