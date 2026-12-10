@@ -38,6 +38,8 @@ describe('[dash-D1] infra feature switches', () => {
       'infra_mgmt_cmdlets',
       // [1.10] AWS inventory
       'aws_inventory',
+      // [idea-S4] connection health
+      'connection_health',
     ]);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
     const off = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, false]));
@@ -72,6 +74,7 @@ describe('[dash-D1] infra feature switches', () => {
       'Applications',
       'Exchange management cmdlets',
       'AWS inventory',
+      'Connection health',
     ]);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(sw[0]);
@@ -122,6 +125,7 @@ describe('[dash-D1] infra feature switches', () => {
       'יישומים',
       'פקודות ניהול של Exchange',
       'מלאי AWS',
+      'בריאות החיבורים',
     ]);
   });
 

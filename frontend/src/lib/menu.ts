@@ -13,6 +13,7 @@ export type MenuIconKey =
   | 'map'
   | 'flows'
   | 'cloud'
+  | 'connHealth'
   | 'find'
   | 'newDevices'
   | 'backups'
@@ -51,6 +52,8 @@ type Ctx = {
   servers?: boolean;
   /** [1.10] the `aws_inventory` toggle: the AWS cloud map */
   cloud?: boolean;
+  /** [idea-S4] the `connection_health` toggle: the connection health page */
+  connHealth?: boolean;
 };
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
@@ -61,6 +64,7 @@ export function menuSections({
   vms,
   servers,
   cloud,
+  connHealth,
 }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
@@ -94,6 +98,13 @@ export function menuSections({
         { key: 'map', to: '/topology', label: 'nav.map', icon: 'map' },
         flowsPageOn(f) && { key: 'flows', to: '/flows', label: 'nav.flows', icon: 'flows' },
         on(cloud) && { key: 'cloud', to: '/cloud', label: 'cloud.menu', icon: 'cloud' }, // [1.10]
+        // [idea-S4]
+        on(connHealth) && {
+          key: 'connHealth',
+          to: '/connection-health',
+          label: 'infra.connHealth.menu',
+          icon: 'connHealth',
+        },
         { key: 'find', to: '/find', label: 'nav.find', icon: 'find' },
       ],
     },

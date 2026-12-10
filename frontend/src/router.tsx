@@ -43,6 +43,7 @@ import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
 import { VmListRoute } from './pages/infra/VmListPage';
 import { ServersPrivilegesRoute } from './pages/infra/ServersPrivilegesPage';
 import { CloudPage } from './pages/CloudPage';
+import { ConnectionHealthPage } from './pages/ConnectionHealthPage'; // [idea-S4]
 
 /** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
 function Forbidden() {
@@ -81,6 +82,18 @@ function CloudRoute() {
   });
   if (infraFeatureOn(q.data?.features, 'aws_inventory')) return <CloudPage />;
   // the settings are still on their way (a reload on /cloud): no error flash meanwhile
+  if (q.isPending) return <Loading />;
+  return <NotFound />;
+}
+
+/** [idea-S4] `/connection-health` exists only while `connection_health` is ON (as `/cloud`). */
+function ConnHealthRoute() {
+  const q = useQuery({
+    queryKey: qk.publicSettings,
+    queryFn: endpoints.publicSettings,
+    staleTime: 60_000,
+  });
+  if (infraFeatureOn(q.data?.features, 'connection_health')) return <ConnectionHealthPage />;
   if (q.isPending) return <Loading />;
   return <NotFound />;
 }
@@ -160,6 +173,8 @@ export function AppRoutes() {
         <Route path="flows" element={<FlowsPage />} />
         {/* [1.10] the AWS cloud map; an unknown path while `aws_inventory` is OFF */}
         <Route path="cloud" element={<CloudRoute />} />
+        {/* [idea-S4] an unknown path while `connection_health` is OFF */}
+        <Route path="connection-health" element={<ConnHealthRoute />} />
         <Route path="new-devices" element={<NewDevicesPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="reports/runs/:id" element={<ReportRunPage />} />

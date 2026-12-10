@@ -13,6 +13,7 @@ import {
   ClockIcon,
   CloudIcon,
   CogIcon,
+  LinkIcon,
   ColumnsIcon,
   DashboardIcon,
   FlowIcon,
@@ -50,6 +51,7 @@ const ICONS: Record<MenuIconKey, IconC> = {
   map: MapIcon,
   flows: FlowIcon,
   cloud: CloudIcon, // [1.10]
+  connHealth: LinkIcon, // [idea-S4]
   find: SearchIcon,
   newDevices: NewDeviceIcon,
   backups: BackupIcon,
@@ -99,7 +101,8 @@ export function MenuPanel({
   const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
   const servers = useInfraFeature('infra_servers').on; // [infra-S3]
   const cloud = useInfraFeature('aws_inventory').on; // [1.10]
-  const sections = menuSections({ isAdmin, features, dashboards, vms, servers, cloud });
+  const connHealth = useInfraFeature('connection_health').on; // [idea-S4]
+  const sections = menuSections({ isAdmin, features, dashboards, vms, servers, cloud, connHealth });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);
   const visible = pinned || open;

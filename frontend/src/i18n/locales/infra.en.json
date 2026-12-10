@@ -529,7 +529,8 @@
       "infra_hardware": "Server hardware",
       "infra_applications": "Applications",
       "infra_mgmt_cmdlets": "Exchange management cmdlets",
-      "aws_inventory": "AWS inventory"
+      "aws_inventory": "AWS inventory",
+      "connection_health": "Connection health"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
@@ -540,7 +541,8 @@
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues.",
-      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept."
+      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept.",
+      "connection_health": "One page with the state of every connection to the outside: AWS connections and accounts, vCenter, NetApp, WinRM, SQL Server, LDAP and the other collectors, with the last Test, the last success, the error, a paused credential and a certificate's expiry where it is known. Read only. Off: the page and its menu entry are gone."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
@@ -3098,5 +3100,61 @@
     "openCloud": "Open in the cloud map",
     "none": "Nothing else in the system matches.",
     "truncated": "(first results only: refine the search)"
+  },
+  "connHealth": {
+    "menu": "Connection health",
+    "title": "Connection health",
+    "subtitle": "The state of every connection NetworkMonitor keeps to the outside. Read only: nothing is tested from here.",
+    "summary": {
+      "ok": "OK",
+      "failing": "Failing",
+      "paused": "Paused",
+      "disabled": "Off",
+      "unknown": "Not tested"
+    },
+    "health": {
+      "ok": "OK",
+      "failing": "Failing",
+      "paused": "Paused",
+      "disabled": "Off",
+      "unknown": "Not tested yet"
+    },
+    "aws": "AWS connections",
+    "accounts": "AWS inventory accounts",
+    "infra": "Infrastructure collection",
+    "paused": "Paused credentials",
+    "col": {
+      "name": "Name",
+      "state": "State",
+      "lastTest": "Last Test",
+      "lastSuccess": "Last success",
+      "lastAttempt": "Last attempt",
+      "error": "Error",
+      "credential": "Credential",
+      "certificate": "Certificate",
+      "source": "Source",
+      "device": "Device",
+      "until": "Paused until",
+      "targets": "Failed targets",
+      "lastRefresh": "Last refresh"
+    },
+    "certDays_one": "expires in {{count}} day",
+    "certDays_other": "expires in {{count}} days",
+    "certExpired": "expired",
+    "noCert": "—",
+    "manual": "manual",
+    "authFailures_one": "{{count}} failed sign-in",
+    "authFailures_other": "{{count}} failed sign-ins",
+    "none": "Nothing to show yet.",
+    "passwordUnknown": "A password's expiry is not known to NetworkMonitor.",
+    "source": {
+      "http": "HTTP API",
+      "vsphere": "vCenter / ESXi",
+      "storage_api": "Storage (NetApp)",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP",
+      "psrp": "Exchange PowerShell"
+    }
   }
 }
