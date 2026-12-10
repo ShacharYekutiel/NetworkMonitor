@@ -8157,7 +8157,8 @@ type FilterInfo = {
         reason: "not_narrow" | null };
   warnings: { code: "no_data" | "field_absent"; field: FilterField; start: number; end: number; message: string }[];
   resolved: { start: number; end: number; field: FilterField; value: string; ids: string[]; label: string | null }[] };
-type FlowRecordsSource = { id: number; name: string; raw_store: boolean; records_from: string | null;
+type FlowRecordsSource = { id: number; name: string; raw_store: boolean;
+  records_from: string | null;    // max(first record stored, now − retention); null: never stored
   deleted: boolean };
 type FlowRecordsMeta = {
   records_since: string;        // the effective start: max(since, now − retention)
@@ -8207,7 +8208,7 @@ type FlowLogRawUsage = {                     // FlowLogSource.raw (admin) and th
   day: string | null; stored_today: number; dropped_today: number; stored_total: number; dropped_total: number;
   too_old_total: number; errors_total: number; first_stored_at: string | null; last_stored_at: string | null;
   approx_bytes: number | null; budget: number;                    // aws_flowlogs_raw_max_records_day (0 = unlimited)
-  over_budget: boolean };
+  over_budget: boolean };                                         // dropped_today > 0 (today's counters are 0 on a new UTC day)
 type FlowRecordsStatus = {
   mode: "hypertable" | "partitioned" | "table" | null;          // null: bootstrap did not run (database error)
   retention_h: number; compress_after_h: number | null;          // null outside TimescaleDB

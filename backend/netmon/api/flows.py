@@ -506,6 +506,14 @@ async def cloud_status(
     return await api_flows.status(rt, session, since, until)
 
 
+@router.get("/api/flows/cloud/records/status")
+async def cloud_records_status(_: Viewer, rt: RT, session: DB) -> dict:
+    """[1.10.0 search] The record store's mode, size, boundary and per-source usage."""
+    from netmon.aws.flowlogs import api_flows
+
+    return await api_flows.records_status(rt, session)
+
+
 @router.get("/api/flows/cloud/entities")
 async def cloud_entities(
     _: Viewer,

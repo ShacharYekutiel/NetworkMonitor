@@ -33,7 +33,7 @@ query, no ENI-id hunting, no per-scan cost. Every search runs on NetworkMonitor'
   recommended); no content; the cloud side only; AWS delivers with a few minutes' lag; NODATA / SKIPDATA windows are
   shown as missing data; records older than the retention can be filtered only by account, region, VPC, subnet, ENI,
   source and ACCEPT / REJECT (from the summaries), and the page marks that boundary; names need the AWS inventory.
-- **Upgrade:** migration `0047` adds the record table (empty) and the per-source switch (OFF). Nothing changes until
+- **Upgrade:** migration `0048` adds the record table (empty) and the per-source switch (OFF). Nothing changes until
   you turn storage on for a source.
 
 ## עברית
@@ -60,5 +60,5 @@ CloudWatch, בלי לחפש מזהי ENI ובלי עלות לכל סריקה. כ
 - **מגבלות גלויות בדף:** AWS סופר מנות בחלונות של דקה או 10 דקות (לא מנות בודדות; מומלץ חלון של דקה); אין תוכן; צד
   הענן בלבד; AWS מוסר באיחור של כמה דקות; חלונות NODATA / SKIPDATA מוצגים כנתונים חסרים; לפני זמן השמירה אפשר לסנן
   רק לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT / REJECT (מהסיכומים), והדף מסמן את הגבול; שמות דורשים את מלאי AWS.
-- **שדרוג:** ההגירה `0047` מוסיפה את טבלת הרשומות (ריקה) ואת המתג לכל מקור (כבוי). דבר אינו משתנה עד שמפעילים שמירה
+- **שדרוג:** ההגירה `0048` מוסיפה את טבלת הרשומות (ריקה) ואת המתג לכל מקור (כבוי). דבר אינו משתנה עד שמפעילים שמירה
   במקור.

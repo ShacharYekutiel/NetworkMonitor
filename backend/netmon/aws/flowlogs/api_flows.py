@@ -205,6 +205,54 @@ async def status(rt: Any, session: Any, since: str | None, until: str | None) ->
     return {"names": names.state, **out}
 
 
+async def records_status(rt: Any, session: Any) -> dict[str, Any]:
+    """[1.10.0 search] `FlowRecordsStatus` (viewer): the store's mode, size and boundary, and
+    per source whether it stores records and its usage (no bucket / prefix / log group)."""
+    from datetime import timedelta
+
+    from netmon.aws.flowlogs import rawstore
+    from netmon.aws.flowlogs import sources as srcs
+
+    cfg = await _cfg(session)
+    now = rt.clock.now()
+    st = rawstore.state_of(rt)
+    u = st.usage or {}
+    ret_h = rawstore.retention_h(cfg)
+    boundary = now - timedelta(hours=ret_h)
+    rows = await srcs.list_rows(session)
+    share = rawstore.approx_bytes(rows, u.get("table_bytes"), cfg, now)
+    out = []
+    for r in rows:
+        usage = rawstore.usage_out(r.get("stats"), cfg, now, approx_bytes=share[r["id"]])
+        first = rawstore.parse_time(usage["first_stored_at"])
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "raw_store": bool(r.get("raw_store")),
+                "records_from": iso(max(first, boundary)) if first is not None else None,
+                "deleted": False,
+                "usage": usage,
+            }
+        )
+    hyper = st.mode == "hypertable"
+    oldest = u.get("oldest_record_at")
+    return {
+        "mode": st.mode,
+        "retention_h": ret_h,
+        "compress_after_h": (
+            fls.num(cfg, "aws_flowlogs_raw_compress_after_hours") if hyper else None
+        ),
+        "compression": st.compression if hyper else None,
+        "table_bytes": u.get("table_bytes"),
+        "uncompressed_bytes": u.get("uncompressed_bytes"),
+        "measured_row_bytes": rawstore.measured_row_bytes(u),
+        "oldest_record_at": iso(oldest) if oldest is not None else None,
+        "boundary": iso(boundary),
+        "sources": out,
+    }
+
+
 async def entities(
     rt: Any, session: Any, kind: str, f: dict[str, Any], limit: int
 ) -> dict[str, Any]:

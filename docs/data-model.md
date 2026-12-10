@@ -10036,7 +10036,7 @@ here is behind `aws_flow_logs` (OFF by default) **and** the per-source `raw_stor
 | Column | Change |
 |---|---|
 | `raw_store` | **new** `boolean NOT NULL DEFAULT false` — keep this source's records in `aws_flow_records` for search. Not part of `source_hash` (no Test needed to toggle it); audited `aws_flowlog_source.raw_store_on` / `.raw_store_off` |
-| `stats` | gains the object `raw` (written only by the commit transaction under the row lock): `{"day": "2026-12-10" (UTC), "stored_today", "dropped_today", "stored_total", "dropped_total", "too_old_total", "errors_total", "first_stored_at", "last_stored_at", "days": {"2026-12-08": n, …}}` — `days` keeps the UTC days inside `aws_flowlogs_raw_retention_hours` + 1 day; a new UTC day resets `stored_today` / `dropped_today` |
+| `stats` | gains the object `raw` (written only by the commit transaction under the row lock): `{"day": "2026-12-10" (UTC), "stored_today", "dropped_today", "stored_total", "dropped_total", "too_old_total", "errors_total", "first_stored_at", "last_stored_at", "last_error_at", "days": {"2026-12-08": n, …}}` — `days` = rows stored per UTC day of the write, kept for the days inside `aws_flowlogs_raw_retention_hours` + 1 day; a new UTC day resets `stored_today` / `dropped_today` (the API shows 0 for them once `day` is not today); `last_error_at` = the last failed raw write (`raw_store_error` while it is within the last hour). The key is absent until a batch of a source with `raw_store` ON commits |
 | `health_reasons` | new values `limit:aws_flowlogs_raw_max_records_day` (while `dropped_today > 0`), `raw_store_error` (a raw write failed in the last hour) |
 
 ## [search] `aws_flow_records`
@@ -10049,7 +10049,7 @@ No primary key (append-only; see architecture § 15.2.22). Sequence `aws_flow_re
 | start_ts | timestamptz | NOT NULL — the record's `start` (partition / hypertable column) |
 | end_ts | timestamptz | NOT NULL — the record's `end` (`start` when absent) |
 | source_id | integer | NOT NULL — `aws_flowlog_sources.id` (no FK: a deleted source's records age out with the retention; answers show "(deleted source)") |
-| exporter_id | integer | NOT NULL — the cloud exporter (`flow_exporters`, `kind <> 'device'`) of the record's VPC × action, as the aggregates use; `NODATA` / `SKIPDATA` rows: that VPC's exporter when the batch has it, else the source's unresolved exporter |
+| exporter_id | integer | NOT NULL — the cloud exporter (`flow_exporters`, `kind <> 'device'`) of the record's VPC × action, as the aggregates use; `NODATA` / `SKIPDATA` rows: that VPC's accept exporter when it exists (this or an earlier batch; never created for a status row), else the source's unresolved accept exporter |
 | if_index | integer | NOT NULL DEFAULT 0 — the capturing ENI in `aws_flow_interfaces (cloud_key of exporter_id, if_index)`; 0 = no `interface-id` / ENI cap |
 | src_ip, dst_ip | inet | NULL only for `log_status <> 0` |
 | src_port, dst_port | integer | NOT NULL DEFAULT 0, `CHECK (… BETWEEN 0 AND 65535)` |
@@ -10199,9 +10199,10 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
 `plain 14 007 358 080` B (up to 18 676 477 440 before a day partition drops), `timescale 2 111 403 240` B
 (66 h × 25 B + 6 h × 340 B). 1M/day → plain 1 020 000 000 B, timescale 153 750 000 B.
 
-## [search] Migration `0047_aws_flow_records` (number confirmed at landing)
-- File `backend/netmon/migrations/versions/0047_aws_flow_records.py`, `revision = "0047"`, `down_revision = "0046"`
-  (`0046_aws_state_sensors`); tests find it by `PLACEHOLDER = "AWS-RAW"`.
+## [search] Migration `0048_aws_flow_records` (chain confirmed at landing)
+- File `backend/netmon/migrations/versions/0048_aws_flow_records.py`, `revision = "0048"`, `down_revision = "0047"`
+  (the infrastructure line's `0047_credential_accounts`; this migration was `0047` on `0046_aws_state_sensors` in the
+  first draft); tests find it by `PLACEHOLDER = "AWS-RAW"` and never assert the number.
 - **Upgrade** (plain DDL, idempotent, identical in both modes): `CREATE SEQUENCE IF NOT EXISTS aws_flow_records_id_seq
   AS bigint`; `CREATE TABLE IF NOT EXISTS aws_flow_records (…)` as a **plain table** with the CHECKs; the six indexes
   (`IF NOT EXISTS`); `ALTER TABLE aws_flowlog_sources ADD COLUMN IF NOT EXISTS raw_store boolean NOT NULL DEFAULT false`
@@ -10209,7 +10210,7 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
   so ingest and every view are unchanged. The run-time bootstrap (architecture § 15.2.22) converts the empty table to
   a hypertable or a partitioned table at the next start.
 - **Downgrade:** refused while `aws_flow_records` holds a row (`SELECT EXISTS (SELECT 1 FROM aws_flow_records)`) or a
-  source has `raw_store = true`, unless `NETMON_FORCE_DOWNGRADE=1` (the 0043 / 0045 / 0046 pattern): *"0047 downgrade
+  source has `raw_store = true`, unless `NETMON_FORCE_DOWNGRADE=1` (the 0043 / 0045 / 0046 pattern): *"0048 downgrade
   refused: N flow-log sources store records and the record store is not empty. Turn record storage off in Settings →
   AWS and wait for the retention, or set NETMON_FORCE_DOWNGRADE=1 to delete the stored records."* With the override (or
   nothing to keep): `DROP TABLE IF EXISTS aws_flow_records CASCADE` (partitions / chunks and Timescale jobs with it),
@@ -10218,6 +10219,6 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
 - **Lineage** (`netmon.db.migrate.LINEAGE_MARKERS`): `("aws_flow_records", "aws_flowlog_sources", "raw_store")` — a
   column the migration creates and only its downgrade removes (the table itself is re-created by the bootstrap in
   plain-PostgreSQL mode, so the column is the stable marker).
-- Upgrade 0046 → 0047 with flow-log data being ingested: sources, register, cursors, aggregates and every flows answer
+- Upgrade to 0048 with flow-log data being ingested: sources, register, cursors, aggregates and every flows answer
   unchanged (tested in both modes: `test_flowlogs_raw_migration.py`, the `test_flowlogs_query.py` goldens, the E2E
   upgrade job).

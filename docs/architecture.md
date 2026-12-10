@@ -6287,7 +6287,7 @@ migration's). An existing hypertable or partitioned parent is kept as it is (rel
 whatever the features) creates partitions for today and the next `aws_flowlogs_raw_partitions_ahead_days` days while
 `aws_flow_logs` is ON; the ingest path also ensures the partitions of a batch's days before the batch transaction
 (below). Each DDL statement runs in its own short transaction with `SET LOCAL lock_timeout = '5s'`; a timeout is
-retried at the next run (counted `raw_partition_retry`, WARNING). Dropping runs whatever the features (records must
+retried at the next run (counted per process in `StoreState.partition_retries`, WARNING). Dropping runs whatever the features (records must
 not outlive their retention because the feature was turned OFF).
 
 **The visible window is exactly the setting.** Physical deletion is coarse (a chunk, or a day partition: rows can
@@ -6311,8 +6311,10 @@ bytes per row (table size / rows) instead of the constants.
 
 **Usage counters.** Per source, in `aws_flowlog_sources.stats.raw` (written by the commit transaction, § 15.2.23):
 `day` (UTC date), `stored_today`, `dropped_today` (over budget), `stored_total`, `dropped_total`, `too_old_total`,
-`errors_total`, `first_stored_at`, `last_stored_at`, `days` (`{"2026-12-10": n, …}`, the days inside the retention + 1
-only). Globally, the collector's maintenance (every 5 min, and the retention loop when the feature is OFF) refreshes
+`errors_total`, `first_stored_at`, `last_stored_at`, `last_error_at` (the last failed raw write: drives
+`raw_store_error`), `days` (`{"2026-12-10": n, …}`, rows stored per UTC day **of the write**, the days inside the
+retention + 1 only). Globally, the bootstrap at start, the collector's maintenance (every 5 min) and the retention loop when the feature is
+OFF refresh
 `rawstore.usage(rt)`: `table_bytes` (`hypertable_size` / sum of `pg_total_relation_size` of the partitions),
 `uncompressed_bytes` (Timescale `hypertable_compression_stats`, else null), `oldest_record_at`, `rows_estimate`
 (`pg_class.reltuples` of the partitions / chunks); a source's `approx_bytes` = `table_bytes × its rows in the
@@ -6331,6 +6333,8 @@ retention (Σ days) / Σ over sources` (shown as "about").
   records; status items are excluded from `learn_addresses`, `to_flow_records` and everything else of today's path).
   Per item: `exporter_id` = the exporter its aggregate went to (status items: that exporter when the batch already has
   it, else the source's unresolved exporter, which always exists — a VPC seen only in NODATA lines creates no exporter);
+  status items' exporter is looked up read-only (an exporter of that VPC created by this or an earlier batch), never
+  created; their `if_index` likewise from an existing `aws_flow_interfaces` row, else 0;
   `if_index` = the captured ENI's index (0 = none / cap); `direction` = `normalize.direction(rec, addresses(X))`
   (1 = in = ingress at the ENI, 2 = out = egress, 0 = unknown; **unlike** the aggregates, unknown is kept as unknown);
   `counted` = the aggregates counted it (false for `twin_skipped`, `too_old`, status rows); `action` 1 accept /
@@ -6340,7 +6344,8 @@ retention (Σ days) / Σ over sources` (shown as "about").
   tail rows and before `_write_common`'s aggregates: `rawstore.write(session, source_row, rows, budget, now)`. It
   re-reads `raw_store` from the **locked** source row (turned OFF mid-poll → nothing stored); takes
   `allowed = budget − stored_today` (budget 0 = unlimited; a new UTC day resets `stored_today` / `dropped_today`);
-  writes the first `allowed` rows in batch order (objects oldest key time first, lines in order) with
+  writes the first `allowed` rows in batch order (objects oldest key time first, lines in order; a batch's
+  NODATA / SKIPDATA rows after its data records) with
   `copy_records_to_table` on the session's asyncpg connection (same transaction; columns listed explicitly; `id` from
   the sequence default), generated from the batch's `RawRecord` list in chunks of 10 000 so the batch is not copied
   in memory; counts the rest `dropped_today` / `dropped_total`. Rows whose `start_ts` is older than
@@ -6375,8 +6380,9 @@ Test already read, plus one bounded call for CloudWatch Logs):
 - **S3:** records per object = sample records × (object size / compressed bytes consumed by the 1 MiB `Range`
   read); objects per hour = objects of the newest listed partition page whose key time is within the hour before the
   newest key time; `records_per_day = records_per_object × objects_per_hour × 24`. `approximate: true` always;
-  `partial: true` when the source's scope has more accounts / regions than the one partition the Test lists (the
-  estimate then names the partition it measured).
+  `partial: true` when the Test listed more than one (account, region) pair (the estimate then names the
+  partition it measured). The sample counts every data line of the read (records, NODATA / SKIPDATA, unparseable),
+  not only the first 5000 the `sample` summary parses.
 - **CloudWatch Logs:** one extra `FilterLogEvents` window `[now − 15 min, now − 10 min)` (delivery lag), paged up to
   `aws_flowlogs_test_estimate_pages`; `records_per_day = events × 288`; cap reached → `lower_bound: true` ("at
   least").
@@ -6733,7 +6739,7 @@ visible on the page or the card).
   `test_flowlogs_rr.py` (pairing, orientation auto / forced, answered = Σ min, states order, spans, 10-minute windows,
   SYN, missing, pending at the right edge, the 3343 numbers exactly), `test_flowlogs_records_export.py` (direct
   truncation header, background kind, columns, formula guard, no secret column, audit row), `test_flowlogs_estimate.py`
-  (S3 / CWL estimate, partial, lower bound), `test_flowlogs_raw_migration.py` (upgrade from 0046 with existing flow-log
+  (S3 / CWL estimate, partial, lower bound), `test_flowlogs_raw_migration.py` (upgrade from the parent revision with existing flow-log
   data in both modes: sources, aggregates and `test_flowlogs_query.py` goldens unchanged; idempotent; downgrade refused
   with rows; forced downgrade; lineage marker), `test_flowlogs_feature_off.py` extended (OFF: no partition created, no
   raw row, new endpoints 409, retention still drops).
@@ -6751,7 +6757,7 @@ visible on the page or the card).
   560 replies (62%)", click → records of those minutes, all ACCEPT; missing-data band; TCP SYN markers; screenshots for
   the delivery page). **Unchanged and required green**: the OFF-is-today comparisons (feature OFF), `100-aws-flow-logs`
   (its filter steps rewritten to the bar, expected numbers unchanged), `101`, `54-flows`; an **upgrade** job: a
-  database at 0046 with ingested flow-log data → upgrade → charts and summaries equal before / after.
+  database at the parent revision (1.9.x + 0046 / 0047) with ingested flow-log data → upgrade → charts and summaries equal before / after.
 - CodeQL clean (the SQL builder is the area to watch: constant fragments only).
 
 #### 15.2.32 Contract points that needed a decision (recommendations built into this design)
@@ -6773,7 +6779,8 @@ visible on the page or the card).
    the preferences object; more would need a table (not in this release).
 8. **CloudWatch-style aliases** (`srcAddr`, `dstPort`, …) are accepted so "free text for CloudWatch users" works; the
    chips show the canonical names.
-9. **Migration number** `0047` on `0046` (confirm at landing; nothing depends on the number).
+9. **Migration number** `0048` on the infrastructure line's `0047_credential_accounts` (renumbered from `0047` on
+   `0046`; the chain is confirmed at landing; nothing depends on the number).
 
 #### 15.2.33 Task breakdown (milestones A, B, C)
 Interfaces between the tracks: api.md § 1.10.0 search (frozen by this document), data-model DDL and settings, the
@@ -6781,7 +6788,7 @@ pure-module signatures named above. Frontend starts in parallel on MSW handlers 
 milestone lands on `aws` only when green in full CI (both DB modes); the coordinator receives the SHA.
 
 **A — record store** (migration, ingest, settings, usage, Test estimate)
-- BACKEND A1: migration `0047_aws_flow_records` (data-model), `LINEAGE_MARKERS` entry, `raw_store` column in
+- BACKEND A1: migration `0048_aws_flow_records` (data-model), `LINEAGE_MARKERS` entry, `raw_store` column in
   models / `sources.py` / API (`FlowLogSourceIn.raw_store`, audit `raw_store_on|raw_store_off`).
 - BACKEND A2: `rawstore.py` (bootstrap / modes, partitions, policies, retention in the hourly loop, usage, `write`,
   `ensure_partitions`, `estimate`, `row_bytes`), runtime wiring after the flows bootstrap, `rt.flow_records_mode`.
