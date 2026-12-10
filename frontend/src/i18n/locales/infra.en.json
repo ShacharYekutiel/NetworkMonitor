@@ -2569,6 +2569,12 @@
       "byList": "capped by the list's limit of {{max}}",
       "raise": "Raise:",
       "follows": "The list’s limit follows the setting"
+    },
+    "sync": {
+      "new": "{{n}} new",
+      "missing": "{{n}} missing",
+      "next": "next sync {{when}}",
+      "nextSoon": "next sync at the next collection"
     }
   },
   "s6": {

@@ -6511,9 +6511,12 @@ type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n
   rules: unknown | null; exclude: unknown | null; template_rules: unknown; template_exclude: unknown;
   max_instances: number; missing_policy: "alert" | "warning" | "pause_after_days"; missing_days: number;
   sync_interval_s: number; last_sync_at: string | null; last_sync_result: Record<string, unknown> | null;
-  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number } };
+  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number;
+  new: number };                             // [ש5] additive: new = present and first seen by the latest sync
+  next_sync_at: string | null };             // [ש5] additive: last_sync_at + sync_interval_s; null = next collection
 type Instance = { id: number; key: string; label: string; attributes: Record<string, string | number | boolean>;
   present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
+  new: boolean;                              // [ש5] additive: present and first seen by the set's latest sync
   monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
 type ViewColumn = { field: string; title: L10n; address: boolean;
   unit: string | null;                       // ratified d0cbf51, additive (below)

@@ -118,7 +118,9 @@ export type InstanceSet = {
   capped: boolean;
   last_sync_at: string | null;
   last_sync_result: ({ capped?: number; limit_setting?: string } & Record<string, unknown>) | null;
-  counts: { present: number; missing: number; monitored: number; ignored: number };
+  counts: { present: number; missing: number; monitored: number; ignored: number; new?: number };
+  /** [ש5] last_sync_at + sync_interval_s; null = at the next collection */
+  next_sync_at?: string | null;
 };
 
 /** A set of the dry-run preview (api.md § [infra-F0] BindingPreview, 9d279d5 / bd18a18). Invariants:
