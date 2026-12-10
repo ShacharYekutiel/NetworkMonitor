@@ -1,6 +1,7 @@
 # Backlog — 1.9.1
 
-Fixes queued for the 1.9.1 patch release.
+Fixes queued for the 1.9.1 patch release. 1.9.1 shipped without § 5 and § 6; both landed on `aws` for
+1.10 (cherry-picks of fe34816f and 8cd5f3cc). § 2 (help next to settings) is 1.10 work on `aws` too.
 
 ## § 1 Ports: `next_run_at` skewed against `last_run_at` in `GET /api/devices/{id}/ports`
 
