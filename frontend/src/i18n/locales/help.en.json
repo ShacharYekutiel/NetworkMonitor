@@ -2,5 +2,52 @@
   "ui": {
     "button": "Help: {{label}}",
     "buttonBare": "Help"
+  },
+  "common": {
+    "secretClear": "Deletes the stored secret when you save; leave it unticked to keep it. A stored secret is never shown again."
+  },
+  "settings": {
+    "retention_days": "How long sensor measurements (charts, history, reports) are kept; older values are deleted automatically. Default {{default}} days, {{min}}–{{max}}. A longer history takes more database space.",
+    "event_retention_days": "How long the event log keeps status changes and alerts; older events are deleted automatically. Default {{default}} days, {{min}}–{{max}}.",
+    "default_interval_s": "The check interval a new sensor gets when it is created without one (by hand, by a template or by discovery), in seconds. Default {{default}}, {{min}}–{{max}}. Existing sensors keep their interval.",
+    "default_language": "The language of the login page and of the notifications (email, Telegram, webhooks). Each user still chooses the language of their own screens. Default: English.",
+    "public_base_url": "The address users open NetworkMonitor at, for example https://netmon.example.org; notifications link to the device or alert through it. Empty (the default): notifications carry no links.",
+    "timezone": "The time zone of weekly maintenance windows and of the times written in notifications. Until it is set: UTC.",
+    "topology_refresh_min": "How often each device's LLDP / CDP neighbours are read for the topology map, in minutes. Default {{default}}, {{min}}–{{max}}; 0 turns the automatic refresh off (a manual refresh still works).",
+    "port_inventory_min": "How often each switch's ports are read (interfaces, VLANs, MAC table, PoE) together with ARP from routers, in minutes. Default {{default}}, {{min}}–{{max}}; 0 stops the automatic reads (Refresh on the Ports tab still works).",
+    "uplink_mac_threshold": "A port that sees more MAC addresses than this counts as an uplink (another switch or access point behind it). Default {{default}}, {{min}}–{{max}}; raise it when ports with many hosts (a hypervisor) are taken for uplinks.",
+    "port_mac_retention_days": "How long a MAC or IP address that is no longer seen on a port stays in its history and in MAC search, in days. Default {{default}}, {{min}}–{{max}}.",
+    "reverse_dns": "Looks up the host name (PTR record) of each IP address learned from ARP and shows it next to the address. On by default; turn it off when the DNS server has no reverse zones or answers slowly.",
+    "sensor_event_debounce_enabled": "A status change is written to the event log only once it held for the checks below, so a single blip leaves no row. On by default; the sensor's status and its alerts are not delayed by it.",
+    "sensor_event_debounce_polls": "How many further checks must confirm a change before it is written to the event log. Default {{default}}, {{min}}–{{max}}; more checks hide longer blips, and the row appears later.",
+    "sensor_event_debounce_min_s": "A change must also hold at least this long before it is written, in seconds. Default {{default}}, {{min}}–{{max}}; 0 means only the number of checks counts.",
+    "sensor_event_flap_enabled": "A sensor that keeps changing status gets one “flapping” event that counts its changes, instead of a row for every change. On by default.",
+    "flap_threshold": "How many status changes within the window make a sensor flapping. Default {{default}}, {{min}}–{{max}}. Port flapping alerts use the same definition.",
+    "flap_window_min": "The time window in which the changes are counted, in minutes. Default {{default}}, {{min}}–{{max}}.",
+    "flap_quiet_min": "A flapping sensor counts as stable again after this many minutes without a change. Default {{default}}, {{min}}–{{max}}.",
+    "importantCriterion": {
+      "uplink": "Uplinks count as important: LLDP / CDP shows a switch, router or access point behind the port, or it sees more MACs than the uplink threshold. On by default.",
+      "lag": "Link aggregation groups and their member ports count as important. On by default.",
+      "trunk": "Ports in trunk mode, carrying several tagged VLANs, count as important. On by default.",
+      "irf": "The stacking ports of an HPE Comware IRF stack count as important. On by default.",
+      "critical_sensor": "The meaning before the upgrade: a port whose interface sensor has impact critical counts as important for link-down alerts. Off on new installations; after a template was applied to all ports it can make every port important."
+    },
+    "important_port_description_pattern": "A regular expression on the port description (ifAlias): matching ports are important, for example uplink|server. Not case-sensitive, at most {{max}} characters, no backreferences or lookaround; empty (the default) turns it off.",
+    "important_port_auto_sensor": "When a port is marked important in its port card, its interface sensor is created at once with impact critical; removing the mark deletes that sensor after you confirm. On by default; off: the mark only changes the alerts.",
+    "session_max_age_h": "A login ends after this many hours even while it is in use, and the user signs in again. Default {{default}}, {{min}}–{{max}}; Active Directory, Kerberos and Microsoft sign-ins have a shorter fixed limit.",
+    "login_ip_max_failures": "Failed password logins from one address in the window named in the label, across all user names, after which new logins from that address wait. Default {{default}}, up to {{max}}; 0 turns it off. Users already signed in are not affected.",
+    "login_user_slowdown_after": "Failed logins for one user name, from any address, after which each further attempt is slowed down for a while. Default {{default}}, up to {{max}}; 0 turns it off. It never locks the account: the right password still signs in.",
+    "egress_allow_loopback": "Lets HTTP sensors, webhooks, Teams, the mail server, Active Directory, SIEM targets and the Telegram API reach this server itself (127.0.0.1, localhost). Off by default; turn it on only when one of them runs on the NetworkMonitor server.",
+    "frame_ancestors": "Other sites that may show NetworkMonitor inside a frame, one origin per line (scheme and host, optional port), at most {{max}}. Empty (the default, recommended): only NetworkMonitor itself; needed only for a wall screen page that embeds the NOC view."
+  },
+  "smtp": {
+    "host": "Host name or IP address of the mail server that NetworkMonitor sends its email through.",
+    "port": "The mail server's port: usually 587 with STARTTLS, 465 with SSL/TLS, 25 without encryption.",
+    "security": "How the connection to the mail server is encrypted: STARTTLS upgrades a plain connection, SSL/TLS is encrypted from the start, None sends in clear text (only inside a trusted network).",
+    "username": "The account NetworkMonitor signs in to the mail server with. Empty when the server accepts mail without signing in.",
+    "password": "The password of that account. Stored encrypted and never shown again; leave the field empty to keep the stored one.",
+    "fromAddress": "The sender address of the notifications. Many mail servers accept only an address that belongs to the account signed in.",
+    "fromName": "The sender name the recipients see in their inbox.",
+    "testTo": "An address to send a test email to, using the saved settings: save your changes first."
   }
 }

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { SnmpCredentials } from '../api/types';
 import type { SnmpFormState } from '../lib/snmp';
-import { Checkbox, Field, Input, Select } from './ui';
+import { Checkbox, Field, Input, Select, type HelpSpec } from './ui';
 
 /**
  * The SNMP credential fields (no inherit choice, no submit logic): used for the manual mode of
@@ -166,6 +166,7 @@ export function SecretField({
   emptyHint,
   error,
   testId,
+  help,
 }: {
   label: string;
   value: string;
@@ -179,12 +180,15 @@ export function SecretField({
   /** [1.8.1] shown instead of the hint, the field highlighted (e.g. 422 secret_required) */
   error?: string;
   testId?: string;
+  /** [help] the (i) of the secret (the clear box has the shared help.common.secretClear) */
+  help?: HelpSpec;
 }) {
   const { t } = useTranslation();
   return (
     <div className={className}>
       <Field
         label={label}
+        help={help}
         hint={
           error ? (
             <span className="text-status-down">{error}</span>
@@ -209,7 +213,12 @@ export function SecretField({
       </Field>
       {isSet && (
         <span className="mt-1 block">
-          <Checkbox label={t('secret.clear')} checked={clear} onChange={onClear} />
+          <Checkbox
+            label={t('secret.clear')}
+            checked={clear}
+            onChange={onClear}
+            help={help ? 'help.common.secretClear' : undefined}
+          />
         </span>
       )}
     </div>

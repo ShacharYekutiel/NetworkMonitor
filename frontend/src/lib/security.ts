@@ -24,6 +24,9 @@ function intIn(v: string, min: number, max: number): boolean {
   return n >= min && n <= max;
 }
 
+/** [help] at most this many frame ancestors (the schema's max_length) */
+export const FRAME_ANCESTORS_MAX = 20;
+
 export function securitySettingsErrors(form: {
   maxAge: string;
   ipCap: string;
@@ -41,6 +44,6 @@ export function securitySettingsErrors(form: {
     maxAge: !intIn(form.maxAge, 1, 720),
     ipCap: !intIn(form.ipCap, 0, 10000),
     userSlow: form.userSlow !== undefined && !intIn(form.userSlow, 0, 1000),
-    ancestors: parsed.invalid.length > 0 || parsed.origins.length > 20,
+    ancestors: parsed.invalid.length > 0 || parsed.origins.length > FRAME_ANCESTORS_MAX,
   };
 }
