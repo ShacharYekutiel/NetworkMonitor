@@ -153,6 +153,44 @@ describe('[1.10.0] Flows page: cloud scope', () => {
     expect(await screen.findByText('Exporters')).toBeInTheDocument();
   });
 
+  it('the banner: a source health reason reads in words (no raw limit: code); the status range covers the anchored minute', async () => {
+    const calls = setup(
+      { aws_flow_logs: true },
+      {},
+      {
+        ...cloudStatus,
+        degraded: [
+          {
+            source_id: 1,
+            source_name: 'central-logs',
+            code: 'too_large',
+            count: 1,
+            since: '2026-12-09T02:00:00Z',
+            setting: 'aws_flowlogs_max_object_mb',
+          },
+          {
+            source_id: 1,
+            source_name: 'central-logs',
+            code: 'limit:aws_flowlogs_max_object_mb',
+            count: null,
+            since: null,
+            setting: 'aws_flowlogs_max_object_mb',
+          },
+        ],
+      },
+    );
+    page();
+    const deg = await screen.findByTestId('cloud-degraded');
+    const limit = deg.querySelector('[data-code="limit:aws_flowlogs_max_object_mb"]')!;
+    expect(limit.textContent).toContain('Source central-logs:');
+    expect(limit.textContent).not.toContain('limit:aws_flowlogs_max_object_mb');
+    expect(deg.querySelector('[data-code="too_large"]')!.textContent).toContain('central-logs');
+    // the banner's counters are per hour: its query ends one minute after the page's anchored range
+    const st = calls.find((c) => pathOf(c.url) === '/api/flows/cloud/status')!;
+    const tq = calls.find((c) => pathOf(c.url) === '/api/flows/top/talkers')!;
+    expect(Date.parse(queryOf(st.url).until!) - Date.parse(queryOf(tq.url).until!)).toBe(60_000);
+  });
+
   it('ENI interface traffic and the names-partial hint', async () => {
     const calls = setup(
       { aws_flow_logs: true },

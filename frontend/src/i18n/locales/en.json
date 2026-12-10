@@ -7194,7 +7194,8 @@
         "conv_too_old": "{{n}} conversations were older than their retention (source {{source}}).",
         "changed_after_read": "{{n}} objects changed after they were read (source {{source}}).",
         "other": "Source {{source}}: {{code}} {{n}}"
-      }
+      },
+      "reason": "Source {{source}}: {{reason}}"
     }
   }
 }

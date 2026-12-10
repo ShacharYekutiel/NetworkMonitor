@@ -40,8 +40,9 @@ import {
   normalizeFlowsCloud,
   setCloudFilter,
   type CloudFilters,
+  statusRange,
 } from '../../lib/flowLogs';
-import { HealthChip } from '../aws/FlowLogParts';
+import { HealthChip, useReasonText } from '../aws/FlowLogParts';
 import { Banner } from '../kit';
 import {
   Card,
@@ -253,6 +254,7 @@ function CloudNotices({
   names: FlowNames | undefined;
 }) {
   const { t } = useTranslation();
+  const reasonText = useReasonText();
   const { isAdmin } = useAuth();
   return (
     <>
@@ -274,12 +276,19 @@ function CloudNotices({
           <span className="block" data-testid="cloud-degraded">
             {degraded.map((d, i) => (
               <span key={`${d.source_id}-${d.code}-${i}`} className="block" data-code={d.code}>
-                {t([`awsFlow.degraded.code.${d.code}`, 'awsFlow.degraded.code.other'], {
-                  count: d.count ?? 0,
-                  n: d.count === null ? '' : formatCount(d.count),
-                  source: d.source_name,
-                  code: d.code,
-                })}
+                {d.count === null
+                  ? // a health reason of the source (limit:<setting>, failed_objects:<code>, …): the
+                    // same words as on Settings › AWS, never the raw code
+                    t('awsFlow.degraded.reason', {
+                      source: d.source_name,
+                      reason: reasonText(d.code),
+                    })
+                  : t([`awsFlow.degraded.code.${d.code}`, 'awsFlow.degraded.code.other'], {
+                      count: d.count,
+                      n: formatCount(d.count),
+                      source: d.source_name,
+                      code: d.code,
+                    })}
                 {d.setting && (
                   <>
                     {' '}
@@ -750,8 +759,8 @@ function CloudInterfacesView({
 function CloudStatusView({ range }: { range: Range }) {
   const { t } = useTranslation();
   const q = useQuery({
-    queryKey: qkFlowLogs.cloudStatus(range),
-    queryFn: () => endpointsFlowLogs.cloudStatus(range),
+    queryKey: qkFlowLogs.cloudStatus(statusRange(range)),
+    queryFn: () => endpointsFlowLogs.cloudStatus(statusRange(range)),
     refetchInterval: 30_000,
   });
   const s = q.data;
@@ -831,8 +840,8 @@ export function CloudFlowsView({
 }) {
   const [filters, setFilters] = useState<CloudFilters>({});
   const status = useQuery({
-    queryKey: qkFlowLogs.cloudStatus(range),
-    queryFn: () => endpointsFlowLogs.cloudStatus(range),
+    queryKey: qkFlowLogs.cloudStatus(statusRange(range)),
+    queryFn: () => endpointsFlowLogs.cloudStatus(statusRange(range)),
     placeholderData: keepPreviousData,
   });
   const base: CloudFlowQuery = {
