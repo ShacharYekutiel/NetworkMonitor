@@ -8,7 +8,7 @@
 // delay 0) to its own webhook path + Telegram (+ email when the SMTP sink runs). Other specs' global rules are
 // disabled while this spec runs.
 import { expect, test } from '@playwright/test';
-import { apiAs, defaultGroupId, loginViaApi, type Api } from '../lib/helpers';
+import { apiAs, defaultGroupId, loginViaApi, type Api, lbl } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { T } from '../lib/lab2b2';
 import {
@@ -366,7 +366,7 @@ test('12 rule delay before the window: message at delay + W; rule form "after 90
   await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: 'Add rule' }).first().click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Delay (s)').fill('60');
+  await dlg.getByLabel(lbl('Delay (s)')).fill('60');
   await expect(dlg.getByTestId('rule-grouping-sentence')).toContainText('First message about a device: after 90 s (delay 60 s + window 30 s)');
   await expect(dlg.getByTestId('rule-grouping-mode')).toHaveValue('');
   await expect(dlg.getByTestId('rule-grouping-mode').locator('option').first()).toHaveText('Default (global: Wait)');

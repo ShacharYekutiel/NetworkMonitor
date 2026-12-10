@@ -16,6 +16,19 @@ export const MIN_INTERVAL = 10;
 
 /** A unique name for a test object. node:crypto, not Math.random: some names end up next to
  * credentials (CodeQL "insecure randomness"). */
+/**
+ * [help] A label lookup that finds the field, not its (i) help button: the help button's accessible name is
+ * "Help: <label>" ("עזרה: …"), which a non-exact `getByLabel('X')` (substring) also matches. Anchored at the
+ * start of the label, case-insensitive like Playwright's own non-exact match; a RegExp keeps its alternatives.
+ */
+export function lbl(text: string | RegExp): RegExp {
+  if (typeof text !== 'string') {
+    const src = text.source.startsWith('^') ? text.source : `^(?:${text.source})`;
+    return new RegExp(src, text.flags.includes('i') ? text.flags : `${text.flags}i`);
+  }
+  return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+}
+
 export function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}${randomInt(1000)}`;
 }

@@ -832,6 +832,7 @@
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
     "new_mac": "התקנים חדשים",
+    "aws_tgw_attachment": "חיבור Transit Gateway ב־AWS",
     "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
     "ssh_query": "שאילתת SSH",
     "exporter": "Prometheus exporter",
@@ -861,6 +862,7 @@
     "status_code": "קוד סטטוס",
     "ssl_days_left": "ימים לתפוגת התעודה",
     "connect_time_ms": "זמן התחברות",
+    "available": "זמין",
     "resolve_time_ms": "זמן פענוח",
     "value": "ערך",
     "disk_used_pct": "ניצול דיסק",
@@ -899,6 +901,11 @@
       "verify_tls": "אימות תעודת TLS",
       "follow_redirects": "מעקב אחר הפניות",
       "headers": "כותרות הבקשה"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "חשבון AWS ‏(12 ספרות)",
+      "attachment_id": "מזהה החיבור (tgw-attach-…)",
+      "region": "אזור (רשות)"
     },
     "tcp_port": {
       "port": "פורט",
@@ -6859,7 +6866,10 @@
       "max_session": "משך הסשן המרבי של התפקיד חייב להיות שעה לפחות.",
       "vpc_endpoint_or_proxy": "אפשר גישה ל-{{host}} דרך הפרוקסי, או הוסף נקודת קצה VPC מסוג interface עבור {{service}} והזן אותה תחת \"עקיפות של נקודות קצה\" בתור ({{service}}, {{region}}).",
       "cn_not_source_identity_safe": "ה-CN ‏{{cert_cn}} מכיל תווים שזהות מקור (source identity) אינה יכולה לשאת. עדיף CN שמורכב מאותיות, ספרות ו-. - _ @.",
-      "model_access": "הפעל גישה למודל הזה במסוף Bedrock באזור {{region}} ‏(Bedrock ← Model access) עבור החשבון {{account}}."
+      "model_access": "הפעל גישה למודל הזה במסוף Bedrock באזור {{region}} ‏(Bedrock ← Model access) עבור החשבון {{account}}.",
+      "tls_corporate_ca": "האישור שהוצג עבור {{host}} אינו מהימן: פרוקסי או חומת אש שבודקים תעבורת TLS חותמים מחדש את ה-HTTPS ברשות אישורים (CA) ארגונית. יש לשים את אישור ה-CA הבסיסי (PEM / ‎.crt) בתיקייה deploy/certs (הקונטיינר קורא אותה מ-‎/etc/netmon/certs) או לציין את הקובץ ב-NETMON_EXTRA_CA_FILE, ולהפעיל מחדש את NetworkMonitor; ב-Windows ללא Docker, רשות אישורים שנמצאת במאגר האישורים של Windows כבר מהימנה.",
+      "dns_resolve": "השם {{host}} אינו מתורגם לכתובת בשרת של NetworkMonitor: יש לבדוק את שרתי ה-DNS שלו (ב-Docker, ה-DNS של הקונטיינר), או לגשת ל-AWS דרך הפרוקסי, שמתרגם שמות בעצמו.",
+      "network_timeout": "{{host}} לא ענה בזמן: ייתכן שחומת אש חוסמת HTTPS יוצא (פורט 443) אליו; יש לאפשר אותו, או להגדיר פרוקסי תחת \"פרוקסי\"."
     },
     "reentry": {
       "title": "כתובת נקודת קצה השתנתה: יש להזין שוב את פרטי ההזדהות השמורים",
@@ -7049,7 +7059,9 @@
       "describe_denied": "NetworkMonitor אינו רשאי לקרוא ל-DescribeFlowLogs (אופציונלי): הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות.",
       "format_mismatch": "שורת הכותרת של הקובץ שונה מהפורמט של יומן הזרימה; נעשה שימוש בשורת הכותרת.",
       "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור.",
-      "parquet_unsupported": "קובצי Parquet מדולגים (אינם נתמכים)."
+      "parquet_unsupported": "קובצי Parquet מדולגים (אינם נתמכים).",
+      "describe_error": "הקריאה ל-DescribeFlowLogs (אופציונלית) לא הצליחה: הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות, וה-VPC מהרשומות. הסיבה מופיעה בשלב שלמעלה.",
+      "format_vpc_id": "ברשומות אין vpc-id: רשומות של יומני תת-רשת / ENI ישויכו ל-„VPC לא ידוע”, אלא אם המלאי מכיר את ה-ENI."
     },
     "hint": {
       "describe_flow_logs_optional": "אופציונלי: בלי ec2:DescribeFlowLogs הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות, וה-VPC מהרשומות.",
@@ -7072,7 +7084,8 @@
       "format_fields": "מספר השדות שונה מרשימת השדות: יש להזין את הפורמט של יומן הזרימה.",
       "format_vpc_id": "ברשומות אין vpc-id: יש להוסיף vpc-id ו-subnet-id לפורמט המותאם של יומן הזרימה, אחרת רשומות של יומני תת-רשת / ENI ישויכו ל-„VPC לא ידוע”.",
       "parquet_unsupported": "קובצי Parquet אינם נתמכים: יש ליצור יומן זרימה בפורמט טקסט.",
-      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור ({{lookback_h}} שעות)."
+      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור ({{lookback_h}} שעות).",
+      "clock_skew": "שעון השרת שונה מהשעה של AWS ב-{{skew_s}} שניות; קריאה מ-CloudWatch Logs דורשת הפרש של פחות מ-{{limit_s}} שניות (cwl_safety_s / 2). יש לסנכרן את השעון (NTP)."
     },
     "detected": {
       "title": "זוהה",
@@ -7369,7 +7382,262 @@
         "conv_too_old": "{{n}} שיחות היו ישנות מתקופת השמירה שלהן (מקור {{source}}).",
         "changed_after_read": "{{n}} אובייקטים השתנו אחרי שנקראו (מקור {{source}}).",
         "other": "מקור {{source}}: {{code}} {{n}}"
+      },
+      "reason": "מקור {{source}}: {{reason}}"
+    }
+  },
+  "awsInventory": {
+    "title": "מלאי AWS",
+    "intro": "חשבונות AWS שהמשאבים שלהם (VPC, רשתות משנה, מכונות ועוד) נקראים למלאי ולמפת הענן. קריאה בלבד מול AWS.",
+    "allRegions": "כל האזורים המופעלים",
+    "health": {
+      "ok": "תקין",
+      "errors": "שגיאות",
+      "never": "טרם רוענן",
+      "running": "מתבצע רענון",
+      "queued": "ממתין בתור",
+      "disabled": "מושבת"
+    },
+    "col": {
+      "name": "שם",
+      "accountId": "Account ID",
+      "regions": "אזורים",
+      "enabled": "מופעל",
+      "lastRefresh": "רענון אחרון",
+      "status": "מצב"
+    },
+    "accounts": {
+      "add": "הוספת חשבון",
+      "empty": "עדיין אין חשבונות AWS. הוסיפו חשבון כדי להתחיל לקרוא את המלאי שלו.",
+      "deleteConfirm": "למחוק את החשבון \"{{name}}\"? המלאי שלו לא ירוענן עוד."
+    },
+    "refresh": {
+      "all": "רענון הכול עכשיו",
+      "now": "רענון עכשיו",
+      "started": "הרענון התחיל.",
+      "notStarted": "אין מה לרענן כרגע (החשבון מושבת או כבר ממתין בתור).",
+      "running": "רענון כבר מתבצע. נסו שוב כשיסתיים.",
+      "inProgress": "מתבצע רענון; המצב מתעדכן כל 10 שניות."
+    },
+    "details": {
+      "truncated": "הרשימה נעצרה במגבלה:"
+    },
+    "accountError": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון AWS אחר ({{account}}, צפוי {{expected}}).",
+      "aws_connection_unconfigured": "חיבור ה-AWS אינו מוגדר. השלימו אותו בחיבורי AWS המשותפים.",
+      "network": "לא ניתן להגיע ל-AWS (שגיאת רשת). בדקו את ה-proxy ואת נקודות הקצה.",
+      "timeout": "AWS לא ענה בזמן.",
+      "other": "הרענון של החשבון הזה נכשל."
+    },
+    "form": {
+      "titleNew": "הוספת חשבון AWS",
+      "titleEdit": "עריכת החשבון \"{{name}}\"",
+      "create": "הוספת חשבון",
+      "accountId": "Account ID",
+      "accountIdHint": "12 ספרות",
+      "name": "שם",
+      "service": "AWS",
+      "regions": "אזורים",
+      "regionsHint": "קודי אזורים מופרדים בפסיקים או בשורות, למשל eu-west-1, us-east-1",
+      "allRegions": "כל האזורים המופעלים",
+      "allRegionsHint": "כל אזור שמופעל בחשבון נקרא; הרשימה אינה בשימוש.",
+      "enabled": "מופעל",
+      "externalIdSet": "מוגדר",
+      "externalIdCleared": "יימחק",
+      "externalIdKeep": "השאירו ריק כדי לשמור על ה-ExternalId הקיים; הקלידו ערך חדש כדי להחליף אותו.",
+      "externalIdHint": "רשות; נדרש רק אם מדיניות האמון של התפקיד דורשת אותו.",
+      "externalIdClear": "מחיקת ה-ExternalId השמור"
+    },
+    "err": {
+      "accountId": "Account ID הוא בדיוק 12 ספרות.",
+      "name": "נדרש שם (1–128 תווים).",
+      "regionsRequired": "הזינו לפחות אזור אחד, או בחרו בכל האזורים המופעלים.",
+      "region": "קוד אזור לא תקין (למשל eu-west-1).",
+      "duplicate": "כבר קיים חשבון עם Account ID זה.",
+      "tagKey": "כל מפתח תגית הוא 1–128 אותיות, ספרות, רווחים או ‎_ . : / = + - @‎.",
+      "tagKeysMax": "לכל היותר {{max}} מפתחות תגית."
+    },
+    "limits": {
+      "title": "מגבלות",
+      "intro": "מגבלות כלליות של מלאי AWS. הגעה למגבלה נרשמת במצב האזור; שום דבר אינו נזרק בשקט.",
+      "range": "טווח {{min}}–{{max}} · ברירת מחדל {{def}}",
+      "zeroUnlimited": "0 = ללא מגבלה",
+      "tagKeys": "מפתחות תגית לשמירה",
+      "tagKeysHint": "מפתח תגית AWS אחד בכל שורה (לכל היותר {{max}}); התגיות האלה נשמרות עם כל משאב."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "מרווח רענון (דקות)",
+        "reason": "באיזו תדירות נקרא כל חשבון מופעל."
+      },
+      "aws_change_retention_days": {
+        "label": "היסטוריית שינויים (ימים)",
+        "reason": "כמה זמן נשמרים השינויים שזוהו."
+      },
+      "aws_deleted_keep_days": {
+        "label": "שמירת משאבים שנמחקו (ימים)",
+        "reason": "כמה זמן משאב שנעלם מ-AWS נשאר מוצג כמחוק."
+      },
+      "aws_inventory_max_pages": {
+        "label": "מקסימום עמודים לקריאה",
+        "reason": "עוצר קריאת רשימה בודדת אחרי מספר עמודים זה (מסומנת כקטועה)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "קריאות במקביל",
+        "reason": "קריאות AWS שרצות בו-זמנית; הקטינו אם AWS מגביל את הקצב."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "גודל משאב מרבי (KB)",
+        "reason": "רשומות משאב גדולות יותר נשמרות מקוצרות."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "עמוד תשובה מרבי (MB)",
+        "reason": "מגן על הזיכרון מפני תשובות AWS גדולות במיוחד."
       }
+    },
+    "test": {
+      "button": "בדיקה",
+      "title": "בדיקת החשבון \"{{name}}\"",
+      "intro": "קורא את החשבון עם הערכים השמורים: פרטי גישה, זהות, האזורים וקריאת EC2 לקריאה בלבד בכל אזור, ואז בודק את ההרשאות שהמלאי צריך. דבר אינו משתנה ב-AWS.",
+      "ok": "ניתן לקרוא את החשבון.",
+      "okWarnings": "ניתן לקרוא את החשבון, עם האזהרות שלמעלה.",
+      "identity": "זהות",
+      "regions": "אזורים שנבדקו",
+      "step": {
+        "account": "מזהה חשבון",
+        "regions": "אזורים",
+        "ec2": "EC2 ב-{{region}}",
+        "permissions": "הרשאות"
+      }
+    },
+    "warning": {
+      "missing": "הרשאה חסרה:"
+    },
+    "testError": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון AWS אחר ממזהה החשבון של חשבון זה.",
+      "regions_not_enabled": "חלק מהאזורים אינם מופעלים בחשבון (או אינם קיימים).",
+      "aws_ec2_access_denied": "AWS סירב לקריאת EC2 לקריאה בלבד: לזהות חסרות ההרשאות של מדיניות ה-IAM הצפויה.",
+      "aws_network": "לא ניתן להגיע ל-AWS (שגיאת רשת). בדקו את ה-proxy ואת נקודות הקצה.",
+      "aws_connection_unconfigured": "חיבור ה-AWS אינו מוגדר. השלימו אותו בחיבורי AWS המשותפים.",
+      "validation_error": "חלק מהערכים אינם תקינים; תקנו אותם ובדקו שוב.",
+      "aws_ec2_throttle": "AWS האט את קריאות ה-EC2 ‏(RequestLimitExceeded). בדקו שוב בעוד דקה; לרענון, הקטינו את \"קריאות מקבילות\".",
+      "aws_invalid_response": "AWS החזיר תשובה שאינה תשובת EC2 תקינה (אולי דף של proxy). בדקו את ה-proxy ואת נקודת הקצה של EC2.",
+      "other": "הבדיקה של החשבון הזה נכשלה."
+    },
+    "hint": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון {{got}}, אבל מזהה החשבון כאן הוא {{account}}. תקנו את מזהה החשבון, או בחרו את החיבור / התפקיד של החשבון {{account}}.",
+      "regions_not_enabled": "האזורים האלה אינם מופעלים בחשבון: {{regions}}. הפעילו אותם במסוף AWS (Account → AWS Regions) או הסירו אותם מהרשימה.",
+      "missing_action": "לזהות {{role_arn}} חסרה ההרשאה {{action}}. הוסיפו אותה למדיניות ההרשאות שלה (ראו מדיניות IAM צפויה).",
+      "ec2_refused": "AWS סירב ל-{{action}} ({{aws_code}}) עבור {{role_arn}}. בדקו את מדיניות ההרשאות שלה ואת מדיניות השירות (SCP) של הארגון."
+    },
+    "lastTest": {
+      "summary": "בדיקה אחרונה: {{result}} · {{time}} · {{by}}",
+      "ok": "תקין",
+      "failed": "נכשלה ({{code}})",
+      "missing": "הרשאות חסרות:"
+    },
+    "policy": {
+      "title": "מדיניות IAM צפויה",
+      "intro": "הרשאות הקריאה בלבד שהמלאי צריך, עבור הזהות שקוראת כל חשבון (התפקיד, או זהות החיבור). השוו עם IAM או העתיקו.",
+      "identityPolicy": "מדיניות ההרשאות של הזהות הקוראת"
+    }
+  },
+  "cloud": {
+    "menu": "ענן",
+    "title": "ענן",
+    "subtitle": "חשבונות AWS, רשתות VPC ומה שבתוכן, כפי שנקראו במלאי.",
+    "tab": {
+      "map": "מפה",
+      "resources": "משאבים",
+      "changes": "שינויים"
+    },
+    "filter": {
+      "account": "חשבון",
+      "allAccounts": "כל החשבונות",
+      "region": "אזור",
+      "allRegions": "כל האזורים",
+      "allVpcs": "כל רשתות ה-VPC",
+      "type": "סוג",
+      "allTypes": "כל הסוגים",
+      "search": "חיפוש",
+      "searchHint": "שם, מזהה או CIDR",
+      "includeDeleted": "כולל משאבים שנמחקו",
+      "kind": "שינוי",
+      "allKinds": "כל השינויים"
+    },
+    "stale": {
+      "title": "ייתכן שחלק מהמלאי אינו עדכני",
+      "line": "הרענון האחרון של {{region}} לא הצליח לקרוא הכול; ייתכן שהחלק הזה אינו עדכני."
+    },
+    "empty": {
+      "title": "אין עדיין מלאי",
+      "text": "אין עדיין מלאי — הוסיפו חשבון בהגדרות ← AWS.",
+      "action": "פתיחת הגדרות ← AWS"
+    },
+    "map": {
+      "hint": "לחיצה על VPC מציגה או מסתירה את ממשקי הרשת שלו; לחיצה על כל רכיב אחר פותחת את פרטיו.",
+      "collapseAll": "כיווץ כל רשתות ה-VPC",
+      "details": "פרטים",
+      "noMatch": "אין במלאי דבר שמתאים למסננים האלה.",
+      "list": "כל הרכיבים כרשימה ({{count}})",
+      "chartLabel": "מפת ענן עם {{count}} רכיבים",
+      "enis_one": "ENI אחד",
+      "enis_two": "{{count}} ENI",
+      "enis_other": "{{count}} ENI"
+    },
+    "nodeType": {
+      "account": "חשבון",
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "route_table": "טבלת ניתוב",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "חיבור TGW",
+      "eni": "ממשק רשת (ENI)",
+      "instance": "מכונת EC2",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "אינטרנט",
+      "external": "מחוץ למלאי"
+    },
+    "kind": {
+      "created": "נוצר",
+      "updated": "עודכן",
+      "deleted": "נמחק"
+    },
+    "changes": {
+      "empty": "לא נרשמו שינויים.",
+      "loadMore": "טעינת עוד",
+      "more": "ועוד {{count}}"
+    },
+    "resources": {
+      "empty": "אין משאבים מתאימים."
+    },
+    "panel": {
+      "title": "משאב",
+      "details": "פרטים",
+      "children": "מכיל",
+      "noChildren": "אין דבר תחת המשאב הזה.",
+      "changes": "שינויים אחרונים",
+      "noChanges": "לא נרשמו שינויים."
+    },
+    "field": {
+      "type": "סוג",
+      "resourceId": "מזהה",
+      "name": "שם",
+      "nameId": "שם / מזהה",
+      "state": "מצב",
+      "account": "חשבון",
+      "region": "אזור",
+      "where": "חשבון · אזור",
+      "parent": "בתוך",
+      "cidrs": "טווחי CIDR",
+      "firstSeen": "נראה לראשונה",
+      "lastSeen": "נראה לאחרונה",
+      "deletedAt": "נמחק"
     }
   }
 }

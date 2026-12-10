@@ -44,6 +44,7 @@ import {
 } from '../ui';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
 import { FlowLogPoliciesPanel, FlowLogTestView, SourceCounters } from './FlowLogParts';
+import { useHelpFieldId } from '../HelpTip';
 
 function Err({ k }: { k?: string }) {
   const { t } = useTranslation();
@@ -64,9 +65,12 @@ function ListField({
   onChange,
   placeholder,
   testId,
+  help,
 }: {
   label: string;
   hint: string;
+  /** [help] the (i) of the list */
+  help?: string;
   value: string;
   err?: string;
   onChange: (v: string) => void;
@@ -74,9 +78,15 @@ function ListField({
   testId: string;
 }) {
   const items = splitList(value);
+  const fieldId = useHelpFieldId();
   return (
-    <Field label={label} hint={err ? <Err k={err} /> : hint}>
+    <Field
+      label={label}
+      hint={err ? <Err k={err} /> : hint}
+      help={help ? { key: help, fieldId } : undefined}
+    >
       <Input
+        id={fieldId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         dir="ltr"
@@ -182,6 +192,7 @@ export function FlowLogSourceForm({
       <Field
         key={k}
         label={t(`awsFlow.form.limit.${k}.label`)}
+        help={`help.awsFlowSource.${k}`}
         hint={
           <>
             <span className={cx('block', errs[k] && 'text-status-down')}>
@@ -217,7 +228,12 @@ export function FlowLogSourceForm({
     >
       <form onSubmit={submit} className="space-y-4" data-anchor={cardAnchor('awsFlowLogSource')}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('awsFlow.form.name')} required hint={<Err k={errs.name} />}>
+          <Field
+            label={t('awsFlow.form.name')}
+            required
+            hint={<Err k={errs.name} />}
+            help="help.awsFlowSource.name"
+          >
             <Input
               value={f.name}
               onChange={(e) => set('name', e.target.value)}
@@ -231,11 +247,12 @@ export function FlowLogSourceForm({
               label={t('awsFlow.form.enabled')}
               checked={f.enabled}
               onChange={(v) => set('enabled', v)}
+              help="help.awsFlowSource.enabled"
             />
           </div>
         </div>
 
-        <FieldGroup label={t('awsFlow.form.destination')}>
+        <FieldGroup label={t('awsFlow.form.destination')} help="help.awsFlowSource.destination">
           <div role="radiogroup" className="flex flex-wrap gap-4 text-sm">
             {FLOWLOG_DESTINATIONS.map((d) => (
               <label key={d} className="inline-flex items-center gap-1.5">
@@ -271,6 +288,7 @@ export function FlowLogSourceForm({
 
         <Field
           label={t('awsFlow.form.region')}
+          help="help.awsFlowSource.region"
           required
           hint={errs.region ? <Err k={errs.region} /> : t('awsFlow.form.regionHint')}
         >
@@ -286,7 +304,12 @@ export function FlowLogSourceForm({
 
         {s3 ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="flowlog-s3">
-            <Field label={t('awsFlow.form.bucket')} required hint={<Err k={errs.bucket} />}>
+            <Field
+              label={t('awsFlow.form.bucket')}
+              required
+              hint={<Err k={errs.bucket} />}
+              help="help.awsFlowSource.bucket"
+            >
               <Input
                 value={f.bucket}
                 onChange={(e) => set('bucket', e.target.value)}
@@ -298,6 +321,7 @@ export function FlowLogSourceForm({
             </Field>
             <Field
               label={t('awsFlow.form.bucketOwner')}
+              help="help.awsFlowSource.bucketOwner"
               required
               hint={
                 errs.bucket_owner ? (
@@ -319,6 +343,7 @@ export function FlowLogSourceForm({
             </Field>
             <Field
               label={t('awsFlow.form.prefix')}
+              help="help.awsFlowSource.prefix"
               className="sm:col-span-2"
               hint={errs.prefix ? <Err k={errs.prefix} /> : t('awsFlow.form.prefixHint')}
             >
@@ -331,7 +356,7 @@ export function FlowLogSourceForm({
                 data-testid="flowlog-prefix"
               />
             </Field>
-            <Field label={t('awsFlow.form.layout')}>
+            <Field label={t('awsFlow.form.layout')} help="help.awsFlowSource.layout">
               <Select
                 value={f.layout}
                 onChange={(e) => set('layout', e.target.value as FlowLogForm['layout'])}
@@ -344,7 +369,7 @@ export function FlowLogSourceForm({
                 ))}
               </Select>
             </Field>
-            <Field label={t('awsFlow.form.hourly')}>
+            <Field label={t('awsFlow.form.hourly')} help="help.awsFlowSource.hourly">
               <Select
                 value={f.hourly}
                 onChange={(e) => set('hourly', e.target.value as FlowLogForm['hourly'])}
@@ -364,6 +389,7 @@ export function FlowLogSourceForm({
               onChange={(v) => set('log_accounts', v)}
               placeholder="123456789010"
               testId="flowlog-log-accounts"
+              help="help.awsFlowSource.logAccounts"
             />
             <ListField
               label={t('awsFlow.form.logRegions')}
@@ -373,6 +399,7 @@ export function FlowLogSourceForm({
               onChange={(v) => set('log_regions', v)}
               placeholder="eu-west-1"
               testId="flowlog-log-regions"
+              help="help.awsFlowSource.logRegions"
             />
             <div className="sm:col-span-2">
               <ListField
@@ -383,6 +410,7 @@ export function FlowLogSourceForm({
                 onChange={(v) => set('flow_log_ids', v)}
                 placeholder="fl-0123456789abcdef0"
                 testId="flowlog-ids"
+                help="help.awsFlowSource.flowLogIds"
               />
             </div>
           </div>
@@ -390,6 +418,7 @@ export function FlowLogSourceForm({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="flowlog-cwl">
             <Field
               label={t('awsFlow.form.logGroup')}
+              help="help.awsFlowSource.logGroup"
               required
               className="sm:col-span-2"
               hint={errs.log_group ? <Err k={errs.log_group} /> : t('awsFlow.form.logGroupHint')}
@@ -405,6 +434,7 @@ export function FlowLogSourceForm({
             </Field>
             <Field
               label={t('awsFlow.form.streamPrefix')}
+              help="help.awsFlowSource.streamPrefix"
               hint={
                 errs.stream_prefix ? (
                   <Err k={errs.stream_prefix} />
@@ -423,6 +453,7 @@ export function FlowLogSourceForm({
             </Field>
             <Field
               label={t('awsFlow.form.fields')}
+              help="help.awsFlowSource.fields"
               className="sm:col-span-2"
               hint={
                 errs.fields ? (
@@ -465,6 +496,7 @@ export function FlowLogSourceForm({
             )}
             <Field
               label={t('awsFlow.form.kms')}
+              help="help.awsFlowSource.kms"
               hint={errs.kms_key_arn ? <Err k={errs.kms_key_arn} /> : t('awsFlow.form.kmsHint')}
             >
               <Input

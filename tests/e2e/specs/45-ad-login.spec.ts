@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ADMIN, Api, apiAs, loginViaApi, loginViaUi } from '../lib/helpers';
+import { ADMIN, Api, apiAs, loginViaApi, loginViaUi, lbl } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import {
   AD, LDAPS_PORT, LDAP_DEAD_PORT, LDAP_PLAIN_PORT, LDAP_WRONG_PORT, adBinds, adHang, adStart, adStop, clearAdBinds, featureOff, featureOn,
@@ -247,7 +247,7 @@ test('UI: login hint, AD login, Settings -> Active Directory test table, profile
   await expect(page.getByTestId('menu-button')).toBeVisible();
   await expect(page).not.toHaveURL(/\/login/);
   await page.goto('/account');
-  await expect(page.getByLabel(tOr('account.newPassword', 'New password'))).toHaveCount(0);
+  await expect(page.getByLabel(lbl(tOr('account.newPassword', 'New password')))).toHaveCount(0);
   await page.context().clearCookies();
   await loginViaUi(page);
   await expect(page.getByTestId('menu-button')).toBeVisible();

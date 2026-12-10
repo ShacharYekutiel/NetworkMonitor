@@ -16,7 +16,7 @@ from typing import Any
 from netmon.aws import connections as conns
 from netmon.aws import testconn as awstest
 from netmon.aws import transport as tp
-from netmon.aws.errors import AssistantError
+from netmon.aws.errors import AssistantError, network_hints
 from netmon.aws.flowlogs import fields as flf
 from netmon.aws.flowlogs import layout as lay
 from netmon.aws.flowlogs import sources as srcs
@@ -100,6 +100,11 @@ HINTS: dict[str, str] = {
 }
 
 
+# Test warnings this module adds to the chain's (`TestResult.warnings`; each has an en / he text
+# in the UI, `awsFlow.warning.<code>`)
+WARNINGS = ("describe_denied", "describe_error", "format_mismatch", "format_vpc_id", "data_old")
+
+
 class _Fmt(dict):  # type: ignore[type-arg]
     def __missing__(self, key: str) -> str:
         return "?"
@@ -135,6 +140,20 @@ class Run:
     ) -> None:
         self.steps.append(awstest.step(name, hop, False, detail, t0, code, hints))
         self.error = {"code": code, "message": detail}
+
+
+def _failed(op: str, err: AssistantError, refused: str) -> str:
+    """The detail of a failed AWS call: a transport failure (`aws_network`) keeps its cause (TLS
+    not trusted, proxy refused, DNS, timeout — host names only, never a URL or a secret); an AWS
+    answer reads "<op> was refused"."""
+    if err.code == "aws_network":
+        return f"{op}: {err.message}"
+    return refused
+
+
+def _net_hints(err: AssistantError, service: str, region: str) -> list[dict[str, Any]]:
+    """The connection Test's network hints (`errors.network_hints`) for a flow-log service."""
+    return network_hints(err, {"service": service, "region": region})
 
 
 def _hop(access: dict[str, Any]) -> int:
@@ -245,7 +264,13 @@ async def _describe(
         else:
             run.detected["describe"] = "error"
             run.warnings.append("describe_error")
-            run.ok("describe_flow_logs", hop, f"warning: DescribeFlowLogs failed ({err.code})", t0)
+            run.ok(
+                "describe_flow_logs",
+                hop,
+                f"warning: DescribeFlowLogs failed ({err.message or err.code})",
+                t0,
+                hints=_net_hints(err, "ec2", src["region"]),
+            )
         return
     if src["destination"] == "s3":
         fl = [f for f in fl if f.destination.startswith(f"arn:aws:s3:::{src['bucket']}")]
@@ -292,6 +317,8 @@ def _s3_hints(
         return [hint("s3_bucket_name", **v)]
     if err.code == "aws_kms_denied":
         return [hint("s3_kms_decrypt", **v)]
+    if err.code == "aws_network":
+        return _net_hints(err, "s3", src["region"])
     return []
 
 
@@ -359,7 +386,11 @@ async def _s3(
             "list",
             hop,
             err.code,
-            f"ListObjectsV2 {src['bucket']}/{base} was refused",
+            _failed(
+                f"ListObjectsV2 {src['bucket']}/{base}",
+                err,
+                f"ListObjectsV2 {src['bucket']}/{base} was refused",
+            ),
             t0,
             _s3_hints(err, src, ctx, get=False),
         )
@@ -406,7 +437,7 @@ async def _s3(
             "read",
             hop,
             err.code,
-            f"GetObject {obj.key} was refused",
+            _failed(f"GetObject {obj.key}", err, f"GetObject {obj.key} was refused"),
             t0,
             _s3_hints(err, src, ctx, get=True),
         )
@@ -472,7 +503,10 @@ async def _cwl(
                 hints.append(hint("logs_cross_account"))
         elif err.code == "aws_logs_not_found":
             hints = [hint("logs_group_name", **v)]
-        run.fail("filter", hop, err.code, f"FilterLogEvents {g_name} was refused", t0, hints)
+        elif err.code == "aws_network":
+            hints = _net_hints(err, "logs", src["region"])
+        detail = _failed(f"FilterLogEvents {g_name}", err, f"FilterLogEvents {g_name} was refused")
+        run.fail("filter", hop, err.code, detail, t0, hints)
         return
     from netmon.aws.flowlogs.logsapi import skew_s
 

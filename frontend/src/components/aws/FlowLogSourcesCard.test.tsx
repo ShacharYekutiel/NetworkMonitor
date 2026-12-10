@@ -7,6 +7,7 @@ import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
 import { cwlSource, discovered, failedListTest, mkSource, okTest } from '../../test/flowLogs';
 import { AwsTab } from './AwsTab';
 import { FlowLogSourcesCard } from './FlowLogSourcesCard';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -250,5 +251,27 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
       aws_flowlogs_poll_s: 600,
       aws_flowlogs_cidr_blocks: [{ name: 'Office', cidr: '10.20.0.0/16' }],
     });
+  });
+});
+
+describe('[help] VPC Flow Logs card: limits and Discover have their (i) help', () => {
+  it('the limits (with a CIDR block row) and the Discover dialog', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <HelpOn>
+          <FlowLogSourcesCard settings={settings()} />
+        </HelpOn>
+      </Wrap>,
+    );
+    const limits = await screen.findByTestId('flowlog-limits');
+    fireEvent.click(within(limits).getByTestId('cidr-add'));
+    // require test + 23 limits + the two inputs of a CIDR row
+    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 26, covered: 26 });
+    fireEvent.click(await screen.findByTestId('flowlog-discover-open'));
+    const run = await screen.findByTestId('discover-run');
+    const dialog = run.closest('[role="dialog"]') as HTMLElement;
+    const r = expectEveryFieldHasHelp(dialog);
+    expect(r.covered).toBe(r.fields);
   });
 });

@@ -13,6 +13,7 @@ import {
 } from '../../lib/aws';
 import { formatDateTime } from '../../lib/format';
 import { CopyIcon } from '../icons';
+import { HelpTip, useHelpFieldId } from '../HelpTip';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { useToast } from '../toast';
 import {
@@ -205,6 +206,7 @@ function CertreqPanel() {
       <p className="text-xs font-medium">{t('aws.cert.certreqTitle')}</p>
       <Field
         label={t('aws.cert.templateName')}
+        help="help.awsCert.templateName"
         hint={
           looksLikeDisplayName(template) ? (
             <span className="text-status-warning" data-testid="template-spaces">
@@ -334,6 +336,8 @@ export function RolesAnywhereCertificateCard({
   const sources = connections.filter((x) => x.id !== c.id && x.certificate?.source === 'uploaded');
   const keyRefused = csrMode && fileIsKey;
   const canUpload = !!file && !keyRefused && (csrMode || isPfx || !!key);
+  const modeId = useHelpFieldId();
+  const pemId = useHelpFieldId();
 
   return (
     <div
@@ -356,7 +360,7 @@ export function RolesAnywhereCertificateCard({
       ) : (
         <>
           {!pending && (
-            <div role="radiogroup" className="flex flex-wrap gap-4 text-sm">
+            <div role="radiogroup" id={modeId} className="flex flex-wrap gap-4 text-sm">
               {(['upload', 'csr'] as const).map((m) => (
                 <label key={m} className="inline-flex items-center gap-1.5">
                   <input
@@ -368,6 +372,9 @@ export function RolesAnywhereCertificateCard({
                   {t(`aws.cert.mode.${m}`)}
                 </label>
               ))}
+              {modeId && (
+                <HelpTip helpKey="help.awsCert.mode" fieldId={modeId} label={t('aws.cert.title')} />
+              )}
             </div>
           )}
 
@@ -377,6 +384,7 @@ export function RolesAnywhereCertificateCard({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <Field
                   label={t('aws.cert.cn')}
+                  help="help.awsCert.cn"
                   className="sm:col-span-2"
                   hint={
                     cnSourceIdentitySafe(cn) ? (
@@ -396,7 +404,7 @@ export function RolesAnywhereCertificateCard({
                     data-testid="csr-cn"
                   />
                 </Field>
-                <Field label={t('aws.cert.keyType')}>
+                <Field label={t('aws.cert.keyType')} help="help.awsCert.keyType">
                   <Select
                     value={keyType}
                     onChange={(e) => setKeyType(e.target.value as 'rsa' | 'ec')}
@@ -431,7 +439,9 @@ export function RolesAnywhereCertificateCard({
               {pending.key_unreadable && (
                 <p className="text-xs text-status-down">{t('aws.cert.keyUnreadable')}</p>
               )}
+              {pemId && <HelpTip helpKey="help.awsCert.csrPem" fieldId={pemId} label="CSR" />}
               <Textarea
+                id={pemId}
                 readOnly
                 value={pending.pem ?? ''}
                 rows={5}
@@ -467,6 +477,7 @@ export function RolesAnywhereCertificateCard({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <Field
                   label={csrMode ? t('aws.cert.issuedFile') : t('aws.cert.file')}
+                  help={csrMode ? 'help.awsCert.issuedFile' : 'help.awsCert.file'}
                   className={csrMode ? 'sm:col-span-3' : undefined}
                   hint={
                     keyRefused ? (
@@ -490,7 +501,11 @@ export function RolesAnywhereCertificateCard({
                   />
                 </Field>
                 {!csrMode && !isPfx && (
-                  <Field label={t('aws.cert.keyFile')} hint={t('aws.cert.keyHint')}>
+                  <Field
+                    label={t('aws.cert.keyFile')}
+                    hint={t('aws.cert.keyHint')}
+                    help="help.awsCert.keyFile"
+                  >
                     <input
                       ref={keyRef}
                       type="file"
@@ -502,7 +517,11 @@ export function RolesAnywhereCertificateCard({
                   </Field>
                 )}
                 {!csrMode && (
-                  <Field label={t('aws.cert.password')} hint={t('aws.cert.passwordHint')}>
+                  <Field
+                    label={t('aws.cert.password')}
+                    hint={t('aws.cert.passwordHint')}
+                    help="help.awsCert.password"
+                  >
                     <Input
                       type="password"
                       autoComplete="new-password"
@@ -544,7 +563,7 @@ export function RolesAnywhereCertificateCard({
 
           {sources.length > 0 && (
             <div className="flex flex-wrap items-end gap-2" data-testid="cert-copy">
-              <Field label={t('aws.cert.copyFrom')}>
+              <Field label={t('aws.cert.copyFrom')} help="help.awsCert.copyFrom">
                 <Select value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
                   <option value="">{t('aws.cert.copyPick')}</option>
                   {sources.map((x) => (

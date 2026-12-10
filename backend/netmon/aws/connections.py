@@ -827,6 +827,11 @@ async def used_by(session: Any, row: dict[str, Any], *, assistant_on: bool) -> l
                 "access_mode": src["access"]["mode"],
             }
         )
+    # [1.10] inventory accounts that name the connection (aws_accounts.connection_id is
+    # ON DELETE RESTRICT: listed here, a delete answers 409 instead of a database error)
+    from netmon.cloud.accounts import using_connection
+
+    out += await using_connection(session, int(row["id"]))
     return out
 
 

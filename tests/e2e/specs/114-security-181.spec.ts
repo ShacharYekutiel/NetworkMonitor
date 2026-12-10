@@ -20,6 +20,7 @@ import {
   uid,
   webhookRecords,
   type Api,
+  lbl,
 } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { features, setFeatures } from '../lib/lab3';
@@ -148,7 +149,7 @@ test('3: Traps & syslog: unknown senders offer Store and Drop; the help explains
       try {
         await loginViaApi(he, ADMIN, '/settings?tab=ingest');
         const card = he.getByTestId('ingest-settings');
-        await expect(card.getByLabel('שולחים לא מוכרים').locator('option')).toHaveText(['שמירה', 'זריקה']);
+        await expect(card.getByLabel(lbl('שולחים לא מוכרים')).locator('option')).toHaveText(['שמירה', 'זריקה']);
         await expect(card).toContainText('ברירת המחדל בהתקנה חדשה');
         await shotOf(he, card.locator('label').filter({ hasText: 'שולחים לא מוכרים' }), 'unknown-senders-he-390');
       } finally {
@@ -158,7 +159,7 @@ test('3: Traps & syslog: unknown senders offer Store and Drop; the help explains
     }
     await loginViaApi(page, ADMIN, '/settings?tab=ingest');
     const card = page.getByTestId('ingest-settings');
-    const sel = card.getByLabel('Unknown senders');
+    const sel = card.getByLabel(lbl('Unknown senders'));
     await expect(sel.locator('option')).toHaveText(['Store', 'Drop']);
     await sel.selectOption('drop');
     await expect(card).toContainText('The default for new installations');
@@ -191,9 +192,9 @@ test('4: "Also revoke API tokens": password change, sign out everywhere and admi
     return tok;
   };
   const changePw = async (page: Page, from: string, to: string) => {
-    await page.getByLabel(/Current password/).fill(from);
+    await page.getByLabel(lbl(/Current password/)).fill(from);
     await page.getByLabel(/^New password/).fill(to);
-    await page.getByLabel(/Confirm new password/).fill(to);
+    await page.getByLabel(lbl(/Confirm new password/)).fill(to);
     const res = page.waitForResponse((r) => r.url().endsWith('/api/auth/change-password'));
     await page.getByRole('button', { name: 'Change password' }).click();
     expect((await res).status()).toBe(204);
@@ -274,7 +275,7 @@ test('4: "Also revoke API tokens": password change, sign out everywhere and admi
           await row.getByRole('button', { name: 'Edit' }).click();
           const dlg = page.getByRole('dialog');
           await expect(dlg.getByTestId('revoke-api-tokens')).toHaveCount(0); // only with a new password
-          await dlg.getByLabel(/New password/).fill(to);
+          await dlg.getByLabel(lbl(/New password/)).fill(to);
           const box = dlg.getByTestId('revoke-api-tokens');
           await expect(box.getByRole('checkbox')).toBeChecked();
           await expect(box.getByTestId('revoke-api-tokens-count')).toHaveText('1 active API token will be revoked.');

@@ -2,6 +2,7 @@
 // the examples of docs/api.md "[1.10.0] Phase 4, part 2" (the frozen shapes): the S3 source
 // `central-logs`, the CloudWatch Logs source `prod-cwl`, the failed `list` step, the cloud talkers.
 import type {
+  AwsHint,
   CloudBreakdown,
   CloudFlowStatus,
   CloudTop,
@@ -185,6 +186,46 @@ export const failedListTest: FlowLogTestResult = {
     },
   ],
   detected: { newest_object_key_time: null, newest_record_end: null, sample: null },
+};
+
+const TLS_CAUSE =
+  'Cannot reach example-flow-logs.s3.il-central-1.amazonaws.com: ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1006)';
+const tlsHints = (host: string, service: string): AwsHint[] => [
+  {
+    code: 'tls_corporate_ca',
+    text: `The certificate presented for ${host} is not trusted`,
+    values: { host },
+  },
+  {
+    code: 'vpc_endpoint_or_proxy',
+    text: `Allow ${host} through the proxy`,
+    values: { host, service, region: 'il-central-1' },
+  },
+];
+
+/** [1.10.0] owner's first real-AWS run: a TLS-inspecting proxy (untrusted corporate CA). */
+export const tlsFailedTest: FlowLogTestResult = {
+  ...failedListTest,
+  warnings: ['sts_unreachable', 'describe_error', 'format_vpc_id'],
+  error: { code: 'aws_network', message: `ListObjectsV2 example-flow-logs/AWSLogs/: ${TLS_CAUSE}` },
+  steps: [
+    step('config', null),
+    step('credentials', 0),
+    {
+      ...step('describe_flow_logs', 0),
+      detail: `warning: DescribeFlowLogs failed (${TLS_CAUSE.replace('example-flow-logs.s3', 'ec2')})`,
+      hints: tlsHints('ec2.il-central-1.amazonaws.com', 'ec2'),
+    },
+    {
+      step: 'list',
+      hop: 0,
+      ok: false,
+      ms: 144,
+      error_code: 'aws_network',
+      detail: `ListObjectsV2 example-flow-logs/AWSLogs/: ${TLS_CAUSE}`,
+      hints: tlsHints('example-flow-logs.s3.il-central-1.amazonaws.com', 's3'),
+    },
+  ],
 };
 
 export const discovered: FlowLogDiscoverResult = {

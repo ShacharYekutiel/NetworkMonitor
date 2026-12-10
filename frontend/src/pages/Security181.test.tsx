@@ -135,7 +135,7 @@ describe('[1.8.1] setup token', () => {
   async function fillAdmin() {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'Admin-pass-1' } });
-    fireEvent.change(screen.getByLabelText(/Confirm password/), {
+    fireEvent.change(screen.getByLabelText(/^Confirm password/), {
       target: { value: 'Admin-pass-1' },
     });
   }
@@ -250,11 +250,11 @@ describe('[1.8.1] revoke API tokens with a new password / sign out everywhere', 
     );
 
   async function changePw() {
-    fireEvent.change(screen.getByLabelText(/Current password/), {
+    fireEvent.change(screen.getByLabelText(/^Current password/), {
       target: { value: 'old-pass-1' },
     });
     fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: 'New-pass-12' } });
-    fireEvent.change(screen.getByLabelText(/Confirm new password/), {
+    fireEvent.change(screen.getByLabelText(/^Confirm new password/), {
       target: { value: 'New-pass-12' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));

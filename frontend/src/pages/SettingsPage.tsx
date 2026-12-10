@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
@@ -50,11 +50,13 @@ import { SecurityCard } from '../components/settings/SecuritySettings';
 import { SsoTab } from '../components/features/SsoSettings';
 import { NocTab } from '../components/features/NocSettings';
 import { cardAnchor } from '../lib/settingsIndex';
+import { infraFeaturesFromSettings } from '../lib/infraFeatures';
 import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsTab';
 import { AwsTab } from '../components/aws/AwsTab';
 import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
 import { OperationsSettingsTab } from '../components/settings/OperationsSettings';
+import { rangeProps } from '../lib/settingsRanges';
 
 export function SmtpCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -103,10 +105,10 @@ export function SmtpCard({ settings }: { settings: Settings }) {
       <form onSubmit={submit} className="space-y-4" data-testid="smtp-settings">
         <ServerChangeNotice form={form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label={t('settings.smtpHost')} className="sm:col-span-2">
+          <Field label={t('settings.smtpHost')} help="help.smtp.host" className="sm:col-span-2">
             <Input value={host} onChange={(e) => setHost(e.target.value)} dir="ltr" />
           </Field>
-          <Field label={t('settings.smtpPort')}>
+          <Field label={t('settings.smtpPort')} help="help.smtp.port">
             <Input
               type="number"
               min={1}
@@ -116,14 +118,14 @@ export function SmtpCard({ settings }: { settings: Settings }) {
               dir="ltr"
             />
           </Field>
-          <Field label={t('settings.smtpSecurity')}>
+          <Field label={t('settings.smtpSecurity')} help="help.smtp.security">
             <Select value={security} onChange={(e) => setSecurity(e.target.value as SmtpSecurity)}>
               <option value="none">{t('settings.security.none')}</option>
               <option value="starttls">STARTTLS</option>
               <option value="ssl">SSL/TLS</option>
             </Select>
           </Field>
-          <Field label={t('settings.smtpUsername')}>
+          <Field label={t('settings.smtpUsername')} help="help.smtp.username">
             <Input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -138,8 +140,13 @@ export function SmtpCard({ settings }: { settings: Settings }) {
             clear={clearPw}
             onValue={setPassword}
             onClear={setClearPw}
+            help="help.smtp.password"
           />
-          <Field label={t('settings.fromAddress')} className="sm:col-span-2">
+          <Field
+            label={t('settings.fromAddress')}
+            help="help.smtp.fromAddress"
+            className="sm:col-span-2"
+          >
             <Input
               type="email"
               value={fromAddress}
@@ -147,7 +154,7 @@ export function SmtpCard({ settings }: { settings: Settings }) {
               dir="ltr"
             />
           </Field>
-          <Field label={t('settings.fromName')}>
+          <Field label={t('settings.fromName')} help="help.smtp.fromName">
             <Input value={fromName} onChange={(e) => setFromName(e.target.value)} />
           </Field>
         </div>
@@ -160,7 +167,11 @@ export function SmtpCard({ settings }: { settings: Settings }) {
       </form>
       <div className="mt-4 border-t border-line pt-4">
         <div className="flex flex-wrap items-end gap-2">
-          <Field label={t('settings.smtpTestTo')} className="min-w-64 flex-1">
+          <Field
+            label={t('settings.smtpTestTo')}
+            help="help.smtp.testTo"
+            className="min-w-64 flex-1"
+          >
             <Input
               type="email"
               value={testTo}
@@ -244,40 +255,49 @@ export function GeneralCard({ settings }: { settings: Settings }) {
       <form onSubmit={submit} className="space-y-4" data-testid="general-settings">
         <ServerChangeNotice form={form} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label={t('settings.retentionDays')} hint={t('settings.retentionHint')}>
+          <Field
+            label={t('settings.retentionDays')}
+            hint={t('settings.retentionHint')}
+            help="help.settings.retention_days"
+          >
             <Input
               type="number"
-              min={1}
-              max={3650}
+              {...rangeProps('retention_days')}
               value={retention}
               onChange={(e) => setRetention(e.target.value)}
               dir="ltr"
               required
             />
           </Field>
-          <Field label={t('settings.eventRetentionDays')}>
+          <Field label={t('settings.eventRetentionDays')} help="help.settings.event_retention_days">
             <Input
               type="number"
-              min={1}
-              max={3650}
+              {...rangeProps('event_retention_days')}
               value={eventRetention}
               onChange={(e) => setEventRetention(e.target.value)}
               dir="ltr"
               required
             />
           </Field>
-          <Field label={t('settings.defaultInterval')} hint={t('settings.defaultIntervalHint')}>
+          <Field
+            label={t('settings.defaultInterval')}
+            hint={t('settings.defaultIntervalHint')}
+            help="help.settings.default_interval_s"
+          >
             <Input
               type="number"
-              min={10}
-              max={86400}
+              {...rangeProps('default_interval_s')}
               value={interval}
               onChange={(e) => setInterval(e.target.value)}
               dir="ltr"
               required
             />
           </Field>
-          <Field label={t('settings.defaultLanguage')} hint={t('settings.defaultLanguageHint')}>
+          <Field
+            label={t('settings.defaultLanguage')}
+            hint={t('settings.defaultLanguageHint')}
+            help="help.settings.default_language"
+          >
             <Select value={lang} onChange={(e) => setLang(e.target.value as Language)}>
               <option value="en">English</option>
               <option value="he">עברית</option>
@@ -286,6 +306,7 @@ export function GeneralCard({ settings }: { settings: Settings }) {
           <Field
             label={t('settings.publicBaseUrl')}
             hint={t('settings.publicBaseUrlHint')}
+            help="help.settings.public_base_url"
             className="sm:col-span-2"
           >
             <Input
@@ -296,7 +317,11 @@ export function GeneralCard({ settings }: { settings: Settings }) {
               dir="ltr"
             />
           </Field>
-          <Field label={t('settings.timezone')} hint={t('settings.timezoneHint')}>
+          <Field
+            label={t('settings.timezone')}
+            hint={t('settings.timezoneHint')}
+            help="help.settings.timezone"
+          >
             <Select value={tz} onChange={(e) => setTz(e.target.value)} dir="ltr">
               {zones.map((z) => (
                 <option key={z} value={z}>
@@ -307,6 +332,7 @@ export function GeneralCard({ settings }: { settings: Settings }) {
           </Field>
           <Field
             label={t('settings.topologyRefresh')}
+            help="help.settings.topology_refresh_min"
             hint={
               topoOk ? (
                 t('settings.topologyRefreshHint')
@@ -317,8 +343,7 @@ export function GeneralCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={0}
-              max={1440}
+              {...rangeProps('topology_refresh_min')}
               value={topoMin}
               onChange={(e) => setTopoMin(e.target.value)}
               dir="ltr"
@@ -337,7 +362,7 @@ export function GeneralCard({ settings }: { settings: Settings }) {
   );
 }
 
-function PortsCard({ settings }: { settings: Settings }) {
+export function PortsCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const {
@@ -380,6 +405,7 @@ function PortsCard({ settings }: { settings: Settings }) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field
             label={t('settings.ports.interval')}
+            help="help.settings.port_inventory_min"
             hint={hint(
               err.interval,
               t('settings.ports.intervalHint'),
@@ -388,8 +414,7 @@ function PortsCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={0}
-              max={1440}
+              {...rangeProps('port_inventory_min')}
               value={interval}
               onChange={(e) => setInterval(e.target.value)}
               dir="ltr"
@@ -398,6 +423,7 @@ function PortsCard({ settings }: { settings: Settings }) {
           </Field>
           <Field
             label={t('settings.ports.threshold')}
+            help="help.settings.uplink_mac_threshold"
             hint={hint(
               err.threshold,
               t('settings.ports.thresholdHint'),
@@ -406,8 +432,7 @@ function PortsCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={1}
-              max={1000}
+              {...rangeProps('uplink_mac_threshold')}
               value={threshold}
               onChange={(e) => setThreshold(e.target.value)}
               dir="ltr"
@@ -416,6 +441,7 @@ function PortsCard({ settings }: { settings: Settings }) {
           </Field>
           <Field
             label={t('settings.ports.retention')}
+            help="help.settings.port_mac_retention_days"
             hint={hint(
               err.retention,
               t('settings.ports.retentionHint'),
@@ -424,8 +450,7 @@ function PortsCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={1}
-              max={365}
+              {...rangeProps('port_mac_retention_days')}
               value={retention}
               onChange={(e) => setRetention(e.target.value)}
               dir="ltr"
@@ -434,7 +459,12 @@ function PortsCard({ settings }: { settings: Settings }) {
           </Field>
         </div>
         <div>
-          <Checkbox label={t('settings.ports.reverseDns')} checked={rdns} onChange={setRdns} />
+          <Checkbox
+            label={t('settings.ports.reverseDns')}
+            checked={rdns}
+            onChange={setRdns}
+            help="help.settings.reverse_dns"
+          />
           <p className="ms-6 mt-0.5 text-xs text-ink-muted">{t('settings.ports.reverseDnsHint')}</p>
         </div>
         <ErrorBox error={save.error} />
@@ -452,6 +482,8 @@ export function SettingsPage() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: qk.settings, queryFn: endpoints.settings });
   const health = useQuery({ queryKey: ['health'], queryFn: endpoints.health });
+  // [1.10] infrastructure-line switches whose cards are searchable only while on
+  const infraOn = useMemo(() => (q.data ? infraFeaturesFromSettings(q.data) : undefined), [q.data]);
   const [params, setParams] = useSearchParams();
   const p = params.get('tab') as SettingsTab | null;
   const tab: SettingsTab = p && SETTINGS_TABS.includes(p) ? p : 'general';
@@ -474,7 +506,11 @@ export function SettingsPage() {
           })
         }
       />
-      <SettingsSearch features={q.data ? featuresFromSettings(q.data) : ALL_OFF} onTab={openTab} />
+      <SettingsSearch
+        features={q.data ? featuresFromSettings(q.data) : ALL_OFF}
+        infra={infraOn}
+        onTab={openTab}
+      />
       <TabBar
         tabs={[...SETTINGS_TABS]}
         value={tab}

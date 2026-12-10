@@ -27,6 +27,7 @@ import {
 import { DialogProgressFooter } from '../operations/OperationDialog';
 import { OperationCounters, OperationProgress } from '../operations/OperationProgress';
 import { Button, Checkbox, ErrorBox, Modal, Notice, Spinner, cx } from '../ui';
+import { HelpTip, useHelpFieldId } from '../HelpTip';
 
 export type ExistingChoice = 'none' | ExistingAction;
 
@@ -166,6 +167,7 @@ export function ExistingChoices({
 }) {
   const { t } = useTranslation();
   const name = useId();
+  const helpId = useHelpFieldId();
   const opt = (v: ExistingChoice, label: string, body?: ReactNode) => (
     <label
       className={cx(
@@ -189,8 +191,17 @@ export function ExistingChoices({
   );
   const summaryNames = p.summary.channels.map((c) => c.name).join(', ');
   return (
-    <fieldset className="m-0 grid gap-2 border-0 p-0" data-testid="existing-choices">
+    <fieldset className="m-0 grid gap-2 border-0 p-0" data-testid="existing-choices" id={helpId}>
       <legend className="sr-only">{t('existing.choose')}</legend>
+      {helpId && (
+        <span className="flex justify-end">
+          <HelpTip
+            helpKey="help.alertRule.existing"
+            fieldId={helpId}
+            label={t('existing.choose')}
+          />
+        </span>
+      )}
       {opt('none', t('existing.optNone'))}
       {opt(
         'summary',

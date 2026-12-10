@@ -3,6 +3,7 @@ TimescaleDB and plain PostgreSQL; it follows 0043_aws_connections and touches no
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Any
 
@@ -55,7 +56,7 @@ async def _tables(url: str) -> set[str]:
 
 
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
-async def test_up_down_up(mode: str, rt: Runtime) -> None:
+async def test_up_down_up(mode: str, rt: Runtime, monkeypatch: pytest.MonkeyPatch) -> None:
     from netmon.db import timescale
     from netmon.db.engine import make_engine
 
@@ -112,12 +113,119 @@ async def test_up_down_up(mode: str, rt: Runtime) -> None:
                 assert await c.fetchval("SELECT nextval('aws_refresh_id_seq')") >= 1
             finally:
                 await c.close()
+            # configured accounts: refused, nothing changed (the 0043 / 0045 / 0046 precedent)
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE", raising=False)
+            with pytest.raises(RuntimeError, match="0044 downgrade refused: 1 AWS inventory"):
+                async with engine.connect() as ac:
+                    await ac.run_sync(_alembic("downgrade", before))
+            assert await _tables(url) == base | set(TABLES)
+            monkeypatch.setenv("NETMON_FORCE_DOWNGRADE", "1")
             async with engine.connect() as ac:
                 await ac.run_sync(_alembic("downgrade", before))
                 await ac.commit()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE")
             assert await _tables(url) == base
     finally:
         await engine.dispose()
         adm = await asyncpg.connect(_plain(TEST_DATABASE_URL))
         await adm.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await adm.close()
+
+
+@pytest.mark.parametrize("mode", ["timescale", "fallback"])
+async def test_state_sensor_type_up_down_up(
+    mode: str, rt: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[1.10 M8] `PLACEHOLDER = "AWS-SENSOR"`: the CHECK gains `aws_tgw_attachment` (equal to
+    SENSOR_TYPES_ORDER); with such a sensor the downgrade is refused (nothing changed) unless
+    NETMON_FORCE_DOWNGRADE=1, which deletes them and restores the 0045 list."""
+    from netmon.db import timescale
+    from netmon.db.engine import make_engine
+    from netmon.poller.sensor_types import SENSOR_TYPES_ORDER
+
+    assert TEST_DATABASE_URL
+    if mode == "timescale" and rt.settings.netmon_disable_timescale:
+        pytest.skip("suite runs in forced fallback mode")
+    rev, before = revision_of("AWS-SENSOR")
+    assert (rev, before) == ("0046", "0045")
+    assert rev in _lineage(migration_head())
+    name = f"netmon_test_awssens_{secrets.token_hex(3)}"
+    adm = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    await adm.execute(f'CREATE DATABASE "{name}"')
+    await adm.close()
+    url = db_url_for(name)
+    engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+
+    async def check(c: Any) -> list[str]:
+        sql = await c.fetchval(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'sensors_type_check'"
+        )
+        return re.findall(r"'([a-z_0-9]+)'", sql)
+
+    try:
+        async with engine.connect() as ac:
+            await ac.run_sync(_alembic("upgrade", before))
+            await ac.commit()
+        enabled = await timescale.bootstrap(engine, 90, disabled=(mode == "fallback"))
+        if mode == "timescale" and not enabled:
+            pytest.skip("TimescaleDB not available")
+        c = await asyncpg.connect(url)
+        try:
+            old = await check(c)
+        finally:
+            await c.close()
+        assert "aws_tgw_attachment" not in old
+        for _ in range(2):  # up, down, up
+            async with engine.connect() as ac:
+                await ac.run_sync(_alembic("upgrade", rev))
+                await ac.commit()
+            c = await asyncpg.connect(url)
+            try:
+                assert await check(c) == SENSOR_TYPES_ORDER
+                gid = await c.fetchval("INSERT INTO groups (name) VALUES ('g') RETURNING id")
+                did = await c.fetchval(
+                    "INSERT INTO devices (group_id, name, host) VALUES ($1, 'd', '127.0.0.1') "
+                    "RETURNING id",
+                    gid,
+                )
+                await c.execute(
+                    "INSERT INTO sensors (device_id, type, name, config) "
+                    "VALUES ($1, 'aws_tgw_attachment', 's', '{}')",
+                    did,
+                )
+            finally:
+                await c.close()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE", raising=False)
+            with pytest.raises(RuntimeError, match="0046 downgrade refused: 1 AWS transit"):
+                async with engine.connect() as ac:
+                    await ac.run_sync(_alembic("downgrade", before))
+            c = await asyncpg.connect(url)
+            try:  # refused: nothing changed
+                assert await c.fetchval("SELECT version_num FROM alembic_version") == rev
+                assert await check(c) == SENSOR_TYPES_ORDER
+                n = await c.fetchval(
+                    "SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'"
+                )
+                assert n == 1
+            finally:
+                await c.close()
+            monkeypatch.setenv("NETMON_FORCE_DOWNGRADE", "1")
+            async with engine.connect() as ac:
+                await ac.run_sync(_alembic("downgrade", before))
+                await ac.commit()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE")
+            c = await asyncpg.connect(url)
+            try:
+                assert await c.fetchval("SELECT version_num FROM alembic_version") == before
+                assert await check(c) == old
+                n = await c.fetchval(
+                    "SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'"
+                )
+                assert n == 0
+                await c.execute("DELETE FROM devices")
+                await c.execute("DELETE FROM groups")
+            finally:
+                await c.close()
+    finally:
+        await engine.dispose()

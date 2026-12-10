@@ -97,6 +97,8 @@ import {
   ExistingProblemsField,
   type ExistingChoice,
 } from '../components/alerts/ExistingProblems';
+import { useHelpFieldId } from '../components/HelpTip';
+import { ALERT_RANGES } from '../lib/alertRanges';
 
 function channelTarget(c: NotificationChannel): string {
   if (c.type === 'email') return (c.config as EmailChannelConfig).to?.join(', ') ?? '';
@@ -143,7 +145,7 @@ function TelegramHelp() {
   );
 }
 
-function ChannelModal({
+export function ChannelModal({
   open,
   onClose,
   channel,
@@ -336,7 +338,7 @@ function ChannelModal({
   return (
     <Modal open={open} onClose={onClose} title={channel ? t('channels.edit') : t('channels.add')}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label={t('common.name')} required>
+        <Field label={t('common.name')} required help="help.channel.name">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -345,7 +347,7 @@ function ChannelModal({
             autoFocus
           />
         </Field>
-        <Field label={t('channels.type')}>
+        <Field label={t('channels.type')} help="help.channel.type">
           <Select
             value={type}
             disabled={!!channel}
@@ -367,6 +369,7 @@ function ChannelModal({
             <p className="text-xs text-ink-muted">{t('teams.help')}</p>
             <Field
               label={t('teams.url')}
+              help="help.channel.teamsUrl"
               required={!teamsCfg?.url_set}
               hint={
                 touched && teamsErr ? (
@@ -405,6 +408,7 @@ function ChannelModal({
             <TelegramHelp />
             <Field
               label={t('telegram.botToken')}
+              help="help.channel.botToken"
               required={!tokenSet}
               hint={
                 touched && tokenErr ? (
@@ -428,6 +432,7 @@ function ChannelModal({
             </Field>
             <Field
               label={t('telegram.chatId')}
+              help="help.channel.chatId"
               required
               hint={
                 touched && chatErr ? (
@@ -446,7 +451,7 @@ function ChannelModal({
               />
             </Field>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label={t('telegram.parseMode')}>
+              <Field label={t('telegram.parseMode')} help="help.channel.parseMode">
                 <Select
                   value={parseMode}
                   onChange={(e) => setParseMode(e.target.value as 'HTML' | '')}
@@ -456,12 +461,22 @@ function ChannelModal({
                 </Select>
               </Field>
               <div className="flex items-end pb-1.5">
-                <Checkbox label={t('telegram.silent')} checked={silent} onChange={setSilent} />
+                <Checkbox
+                  label={t('telegram.silent')}
+                  checked={silent}
+                  onChange={setSilent}
+                  help="help.channel.silent"
+                />
               </div>
             </div>
           </>
         ) : type === 'email' ? (
-          <Field label={t('channels.recipients')} hint={t('channels.recipientsHint')} required>
+          <Field
+            label={t('channels.recipients')}
+            hint={t('channels.recipientsHint')}
+            required
+            help="help.channel.recipients"
+          >
             <Textarea
               rows={3}
               value={to}
@@ -474,6 +489,7 @@ function ChannelModal({
           <>
             <Field
               label={t('channels.url')}
+              help="help.channel.webhookUrl"
               required={!webhookCfg?.url_set}
               hint={
                 touched && webhookUrlErr ? (
@@ -502,6 +518,7 @@ function ChannelModal({
             </Field>
             <Field
               label={t('channels.headers')}
+              help="help.channel.headers"
               hint={
                 webhookHeadersErr ? (
                   <span className="text-status-down">
@@ -529,11 +546,11 @@ function ChannelModal({
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label={t('channels.timeout')}>
+              <Field label={t('channels.timeout')} help="help.channel.timeout">
                 <Input
                   type="number"
-                  min={1}
-                  max={60}
+                  min={ALERT_RANGES.webhook_timeout_s.min}
+                  max={ALERT_RANGES.webhook_timeout_s.max}
                   value={timeout}
                   onChange={(e) => setTimeoutS(e.target.value)}
                   dir="ltr"
@@ -544,6 +561,7 @@ function ChannelModal({
                   label={t('channels.verifyTls')}
                   checked={verifyTls}
                   onChange={setVerifyTls}
+                  help="help.channel.verifyTls"
                 />
               </div>
             </div>
@@ -561,7 +579,12 @@ function ChannelModal({
         )}
         {type === 'telegram' && chatAskOn && (
           <div>
-            <Checkbox label={t('channels.aiAsk')} checked={aiAsk} onChange={setAiAsk} />
+            <Checkbox
+              label={t('channels.aiAsk')}
+              checked={aiAsk}
+              onChange={setAiAsk}
+              help="help.channel.aiAsk"
+            />
             <p className="ms-6 mt-0.5 text-xs text-ink-muted">{t('channels.aiAskHint')}</p>
           </div>
         )}
@@ -571,17 +594,24 @@ function ChannelModal({
               label={t('channels.aiNoteEmail')}
               checked={aiNoteEmail}
               onChange={setAiNoteEmail}
+              help="help.channel.aiNoteEmail"
             />
             <p className="ms-6 mt-0.5 text-xs text-ink-muted">{t('channels.aiNoteEmailHint')}</p>
           </div>
         )}
-        <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
+        <Checkbox
+          label={t('common.enabled')}
+          checked={enabled}
+          onChange={setEnabled}
+          help="help.channel.enabled"
+        />
         {showDefaultRule && (
           <div data-testid="default-rule-option">
             <Checkbox
               label={t('rules.defaultRule.create')}
               checked={withDefaultRule}
               onChange={setWithDefaultRule}
+              help="help.channel.defaultRule"
             />
             <p className="ms-6 mt-0.5 text-xs text-ink-muted">
               {t('rules.defaultRule.createHint')}
@@ -787,6 +817,8 @@ export function RuleModal({
           grouping_mode: groupingMode,
         }
       : null;
+  const escAfterId = useHelpFieldId();
+  const repeatId = useHelpFieldId();
   const EscErr = ({ k }: { k?: string }) =>
     k ? <span className="text-status-down">{t(k)}</span> : null;
 
@@ -795,7 +827,7 @@ export function RuleModal({
       <form onSubmit={submit} className="space-y-3">
         {!rule && <RuleDraftBox kind="alert_rule" onDraft={applyDraft} />}
         {draft && <DraftBanner draft={draft} onDismiss={() => setDraft(null)} />}
-        <Field label={t('common.name')} required>
+        <Field label={t('common.name')} required help="help.alertRule.name">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -805,7 +837,11 @@ export function RuleModal({
           />
         </Field>
         <RuleScopeField value={scope} onChange={setScope} preview={scopePreview} />
-        <FieldGroup label={t('rules.onStatuses')} hint={t('rules.onStatusesHint')}>
+        <FieldGroup
+          label={t('rules.onStatuses')}
+          hint={t('rules.onStatusesHint')}
+          help="help.alertRule.statuses"
+        >
           <div className="flex gap-4">
             {RULE_STATUSES.map((s) => (
               <Checkbox
@@ -828,7 +864,11 @@ export function RuleModal({
           }
         />
         {severityOn && (
-          <FieldGroup label={t('severity.rule.label')} hint={t('severity.rule.hint')}>
+          <FieldGroup
+            label={t('severity.rule.label')}
+            hint={t('severity.rule.hint')}
+            help="help.alertRule.severities"
+          >
             <SeverityChips
               label={t('severity.rule.label')}
               testId="rule-severities"
@@ -837,18 +877,18 @@ export function RuleModal({
             />
           </FieldGroup>
         )}
-        <Field label={t('rules.delay')} hint={t('rules.delayHint')}>
+        <Field label={t('rules.delay')} hint={t('rules.delayHint')} help="help.alertRule.delay">
           <Input
             type="number"
-            min={0}
-            max={86400}
+            min={ALERT_RANGES.delay_s.min}
+            max={ALERT_RANGES.delay_s.max}
             value={delay}
             onChange={(e) => setDelay(e.target.value)}
             dir="ltr"
           />
         </Field>
         <RuleGroupingField value={groupingMode} onChange={setGroupingMode} delayS={delayS} />
-        <FieldGroup label={t('rules.channels')} required>
+        <FieldGroup label={t('rules.channels')} required help="help.alertRule.channels">
           {channels.length ? (
             <div className="flex flex-col gap-1">
               {channels.map((c) => (
@@ -899,11 +939,13 @@ export function RuleModal({
                 label={t('escalation.enable')}
                 checked={esc.escalate}
                 onChange={(v) => setE('escalate', v)}
+                help="help.alertRule.escalate"
               />
               {esc.escalate && (
                 <div className="space-y-3 ps-6">
                   <Field
                     label={t('escalation.after')}
+                    help={{ key: 'help.alertRule.escalationAfter', fieldId: escAfterId }}
                     hint={
                       escErrors.escalation_after ? (
                         <EscErr k={escErrors.escalation_after} />
@@ -914,9 +956,10 @@ export function RuleModal({
                   >
                     <div className="flex items-center gap-2">
                       <Input
+                        id={escAfterId}
                         type="number"
-                        min={1}
-                        max={10080}
+                        min={ALERT_RANGES.escalation_after_min.min}
+                        max={ALERT_RANGES.escalation_after_min.max}
                         step="any"
                         value={esc.escalation_after_min}
                         onChange={(e) => setE('escalation_after_min', e.target.value)}
@@ -929,6 +972,7 @@ export function RuleModal({
                   </Field>
                   <FieldGroup
                     label={t('escalation.channels')}
+                    help="help.alertRule.escalationChannels"
                     required
                     hint={
                       escErrors.escalation_channels ? (
@@ -962,11 +1006,13 @@ export function RuleModal({
                 label={t('escalation.remindEnable')}
                 checked={esc.remind}
                 onChange={(v) => setE('remind', v)}
+                help="help.alertRule.remind"
               />
               {esc.remind && (
                 <div className="ps-6">
                   <Field
                     label={t('escalation.repeat')}
+                    help={{ key: 'help.alertRule.repeat', fieldId: repeatId }}
                     hint={
                       escErrors.repeat_every ? (
                         <EscErr k={escErrors.repeat_every} />
@@ -977,9 +1023,10 @@ export function RuleModal({
                   >
                     <div className="flex items-center gap-2">
                       <Input
+                        id={repeatId}
                         type="number"
-                        min={5}
-                        max={10080}
+                        min={ALERT_RANGES.repeat_every_min.min}
+                        max={ALERT_RANGES.repeat_every_min.max}
                         step="any"
                         value={esc.repeat_every_min}
                         onChange={(e) => setE('repeat_every_min', e.target.value)}
@@ -997,11 +1044,21 @@ export function RuleModal({
         </section>
         {aiNotes && (
           <div>
-            <Checkbox label={t('rules.aiNote')} checked={aiNote} onChange={setAiNote} />
+            <Checkbox
+              label={t('rules.aiNote')}
+              checked={aiNote}
+              onChange={setAiNote}
+              help="help.alertRule.aiNote"
+            />
             <p className="ms-6 mt-0.5 text-xs text-ink-muted">{t('rules.aiNoteHint')}</p>
           </div>
         )}
-        <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
+        <Checkbox
+          label={t('common.enabled')}
+          checked={enabled}
+          onChange={setEnabled}
+          help="help.alertRule.enabled"
+        />
         {existingDraft && (
           <ExistingProblemsField
             draft={existingDraft}

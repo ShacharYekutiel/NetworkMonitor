@@ -2,7 +2,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid, waitForSensor } from '../lib/helpers';
+import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid, waitForSensor, lbl } from '../lib/helpers';
 import { ensureGroup, raw, snmpCreds, startHttpHost, stopHost } from '../lib/lab';
 import { IP, T, openPorts } from '../lib/lab2b2';
 import { setClock, resetClock } from '../lib/lab2b';
@@ -150,11 +150,11 @@ test('flapping: further changes collapse into one "flapping" event with a count;
     await expect(flapTag).toHaveText(T('noise.flapTitle', { count: flap.flap_count }, lang));
     await expect(page.getByTestId('noise-tag')).toHaveCount(0);
     await shot(page, `94-events-flapping-${lang}`);
-    await page.getByLabel(T('noise.showHidden', {}, lang)).check();
+    await page.getByLabel(lbl(T('noise.showHidden', {}, lang))).check();
     await expect(page.getByTestId('noise-tag').first()).toBeVisible();
     await expect(page.getByTestId('noise-tag').filter({ hasText: T('noise.hidden.debounced', {}, lang) }).first()).toBeVisible();
     await shot(page, `94-events-hidden-shown-${lang}`);
-    await page.getByLabel(T('noisy.show', {}, lang)).check();
+    await page.getByLabel(lbl(T('noisy.show', {}, lang))).check();
     const card = page.getByTestId('noisy-sensors');
     await expect(card.getByTestId('noisy-row').first()).toBeVisible();
     await shot(page, `94-noisiest-sensors-${lang}`, card.locator('xpath=ancestor::section[1]'));
@@ -187,8 +187,8 @@ test('Settings: sensor event noise and important ports cards (en + he); saving t
     const page = await shotPage(browser, lang, '/settings');
     const noise = page.getByTestId('sensor-noise-settings');
     await expect(noise).toBeVisible();
-    await expect(noise.getByLabel(T('noise.debounce', {}, lang))).toBeChecked();
-    await expect(noise.getByLabel(T('noise.flap', {}, lang))).toBeChecked();
+    await expect(noise.getByLabel(lbl(T('noise.debounce', {}, lang)))).toBeChecked();
+    await expect(noise.getByLabel(lbl(T('noise.flap', {}, lang)))).toBeChecked();
     await noise.scrollIntoViewIfNeeded();
     await shot(page, `94-settings-noise-${lang}`, noise.locator('xpath=ancestor::section[1]'));
     const imp = page.getByTestId('important-ports-settings');
@@ -209,7 +209,7 @@ test('Settings: sensor event noise and important ports cards (en + he); saving t
   // turning the debounce off in the UI is saved
   const page = await shotPage(browser, 'en', '/settings');
   const noise = page.getByTestId('sensor-noise-settings');
-  await noise.getByLabel(T('noise.debounce')).uncheck();
+  await noise.getByLabel(lbl(T('noise.debounce'))).uncheck();
   await expect(noise.getByTestId('debounce-polls')).toBeDisabled();
   await noise.getByRole('button', { name: T('common.save') }).click();
   await expect.poll(async () => (await api.get('/api/settings')).sensor_event_debounce_enabled).toBe(false);
@@ -430,7 +430,7 @@ test('overrides: sensor / device / group, quick action, bulk; a change releases 
   }
   for (const lang of ['en', 'he'] as const) {
     const page = await shotPage(browser, lang, `/events?sensor_id=${s2.id}`);
-    await page.getByLabel(T('noisy.show', {}, lang)).check();
+    await page.getByLabel(lbl(T('noisy.show', {}, lang))).check();
     const card = page.getByTestId('noisy-sensors');
     const row = card.getByTestId('noisy-row').filter({ hasText: 'qa94 ov port' });
     await expect(row.getByTestId('noise-override-tag')).toBeVisible();

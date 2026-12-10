@@ -443,3 +443,16 @@ export function cloudItemLabel(x: CloudTopItem, t: (k: string) => string): strin
   if (x.group_kind === 'outside') return t('awsFlow.group.outside');
   return x.name && x.name !== x.label ? `${x.name} (${x.label})` : x.label;
 }
+
+/**
+ * The range of the cloud status / degradation banner query. The page's range is anchored to the
+ * start of the current minute (cached queries); the banner's counters are per hour, so in the first
+ * minute after an hour that anchor equals the new hour and a counter just recorded (e.g. too_large)
+ * fell outside the range and was not shown. The banner covers up to the end of the anchored minute.
+ */
+export function statusRange(range: { since: string; until: string }): {
+  since: string;
+  until: string;
+} {
+  return { since: range.since, until: new Date(Date.parse(range.until) + 60_000).toISOString() };
+}

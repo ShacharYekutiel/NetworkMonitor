@@ -13,6 +13,7 @@ import {
   TA,
 } from '../../test/aws';
 import { AwsConnectionForm } from './AwsConnectionForm';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -317,4 +318,32 @@ describe('[4] AwsConnectionForm', () => {
     expect(notice.textContent).toMatch(/generate a new CSR/);
     expect(screen.queryByTestId('reentry-private-key')).toBeNull();
   });
+});
+
+describe('[help] AwsConnectionForm: every field has its (i) help', () => {
+  for (const mode of ['roles_anywhere', 'access_key', 'default_chain'] as const) {
+    it(`${mode}, with a role hop and an override`, () => {
+      mockAwsFetch(() => undefined);
+      const conn = mkConn(1, 'Default');
+      const { container } = render(
+        <Wrap>
+          <HelpOn>
+            <AwsConnectionForm
+              connection={conn}
+              connections={[conn, mkConn(2, 'Other')]}
+              assistantOn={false}
+              onClose={() => undefined}
+              onCreated={() => undefined}
+            />
+          </HelpOn>
+        </Wrap>,
+      );
+      fireEvent.click(screen.getByTestId(`aws-auth-${mode}`));
+      fireEvent.click(screen.getByTestId('add-override'));
+      fireEvent.click(screen.getByTestId('hop-assume_role'));
+      const r = expectEveryFieldHasHelp(container);
+      expect(r.covered).toBe(r.fields);
+      expect(r.fields).toBeGreaterThan(10);
+    });
+  }
 });

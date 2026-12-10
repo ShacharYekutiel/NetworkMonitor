@@ -10,9 +10,12 @@ upgrade (plain SQL, idempotent): `aws_accounts`, `aws_resources`, `aws_resource_
 `aws_ip_index` and their indexes. Nothing else is touched: no setting, no existing table, no
 data. The feature itself is a toggle (OFF by default) and needs no row.
 
-downgrade: drops the four tables (the inventory is re-read from AWS at the next refresh; the
-accounts are configuration and are lost with it — the release notes say so).
+downgrade: refused while AWS accounts are configured unless NETMON_FORCE_DOWNGRADE=1 (the
+0043 / 0045 / 0046 precedent: configuration is never deleted silently); then drops the four
+tables and the sequence (the inventory itself is re-read from AWS at the next refresh).
 """
+
+import os
 
 import sqlalchemy as sa
 from alembic import op
@@ -118,5 +121,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    exists = bind.execute(sa.text("SELECT to_regclass('aws_accounts')")).scalar()
+    n = bind.execute(sa.text("SELECT count(*) FROM aws_accounts")).scalar_one() if exists else 0
+    if n and os.environ.get("NETMON_FORCE_DOWNGRADE") != "1":
+        raise RuntimeError(
+            f"0044 downgrade refused: {n} AWS inventory accounts are configured. Delete them in "
+            "Settings → AWS (or set NETMON_FORCE_DOWNGRADE=1 to drop them with the downgrade)."
+        )
     for stmt in DOWNGRADE:
         op.execute(sa.text(stmt))

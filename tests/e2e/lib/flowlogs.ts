@@ -288,14 +288,16 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
   expect(queued, 'poll queued').toBe(true);
   // wait for THE poll queued above: a scheduled poll that was already running when it was queued (it
   // started before new objects / events existed) can finish first and change last_poll.at too — so
-  // the finished poll must have started (at − ms) after the request (1 s slack: same host clock)
+  // the finished poll must have started after the request. `last_poll.at` IS the poll's start time
+  // (service.py: `now` taken before the poll, `ms` its duration) — not its end: subtracting `ms` made
+  // any poll slower than ~1 s never match (CI 2ecbc2ee). 1 s slack: `at` has whole-second precision
   let src: any = null;
   await expect
     .poll(async () => {
       src = await api.get(`/api/aws/flowlogs/sources/${id}`);
       const lp = src.stats?.last_poll;
       if (!lp?.at || lp.at === before) return false;
-      return Date.parse(lp.at) - (lp.ms ?? 0) >= queuedAt - 1000;
+      return Date.parse(lp.at) >= queuedAt - 1000;
     }, { timeout: Math.max(5_000, end - Date.now()), intervals: [500, 1000] })
     .toBe(true);
   return src;

@@ -815,6 +815,7 @@
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
     "new_mac": "New devices",
+    "aws_tgw_attachment": "AWS transit gateway attachment",
     "win_query": "Windows query (WinRM / PowerShell)",
     "ssh_query": "SSH query",
     "exporter": "Prometheus exporter",
@@ -844,6 +845,7 @@
     "status_code": "Status code",
     "ssl_days_left": "Certificate days left",
     "connect_time_ms": "Connect time",
+    "available": "Available",
     "resolve_time_ms": "Resolve time",
     "value": "Value",
     "disk_used_pct": "Disk used",
@@ -882,6 +884,11 @@
       "verify_tls": "Verify TLS certificate",
       "follow_redirects": "Follow redirects",
       "headers": "Request headers"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "AWS account (12 digits)",
+      "attachment_id": "Attachment ID (tgw-attach-…)",
+      "region": "Region (optional)"
     },
     "tcp_port": {
       "port": "Port",
@@ -6678,7 +6685,10 @@
       "max_session": "The role's maximum session duration must be at least 1 hour.",
       "vpc_endpoint_or_proxy": "Allow {{host}} through the proxy, or add an interface VPC endpoint for {{service}} and enter it under Endpoint overrides as ({{service}}, {{region}}).",
       "cn_not_source_identity_safe": "The CN {{cert_cn}} contains characters a source identity cannot carry. Prefer a CN of letters, digits and . - _ @.",
-      "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}."
+      "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}.",
+      "tls_corporate_ca": "The certificate presented for {{host}} is not trusted: a TLS-inspecting proxy or firewall re-signs HTTPS with a corporate CA. Put that root CA (PEM / .crt) in deploy/certs (the container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already.",
+      "dns_resolve": "The name {{host}} does not resolve on the NetworkMonitor server: check its DNS servers (in Docker, the container's DNS), or reach AWS through the proxy, which resolves names itself.",
+      "network_timeout": "{{host}} did not answer in time: a firewall may drop outbound HTTPS (port 443) to it; allow it, or set the proxy under Proxy."
     },
     "reentry": {
       "title": "An endpoint changed: enter the stored credentials again",
@@ -6868,7 +6878,9 @@
       "describe_denied": "NetworkMonitor may not call DescribeFlowLogs (optional): the format comes from the file header or your field list.",
       "format_mismatch": "The file header differs from the flow log's format; the header is used.",
       "data_old": "The newest record is older than the lookback.",
-      "parquet_unsupported": "Parquet files are skipped (not supported)."
+      "parquet_unsupported": "Parquet files are skipped (not supported).",
+      "describe_error": "DescribeFlowLogs (optional) did not answer: the format comes from the file header or your field list and the VPC from the records. The step above shows why.",
+      "format_vpc_id": "The records carry no vpc-id: records of subnet / ENI flow logs go to “VPC unknown” unless the inventory knows the ENI."
     },
     "hint": {
       "describe_flow_logs_optional": "Optional: without ec2:DescribeFlowLogs the format comes from the file header or your field list, and the VPC from the records.",
@@ -6891,7 +6903,8 @@
       "format_fields": "The number of fields differs from the field list: enter the flow log's format.",
       "format_vpc_id": "The records carry no vpc-id: add vpc-id and subnet-id to the flow log's custom format, or records of subnet / ENI flow logs go to “VPC unknown”.",
       "parquet_unsupported": "Parquet files are not supported: create a flow log with the text format.",
-      "data_old": "The newest record is older than the lookback ({{lookback_h}} h)."
+      "data_old": "The newest record is older than the lookback ({{lookback_h}} h).",
+      "clock_skew": "The server clock differs from AWS time by {{skew_s}} s; reading CloudWatch Logs needs less than {{limit_s}} s (cwl_safety_s / 2). Synchronise the clock (NTP)."
     },
     "detected": {
       "title": "Detected",
@@ -7188,7 +7201,261 @@
         "conv_too_old": "{{n}} conversations were older than their retention (source {{source}}).",
         "changed_after_read": "{{n}} objects changed after they were read (source {{source}}).",
         "other": "Source {{source}}: {{code}} {{n}}"
+      },
+      "reason": "Source {{source}}: {{reason}}"
+    }
+  },
+  "awsInventory": {
+    "title": "AWS inventory",
+    "intro": "AWS accounts whose resources (VPCs, subnets, instances and more) are read into the inventory and the cloud map. Read-only towards AWS.",
+    "allRegions": "All enabled regions",
+    "health": {
+      "ok": "OK",
+      "errors": "Errors",
+      "never": "Not refreshed yet",
+      "running": "Refreshing",
+      "queued": "Queued",
+      "disabled": "Disabled"
+    },
+    "col": {
+      "name": "Name",
+      "accountId": "Account ID",
+      "regions": "Regions",
+      "enabled": "Enabled",
+      "lastRefresh": "Last refresh",
+      "status": "Status"
+    },
+    "accounts": {
+      "add": "Add account",
+      "empty": "No AWS accounts yet. Add an account to start reading its inventory.",
+      "deleteConfirm": "Delete the account \"{{name}}\"? Its inventory is no longer refreshed."
+    },
+    "refresh": {
+      "all": "Refresh all now",
+      "now": "Refresh now",
+      "started": "Refresh started.",
+      "notStarted": "Nothing to refresh right now (the account is disabled or already queued).",
+      "running": "A refresh is already running. Try again when it has finished.",
+      "inProgress": "A refresh is in progress; the status updates every 10 seconds."
+    },
+    "details": {
+      "truncated": "Listing stopped at a limit:"
+    },
+    "accountError": {
+      "account_mismatch": "The credentials belong to another AWS account ({{account}}, expected {{expected}}).",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "timeout": "AWS did not answer in time.",
+      "other": "The refresh of this account failed."
+    },
+    "form": {
+      "titleNew": "Add AWS account",
+      "titleEdit": "Edit account \"{{name}}\"",
+      "create": "Add account",
+      "accountId": "Account ID",
+      "accountIdHint": "12 digits",
+      "name": "Name",
+      "service": "AWS",
+      "regions": "Regions",
+      "regionsHint": "Region codes separated by commas or lines, e.g. eu-west-1, us-east-1",
+      "allRegions": "All enabled regions",
+      "allRegionsHint": "Every region enabled in the account is read; the list is ignored.",
+      "enabled": "Enabled",
+      "externalIdSet": "Set",
+      "externalIdCleared": "Will be cleared",
+      "externalIdKeep": "Leave empty to keep the stored ExternalId; type a new one to replace it.",
+      "externalIdHint": "Optional; required only if the role's trust policy asks for it.",
+      "externalIdClear": "Clear the stored ExternalId"
+    },
+    "err": {
+      "accountId": "An Account ID is exactly 12 digits.",
+      "name": "Name is required (1–128 characters).",
+      "regionsRequired": "Enter at least one region, or choose All enabled regions.",
+      "region": "Not a valid region code (e.g. eu-west-1).",
+      "duplicate": "An account with this Account ID already exists.",
+      "tagKey": "Each tag key is 1–128 letters, digits, spaces or _ . : / = + - @.",
+      "tagKeysMax": "At most {{max}} tag keys."
+    },
+    "limits": {
+      "title": "Limits",
+      "intro": "Global limits of the AWS inventory. Reaching one is recorded in the region's status; nothing is dropped silently.",
+      "range": "Range {{min}}–{{max}} · default {{def}}",
+      "zeroUnlimited": "0 = no limit",
+      "tagKeys": "Tag keys to keep",
+      "tagKeysHint": "One AWS tag key per line (at most {{max}}); these tags are stored with each resource."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "Refresh interval (minutes)",
+        "reason": "How often each enabled account is read."
+      },
+      "aws_change_retention_days": {
+        "label": "Change history (days)",
+        "reason": "How long detected changes are kept."
+      },
+      "aws_deleted_keep_days": {
+        "label": "Keep deleted resources (days)",
+        "reason": "How long a resource that disappeared from AWS stays visible as deleted."
+      },
+      "aws_inventory_max_pages": {
+        "label": "Max pages per call",
+        "reason": "Stops a single listing call after this many pages (marked as truncated)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "Parallel calls",
+        "reason": "AWS calls run at the same time; lower it if AWS throttles."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "Max resource size (KB)",
+        "reason": "Larger resource records are stored trimmed."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "Max response page (MB)",
+        "reason": "Protects memory from unusually large AWS responses."
       }
+    },
+    "test": {
+      "button": "Test",
+      "title": "Test account \"{{name}}\"",
+      "intro": "Reads the account with its stored values: credentials, identity, the regions and one read-only EC2 call per region, then checks the permissions the inventory needs. Nothing is changed in AWS.",
+      "ok": "The account can be read.",
+      "okWarnings": "The account can be read, with the warnings above.",
+      "identity": "Identity",
+      "regions": "Regions tested",
+      "step": {
+        "account": "Account ID",
+        "regions": "Regions",
+        "ec2": "EC2 in {{region}}",
+        "permissions": "Permissions"
+      }
+    },
+    "warning": {
+      "missing": "Missing permission:"
+    },
+    "testError": {
+      "account_mismatch": "The credentials belong to another AWS account than the Account ID of this account.",
+      "regions_not_enabled": "Some regions are not enabled in the account (or do not exist).",
+      "aws_ec2_access_denied": "AWS refused a read-only EC2 call: the identity lacks the permissions of the expected IAM policy.",
+      "aws_network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "validation_error": "Some values are invalid; correct them and test again.",
+      "aws_ec2_throttle": "AWS throttled the EC2 calls (RequestLimitExceeded). Test again in a minute; for the refresh, lower Parallel calls.",
+      "aws_invalid_response": "AWS answered with something that is not a valid EC2 response (a proxy page?). Check the proxy and the EC2 endpoint.",
+      "other": "The test of this account failed."
+    },
+    "hint": {
+      "account_mismatch": "The credentials belong to the account {{got}}, but this account's ID is {{account}}. Correct the Account ID, or choose the connection / role of account {{account}}.",
+      "regions_not_enabled": "These regions are not enabled in the account: {{regions}}. Enable them in the AWS console (Account → AWS Regions) or remove them from the list.",
+      "missing_action": "The identity {{role_arn}} lacks {{action}}. Add it to its permissions policy (see Expected IAM policy).",
+      "ec2_refused": "AWS refused {{action}} ({{aws_code}}) for {{role_arn}}. Check its permissions policy and any service control policy of the organisation."
+    },
+    "lastTest": {
+      "summary": "Last test: {{result}} · {{time}} · {{by}}",
+      "ok": "OK",
+      "failed": "failed ({{code}})",
+      "missing": "Missing permissions:"
+    },
+    "policy": {
+      "title": "Expected IAM policy",
+      "intro": "The read-only permissions the inventory needs, for the identity that reads each account (the role, or the connection's identity). Compare it with IAM or copy it.",
+      "identityPolicy": "Permissions policy of the reading identity"
+    }
+  },
+  "cloud": {
+    "menu": "Cloud",
+    "title": "Cloud",
+    "subtitle": "AWS accounts, VPCs and their networks as read by the inventory.",
+    "tab": {
+      "map": "Map",
+      "resources": "Resources",
+      "changes": "Changes"
+    },
+    "filter": {
+      "account": "Account",
+      "allAccounts": "All accounts",
+      "region": "Region",
+      "allRegions": "All regions",
+      "allVpcs": "All VPCs",
+      "type": "Type",
+      "allTypes": "All types",
+      "search": "Search",
+      "searchHint": "Name, ID or CIDR",
+      "includeDeleted": "Include deleted",
+      "kind": "Change",
+      "allKinds": "All changes"
+    },
+    "stale": {
+      "title": "Part of the inventory may be out of date",
+      "line": "The last refresh of {{region}} could not read everything; this part may be out of date."
+    },
+    "empty": {
+      "title": "No inventory yet",
+      "text": "No inventory yet — add an account in Settings → AWS.",
+      "action": "Open Settings → AWS"
+    },
+    "map": {
+      "hint": "Click a VPC to show or hide its network interfaces; click any other object for its details.",
+      "collapseAll": "Collapse all VPCs",
+      "details": "Details",
+      "noMatch": "Nothing in the inventory matches these filters.",
+      "list": "All objects as a list ({{count}})",
+      "chartLabel": "Cloud map with {{count}} objects",
+      "enis_one": "{{count}} ENI",
+      "enis_other": "{{count}} ENIs"
+    },
+    "nodeType": {
+      "account": "Account",
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "route_table": "Route table",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "TGW attachment",
+      "eni": "Network interface (ENI)",
+      "instance": "EC2 instance",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "Internet",
+      "external": "Outside the inventory"
+    },
+    "kind": {
+      "created": "Created",
+      "updated": "Updated",
+      "deleted": "Deleted"
+    },
+    "changes": {
+      "empty": "No changes recorded.",
+      "loadMore": "Load more",
+      "more": "and {{count}} more"
+    },
+    "resources": {
+      "empty": "No resources match."
+    },
+    "panel": {
+      "title": "Resource",
+      "details": "Details",
+      "children": "Contains",
+      "noChildren": "Nothing under this resource.",
+      "changes": "Last changes",
+      "noChanges": "No changes recorded."
+    },
+    "field": {
+      "type": "Type",
+      "resourceId": "ID",
+      "name": "Name",
+      "nameId": "Name / ID",
+      "state": "State",
+      "account": "Account",
+      "region": "Region",
+      "where": "Account · region",
+      "parent": "Inside",
+      "cidrs": "CIDRs",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "deletedAt": "Deleted"
     }
   }
 }

@@ -41,6 +41,11 @@ const HINT_PLACEHOLDERS = Object.fromEntries(
     'stream_prefix',
     'lookback_h',
     'fields',
+    // [1.10] inventory hints (awsInventory.hint.*)
+    'got',
+    'regions',
+    'action',
+    'aws_code',
   ].map((k) => [k, '?']),
 );
 
@@ -48,8 +53,9 @@ const HINT_PLACEHOLDERS = Object.fromEntries(
 export function HintItem({ h }: { h: AwsHint }) {
   const { t } = useTranslation();
   // a value the backend did not know stays a readable "?" instead of "{{x}}"
-  // [1.10.0] the flow-log hints have their own namespace (awsFlow.hint.<code>)
-  const text = t([`aws.hint.${h.code}`, `awsFlow.hint.${h.code}`], {
+  // [1.10.0] the flow-log hints have their own namespace (awsFlow.hint.<code>), [1.10] the
+  // inventory's too (awsInventory.hint.<code>)
+  const text = t([`aws.hint.${h.code}`, `awsFlow.hint.${h.code}`, `awsInventory.hint.${h.code}`], {
     ...HINT_PLACEHOLDERS,
     ...isolateValues(h.values),
     defaultValue: h.text,
@@ -77,7 +83,13 @@ export function HintItem({ h }: { h: AwsHint }) {
 }
 
 function stepLabel(t: TFunction, s: ChainStep): string {
-  const aws = t([`aws.test.step.${s.step}`, `awsFlow.test.step.${s.step}`], { defaultValue: '' });
+  // [1.10] `ec2:<region>` of the inventory Test (a ':' would be read as an i18n namespace)
+  if (s.step.startsWith('ec2:'))
+    return t('awsInventory.test.step.ec2', { region: s.step.slice('ec2:'.length) });
+  const aws = t(
+    [`aws.test.step.${s.step}`, `awsFlow.test.step.${s.step}`, `awsInventory.test.step.${s.step}`],
+    { defaultValue: '' },
+  );
   return aws || t(`assistant.test.step.${s.step}`, { defaultValue: s.step });
 }
 
@@ -85,7 +97,14 @@ function stepLabel(t: TFunction, s: ChainStep): string {
  * The step list of a chain Test: each step with its hop (base / hop), the failing step
  * highlighted with its hints (the exact values to compare) — architecture § 15.1.7.
  */
-export function AwsTestSteps({ steps }: { steps: ChainStep[] }) {
+export function AwsTestSteps({
+  steps,
+  errorText,
+}: {
+  steps: ChainStep[];
+  /** [1.10] a Test's own explanation of an error code (null = the shared `errors.<code>`) */
+  errorText?: (code: string) => string | null;
+}) {
   const { t } = useTranslation();
   const errText = useAssistantErrorText();
   return (
@@ -122,7 +141,9 @@ export function AwsTestSteps({ steps }: { steps: ChainStep[] }) {
             <span className="text-ink-subtle">{s.ms} ms</span>
           </div>
           <p dir="auto" className="ps-5 text-ink-muted">
-            {s.error_code ? errText({ code: s.error_code, message: s.detail }) : s.detail}
+            {s.error_code
+              ? (errorText?.(s.error_code) ?? errText({ code: s.error_code, message: s.detail }))
+              : s.detail}
           </p>
           {s.error_code && s.detail && (
             <bdi
@@ -156,9 +177,19 @@ export function TestWarnings({ warnings }: { warnings: string[] }) {
     <>
       {warnings.map((w) => (
         <p key={w} className="text-status-warning" data-warning={w}>
-          {t([`aws.warning.${w}`, `awsFlow.warning.${w}`], {
-            defaultValue: t(`assistant.warning.${w}`, { defaultValue: w }),
-          })}
+          {w.startsWith('missing:') ? (
+            // [1.10] the inventory Test: an IAM action the role lacks (not a failure)
+            <>
+              {t('awsInventory.warning.missing')}{' '}
+              <bdi dir="ltr" className="font-mono">
+                {w.slice('missing:'.length)}
+              </bdi>
+            </>
+          ) : (
+            t([`aws.warning.${w}`, `awsFlow.warning.${w}`], {
+              defaultValue: t(`assistant.warning.${w}`, { defaultValue: w }),
+            })
+          )}
         </p>
       ))}
     </>

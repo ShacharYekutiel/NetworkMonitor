@@ -18,16 +18,7 @@ import { ModeRadios } from '../CredentialModePicker';
 import { SnmpFields } from '../SnmpEditor';
 import { SshFields } from '../configbackup/SshEditor';
 import { useToast } from '../toast';
-import {
-  Button,
-  Field,
-  FieldGroup,
-  Input,
-  Modal,
-  ModalActions,
-  Notice,
-  Textarea,
-} from '../ui';
+import { Button, Field, FieldGroup, Input, Modal, ModalActions, Notice, Textarea } from '../ui';
 import { ProfileTestDialog } from './ProfileTestDialog';
 // [infra-F0] F0-F3: the `http_api` kind (offered while an infra area is ON); [infra-S1] `vsphere`
 import { InfraSaveError } from '../infra/credentials/NtlmDisabled';
@@ -159,6 +150,7 @@ export function ProfileForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field
             label={t('profiles.name')}
+            help="help.profile.name"
             className={profile ? undefined : 'sm:col-span-2'}
             required
             hint={
@@ -178,6 +170,7 @@ export function ProfileForm({
           </Field>
           <FieldGroup
             label={t('profiles.kindLabel')}
+            help="help.profile.kind"
             hint={profile ? t('profiles.kindFixed') : undefined}
             className={profile ? undefined : 'sm:col-span-2'}
           >
@@ -201,7 +194,11 @@ export function ProfileForm({
               />
             )}
           </FieldGroup>
-          <Field label={t('profiles.description')} className="sm:col-span-2">
+          <Field
+            label={t('profiles.description')}
+            className="sm:col-span-2"
+            help="help.profile.description"
+          >
             <Textarea
               rows={2}
               value={description}

@@ -142,7 +142,7 @@ describe('[infra-F0] IT-X19 node saved, credential not saved', () => {
     const dlg = await screen.findByRole('dialog');
     const inputs = dlg.querySelectorAll('input');
     fireEvent.change(inputs[0], { target: { value: 'nas-9' } });
-    fireEvent.change(within(dlg).getByLabelText(/Host/), { target: { value: '10.0.0.9' } });
+    fireEvent.change(within(dlg).getByLabelText(/^Host/), { target: { value: '10.0.0.9' } });
     await chooseProfile();
     await waitFor(() => expect(saveBtn().disabled).toBe(false));
     fireEvent.click(saveBtn());
@@ -174,7 +174,7 @@ describe('[infra-F0] IT-X19 node saved, credential not saved', () => {
     const dlg = await screen.findByRole('dialog');
     const nameInput = dlg.querySelectorAll('input')[0];
     fireEvent.change(nameInput, { target: { value: 'nas-9' } });
-    fireEvent.change(within(dlg).getByLabelText(/Host/), { target: { value: '10.0.0.9' } });
+    fireEvent.change(within(dlg).getByLabelText(/^Host/), { target: { value: '10.0.0.9' } });
     await chooseProfile();
     await waitFor(() => expect(saveBtn().disabled).toBe(false));
     fireEvent.click(saveBtn());

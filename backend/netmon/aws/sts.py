@@ -17,7 +17,7 @@ import httpx
 from netmon.aws import awsxml, sigv4
 from netmon.aws import transport as tp
 from netmon.aws.credentials import Credentials, parse_time
-from netmon.aws.errors import AssistantError, make, map_exception, map_sts
+from netmon.aws.errors import AssistantError, make, map_exception, map_sts, network_error
 
 ROLE_SESSION_SECONDS = 3600  # role chaining: at most 1 hour (§ 15.1.2 fact 6)
 SESSION_NAME_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+=,.@_-")
@@ -90,8 +90,7 @@ class StsClient:
         except httpx.HTTPError as exc:
             err = map_exception(exc, host=tp.host_of(url), via=self.via)
             if err.code == "assistant_timeout":
-                err = make("aws_network", host=tp.host_of(url), aws="connection timed out")
-                err.details = [{"host": tp.host_of(url), "via": self.via}]
+                err = network_error(tp.host_of(url), self.via, "connection timed out", "timeout")
             raise err from None
         if resp.status_code != 200:
             raise map_sts(resp.status_code, resp.content, op=action, **map_kw)
