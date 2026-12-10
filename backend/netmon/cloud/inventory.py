@@ -371,9 +371,6 @@ class InventoryCollector:
         self.http: dict[tuple[Any, ...], httpx.AsyncClient] = {}
         self.autorun = True  # tests: False = only `refresh_account` calls refresh
         self.last_purge = 0.0
-        from netmon.cloud import sensor
-
-        sensor.bind(rt)  # [1.10 M8] the aws_tgw_attachment sensor reads the stored state
 
     # ------------------------------------------------------------ component
     async def start(self, snapshot: dict[str, bool]) -> None:
@@ -390,10 +387,16 @@ class InventoryCollector:
         await self._stop()
 
     async def _start(self) -> None:
+        from netmon.cloud import sensor
+
+        sensor.bind(self.rt)  # [1.10 M8] the aws_tgw_attachment sensor reads this runtime's state
         self.on = True
         self._loop_task = asyncio.ensure_future(self._loop())
 
     async def _stop(self) -> None:
+        from netmon.cloud import sensor
+
+        sensor.unbind(self.rt)
         self.on = False
         t = self._loop_task
         if t is not None:

@@ -6,8 +6,9 @@ attachment is not in the inventory or was deleted. While `aws_inventory` is OFF 
 a warning that says so (never an error, never an AWS call); a refresh whose attachment call failed
 makes the state a warning "may be out of date".
 
-The check plugins get no database handle (`CheckContext`): the collector binds the runtime here
-when it is created (`bind(rt)`, coordinator option A, 2026-12-10)."""
+The check plugins get no database handle (`CheckContext`): the collector binds its runtime here
+while it runs, i.e. while the feature is ON (`bind` / `unbind`, coordinator option A,
+2026-12-10). Unbound = the inventory is not running = the OFF answer."""
 
 from __future__ import annotations
 
@@ -27,6 +28,13 @@ _rt: Any = None
 def bind(rt: Any) -> None:
     global _rt
     _rt = rt
+
+
+def unbind(rt: Any) -> None:
+    """Only the runtime that holds the binding releases it."""
+    global _rt
+    if _rt is rt:
+        _rt = None
 
 
 async def run(ctx: CheckContext) -> CheckResult:

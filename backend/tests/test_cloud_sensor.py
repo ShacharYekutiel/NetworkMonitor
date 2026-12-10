@@ -193,3 +193,44 @@ async def test_existing_sensor_when_turned_off_reports_off_and_calls_nothing(
             await s.execute(text("DELETE FROM aws_resources"))
             await s.execute(text("DELETE FROM aws_accounts"))
             await s.commit()
+
+
+async def test_existing_sensor_editable_while_off_type_never_changes(
+    rt: Runtime, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While OFF an existing sensor of the type can still be renamed, switched off and deleted
+    (an admin clears them before a downgrade); the type of no sensor can become it."""
+    monkeypatch.setattr(rt.cloud, "autorun", False)
+    try:
+        await _feature(admin, True)
+        d = await make_device(admin)
+        cfg = {"account_id": ACCT, "attachment_id": ATT}
+        body = {"device_id": d["id"], "type": "aws_tgw_attachment", "config": cfg}
+        r = await admin.post("/api/sensors", json=body)
+        sid = r.json()["id"]
+        r = await admin.post("/api/sensors", json={"device_id": d["id"], "type": "ping"})
+        ping = r.json()["id"]
+        await _feature(admin, False)
+        r = await admin.patch(f"/api/sensors/{sid}", json={"name": "renamed", "enabled": False})
+        assert r.status_code == 200, r.text
+        r = await admin.patch(f"/api/sensors/{sid}", json={"config": {"region": REGION}})
+        assert r.status_code == 200, r.text
+        r = await admin.patch(f"/api/sensors/{ping}", json={"type": "aws_tgw_attachment"})
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_sensor_type"
+        assert (await admin.delete(f"/api/sensors/{sid}")).status_code == 204
+    finally:
+        await _feature(admin, False)
+        async with rt.sessionmaker() as s:
+            await s.execute(text("DELETE FROM sensors WHERE type = 'aws_tgw_attachment'"))
+            await s.commit()
+
+
+def test_templates_never_create_the_type() -> None:
+    from netmon.templates.library import TemplateError, _sensor_entry
+
+    with pytest.raises(TemplateError, match="unknown sensor type"):
+        _sensor_entry(
+            {"kind": "sensor", "type": "aws_tgw_attachment", "name": "x",
+             "config": {"account_id": ACCT, "attachment_id": ATT}},
+            "sensors[0]",
+        )  # fmt: skip
