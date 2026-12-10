@@ -265,6 +265,22 @@ describe('[1.10] /cloud while aws_inventory is OFF', () => {
     expect(box2.closest('[role="alert"]')?.outerHTML ?? box2.outerHTML).toBe(cloudHtml);
   });
 
+  it('a failing /api/settings/public ends in the unknown-path page, never an endless spinner', async () => {
+    const calls = mount('/cloud', {
+      on: true,
+      extra: (_m, url) =>
+        url.startsWith('/api/settings/public')
+          ? { status: 500, body: { error: { code: 'internal', message: 'x', details: null } } }
+          : undefined,
+    });
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
+    );
+    expect(await screen.findByText(i18n.t('errors.not_found'))).toBeTruthy();
+    expect(screen.queryByTestId('cloud-page')).toBeNull();
+    expect(cloudCalls(calls)).toEqual([]);
+  });
+
   it('other pages make no /api/cloud request and show no entry either', async () => {
     const calls = mount('/events', { on: false });
     await settled(calls);
