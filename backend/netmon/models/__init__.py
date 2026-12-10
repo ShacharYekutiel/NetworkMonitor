@@ -44,7 +44,11 @@ from netmon.models.infra_windows import InfraVendorEventFields, InfraWinrmHost  
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.operations import Operation, OperationFailure, OperationResult  # [ops]
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
-from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
+from netmon.models.profiles import (
+    ConnectionProfile,
+    ConnectionProfileAssignment,
+    CredentialAccount,  # [idea-S9]
+)
 from netmon.models.settings import Setting
 from netmon.models.teams import Team, TeamMember  # [teams-T]
 from netmon.models.users import ApiToken, User
@@ -58,6 +62,7 @@ __all__ = [
     "AlertRuleSensor",
     "Base",
     "ConnectionProfile",
+    "CredentialAccount",
     "ConnectionProfileAssignment",
     "Dashboard",
     "DashboardRevision",
