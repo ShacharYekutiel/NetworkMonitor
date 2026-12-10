@@ -152,6 +152,13 @@ async def update(session: Any, row: dict[str, Any]) -> None:
     await session.execute(q, {**_params(row), "id": row["id"]})
 
 
+async def reset_status(session: Any, acct_id: int) -> None:
+    """Forget the refresh state (another AWS account: a new baseline)."""
+    await session.execute(
+        text("UPDATE aws_accounts SET status = '{}'::jsonb WHERE id = :i"), {"i": acct_id}
+    )
+
+
 async def delete(session: Any, acct_id: int) -> None:
     await session.execute(text("DELETE FROM aws_accounts WHERE id = :i"), {"i": acct_id})
 

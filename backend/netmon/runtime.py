@@ -109,6 +109,7 @@ class Runtime:
 
         self.aws: Any = AwsRuntime(self)
         self.flowlogs: Any = None  # [1.10.0] part 2 (netmon.aws.flowlogs.service)
+        self.cloud: Any = None  # [1.10] AWS inventory (netmon.cloud.inventory)
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
@@ -293,6 +294,11 @@ class Runtime:
 
         self.flowlogs = FlowLogCollector(self)
         self.features.register(self.flowlogs)
+        # [1.10] AWS inventory collector (runs while `aws_inventory` is ON)
+        from netmon.cloud.inventory import InventoryCollector
+
+        self.cloud = InventoryCollector(self)
+        self.features.register(self.cloud)
         # [3] config backup runner, new-device detector
         from netmon.configbackup.runner import ConfigBackupRunner
         from netmon.newdev.service import NewDeviceDetector

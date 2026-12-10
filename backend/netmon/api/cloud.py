@@ -6,6 +6,7 @@ audited as `aws_account.create / update / delete` without the ExternalId."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -16,10 +17,13 @@ from netmon.api.deps import DB, RT, Admin, Audit, SessionUser, Viewer
 from netmon.api.errors import ApiError
 from netmon.aws import connections as conns
 from netmon.cloud import accounts as accts
+from netmon.cloud import inventory
 from netmon.models import Device
 from netmon.schemas.cloud import AwsAccountIn, AwsAccountPatch
 from netmon.services import audit
+from netmon.services import settings as settings_svc
 from netmon.services.features import feature_disabled
+from netmon.services.serialize import iso
 
 router = APIRouter(dependencies=[Depends(feature_disabled("aws_inventory"))])
 
@@ -117,6 +121,10 @@ async def patch_account(
     merged = {**row, **fields}
     await _check(session, merged)
     await accts.update(session, merged)
+    if merged["account_id"] != row["account_id"]:
+        # another AWS account: the old one's inventory and refresh state go
+        await inventory.purge_account(session, row["account_id"])
+        await accts.reset_status(session, acct_id)
     changes = _changes(row, merged)
     if changes:
         await audit.record(session, ctx, "aws_account.update", _entity(merged), changes)
@@ -130,15 +138,25 @@ async def delete_account(
 ) -> Response:
     row = await _or_404(session, acct_id, lock=True)
     await accts.delete(session, acct_id)
+    await inventory.purge_account(session, row["account_id"])
     await audit.record(session, ctx, "aws_account.delete", _entity(row))
     await session.commit()
     return Response(status_code=204)
 
 
+@router.post("/api/cloud/accounts/{acct_id}/refresh", status_code=202)
+async def refresh_account(acct_id: int, _: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
+    """An admin's "refresh now": queued for the collector's next pass (an account switched off
+    is refreshed too — the admin asked)."""
+    row = await _or_404(session, acct_id)
+    rt.cloud.request(int(row["id"]))
+    return {"queued": True, "running": rt.cloud.running == row["id"]}
+
+
 @router.get("/api/cloud/status")
 async def status(_: Viewer, rt: RT, session: DB) -> dict:
-    """The inventory's state: per type, live resources; per account, its regions' last refresh
-    and errors. `running` / `next_refresh` come with the collector (M6)."""
+    """The inventory's state: live resources per type; per account its last refresh, its error
+    code and per region the calls that failed or were truncated."""
     counts = {
         str(t): int(n)
         for t, n in (
@@ -151,20 +169,24 @@ async def status(_: Viewer, rt: RT, session: DB) -> dict:
         ).all()
     }
     rows = await accts.list_rows(session)
+    interval = int(await settings_svc.get(session, "aws_inventory_interval_min"))
+    out = []
+    for r in rows:
+        st = r.get("status") or {}
+        last = st.get("last_refresh")
+        nxt = None
+        if r["enabled"] and last:
+            nxt = iso(inventory._parse(last) + timedelta(minutes=interval))
+        out.append(
+            {"id": r["id"], "account_id": r["account_id"], "name": r["name"],
+             "enabled": r["enabled"], "running": rt.cloud.running == r["id"],
+             "queued": r["id"] in rt.cloud.requested, "last_refresh": last,
+             "next_refresh": nxt, "status": st}
+        )  # fmt: skip
+    lasts = [a["last_refresh"] for a in out if a["last_refresh"]]
     return {
-        "running": False,
-        "last_refresh": None,
-        "next_refresh": None,
+        "running": rt.cloud.running is not None,
+        "last_refresh": max(lasts) if lasts else None,
         "counts": counts,
-        "accounts": [
-            {
-                "id": r["id"],
-                "account_id": r["account_id"],
-                "name": r["name"],
-                "enabled": r["enabled"],
-                "status": r["status"],
-            }
-            for r in rows
-        ],  # fmt: skip
-        "collector": "not_available",  # [1.10 M5] the refresh arrives with M6
+        "accounts": out,
     }
