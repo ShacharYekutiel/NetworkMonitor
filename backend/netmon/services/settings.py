@@ -436,7 +436,14 @@ AWS_LIMITS: dict[str, tuple[int, int, int]] = {
     "aws_inventory_concurrency": (4, 1, 64),  # API calls at a time per account
     "aws_inventory_max_row_kb": (256, 0, 65_536),  # one stored projection; 0 = no limit
     "aws_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
+    "aws_deleted_keep_days": (30, 1, 3650),  # deleted resources stay resolvable (old flows)
 }
+# ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
+# the listed keys are ever stored, never all tags)
+AWS_OTHER: dict[str, Any] = {
+    "aws_inventory_tag_keys": [],
+}
+AWS_TAG_KEYS_MAX = 50  # AWS's own limit of tags on one resource
 AWS_REASONS: dict[str, str] = {
     "aws_inventory_interval_min": "minutes between two inventory refreshes of each account and "
     "region",
@@ -448,6 +455,9 @@ AWS_REASONS: dict[str, str] = {
     "aws_inventory_max_row_kb": "largest stored detail of one AWS resource; longer lists are "
     "shortened and marked truncated; 0 = no limit",
     "aws_inventory_max_page_mb": "largest answer accepted from one AWS API call; 0 = no limit",
+    "aws_deleted_keep_days": "days a deleted AWS resource stays known, so older flows keep its "
+    "name",
+    "aws_inventory_tag_keys": "AWS tag keys stored besides Name; no other tag is ever stored",
 }
 STORAGE_REASONS: dict[str, str] = {
     "infra_storage_block_excess_privileges": "a storage account that can change the system "
@@ -680,6 +690,7 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
     **SP_OTHER,  # [infra-S7]
     **{k: v[0] for k, v in AWS_LIMITS.items()},  # [1.10] AWS inventory
+    **AWS_OTHER,  # [1.10] AWS inventory
     # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
     **CEILING_DEFAULTS,
     # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
@@ -875,6 +886,7 @@ def settings_out(
         **{k: values[k] for k in SP_LIMITS},  # [infra-S7]
         **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
         **{k: values[k] for k in AWS_LIMITS},  # [1.10] AWS inventory
+        **{k: copy.deepcopy(values[k]) for k in AWS_OTHER},  # [1.10] AWS inventory
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]

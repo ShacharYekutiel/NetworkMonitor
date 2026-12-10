@@ -12,6 +12,7 @@ export type MenuIconKey =
   | 'logs'
   | 'map'
   | 'flows'
+  | 'cloud'
   | 'find'
   | 'newDevices'
   | 'backups'
@@ -48,6 +49,8 @@ type Ctx = {
   vms?: boolean;
   /** [infra-S3] the `infra_servers` toggle: the Windows servers' rights */
   servers?: boolean;
+  /** [1.10] the `aws_inventory` toggle: the AWS cloud map */
+  cloud?: boolean;
 };
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
@@ -57,6 +60,7 @@ export function menuSections({
   dashboards,
   vms,
   servers,
+  cloud,
 }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
@@ -89,6 +93,7 @@ export function menuSections({
         ingestOn(f as Features) && { key: 'logs', to: '/logs', label: 'nav.logs', icon: 'logs' },
         { key: 'map', to: '/topology', label: 'nav.map', icon: 'map' },
         flowsPageOn(f) && { key: 'flows', to: '/flows', label: 'nav.flows', icon: 'flows' },
+        on(cloud) && { key: 'cloud', to: '/cloud', label: 'cloud.menu', icon: 'cloud' }, // [1.10]
         { key: 'find', to: '/find', label: 'nav.find', icon: 'find' },
       ],
     },

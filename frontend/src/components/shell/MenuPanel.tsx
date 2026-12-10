@@ -11,6 +11,7 @@ import {
   BellIcon,
   ChevronIcon,
   ClockIcon,
+  CloudIcon,
   CogIcon,
   ColumnsIcon,
   DashboardIcon,
@@ -48,6 +49,7 @@ const ICONS: Record<MenuIconKey, IconC> = {
   logs: LogsIcon,
   map: MapIcon,
   flows: FlowIcon,
+  cloud: CloudIcon, // [1.10]
   find: SearchIcon,
   newDevices: NewDeviceIcon,
   backups: BackupIcon,
@@ -96,7 +98,8 @@ export function MenuPanel({
   const dashboards = useInfraFeature('dashboards').on;
   const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
   const servers = useInfraFeature('infra_servers').on; // [infra-S3]
-  const sections = menuSections({ isAdmin, features, dashboards, vms, servers });
+  const cloud = useInfraFeature('aws_inventory').on; // [1.10]
+  const sections = menuSections({ isAdmin, features, dashboards, vms, servers, cloud });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);
   const visible = pinned || open;

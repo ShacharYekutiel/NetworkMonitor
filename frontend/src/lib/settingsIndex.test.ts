@@ -7,6 +7,7 @@ import { FEATURE_NAMES } from '../api/types';
 import en from '../i18n/locales/en.json';
 import he from '../i18n/locales/he.json';
 import { MOVED_SETTINGS, SETTINGS_TABS } from './features';
+import { INFRA_FEATURE_NAMES } from './infraFeatures';
 import {
   buildDocs,
   entryAvailable,
@@ -193,5 +194,37 @@ describe('[1.3.1] settings search index', () => {
     // always available (no feature)
     const off = Object.fromEntries(FEATURE_NAMES.map((n) => [n, false])) as Features;
     expect(entryAvailable(ta, off)).toBe(true);
+  });
+});
+
+describe('[1.10] cards tied to an infrastructure-line switch', () => {
+  const allOn = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, true]));
+  it('are not in the index while their switch is off: the entries are exactly the others', () => {
+    const off = settingsEntries();
+    expect(off.some((e) => e.id.startsWith('awsInventory'))).toBe(false);
+    expect(settingsEntries({ aws_inventory: false }).map((e) => e.id)).toEqual(
+      off.map((e) => e.id),
+    );
+    const others = settingsEntries(allOn).filter(
+      (e) => !SETTINGS_CARDS.find((c) => c.infraFeature && e.id.split('.')[0] === c.id),
+    );
+    expect(others.map((e) => e.id)).toEqual(off.map((e) => e.id));
+  });
+
+  it('are searchable while on, with every key in en and he and no placeholder', () => {
+    const on = settingsEntries({ aws_inventory: true });
+    const inv = on.filter((e) => e.id.startsWith('awsInventory'));
+    expect(inv.length).toBeGreaterThan(5);
+    for (const e of inv)
+      for (const k of [e.cardTitleKey, e.labelKey, ...(e.hintKey ? [e.hintKey] : [])]) {
+        expect(lookup(en as Tree, k), `en: ${k}`).toBeTypeOf('string');
+        expect(lookup(he as Tree, k), `he: ${k}`).toBeTypeOf('string');
+        expect(lookup(en as Tree, k), `placeholder in ${k}`).not.toContain('{{');
+      }
+    const docs = buildDocs(on, tEn, tHe);
+    expect(searchSettings(docs, 'inventory').some((d) => d.entry.id === 'awsInventory')).toBe(true);
+    expect(searchSettings(docs, 'aws_change_retention_days').length).toBeGreaterThan(0);
+    const offDocs = buildDocs(settingsEntries(), tEn, tHe);
+    expect(searchSettings(offDocs, 'aws_change_retention_days')).toEqual([]);
   });
 });

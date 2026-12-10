@@ -59,8 +59,9 @@ export const AWS_CONNECTION_WARNINGS = [
 ] as const;
 
 export type AwsUsedBy = {
-  /** [1.10.0] `flowlog_source`: a VPC flow-log source (`id`, `name`) */
-  kind: 'assistant' | 'flowlog_source';
+  /** [1.10.0] `flowlog_source`: a VPC flow-log source (`id`, `name`); [1.10] `aws_inventory`:
+   * an inventory account that names the connection */
+  kind: 'assistant' | 'flowlog_source' | 'aws_inventory';
   id: number | null;
   name: string;
   access_mode: AwsAccessMode;

@@ -16,6 +16,7 @@ from netmon.ingest.event_sensors import IDLE_MESSAGES
 from netmon.models import Device, Sensor
 from netmon.poller.processor import execute_check, persist
 from netmon.poller.sensor_types import (
+    FEATURE_TYPES,
     SENSOR_TYPES,
     SENSOR_TYPES_ORDER,
     default_sensor_name,
@@ -114,6 +115,20 @@ def _binding_error() -> ApiError:
     )
 
 
+def _type_on(rt: Any, type_: str) -> bool:
+    """[1.10] a feature-owned type (FEATURE_TYPES) exists only while its feature is ON."""
+    feature = FEATURE_TYPES.get(type_)
+    return feature is None or bool(rt.features.enabled(feature))
+
+
+def _require_type_on(rt: Any, type_: str) -> None:
+    if not _type_on(rt, type_):
+        raise ApiError(
+            409, "feature_disabled", "This sensor type needs a feature that is turned off",
+            [{"feature": FEATURE_TYPES[type_]}],
+        )  # fmt: skip
+
+
 @router.get("/api/sensor-types")
 async def sensor_types(_: Viewer, rt: RT) -> dict:
     from netmon.poller.value_maps import api_value_maps
@@ -125,7 +140,7 @@ async def sensor_types(_: Viewer, rt: RT) -> dict:
         "items": [
             SENSOR_TYPES[t].to_api()
             for t in SENSOR_TYPES_ORDER
-            if infra_on or not SENSOR_TYPES[t].binding_only
+            if (infra_on or not SENSOR_TYPES[t].binding_only) and _type_on(rt, t)
         ],
         "value_maps": api_value_maps(),  # [1.3.1] named value maps (texts en/he)
     }
@@ -372,6 +387,7 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
     tdef = get_type(body.type)
     if tdef.binding_only:  # [infra-F0]
         raise _binding_error()
+    _require_type_on(rt, tdef.type)  # [1.10]
     device = await session.get(Device, body.device_id)
     if device is None:
         raise validation_error(["body", "device_id"], "device does not exist")
@@ -925,6 +941,7 @@ async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict
     tdef = get_type(body.type)
     if tdef.binding_only:  # [infra-F0]
         raise _binding_error()
+    _require_type_on(rt, tdef.type)  # [1.10]
     if tdef.passive:
         raise _passive_error()
     cfg = validate_config(tdef.type, body.config)

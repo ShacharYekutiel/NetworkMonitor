@@ -9,6 +9,7 @@ import { MW_DURATION_MIN } from './maintenance';
 import { ALERT_RANGES } from './alertRanges';
 import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
 import { FLOWLOG_LIMITS, SOURCE_LIMITS } from './flowLogs';
+import { INVENTORY_LIMITS, TAG_KEYS_MAX } from './awsInventory';
 import { GROUPING_RANGE } from './groupingOverride';
 import { FRAME_ANCESTORS_MAX } from './security';
 import { SETTING_RANGES, type SettingRange } from './settingsRanges';
@@ -92,4 +93,11 @@ registerHelpValues({
     const { min, max } = SETTING_RANGES.default_interval_s;
     return { min, max };
   },
+});
+
+// --- Settings → AWS → AWS inventory (the limits of INVENTORY_LIMITS, the tag keys' TAG_KEYS_MAX)
+registerHelpValues({ 'help.awsInventory.aws_inventory_tag_keys': () => ({ max: TAG_KEYS_MAX }) });
+registerHelpResolver('help.awsInventory.', (key) => {
+  const d = INVENTORY_LIMITS.find((x) => x.key === key.slice('help.awsInventory.'.length));
+  return d ? rangeValues(d) : undefined;
 });

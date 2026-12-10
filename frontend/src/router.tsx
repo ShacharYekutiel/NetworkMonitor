@@ -1,6 +1,9 @@
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { endpoints, qk } from './api/endpoints';
+import { infraFeatureOn } from './hooks/infraFeatures';
 import { Layout } from './components/Layout';
 import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
@@ -39,6 +42,7 @@ import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
 import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
 import { VmListRoute } from './pages/infra/VmListPage';
 import { ServersPrivilegesRoute } from './pages/infra/ServersPrivilegesPage';
+import { CloudPage } from './pages/CloudPage';
 
 /** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
 function Forbidden() {
@@ -62,6 +66,23 @@ function AdminOnly({ children }: { children: ReactNode }) {
 function NotFound() {
   const { t } = useTranslation();
   return <ErrorBox error={new Error(t('errors.not_found'))} />;
+}
+
+/**
+ * [1.10] `/cloud` exists only while `aws_inventory` (an infrastructure-line toggle, read from the
+ * cached /api/settings/public like the menu does) is ON. While OFF it is the very page of any
+ * unknown path (`NotFound`); nothing of the cloud page is rendered or requested.
+ */
+function CloudRoute() {
+  const q = useQuery({
+    queryKey: qk.publicSettings,
+    queryFn: endpoints.publicSettings,
+    staleTime: 60_000,
+  });
+  if (infraFeatureOn(q.data?.features, 'aws_inventory')) return <CloudPage />;
+  // the settings are still on their way (a reload on /cloud): no error flash meanwhile
+  if (q.isPending) return <Loading />;
+  return <NotFound />;
 }
 
 export function AppRoutes() {
@@ -137,6 +158,8 @@ export function AppRoutes() {
         {/* [3] */}
         <Route path="config-backups" element={<ConfigBackupsPage />} />
         <Route path="flows" element={<FlowsPage />} />
+        {/* [1.10] the AWS cloud map; an unknown path while `aws_inventory` is OFF */}
+        <Route path="cloud" element={<CloudRoute />} />
         <Route path="new-devices" element={<NewDevicesPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="reports/runs/:id" element={<ReportRunPage />} />

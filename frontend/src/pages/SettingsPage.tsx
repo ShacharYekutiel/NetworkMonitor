@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
@@ -50,6 +50,7 @@ import { SecurityCard } from '../components/settings/SecuritySettings';
 import { SsoTab } from '../components/features/SsoSettings';
 import { NocTab } from '../components/features/NocSettings';
 import { cardAnchor } from '../lib/settingsIndex';
+import { infraFeaturesFromSettings } from '../lib/infraFeatures';
 import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsTab';
 import { AwsTab } from '../components/aws/AwsTab';
 import { SeverityMappingEditor } from '../components/severity/Severity';
@@ -481,6 +482,8 @@ export function SettingsPage() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: qk.settings, queryFn: endpoints.settings });
   const health = useQuery({ queryKey: ['health'], queryFn: endpoints.health });
+  // [1.10] infrastructure-line switches whose cards are searchable only while on
+  const infraOn = useMemo(() => (q.data ? infraFeaturesFromSettings(q.data) : undefined), [q.data]);
   const [params, setParams] = useSearchParams();
   const p = params.get('tab') as SettingsTab | null;
   const tab: SettingsTab = p && SETTINGS_TABS.includes(p) ? p : 'general';
@@ -503,7 +506,11 @@ export function SettingsPage() {
           })
         }
       />
-      <SettingsSearch features={q.data ? featuresFromSettings(q.data) : ALL_OFF} onTab={openTab} />
+      <SettingsSearch
+        features={q.data ? featuresFromSettings(q.data) : ALL_OFF}
+        infra={infraOn}
+        onTab={openTab}
+      />
       <TabBar
         tabs={[...SETTINGS_TABS]}
         value={tab}

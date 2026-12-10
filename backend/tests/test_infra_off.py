@@ -248,6 +248,8 @@ NEW_SETTINGS: dict[str, Any] = {
     "aws_inventory_concurrency": 4,
     "aws_inventory_max_row_kb": 256,
     "aws_inventory_max_page_mb": 64,
+    "aws_deleted_keep_days": 30,
+    "aws_inventory_tag_keys": [],  # only these tag keys are stored besides Name (none)
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

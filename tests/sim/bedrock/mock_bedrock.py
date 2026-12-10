@@ -63,6 +63,7 @@ if str(AWS_SIM) not in sys.path:
 
 import es_codec  # noqa: E402
 import mock_ec2_flowlogs  # noqa: E402  [1.10.0] part 2
+import mock_ec2_inventory  # noqa: E402  [1.10] AWS inventory: EC2 Describe* stub (+ /_inventory)
 import mock_flowlogs_control  # noqa: E402  [1.10.0] part 2: HTTP control of the stubs (E2E)
 import mock_logs  # noqa: E402  [1.10.0] part 2
 import mock_s3  # noqa: E402  [1.10.0] part 2
@@ -234,6 +235,7 @@ class MockState:
             self.s3 = mock_s3.default_config()  # [1.10.0] part 2: VPC flow logs
             self.logs = mock_logs.default_config()
             self.ec2 = mock_ec2_flowlogs.default_config()
+            self.ec2inv = mock_ec2_inventory.default_config()  # [1.10] AWS inventory
 
     # -------------------------------------------------------------- clock / credentials
     def now(self) -> dt.datetime:
@@ -945,6 +947,8 @@ def create_app(state: MockState) -> Starlette:
         Route("/_reset", c_reset, methods=["POST"]),
         # [1.10.0] part 2: the flow-log stubs' model over HTTP (tests/e2e, mock_flowlogs_control.py)
         Route("/_flowlogs", mock_flowlogs_control.make_handler(state), methods=["GET", "POST"]),
+        # [1.10] the AWS inventory's EC2 stub over HTTP (tests/e2e i60, mock_ec2_inventory.py)
+        Route("/_inventory", mock_ec2_inventory.make_control(state), methods=["GET", "POST"]),
         # [1.10.0] part 2: S3 (path style), after every fixed route
         Route("/{bucket}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),
         Route("/{bucket}/{key:path}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),

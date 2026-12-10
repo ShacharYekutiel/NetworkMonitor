@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -83,6 +84,7 @@ export function AwsAccessBlock({
   onChange,
   service = 'Bedrock',
   showPolicies = true,
+  externalIdSlot,
 }: {
   value: AccessValue;
   connections: AwsConnection[] | undefined;
@@ -91,6 +93,8 @@ export function AwsAccessBlock({
   service?: string;
   /** [1.10.0] false: the consumer shows its own policies panel (flow-log sources) */
   showPolicies?: boolean;
+  /** [1.10] replaces the ExternalId field (AWS inventory accounts: the ExternalId is write-only) */
+  externalIdSlot?: ReactNode;
 }) {
   const { t } = useTranslation();
   const list = connections ?? [];
@@ -195,13 +199,14 @@ export function AwsAccessBlock({
               data-testid="access-role-arn"
             />
           </Field>
-          {value.mode === 'assume_role' && (
-            <ExternalIdField
-              value={value.external_id}
-              err={errors.external_id}
-              onChange={(v) => set({ external_id: v })}
-            />
-          )}
+          {value.mode === 'assume_role' &&
+            (externalIdSlot ?? (
+              <ExternalIdField
+                value={value.external_id}
+                err={errors.external_id}
+                onChange={(v) => set({ external_id: v })}
+              />
+            ))}
         </div>
       )}
       {selected && showPolicies && (
