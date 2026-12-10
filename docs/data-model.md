@@ -4795,6 +4795,28 @@ checked by format in the database and by the registry in the API.
   back to the default community (same rule as [1.4.2]); SSH devices using it are not eligible for config backup
   (`no_credentials`). Re-entering the secret in the profile repairs every device that uses it.
 
+## [idea-S9] `credential_accounts`
+
+Shared logins (migration `CRED-ACCOUNTS`, `0048_credential_accounts`; nothing else touched).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | integer identity | PK |
+| name | varchar(128) | NOT NULL; unique index `ux_credential_accounts_name (lower(name))` |
+| description | text | NOT NULL DEFAULT '' |
+| data | jsonb | NOT NULL: `{username, password_enc}`, sealed with the owner `credential_account:<id>` (the password encrypted only) |
+| created_at / updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+A profile of kind `winrm` / `ldap` / `psrp` / `db` that uses an account has `account_id` (clear) in its own
+`connection_profiles.data` **and a sealed copy** of the account's username / password in its own secret fields
+(owner `conn_profile:<id>`, as before). Every reader of profiles (collector handles, tests, AD import, an older
+release after a downgrade) therefore reads the profile unchanged; `PATCH /api/credential-accounts/{id}`
+refreshes the copies in the same transaction. No foreign key (the reference lives in JSONB): deleting an account
+in use is refused by the API (`account_in_use`, rows locked `FOR UPDATE` / `FOR SHARE` against a concurrent
+profile save). A manual copy to a group / device (`copy-from-profile`) copies the login, never `account_id`.
+`netmon secrets rekey` re-encrypts `credential_accounts.data`. Downgrade: refused while accounts exist unless
+`NETMON_FORCE_DOWNGRADE=1`; profiles keep their last login.
+
 ## [profiles] `connection_profile_assignments`
 One row per (node, kind) in mode `profile`.
 

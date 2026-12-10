@@ -3835,6 +3835,50 @@ socket (it carries no data). The client invalidates the profile queries **and** 
 queries (names and origins shown on group / device pages change on a rename or delete). Assigning a profile
 broadcasts `config.changed` for that group / device as for any edit.
 
+## [idea-S9] Shared credential accounts
+
+Admin only (viewer / viewer token: `403 forbidden`). One login (`username` + write-only `password`) that
+connection profiles of the kinds `winrm`, `ldap`, `psrp` and `db` may sign in with instead of their own. Only
+the login is shared: auth method, transport, port, TLS trust, realm / KDC, LDAP hosts and the DB instance stay
+per profile, and each profile keeps its own Test (every protocol is tested separately). Writes need at least
+one infra area ON (`409 feature_disabled`, `details` = the infra areas); reading and deleting never do.
+
+`CredentialAccount`:
+
+```json
+{ "id": 4, "name": "svc-netmon", "description": "AD reader", "username": "svc-netmon@corp.example",
+  "password": null, "password_set": true, "credentials_unreadable": false,
+  "used_by": [ { "id": 11, "kind": "winrm", "name": "Windows servers" } ],
+  "created_at": "…", "updated_at": "…" }
+```
+
+| Method | Path | Body / answer |
+|---|---|---|
+| GET | `/api/credential-accounts` | `{items: CredentialAccount[], total}` (by name) |
+| POST | `/api/credential-accounts` | `{name, description?, username, password}` → `201 CredentialAccount`; name unique (case-insensitive) → `409 conflict` |
+| GET | `/api/credential-accounts/{id}` | `CredentialAccount` / `404` |
+| PATCH | `/api/credential-accounts/{id}` | subset of `{name, description, username, password}`; `password` omitted / null keeps it, `""` → `422` (cannot be cleared) |
+| DELETE | `/api/credential-accounts/{id}` | `204`; while a profile uses it → `409 account_in_use`, `details` = `[{id, kind, name}]` |
+
+**A change reaches every profile.** A PATCH that changes the username or password refreshes, in the same
+transaction, the sealed copy of the login in every profile that uses the account: each such profile gets its
+own `connection_profile.update` audit row (secrets masked), its authentication back-off is cleared and
+`config.changed` is sent for it, exactly as after an edit of the profile. Its sessions reopen (the stored data
+changed). The same login again changes nothing.
+
+**Profiles.** `credentials.account_id` in `POST` / `PATCH /api/connection-profiles` (kinds `winrm`, `ldap`,
+`psrp`, `db`): a number takes that account, `null` detaches it (the profile keeps the login it was given last,
+as its own), absent keeps the stored choice. While an account is used, a typed `username` / `password` →
+`422` at `credentials.account_id`; so are an unknown account, another kind, a login that is not a password
+(`winrm` `certificate` / `service_identity`, `db` `service_identity`, `ldap` `source: login_settings`). The
+profile answer carries `account_id` only when it uses one (other profiles: unchanged). A connection test of
+unsaved values (`POST /api/connection-profiles/test`, `…/{id}/test` with `credentials`) may name
+`account_id`: its login is used as if typed.
+
+**Secrets.** The password is never returned, logged, put in an event, an export or an error; the audit masks
+it and the username (`username_enc`) as for the infra kinds. Audit actions: `credential_account.create`,
+`credential_account.update`, `credential_account.delete` (entity `credential_account`).
+
 ## [if-noise] Interface sensor event noise
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:

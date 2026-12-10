@@ -62,3 +62,16 @@ class ConnectionProfileAssignment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class CredentialAccount(TimestampMixin, Base):
+    """[idea-S9] A shared login (username + write-only password) that connection profiles of the
+    kinds `winrm` / `ldap` / `psrp` / `db` may take instead of their own. The data is sealed
+    with the owner `credential_account:<id>` (the password encrypted only)."""
+
+    __tablename__ = "credential_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
