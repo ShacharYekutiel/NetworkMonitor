@@ -581,8 +581,13 @@ class S3Poll:
                         fls.num(cfg, "aws_flowlogs_max_decompressed_mb"),
                         f"object {r.obj.key} decompresses beyond the limit",
                     )
-                if r.error_code:
-                    st.errors.append(r.error_code)
+                if r.error != "too_large":  # too_large: its limit:<setting> reason says why
+                    # why the object was not read: the AWS error code (aws_kms_denied, …) or
+                    # the register reason (gzip_error, read_error, format_unusable) — shown
+                    # as the health reason failed_objects:<code> (§ 15.2.11)
+                    st.errors.append(
+                        r.error_code if r.error == "aws_error" and r.error_code else r.error
+                    )
                 marks.append(
                     {
                         **base,

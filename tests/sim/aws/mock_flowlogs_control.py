@@ -23,6 +23,9 @@ counts; flow logs; modes).
                   "bomb_mb": n,        # build.bomb(n) instead
                   "kms_denied": false, "etag": null}],
      "delete_objects": [{"bucket", "key"}],
+     # SSE-KMS: the key policy denies / allows the reader (GetObject → AccessDenied
+     # "… kms:Decrypt" while denied); without "key": every object of the bucket
+     "kms": [{"bucket", "key"?, "denied": bool}],
      "groups": {name: {"region", "account"}},          # log groups (events kept)
      "events": [{"group", "eventId", "timestamp": ms, "ingestionTime": ms, "message",
                  "logStreamName"?, "visible"?}],
@@ -146,6 +149,10 @@ def apply(state: Any, b: dict[str, Any]) -> list[str]:
             keys.append(k)
         for o in b.get("delete_objects") or []:
             state.s3["buckets"][o["bucket"]]["objects"].pop(o["key"], None)
+        for o in b.get("kms") or []:
+            objs = state.s3["buckets"][o["bucket"]]["objects"]
+            for k in [o["key"]] if o.get("key") else list(objs):
+                objs[k]["kms_denied"] = bool(o["denied"])
         for name, cfg in (b.get("groups") or {}).items():
             old = state.logs["groups"].get(name) or {}
             state.logs["groups"][name] = {

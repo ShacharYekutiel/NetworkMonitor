@@ -6949,7 +6949,13 @@
       "skipdata": "AWS skipped records",
       "stale": "no new data",
       "describe_denied": "DescribeFlowLogs not allowed (optional)",
-      "limit": "limit reached: {{setting}}"
+      "limit": "limit reached: {{setting}}",
+      "failedObjects": "objects not read: {{error}}",
+      "objectError": {
+        "gzip_error": "the object is not valid gzip",
+        "read_error": "the object could not be read completely",
+        "format_unusable": "the object’s format lacks required fields"
+      }
     },
     "policies": {
       "title": "Expected IAM policies",

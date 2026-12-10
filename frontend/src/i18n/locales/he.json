@@ -7130,7 +7130,13 @@
       "skipdata": "AWS דילגה על רשומות",
       "stale": "אין נתונים חדשים",
       "describe_denied": "DescribeFlowLogs אינו מותר (אופציונלי)",
-      "limit": "הגעה למגבלה: {{setting}}"
+      "limit": "הגעה למגבלה: {{setting}}",
+      "failedObjects": "אובייקטים שלא נקראו: {{error}}",
+      "objectError": {
+        "gzip_error": "האובייקט אינו gzip תקין",
+        "read_error": "לא ניתן היה לקרוא את האובייקט במלואו",
+        "format_unusable": "בתבנית האובייקט חסרים שדות נדרשים"
+      }
     },
     "policies": {
       "title": "מדיניות IAM צפויה",
