@@ -163,6 +163,10 @@ export const AWS_HINT_CODES = [
   'vpc_endpoint_or_proxy',
   'cn_not_source_identity_safe',
   'model_access',
+  // [1.10.0] the cause of a network error (errors.network_hints), before vpc_endpoint_or_proxy
+  'tls_corporate_ca',
+  'dns_resolve',
+  'network_timeout',
 ] as const;
 
 export const AWS_TEST_STEPS = ['config', 'credentials', 'identity', 'hop', 'hop_identity'] as const;
