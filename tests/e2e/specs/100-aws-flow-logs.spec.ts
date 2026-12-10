@@ -25,7 +25,7 @@ import {
   SUBNET_A2, SUBNET_B1, VPC_A, VPC_B, VPC_H, VPC_K, VPC_P, VPC_R, canRestart, cloudTotals, createTestedSource,
   deleteSources, discoverRows, ensureFlowConnection, expectReadOnlyTraffic, flowFeatures, flowMock, flowRequests,
   hintVarsMissing, lastMockSeq, mockRequests, nowS, pollAndWait, rangeQ, recF, restartBackend, s3Object, s3ObjectIn,
-  setFlowFeatures, sourceByName, stsHopTrust, stsRequests, type V5,
+  SEARCH_API_MISSING, searchApiServed, setFlowFeatures, sourceByName, stsHopTrust, stsRequests, type V5,
 } from '../lib/flowlogs';
 
 test.describe.configure({ mode: 'serial' });
@@ -296,16 +296,43 @@ test('Poll now → Flows (AWS scope): talkers, Accepted / Rejected, ports, Break
     for (const k of keys) await expect(bd.locator(`tr[data-breakdown="${k}"]`), `${by} ${k}`).toBeVisible();
   }
   await shot3b(page, '100-flows-breakdown-eni');
-  // a breakdown row sets the filter: VPC B only
   await page.getByTestId('breakdown-by').selectOption('vpc');
-  await bd.locator(`tr[data-breakdown="${VPC_B}"]`).click();
-  await expect(page.getByTestId('cloud-filter-vpc')).toHaveValue(VPC_B);
-  await expect(talkers).toContainText('10.1.1.30');
-  await expect(talkers).not.toContainText('10.0.1.10');
+  // [1.10.0 search] the cascading account / region / VPC / subnet / ENI selects are gone from the Top tab
+  await expect(page.getByTestId('flow-search')).toBeVisible();
+  await expect(page.getByTestId('cloud-filters')).toHaveCount(0);
+  await expect(page.getByTestId('cloud-filter-vpc')).toHaveCount(0);
   // the preference is kept in the account
   await expect
     .poll(async () => (await api.get('/api/auth/me')).user.preferences?.flows_cloud ?? null, { timeout: 15_000 })
     .toMatchObject({ breakdown_by: 'vpc', action: 'all', group: 'ip' });
+});
+
+// [1.10.0 search] a breakdown row adds `vpc = <id>` to the ONE search bar (architecture § 15.2.29 "From any table"),
+// the filter is in the URL (`q`), and the page shows VPC B only — with the same numbers as the summaries.
+test('a breakdown row adds the chip `vpc = <id>` to the search bar (q in the URL): VPC B only, same numbers', async ({ page }) => {
+  test.skip(!(await searchApiServed(api)), SEARCH_API_MISSING);
+  await loginViaApi(page, ADMIN_FL, '/flows');
+  const talkers = page.getByTestId('chart-talkers');
+  await expect(talkers).toContainText('10.0.1.10', { timeout: 30_000 });
+  await page.getByTestId('cloud-action').getByRole('tab', { name: tr('awsFlow.action.all'), exact: true }).click();
+  await page.getByTestId('breakdown-by').selectOption('vpc');
+  const bd = page.getByTestId('cloud-breakdown');
+  await bd.locator(`tr[data-breakdown="${VPC_B}"]`).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(`vpc = ${VPC_B}`);
+  // inventory OFF: the chip shows the id (no name to show)
+  const term = `vpc = ${VPC_B}`;
+  const bar = page.getByTestId('flow-search');
+  await expect(bar.getByRole('button', { name: tr('awsFlow.search.editChip', { term }), exact: true })).toHaveText(term);
+  await expect(bar.getByRole('button', { name: tr('awsFlow.search.removeChip', { term }), exact: true })).toBeVisible();
+  await expect(talkers).toContainText('10.1.1.30');
+  await expect(talkers).not.toContainText('10.0.1.10');
+  await expect(bd.locator(`tr[data-breakdown="${VPC_B}"]`)).toBeVisible();
+  await expect(bd.locator(`tr[data-breakdown="${VPC_A}"]`)).toHaveCount(0);
+  // a pin filter is served from the summaries: the same bytes as the legacy vpc_id parameter
+  const f = encodeURIComponent(term);
+  const viaFilter = await api.get(`/api/flows/cloud/breakdown?by=vpc&${rangeQ()}&filter=${f}`);
+  expect(viaFilter.filter?.coarse, JSON.stringify(viaFilter.filter)).toMatchObject({ vpc_id: VPC_B });
+  expect((viaFilter.items as any[]).map((x) => [x.key, x.accept_bytes, x.reject_bytes])).toEqual([[VPC_B, 400, 0]]);
 });
 
 test('flows and aws_flow_logs both ON: the source switch offers Devices / AWS; AWS shows the cloud view', async ({ page }) => {

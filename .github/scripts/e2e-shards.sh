@@ -21,6 +21,8 @@
 #   4: 71-100  ~12.8     5: 101-105 ~16.7     6: 106-    ~14.4
 # [1.10.0] part 2: 100-aws-flow-logs (shard 4, ~1.0 min) and 101-aws-flow-logs-cwl (shard 5, ~0.8 min; each
 # restarts the backend twice) need the shared AWS mock of run.sh (E2E_PHASE3B=1, the default).
+# [1.10.0 search] 118-aws-flow-records-upgrade (downgrade to the record store's parent revision + upgrade) must run
+# before 119-aws-flow-records-store (stored records refuse that downgrade); both in shard 6, both need the AWS mock.
 # Spec files without a leading number (e.g. the infrastructure line's i01-*) are not part of this plan.
 # New specs land in the shard whose range contains their number; move a boundary when a shard grows.
 set -euo pipefail
