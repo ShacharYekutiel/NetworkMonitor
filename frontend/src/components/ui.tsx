@@ -802,6 +802,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   size = 'md',
+  id,
 }: {
   label: string;
   value: T;
@@ -809,9 +810,11 @@ export function SegmentedControl<T extends string>({
   options: { value: T; label: ReactNode }[];
   className?: string;
   size?: 'sm' | 'md';
+  /** [help] the id a HelpTip points at (only while the help is on: useHelpFieldId) */
+  id?: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cx(SEG_TRACK, className)}>
+    <div role="tablist" id={id} aria-label={label} className={cx(SEG_TRACK, className)}>
       {options.map((o) => (
         <button
           key={o.value}

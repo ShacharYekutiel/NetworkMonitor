@@ -23,6 +23,10 @@ export const SETTING_RANGES = {
   flap_threshold: { min: 3, max: 50, def: 5 },
   flap_window_min: { min: 1, max: 120, def: 10 },
   flap_quiet_min: { min: 1, max: 1440, def: 15 },
+  // Settings → Alerts → Alert grouping
+  alert_grouping_min_sensors: { min: 2, max: 50, def: 3 },
+  alert_grouping_window_s: { min: 0, max: 300, def: 30 },
+  alert_grouping_join_max_age_h: { min: 0, max: 720, def: 24 },
   // Settings → General → Security
   session_max_age_h: { min: 1, max: 720, def: 168 },
   login_ip_max_failures: { min: 0, max: 10000, def: 20 },
