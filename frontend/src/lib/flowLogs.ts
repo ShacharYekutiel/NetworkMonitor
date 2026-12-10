@@ -380,10 +380,27 @@ export const FLOWLOG_STORE_LIMITS: FlowLogLimitDef[] = [
   { key: 'aws_flowlogs_test_estimate_pages', min: 1, max: 10_000, def: 5 },
 ];
 
+/** [1.10.0 search] The search keys: query time and load, the filter language, autocomplete, CSV. */
+export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
+  { key: 'aws_flowlogs_search_timeout_ms', min: 100, max: 3_600_000, def: 15_000 },
+  { key: 'aws_flowlogs_search_concurrency', min: 1, max: 256, def: 4 },
+  { key: 'aws_flowlogs_search_page_max', min: 10, max: 1_000_000, def: 1000 },
+  { key: 'aws_flowlogs_filter_max_chars', min: 100, max: 1_000_000, def: 2000 },
+  { key: 'aws_flowlogs_filter_max_terms', min: 1, max: 100_000, def: 64 },
+  { key: 'aws_flowlogs_filter_max_depth', min: 1, max: 1000, def: 16 },
+  { key: 'aws_flowlogs_filter_max_in_values', min: 1, max: 1_000_000, def: 256 },
+  { key: 'aws_flowlogs_filter_max_expansion', min: 10, max: 10_000_000, def: 5000 },
+  { key: 'aws_flowlogs_suggest_window_min', min: 1, max: 10_080, def: 60 },
+  { key: 'aws_flowlogs_suggest_timeout_ms', min: 100, max: 60_000, def: 2000 },
+  { key: 'aws_flowlogs_export_direct_max_rows', min: 1000, max: 100_000_000, def: 100_000 },
+  { key: 'aws_flowlogs_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
+];
+
 /** The groups of the Limits section, in order (`awsFlow.limits.group.<id>` titles). */
 export const FLOWLOG_LIMIT_GROUPS: { id: string; defs: FlowLogLimitDef[] }[] = [
   { id: 'ingest', defs: FLOWLOG_LIMITS },
   { id: 'store', defs: FLOWLOG_STORE_LIMITS },
+  { id: 'search', defs: FLOWLOG_SEARCH_LIMITS },
 ];
 
 /** Every numeric flow-log limit (all groups). */

@@ -212,7 +212,19 @@
     "aws_flowlogs_raw_compress_after_hours": "ב-TimescaleDB בלבד: רשומות ישנות ממספר השעות הזה נדחסות (קטנות פי 8–15). ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
     "aws_flowlogs_raw_chunk_minutes": "ב-TimescaleDB בלבד: אורך נתח אחד של מאגר הרשומות, היחידה שנדחסת ונמחקת. ברירת מחדל {{default}}, טווח {{min}}–{{max}}; חל על נתחים חדשים.",
     "aws_flowlogs_raw_partitions_ahead_days": "ב-PostgreSQL רגיל בלבד: כמה מחיצות יומיות נוצרות מראש. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
-    "aws_flowlogs_test_estimate_pages": "כמה עמודי CloudWatch Logs בדיקת המקור קוראת כדי להעריך את הנפח. ברירת מחדל {{default}}, טווח {{min}}–{{max}}; יותר עמודים נותנים הערכה טובה יותר ועולים ביותר בקשות."
+    "aws_flowlogs_test_estimate_pages": "כמה עמודי CloudWatch Logs בדיקת המקור קוראת כדי להעריך את הנפח. ברירת מחדל {{default}}, טווח {{min}}–{{max}}; יותר עמודים נותנים הערכה טובה יותר ועולים ביותר בקשות.",
+    "aws_flowlogs_search_timeout_ms": "הזמן הארוך ביותר שחיפוש רשומות אחד רשאי לרוץ, באלפיות שנייה. ברירת מחדל {{default}}, טווח {{min}}–{{max}}. מעבר לו החיפוש נעצר והדף מסביר איך לצמצם.",
+    "aws_flowlogs_search_concurrency": "כמה חיפושי רשומות רצים בו-זמנית בשרת. ברירת מחדל {{default}}, טווח {{min}}–{{max}}; השאר ממתינים לתורם.",
+    "aws_flowlogs_search_page_max": "המספר המרבי של רשומות שעמוד אחד בטבלת הרשומות מבקש. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_filter_max_chars": "האורך המרבי של ביטוי סינון, בתווים. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_filter_max_terms": "המספר המרבי של השוואות (שדה = ערך) בסינון אחד. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_filter_max_depth": "עד כמה עמוק סוגריים ו-NOT יכולים להיות מקוננים בסינון אחד. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_filter_max_in_values": "המספר המרבי של ערכים ברשימת IN (…) אחת. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_filter_max_expansion": "המספר המרבי של ENI או מזהים ששם אחד (מכונה, תת-רשת) מייצג. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_suggest_window_min": "כתובות ופורטים מוצעים מהרשומות של מספר הדקות האחרונות הזה. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_suggest_timeout_ms": "הזמן הארוך ביותר שההשלמה האוטומטית רשאית לקחת, באלפיות שנייה. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_export_direct_max_rows": "המספר המרבי של שורות ב-CSV שיורד מיד; ייצוא גדול יותר מוכן ברקע. ברירת מחדל {{default}}, טווח {{min}}–{{max}}.",
+    "aws_flowlogs_export_max_rows": "המספר המרבי של שורות בקובץ CSV אחד שמוכן ברקע. ברירת מחדל {{default}}, טווח {{min}}–{{max}}."
   },
   "awsFlowDiscover": {
     "region": "האזור שה-flow logs שלו מוצגים (קריאה בלבד, DescribeFlowLogs). ריק: האזור של החיבור.",

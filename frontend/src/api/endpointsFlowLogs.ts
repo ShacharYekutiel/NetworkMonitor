@@ -1,7 +1,7 @@
 // [1.10.0] VPC Flow Logs (docs/api.md "[1.10.0] Phase 4, part 2"). Paths and fields are exact.
 // Configuration: /api/aws/flowlogs/* (admin, session only). Data: the existing /api/flows/*
 // endpoints with `scope=cloud`, plus /api/flows/cloud/*.
-import { api, type Query } from './client';
+import { api, buildUrl, type Query } from './client';
 import type {
   CloudBreakdown,
   CloudBreakdownBy,
@@ -20,7 +20,12 @@ import type {
   FlowLogSourceIn,
   FlowLogTestRequest,
   FlowLogTestResult,
+  FilterField,
+  FilterInfo,
+  FlowRecordPage,
+  FlowRecordsQuery,
   FlowRecordsStatus,
+  FlowSuggest,
 } from './types';
 
 export const qkFlowLogs = {
@@ -34,6 +39,9 @@ export const qkFlowLogs = {
   cloudInterfaces: (q: object) => ['flows-cloud-interfaces', q] as const,
   /** [1.10.0 search] */
   recordsStatus: ['flows-cloud-records-status'] as const,
+  filterCheck: (filter: string) => ['flows-cloud-filter', filter] as const,
+  records: (q: object) => ['flows-cloud-records', q] as const,
+  suggest: (q: object) => ['flows-cloud-suggest', q] as const,
 };
 
 const src = (id: number) => `/aws/flowlogs/sources/${id}`;
@@ -78,4 +86,14 @@ export const endpointsFlowLogs = {
 
   // --- [1.10.0 search] record store
   recordsStatus: () => api.get<FlowRecordsStatus>('/flows/cloud/records/status'),
+
+  // --- [1.10.0 search] search (viewer)
+  /** parses and resolves names; `422 filter_invalid` with FilterError[] details */
+  filterCheck: (filter: string) => api.get<FilterInfo>('/flows/cloud/filter', { filter }),
+  records: (q: FlowRecordsQuery) => api.get<FlowRecordPage>('/flows/cloud/records', q as Query),
+  suggest: (q: { field?: FilterField | 'any' | 'fields'; q?: string; limit?: number }) =>
+    api.get<FlowSuggest>('/flows/cloud/suggest', q as Query),
+  /** the direct CSV download (same parameters as records, no order / limit / cursor) */
+  recordsCsvUrl: (q: Omit<FlowRecordsQuery, 'order' | 'limit' | 'cursor'>) =>
+    buildUrl('/flows/cloud/records.csv', q as Query),
 };

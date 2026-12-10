@@ -13,6 +13,13 @@ import type {
   FlowLogTestResult,
   FlowLogVolumeEstimate,
   FlowRecordsStatus,
+  FilterCoarse,
+  FilterField,
+  FilterInfo,
+  FilterTerm,
+  FlowRecord,
+  FlowRecordPage,
+  FlowSuggest,
 } from '../api/types';
 import { FLOWLOG_COUNTERS } from '../api/types';
 import type { Route } from './aws';
@@ -406,6 +413,13 @@ export const cloudFlowRoutes: Route = (m, url) => {
   if (m !== 'GET') return undefined;
   const p = pathOf(url);
   if (p === '/api/flows/cloud/status') return { status: 200, body: cloudStatus };
+  // [1.10.0 search] the stand-in analysis; `prt` is the api.md unknown-field example
+  if (p === '/api/flows/cloud/filter') {
+    const f = queryOf(url).filter ?? '';
+    return / prt /.test(f)
+      ? { status: 422, body: { error: prtError } }
+      : { status: 200, body: fakeFilterInfo(f) };
+  }
   if (p === '/api/flows/cloud/entities') {
     const kind = queryOf(url).kind;
     const ids: Record<string, string> = { vpc: VPC, eni: ENI_A };
@@ -507,6 +521,218 @@ export const recordsStatus: FlowRecordsStatus = {
       records_from: '2026-12-08T09:12:00Z',
       deleted: false,
       usage: mkRaw(),
+    },
+  ],
+};
+
+// --- [1.10.0 search] search fixtures (api.md "[1.10.0 search]" examples) ------------------------
+
+const COARSE: Record<string, keyof FilterCoarse> = {
+  account: 'account_id',
+  region: 'region',
+  vpc: 'vpc_id',
+  subnet: 'subnet_id',
+  eni: 'eni_id',
+};
+
+/**
+ * A stand-in for GET /api/flows/cloud/filter in unit tests (the real analysis is the server's): the
+ * top-level ` AND ` list of plain `field = value` / `NOT field = value` comparisons become simple
+ * conjuncts (code-point positions), anything else one non-simple conjunct.
+ */
+export function fakeFilterInfo(expr: string, labels: Record<string, string> = {}): FilterInfo {
+  const conjuncts: FilterTerm[] = [];
+  const simpleRe = /^(NOT )?([a-z_]+) = ("[^"]*"|\S+)$/;
+  let at = 0;
+  const pieces = expr.includes('(') || / OR /i.test(expr) ? [expr] : expr.split(' AND ');
+  for (const piece of pieces) {
+    const start = at;
+    const end = start + Array.from(piece).length;
+    at = end + 5;
+    const m = simpleRe.exec(piece);
+    if (m) {
+      const value = m[3].startsWith('"') ? m[3].slice(1, -1) : m[3];
+      conjuncts.push({
+        start,
+        end,
+        simple: true,
+        negated: !!m[1],
+        field: m[2] as FilterField,
+        op: '=',
+        values: [value],
+        labels: [labels[value] ?? null],
+      });
+    } else
+      conjuncts.push({
+        start,
+        end,
+        simple: false,
+        negated: false,
+        field: null,
+        op: null,
+        values: [],
+        labels: [],
+      });
+  }
+  const coarse: FilterCoarse = {};
+  const allCoarse = conjuncts.every((c) => {
+    if (!c.simple || c.negated || !c.field) return false;
+    if (c.field === 'action') {
+      coarse.action = c.values[0].toLowerCase() as 'accept' | 'reject';
+      return true;
+    }
+    const k = COARSE[c.field];
+    if (!k) return false;
+    (coarse as Record<string, string>)[k] = c.values[0];
+    return true;
+  });
+  return {
+    expr,
+    normalized: expr,
+    empty: !expr.trim(),
+    conjuncts,
+    coarse: allCoarse ? coarse : null,
+    rr: { eligible: false, kind: null, port: null, protocol: null, reason: 'not_narrow' },
+    warnings: [],
+    resolved: [],
+  };
+}
+
+/** api.md: `instance = web-1 AND prt = 1` → 422 filter_invalid. */
+export const prtError = {
+  code: 'filter_invalid',
+  message: "Unknown field 'prt'",
+  details: [
+    {
+      code: 'unknown_field',
+      message: "Unknown field 'prt' (did you mean 'port'?)",
+      start: 21,
+      end: 24,
+      field: null,
+      expected: null,
+      suggestion: 'port',
+      candidates: null,
+      hint: null,
+      setting: null,
+    },
+  ],
+};
+
+/** api.md "Example GET /api/flows/cloud/records?filter=port = 3343 AND instance = sql-node-2…". */
+export const recordA: FlowRecord = {
+  id: '48211907',
+  start: '2026-12-10T14:10:00Z',
+  end: '2026-12-10T14:11:00Z',
+  source_id: 3,
+  source_name: 'central-logs',
+  account_id: '123456789010',
+  region: 'eu-west-1',
+  vpc_id: 'vpc-0a1b2c3d4e5f67890',
+  subnet_id: 'subnet-0123456789abcdef0',
+  eni_id: 'eni-0aaaaaaaaaaaaaaaa',
+  instance_id: 'i-0123456789abcdef0',
+  eni_name: null,
+  instance_name: 'sql-node-2',
+  subnet_name: 'db-a',
+  vpc_name: 'prod',
+  src_ip: '10.0.2.40',
+  src_port: 3343,
+  src_name: 'sql-node-2',
+  dst_ip: '10.20.0.5',
+  dst_port: 3343,
+  dst_name: null,
+  protocol: 17,
+  protocol_name: 'udp',
+  action: 'accept',
+  direction: 'out',
+  flow_direction: 'egress',
+  tcp_flags: null,
+  tcp_flag_names: [],
+  pkt_src_ip: '10.0.2.40',
+  pkt_dst_ip: '10.20.0.5',
+  packets: 37,
+  bytes: 3108,
+  log_status: 'ok',
+  counted: true,
+};
+export const recordB: FlowRecord = {
+  ...recordA,
+  id: '48211906',
+  src_ip: '10.20.0.5',
+  src_name: null,
+  dst_ip: '10.0.2.40',
+  dst_name: 'sql-node-2',
+  direction: 'in',
+  flow_direction: 'ingress',
+  pkt_src_ip: '10.20.0.5',
+  pkt_dst_ip: '10.0.2.40',
+  packets: 60,
+  bytes: 5040,
+};
+
+export function recordPage(
+  expr: string,
+  items: FlowRecord[] = [recordA, recordB],
+  extra: Partial<FlowRecordPage> = {},
+): FlowRecordPage {
+  return {
+    since: '2026-12-10T14:10:00Z',
+    until: '2026-12-10T14:11:00Z',
+    records_since: '2026-12-10T14:10:00Z',
+    clipped: false,
+    retention_h: 72,
+    order: 'desc',
+    has_more: false,
+    next_cursor: null,
+    names: 'inventory',
+    degraded: [],
+    sources: [
+      {
+        id: 3,
+        name: 'central-logs',
+        raw_store: true,
+        records_from: '2026-12-08T09:12:00Z',
+        deleted: false,
+      },
+    ],
+    filter: fakeFilterInfo(expr),
+    items,
+    ...extra,
+  };
+}
+
+/** api.md "Example GET /api/flows/cloud/suggest?q=web". */
+export const suggestWeb: FlowSuggest = {
+  field: 'any',
+  truncated: false,
+  names: 'inventory',
+  items: [
+    {
+      field: 'instance',
+      value: 'i-0aaaaaaaaaaaaaaa1',
+      label: 'web-1',
+      kind: 'instance',
+      id: 'i-0aaaaaaaaaaaaaaa1',
+      detail: '10.0.1.10 · subnet web-a · eu-west-1',
+      match: 'name',
+    },
+    {
+      field: 'instance',
+      value: 'i-0aaaaaaaaaaaaaaa2',
+      label: 'web-2',
+      kind: 'instance',
+      id: 'i-0aaaaaaaaaaaaaaa2',
+      detail: '10.0.1.11 · subnet web-a · eu-west-1',
+      match: 'name',
+    },
+    {
+      field: 'subnet',
+      value: 'subnet-0123456789abcdef1',
+      label: 'web-a',
+      kind: 'subnet',
+      id: 'subnet-0123456789abcdef1',
+      detail: '10.0.1.0/24 · vpc prod',
+      match: 'name',
     },
   ],
 };
