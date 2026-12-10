@@ -61,7 +61,7 @@ describe('[help] Settings → General', () => {
         { settings: STORED },
       );
       const r = expectEveryFieldHasHelp(container);
-      expect(r).toEqual({ fields: 40, covered: 40 });
+      expect(r).toEqual({ fields: 39, covered: 39 });
       await i18n.changeLanguage('en');
     });
   }
