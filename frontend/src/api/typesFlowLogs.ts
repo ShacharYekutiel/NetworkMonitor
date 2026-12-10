@@ -654,3 +654,60 @@ export type FilterAnswer = {
 
 /** [prefs] `flows_saved_filters` (data-model § [search] Preference). */
 export type SavedFlowFilter = { name: string; expr: string };
+
+// --- [1.10.0 search] requests vs replies (api.md "[1.10.0 search]", GET /api/flows/cloud/rr) ---
+
+export type RrState = 'ok' | 'red' | 'idle' | 'missing' | 'pending';
+export type RrPoint = {
+  /** bucket start */
+  t: string;
+  req_packets: number;
+  rep_packets: number;
+  answered_packets: number;
+  ratio: number | null;
+  req_rejected_packets: number;
+  rep_rejected_packets: number;
+  conversations: number;
+  syn: number | null;
+  syn_ack: number | null;
+  syn_unanswered: number | null;
+  state: RrState;
+  missing: 'nodata' | 'skipdata' | null;
+};
+export type RrSpan = {
+  start: string;
+  end: string;
+  state: 'red';
+  req_packets: number;
+  rep_packets: number;
+  answered_packets: number;
+  ratio: number;
+  /** floor(ratio × 100) */
+  pct: number;
+};
+export type RrSeries = FlowRecordsMeta & {
+  since: string;
+  until: string;
+  bucket_s: number;
+  window_s: 60 | 600;
+  orientation: 'in' | 'out';
+  orientation_source: 'filter_port' | 'lower_port' | 'request';
+  service: { port: number | null; protocol: number | null };
+  threshold_pct: number;
+  min_requests: number;
+  tcp_flags: boolean;
+  /** buckets from here on are "pending" */
+  pending_from: string | null;
+  points: RrPoint[];
+  spans: RrSpan[];
+  filter: FilterInfo;
+  names: FlowNames;
+  degraded: FlowDegraded[];
+};
+export type RrQuery = {
+  filter: string;
+  since: string;
+  until: string;
+  bucket_s?: number;
+  orientation?: 'auto' | 'in' | 'out';
+};

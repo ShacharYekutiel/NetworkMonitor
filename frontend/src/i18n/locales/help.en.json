@@ -451,5 +451,13 @@
       "label": "A name for the count in the status message. Optional.",
       "max_rows": "The most rows one walk reads, to protect the device from very large tables."
     }
+  },
+  "flowsRr": {
+    "title": "Pairs every inbound record with the outbound record of the same conversation (same ENI, addresses and ports reversed) and counts packets per direction in each time window. A window where far fewer replies than requests were sent is red. AWS counts per window, not per packet.",
+    "orientation": "Which direction counts as the requests: by default the filter's port is the service (requests go to it), else the lower of the two ports. Swap it when the other side starts the conversation.",
+    "red": "Requests arrived but the answered share of the request packets is under the threshold (a setting in Settings → AWS → Limits). Click the window to open its records: all ACCEPT means the network delivered them and the server did not answer.",
+    "missing": "AWS wrote NODATA or SKIPDATA for this window: nothing is known about it. It is never shown as zero traffic and never as red.",
+    "pending": "AWS delivers flow logs with a few minutes' lag; the newest windows may hold only one direction yet, so they are never red.",
+    "syn": "With TCP flags in the flow-log format: connection attempts (SYN) that saw no SYN-ACK back in the same window."
   }
 }
