@@ -379,3 +379,47 @@ async def test_breakdown_by_source_attributes_only_unresolved_exporters(
         )
     ).json()
     assert [(i["key"], i["accept_bytes"]) for i in fs["items"]] == [(str(s2), 44)]
+
+
+async def test_cloud_conversation_keys_are_unique_per_exporter(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """Two VPC exporters with the same if_index and 5-tuple are two rows with two keys (the
+    frontend keys its table rows by `key`)."""
+    await feats(admin, aws_flow_logs=True)
+    t = rt.clock.now().replace(second=0, microsecond=0) - timedelta(minutes=10)
+    for vpc in ("vpc-0a0000000000000a1", "vpc-0a0000000000000a2"):
+        ck = f"aws:{ACCT}:{REGION}:{vpc}"
+        await execute(
+            rt,
+            "INSERT INTO flow_exporters (address, kind, ext_key, cloud_key, action, account_id, "
+            "region, vpc_id, state, protocols, sampling_seen, first_seen, last_seen) VALUES "
+            "(NULL, 'aws_vpc', :e, :ck, 'accept', :a, :r, :v, 'accepted', ARRAY['vpc_flow_log'], "
+            "1, now(), now())",
+            e=f"{ck}:accept",
+            ck=ck,
+            a=ACCT,
+            r=REGION,
+            v=vpc,
+        )
+        eid = int(await scalar(rt, "SELECT id FROM flow_exporters WHERE cloud_key = :ck", ck=ck))
+        await execute(
+            rt,
+            "INSERT INTO flow_conv_1m VALUES (:t, :e, 1, 0, '10.0.1.10', '10.0.2.20', 6, 51000, "
+            "443, false, 1000, 10, 1)",
+            t=t,
+            e=eid,
+        )
+    until = rt.clock.now().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    r = await admin.get(
+        "/api/flows/top/conversations",
+        params={
+            "scope": "cloud",
+            "since": (until - timedelta(hours=1)).isoformat(),
+            "until": until.isoformat(),
+        },
+    )
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert len(items) == 2
+    assert len({i["key"] for i in items}) == 2
