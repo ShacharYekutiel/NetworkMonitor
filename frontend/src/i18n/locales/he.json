@@ -7488,5 +7488,103 @@
         "reason": "מגן על הזיכרון מפני תשובות AWS גדולות במיוחד."
       }
     }
+  },
+  "cloud": {
+    "menu": "ענן",
+    "title": "ענן",
+    "subtitle": "חשבונות AWS, רשתות VPC ומה שבתוכן, כפי שנקראו במלאי.",
+    "tab": {
+      "map": "מפה",
+      "resources": "משאבים",
+      "changes": "שינויים"
+    },
+    "filter": {
+      "account": "חשבון",
+      "allAccounts": "כל החשבונות",
+      "region": "אזור",
+      "allRegions": "כל האזורים",
+      "allVpcs": "כל רשתות ה-VPC",
+      "type": "סוג",
+      "allTypes": "כל הסוגים",
+      "search": "חיפוש",
+      "searchHint": "שם, מזהה או CIDR",
+      "includeDeleted": "כולל משאבים שנמחקו",
+      "kind": "שינוי",
+      "allKinds": "כל השינויים"
+    },
+    "stale": {
+      "title": "ייתכן שחלק מהמלאי אינו עדכני",
+      "line": "הרענון האחרון של {{region}} לא הצליח לקרוא הכול; ייתכן שהחלק הזה אינו עדכני."
+    },
+    "empty": {
+      "title": "אין עדיין מלאי",
+      "text": "אין עדיין מלאי — הוסיפו חשבון בהגדרות ← AWS.",
+      "action": "פתיחת הגדרות ← AWS"
+    },
+    "map": {
+      "hint": "לחיצה על VPC מציגה או מסתירה את ממשקי הרשת שלו; לחיצה על כל רכיב אחר פותחת את פרטיו.",
+      "collapseAll": "כיווץ כל רשתות ה-VPC",
+      "details": "פרטים",
+      "noMatch": "אין במלאי דבר שמתאים למסננים האלה.",
+      "list": "כל הרכיבים כרשימה ({{count}})",
+      "chartLabel": "מפת ענן עם {{count}} רכיבים",
+      "enis_one": "ENI אחד",
+      "enis_two": "{{count}} ENI",
+      "enis_other": "{{count}} ENI"
+    },
+    "nodeType": {
+      "account": "חשבון",
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "route_table": "טבלת ניתוב",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "חיבור TGW",
+      "eni": "ממשק רשת (ENI)",
+      "instance": "מכונת EC2",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "אינטרנט",
+      "external": "מחוץ למלאי"
+    },
+    "kind": {
+      "created": "נוצר",
+      "updated": "עודכן",
+      "deleted": "נמחק"
+    },
+    "changes": {
+      "empty": "לא נרשמו שינויים.",
+      "loadMore": "טעינת עוד",
+      "more": "ועוד {{count}}"
+    },
+    "resources": {
+      "empty": "אין משאבים מתאימים."
+    },
+    "panel": {
+      "title": "משאב",
+      "details": "פרטים",
+      "children": "מכיל",
+      "noChildren": "אין דבר תחת המשאב הזה.",
+      "changes": "שינויים אחרונים",
+      "noChanges": "לא נרשמו שינויים."
+    },
+    "field": {
+      "type": "סוג",
+      "resourceId": "מזהה",
+      "name": "שם",
+      "nameId": "שם / מזהה",
+      "state": "מצב",
+      "account": "חשבון",
+      "region": "אזור",
+      "where": "חשבון · אזור",
+      "parent": "בתוך",
+      "cidrs": "טווחי CIDR",
+      "firstSeen": "נראה לראשונה",
+      "lastSeen": "נראה לאחרונה",
+      "deletedAt": "נמחק"
+    }
   }
 }

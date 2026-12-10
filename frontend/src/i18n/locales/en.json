@@ -7307,5 +7307,102 @@
         "reason": "Protects memory from unusually large AWS responses."
       }
     }
+  },
+  "cloud": {
+    "menu": "Cloud",
+    "title": "Cloud",
+    "subtitle": "AWS accounts, VPCs and their networks as read by the inventory.",
+    "tab": {
+      "map": "Map",
+      "resources": "Resources",
+      "changes": "Changes"
+    },
+    "filter": {
+      "account": "Account",
+      "allAccounts": "All accounts",
+      "region": "Region",
+      "allRegions": "All regions",
+      "allVpcs": "All VPCs",
+      "type": "Type",
+      "allTypes": "All types",
+      "search": "Search",
+      "searchHint": "Name, ID or CIDR",
+      "includeDeleted": "Include deleted",
+      "kind": "Change",
+      "allKinds": "All changes"
+    },
+    "stale": {
+      "title": "Part of the inventory may be out of date",
+      "line": "The last refresh of {{region}} could not read everything; this part may be out of date."
+    },
+    "empty": {
+      "title": "No inventory yet",
+      "text": "No inventory yet — add an account in Settings → AWS.",
+      "action": "Open Settings → AWS"
+    },
+    "map": {
+      "hint": "Click a VPC to show or hide its network interfaces; click any other object for its details.",
+      "collapseAll": "Collapse all VPCs",
+      "details": "Details",
+      "noMatch": "Nothing in the inventory matches these filters.",
+      "list": "All objects as a list ({{count}})",
+      "chartLabel": "Cloud map with {{count}} objects",
+      "enis_one": "{{count}} ENI",
+      "enis_other": "{{count}} ENIs"
+    },
+    "nodeType": {
+      "account": "Account",
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "route_table": "Route table",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "TGW attachment",
+      "eni": "Network interface (ENI)",
+      "instance": "EC2 instance",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "Internet",
+      "external": "Outside the inventory"
+    },
+    "kind": {
+      "created": "Created",
+      "updated": "Updated",
+      "deleted": "Deleted"
+    },
+    "changes": {
+      "empty": "No changes recorded.",
+      "loadMore": "Load more",
+      "more": "and {{count}} more"
+    },
+    "resources": {
+      "empty": "No resources match."
+    },
+    "panel": {
+      "title": "Resource",
+      "details": "Details",
+      "children": "Contains",
+      "noChildren": "Nothing under this resource.",
+      "changes": "Last changes",
+      "noChanges": "No changes recorded."
+    },
+    "field": {
+      "type": "Type",
+      "resourceId": "ID",
+      "name": "Name",
+      "nameId": "Name / ID",
+      "state": "State",
+      "account": "Account",
+      "region": "Region",
+      "where": "Account · region",
+      "parent": "Inside",
+      "cidrs": "CIDRs",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "deletedAt": "Deleted"
+    }
   }
 }

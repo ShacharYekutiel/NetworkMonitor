@@ -84,3 +84,145 @@ export type CloudInventoryStatus = {
   counts: Record<string, number>;
   accounts: CloudStatusAccount[];
 };
+
+// --- [1.10] the cloud map and the inventory reads (GET /api/cloud/graph, resources, changes)
+
+/** The resource types the inventory stores (`type` filter of /api/cloud/resources). */
+export const AWS_RESOURCE_TYPES = [
+  'vpc',
+  'subnet',
+  'route_table',
+  'igw',
+  'egress_only_igw',
+  'nat_gateway',
+  'peering',
+  'tgw',
+  'tgw_attachment',
+  'eni',
+  'instance',
+  'security_group',
+  'network_acl',
+] as const;
+export type AwsResourceType = (typeof AWS_RESOURCE_TYPES)[number];
+
+/** Node types of the structure graph (resource types plus the drawn-only ones). */
+export const CLOUD_NODE_TYPES = [
+  'account',
+  'vpc',
+  'subnet',
+  'igw',
+  'egress_only_igw',
+  'nat_gateway',
+  'peering',
+  'tgw',
+  'tgw_attachment',
+  'eni',
+  'instance',
+  'internet',
+  'external',
+] as const;
+
+export type CloudGraphNode = {
+  /** `acct:<account>`, `vpc:<vpc-id>`, `subnet:<id>`, `internet`, `ext:<id>`, … */
+  id: string;
+  type: string;
+  label: string;
+  /** the AWS state as read (available, running, …); null for drawn-only nodes */
+  state: string | null;
+  /** the inventory row id (GET /api/cloud/resources/{id}); null for drawn-only nodes */
+  resource_id: number | null;
+  device_ids: number[];
+  group: string | null;
+  /** ENIs folded into a subnet of a VPC that is not expanded */
+  count?: number | null;
+  bytes?: number | null;
+  drops?: number | null;
+};
+
+export type CloudGraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  kind: string;
+  state: 'ok' | 'down' | null;
+};
+
+export type CloudGraph = {
+  level: 'structure';
+  nodes: CloudGraphNode[];
+  edges: CloudGraphEdge[];
+  /** `no_inventory` when nothing is stored for the filters */
+  notes: string[];
+  /** `<account>:<region>` whose last refresh could not read everything */
+  stale_regions: string[];
+};
+
+export type CloudGraphQuery = {
+  account_id?: string;
+  region?: string;
+  vpc_id?: string;
+  /** VPC ids whose ENIs / instances are drawn */
+  expand?: string[];
+};
+
+export type AwsResource = {
+  id: number;
+  account_id: string;
+  region: string;
+  type: string;
+  resource_id: string;
+  parent_id: string | null;
+  vpc_id: string | null;
+  name: string | null;
+  cidrs: string[];
+  state: string | null;
+  data: Record<string, unknown>;
+  first_seen: string;
+  last_seen: string;
+  deleted_at: string | null;
+};
+
+export type AwsResourceChangeKind = 'created' | 'updated' | 'deleted';
+export const AWS_CHANGE_KINDS: AwsResourceChangeKind[] = ['created', 'updated', 'deleted'];
+
+export type AwsResourceDetail = AwsResource & {
+  children: AwsResource[];
+  changes: { time: string; kind: AwsResourceChangeKind; change: unknown }[];
+  flows: null;
+};
+
+export type CloudResourceQuery = {
+  type?: string;
+  account_id?: string;
+  region?: string;
+  vpc_id?: string;
+  q?: string;
+  include_deleted?: boolean;
+  page?: number;
+  page_size?: number;
+};
+
+export type CloudChange = {
+  id: number;
+  time: string;
+  account_id: string;
+  region: string;
+  type: string;
+  resource_id: string;
+  vpc_id: string | null;
+  name: string | null;
+  kind: AwsResourceChangeKind;
+  change: unknown;
+};
+
+export type CloudChangeQuery = {
+  since?: string;
+  type?: string;
+  resource_id?: string;
+  account_id?: string;
+  kind?: AwsResourceChangeKind;
+  cursor?: string;
+  limit?: number;
+};
+
+export type CloudChangePage = { items: CloudChange[]; next_cursor: string | null };

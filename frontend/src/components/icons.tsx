@@ -162,6 +162,13 @@ export const GlobeIcon = (p: P) => (
   </Svg>
 );
 
+// [1.10] the AWS cloud map
+export const CloudIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 8.5a4.75 4.75 0 01-.5 9.5H7z" />
+  </Svg>
+);
+
 // [2a] discovery / device classes
 export const RadarIcon = (p: P) => (
   <Svg {...p}>
