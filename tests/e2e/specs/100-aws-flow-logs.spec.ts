@@ -15,7 +15,7 @@
 //   with ExternalId (`hop` fails on a wrong one; read through the hop role). Leaves aws_flow_logs OFF and `flows` as
 //   it found it.
 import { expect, test, type Page } from '@playwright/test';
-import { apiAs, loginViaApi, type Api } from '../lib/helpers';
+import { apiAs, loginViaApi, type Api, lbl } from '../lib/helpers';
 import { horizontalOverflow, raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { PHASE3B, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
@@ -461,7 +461,7 @@ test('SSE-KMS bucket: KMS key field + hint; a refused kms:Decrypt fails at `read
   await form.getByLabel(tr('awsFlow.form.enabled'), { exact: true }).check();
   // the KMS key field (Advanced) with its hint: only for the expected policy, never read from AWS
   await form.getByTestId('flowlog-advanced').locator('summary').click();
-  const kms = form.getByLabel(tr('awsFlow.form.kms'));
+  const kms = form.getByLabel(lbl(tr('awsFlow.form.kms')));
   await expect(kms).toBeVisible();
   await expect(form.getByText(tr('awsFlow.form.kmsHint'))).toBeVisible();
   // a malformed ARN is flagged before anything is sent
