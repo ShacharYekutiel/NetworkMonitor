@@ -72,6 +72,17 @@ your SMTP protocol log shows exactly that.
 | HTTPS certificate | TCP 443 | a TLS handshake (subject, issuer, expiry, SAN, fingerprint only) |
 | OWA, EWS, autodiscover | TCP 443 | one `GET` each of `/owa/`, `/EWS/Exchange.asmx`, `/autodiscover/autodiscover.xml`, no credentials; 200, 302 or 401 means "alive"; redirects are not followed |
 
+**Certificate issued to the namespace (load balancer).** The HTTPS checks use the server's own name by default, so they
+need a certificate that contains the server's FQDN. If, as usual behind a load balancer, the 443 certificate is issued
+to the service namespace (for example `mail.example.com` / `autodiscover.example.com`) and not to each server, set
+**Service name (HTTPS certificate)** on the *Exchange endpoints* binding to that name (for example `mail.example.com`).
+OWA, EWS, autodiscover and the 443 certificate are then checked under that name: it is sent as the TLS server name and
+the HTTP `Host`, and the certificate is verified against it. The connection still goes to this server's own address
+(the name is never looked up), certificate verification stays on, and no credential is sent with these checks (a
+device whose `http_api` credential would sign in cannot use them). Empty = the server's own name. Bindings made
+before version 1.9.1 keep working unchanged; the field appears after **Upgrade** on the binding (a preview shows the
+change first). Without the name, those checks report "Hostname mismatch" — do not turn certificate verification off.
+
 Firewall: allow these ports **from the NetworkMonitor server's address** to the Exchange servers (most of them are
 already open to clients).
 

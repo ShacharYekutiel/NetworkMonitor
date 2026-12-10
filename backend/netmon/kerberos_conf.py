@@ -8,8 +8,16 @@ Rules (network lead's conditions for S3-07):
   `kerberos_pure.krb5_conf` — byte-identical to the file SSO wrote before this module.
 - With it ON, `[libdefaults]` (default_realm included) and every SSO realm stay exactly as SSO
   defines them; WinRM only *adds* `[realms]` and `[domain_realm]` entries.
-- A WinRM realm (or domain) that is an SSO realm (or its domain): SSO wins, the WinRM entry is not
-  written, and a visible warning is raised (log + system event, once per distinct warning set).
+- A WinRM realm that is also an SSO realm (hotfix 1.9.0.x): SSO's `[libdefaults]` defines no
+  `[realms]` at all and turns DNS KDC lookup off, so the realm's `[realms] NAME = { kdc = … }`
+  entry IS written from the infra credentials' KDCs (nothing of SSO's is overridden; SSO's lines
+  stay byte-identical). No `[domain_realm]` line for SSO's default realm (a host without a
+  mapping already uses the default realm); a non-default SSO realm gets its mapping, which SSO
+  never writes. Before this, the entry was skipped and the realm had no KDC at all
+  (`realm_unknown`) — the common deployment, SSO and the servers in one AD domain, always failed.
+- A credential with KDCs but no realm (no `realm`, no `user@REALM`) uses the default realm: with
+  SSO its KDCs are bound to SSO's `default_realm`; without SSO the process's own configuration
+  keeps deciding (nothing is written for it, as before).
 - Without SSO, a WinRM-only file is written with its own `[libdefaults]` (`dns_lookup_kdc =
   true`, `rdns = false`, `dns_canonicalize_hostname = false`, `udp_preference_limit = 0`).
 - Written atomically (temporary file + `os.replace`) with the permissions SSO's plain write had
@@ -46,6 +54,7 @@ from netmon.auth import kerberos_pure
 log = logging.getLogger("netmon.kerberos_conf")
 
 CONF_NAME = "krb5.conf"
+DEFAULT_REALM = ""  # realms_of: KDCs of credentials without a realm (the default realm's)
 MAX_KDCS = 8  # per realm in the file (a credential holds at most 4)
 # a KDC as written into the file: a DNS name or IPv4 literal, optionally `:port`, or a bracketed
 # IPv6 literal with an optional port; nothing that could add a line, a relation or a section
@@ -88,8 +97,9 @@ def realms_of(
 ) -> tuple[list[WinrmRealm], list[str]]:
     """The WinRM Kerberos realms of stored `winrm` credentials (plain, non-secret keys only:
     `auth`, `realm`, `username`, `kdc`). Realm: the credential's, else the user's `@REALM`; a
-    credential with neither uses the SSO / default realm and adds nothing. Unsafe values are
-    skipped with a warning (they never reach the file)."""
+    credential with neither uses the SSO / default realm: its KDCs (if any) are returned under
+    the name DEFAULT_REALM ("") and `compose` binds them to SSO's default realm. Unsafe values
+    are skipped with a warning (they never reach the file)."""
     out: list[WinrmRealm] = []
     warnings: list[str] = []
     for data in rows:
@@ -97,9 +107,7 @@ def realms_of(
             continue
         user = str(data.get("username") or "")
         raw = data.get("realm") or (user.rpartition("@")[2] if "@" in user else "")
-        if not raw:
-            continue
-        realm = kerberos_pure.safe_realm(str(raw))
+        realm = kerberos_pure.safe_realm(str(raw)) if raw else DEFAULT_REALM
         if realm is None:
             warnings.append(
                 f"A {label} Kerberos realm is not a valid realm name; it is not written"
@@ -110,10 +118,13 @@ def realms_of(
             ok = safe_kdc(k)
             if ok is None:
                 warnings.append(
-                    f"A KDC of realm {realm} is not a valid host name; it is not written"
+                    f"A KDC of realm {realm or 'default'} is not a valid host name; "
+                    "it is not written"
                 )
             else:
                 kdcs.append(ok)
+        if realm == DEFAULT_REALM and not kdcs:
+            continue  # the default realm, nothing to add (as before)
         out.append(WinrmRealm(realm, tuple(kdcs)))
     return merge_realms(out), warnings
 
@@ -164,27 +175,37 @@ def _merge_libdefaults(base: str, extra: Sequence[str]) -> str:
     return "\n".join([*lines[:end], *extra, *lines[end:]])
 
 
-def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[tuple[str, str]] = ()) -> list[str]:
+def _sections(
+    realms: Sequence[WinrmRealm],
+    sso_maps: Sequence[tuple[str, str]] = (),
+    no_map: Iterable[str] = (),
+) -> list[str]:
     """`sso_maps`: SSO realms whose domain lies under an added WinRM realm's domain — their own
     (more specific) mapping is written too, derived from the SSO realm, so a host of the SSO
-    domain keeps its realm (MIT takes the longest matching `[domain_realm]` suffix)."""
+    domain keeps its realm (MIT takes the longest matching `[domain_realm]` suffix).
+    `no_map`: realms written without a `[domain_realm]` line (SSO's default realm)."""
+    skip = set(no_map)
     lines = ["[realms]"]
     for r in realms:
         lines.append(f"    {r.name} = {{")
         lines += [f"        kdc = {k}" for k in r.kdcs]
         lines.append("    }")
-    lines += ["", "[domain_realm]"]
+    maps: list[str] = []
     for r in realms:
+        if r.name in skip:
+            continue
         domain = r.name.lower()
-        lines += [f"    .{domain} = {r.name}", f"    {domain} = {r.name}"]
+        maps += [f"    .{domain} = {r.name}", f"    {domain} = {r.name}"]
     for name, parent in sso_maps:
         domain = name.lower()
-        lines += [
+        maps += [
             f"    # keeps {domain} on {name}: added because WinRM realm {parent} is a parent "
             "domain",
             f"    .{domain} = {name}",
             f"    {domain} = {name}",
         ]
+    if maps:
+        lines += ["", "[domain_realm]", *maps]
     lines.append("")
     return lines
 
@@ -210,35 +231,47 @@ def compose(
     if sso_realms is None and not winrm:
         return None
     if sso_realms is None:
-        realms = merge_realms(winrm)
+        # realm-less credentials use the process's own default realm (e.g. /etc/krb5.conf):
+        # nothing is written for them, exactly as before
+        realms = [r for r in merge_realms(winrm) if r.name != DEFAULT_REALM]
+        if not realms:
+            return None
         text = "\n".join(_winrm_libdefaults() + _sections(realms))
         return Composed(text, tuple(warns), tuple(r.name for r in realms))
     default = sso_realms[0] if sso_realms else ""
     base = kerberos_pure.krb5_conf(default)  # exactly SSO's text (byte-identical when alone)
     sso = {r for r in (kerberos_pure.safe_realm(x) for x in sso_realms) if r}
-    added: list[WinrmRealm] = []
-    for r in merge_realms(winrm):
-        if r.name in sso:
+    default_realm = kerberos_pure.safe_realm(default) if default else None
+    resolved: list[WinrmRealm] = []
+    for r in winrm:
+        if r.name != DEFAULT_REALM:
+            resolved.append(r)
+        elif default_realm:  # [hotfix] realm-less credential: SSO's default realm
+            resolved.append(WinrmRealm(default_realm, r.kdcs))
+        else:
             warns.append(
-                f"WinRM realm {r.name} is also an SSO realm: the SSO configuration is kept and "
-                "the WinRM entry for it is not written"
+                "A Kerberos credential lists KDCs but no realm, and Kerberos SSO sets no "
+                "default realm: enter the realm in the credential (its KDCs are not written)"
             )
-            continue
-        added.append(r)
-    for r in added:
+    added: list[WinrmRealm] = []
+    for r in merge_realms(resolved):
         if not r.kdcs:  # SSO's [libdefaults] keeps dns_lookup_kdc = false
             warns.append(
                 f"WinRM realm {r.name} has no KDC listed and Kerberos SSO turns DNS KDC lookup "
                 "off: enter the KDC in the WinRM credential"
             )
+            if r.name in sso:
+                continue  # nothing to write for it: SSO's own (KDC-less) definition stays
+        added.append(r)
     if not added:
         return Composed(base, tuple(warns))
     base = _merge_libdefaults(base, QUALIFY_SHORTNAME)  # [infra-S6] only with infra realms
-    text = base + "\n" + "\n".join(_sections(added, sso_under_winrm(sso, added)))
+    others = [r for r in added if r.name not in sso]
+    no_map = [default_realm] if default_realm else []
+    text = base + "\n" + "\n".join(_sections(added, sso_under_winrm(sso, others), no_map))
     return Composed(text, tuple(warns), tuple(r.name for r in added))
 
 
-# ---------------------------------------------------------------- file
 def write_atomic(path: Path, text: str) -> None:
     """Temporary file + `os.replace`: a reader never sees a half-written file. Mode as SSO's
     plain `write_text` (the process default under the 0700 run directory)."""
