@@ -58,6 +58,9 @@ type Failed = { expr: string; errors: FilterError[]; other: unknown; spans: Span
 
 const SUGGEST_MS = 200;
 
+const detailOf = (x: FlowSuggestItem) =>
+  [x.id && x.id !== x.label ? x.id : null, x.detail].filter(Boolean).join(' · ');
+
 /** One combobox list of suggestions (shared by the bar's input and the Add filter value input). */
 function SuggestList({
   id,
@@ -88,6 +91,7 @@ function SuggestList({
           role="option"
           aria-selected={i === active}
           data-suggest={`${x.field}=${x.value}`}
+          title={[x.label, detailOf(x)].filter(Boolean).join(' · ')}
           className={cx(
             'flex cursor-pointer items-baseline gap-2 px-3 py-1.5',
             i === active && 'bg-chip',
@@ -101,12 +105,22 @@ function SuggestList({
           <span className="shrink-0 text-xs text-ink-muted">
             {t(`awsFlow.search.fields.${x.field}.name`)}
           </span>
-          <bdi dir="ltr" className="min-w-0 truncate font-medium">
+          {/* the name keeps its width (only an absurdly long one is cut, at 70%); the id and
+              detail take what is left and are the part that truncates (QA, 390 px RTL) */}
+          <bdi
+            dir="ltr"
+            className="max-w-[70%] shrink-0 truncate font-medium"
+            data-testid="suggest-label"
+          >
             {x.label}
           </bdi>
           {(x.id && x.id !== x.label) || x.detail ? (
-            <bdi dir="ltr" className="min-w-0 truncate text-xs text-ink-muted">
-              {[x.id && x.id !== x.label ? x.id : null, x.detail].filter(Boolean).join(' · ')}
+            <bdi
+              dir="ltr"
+              className="min-w-0 flex-1 truncate text-xs text-ink-muted"
+              data-testid="suggest-detail"
+            >
+              {detailOf(x)}
             </bdi>
           ) : null}
         </li>
