@@ -13,7 +13,10 @@ import type {
   CloudGraph,
   CloudGraphQuery,
   CloudInventoryStatus,
+  CloudPolicy,
   CloudResourceQuery,
+  CloudTestRequest,
+  CloudTestResult,
 } from './typesAwsInventory';
 
 export const qkAwsInventory = {
@@ -23,6 +26,7 @@ export const qkAwsInventory = {
   resources: (q: CloudResourceQuery) => ['cloud-resources', q] as const,
   resource: (id: number) => ['cloud-resource', id] as const,
   changes: (q: CloudChangeQuery) => ['cloud-changes', q] as const,
+  policy: ['cloud-policy'] as const,
 };
 
 const acc = (id: number) => `/cloud/accounts/${id}`;
@@ -36,6 +40,10 @@ export const endpointsAwsInventory = {
   /** no account = every enabled account (body `{}`) */
   refresh: (accountId?: string) =>
     api.post<{ started: boolean }>('/cloud/refresh', accountId ? { account_id: accountId } : {}),
+  /** Test a saved account (with unsaved changes) or an unsaved one; 429 rate_limited (admin) */
+  test: (body: CloudTestRequest) => api.post<CloudTestResult>('/cloud/test', body),
+  /** the IAM policy the inventory needs (viewers too) */
+  policy: () => api.get<CloudPolicy>('/cloud/policy'),
   status: () => api.get<CloudInventoryStatus>('/cloud/status'),
   /** the structure level of the cloud map; `expand` repeats (one per VPC) */
   graph: (q: CloudGraphQuery) =>

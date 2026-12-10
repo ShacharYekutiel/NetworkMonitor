@@ -1,7 +1,7 @@
 // [1.10] AWS inventory (feature `aws_inventory`): the accounts read by the inventory and the
 // refresh status (/api/cloud/*). Field names are exact. The ExternalId is write-only: responses
 // carry `access.external_id_set`, never the value.
-import type { AwsAccessMode } from './types';
+import type { AwsAccessMode, AwsIdentity, AwsTestStep } from './types';
 
 export type CloudAccountAccess = {
   mode: AwsAccessMode;
@@ -45,7 +45,18 @@ export type CloudAccount = {
   enabled: boolean;
   device_id: number | null;
   status: CloudAccountStatus;
-  last_test: Record<string, unknown> | null;
+  last_test: CloudLastTest | null;
+};
+
+/** The stored result of the account's last Test (POST /api/cloud/test). */
+export type CloudLastTest = {
+  ok: boolean;
+  at: string;
+  by: string;
+  error_code: string | null;
+  account?: string | null;
+  /** IAM actions the Test found missing (`ec2:DescribeNatGateways`, …) */
+  missing?: string[];
 };
 
 export type CloudAccountAccessIn = {
@@ -65,6 +76,28 @@ export type CloudAccountIn = {
   enabled?: boolean;
   device_id?: number | null;
 };
+
+/** POST /api/cloud/test: a saved account (`account_id` = row id) with optional unsaved changes,
+ *  or an unsaved account (`account` only, full fields). */
+export type CloudTestRequest = {
+  account_id?: number;
+  account?: CloudAccountIn;
+};
+
+export type CloudTestResult = {
+  ok: boolean;
+  steps: AwsTestStep[];
+  /** chain warnings plus `missing:<action>` */
+  warnings: string[];
+  error: { code: string; message: string } | null;
+  identity: AwsIdentity | null;
+  hop_identity: AwsIdentity | null;
+  regions: string[];
+  missing: string[];
+};
+
+/** GET /api/cloud/policy: the IAM policy the inventory needs. */
+export type CloudPolicy = { actions: string[]; policy: Record<string, unknown> };
 
 export type CloudStatusAccount = {
   id: number;

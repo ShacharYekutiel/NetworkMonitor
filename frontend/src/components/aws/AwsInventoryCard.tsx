@@ -1,7 +1,7 @@
 // [1.10] Settings → AWS → *AWS inventory*, shown only while `aws_inventory` is ON: the accounts
 // with regions, last refresh and status (per-region error codes, truncated listings, the
-// account-level error explained); Edit, Refresh now, Delete; *Add account*, *Refresh all now*;
-// the Limits section. /api/cloud/status is polled every 10 s only while a refresh runs or waits.
+// account-level error explained, the last Test); Edit, Test, Refresh now, Delete; *Add account*,
+// *Refresh all now*; the expected IAM policy; the Limits section. /api/cloud/status is polled every 10 s only while a refresh runs or waits.
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +41,11 @@ import {
 } from '../ui';
 import { AwsInventoryAccountForm } from './AwsInventoryAccountForm';
 import { AwsInventoryLimits } from './AwsInventoryLimits';
+import {
+  AwsInventoryPolicyPanel,
+  AwsInventoryTestDialog,
+  LastTestSummary,
+} from './AwsInventoryTest';
 
 export const INVENTORY_POLL_MS = 10_000;
 
@@ -81,7 +86,7 @@ function AccountDetails({ a, live }: { a: CloudAccount; live: CloudStatusAccount
   const st = live?.status ?? a.status;
   const problems = regionProblems(st);
   const err = st?.error ?? null;
-  if (!err && !problems.length) return null;
+  if (!err && !problems.length && !a.last_test) return null;
   return (
     <div className="space-y-1.5 text-xs" data-testid="inv-details">
       {err && (
@@ -122,6 +127,7 @@ function AccountDetails({ a, live }: { a: CloudAccount; live: CloudStatusAccount
           )}
         </div>
       ))}
+      {a.last_test && <LastTestSummary lt={a.last_test} />}
     </div>
   );
 }
@@ -142,6 +148,7 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
   });
   const [editing, setEditing] = useState<{ id: number | null } | null>(null);
   const [deleting, setDeleting] = useState<CloudAccount | null>(null);
+  const [testing, setTesting] = useState<number | null>(null);
   const [runningMsg, setRunningMsg] = useState(false);
   const reload = () => {
     void qc.invalidateQueries({ queryKey: qkAwsInventory.accounts });
@@ -174,6 +181,7 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
   });
   const list = q.data ?? [];
   const live = new Map((status.data?.accounts ?? []).map((x) => [x.id, x]));
+  const testingAccount = testing !== null ? (list.find((a) => a.id === testing) ?? null) : null;
   const current = editing?.id != null ? (list.find((a) => a.id === editing.id) ?? null) : null;
   const busy = inventoryBusy(status.data);
   // a refresh that just finished changed the accounts' stored status: reread them
@@ -285,6 +293,13 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
                             </Button>
                             <Button
                               size="sm"
+                              onClick={() => setTesting(a.id)}
+                              data-testid="inv-row-test"
+                            >
+                              {t('awsInventory.test.button')}
+                            </Button>
+                            <Button
+                              size="sm"
                               disabled={!a.enabled}
                               busy={refresh.isPending && refresh.variables === a.account_id}
                               onClick={() => refresh.mutate(a.account_id)}
@@ -306,6 +321,7 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
                     </tr>
                     {(a.status?.error ||
                       l?.status?.error ||
+                      a.last_test ||
                       regionProblems(l?.status ?? a.status).length > 0) && (
                       <tr data-account-details={a.account_id}>
                         <td className={cx(td, 'pt-0')} colSpan={isAdmin ? 7 : 6}>
@@ -319,6 +335,7 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
             </tbody>
           </Table>
         )}
+        <AwsInventoryPolicyPanel />
         {isAdmin && (
           <details className="border-t border-line" data-anchor="inv-limits">
             <summary
@@ -346,6 +363,9 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
             setEditing(null);
           }}
         />
+      )}
+      {testingAccount && (
+        <AwsInventoryTestDialog account={testingAccount} onClose={() => setTesting(null)} />
       )}
       <ConfirmDialog
         open={!!deleting}

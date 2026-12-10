@@ -7312,6 +7312,50 @@
         "label": "Max response page (MB)",
         "reason": "Protects memory from unusually large AWS responses."
       }
+    },
+    "test": {
+      "button": "Test",
+      "title": "Test account \"{{name}}\"",
+      "intro": "Reads the account with its stored values: credentials, identity, the regions and one read-only EC2 call per region, then checks the permissions the inventory needs. Nothing is changed in AWS.",
+      "ok": "The account can be read.",
+      "okWarnings": "The account can be read, with the warnings above.",
+      "identity": "Identity",
+      "regions": "Regions tested",
+      "step": {
+        "account": "Account ID",
+        "regions": "Regions",
+        "ec2": "EC2 in {{region}}",
+        "permissions": "Permissions"
+      }
+    },
+    "warning": {
+      "missing": "Missing permission:"
+    },
+    "testError": {
+      "account_mismatch": "The credentials belong to another AWS account than the Account ID of this account.",
+      "regions_not_enabled": "Some regions are not enabled in the account (or do not exist).",
+      "aws_ec2_access_denied": "AWS refused a read-only EC2 call: the identity lacks the permissions of the expected IAM policy.",
+      "aws_network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "validation_error": "Some values are invalid; correct them and test again.",
+      "other": "The test of this account failed."
+    },
+    "hint": {
+      "account_mismatch": "The credentials belong to the account {{got}}, but this account's ID is {{account}}. Correct the Account ID, or choose the connection / role of account {{account}}.",
+      "regions_not_enabled": "These regions are not enabled in the account: {{regions}}. Enable them in the AWS console (Account → AWS Regions) or remove them from the list.",
+      "missing_action": "The identity {{role_arn}} lacks {{action}}. Add it to its permissions policy (see Expected IAM policy).",
+      "ec2_refused": "AWS refused {{action}} ({{aws_code}}) for {{role_arn}}. Check its permissions policy and any service control policy of the organisation."
+    },
+    "lastTest": {
+      "summary": "Last test: {{result}} · {{time}} · {{by}}",
+      "ok": "OK",
+      "failed": "failed ({{code}})",
+      "missing": "Missing permissions:"
+    },
+    "policy": {
+      "title": "Expected IAM policy",
+      "intro": "The read-only permissions the inventory needs, for the identity that reads each account (the role, or the connection's identity). Compare it with IAM or copy it.",
+      "identityPolicy": "Permissions policy of the reading identity"
     }
   },
   "cloud": {

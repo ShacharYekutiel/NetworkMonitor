@@ -232,6 +232,7 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
     const r = await row('111111111111');
     await waitFor(() => expect(r.textContent).toContain('OK'));
     expect(within(r).queryByTestId('inv-edit')).toBeNull();
+    expect(within(r).queryByTestId('inv-row-test')).toBeNull();
     expect(screen.queryByTestId('inv-add')).toBeNull();
     expect(screen.queryByTestId('inv-refresh-all')).toBeNull();
     expect(screen.queryByTestId('inv-limits')).toBeNull();
@@ -406,6 +407,171 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
     fireEvent.submit(limits);
     await new Promise((res) => setTimeout(res, 50));
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+});
+
+describe('[1.10] AWS inventory card: Test and the expected IAM policy', () => {
+  const testedAccount = mkAccount(5, {
+    name: 'tested',
+    last_test: {
+      ok: true,
+      at: '2026-12-01T10:00:00Z',
+      by: 'alice',
+      error_code: null,
+      account: '111111111115',
+      missing: ['ec2:DescribeNatGateways', 'ec2:DescribeVpcEndpoints'],
+    },
+  });
+  const withTested: Route = (m, url) =>
+    m === 'GET' && url === '/api/cloud/accounts'
+      ? { status: 200, body: [okAccount, testedAccount] }
+      : undefined;
+
+  it('the row Test posts the row id and shows the steps; the accounts are reread', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/cloud/test'
+          ? {
+              status: 200,
+              body: {
+                ok: false,
+                steps: [
+                  {
+                    step: 'ec2:eu-west-1',
+                    hop: null,
+                    ok: false,
+                    detail: 'UnauthorizedOperation',
+                    ms: 4,
+                    error_code: 'aws_ec2_access_denied',
+                    hints: [
+                      {
+                        code: 'ec2_refused',
+                        text: 'server text',
+                        values: {
+                          action: 'ec2:DescribeVpcs',
+                          aws_code: 'UnauthorizedOperation',
+                          role_arn: 'arn:aws:iam::111111111111:role/r',
+                        },
+                      },
+                    ],
+                  },
+                ],
+                warnings: [],
+                error: { code: 'aws_ec2_access_denied', message: 'UnauthorizedOperation' },
+                identity: null,
+                hop_identity: null,
+                regions: ['eu-west-1'],
+                missing: [],
+              },
+            }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <AwsInventoryCard settings={settings()} />
+      </Wrap>,
+    );
+    fireEvent.click(within(await adminRow('111111111111')).getByTestId('inv-row-test'));
+    const dlg = await screen.findByTestId('inv-test-dialog');
+    expect(dlg.textContent).toContain('Test account "prod"');
+    const before = calls.filter((c) => c.url === '/api/cloud/accounts').length;
+    fireEvent.click(within(dlg).getByTestId('inv-test-run'));
+    const res = await within(dlg).findByTestId('inv-test-result');
+    expect(calls.find((c) => c.url === '/api/cloud/test')?.body).toEqual({ account_id: 1 });
+    const st = res.querySelector('[data-step="ec2:eu-west-1"]')!;
+    expect(st.getAttribute('data-ok')).toBe('false');
+    expect(st.textContent).toContain('EC2 in eu-west-1');
+    expect(st.textContent).toContain('AWS refused a read-only EC2 call');
+    const hint = res.querySelector('[data-hint="ec2_refused"]')!;
+    expect(hint.textContent).toContain('UnauthorizedOperation');
+    expect(hint.querySelector('[data-value="aws_code"]')?.textContent).toBe(
+      'UnauthorizedOperation',
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === '/api/cloud/accounts').length).toBeGreaterThan(before),
+    );
+  });
+
+  it('the row Test: 429 shows the shared rate-limit message', async () => {
+    mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/cloud/test'
+          ? { status: 429, body: { error: { code: 'rate_limited', message: 'x', details: null } } }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <AwsInventoryCard settings={settings()} />
+      </Wrap>,
+    );
+    fireEvent.click(within(await adminRow('111111111111')).getByTestId('inv-row-test'));
+    fireEvent.click(
+      within(await screen.findByTestId('inv-test-dialog')).getByTestId('inv-test-run'),
+    );
+    expect((await screen.findByTestId('test-rate-limited')).textContent).toContain(
+      'Too many connection tests',
+    );
+  });
+
+  it('the last test and its missing actions are shown in the details row', async () => {
+    mockAwsFetch(routes(withTested));
+    render(
+      <Wrap auth>
+        <AwsInventoryCard settings={settings()} />
+      </Wrap>,
+    );
+    await row('111111111115');
+    const details = document.querySelector<HTMLElement>('tr[data-account-details="111111111115"]')!;
+    const lt = within(details).getByTestId('inv-last-test');
+    expect(lt.textContent).toContain('Last test: OK');
+    expect(lt.textContent).toContain('alice');
+    expect(within(details).getByTestId('inv-last-test-missing').textContent).toContain(
+      'ec2:DescribeNatGateways, ec2:DescribeVpcEndpoints',
+    );
+    // an account never tested and without errors has no details row
+    expect(document.querySelector('tr[data-account-details="111111111111"]')).toBeNull();
+  });
+
+  it('Expected IAM policy: fetched when opened, rendered with Copy (viewers too)', async () => {
+    const policy = {
+      Version: '2012-10-17',
+      Statement: [
+        { Effect: 'Allow', Action: ['ec2:DescribeVpcs', 'ec2:DescribeSubnets'], Resource: '*' },
+      ],
+    };
+    const calls = mockAwsFetch(
+      routes((m, url) => {
+        if (m === 'GET' && url.startsWith('/api/auth/me'))
+          return { status: 200, body: { user: { ...adminUser, role: 'viewer' } } };
+        if (m === 'GET' && url === '/api/cloud/policy')
+          return {
+            status: 200,
+            body: { actions: ['ec2:DescribeVpcs', 'ec2:DescribeSubnets'], policy },
+          };
+        return undefined;
+      }),
+    );
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(
+      <Wrap auth>
+        <AwsInventoryCard settings={settings()} />
+      </Wrap>,
+    );
+    const panel = await screen.findByTestId('inv-policy');
+    expect(panel.textContent).toContain('Expected IAM policy');
+    expect(calls.some((c) => c.url === '/api/cloud/policy')).toBe(false);
+    const d = panel as HTMLDetailsElement;
+    d.open = true;
+    fireEvent(d, new Event('toggle'));
+    await waitFor(() =>
+      expect(panel.querySelector('pre')?.textContent).toContain('ec2:DescribeVpcs'),
+    );
+    expect(JSON.parse(panel.querySelector('pre')!.textContent!)).toEqual(policy);
+    fireEvent.click(within(panel).getByTestId('copy-inventory_policy'));
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify(policy, null, 2));
   });
 });
 

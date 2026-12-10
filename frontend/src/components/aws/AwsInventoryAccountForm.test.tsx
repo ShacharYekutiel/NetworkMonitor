@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '../../i18n';
-import type { CloudAccount } from '../../api/typesAwsInventory';
+import type { CloudAccount, CloudTestResult } from '../../api/typesAwsInventory';
 import { Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
 import { AwsInventoryAccountForm } from './AwsInventoryAccountForm';
@@ -249,6 +249,209 @@ describe('[1.10] AWS inventory account form', () => {
         'data-error',
       ),
     ).toBe('account_id');
+  });
+});
+
+const step = (name: string, ok = true, extra: Record<string, unknown> = {}) => ({
+  step: name,
+  hop: null,
+  ok,
+  detail: ok ? 'ok' : 'failed',
+  ms: 3,
+  error_code: null,
+  hints: [],
+  ...extra,
+});
+
+const okWithMissing: CloudTestResult = {
+  ok: true,
+  steps: [
+    step('config'),
+    step('credentials'),
+    step('identity'),
+    step('account'),
+    step('regions'),
+    step('ec2:eu-west-1'),
+    step('permissions', true, {
+      hints: [
+        {
+          code: 'missing_action',
+          text: 'server text',
+          values: { action: 'ec2:DescribeNatGateways', role_arn: ROLE },
+        },
+      ],
+    }),
+  ] as CloudTestResult['steps'],
+  warnings: ['missing:ec2:DescribeNatGateways'],
+  error: null,
+  identity: { account: '222222222222', arn: `${ROLE}/session` },
+  hop_identity: null,
+  regions: ['eu-west-1', 'us-east-1'],
+  missing: ['ec2:DescribeNatGateways'],
+};
+
+const mismatch: CloudTestResult = {
+  ok: false,
+  steps: [
+    step('config'),
+    step('identity'),
+    step('account', false, {
+      detail: 'identity account 999999999999',
+      error_code: 'account_mismatch',
+      hints: [
+        {
+          code: 'account_mismatch',
+          text: 'server text',
+          values: { got: '999999999999', account: '123456789012' },
+        },
+      ],
+    }),
+  ] as CloudTestResult['steps'],
+  warnings: [],
+  error: { code: 'account_mismatch', message: 'got 999999999999' },
+  identity: { account: '999999999999', arn: 'arn:aws:iam::999999999999:user/x' },
+  hop_identity: null,
+  regions: [],
+  missing: [],
+};
+
+describe('[1.10] AWS inventory account form: Test', () => {
+  it('a saved account sends its row id and the PATCH body (ExternalId untouched → omitted)', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/cloud/test'
+          ? { status: 200, body: okWithMissing }
+          : undefined,
+      ),
+    );
+    renderForm(stored);
+    await connectionsLoaded();
+    type('inv-name', 'prod-2');
+    fireEvent.click(screen.getByTestId('inv-test'));
+    const res = await screen.findByTestId('inv-test-result');
+    const body = calls.find((c) => c.url === '/api/cloud/test')?.body as {
+      account_id: number;
+      account: Record<string, unknown>;
+    };
+    expect(body).toEqual({
+      account_id: 7,
+      account: {
+        account_id: '222222222222',
+        name: 'prod-2',
+        connection_id: 2,
+        access: { mode: 'assume_role', role_arn: ROLE },
+        regions: ['eu-west-1', 'us-east-1'],
+        all_regions: false,
+        enabled: true,
+      },
+    });
+    // nothing was saved
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+    // the shared step list, with the inventory's own steps in words
+    const steps = within(res).getByTestId('test-steps');
+    expect(steps.querySelectorAll('li[data-step]')).toHaveLength(7);
+    expect(steps.querySelector('[data-step="ec2:eu-west-1"]')?.textContent).toContain(
+      'EC2 in eu-west-1',
+    );
+    expect(steps.querySelector('[data-step="permissions"]')?.textContent).toContain('Permissions');
+    // a missing action: a warning (not a failure), with the action; success with warnings
+    const w = res.querySelector('[data-warning="missing:ec2:DescribeNatGateways"]');
+    expect(w?.textContent).toContain('Missing permission: ec2:DescribeNatGateways');
+    expect(w?.className).toContain('text-status-warning');
+    expect(res.getAttribute('data-ok')).toBe('true');
+    expect(within(res).getByTestId('inv-test-ok').textContent).toContain('with the warnings');
+    // the hint in words, with its values
+    const hint = res.querySelector('[data-hint="missing_action"]')!;
+    expect(hint.textContent).toContain('lacks');
+    expect(hint.querySelector('[data-value="action"]')?.textContent).toBe(
+      'ec2:DescribeNatGateways',
+    );
+    expect(within(res).getByTestId('inv-test-regions').textContent).toBe('eu-west-1, us-east-1');
+  });
+
+  it('a new account sends only the full account; account_mismatch is explained', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/cloud/test' ? { status: 200, body: mismatch } : undefined,
+      ),
+    );
+    renderForm(null);
+    await connectionsLoaded();
+    type('inv-account-id', '123456789012');
+    type('inv-name', 'prod');
+    type('inv-regions', 'eu-west-1');
+    fireEvent.click(screen.getByTestId('inv-test'));
+    const res = await screen.findByTestId('inv-test-result');
+    expect(calls.find((c) => c.url === '/api/cloud/test')?.body).toEqual({
+      account: {
+        account_id: '123456789012',
+        name: 'prod',
+        connection_id: null,
+        access: { mode: 'direct', role_arn: null, external_id: null },
+        regions: ['eu-west-1'],
+        all_regions: false,
+        enabled: true,
+      },
+    });
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/cloud/accounts')).toBe(false);
+    expect(res.getAttribute('data-ok')).toBe('false');
+    const failed = res.querySelector('[data-step="account"]')!;
+    expect(failed.getAttribute('data-ok')).toBe('false');
+    expect(failed.textContent).toContain('The credentials belong to another AWS account');
+    expect(res.querySelector('[data-test-error="account_mismatch"]')?.textContent).toContain(
+      'The credentials belong to another AWS account',
+    );
+    const hint = res.querySelector('[data-hint="account_mismatch"]')!;
+    expect(hint.textContent).toContain('999999999999');
+    expect(hint.querySelector('[data-value="got"]')?.textContent).toBe('999999999999');
+    expect(within(res).queryByTestId('inv-test-ok')).toBeNull();
+  });
+
+  it('an invalid form is not tested', async () => {
+    const calls = mockAwsFetch(routes());
+    renderForm(null);
+    await connectionsLoaded();
+    type('inv-account-id', '123');
+    fireEvent.click(screen.getByTestId('inv-test'));
+    expect(await screen.findByText('An Account ID is exactly 12 digits.')).toBeTruthy();
+    expect(calls.some((c) => c.url === '/api/cloud/test')).toBe(false);
+  });
+
+  it('429: the shared rate-limit message', async () => {
+    mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/cloud/test'
+          ? {
+              status: 429,
+              body: { error: { code: 'rate_limited', message: 'slow down', details: null } },
+            }
+          : undefined,
+      ),
+    );
+    renderForm(stored);
+    await connectionsLoaded();
+    fireEvent.click(screen.getByTestId('inv-test'));
+    expect((await screen.findByTestId('test-rate-limited')).textContent).toContain(
+      'Too many connection tests',
+    );
+  });
+
+  it('the last test of a saved account is shown', async () => {
+    mockAwsFetch(routes());
+    renderForm({
+      ...stored,
+      last_test: {
+        ok: false,
+        at: '2026-12-01T10:00:00Z',
+        by: 'admin',
+        error_code: 'aws_ec2_access_denied',
+        account: '222222222222',
+        missing: [],
+      },
+    });
+    const lt = await screen.findByTestId('inv-last-test');
+    expect(lt.textContent).toContain('Last test: failed (aws_ec2_access_denied)');
+    expect(lt.textContent).toContain('admin');
   });
 });
 

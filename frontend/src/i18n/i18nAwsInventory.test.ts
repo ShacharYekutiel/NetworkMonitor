@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import en from './locales/en.json';
 import he from './locales/he.json';
 import { ACCOUNT_ERROR_CODES, INVENTORY_LIMITS } from '../lib/awsInventory';
+import {
+  INVENTORY_HINT_CODES,
+  INVENTORY_TEST_ERRORS,
+  INVENTORY_TEST_STEPS,
+} from '../components/aws/AwsInventoryTest';
 
 type Tree = { [k: string]: string | Tree };
 function lookup(obj: Tree, key: string): string | undefined {
@@ -40,6 +45,39 @@ describe('[1.10] awsInventory i18n', () => {
       ...(lookup(he as Tree, k) ? [] : [`he ${k}`]),
     ]);
     expect(missing).toEqual([]);
+  });
+
+  it('covers the account Test (steps, errors, hints, last test) and the policy panel', () => {
+    const keys = [
+      ...INVENTORY_TEST_STEPS.map((s) => `awsInventory.test.step.${s}`),
+      ...[...INVENTORY_TEST_ERRORS, 'other'].map((c) => `awsInventory.testError.${c}`),
+      ...INVENTORY_HINT_CODES.map((c) => `awsInventory.hint.${c}`),
+      ...['button', 'title', 'intro', 'ok', 'okWarnings', 'identity', 'regions'].map(
+        (k) => `awsInventory.test.${k}`,
+      ),
+      'awsInventory.warning.missing',
+      ...['summary', 'ok', 'failed', 'missing'].map((k) => `awsInventory.lastTest.${k}`),
+      ...['title', 'intro', 'identityPolicy'].map((k) => `awsInventory.policy.${k}`),
+    ];
+    const missing = keys.flatMap((k) => [
+      ...(lookup(en as Tree, k) ? [] : [`en ${k}`]),
+      ...(lookup(he as Tree, k) ? [] : [`he ${k}`]),
+    ]);
+    expect(missing).toEqual([]);
+    // the hints use the placeholders of the server's `values`
+    const ph: Record<string, string[]> = {
+      account_mismatch: ['got', 'account'],
+      regions_not_enabled: ['regions'],
+      missing_action: ['action', 'role_arn'],
+      ec2_refused: ['action', 'aws_code', 'role_arn'],
+    };
+    for (const [code, names] of Object.entries(ph))
+      for (const lang of [en, he] as Tree[])
+        for (const n of names)
+          expect(lookup(lang, `awsInventory.hint.${code}`)).toContain(`{{${n}}}`);
+    expect(en.awsInventory.testError.account_mismatch).toContain(
+      'The credentials belong to another AWS account',
+    );
   });
 
   it('the explanation of account_mismatch is exact', () => {

@@ -1,13 +1,15 @@
 // [1.10] Create / edit one account of the AWS inventory: Account ID, name, connection + access
 // (AwsAccessBlock, with a write-only ExternalId), regions or *All enabled regions*, enabled.
 // 422 details are shown at their fields; a duplicate account (409 conflict) at the Account ID.
+// *Test* (POST /api/cloud/test) runs the values in the form: a saved account sends its row id plus
+// the PATCH body of the unsaved changes, a new one the full account.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
 import { endpoints4, qk4 } from '../../api/endpoints4';
 import { endpointsAwsInventory, qkAwsInventory } from '../../api/endpointsAwsInventory';
-import type { CloudAccount } from '../../api/typesAwsInventory';
+import type { CloudAccount, CloudTestRequest, CloudTestResult } from '../../api/typesAwsInventory';
 import {
   accountErrors,
   accountFormFrom,
@@ -30,6 +32,7 @@ import {
   cx,
 } from '../ui';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
+import { AwsInventoryTestView, LastTestSummary, TestError } from './AwsInventoryTest';
 import { useHelpFieldId } from '../HelpTip';
 
 function ErrText({ children, field }: { children: ReactNode; field: string }) {
@@ -174,6 +177,21 @@ export function AwsInventoryAccountForm({
       onSaved(r);
     },
   });
+  const [result, setResult] = useState<CloudTestResult | null>(null);
+  const test = useMutation({
+    mutationFn: () => {
+      // the account fields only (as PATCH): the device link is not part of a Test
+      const account = accountInput(f, a);
+      delete account.device_id;
+      const body: CloudTestRequest = a ? { account_id: a.id, account } : { account };
+      return endpointsAwsInventory.test(body);
+    },
+    onMutate: () => setResult(null),
+    onSuccess: (r) => {
+      setResult(r);
+      if (a) void qc.invalidateQueries({ queryKey: qkAwsInventory.accounts });
+    },
+  });
   const server =
     isApiError(save.error) && save.error.code === 'validation_error'
       ? fieldErrors(save.error.details)
@@ -217,6 +235,16 @@ export function AwsInventoryAccountForm({
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button
+            onClick={() => {
+              setTouched(true);
+              if (!invalid) test.mutate();
+            }}
+            busy={test.isPending}
+            data-testid="inv-test"
+          >
+            {t('awsInventory.test.button')}
+          </Button>
           <Button
             type="submit"
             form="inv-account-form"
@@ -341,6 +369,9 @@ export function AwsInventoryAccountForm({
         </div>
 
         <ErrorBox error={handled ? null : save.error} />
+        {a?.last_test && <LastTestSummary lt={a.last_test} />}
+        <TestError error={test.error} />
+        {result && <AwsInventoryTestView r={result} />}
       </form>
     </Modal>
   );
