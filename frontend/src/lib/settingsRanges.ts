@@ -27,6 +27,15 @@ export const SETTING_RANGES = {
   alert_grouping_min_sensors: { min: 2, max: 50, def: 3 },
   alert_grouping_window_s: { min: 0, max: 300, def: 30 },
   alert_grouping_join_max_age_h: { min: 0, max: 720, def: 24 },
+  // Settings → Backups
+  config_backup_window_min: { min: 0, max: 720, def: 60 },
+  config_backup_concurrency: { min: 1, max: 16, def: 4 },
+  config_backup_timeout_s: { min: 30, max: 600, def: 120 },
+  config_backup_max_versions: { min: 2, max: 1000, def: 100 },
+  config_backup_min_versions: { min: 1, max: 100, def: 10 },
+  config_backup_retention_days: { min: 7, max: 3650, def: 365 },
+  config_backup_fail_threshold: { min: 1, max: 10, def: 1 },
+  config_change_clear_min: { min: 5, max: 10080, def: 60 },
   // Settings → General → Security
   session_max_age_h: { min: 1, max: 720, def: 168 },
   login_ip_max_failures: { min: 0, max: 10000, def: 20 },

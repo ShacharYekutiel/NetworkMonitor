@@ -44,7 +44,19 @@
     "alert_grouping_window_s": "How long after the rule's delay the first message about a device waits for other sensors of it to fail, in seconds. Default {{default}}, up to {{max}}; 0 sends at once and groups only failures of the same moment.",
     "alert_grouping_join_max_age_h": "For how many hours after a device incident started, sensors that fail later join it without a message of their own. Default {{default}}, up to {{max}}; 0 = no limit.",
     "alert_grouping_mode": "Wait (the default) holds the first message for the collection window so other failures are included; Immediate sends the first alert at once and the others follow in one summary. An alert rule can choose its own mode.",
-    "alert_hold_events_enabled": "Writes a “Notification held” line to the event log whenever grouping holds a notification. On by default; off keeps the event log shorter, and sensors still show the held state."
+    "alert_hold_events_enabled": "Writes a “Notification held” line to the event log whenever grouping holds a notification. On by default; off keeps the event log shorter, and sensors still show the held state.",
+    "config_backup_time": "The time of day the scheduled configuration backup of all devices starts, in the server's time zone. Default: early morning; choose a quiet hour.",
+    "config_backup_window_min": "The devices are spread over this many minutes after the start time, so they are not all read at once. Default {{default}}, up to {{max}}; 0 starts them all together.",
+    "config_backup_concurrency": "How many devices are backed up at the same time. Default {{default}}, {{min}}–{{max}}; more finishes sooner but loads the server and the devices more.",
+    "config_backup_timeout_s": "The longest one SSH session (log in, read the configuration) may take before it fails, in seconds. Default {{default}}, {{min}}–{{max}}.",
+    "config_backup_max_versions": "The most stored versions per device; the oldest beyond it are deleted. Default {{default}}, {{min}}–{{max}}.",
+    "config_backup_min_versions": "This many newest versions per device are always kept, even when older than the retention. Default {{default}}, {{min}}–{{max}}.",
+    "config_backup_retention_days": "Versions older than this are deleted (except the always-kept ones), in days. Default {{default}}, {{min}}–{{max}}.",
+    "config_backup_fail_threshold": "How many failed backups of a device in a row raise an alert. Default {{default}}, {{min}}–{{max}}.",
+    "config_change_clear_min": "A configuration-change alert clears by itself after this many minutes. Default {{default}}, {{min}}–{{max}}.",
+    "config_backup_run_report": "When several devices fail in one run, each channel gets one message listing them instead of one per device. On by default.",
+    "config_backup_mask_secrets": "Replaces passwords, keys and community strings in the stored configurations with a mask, so the backups hold no secrets. On by default; turn it off only if you need restorable full copies.",
+    "config_change_alert": "Raises an alert whenever a device's configuration differs from its previous version, so unplanned changes are noticed. Off by default."
   },
   "smtp": {
     "host": "Host name or IP address of the mail server that NetworkMonitor sends its email through.",
@@ -292,5 +304,31 @@
     "aiNoteEmail": "For alert rules with an AI note: the note is sent as a threaded reply to the alert email.",
     "enabled": "Off keeps the channel but sends nothing to it, also from the rules that use it. On by default.",
     "defaultRule": "Also creates an alert rule that sends to this channel when any sensor goes down and when it recovers. The rule can be changed or deleted later."
+  },
+  "account": {
+    "theme": "The colours of NetworkMonitor for you on this account: light, dark, or System (the default), which follows your device's setting.",
+    "language": "The language of your screens: Hebrew (right to left) or English. Saved with your account; notifications use the system's default language.",
+    "reportButton": "Shows a small button in a corner of the screen for reporting a bug or requesting a feature on GitHub. On by default; it can also be hidden from its own menu.",
+    "email": "Your email address, for your own information and for the administrators. Read-only for an Active Directory account, which manages it there.",
+    "currentPassword": "Your password now, to confirm the change is yours.",
+    "newPassword": "Your new password, at least the length shown under the field. A long passphrase is easier to remember and harder to guess.",
+    "confirmPassword": "The new password once more, to catch a typo.",
+    "revokeTokens": "Also ends your API tokens, so that scripts using them stop working until they get new ones. On by default: if your password leaked, the tokens may have too.",
+    "opsToast": "When a long task you started (an export, a bulk change, a discovery import) finishes: a message for every completion (the default), only for problems, or none.",
+    "opsOwnScreen": "Also shows the completion message while the screen that shows the result is open. Off by default, since you already see the result there.",
+    "opsExports": "What the export buttons offer first: Download now (the default; directly, when the file is small enough) or In the background (always prepared, the link appears in My operations).",
+    "opsScheduled": "Also lists in My operations the scheduled runs you configured (scheduled discovery profiles and reports). Off by default."
+  },
+  "topology": {
+    "device": "The managed device at this end of the link.",
+    "interface": "The interface of the device the link uses, read by SNMP; its interface sensor then colours the link. None: type the port name instead.",
+    "port": "The port name shown on the link, for example Gi1/0/48. Filled in from the interface when one is chosen.",
+    "endBKind": "Whether the other end is another managed device or an unmanaged neighbour reported by LLDP / CDP.",
+    "neighbor": "The unmanaged neighbour (reported by LLDP / CDP, not monitored) at the other end of the link.",
+    "root": "The device the suggestions walk out from, usually the core switch or router. Empty: the device with the most links.",
+    "group": "Shows only the devices of this group (with its subgroups) and their links. All groups by default.",
+    "includeStale": "Also draws links that the last refreshes no longer reported (stale), so a link that went quiet stays visible. On by default; saved with your account.",
+    "showNeighbors": "Also draws the unmanaged neighbours reported by LLDP / CDP (servers, phones). Off by default, since they can crowd the map; saved with your account.",
+    "showTraffic": "Shows the current traffic of each link from its interface sensors. Off by default; saved with your account."
   }
 }
