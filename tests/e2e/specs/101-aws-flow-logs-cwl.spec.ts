@@ -102,8 +102,9 @@ test('CloudWatch Logs source with a typed field list: a refused FilterLogEvents 
   await form.getByTestId('flowlog-advanced').locator('summary').click();
   await expect(form.getByTestId('cwl-rereads')).toBeVisible();
 
-  // logs:FilterLogEvents refused once → the step that failed is named, with the permission hint
-  await flowMock({ modes: { logs: { denied: 1 } } });
+  // logs:FilterLogEvents refused for this log group → the step that failed is named, with the permission hint
+  // (keyed to the log group, not a one-shot count a background poll could use up; cleared below)
+  await flowMock({ modes: { logs: { denied_groups: [LOG_GROUP] } } });
   await form.getByTestId('flowlog-test').click();
   const res = form.getByTestId('flowlog-test-result');
   await expect(res).toHaveAttribute('data-ok', 'false', { timeout: 60_000 });
@@ -114,6 +115,7 @@ test('CloudWatch Logs source with a typed field list: a refused FilterLogEvents 
     .toHaveText(`arn:aws:logs:${REGION}:${OWNER}:log-group:${LOG_GROUP}:*`);
   await expect(form.getByTestId('flowlog-save')).toBeDisabled();
 
+  await flowMock({ modes: { logs: { denied_groups: [] } } });
   await form.getByTestId('flowlog-test').click();
   await expect(res).toHaveAttribute('data-ok', 'true', { timeout: 60_000 });
   for (const st of ['config', 'credentials', 'identity', 'describe_flow_logs', 'filter', 'read', 'parse'])
@@ -134,11 +136,19 @@ test('CloudWatch Logs source with a typed field list: a refused FilterLogEvents 
 // Contract of the Test hints (api.md: "Hint texts carry the exact values"): the SPA renders awsFlow.hint.<code>
 // with the hint's `values`, so every {{variable}} of that text must be among them — else the admin reads "?".
 test('every variable of a flow-log hint text is in the hint values (logs_permission)', async () => {
-  await flowMock({ modes: { logs: { denied: 1 } } });
-  const r = await raw(api, 'POST', '/api/aws/flowlogs/test', {
-    source_id: null,
-    source: { name: 'qa-hint-check', destination: 'cwl', connection_id: conn.id, region: REGION, log_group: LOG_GROUP, fields: CWL_FIELDS },
-  });
+  // refused only for a log group no saved source reads: the enabled source SRC polls LOG_GROUP in the
+  // background, and a one-shot denial could be used up by that poll instead of this Test (flaky on CI)
+  const DENIED_GROUP = 'qa-hint-check-denied';
+  await flowMock({ modes: { logs: { denied_groups: [DENIED_GROUP] } } });
+  let r: any;
+  try {
+    r = await raw(api, 'POST', '/api/aws/flowlogs/test', {
+      source_id: null,
+      source: { name: 'qa-hint-check', destination: 'cwl', connection_id: conn.id, region: REGION, log_group: DENIED_GROUP, fields: CWL_FIELDS },
+    });
+  } finally {
+    await flowMock({ modes: { logs: { denied_groups: [] } } });
+  }
   expect(r.status, r.text).toBe(200);
   const step = (r.body.steps as any[]).find((x) => x.step === 'filter');
   expect(step, JSON.stringify(r.body.steps)).toMatchObject({ ok: false, error_code: 'aws_logs_access_denied' });
