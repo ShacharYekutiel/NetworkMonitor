@@ -511,3 +511,43 @@ async def test_all_objects_kms_denied_health_names_the_code(
     assert (await totals(rt))["flow_app_1m"] == 2 * (1000 + 60)
     ev = await rows(rt, "SELECT message FROM events WHERE kind = 'system'")
     assert any("is ok again" in e.message for e in ev)
+
+
+async def test_deleted_or_disabled_source_leaves_the_connection_chains(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """A polled source's credential chain ("flowlog:<id>") is listed on its connection; deleting
+    the source (or disabling it, or the feature OFF) removes it from rt.aws and from `chains`
+    (release-1.10 CI: a stale chain of a deleted source showed first in a later test's list)."""
+    mock = fl_env["mock"]
+    await feats(admin, aws_flow_logs=True)
+    k1, b1 = _obj(rt, 30)
+    put(mock, k1, b1)
+    sid = await insert_source(rt)
+    assert (await poll(rt, sid))["ok"]
+    src = await source(rt, sid)
+    cid = src["connection_id"] or (await admin.get("/api/aws/connections")).json()[0]["id"]
+
+    async def consumers() -> list[str]:
+        r = await admin.get(f"/api/aws/connections/{cid}")
+        assert r.status_code == 200, r.text
+        return [c["consumer"] for c in r.json()["chains"]]
+
+    assert f"flowlog:{sid}" in await consumers()
+    # disabled through the API: the chain goes
+    r = await admin.patch(f"/api/aws/flowlogs/sources/{sid}", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    assert f"flowlog:{sid}" not in await consumers()
+    # enabled again and polled: back; deleted: gone
+    await execute(rt, "UPDATE aws_flowlog_sources SET enabled = true WHERE id = :id", id=sid)
+    assert (await poll(rt, sid))["ok"]
+    assert f"flowlog:{sid}" in await consumers()
+    r = await admin.delete(f"/api/aws/flowlogs/sources/{sid}")
+    assert r.status_code == 204, r.text
+    assert f"flowlog:{sid}" not in await consumers()
+    # the feature OFF drops every flow-log consumer
+    sid2 = await insert_source(rt, name="qa-second")
+    assert (await poll(rt, sid2))["ok"]
+    assert f"flowlog:{sid2}" in await consumers()
+    await feats(admin, aws_flow_logs=False)
+    assert not [c for c in await consumers() if c.startswith("flowlog:")]

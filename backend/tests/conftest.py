@@ -310,6 +310,10 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     finally:
         await conn.close()
     rt._has_users = False  # noqa: SLF001
+    # rt.aws outlives the TRUNCATE: an earlier test's chain on connection id N (ids restart at 1)
+    # must not show in this test's GET /api/aws/connections/{N} `chains`
+    if getattr(rt, "aws", None) is not None:
+        rt.aws.invalidate(None)
     # [ops] export files of earlier tests: operation ids restart with the TRUNCATE above
     exports = rt.settings.data_dir / "exports"
     if exports.is_dir():

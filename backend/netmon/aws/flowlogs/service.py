@@ -100,6 +100,9 @@ class FlowLogCollector:
                 await t
         self._loop_task = None
         self.running.clear()
+        aws = getattr(self.rt, "aws", None)
+        if aws is not None:  # feature OFF: no flow-log consumer stays listed on a connection
+            aws.forget_consumers("flowlog:")
         for http in list(self.http.values()):
             with contextlib.suppress(Exception):
                 await http.aclose()
@@ -257,6 +260,10 @@ class FlowLogCollector:
         self.partitions_seen = {p for p in self.partitions_seen if p[0] != source_id}
         self.due.pop(source_id, None)
         self.fails.pop(source_id, None)
+        # its credential chain leaves rt.aws: no stale "flowlog:<id>" in the connection's chains
+        aws = getattr(self.rt, "aws", None)
+        if aws is not None:
+            aws.forget_consumers(f"flowlog:{source_id}")
 
     # ------------------------------------------------------------ one poll
     def _http(self, view: dict[str, Any]) -> Any:
