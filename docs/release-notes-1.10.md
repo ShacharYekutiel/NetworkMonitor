@@ -1,7 +1,7 @@
-# NetworkMonitor 1.10.0: release notes (draft)
+# NetworkMonitor 1.10.0: release notes
 
-> Not released yet. This file collects the 1.10.0 notes; part 1 (shared AWS connections) and part 2 (VPC Flow
-> Logs) are below; the AWS inventory and cloud map are the infrastructure line's notes. Detail: [architecture.md § 19](architecture.md#aws-1-10),
+> Released 10 December 2026. New: shared AWS connections, VPC Flow Logs (OFF by default) and a Lenovo ENOS
+> config-backup driver. Includes the 1.9.1 fixes. Detail: [architecture.md § 19](architecture.md#aws-1-10),
 > [api.md § 1.10.0](api.md#aws-connections-1-10), [data-model.md § 1.10.0](data-model.md#aws-connections-1-10).
 
 ## Shared AWS connections (new)
@@ -83,3 +83,31 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
   logs, and the Flows page shows when either feature is ON.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).
+
+## AWS inventory: groundwork only (feature `aws_inventory`, OFF)
+
+1.10.0 ships the inventory's database tables (migration `0044_aws_inventory`) and its switch in *Settings →
+Features → Infrastructure*, but not yet the accounts, the refresh or the views; they come in a 1.10.x release.
+**Leave the switch OFF.** Turning it ON changes nothing today except that VPC Flow Logs may look up names in the
+(still empty) inventory and show ids as before.
+
+## Also in this release
+
+- The 1.9.1 fixes (Kerberos with SSO in the same realm; the Exchange service name).
+- Migrations `0043_aws_connections`, `0044_aws_inventory`, `0045_aws_flow_logs`. A pre-deploy database backup is
+  taken automatically; the database is never rolled back automatically.
+
+## Known issues (unchanged from 1.9.0)
+
+- A completion message can appear over its own dialog.
+- An export file's expiry time is not shown.
+
+---
+
+## בקצרה (עברית)
+
+**חדש:** חיבורי AWS משותפים בהגדרות › AWS (העוזר עובר אליהם אוטומטית, בלי שום פעולה); VPC Flow Logs מ-S3 או
+CloudWatch, כבוי כברירת מחדל; גיבוי קונפיג למתגי Lenovo ENOS (לא אומת מול מתג אמיתי). המערכת רק קוראת מ-AWS ולעולם
+לא משנה בו דבר. **מלאי AWS:** רק התשתית נכנסה, המתג קיים אבל להשאיר אותו כבוי עד גרסת 1.10.x. כולל את תיקוני 1.9.1.
+שלוש מיגרציות למסד הנתונים; גיבוי נלקח אוטומטית לפני הפריסה.
+
