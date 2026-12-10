@@ -9812,7 +9812,7 @@ filters `kind = 'device'`; `GET /api/flows/exporters` lists device exporters unl
 | cursor | jsonb | NOT NULL DEFAULT `'{}'` — s3: `{"partitions": {"<partition prefix>": {"full_pages": n, "listed_at"}}, "discovered_at"}`; cwl: `{"log_group", "stream_prefix", "c_prev": ms, "c_cur": ms \| null, "scan_from": ms \| null}`. Written only by the commit transaction |
 | stats | jsonb | NOT NULL DEFAULT `'{}'` — counters and gauges of architecture § 15.2.11 (`{"since", "counters": {...}, "last_poll": {...}, "lag_s", "newest_object_at", "delay_p99_s", "delay_max_s", "last_ok", "last_error": {"code", "at"}}`) |
 | health | text | NOT NULL DEFAULT `'disabled'` CHECK in flowlog_health |
-| health_reasons | text[] | NOT NULL DEFAULT `'{}'` — `falling_behind`, `late_risk`, `parse_errors`, `skipdata`, `stale`, `describe_denied`, `limit:<setting>`, or the error code |
+| health_reasons | text[] | NOT NULL DEFAULT `'{}'` — `falling_behind`, `late_risk`, `parse_errors`, `skipdata`, `stale`, `failed_objects:<code>` (architecture § 15.2.11), `describe_denied`, `limit:<setting>`, or the error code |
 | dirty_hours | timestamptz[] | NOT NULL DEFAULT `'{}'` — hours whose hourly flow objects must be recomputed (naturally bounded: minutes older than the minute retention are never written) |
 | last_test | jsonb | NULL — `{ok, at, by, error_code}` |
 | created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |

@@ -29,12 +29,20 @@ const HEALTH_STATUS: Record<FlowLogHealth, string> = {
   disabled: 'paused',
 };
 
-/** A health reason in words (`limit:<setting>` names the limit; an error code its text). */
+/** A health reason in words (`limit:<setting>` names the limit; `failed_objects:<code>` why objects
+ *  were not read; an error code its text). */
 export function useReasonText() {
   const { t } = useTranslation();
   return (r: string): string => {
     if (r.startsWith('limit:'))
       return t('awsFlow.reason.limit', { setting: r.slice('limit:'.length) });
+    // [1.10.0] objects not read and why: an AWS error code or the register reason
+    if (r.startsWith('failed_objects:')) {
+      const code = r.slice('failed_objects:'.length);
+      return t('awsFlow.reason.failedObjects', {
+        error: t([`awsFlow.reason.objectError.${code}`, `errors.${code}`], { defaultValue: code }),
+      });
+    }
     return t([`awsFlow.reason.${r}`, `errors.${r}`], { defaultValue: r });
   };
 }

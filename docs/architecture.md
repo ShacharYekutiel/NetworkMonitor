@@ -5911,7 +5911,12 @@ Every limit is a setting (data-model § 1.10.0 part 2 has types, ranges and reas
   `last_error {code, at}`.
 - **Health** per source: `ok`; `warning` with reasons (`falling_behind`: lag > lookback/2 or any `skipped_old` in
   the last hour; `late_risk`; `parse_errors`: > 1 % of the last poll's lines; `skipdata`; `stale`: no new object /
-  event for `max(3 × poll, 30 min)`; `describe_denied` (informational)); `error` (last poll failed: code); `disabled`.
+  event for `max(3 × poll, 30 min)`; `failed_objects:<code>`: S3 objects the reader could not read, and why — the AWS
+  error code (`aws_kms_denied`, `aws_s3_access_denied`, …) or the register reason (`gzip_error`, `read_error`,
+  `format_unusable`); the poll itself succeeded, so without it a source whose every object is refused would look
+  `ok`. Codes of the latest failed reads first (≤ 8), kept while the register holds a `failed` object other than
+  `too_large` (that one has its `limit:<setting>` reason), cleared once a retry reads them or they leave the
+  register; `limit:<setting>`; `describe_denied` (informational)); `error` (last poll failed: code); `disabled`.
 - **Visible degradation:** (a) every limit hit logs a WARNING line and raises one `system` event per process per
   (setting, value, source), the [next] "configurable ceilings" pattern, e.g. *"Flow-log source 'central-logs'
   skipped 12 objects older than its lookback (6 h). Raise lookback or aws_flowlogs_max_records_s."*; (b) a health

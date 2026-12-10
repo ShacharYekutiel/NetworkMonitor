@@ -289,6 +289,8 @@ async def test_truncated_body_is_a_failed_read(
     )[0]
     assert (r.state, r.reason, r.attempts) == ("failed", "gzip_error", 1)
     assert sum((await totals(rt)).values()) == 0
+    src = await source(rt, sid)
+    assert src["health"] == "warning" and "failed_objects:gzip_error" in src["health_reasons"]
     await execute(
         rt,
         "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
@@ -297,6 +299,9 @@ async def test_truncated_body_is_a_failed_read(
     out = await poll(rt, sid)
     assert await scalar(rt, "SELECT state FROM aws_flowlog_objects WHERE key = :k", k=k) == "done"
     assert (await totals(rt))["flow_app_1m"] == 4060
+    assert not any(
+        r.startswith("failed_objects:") for r in (await source(rt, sid))["health_reasons"]
+    )
 
 
 async def test_twin_skip_only_once_addresses_are_known(
@@ -460,3 +465,49 @@ async def test_wrong_region_bucket_is_a_poll_error(
     s3 = [e for e in mock.state.log[n:] if str(e.get("op", "")).startswith("s3_")]
     assert s3 and {e.get("region") for e in s3} == {REGION}
     assert gets(mock) == [] and sum((await totals(rt)).values()) == 0
+
+
+async def test_all_objects_kms_denied_health_names_the_code(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """Visible degradation (§ 15.2.11): when every object is refused by the bucket's KMS key the
+    poll itself succeeds, so the source must still say why nothing arrives — health `warning`
+    with the reason `failed_objects:aws_kms_denied` (event on the transition), kept by polls
+    that read nothing (retry not due yet), cleared when the retry reads the objects."""
+    mock = fl_env["mock"]
+    keys = []
+    for m in (30, 20):
+        k, b = _obj(rt, m)
+        put(mock, k, b, kms_denied=True)
+        keys.append(k)
+    sid = await insert_source(rt)
+    out = await poll(rt, sid)
+    assert out["ok"] and out["committed"]["failed_objects"] == 2
+    assert out["health"] == "warning"
+    assert out["reasons"] == ["failed_objects:aws_kms_denied"], out["reasons"]
+    src = await source(rt, sid)
+    assert src["health"] == "warning"
+    assert src["health_reasons"] == ["failed_objects:aws_kms_denied"]
+    ev = await rows(rt, "SELECT message FROM events WHERE kind = 'system'")
+    assert any("failed_objects:aws_kms_denied" in e.message for e in ev), [e.message for e in ev]
+    # a poll before the retry is due reads nothing and keeps the reason
+    out = await poll(rt, sid)
+    assert out["committed"].get("failed_objects", 0) == 0
+    assert out["reasons"] == ["failed_objects:aws_kms_denied"]
+    # the key policy allows the reader; the retries are due → read, reason cleared, ok
+    for k in keys:
+        mock.state.s3["buckets"][BUCKET]["objects"][k]["kms_denied"] = False
+    await execute(
+        rt,
+        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' "
+        "WHERE source_id = :s",
+        s=sid,
+    )
+    out = await poll(rt, sid)
+    assert out["ok"] and out["committed"]["objects"] == 2
+    assert out["health"] == "ok" and out["reasons"] == [], out["reasons"]
+    src = await source(rt, sid)
+    assert src["health"] == "ok" and src["health_reasons"] == []
+    assert (await totals(rt))["flow_app_1m"] == 2 * (1000 + 60)
+    ev = await rows(rt, "SELECT message FROM events WHERE kind = 'system'")
+    assert any("is ok again" in e.message for e in ev)

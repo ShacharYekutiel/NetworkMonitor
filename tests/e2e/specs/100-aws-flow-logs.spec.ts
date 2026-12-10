@@ -512,6 +512,24 @@ test('SSE-KMS bucket: KMS key field + hint; a refused kms:Decrypt fails at `read
   const after = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
   expect(after.stats.counters).toMatchObject({ objects: 1, records: 1 });
   expect(after.stats.counters.failed_objects ?? 0).toBe(0);
+  expect(after.health, JSON.stringify(after.health_reasons)).toBe('ok');
+
+  // a new object the key refuses during a poll: the poll succeeds, the source says why nothing new arrives
+  // (§ 15.2.11 visible degradation: warning, failed_objects:aws_kms_denied) — on the source row in words
+  const T3b = nowS();
+  await flowMock({
+    objects: [{ ...s3ObjectIn(BUCKET_KMS, '', FL_POLISH, T3b - 120, [recF(VPC_K, T3b - 180, 77)]), kms_denied: true }],
+  });
+  const w = await pollAndWait(api, s.id);
+  expect(w.health).toBe('warning');
+  expect(w.health_reasons).toContain('failed_objects:aws_kms_denied');
+  expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 2100, reject: 0, total: 2100 });
+  await page.goto('/settings?tab=aws');
+  const row = (await card(page)).locator(`tr[data-source="${SRC_KMS}"]`);
+  await expect(row.locator('[data-health="warning"]')).toBeVisible({ timeout: 20_000 });
+  await expect(row.getByTestId('health-reasons'))
+    .toContainText(tr('awsFlow.reason.failedObjects', { error: tr('errors.aws_kms_denied') }));
+  await shot3b(page, '100-kms-failed-reason');
 });
 
 test('a bucket in another region: the Test fails at `list` with s3_bucket_region naming the bucket\'s region', async ({ page }) => {

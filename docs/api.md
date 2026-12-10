@@ -7967,6 +7967,8 @@ type FlowLogSource = {
   lookback_h: number; max_records_per_poll: number;
   cwl_overlap_s: number; cwl_safety_s: number; cwl_tail_s: number; cwl_slice_s: number;
   detected: FlowLogDetected; health: FlowLogHealth; health_reasons: string[]; stats: FlowLogStats;
+  // health_reasons: data-model `aws_flowlog_sources.health_reasons` (e.g. "late_risk", "limit:<setting>",
+  // "failed_objects:aws_kms_denied" — objects not read and why; cleared once a retry reads them)
   last_test: { ok: boolean; at: string; by: string; error_code: string | null } | null;
   created_at: string; updated_at: string };
 type FlowLogSourceIn = Partial<Omit<FlowLogSource, "id" | "connection" | "detected" | "health" | "health_reasons"

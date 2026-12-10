@@ -40,6 +40,7 @@ MAINTENANCE_S = 300.0
 MAX_BACKOFF_S = 1800.0
 RATE_WINDOW_S = 300.0
 REGISTER_KEEP_H = 48
+MAX_FAILED_CODES = 8  # distinct failed_objects:<code> health reasons kept per source
 CAGG_POLICY_H = 6
 FALLBACK_ROLLUP_H = 3
 
@@ -436,6 +437,10 @@ class FlowLogCollector:
                 delays[min(len(delays) - 1, int(len(delays) * 0.99))] / 1000, 1
             )
             gauges["delay_max_s"] = round(delays[-1] / 1000, 1)
+        if ok and src["destination"] == "s3":
+            gauges["failed_codes"] = await self.failed_codes(
+                sid, list(getattr(st, "errors", []) or []), list(stats.get("failed_codes") or [])
+            )
         lines = sum(committed.get(k, 0) for k in ("records", "parse_errors", "nodata", "skipdata"))
         health, reasons = self.health(
             src, {**stats, **gauges}, committed, delta, err_code, lines, detected, now
@@ -464,6 +469,25 @@ class FlowLogCollector:
             "committed": committed,
             "counters": delta,
         }
+
+    async def failed_codes(self, sid: int, new: list[str], prev: list[str]) -> list[str]:
+        """Why objects of the source are not read (§ 15.2.11 `failed_objects:<code>`): the
+        codes of this poll's failed reads, then the earlier ones, while the register still holds
+        a `failed` object (other than `too_large`, which has its limit reason); none once every
+        failed object was read (a retry succeeded) or left the register."""
+        async with self.rt.sessionmaker() as s:
+            n = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM aws_flowlog_objects WHERE source_id = :id "
+                        "AND state = 'failed' AND reason <> 'too_large'"
+                    ),
+                    {"id": sid},
+                )
+            ).scalar()
+        if not n:
+            return []
+        return list(dict.fromkeys([*new, *prev]))[:MAX_FAILED_CODES]
 
     def health(
         self,
@@ -505,6 +529,7 @@ class FlowLogCollector:
                     reasons.append("stale")
             except ValueError:
                 pass
+        reasons += [f"failed_objects:{c}" for c in stats.get("failed_codes") or []]
         reasons += [f"limit:{k}" for k in sorted(self.limits_hit.get(src["id"], set()))]
         health = "warning" if reasons else "ok"
         if detected.get("describe") == "denied":
