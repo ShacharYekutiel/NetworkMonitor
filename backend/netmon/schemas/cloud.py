@@ -45,3 +45,20 @@ class AwsAccountPatch(_Strict):
             else:
                 out[k] = v
         return out
+
+
+ACCOUNT_ID = r"^[0-9]{12}$"
+
+
+class CloudRefreshIn(_Strict):
+    account_id: str | None = Field(default=None, pattern=ACCOUNT_ID)
+
+
+class CloudLookupIn(_Strict):
+    """`POST /api/cloud/lookup` (docs/dev/aws-inventory-1.10.md "Lookup"): addresses and ids
+    resolved in one batch. No fixed ceiling: the request body limit bounds it."""
+
+    ips: list[str] = Field(default_factory=list)
+    ids: list[str] = Field(default_factory=list)
+    vpc_id: str | None = Field(default=None, max_length=32)
+    account_id: str | None = Field(default=None, pattern=ACCOUNT_ID)

@@ -300,16 +300,28 @@ async def test_delete_or_another_account_id_purges_its_inventory(rt: Runtime, la
 @requires_db
 async def test_refresh_now_api_and_viewer(rt: Runtime, lab: Any, viewer: httpx.AsyncClient) -> None:
     c, _, acct = lab
-    assert (await viewer.post(f"/api/cloud/accounts/{acct['id']}/refresh")).status_code == 403
-    r = await c.post(f"/api/cloud/accounts/{acct['id']}/refresh")
-    assert r.status_code == 202 and r.json()["queued"] is True
+    one = {"account_id": ACCT}
+    assert (await viewer.post("/api/cloud/refresh", json=one)).status_code == 403
+    r = await c.post("/api/cloud/refresh", json=one)
+    assert r.status_code == 202 and r.json() == {"started": True}
     s = (await viewer.get("/api/cloud/status")).json()
     assert next(x for x in s["accounts"] if x["id"] == acct["id"])["queued"] is True
     await rt.cloud.tick()  # the loop's next pass runs the request (autorun off: nothing else)
     s = (await viewer.get("/api/cloud/status")).json()
     a = next(x for x in s["accounts"] if x["id"] == acct["id"])
     assert a["queued"] is False and a["last_refresh"]
-    assert (await c.post("/api/cloud/accounts/987654/refresh")).status_code == 404
+    r = await c.post("/api/cloud/refresh", json={"account_id": "999988887777"})
+    assert r.status_code == 404
+    assert (await c.post("/api/cloud/refresh", json={"account_id": "12"})).status_code == 422
+    # null = every enabled account; 409 while a refresh runs
+    assert (await c.post("/api/cloud/refresh", json={})).json() == {"started": True}
+    rt.cloud.requested.clear()
+    rt.cloud.running = acct["id"]
+    try:
+        r = await c.post("/api/cloud/refresh", json={})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "conflict"
+    finally:
+        rt.cloud.running = None
 
 
 @requires_db
