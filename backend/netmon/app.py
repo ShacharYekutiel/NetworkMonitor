@@ -30,6 +30,7 @@ from netmon.api import (  # [3]
     cloud,  # [1.10] AWS inventory (feature aws_inventory)
     configbackup,
     conn_profiles,  # [profiles]
+    credential_accounts,  # [idea-S9] shared credential accounts
     dashboard,
     device_incidents,  # [grouping]
     devices,
@@ -179,6 +180,7 @@ ROUTERS = (
     settings_api.router,
     discovery.router,
     conn_profiles.router,  # [profiles] admin only
+    credential_accounts.router,  # [idea-S9] admin only
     templates.router,
     maintenance.router,
     topology.router,

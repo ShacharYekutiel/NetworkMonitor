@@ -317,7 +317,12 @@ def _http_api_spec() -> KindSpec:
         audit_view=lambda stored, pid: cr.audit_view(stored, cr.profile_owner(pid)),
         effective=_http_api_effective,
         # plaintext: the node row is sealed once its id (part of the AAD) is known
-        to_node=lambda data, pid, _t, _n: cr.open_data(data, cr.profile_owner(pid))[0],
+        # [idea-S9] a manual copy is the login itself, never a reference to a shared account
+        to_node=lambda data, pid, _t, _n: {
+            k: v
+            for k, v in cr.open_data(data, cr.profile_owner(pid))[0].items()
+            if k != "account_id"
+        },
         unreadable=lambda stored, pid, _k: cr.open_data(stored, cr.profile_owner(pid))[1],
         node_table=True,
         secret_fields=cr.HTTP_API_FIELDS,
@@ -1195,6 +1200,10 @@ def profile_out(p: Any, usage_counts: Mapping[str, int] | None = None) -> dict[s
     from netmon.services.serialize import iso
 
     sp = ALL_KINDS.get(p.kind)
+    extra: dict[str, Any] = {}
+    aid = (p.data or {}).get("account_id") if isinstance(p.data, dict) else None
+    if isinstance(aid, int) and not isinstance(aid, bool):
+        extra["account_id"] = aid  # [idea-S9] only when set: other profiles read as before
     return {
         "id": p.id,
         "kind": p.kind,
@@ -1207,6 +1216,7 @@ def profile_out(p: Any, usage_counts: Mapping[str, int] | None = None) -> dict[s
         ),
         "created_at": iso(getattr(p, "created_at", None)),
         "updated_at": iso(getattr(p, "updated_at", None)),
+        **extra,
     }
 
 

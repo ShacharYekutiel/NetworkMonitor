@@ -95,6 +95,8 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     # [1.10.0] part 2: `0045_aws_flow_logs` (after 0044_aws_inventory; a database stamped by
     # another numbering of the flow-log migration is refused unchanged)
     ("aws_flow_logs", "aws_flowlog_sources", None),
+    # [idea-S9] shared credential accounts (a database stamped by another numbering is refused)
+    ("credential_accounts", "credential_accounts", None),
     # [1.10.0 search] `0048_aws_flow_records`: the column, not the table (the plain-PostgreSQL
     # bootstrap re-creates the table, so only the column is created by the migration alone)
     ("aws_flow_records", "aws_flowlog_sources", "raw_store"),
