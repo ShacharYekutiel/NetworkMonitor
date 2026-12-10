@@ -94,6 +94,9 @@ Features → Infrastructure*, but not yet the accounts, the refresh or the views
 ## Also in this release
 
 - The 1.9.1 fixes (Kerberos with SSO in the same realm; the Exchange service name).
+- Operations: a completion message no longer appears over its own dialog, and an export file shows when it
+  expires.
+- VPC Flow Logs: when S3 objects cannot be read, the source health says why (`failed_objects:<code>`).
 - Migrations `0043_aws_connections`, `0044_aws_inventory`, `0045_aws_flow_logs`. A pre-deploy database backup is
   taken automatically; the database is never rolled back automatically.
 
@@ -102,11 +105,7 @@ Features → Infrastructure*, but not yet the accounts, the refresh or the views
 - **Not yet tested against a real AWS account:** VPC Flow Logs and the new AWS connections were verified against an
   AWS simulation that checks request signing, not against a real account. Run *Test* on the connection (and on a
   flow-log source) after the upgrade before relying on them.
-
-Unchanged from 1.9.0:
-
-- A completion message can appear over its own dialog.
-- An export file's expiry time is not shown.
+- **Lenovo ENOS driver:** verified against a simulation only, not yet against a real switch.
 
 ---
 
@@ -115,6 +114,6 @@ Unchanged from 1.9.0:
 **חדש:** חיבורי AWS משותפים בהגדרות › AWS (העוזר עובר אליהם אוטומטית, בלי שום פעולה); VPC Flow Logs מ-S3 או
 CloudWatch, כבוי כברירת מחדל; גיבוי קונפיג למתגי Lenovo ENOS (לא אומת מול מתג אמיתי). Flow Logs וחיבורי AWS נבדקו מול סימולציה בלבד, עדיין לא
 מול חשבון AWS אמיתי. המערכת רק קוראת מ-AWS ולעולם
-לא משנה בו דבר. **מלאי AWS:** רק התשתית נכנסה, המתג קיים אבל להשאיר אותו כבוי עד גרסת 1.10.x. כולל את תיקוני 1.9.1.
+לא משנה בו דבר. **מלאי AWS:** רק התשתית נכנסה, המתג קיים אבל להשאיר אותו כבוי עד גרסת 1.10.x. כולל את תיקוני 1.9.1, ובנוסף: הודעת סיום לא מופיעה יותר מעל החלון שלה, וקובץ ייצוא מציג מתי יפוג.
 שלוש מיגרציות למסד הנתונים; גיבוי נלקח אוטומטית לפני הפריסה.
 
