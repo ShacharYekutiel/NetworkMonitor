@@ -153,6 +153,20 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false });
   });
 
+  it('Discover: the shared access block never names Bedrock (en / he)', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <FlowLogSourcesCard settings={settings()} />
+      </Wrap>,
+    );
+    fireEvent.click(await screen.findByTestId('flowlog-discover-open'));
+    const access = await screen.findByTestId('aws-access');
+    expect(access.textContent).toContain('How to reach AWS');
+    expect(access.textContent).not.toMatch(/bedrock/i);
+    expect(document.body.textContent).not.toMatch(/bedrock/i);
+  });
+
   it('Discover: unsupported rows greyed with the reason; Use opens the form prefilled', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>

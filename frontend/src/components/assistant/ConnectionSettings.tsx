@@ -281,6 +281,7 @@ export function ConnectionSettings({ s, auditOn }: { s: AssistantSettings; audit
             </p>
           )}
           <AwsAccessBlock
+            consumer="assistant"
             value={{
               connection_id: f.connection_id,
               mode: f.access_mode,

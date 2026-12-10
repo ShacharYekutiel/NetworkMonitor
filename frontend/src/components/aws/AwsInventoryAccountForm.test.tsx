@@ -61,6 +61,15 @@ async function connectionsLoaded() {
 }
 
 describe('[1.10] AWS inventory account form', () => {
+  it('Add AWS account: the shared access block never names Bedrock', async () => {
+    mockAwsFetch(routes());
+    renderForm(null);
+    await connectionsLoaded();
+    const access = screen.getByTestId('aws-access');
+    expect(access.textContent).toContain('How to reach AWS');
+    expect(document.body.textContent).not.toMatch(/bedrock/i);
+  });
+
   it('Account ID must be 12 digits; nothing is sent until it is', async () => {
     const calls = mockAwsFetch(routes());
     renderForm(null);

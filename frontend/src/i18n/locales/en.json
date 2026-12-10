@@ -6397,13 +6397,13 @@
     "loadHint": "Discards your edits and shows the saved settings."
   },
   "aws": {
-    "tabIntro": "Shared AWS connections: the identity NetworkMonitor uses to call AWS. The assistant (and later AWS features) chooses a connection and, optionally, one role to assume from it.",
+    "tabIntro": "Shared AWS connections: the identity NetworkMonitor uses to call AWS. The assistant, VPC Flow Logs and the AWS inventory each choose a connection and, optionally, one role to assume from it.",
     "connections": {
       "title": "AWS connections",
       "connections": "Connections",
       "defaultConnection": "Default connection",
       "add": "Add connection",
-      "empty": "No AWS connection yet. Add one to use the assistant or other AWS features.",
+      "empty": "No AWS connection yet. Add one to use the assistant, VPC Flow Logs or the AWS inventory.",
       "col": {
         "name": "Name",
         "auth": "Authentication",
@@ -6631,7 +6631,7 @@
       "defaultOption": "Default connection ({{name}})",
       "defaultNone": "Default connection (none yet)",
       "manage": "Manage connections",
-      "how": "How to reach Bedrock",
+      "how": "How to reach AWS",
       "mode": {
         "direct": "Use the connection directly",
         "assume_role": "Assume a role",
@@ -6639,7 +6639,7 @@
       },
       "modeHint": {
         "direct": "The connection's own credentials (also for a resource policy that grants its role).",
-        "assume_role": "sts:AssumeRole into a role of any account (for example the Bedrock account), with an ExternalId.",
+        "assume_role": "sts:AssumeRole into a role of any account (for example the account that owns the logs or resources), with an ExternalId.",
         "ra_role": "A second Roles Anywhere session with the same certificate for another role of the profile's account."
       },
       "roleArn": "Role ARN",
@@ -6648,7 +6648,13 @@
       "generate": "Generate",
       "noConnection": "No AWS connection yet: add one in Settings → AWS.",
       "current": "Now: {{name}} — {{mode}}",
-      "defaultConnection": "the default connection"
+      "defaultConnection": "the default connection",
+      "assistant": {
+        "how": "How to reach Bedrock",
+        "modeHint": {
+          "assume_role": "sts:AssumeRole into a role of any account (for example the Bedrock account), with an ExternalId."
+        }
+      }
     },
     "test": {
       "step": {

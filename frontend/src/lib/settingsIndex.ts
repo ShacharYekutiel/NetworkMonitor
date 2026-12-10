@@ -874,7 +874,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
     fields: [
       { labelKey: 'aws.access.connection', extraKeys: ['aws.access.manage'] },
       {
-        labelKey: 'aws.access.how',
+        labelKey: 'aws.access.assistant.how',
         extraKeys: [
           'aws.access.mode.direct',
           'aws.access.mode.assume_role',
