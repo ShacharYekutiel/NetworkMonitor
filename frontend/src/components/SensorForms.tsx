@@ -56,6 +56,7 @@ import {
   th,
   Value,
 } from './ui';
+import { rangeProps } from '../lib/settingsRanges';
 
 function parseInterval(s: string): number | undefined | 'invalid' {
   const v = s.trim();
@@ -168,7 +169,7 @@ export function AddSensorModal({
       {def && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label={t('sensors.type')}>
+            <Field label={t('sensors.type')} help="help.sensor.type">
               <Select value={type} onChange={(e) => setType(e.target.value as SensorType)}>
                 {available.map((x) => (
                   <option key={x} value={x}>
@@ -178,7 +179,7 @@ export function AddSensorModal({
               </Select>
             </Field>
             {type !== 'snmp_interface' && (
-              <Field label={t('common.name')}>
+              <Field label={t('common.name')} help="help.sensor.name">
                 <Input
                   value={name}
                   maxLength={128}
@@ -193,6 +194,7 @@ export function AddSensorModal({
             {!passive && (
               <Field
                 label={t('sensors.interval')}
+                help="help.sensor.intervalNew"
                 hint={
                   intervalVal === 'invalid'
                     ? t('validation.interval')
@@ -201,8 +203,7 @@ export function AddSensorModal({
               >
                 <Input
                   type="number"
-                  min={10}
-                  max={86400}
+                  {...rangeProps('default_interval_s')}
                   value={interval}
                   placeholder={t('common.default')}
                   onChange={(e) => setInterval(e.target.value)}
@@ -547,7 +548,7 @@ export function EditSensorModal({
       ) : (
         <form onSubmit={submit} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label={t('common.name')} required>
+            <Field label={t('common.name')} required help="help.sensor.name">
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -558,6 +559,7 @@ export function EditSensorModal({
             {!passive && (
               <Field
                 label={t('sensors.interval')}
+                help="help.sensor.interval"
                 hint={
                   intervalVal === 'invalid' || intervalVal === undefined
                     ? t('validation.interval')
@@ -567,15 +569,14 @@ export function EditSensorModal({
               >
                 <Input
                   type="number"
-                  min={10}
-                  max={86400}
+                  {...rangeProps('default_interval_s')}
                   value={interval}
                   onChange={(e) => setInterval(e.target.value)}
                   dir="ltr"
                 />
               </Field>
             )}
-            <Field label={t('common.sortOrder')}>
+            <Field label={t('common.sortOrder')} help="help.sensor.sortOrder">
               <Input
                 type="number"
                 value={sortOrder}

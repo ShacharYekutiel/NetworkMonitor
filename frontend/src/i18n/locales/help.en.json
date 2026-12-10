@@ -294,7 +294,7 @@
     "silent": "Sends the messages without a notification sound on the recipients' phones. Off by default.",
     "recipients": "The email addresses that get the alerts, one per line or separated by commas.",
     "webhookUrl": "The full address the alert is POSTed to as JSON, including any token in it. Stored encrypted; after saving only its host is shown.",
-    "headers": "Extra HTTP headers, one “Name: value” per line, for example an authorization header. The values are stored encrypted and never shown again.",
+    "headers": "Extra HTTP headers, one “Name: value” per line, for example an authorization header. After saving the values are hidden: an empty value keeps the saved one.",
     "timeout": "How long to wait for the webhook to answer, in seconds. Default {{default}}, {{min}}–{{max}}.",
     "verifyTls": "Checks the HTTPS certificate of the webhook server. On by default; turn it off only for an internal server with a self-signed certificate.",
     "ackButtons": "Adds an Acknowledge button to the Telegram messages; pressing it acknowledges the alert in NetworkMonitor (linked administrator accounts only).",
@@ -330,5 +330,81 @@
     "includeStale": "Also draws links that the last refreshes no longer reported (stale), so a link that went quiet stays visible. On by default; saved with your account.",
     "showNeighbors": "Also draws the unmanaged neighbours reported by LLDP / CDP (servers, phones). Off by default, since they can crowd the map; saved with your account.",
     "showTraffic": "Shows the current traffic of each link from its interface sensors. Off by default; saved with your account."
+  },
+  "profile": {
+    "name": "A name for the connection profile, shown where groups and devices choose it. Unique, required.",
+    "kind": "What the profile holds: SNMP credentials or SSH credentials (more kinds appear with other features). Fixed once the profile is saved.",
+    "description": "A free note, for example which devices or which site the profile is for; shown under the profile where it is chosen. Optional."
+  },
+  "sensor": {
+    "type": "What the sensor checks: reachability (ping), a TCP port, a web page (HTTP), a DNS answer, or values read by SNMP (interfaces, memory, disks, any OID). The types offered depend on the device.",
+    "name": "The sensor's name on the device page, in the event log and in the notifications. Empty while adding: a name is made from the type.",
+    "intervalNew": "How often the sensor is checked, in seconds, {{min}}–{{max}}. Empty uses the default interval from Settings → General.",
+    "interval": "How often the sensor is checked, in seconds, {{min}}–{{max}}. Shorter notices problems sooner but loads the device and the server more.",
+    "sortOrder": "The position among the device's sensors: lower numbers come first, equal numbers by name. Optional.",
+    "impact": "How this sensor's status affects the device's status: Critical (the device takes it), Warning (a failure makes the device at most warning) or None."
+  },
+  "sensorConfig": {
+    "ping": {
+      "count": "How many ping packets one check sends; the loss and the round-trip time are computed over them.",
+      "timeout_ms": "How long to wait for each reply, in milliseconds; a packet without a reply in time counts as lost.",
+      "packet_size": "The size of each ping packet's payload, in bytes. Larger packets can reveal MTU problems."
+    },
+    "snmp_memory": {
+      "storage_index": "The hrStorage index of the memory entry to read. Empty: the first RAM entry the device reports.",
+      "storage_descr": "The description of that entry as the device reports it; filled in automatically."
+    },
+    "snmp_interface": {
+      "if_index": "The interface's SNMP index (ifIndex) on the device. The interface picker fills it in.",
+      "if_name": "The interface's name, shown on the sensor and used to find it again when the index changes.",
+      "speed_bps_override": "The interface speed in bit/s used for the utilisation percentage. Empty: the speed the device reports; set it when that is wrong (for example a shaped WAN link)."
+    },
+    "http": {
+      "url": "The address to request; {host} is replaced with the device's host, for example https://{host}/health.",
+      "method": "The HTTP method of the request: GET (the usual) or HEAD (headers only, lighter).",
+      "timeout_s": "How long to wait for the whole answer, in seconds, before the check fails.",
+      "expected_status": "The HTTP status codes that count as up, comma-separated, for example 200, 301. Empty: any 2xx or 3xx.",
+      "keyword": "Text to look for in the response body. Optional.",
+      "keyword_must_exist": "On: the page must contain the keyword. Off: the page must NOT contain it (for example an error text).",
+      "verify_tls": "Checks the site's HTTPS certificate; an invalid or expired certificate fails the check. Turn it off only for internal self-signed sites.",
+      "follow_redirects": "Follows redirects to the final page and checks that one. Off: the redirect answer itself is checked.",
+      "headers": "Extra request headers, one “Name: value” per line, for example an Accept or a Host header the site needs."
+    },
+    "tcp_port": {
+      "port": "The TCP port that must accept a connection, for example 443 or 3389.",
+      "timeout_s": "How long to wait for the connection, in seconds, before the check fails."
+    },
+    "dns": {
+      "query_name": "The name to look up, for example www.example.org.",
+      "record_type": "The record type to ask for: A, AAAA, MX, CNAME and so on.",
+      "server": "The DNS server to ask. Empty: the device's own host is the DNS server.",
+      "port": "The DNS server's port. Usually 53.",
+      "timeout_s": "How long to wait for the answer, in seconds, before the check fails.",
+      "expected": "An answer that must be among the results, for example an IP address. Empty: any answer is up."
+    },
+    "snmp_custom": {
+      "oid": "The numeric OID to read, for example 1.3.6.1.2.1.1.3.0. MIB names are not accepted.",
+      "value_type": "How the value is read: Gauge (a number as is), Counter (the rate per second between two checks), Text match, or Status code (mapped by the value map).",
+      "unit": "The unit shown next to the value, for example °C or clients. Optional.",
+      "multiplier": "The raw value (or the rate) is multiplied by this, for example 8 for octets to bits, 0.1 for tenths.",
+      "label": "A name for the value in the status message. Optional.",
+      "percent_of_oid": "A second OID to divide by: the value becomes a percentage of it (the multiplier is then ignored). Optional.",
+      "expected": "For Text match: the text the value must equal or contain. Empty: any text is up.",
+      "match": "How the text is compared: Equals (the whole value) or Contains (anywhere in it).",
+      "value_map": "For Status code: which integer value means which status and text. Values not listed get the status below.",
+      "value_map_default": "The status of a value that the value map does not list.",
+      "percent_base": "For a percentage: whether the divisor OID is the total, or the other part (value ÷ (value + other)), for example used next to free.",
+      "value_map_ref": "A built-in code table (for example HPE Comware hardware fault codes) used together with your own value map."
+    },
+    "snmp_disk": {
+      "storage_descr": "The disk or mount as the device reports it, for example / or C:\\. The storage picker fills it in.",
+      "storage_index": "The hrStorage index of the disk; found again by the description when the index changes."
+    },
+    "snmp_walk_count": {
+      "oid": "The table column to walk; each row of it is counted.",
+      "count_values": "Only rows whose value is one of these integers count as matched, comma-separated. Empty: every row matches.",
+      "label": "A name for the count in the status message. Optional.",
+      "max_rows": "The most rows one walk reads, to protect the device from very large tables."
+    }
   }
 }

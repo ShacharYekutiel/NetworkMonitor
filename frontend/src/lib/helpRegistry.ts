@@ -81,3 +81,15 @@ registerHelpValues({
   'help.alertRule.escalationAfter': () => rangeValues(ALERT_RANGES.escalation_after_min),
   'help.alertRule.repeat': () => rangeValues(ALERT_RANGES.repeat_every_min),
 });
+
+// --- Sensors (the interval has the range of default_interval_s: backend interval_s ge / le)
+registerHelpValues({
+  'help.sensor.intervalNew': () => {
+    const { min, max } = SETTING_RANGES.default_interval_s;
+    return { min, max };
+  },
+  'help.sensor.interval': () => {
+    const { min, max } = SETTING_RANGES.default_interval_s;
+    return { min, max };
+  },
+});
