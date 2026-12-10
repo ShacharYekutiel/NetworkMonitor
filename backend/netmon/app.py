@@ -36,6 +36,7 @@ from netmon.api import (  # [3]
     devices,
     discovery,
     events,
+    find,  # [idea-S2] Find across the system
     flows,
     groups,
     health,
@@ -202,6 +203,7 @@ ROUTERS = (
     aws_connections.router,  # [4] shared AWS connections (PR 4-0a; 1.10.0)
     aws_flowlogs.router,  # [1.10.0] part 2: VPC Flow Logs configuration
     cloud.router,  # [1.10] AWS inventory (feature aws_inventory)
+    find.router,  # [idea-S2] viewer; on while an infra area or aws_inventory is ON
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations

@@ -3879,6 +3879,33 @@ unsaved values (`POST /api/connection-profiles/test`, `…/{id}/test` with `cred
 it and the username (`username_enc`) as for the infra kinds. Audit actions: `credential_account.create`,
 `credential_account.update`, `credential_account.delete` (entity `credential_account`).
 
+## [idea-S2] Find across the system
+
+`GET /api/search/objects?q=<IP or name>&limit=` (viewer). One Find for the whole system: the devices, the
+vCenter inventory (VMs and ESXi hosts), the Windows servers and the AWS inventory that match. Read only: the
+stored inventory, never a monitored system. On while any infra area or `aws_inventory` is ON; while all of them
+are OFF: `409 feature_disabled` (`details` = those features) and the Find page is exactly as before (MAC / IP
+over the port tables, `GET /api/search/mac`).
+
+- `q`: an IP address (IPv4 / IPv6) is matched exactly; anything else is a case-insensitive substring (at
+  least 2 characters, at most 256; `%` and `_` are literal). `limit` (default 25) applies to each part, at most
+  the setting `infra_view_max_rows` (`422` above it).
+- Answer: `{query: {q, ip}, parts: {devices, vsphere?, cloud?}}`, each part `{items, truncated}`:
+  - `devices` (always): `{id, name, host, group_name, windows_server, os}` (by `host` for an IP, by name / host
+    otherwise). `windows_server` / `os` from `infra_winrm_hosts` while `infra_servers` is ON (false / null
+    otherwise).
+  - `vsphere` (with `infra_virtualization`): VMs and ESXi hosts not removed: `{id, type: vm|host, name, ip,
+    power_state, device_id, source_device_id, source_name}`; an IP matches a VM's `ip` / `ips` or a host's
+    `mgmt_ip`.
+  - `cloud` (with `aws_inventory`): for an IP the flow views' own lookup (`CloudRef`, the owner behind the ENI,
+    plus `resource_pk`, the inventory row to open); for a name the inventory rows not deleted (ENIs excluded:
+    they are found by address): `{id, account_id, region, vpc_id, name, type, resource_id, state}`.
+
+UI: Find shows "Across the system" under the search line; a name that is not a MAC searches the system only
+(`/find?name=`), an IP searches both. Links: a device page; a promoted VM / host's device page, else the VM list
+filtered by name (`/infra/vms?q=`) or the vCenter's page; the cloud map's resource panel
+(`/cloud?tab=resources&resource=<id>`).
+
 ## [if-noise] Interface sensor event noise
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:
