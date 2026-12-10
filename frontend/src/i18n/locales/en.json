@@ -6074,7 +6074,8 @@
       "exportPorts": "Ports export",
       "exportPortsNamed": "Ports export: {{name}}",
       "exportAssistant": "Assistant table export",
-      "unknown": "Operation"
+      "unknown": "Operation",
+      "exportFlowRecords": "Flow records export"
     },
     "target": {
       "moveTo": "To {{name}}",
@@ -6217,7 +6218,9 @@
       "device_id": "Device id",
       "ip": "IP",
       "source": "Source",
-      "format": "Format"
+      "format": "Format",
+      "filter": "Filter",
+      "symmetric": "Requests and replies"
     },
     "kindName": {
       "discovery-scan": "Discovery scan",
@@ -6244,7 +6247,8 @@
       "export-audit-csv": "Audit log export",
       "export-config-zip": "Configuration export",
       "export-ports-csv": "Ports export",
-      "export-assistant-table": "Assistant table export"
+      "export-assistant-table": "Assistant table export",
+      "export-flow-records-csv": "Flow records export"
     },
     "walkDraft": "Draft a template from this walk",
     "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept).",
@@ -6761,7 +6765,8 @@
       "health": "Health",
       "lag": "Lag",
       "records": "Records last poll",
-      "lastPoll": "Last poll"
+      "lastPoll": "Last poll",
+      "stored": "Records for search"
     },
     "sources": {
       "add": "Add source",
@@ -6974,7 +6979,9 @@
         "gzip_error": "the object is not valid gzip",
         "read_error": "the object could not be read completely",
         "format_unusable": "the object’s format lacks required fields"
-      }
+      },
+      "rawBudget": "Daily record budget reached: further records today are not stored for search, the summaries are complete ({{setting}}; 0 = no limit)",
+      "raw_store_error": "Records could not be stored for search"
     },
     "policies": {
       "title": "Expected IAM policies",
@@ -7022,7 +7029,15 @@
       "cidrBlocksHint": "Names for address blocks when talkers are grouped by CIDR block (longest prefix wins).",
       "cidrName": "Name",
       "cidrAdd": "Add block",
-      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates."
+      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates.",
+      "group": {
+        "store": "Record store for search",
+        "search": "Search"
+      },
+      "groupIntro": {
+        "store": "Applies to the sources with \"Store records for search\" on. How long records are kept, how many a source may store a day, and how the database keeps them; the summaries keep their own retention.",
+        "search": "Every search runs on the local record store with a time limit and a cap on queries at once; the filter language and the CSV exports have their own limits."
+      }
     },
     "limit": {
       "aws_flowlogs_poll_s": {
@@ -7116,6 +7131,78 @@
       "aws_flowlogs_group_prefix_v6": {
         "label": "IPv6 grouping prefix",
         "reason": "The same for IPv6 unique-local addresses."
+      },
+      "aws_flowlogs_raw_retention_hours": {
+        "label": "Record retention (hours)",
+        "reason": "Records are kept this long for search; space grows linearly (about 0.34 GB per million records a day for each day kept, plain PostgreSQL). Raising it keeps only what was not deleted yet."
+      },
+      "aws_flowlogs_raw_max_records_day": {
+        "label": "Daily record budget per source (0 = unlimited)",
+        "reason": "A busy VPC writes 10–100 million records a day; the budget caps the space one source can take. Over it the records are counted, not stored, and the summaries stay complete."
+      },
+      "aws_flowlogs_raw_compress_after_hours": {
+        "label": "Compress after (hours, TimescaleDB)",
+        "reason": "TimescaleDB only: older chunks are compressed (8–15× smaller; searches on them decompress); newer chunks stay fast to write while late records still arrive."
+      },
+      "aws_flowlogs_raw_chunk_minutes": {
+        "label": "Chunk length (minutes, TimescaleDB)",
+        "reason": "TimescaleDB chunk length: the unit of retention and compression; applies to new chunks."
+      },
+      "aws_flowlogs_raw_partitions_ahead_days": {
+        "label": "Day partitions ahead (plain PostgreSQL)",
+        "reason": "Plain PostgreSQL: day partitions created ahead so storing records never waits for the database to create one."
+      },
+      "aws_flowlogs_test_estimate_pages": {
+        "label": "Test estimate pages (CloudWatch Logs)",
+        "reason": "CloudWatch Logs pages the source Test reads for the volume estimate (FilterLogEvents requests)."
+      },
+      "aws_flowlogs_search_timeout_ms": {
+        "label": "Search time limit (ms)",
+        "reason": "The longest one records query may run (a broad filter over a long range on a busy store); past it the query is cancelled and the page says how to narrow it."
+      },
+      "aws_flowlogs_search_concurrency": {
+        "label": "Searches at once",
+        "reason": "Records queries running at the same time on this server, so search never takes the database from the rest of NetworkMonitor."
+      },
+      "aws_flowlogs_search_page_max": {
+        "label": "Records per page (max)",
+        "reason": "Rows of one records page (browser memory and response size)."
+      },
+      "aws_flowlogs_filter_max_chars": {
+        "label": "Filter length (characters)",
+        "reason": "Length of one filter expression: it travels in links, and parsing time grows with it."
+      },
+      "aws_flowlogs_filter_max_terms": {
+        "label": "Comparisons per filter",
+        "reason": "Comparisons in one expression (query size and planning time)."
+      },
+      "aws_flowlogs_filter_max_depth": {
+        "label": "Nesting depth",
+        "reason": "Nesting of parentheses and NOT (parser recursion)."
+      },
+      "aws_flowlogs_filter_max_in_values": {
+        "label": "Values per IN (…)",
+        "reason": "Values in one IN (…) list."
+      },
+      "aws_flowlogs_filter_max_expansion": {
+        "label": "ENIs per name (max)",
+        "reason": "ENIs or ids one name or subnet may expand to (query size)."
+      },
+      "aws_flowlogs_suggest_window_min": {
+        "label": "Autocomplete window (minutes)",
+        "reason": "Addresses and ports are suggested from the records of this recent window (a scan of that window per keystroke)."
+      },
+      "aws_flowlogs_suggest_timeout_ms": {
+        "label": "Autocomplete time limit (ms)",
+        "reason": "Autocomplete must stay interactive; past it the list shows what the inventory gave."
+      },
+      "aws_flowlogs_export_direct_max_rows": {
+        "label": "Direct CSV rows (max)",
+        "reason": "Rows of a CSV downloaded while the browser waits; more are prepared in the background."
+      },
+      "aws_flowlogs_export_max_rows": {
+        "label": "Background CSV rows (max)",
+        "reason": "Rows of one background CSV (disk; the export space limits also apply)."
       }
     },
     "page": {
@@ -7148,7 +7235,26 @@
       "all": "All",
       "deleted": "deleted",
       "search": "Search id or name…",
-      "searchIn": "Search in {{name}}"
+      "searchIn": "Search in {{name}}",
+      "err": {
+        "syntax": "The expression cannot be read here; expected {{expected}}.",
+        "unknown_field": "Unknown field.",
+        "didYouMean": "Did you mean {{suggestion}}?",
+        "bad_value": "Not a valid value for {{field}} ({{rule}}).",
+        "unknown_name": "No {{field}} has this name.",
+        "inventoryHint": "Names need the AWS inventory; use the id.",
+        "ambiguous_name": "Several of {{field}} have this name; choose one:",
+        "too_many_matches": "This name matches too many ENIs or ids (limit: {{setting}}).",
+        "lookup_timeout": "The name lookup took too long; try again or use the id.",
+        "too_long": "The expression is too long (limit: {{setting}}).",
+        "too_many_terms": "The expression has too many comparisons (limit: {{setting}}).",
+        "too_deep": "Too many nested parentheses or NOT (limit: {{setting}}).",
+        "too_many_values": "Too many values in IN (…) (limit: {{setting}})."
+      },
+      "warn": {
+        "no_data": "{{term}}: no record has this id yet.",
+        "field_absent": "{{term}}: the flow-log format of the sources does not have this field."
+      }
     },
     "action": {
       "accept": "Accepted",
@@ -7209,6 +7315,218 @@
         "other": "Source {{source}}: {{code}} {{n}}"
       },
       "reason": "Source {{source}}: {{reason}}"
+    },
+    "raw": {
+      "title": "Records for search",
+      "toggle": "Store records for search",
+      "toggleHint": "Keeps every record of this source as AWS wrote it, so the Flows page can search it by names, IP, port and direction. Off by default; the summaries work without it.",
+      "runTest": "Run Test to see the estimated volume.",
+      "estimateTitle": "Volume for search",
+      "estimate": "Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention",
+      "estimateAtLeast": "Estimated volume: at least {{n}} records a day → at least {{size}} at {{h}} h retention",
+      "modePlain": "PostgreSQL: about {{size}} (up to {{max}} before the oldest day is dropped)",
+      "modeTimescale": "TimescaleDB with compression: about {{size}}",
+      "estimatePartial": "Measured on one partition ({{partition}}); this source reads more accounts or regions, so the total is higher.",
+      "estimateBudget": "At this volume the daily budget of {{budget}} records would leave about {{n}} records a day unstored (the summaries stay complete).",
+      "off": "Off",
+      "storedToday": "Stored today: {{n}} records",
+      "size": "Space: about {{size}}",
+      "overBudget": "Daily budget reached: {{n}} records were not stored for search today (the summaries are complete).",
+      "overBudgetShort": "Daily budget reached",
+      "budget": "Daily budget",
+      "unlimited": "Unlimited",
+      "errors": "{{n}} records could not be stored for search (database error); the summaries are complete.",
+      "since": "Stored since",
+      "storeLine": "Record store:",
+      "mode": {
+        "hypertable": "TimescaleDB",
+        "partitioned": "PostgreSQL (daily partitions)",
+        "table": "PostgreSQL (single table)",
+        "none": "not ready (database error)"
+      },
+      "retention": "kept {{h}} h",
+      "total": "total about {{size}}",
+      "compressionOn": "compressed after {{h}} h",
+      "compressionOff": "no compression",
+      "oldest": "oldest record {{time}}"
+    },
+    "search": {
+      "label": "Search flow records",
+      "placeholder": "Filter, e.g. instance = web-1 AND port = 443",
+      "add": "Add filter",
+      "addShort": "Add",
+      "save": "Save filter",
+      "saved": "Saved filters",
+      "copyLink": "Copy link",
+      "exportCsv": "Export CSV",
+      "addToFilter": "Add to filter",
+      "exclude": "Exclude",
+      "linkCopied": "Link copied: it opens this filter, range and view.",
+      "clear": "Clear",
+      "chips": "Filters",
+      "suggestions": "Suggestions",
+      "truncated": "More may exist: keep typing to narrow the list.",
+      "pickField": "Choose a field",
+      "otherField": "Other field",
+      "valueOf": "Value of {{field}}",
+      "editChip": "Edit {{term}}",
+      "removeChip": "Remove {{term}}",
+      "useId": "Use {{id}}",
+      "valueHint": "Click: add {{term}} to the filter · Alt-click: exclude it · Enter: menu",
+      "custom": "Custom",
+      "from": "From",
+      "to": "To",
+      "applyRange": "Apply",
+      "recordsFrom": "records from {{time}}",
+      "actionInFilter": "The expression sets ACCEPT / REJECT, so the Action control is off.",
+      "clickHint": "Click any value in the tables to add it; Alt-click to exclude it.",
+      "beyondTitle": "Part of the range is older than the stored records",
+      "noStoreTitle": "No source stores records for search",
+      "noStore": "This filter needs the stored records. Turn on \"Store records for search\" for a source in Settings → AWS → VPC Flow Logs; until then filter by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
+      "fields": {
+        "instance": {
+          "name": "Instance",
+          "desc": "name or id (i-…)"
+        },
+        "ip": {
+          "name": "IP (either side)",
+          "desc": "address or CIDR, source or destination"
+        },
+        "src_ip": {
+          "name": "Source IP",
+          "desc": "address or CIDR"
+        },
+        "dst_ip": {
+          "name": "Destination IP",
+          "desc": "address or CIDR"
+        },
+        "port": {
+          "name": "Port (either side)",
+          "desc": "0–65535 or a range a-b"
+        },
+        "src_port": {
+          "name": "Source port",
+          "desc": "0–65535 or a range a-b"
+        },
+        "dst_port": {
+          "name": "Destination port",
+          "desc": "0–65535 or a range a-b"
+        },
+        "protocol": {
+          "name": "Protocol",
+          "desc": "tcp, udp, icmp, … or a number"
+        },
+        "action": {
+          "name": "Action",
+          "desc": "ACCEPT or REJECT"
+        },
+        "direction": {
+          "name": "Direction",
+          "desc": "in (into the ENI) or out (out of the ENI)"
+        },
+        "eni": {
+          "name": "ENI",
+          "desc": "name or id (eni-…)"
+        },
+        "subnet": {
+          "name": "Subnet",
+          "desc": "name or id (subnet-…)"
+        },
+        "vpc": {
+          "name": "VPC",
+          "desc": "name or id (vpc-…)"
+        },
+        "account": {
+          "name": "Account",
+          "desc": "12 digits or an account name"
+        },
+        "region": {
+          "name": "Region",
+          "desc": "a region code, e.g. eu-west-1"
+        },
+        "source": {
+          "name": "Flow Logs source",
+          "desc": "the source name"
+        },
+        "flow_direction": {
+          "name": "Flow direction (AWS)",
+          "desc": "ingress or egress (when the format has it)"
+        },
+        "tcp_flags": {
+          "name": "TCP flags",
+          "desc": "syn, syn-ack, fin, rst or a number (when the format has it)"
+        }
+      }
+    },
+    "records": {
+      "title": "Records",
+      "cols": "Time, Source, Destination, Ports, Protocol, Action, Packets, Bytes",
+      "col": {
+        "time": "Time",
+        "source": "Source",
+        "destination": "Destination",
+        "ports": "Ports",
+        "protocol": "Protocol",
+        "action": "Action",
+        "packets": "Packets",
+        "bytes": "Bytes"
+      },
+      "expand": "Details",
+      "orderToggle": "Order of the records",
+      "newest": "Newest first",
+      "oldest": "Oldest first",
+      "more": "Load more",
+      "symmetric": "Requests and replies: the records of the filter and of its mirror.",
+      "emptyOutside": "The range is older than the stored records (kept {{h}} hours).",
+      "emptyNoMatch": "No record matches the filter in this range.",
+      "eni": "ENI",
+      "instance": "Instance",
+      "direction": "Direction",
+      "dir": {
+        "in": "in (into the ENI)",
+        "out": "out (out of the ENI)"
+      },
+      "unknown": "unknown",
+      "flowDirection": "Flow direction (AWS)",
+      "tcpFlags": "TCP flags",
+      "pktAddresses": "Packet addresses",
+      "window": "Window",
+      "logStatus": "Log status",
+      "status": {
+        "ok": "OK",
+        "nodata": "NODATA (missing data)",
+        "skipdata": "SKIPDATA (missing data)"
+      }
+    },
+    "limitsPanel": {
+      "title": "What flow logs can and cannot tell",
+      "windows": "AWS counts packets per conversation in 1- or 10-minute windows: \"900 requests and 560 replies in this window\", not which packet. 1-minute windows are recommended.",
+      "content": "No content: addresses, ports and counts only.",
+      "cloud": "Cloud side only: what happens in the office or on the way is not here.",
+      "lag": "AWS delivers with a few minutes' lag, sometimes 10–15. Lag now: {{lag}}.",
+      "missing": "Windows AWS marked NODATA or SKIPDATA are shown as missing data, not as zero traffic.",
+      "boundary": "Records are kept {{h}} hours. Before {{time}} only the summaries exist: filter there by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
+      "names": "Instance names need the AWS inventory; without it, search by IP and ids.",
+      "notSearched": "Not searched (records not stored): {{names}}."
+    },
+    "saved": {
+      "name": "Name",
+      "namePlaceholder": "e.g. heartbeat of cluster-sql",
+      "nothing": "Apply a filter first, then save it by name.",
+      "count": "{{n}} of {{max}} saved filters",
+      "empty": "No saved filters yet.",
+      "apply": "Apply",
+      "edit": "Open to fix",
+      "rename": "Rename",
+      "invalid": "Does not work now:",
+      "savedOk": "Filter \"{{name}}\" saved",
+      "err": {
+        "name": "Give the filter a name of 1–{{max}} characters.",
+        "duplicate": "A saved filter already has this name (names are compared without case).",
+        "expr": "A saved filter may hold at most {{max}} characters.",
+        "count": "At most {{max}} filters can be saved. Delete one first.",
+        "size": "Not saved: your account preferences hold at most {{max}} KiB and this filter would bring them to {{size}} KiB. Delete or shorten a saved filter first."
+      }
     }
   },
   "awsInventory": {

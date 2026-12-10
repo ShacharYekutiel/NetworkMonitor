@@ -8,7 +8,7 @@ import { SNMP_RANGES } from './snmp';
 import { MW_DURATION_MIN } from './maintenance';
 import { ALERT_RANGES } from './alertRanges';
 import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
-import { FLOWLOG_LIMITS, SOURCE_LIMITS } from './flowLogs';
+import { allFlowLogLimits, SOURCE_LIMITS } from './flowLogs';
 import { INVENTORY_LIMITS, TAG_KEYS_MAX } from './awsInventory';
 import { GROUPING_RANGE } from './groupingOverride';
 import { FRAME_ANCESTORS_MAX } from './security';
@@ -54,7 +54,7 @@ registerHelpResolver('help.awsFlowSource.', (key) => {
   return r ? rangeValues(r) : undefined;
 });
 registerHelpResolver('help.awsFlowLimits.', (key) => {
-  const d = FLOWLOG_LIMITS.find((x) => x.key === key.slice('help.awsFlowLimits.'.length));
+  const d = allFlowLogLimits().find((x) => x.key === key.slice('help.awsFlowLimits.'.length));
   return d ? rangeValues(d) : undefined;
 });
 

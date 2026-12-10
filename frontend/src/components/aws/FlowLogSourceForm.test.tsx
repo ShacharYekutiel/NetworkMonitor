@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import '../../i18n';
 import { Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
-import { cwlSource, failedListTest, mkSource, okTest } from '../../test/flowLogs';
+import {
+  cwlSource,
+  failedListTest,
+  mkRaw,
+  mkSource,
+  okTest,
+  okTestWithEstimate,
+} from '../../test/flowLogs';
 import { FlowLogSourceForm } from './FlowLogSourceForm';
 import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
@@ -223,7 +230,80 @@ describe('[help] FlowLogSourceForm: every field has its (i) help', () => {
       const form = screen.getByTestId('flowlog-source-form');
       const r = expectEveryFieldHasHelp(form);
       expect(r.covered).toBe(r.fields);
-      expect(r.fields).toBe(21);
+      // + [1.10.0 search] Store records for search
+      expect(r.fields).toBe(22);
     });
   }
+});
+
+describe('[1.10.0 search] A: Store records for search in the source form', () => {
+  it('OFF by default; "Run Test" until a Test, then the estimate; turning it on is saved', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) => {
+        if (m === 'POST' && url === '/api/aws/flowlogs/test')
+          return { status: 200, body: okTestWithEstimate };
+        if (m === 'PATCH' && url === '/api/aws/flowlogs/sources/1')
+          return { status: 200, body: mkSource(1, { raw_store: true }) };
+        return undefined;
+      }),
+    );
+    renderForm({ source: mkSource(1), requireTest: false });
+    const box = await screen.findByTestId('flowlog-raw-store');
+    const toggle = within(box).getByLabelText('Store records for search') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(box.getAttribute('data-on')).toBe('false');
+    expect(within(box).getByTestId('flowlog-estimate-none').textContent).toBe(
+      'Run Test to see the estimated volume.',
+    );
+    fireEvent.click(screen.getByTestId('flowlog-test'));
+    const est = await within(box).findByTestId('flowlog-estimate');
+    expect(est.textContent).toContain('Estimated volume: about 1.2M records a day');
+    expect(est.textContent).toContain('at 72 h retention');
+    expect(within(est).getByTestId('estimate-partial').textContent).toContain('one partition');
+    expect(within(est).getByTestId('estimate-budget').textContent).toContain('200k');
+    // the Detected panel shows it too
+    expect(screen.getByTestId('flowlog-detected').textContent).toContain('Volume for search');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId('flowlog-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ raw_store: true });
+  });
+
+  it('a new source is created with raw_store false unless turned on; the toggle is never blocked', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'POST' && url === '/api/aws/flowlogs/sources'
+          ? { status: 201, body: mkSource(9) }
+          : undefined,
+      ),
+    );
+    renderForm();
+    await screen.findByTestId('flowlog-source-form');
+    type('flowlog-name', 'central-logs');
+    type('flowlog-region', 'eu-west-1');
+    type('flowlog-bucket', 'example-flow-logs');
+    type('flowlog-bucket-owner', '123456789010');
+    expect(screen.getByLabelText('Store records for search')).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId('flowlog-save')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('flowlog-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ raw_store: false });
+  });
+
+  it('the usage of a storing source: stored today, budget, dropped today', async () => {
+    mockAwsFetch(routes());
+    renderForm({
+      source: mkSource(1, {
+        raw_store: true,
+        raw: mkRaw({ budget: 1_000_000, dropped_today: 5000, over_budget: true }),
+      }),
+      requireTest: false,
+    });
+    const u = await screen.findByTestId('raw-usage');
+    expect(u.textContent).toContain('Stored today: 412k records');
+    expect(u.textContent).toContain('1M');
+    expect(within(u).getByTestId('raw-dropped').textContent).toBe(
+      'Daily budget reached: 5k records were not stored for search today (the summaries are complete).',
+    );
+  });
 });

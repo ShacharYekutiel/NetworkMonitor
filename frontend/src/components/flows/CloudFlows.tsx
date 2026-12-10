@@ -1,19 +1,25 @@
 // [1.10.0] Flows page, cloud scope (architecture § 15.2.15): VPC Flow Logs in the existing views
-// with the cloud filters (account, region, VPC, subnet, ENI, source, action), Group by, the
-// Breakdown card, ENI interface traffic, the flow-only note and the degradation banner. Device
-// and cloud data never mix (api.md: `scope=cloud` answers carry VPC flow logs only).
+// with Group by, the Breakdown card, ENI interface traffic, the flow-only note and the degradation
+// banner. Device and cloud data never mix (api.md: `scope=cloud` answers carry VPC flow logs only).
+// [1.10.0 search] (§ 15.2.29) On the Top tab the ONE search bar (FlowSearchBar) replaces the
+// cascading account / region / VPC / subnet / ENI / source selects and applies to the whole page
+// (chart, talkers, applications, conversations, breakdown and the records table); every table value
+// adds itself to the search. The state is in the page URL (shareable). The Interfaces tab keeps the
+// selects (api.md: `/api/flows/interfaces` is unchanged).
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
 import type {
+  CloudAction,
   CloudBreakdown,
   CloudBreakdownItem,
   CloudEntityKind,
   CloudFlowQuery,
   CloudGroup,
   CloudTopItem,
+  FilterCoarse,
   FlowDegraded,
   FlowNames,
   FlowsCloudPref,
@@ -23,15 +29,30 @@ import { useAuth } from '../../hooks/auth';
 import { useAccountPref } from '../../hooks/prefs';
 import { formatDateTime } from '../../lib/format';
 import {
-  conversationsAllowed,
+  CONVERSATION_MAX_RANGE_MS,
   formatBits,
   formatBytes,
   formatCount,
   formatShare,
   mirroredSeries,
   peakRate,
-  type FlowPreset,
 } from '../../lib/flows';
+import {
+  addTerms,
+  FLOW_RANGES,
+  fromLocalInput,
+  hasActionTerm,
+  toLocalInput,
+  type FlowRangeKey,
+  type FlowUrl,
+  type PickTerm,
+} from '../../lib/flowFilter';
+import { ExportButton } from '../operations/ExportButton';
+import { FilterPickProvider, FilterValue } from './FilterValue';
+import { FlowLimitsPanel } from './FlowLimitsPanel';
+import { FlowRecordsTable } from './FlowRecordsTable';
+import { CopyLinkButton, SavedFiltersButton } from './FlowSavedFilters';
+import { FlowSearchBar } from './FlowSearchBar';
 import {
   cloudItemLabel,
   entityLabel,
@@ -45,6 +66,7 @@ import {
 import { HealthChip, useReasonText } from '../aws/FlowLogParts';
 import { Banner } from '../kit';
 import {
+  Button,
   Card,
   cx,
   Empty,
@@ -326,22 +348,19 @@ function CloudNotices({
   );
 }
 
-/** The filter a breakdown row sets when clicked. */
-function rowFilter(
-  by: FlowsCloudPref['breakdown_by'],
-  key: string,
-): { filter?: keyof CloudFilters; action?: FlowsCloudPref['action'] } {
+/** [1.10.0 search] The filter term a breakdown row adds when clicked (ids; the chip shows the name). */
+export function breakdownTerm(by: FlowsCloudPref['breakdown_by'], key: string): PickTerm | null {
   switch (by) {
     case 'vpc':
-      return { filter: 'vpc_id' };
+      return ['vpc', key];
     case 'subnet':
-      return { filter: 'subnet_id' };
+      return ['subnet', key];
     case 'eni':
-      return { filter: 'eni_id' };
+      return ['eni', key];
     case 'account':
-      return { filter: 'account_id' };
+      return ['account', key];
     case 'action':
-      return key === 'accept' || key === 'reject' ? { action: key } : {};
+      return key === 'accept' || key === 'reject' ? ['action', key.toUpperCase()] : null;
   }
 }
 
@@ -352,12 +371,14 @@ function BreakdownCard({
   q,
   by,
   setBy,
+  termOf,
   onPick,
 }: {
   q: { isLoading: boolean; error: unknown; data?: CloudBreakdown };
   by: FlowsCloudPref['breakdown_by'];
   setBy: (b: FlowsCloudPref['breakdown_by']) => void;
-  onPick: (x: CloudBreakdownItem) => void;
+  termOf: (x: CloudBreakdownItem) => readonly PickTerm[] | null;
+  onPick: (x: CloudBreakdownItem, exclude: boolean) => void;
 }) {
   const { t } = useTranslation();
   const items = useMemo(() => q.data?.items ?? [], [q.data]);
@@ -438,14 +459,16 @@ function BreakdownCard({
                     key={x.key}
                     data-breakdown={x.key}
                     className="cursor-pointer hover:bg-chip"
-                    onClick={() => onPick(x)}
+                    onClick={(e) => onPick(x, e.altKey)}
                     title={t('awsFlow.breakdown.pick')}
                   >
                     <td className={td}>
                       <bdi dir="ltr" className="font-mono text-xs">
-                        {by === 'action'
-                          ? t(`awsFlow.action.${x.key}`, { defaultValue: x.label })
-                          : breakdownLabel(x)}
+                        <FilterValue terms={termOf(x)}>
+                          {by === 'action'
+                            ? t(`awsFlow.action.${x.key}`, { defaultValue: x.label })
+                            : breakdownLabel(x)}
+                        </FilterValue>
                       </bdi>
                     </td>
                     <td className={cx(td, 'text-end tabular-nums')}>
@@ -476,26 +499,71 @@ function BreakdownCard({
   );
 }
 
+/** [1.10.0 search] The filter terms of a talker (by the side shown and the grouping). */
+export function talkerTerms(
+  x: CloudTopItem,
+  side: 'src' | 'dst' | 'both',
+  group: CloudGroup,
+): PickTerm[] | null {
+  if (x.group_kind === 'internet' || x.group_kind === 'outside') return null;
+  const ipField = side === 'src' ? 'src_ip' : side === 'dst' ? 'dst_ip' : 'ip';
+  switch (group) {
+    case 'ip':
+      return [[ipField, x.ip ?? x.key]];
+    case 'cidr':
+      return x.key.includes('/') ? [[ipField, x.key]] : null;
+    case 'eni':
+      return [['eni', x.eni_id ?? x.key]];
+    case 'subnet':
+      return [['subnet', x.subnet_id ?? x.key]];
+    case 'vpc':
+      return [['vpc', x.vpc_id ?? x.key]];
+  }
+}
+
+/** An application row: its port (and protocol); a conversation: both addresses. */
+export function appTerms(x: CloudTopItem): PickTerm[] | null {
+  if (x.port === undefined) return null;
+  const out: PickTerm[] = [['port', String(x.port)]];
+  if (x.protocol !== undefined) out.push(['protocol', String(x.protocol)]);
+  return out;
+}
+export function conversationTerms(x: CloudTopItem): PickTerm[] | null {
+  return x.src_ip && x.dst_ip
+    ? [
+        ['src_ip', x.src_ip],
+        ['dst_ip', x.dst_ip],
+      ]
+    : null;
+}
+
 function CloudTopView({
   base,
-  preset,
-  filters,
-  setFilters,
+  rangeMs,
+  coarse,
   pref,
   setPref,
+  pick,
+  boundary,
+  records,
 }: {
   base: CloudFlowQuery;
-  preset: FlowPreset;
-  filters: CloudFilters;
-  setFilters: (f: CloudFilters) => void;
+  rangeMs: number;
+  /** the filter's summary parameters (null: records basis) */
+  coarse: FilterCoarse | null;
   pref: FlowsCloudPref;
   setPref: (p: Partial<FlowsCloudPref>) => void;
+  pick: (terms: readonly PickTerm[], negated: boolean) => void;
+  boundary: { at: string; label: string } | null;
+  /** the records table (when a source stores records), between the chart and the tops */
+  records?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const [side, setSide] = useState<'src' | 'dst' | 'both'>('both');
-  const ifLevel = !!(filters.subnet_id || filters.eni_id);
+  const ifLevel = !!(coarse?.subnet_id || coarse?.eni_id);
+  const dayOk = rangeMs <= CONVERSATION_MAX_RANGE_MS;
   // subnet / ENI tops come from the conversation table (≤ 24 h, as phase 3)
-  const topsOk = !ifLevel || conversationsAllowed(preset);
+  const topsOk = !ifLevel || dayOk;
   const tq = { ...base, side, group: pref.group };
   const talkers = useQuery({
     queryKey: qkFlowLogs.cloudTop('talkers', tq),
@@ -509,7 +577,7 @@ function CloudTopView({
     enabled: topsOk,
     placeholderData: keepPreviousData,
   });
-  const convOk = conversationsAllowed(preset);
+  const convOk = dayOk;
   const conv = useQuery({
     queryKey: qkFlowLogs.cloudTop('conversations', base),
     queryFn: () => endpointsFlowLogs.topConversations(base),
@@ -525,7 +593,7 @@ function CloudTopView({
   const breakQ = {
     since: base.since,
     until: base.until,
-    ...filters,
+    filter: base.filter,
     action: base.action,
     by: pref.breakdown_by,
     limit: 20,
@@ -546,6 +614,9 @@ function CloudTopView({
       </span>
     ) : null;
   const unavailable = { isLoading: false, error: null };
+  // the answer's own clipped start wins over the status' boundary
+  const clippedAt = series.data?.clipped ? series.data.records_since : null;
+  const bound = clippedAt && boundary ? { ...boundary, at: clippedAt } : boundary;
   return (
     <div className="space-y-6">
       {approximate && (
@@ -568,8 +639,9 @@ function CloudTopView({
           />
         </div>
         <ErrorBox error={series.error} />
-        {series.data && <TrafficBars series={series.data} />}
+        {series.data && <TrafficBars series={series.data} boundary={bound} />}
       </section>
+      {records}
       {!topsOk && (
         <p className="text-sm text-ink-muted" data-testid="cloud-if-range">
           {t('awsFlow.page.ifRange')}
@@ -582,6 +654,7 @@ function CloudTopView({
           kind="talkers"
           testId="chart-talkers"
           labelOf={labelOf}
+          pickOf={(x) => talkerTerms(x, side, pref.group)}
           actions={
             <>
               <Select
@@ -617,6 +690,7 @@ function CloudTopView({
           q={topsOk ? apps : unavailable}
           kind="apps"
           testId="chart-apps"
+          pickOf={appTerms}
         />
         <TopCard<CloudTopItem>
           title={t('flows.topConversations')}
@@ -624,6 +698,7 @@ function CloudTopView({
           kind="conversations"
           testId="top-conversations"
           extra={convExtra}
+          pickOf={conversationTerms}
         >
           {!convOk && (
             <p className="m-0 py-3 text-sm text-ink-muted">{t('flows.conversationsRange')}</p>
@@ -634,10 +709,13 @@ function CloudTopView({
         q={breakdown}
         by={pref.breakdown_by}
         setBy={(b) => setPref({ breakdown_by: b })}
-        onPick={(x) => {
-          const r = rowFilter(pref.breakdown_by, x.key);
-          if (r.action) setPref({ action: r.action });
-          if (r.filter) setFilters(setCloudFilter(filters, r.filter, x.key));
+        termOf={(x) => {
+          const r = breakdownTerm(pref.breakdown_by, x.key);
+          return r ? [r] : null;
+        }}
+        onPick={(x, exclude) => {
+          const r = breakdownTerm(pref.breakdown_by, x.key);
+          if (r) pick([r], exclude);
         }}
       />
     </div>
@@ -824,58 +902,315 @@ function CloudStatusView({ range }: { range: Range }) {
   );
 }
 
+/**
+ * [1.10.0 search] The range of the cloud scope: today's presets plus Custom (since / until), in the
+ * page URL (`range`, `since`, `until`).
+ */
+export function CloudRangeControl({
+  url,
+  setUrl,
+}: {
+  url: FlowUrl;
+  setUrl: (patch: Partial<FlowUrl>) => void;
+}) {
+  const { t } = useTranslation();
+  const value: FlowRangeKey = url.range ?? '1h';
+  const [custom, setCustom] = useState<{ since: string; until: string } | null>(null);
+  const showCustom = value === 'custom' || custom !== null;
+  const draft = custom ?? { since: toLocalInput(url.since), until: toLocalInput(url.until) };
+  const since = fromLocalInput(draft.since);
+  const until = fromLocalInput(draft.until);
+  const bad = !since || !until || since >= until;
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="cloud-range">
+      <SegmentedControl
+        label={t('flows.range')}
+        size="sm"
+        value={showCustom ? 'custom' : value}
+        onChange={(v) => {
+          if (v === 'custom') {
+            const now = Date.now();
+            setCustom({
+              since: draft.since || toLocalInput(new Date(now - 3_600_000).toISOString()),
+              until: draft.until || toLocalInput(new Date(now).toISOString()),
+            });
+            return;
+          }
+          setCustom(null);
+          setUrl({ range: v === '1h' ? null : v, since: null, until: null, sym: false });
+        }}
+        options={FLOW_RANGES.map((x) => ({
+          value: x,
+          label: x === 'custom' ? t('awsFlow.search.custom') : t(`flows.preset.${x}`),
+        }))}
+      />
+      {showCustom && (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (bad) return;
+            setUrl({ range: 'custom', since, until });
+            setCustom(null);
+          }}
+          data-testid="cloud-range-custom"
+        >
+          <label className="inline-flex items-center gap-1 text-xs text-ink-muted">
+            {t('awsFlow.search.from')}
+            <input
+              type="datetime-local"
+              className="h-8 rounded-md border border-line bg-surface px-2 text-xs text-ink"
+              value={draft.since}
+              onChange={(e) => setCustom({ ...draft, since: e.target.value })}
+              data-testid="range-since"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1 text-xs text-ink-muted">
+            {t('awsFlow.search.to')}
+            <input
+              type="datetime-local"
+              className="h-8 rounded-md border border-line bg-surface px-2 text-xs text-ink"
+              value={draft.until}
+              onChange={(e) => setCustom({ ...draft, until: e.target.value })}
+              data-testid="range-until"
+            />
+          </label>
+          <Button type="submit" size="sm" disabled={bad} data-testid="range-apply">
+            {t('awsFlow.search.applyRange')}
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** The cloud scope of the Flows page (below the tab bar). */
 export function CloudFlowsView({
   tab,
   range,
-  preset,
+  url,
+  setUrl,
+  search,
   pref,
   setPref,
 }: {
   tab: CloudTab;
-  range: Range;
-  preset: FlowPreset;
+  range: Range & { ms: number };
+  /** [1.10.0 search] the search state of the page URL */
+  url: FlowUrl;
+  setUrl: (patch: Partial<FlowUrl>) => void;
+  /** the page URL's query (Copy link) */
+  search: string;
   pref: FlowsCloudPref;
   setPref: (p: Partial<FlowsCloudPref>) => void;
 }) {
+  const { t } = useTranslation();
   const [filters, setFilters] = useState<CloudFilters>({});
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const status = useQuery({
     queryKey: qkFlowLogs.cloudStatus(statusRange(range)),
     queryFn: () => endpointsFlowLogs.cloudStatus(statusRange(range)),
     placeholderData: keepPreviousData,
   });
+  const top = tab === 'top';
+  const q = top ? url.q.trim() : '';
+  const info = useQuery({
+    queryKey: qkFlowLogs.filterCheck(q),
+    queryFn: () => endpointsFlowLogs.filterCheck(q),
+    enabled: !!q,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const fi = q && info.data?.expr === q ? info.data : undefined;
+  const sources = status.data?.sources ?? [];
+  const storing = sources.some((s) => s.raw_store);
+  const recStatus = useQuery({
+    queryKey: qkFlowLogs.recordsStatus,
+    queryFn: endpointsFlowLogs.recordsStatus,
+    enabled: top && storing,
+    staleTime: 60_000,
+  });
+  // the URL's action wins (a shared link); an `action` term in the expression sends `all`
+  const actionPinned = !!q && hasActionTerm(q);
+  const chosenAction = url.action ?? pref.action;
+  const action = actionPinned ? 'all' : chosenAction;
+  const setAction = (a: CloudAction) => {
+    setPref({ action: a });
+    setUrl({ action: a });
+  };
+  const apply = (expr: string) => setUrl({ q: expr, sym: false });
+  const pick = (terms: readonly PickTerm[], negated: boolean) =>
+    apply(addTerms(url.q.trim(), fi, terms, negated));
+  const ready = !q || !!fi;
+  const recordsBasis = !!fi && !fi.empty && fi.coarse === null;
+  const legacy = top ? {} : filters;
   const base: CloudFlowQuery = {
     scope: 'cloud',
-    ...range,
-    ...filters,
-    action: pref.action,
+    since: range.since,
+    until: range.until,
+    ...legacy,
+    action,
     limit: 10,
+    ...(q ? { filter: q } : {}),
   };
   // the banner: the counters of the sources in scope that touch the range
   const degraded = (status.data?.degraded ?? []).filter(
-    (d) => filters.source_id === undefined || d.source_id === filters.source_id,
+    (d) => legacy.source_id === undefined || d.source_id === legacy.source_id,
   );
+  const rs = recStatus.data;
+  const beyond = recordsBasis && rs && Date.parse(range.since) < Date.parse(rs.boundary);
+  const boundary =
+    recordsBasis && rs
+      ? {
+          at: rs.boundary,
+          label: t('awsFlow.search.recordsFrom', { time: formatDateTime(rs.boundary) }),
+        }
+      : null;
+  const notSearched = sources.filter((s) => !s.raw_store).map((s) => s.name);
   return (
     <div className="space-y-4" data-testid="flows-cloud">
-      {tab !== 'status' && (
+      {tab === 'interfaces' && (
         <FilterBar
           filters={filters}
           setFilters={setFilters}
-          action={pref.action}
-          setAction={(a) => setPref({ action: a })}
+          action={chosenAction}
+          setAction={setAction}
+        />
+      )}
+      {top && (
+        <FlowSearchBar
+          q={q}
+          info={fi}
+          infoError={q ? info.error : null}
+          onApply={apply}
+          actions={
+            <>
+              <div data-testid="cloud-action" className="flex items-center gap-2">
+                <SegmentedControl
+                  label={t('awsFlow.filter.action')}
+                  size="sm"
+                  value={action}
+                  onChange={(a) => {
+                    if (!actionPinned) setAction(a);
+                  }}
+                  options={CLOUD_ACTIONS.map((a) => ({
+                    value: a,
+                    label: t(`awsFlow.action.${a}`),
+                  }))}
+                />
+              </div>
+              <SavedFiltersButton q={q} onApply={apply} />
+              <CopyLinkButton search={search} />
+              {storing && (
+                <ExportButton
+                  kind="export.flow_records_csv"
+                  size="sm"
+                  label={t('awsFlow.search.exportCsv')}
+                  params={{
+                    filter: q,
+                    since: range.since,
+                    until: range.until,
+                    action,
+                    symmetric: url.sym,
+                  }}
+                  directHref={endpointsFlowLogs.recordsCsvUrl({
+                    filter: q,
+                    since: range.since,
+                    until: range.until,
+                    action,
+                    symmetric: url.sym,
+                  })}
+                  testId="records-export"
+                />
+              )}
+            </>
+          }
+          below={
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <button
+                type="button"
+                className="text-accent-ink hover:underline"
+                aria-controls="flow-limits"
+                aria-expanded={limitsOpen}
+                onClick={() => {
+                  setLimitsOpen(true);
+                  setTimeout(
+                    () =>
+                      document
+                        .getElementById('flow-limits')
+                        ?.scrollIntoView?.({ block: 'nearest' }),
+                    0,
+                  );
+                }}
+                data-testid="limits-link"
+              >
+                {t('awsFlow.limitsPanel.title')}
+              </button>
+              {actionPinned && (
+                <span className="text-ink-muted" data-testid="action-in-filter">
+                  {t('awsFlow.search.actionInFilter')}
+                </span>
+              )}
+              <span className="text-ink-muted">{t('awsFlow.search.clickHint')}</span>
+            </div>
+          }
         />
       )}
       <ErrorBox error={status.error} />
       <CloudNotices degraded={degraded} names={status.data?.names} />
-      {tab === 'top' && (
-        <CloudTopView
-          base={base}
-          preset={preset}
-          filters={filters}
-          setFilters={setFilters}
-          pref={pref}
-          setPref={setPref}
+      {top && beyond && rs && (
+        <Banner tone="warn" title={t('awsFlow.search.beyondTitle')}>
+          <span data-testid="records-boundary">
+            {t('awsFlow.limitsPanel.boundary', {
+              h: rs.retention_h,
+              time: formatDateTime(rs.boundary),
+            })}
+          </span>
+        </Banner>
+      )}
+      {top && recordsBasis && !storing && (
+        <Banner tone="warn" title={t('awsFlow.search.noStoreTitle')}>
+          <span data-testid="records-none">{t('awsFlow.search.noStore')}</span>
+        </Banner>
+      )}
+      {top && recordsBasis && storing && notSearched.length > 0 && (
+        <p className="text-xs text-ink-muted" data-testid="records-not-searched">
+          {t('awsFlow.limitsPanel.notSearched', { names: notSearched.join(', ') })}
+        </p>
+      )}
+      {top && (
+        <FlowLimitsPanel
+          open={limitsOpen}
+          onToggle={setLimitsOpen}
+          sources={sources}
+          retentionH={rs?.retention_h ?? null}
+          boundary={rs?.boundary ?? null}
         />
+      )}
+      {top && ready && (
+        <FilterPickProvider onPick={pick}>
+          <CloudTopView
+            base={base}
+            rangeMs={range.ms}
+            coarse={fi ? fi.coarse : null}
+            pref={pref}
+            setPref={setPref}
+            pick={pick}
+            boundary={boundary}
+            records={
+              storing ? (
+                <FlowRecordsTable
+                  filter={q}
+                  since={range.since}
+                  until={range.until}
+                  action={action}
+                  symmetric={url.sym}
+                  enabled={ready}
+                />
+              ) : null
+            }
+          />
+        </FilterPickProvider>
       )}
       {tab === 'interfaces' && (
         <CloudInterfacesView base={base} filters={filters} setFilters={setFilters} />
