@@ -208,12 +208,35 @@ async def _validate_row(rt: Any, row: dict[str, Any]) -> dict[str, Any]:
     return v
 
 
-async def _in_use_by_on_consumer(rt: Any, session: Any, row: dict[str, Any]) -> list[str]:
-    """Configure-first consumers that are ON and use the connection (4-0a: the assistant)."""
-    if not _assistant_on(rt):
+def _flowlogs_on(rt: Any) -> bool:
+    return bool(rt.features.enabled("aws_flow_logs"))
+
+
+async def _on_flowlog_sources(rt: Any, session: Any, row: dict[str, Any]) -> list[dict[str, Any]]:
+    """[1.10.0] part 2: enabled VPC flow-log sources (feature ON) are ON consumers."""
+    if not _flowlogs_on(rt):
         return []
-    used = await conns.used_by(session, row, assistant_on=True)
-    return [u["kind"] for u in used if u["kind"] == "assistant"]  # [1.10] not inventory accounts
+    return await conns.flowlog_sources_of(session, row, enabled_only=True)
+
+
+async def _in_use_by_on_consumer(rt: Any, session: Any, row: dict[str, Any]) -> list[str]:
+    """Configure-first consumers that are ON and use the connection (4-0a: the assistant;
+    [1.10.0] part 2: enabled flow-log sources)."""
+    out: list[str] = []
+    if _assistant_on(rt):
+        out += [
+            u["kind"]
+            for u in await conns.used_by(session, row, assistant_on=True)
+            if u["kind"] == "assistant"
+        ]
+    if await _on_flowlog_sources(rt, session, row):
+        out.append("flowlog_source")
+    return out
+
+
+async def _source_ids(rt: Any, session: Any, row: dict[str, Any]) -> dict[str, Any]:
+    ids = [s["id"] for s in await _on_flowlog_sources(rt, session, row)]
+    return {"source_ids": ids} if ids else {}
 
 
 # ---------------------------------------------------------------- [1.10.0] endpoint re-entry
@@ -342,7 +365,13 @@ async def patch_connection(
                     422,
                     "test_required",
                     "Run a successful Test first",
-                    [{"connection_id": conn_id, "used_by": users}],
+                    [
+                        {
+                            "connection_id": conn_id,
+                            "used_by": users,
+                            **(await _source_ids(rt, session, row)),
+                        }
+                    ],
                 )
     await conns.update(session, merged)
     changes = _audit_changes(row, merged)
@@ -413,6 +442,15 @@ async def make_default(
         # (`connection_id: null`) would switch to these credentials, so the same rule as
         # "configure first" applies: a successful Test of this connection in this session
         users = await conns.implicit_default_users(session, assistant_on=_assistant_on(rt))
+        if _flowlogs_on(rt):  # [1.10.0] part 2: enabled sources with connection_id null
+            implicit = [
+                src
+                for src in await conns.flowlog_sources_of(
+                    session, {"id": 0, "is_default": True}, enabled_only=True
+                )
+            ]
+            if implicit:
+                users = [*users, "flowlog_source"]
         if users:
             needs_test = True
             h = conns.connection_hash(conns.view(row), rt.secret_key)
@@ -444,9 +482,14 @@ async def make_default(
 async def _consumer_accesses(session: Any, rt: Any, row: dict[str, Any]) -> list[dict[str, Any]]:
     """One hop per distinct access of the connection's current consumers."""
     out: list[dict[str, Any]] = []
-    if await conns.used_by(session, row, assistant_on=_assistant_on(rt)):
+    used = await conns.used_by(session, row, assistant_on=_assistant_on(rt))
+    if any(u["kind"] == "assistant" for u in used):
         asst = await conns.load_assistant_row(session) or {}
         a = conns.normalize_access(asst.get("access"))
+        if a["mode"] != "direct" and a not in out:
+            out.append(a)
+    for src in await _on_flowlog_sources(rt, session, row):  # [1.10.0] part 2
+        a = src["access"]
         if a["mode"] != "direct" and a not in out:
             out.append(a)
     return out

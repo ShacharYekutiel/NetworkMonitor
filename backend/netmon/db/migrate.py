@@ -92,6 +92,9 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("aws_connections", "aws_connections", None),
     # [1.10.0] `0044_aws_inventory` (numbers are taken in the order migrations land on `aws`)
     ("aws_inventory", "aws_accounts", None),
+    # [1.10.0] part 2: `0045_aws_flow_logs` (after 0044_aws_inventory; a database stamped by
+    # another numbering of the flow-log migration is refused unchanged)
+    ("aws_flow_logs", "aws_flowlog_sources", None),
 )
 
 

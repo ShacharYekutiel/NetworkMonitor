@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
+from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.services import secretbox
@@ -681,6 +682,8 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in AWS_LIMITS.items()},  # [1.10] AWS inventory
     # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
     **CEILING_DEFAULTS,
+    # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
+    **FLOWLOG_DEFAULTS,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -875,6 +878,7 @@ def settings_out(
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]
+        **{k: copy.deepcopy(values[k]) for k in FLOWLOG_DEFAULTS},  # [1.10.0] part 2
     }
 
 

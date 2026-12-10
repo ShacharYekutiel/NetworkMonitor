@@ -248,6 +248,25 @@ def _infra_vms_view(v: Any) -> str | None:
 
 
 # key -> checker. Comments: what it is (UI default when absent).
+_FLOWS_CLOUD = {
+    "scope": _enum("device", "cloud"),
+    "action": _enum("accept", "reject", "all"),
+    "group": _enum("ip", "cidr", "eni", "subnet", "vpc"),
+    "breakdown_by": _enum("vpc", "subnet", "eni", "account", "action"),
+}
+
+
+def _flows_cloud(v: Any) -> str | None:
+    """`{scope, action, group, breakdown_by}` (each optional, enums)."""
+    if not isinstance(v, dict) or not set(v) <= set(_FLOWS_CLOUD):
+        return f"must be an object with some of {sorted(_FLOWS_CLOUD)}"
+    for k, val in v.items():
+        err = _FLOWS_CLOUD[k](val)
+        if err:
+            return f"'{k}' {err}"
+    return None
+
+
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
     "topology.neighbors": _bool,  # map: show unmanaged neighbours (false)
@@ -272,6 +291,8 @@ PREFERENCES: dict[str, Check] = {
     "operations.toast_own_screen": _bool,
     "exports.mode": _enum("direct", "background"),
     "operations.scheduled": _bool,
+    # [1.10.0] part 2: the Flows page's cloud view (scope, action, talker grouping, breakdown)
+    "flows_cloud": _flows_cloud,
 }
 
 

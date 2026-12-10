@@ -1,7 +1,7 @@
 // Premium shell: the sections of the ☰ menu (docs/design-system/premium/BUILD.md § 3.2) and the
 // remembered "pinned" choice. Pure, so the visibility rules are unit-tested.
 import type { Features } from '../api/types';
-import { ingestOn } from './features';
+import { flowsPageOn, ingestOn } from './features';
 
 export type MenuIconKey =
   | 'home'
@@ -51,7 +51,13 @@ type Ctx = {
 };
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
-export function menuSections({ isAdmin, features: f, dashboards, vms, servers }: Ctx): MenuSection[] {
+export function menuSections({
+  isAdmin,
+  features: f,
+  dashboards,
+  vms,
+  servers,
+}: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
     {
@@ -82,7 +88,7 @@ export function menuSections({ isAdmin, features: f, dashboards, vms, servers }:
         },
         ingestOn(f as Features) && { key: 'logs', to: '/logs', label: 'nav.logs', icon: 'logs' },
         { key: 'map', to: '/topology', label: 'nav.map', icon: 'map' },
-        on(f.flows) && { key: 'flows', to: '/flows', label: 'nav.flows', icon: 'flows' },
+        flowsPageOn(f) && { key: 'flows', to: '/flows', label: 'nav.flows', icon: 'flows' },
         { key: 'find', to: '/find', label: 'nav.find', icon: 'find' },
       ],
     },
@@ -109,7 +115,12 @@ export function menuSections({ isAdmin, features: f, dashboards, vms, servers }:
         },
         { key: 'templates', to: '/templates', label: 'nav.templates', icon: 'templates' },
         on(vms) && { key: 'vms', to: '/infra/vms', label: 'infra.s1.menu', icon: 'vms' }, // [infra-S1]
-        on(servers) && { key: 'servers', to: '/infra/servers', label: 'infra.s3.menu', icon: 'vms' }, // [infra-S3]
+        on(servers) && {
+          key: 'servers',
+          to: '/infra/servers',
+          label: 'infra.s3.menu',
+          icon: 'vms',
+        }, // [infra-S3]
       ],
     },
     {

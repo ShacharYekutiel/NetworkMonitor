@@ -5,20 +5,89 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from netmon.api.deps import DB, RT, Admin, Audit, Viewer
+from netmon.api.deps import DB, RT, Admin, Audit, Viewer, current_user
 from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.flows import query
 from netmon.flows import storage as flow_storage
 from netmon.services import audit
-from netmon.services.features import feature_disabled
+from netmon.services.features import require
 
 log = logging.getLogger("netmon.api.flows")
-router = APIRouter(dependencies=[Depends(feature_disabled("flows"))])
+
+
+async def _feature_gate(request: Request, _user: Any = Depends(current_user)) -> None:
+    """[1.10.0] part 2: `scope=device` (the default) needs `flows`, `scope=cloud`, a cloud
+    exporter `kind` and `/api/flows/cloud/*` need `aws_flow_logs` — the two features gate their
+    own scope alone (owner decision). Authenticated first, as `feature_disabled`."""
+    rt = request.app.state.rt
+    q = request.query_params
+    if (
+        request.url.path.startswith("/api/flows/cloud/")
+        or q.get("scope") == "cloud"
+        or q.get("kind") in ("aws_vpc", "aws_unresolved")
+    ):
+        require(rt, "aws_flow_logs")
+    else:
+        require(rt, "flows")
+
+
+router = APIRouter(dependencies=[Depends(_feature_gate)])
+CLOUD_FILTERS = (
+    "action",
+    "account_id",
+    "region",
+    "vpc_id",
+    "subnet_id",
+    "eni_id",
+    "source_id",
+    "group",
+)
+
+
+class Cloud:
+    """The cloud-scope query parameters (api.md "[4] Flows API: cloud scope")."""
+
+    def __init__(
+        self,
+        scope: Literal["device", "cloud"] = "device",
+        action: Literal["accept", "reject", "all"] | None = None,
+        account_id: str | None = Query(default=None, max_length=12),
+        region: str | None = Query(default=None, max_length=32),
+        vpc_id: str | None = Query(default=None, max_length=32),
+        subnet_id: str | None = Query(default=None, max_length=32),
+        eni_id: str | None = Query(default=None, max_length=32),
+        source_id: int | None = None,
+    ) -> None:
+        self.scope = scope
+        self.f = {
+            "action": action,
+            "account_id": account_id,
+            "region": region,
+            "vpc_id": vpc_id,
+            "subnet_id": subnet_id,
+            "eni_id": eni_id,
+            "source_id": source_id,
+        }
+
+    @property
+    def cloud(self) -> bool:
+        return self.scope == "cloud"
+
+    def check(self, group: str | None = None) -> None:
+        if self.scope == "device":
+            for k, v in self.f.items():
+                if v is not None:
+                    raise validation_error(["query", k], "cloud filters need scope=cloud")
+            if group is not None:
+                raise validation_error(["query", "group"], "cloud filters need scope=cloud")
+
+
+CloudQ = Depends(Cloud)
 
 
 class ExporterPatch(BaseModel):
@@ -74,14 +143,31 @@ async def list_exporters(
     rt: RT,
     session: DB,
     state: Literal["accepted", "pending", "ignored"] | None = None,
+    kind: Literal["device", "aws_vpc", "aws_unresolved"] = "device",
 ) -> dict:
+    if kind != "device":  # [1.10.0] part 2: cloud exporters (needs aws_flow_logs)
+        from netmon.aws.flowlogs import api_flows
+
+        return {"items": await api_flows.cloud_exporters(rt, session, kind, state)}
     return {"items": await query.exporters_out(_collector(rt), session, state=state)}
+
+
+async def _refuse_cloud_exporter(session: Any, exporter_id: int) -> None:
+    """[1.10.0] part 2: cloud exporters are managed by the VPC flow-log sources."""
+    kind = (
+        await session.execute(
+            text("SELECT kind FROM flow_exporters WHERE id = :id"), {"id": exporter_id}
+        )
+    ).scalar()
+    if kind is not None and kind != "device":
+        raise ApiError(409, "conflict", "The exporter is managed by VPC flow-log sources")
 
 
 @router.patch("/api/flows/exporters/{exporter_id}")
 async def patch_exporter(
     exporter_id: int, body: ExporterPatch, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    await _refuse_cloud_exporter(session, exporter_id)
     row = (
         (
             await session.execute(
@@ -154,6 +240,7 @@ async def patch_exporter(
 
 @router.delete("/api/flows/exporters/{exporter_id}", status_code=204)
 async def delete_exporter(exporter_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+    await _refuse_cloud_exporter(session, exporter_id)
     row = (
         (
             await session.execute(
@@ -204,7 +291,26 @@ async def talkers(
     until: str | None = None,
     limit: int = LimitQ,
     side: Literal["src", "dst", "both"] = "both",
+    cloud: Cloud = CloudQ,
+    group: Literal["ip", "cidr", "eni", "subnet", "vpc"] | None = None,
 ) -> dict:
+    cloud.check(group)
+    if cloud.cloud:
+        from netmon.aws.flowlogs import api_flows
+
+        return await api_flows.talkers(
+            rt,
+            session,
+            cloud.f,
+            exporter_id,
+            if_index,
+            direction,
+            since,
+            until,
+            limit,
+            side,
+            group or "ip",
+        )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
     ids = await _ids(session, exporter_id, device_id)
@@ -233,7 +339,24 @@ async def applications(
     since: str | None = None,
     until: str | None = None,
     limit: int = LimitQ,
+    cloud: Cloud = CloudQ,
 ) -> dict:
+    cloud.check()
+    if cloud.cloud:
+        from netmon.aws.flowlogs import api_flows
+
+        return await api_flows.applications(
+            rt,
+            session,
+            cloud.f,
+            exporter_id,
+            if_index,
+            direction,
+            since,
+            until,
+            limit,
+            _services(rt),
+        )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
     ids = await _ids(session, exporter_id, device_id)
@@ -262,7 +385,24 @@ async def conversations(
     since: str | None = None,
     until: str | None = None,
     limit: int = LimitQ,
+    cloud: Cloud = CloudQ,
 ) -> dict:
+    cloud.check()
+    if cloud.cloud:
+        from netmon.aws.flowlogs import api_flows
+
+        return await api_flows.conversations(
+            rt,
+            session,
+            cloud.f,
+            exporter_id,
+            if_index,
+            direction,
+            since,
+            until,
+            limit,
+            _services(rt),
+        )
     rng = _range(rt, since, until, conv=True)
     _iface_needs_exporter(if_index, exporter_id, device_id)
     ids = await _ids(session, exporter_id, device_id)
@@ -286,7 +426,13 @@ async def interfaces(
     exporter_id: int | None = None,
     since: str | None = None,
     until: str | None = None,
+    cloud: Cloud = CloudQ,
 ) -> dict:
+    cloud.check()
+    if cloud.cloud:
+        from netmon.aws.flowlogs import api_flows
+
+        return await api_flows.interfaces(rt, session, cloud.f, exporter_id, since, until)
     rng = _range(rt, since, until)
     ids = await _ids(session, exporter_id, None)
     return {"items": await query.interfaces(session, rng, ids, mode=_mode(rt), now=rt.clock.now())}
@@ -305,7 +451,24 @@ async def flow_series(
     until: str | None = None,
     limit: int = LimitQ,
     split: Literal["none", "app", "host"] = "none",
+    cloud: Cloud = CloudQ,
 ) -> dict:
+    cloud.check()
+    if cloud.cloud:
+        from netmon.aws.flowlogs import api_flows
+
+        return await api_flows.series(
+            rt,
+            session,
+            cloud.f,
+            exporter_id,
+            if_index,
+            direction,
+            since,
+            until,
+            split,
+            _services(rt),
+        )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
     ids = await _ids(session, exporter_id, device_id)
@@ -331,3 +494,57 @@ def _iface_needs_exporter(
         raise validation_error(
             ["query", "if_index"], "interface-level queries need exporter_id or device_id"
         )
+
+
+# ================================================================ [1.10.0] part 2: cloud only
+@router.get("/api/flows/cloud/status")
+async def cloud_status(
+    _: Viewer, rt: RT, session: DB, since: str | None = None, until: str | None = None
+) -> dict:
+    from netmon.aws.flowlogs import api_flows
+
+    return await api_flows.status(rt, session, since, until)
+
+
+@router.get("/api/flows/cloud/entities")
+async def cloud_entities(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    kind: Literal["account", "region", "vpc", "subnet", "eni", "source"],
+    account_id: str | None = None,
+    region: str | None = None,
+    vpc_id: str | None = None,
+    subnet_id: str | None = None,
+    q: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict:
+    from netmon.aws.flowlogs import api_flows
+
+    f = {
+        "account_id": account_id,
+        "region": region,
+        "vpc_id": vpc_id,
+        "subnet_id": subnet_id,
+        "q": q,
+    }
+    return await api_flows.entities(rt, session, kind, f, limit)
+
+
+@router.get("/api/flows/cloud/breakdown")
+async def cloud_breakdown(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    by: Literal["vpc", "subnet", "eni", "account", "region", "action", "source"],
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = Query(default=20, ge=1, le=200),
+    cloud: Cloud = CloudQ,
+) -> dict:
+    from netmon.aws.flowlogs import api_flows
+
+    f = dict(cloud.f)
+    if by == "action" and f.get("action") is None:
+        f["action"] = "all"
+    return await api_flows.breakdown(rt, session, f, by, since, until, limit)

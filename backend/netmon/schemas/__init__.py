@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from netmon.auth.ldap_config import LdapSettingsIn
+from netmon.aws.flowlogs.settings import FlowLogSettingsMixin
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
@@ -742,6 +743,7 @@ class SettingsPut(
     ConfigBackupSettingsMixin,
     NewdevSettingsMixin,
     FlowSettingsMixin,
+    FlowLogSettingsMixin,  # [1.10.0] part 2: VPC Flow Logs toggle and limits
     Phase3CSettingsMixin,  # [3] reports / chat ack
     Phase3bSettingsMixin,  # [3b] assistant toggles and scalar keys
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing

@@ -64,6 +64,28 @@ CODES: dict[str, tuple[int, str]] = {
     "aws_assume_role_invalid": (502, "AWS STS rejected the role request: {aws}"),
     "aws_connection_unconfigured": (409, "The AWS connection is missing or incomplete."),
     "aws_throttled": (502, "AWS is busy (throttled). Try again in a minute."),
+    # [1.10.0] part 2: VPC Flow Logs (api.md "[4] Errors (flow-log part)"); our own texts only
+    "aws_s3_access_denied": (502, "Amazon S3 refused the request (AccessDenied)."),
+    "aws_s3_owner_mismatch": (502, "The bucket is not owned by the expected bucket owner."),
+    "aws_s3_no_such_bucket": (502, "The bucket does not exist."),
+    "aws_s3_wrong_region": (502, "The bucket is in another region."),
+    "aws_kms_denied": (502, "Reading the object needs kms:Decrypt on the bucket's KMS key."),
+    "aws_logs_access_denied": (502, "CloudWatch Logs refused FilterLogEvents (AccessDenied)."),
+    "aws_logs_not_found": (502, "The log group does not exist in this account and region."),
+    "aws_ec2_access_denied": (502, "EC2 refused DescribeFlowLogs (not authorized)."),
+    "aws_response_too_large": (
+        502,
+        "An AWS response page is larger than aws_flowlogs_max_page_mb.",
+    ),
+    "flowlog_format_unusable": (
+        502,
+        "The record format lacks srcaddr, dstaddr, bytes, packets or both of start / end.",
+    ),
+    "flowlog_no_data": (502, "No flow-log data was found."),
+    "cwl_slice_too_large": (
+        502,
+        "A 10-second CloudWatch Logs slice needs more than aws_flowlogs_cwl_max_pages pages.",
+    ),
 }
 
 # codes that put the assistant state into `error` (non-transient)

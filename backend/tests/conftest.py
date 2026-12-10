@@ -38,6 +38,7 @@ pytest_plugins = [
     "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
     "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
     "tests.conftest_sharepoint",  # [infra-S7] SharePoint HTTP mock + S7 sim data (tests/sim)
+    "tests.flowlogs_helpers",  # [1.10.0] part 2: VPC flow-log AWS stubs (`mock`, `fl_env`)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
@@ -102,7 +103,10 @@ TABLES = (
     "user_sessions, "  # [premium] signed-in browsers (migration 0014)
     # [profiles] connection profiles (assignments also cascade with groups / devices)
     "connection_profile_assignments, connection_profiles, "
-    "aws_connections"  # [4] PR 4-0a (1.10.0)
+    "aws_connections, "  # [4] PR 4-0a (1.10.0)
+    # [1.10.0] part 2: VPC flow logs
+    "aws_flowlog_sources, aws_flowlog_objects, aws_flowlog_cwl_tail, aws_flow_interfaces, "
+    "aws_flow_addresses"
 )
 
 
@@ -346,6 +350,8 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()
+    if getattr(rt, "flowlogs", None) is not None:  # [1.10.0] part 2
+        rt.flowlogs.reset_state()
     rt.aws.invalidate()  # [4] credential chains of the removed connections
     rt.aws.tests.clear()
     if rt.assistant is not None:

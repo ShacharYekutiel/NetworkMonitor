@@ -62,6 +62,10 @@ if str(AWS_SIM) not in sys.path:
     sys.path.insert(0, str(AWS_SIM))
 
 import es_codec  # noqa: E402
+import mock_ec2_flowlogs  # noqa: E402  [1.10.0] part 2
+import mock_flowlogs_control  # noqa: E402  [1.10.0] part 2: HTTP control of the stubs (E2E)
+import mock_logs  # noqa: E402  [1.10.0] part 2
+import mock_s3  # noqa: E402  [1.10.0] part 2
 import mock_sts  # noqa: E402
 import scripted_model as sm  # noqa: E402
 import sigv4_check  # noqa: E402
@@ -227,6 +231,9 @@ class MockState:
             }
             self.static = dict(STATIC_KEYS)
             self.sts = mock_sts.default_config()  # [4] STS trust model
+            self.s3 = mock_s3.default_config()  # [1.10.0] part 2: VPC flow logs
+            self.logs = mock_logs.default_config()
+            self.ec2 = mock_ec2_flowlogs.default_config()
 
     # -------------------------------------------------------------- clock / credentials
     def now(self) -> dt.datetime:
@@ -895,8 +902,24 @@ def create_app(state: MockState) -> Starlette:
         return JSONResponse({"ok": True})
 
     sts_route, sts_control = mock_sts.make_handlers(state, finish, base_entry)
+    # [1.10.0] part 2: POST / is shared by STS, CloudWatch Logs (X-Amz-Target) and EC2
+    # (Action=DescribeFlowLogs or any other EC2 action); S3 is path-style /<bucket>/<key>
+    logs_route = mock_logs.make_handler(state, finish, base_entry, verify)
+    ec2_route = mock_ec2_flowlogs.make_handler(state, finish, base_entry, verify)
+    s3_route = mock_s3.make_handler(state, finish, base_entry)
+
+    async def post_root(request: Request) -> Response:
+        if request.headers.get("x-amz-target", "").startswith("Logs_"):
+            return await logs_route(request)
+        a = sigv4_check.parse_auth(request.headers.get("authorization")) or {}
+        if a.get("service") == "ec2":
+            return await ec2_route(request)
+        if a.get("service") == "logs":
+            return await logs_route(request)
+        return await sts_route(request)
+
     routes = [
-        Route("/", sts_route, methods=["POST"]),  # [4] STS Query API
+        Route("/", post_root, methods=["POST"]),  # [4] STS Query API ([1.10.0] + logs, ec2)
         Route("/_sts/roles", sts_control, methods=["GET", "POST"]),
         Route("/model/{rest:path}", model_route, methods=["POST"]),
         Route("/knowledgebases/{kb}/retrieve", retrieve, methods=["POST"]),
@@ -920,6 +943,11 @@ def create_app(state: MockState) -> Starlette:
         Route("/_config", c_config, methods=["GET", "POST"]),
         Route("/_usage", c_usage, methods=["GET"]),
         Route("/_reset", c_reset, methods=["POST"]),
+        # [1.10.0] part 2: the flow-log stubs' model over HTTP (tests/e2e, mock_flowlogs_control.py)
+        Route("/_flowlogs", mock_flowlogs_control.make_handler(state), methods=["GET", "POST"]),
+        # [1.10.0] part 2: S3 (path style), after every fixed route
+        Route("/{bucket}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),
+        Route("/{bucket}/{key:path}", s3_route, methods=["GET", "HEAD", "PUT", "POST", "DELETE"]),
     ]
     app = Starlette(routes=routes)
     app.state.mock = state

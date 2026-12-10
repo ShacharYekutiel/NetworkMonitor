@@ -782,7 +782,21 @@
     "aws_assume_role_invalid": "AWS STS rejected the role request (role ARN, session duration or STS region).",
     "aws_connection_unconfigured": "The AWS connection is missing or incomplete.",
     "test_required": "Run a successful Test of these values first.",
-    "assistant_unconfigured": "The assistant is not configured yet."
+    "assistant_unconfigured": "The assistant is not configured yet.",
+    "aws_write_refused": "The request was refused before it was sent: NetworkMonitor only reads from AWS.",
+    "aws_s3_access_denied": "S3 refused the request (access denied).",
+    "aws_s3_owner_mismatch": "The bucket is not owned by the bucket owner account entered.",
+    "aws_s3_no_such_bucket": "The bucket does not exist.",
+    "aws_s3_wrong_region": "The bucket is in another region.",
+    "aws_kms_denied": "The bucket's KMS key refused the read (kms:Decrypt).",
+    "aws_logs_access_denied": "CloudWatch Logs refused the request (access denied).",
+    "aws_logs_not_found": "The log group does not exist (name, region or account).",
+    "aws_ec2_access_denied": "DescribeFlowLogs is not allowed for this identity.",
+    "aws_response_too_large": "An AWS response page was over the page size limit.",
+    "flowlog_format_unusable": "The flow-log format lacks required fields.",
+    "flowlog_no_data": "No flow-log data was found.",
+    "cwl_slice_too_large": "A CloudWatch Logs time slice has too many pages even at 10 seconds.",
+    "aws_throttled": "AWS throttled the request; it is retried later."
   },
   "sensorType": {
     "ping": "Ping",
@@ -1984,7 +1998,8 @@
       "ai_chat_ask": "Ask from Telegram (/ask)",
       "ai_report_summary": "AI summary in reports",
       "send_config_excerpts": "Send configuration excerpts",
-      "alert_severity": "Alert severity"
+      "alert_severity": "Alert severity",
+      "aws_flow_logs": "AWS VPC Flow Logs"
     },
     "desc": {
       "traps": "Receive SNMP traps (v1/v2c/v3) from devices, store and search them.",
@@ -2015,7 +2030,8 @@
       "ai_knowledge": "Lets the assistant search your Amazon Bedrock Knowledge Base (runbooks, diagrams) and cite it.",
       "ai_chat_ask": "Linked administrators can send /ask <question> to the Telegram bot in a private chat.",
       "ai_report_summary": "A short narrative paragraph at the top of reports that opt in.",
-      "alert_severity": "Classify every alert as Critical, Major, Minor, Warning or Information, like a professional NMS: tags and counts on Home and Events, a severity filter, notification rules limited to some severities, and a Severity row in email, Telegram and Teams messages. Off: nothing changes."
+      "alert_severity": "Classify every alert as Critical, Major, Minor, Warning or Information, like a professional NMS: tags and counts on Home and Events, a severity filter, notification rules limited to some severities, and a Severity row in email, Telegram and Teams messages. Off: nothing changes.",
+      "aws_flow_logs": "Read VPC Flow Logs from S3 or CloudWatch Logs into the Flows views"
     },
     "hint": {
       "needsIngest": "Needs SNMP traps or Syslog to be on to receive anything.",
@@ -2045,7 +2061,8 @@
       "ruleDraftsIngest": "Event-rule drafts need Traps or Syslog.",
       "kbAws": "Needs a Knowledge Base in your AWS account.",
       "chatAskChannel": "Enable \"Allow /ask\" on a Telegram channel.",
-      "severityMapping": "Once on, the classification is in Settings → General → Alert severity; sensors, notification rules and trap / syslog rules get their severity options."
+      "severityMapping": "Once on, the classification is in Settings → General → Alert severity; sensors, notification rules and trap / syslog rules get their severity options.",
+      "awsFlowLogsConfigured": "Configured in Settings → AWS (sources, limits and the expected IAM policies)."
     },
     "status": {
       "on": "Active",
@@ -5853,6 +5870,11 @@
     "download": "Download",
     "fileExpired": "File expired",
     "fileRemoved": "File removed",
+    "fileAvailableUntilLabel": "Available until",
+    "fileAvailableUntil": "Available until {{date}}",
+    "fileExpiredHint": "The file was deleted when its retention time ended. Run the export again to get a new one.",
+    "fileRemovedHint": "The file was removed (an administrator limit change, or the file was missing). Run the export again to get a new one.",
+    "finishWithFile": "{{text}} · {{until}}",
     "cancel": "Cancel",
     "cancelling": "Cancelling…",
     "cancelConfirmTitle": "Cancel this operation?",
@@ -6395,7 +6417,8 @@
       "lastOk": "OK · {{time}}",
       "lastFail": "{{code}} · {{time}}",
       "consumer": {
-        "assistant": "Assistant"
+        "assistant": "Assistant",
+        "flowlog_source": "Flow-log source {{name}}"
       },
       "accessShort": {
         "direct": "directly",
@@ -6679,6 +6702,486 @@
         "certificate": "Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
         "certificateCsr": "The certificate was issued for a CSR whose key never left the server, so it cannot be confirmed: delete the certificate, save the endpoint change, then generate a new CSR and upload the issued certificate.",
         "csr": "Delete the pending CSR, save the endpoint change, then generate a new CSR."
+      }
+    }
+  },
+  "awsFlow": {
+    "title": "VPC Flow Logs",
+    "intro": "Read Amazon VPC Flow Logs from the S3 bucket or CloudWatch Logs log group where AWS already delivers them, through an AWS connection above. NetworkMonitor only reads: it never creates or changes a flow log, a bucket, a log group or a policy.",
+    "health": {
+      "ok": "OK",
+      "warning": "Warning",
+      "error": "Error",
+      "disabled": "Disabled"
+    },
+    "destination": {
+      "s3": "S3",
+      "cwl": "CloudWatch Logs",
+      "firehose": "Data Firehose"
+    },
+    "layout": {
+      "auto": "Automatic",
+      "plain": "Plain (AWSLogs/…)",
+      "hive": "Hive-compatible (aws-account-id=…)"
+    },
+    "level": {
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "eni": "ENI",
+      "tgw": "Transit Gateway",
+      "tgw_attachment": "Transit Gateway attachment",
+      "other": "Other"
+    },
+    "fieldSource": {
+      "header": "from the file header",
+      "describe": "from DescribeFlowLogs",
+      "admin": "from your field list",
+      "default": "AWS default format (version 2)"
+    },
+    "col": {
+      "name": "Name",
+      "location": "Bucket and prefix / log group",
+      "connection": "Connection",
+      "health": "Health",
+      "lag": "Lag",
+      "records": "Records last poll",
+      "lastPoll": "Last poll"
+    },
+    "sources": {
+      "add": "Add source",
+      "discover": "Discover flow logs",
+      "empty": "No flow-log sources yet. Add one, or discover the flow logs of an account.",
+      "pollNow": "Poll now",
+      "pollQueued": "Poll queued.",
+      "pollNot": {
+        "running": "A poll is already running.",
+        "disabled": "The source is disabled."
+      },
+      "enable": "Enable",
+      "disable": "Disable",
+      "testAndEnable": "Test and enable",
+      "enableTitle": "Enable “{{name}}”",
+      "testTitle": "Test “{{name}}”",
+      "enableIntro": "An enabled source must pass a Test of its current values first (protection “Enabling a source needs a successful Test”).",
+      "enabledOk": "“{{name}}” is enabled.",
+      "deleteConfirm": "Delete the source “{{name}}”? Its read position is deleted; flow data already stored is kept until it expires."
+    },
+    "form": {
+      "titleNew": "New flow-log source",
+      "titleEdit": "Flow-log source “{{name}}”",
+      "name": "Name",
+      "enabled": "Enabled",
+      "destination": "Destination",
+      "service": "the flow logs",
+      "region": "Region",
+      "regionHint": "The region of the bucket or log group.",
+      "bucket": "Bucket",
+      "bucketOwner": "Bucket owner account",
+      "bucketOwnerHint": "12-digit account id; sent with every request so a bucket of another owner is never read.",
+      "prefix": "Prefix",
+      "prefixHint": "The part before AWSLogs/ (empty when the flow log writes to the bucket root).",
+      "layout": "Layout",
+      "hourly": "Hourly partitions",
+      "hourlyOpt": {
+        "auto": "Automatic",
+        "yes": "Yes",
+        "no": "No"
+      },
+      "logAccounts": "Log accounts",
+      "logRegions": "Log regions",
+      "flowLogIds": "Flow-log ids",
+      "emptyAll": "Comma or space separated; empty = all found.",
+      "logGroup": "Log group",
+      "logGroupHint": "Name (/aws/vpc/flowlogs) or ARN.",
+      "streamPrefix": "Stream prefix",
+      "streamPrefixHint": "Optional, e.g. eni-0abc.",
+      "fields": "Field list",
+      "fieldsHint": "Needed only when NetworkMonitor may not call DescribeFlowLogs. Accepts the flow log's format (${version} ${vpc-id} …) or plain field names.",
+      "fieldsMissing": "Required fields missing: {{list}}",
+      "advanced": "Advanced",
+      "kms": "KMS key ARN",
+      "kmsHint": "Optional: only for the expected IAM policy of a bucket encrypted with SSE-KMS. Never read from AWS.",
+      "cwlRereads": "With these values each CloudWatch Logs event is read about {{n}} times (overlap ÷ slice + 1) so late events are not lost.",
+      "limit": {
+        "lookback_h": {
+          "label": "Lookback (hours)",
+          "reason": "How far back a poll reads; older objects are skipped and counted. At most the flow minute retention − 2 h."
+        },
+        "max_records_per_poll": {
+          "label": "Records per poll",
+          "reason": "Ends a poll after the current batch; the rest is read at the next poll (counted as deferred)."
+        },
+        "cwl_overlap_s": {
+          "label": "CloudWatch Logs overlap (s)",
+          "reason": "Events can become visible up to this long after their ingestion time; re-read to catch them."
+        },
+        "cwl_safety_s": {
+          "label": "CloudWatch Logs safety margin (s)",
+          "reason": "The newest seconds are left for the next poll (events still arriving)."
+        },
+        "cwl_tail_s": {
+          "label": "CloudWatch Logs tail (s)",
+          "reason": "Event ids remembered to read each event exactly once; at least the safety margin."
+        },
+        "cwl_slice_s": {
+          "label": "CloudWatch Logs slice (s)",
+          "reason": "Length of one FilterLogEvents query; split automatically when it has too many pages."
+        }
+      },
+      "needsTest": "Run a successful Test of these values before saving an enabled source.",
+      "testRequired": {
+        "enable": "Enabling the source needs a successful Test of its current values. Run Test, then save again.",
+        "changed": "These values changed since the last successful Test. Run Test, then save again."
+      },
+      "test": "Test",
+      "create": "Create source"
+    },
+    "err": {
+      "required": "Required.",
+      "name": "At most 128 characters.",
+      "region": "Not an AWS region (e.g. eu-west-1).",
+      "bucket": "Not a valid bucket name (3–63 lower-case letters, digits, dots, hyphens).",
+      "account": "12 digits.",
+      "prefix": "Letters, digits and ! _ . * ' ( ) = / - only; no leading / and no ..",
+      "prefixAwsLogs": "Leave out AWSLogs/: the prefix is the part before it.",
+      "accounts": "Each a 12-digit account id (at most 1000).",
+      "regions": "Each an AWS region (at most 50).",
+      "flowLogIds": "Each a flow-log id (fl-…, at most 1000).",
+      "logGroup": "A log group name or ARN.",
+      "streamPrefix": "No : or * (at most 512 characters).",
+      "fields": "At most 64 field names (letters, digits, -).",
+      "kms": "A KMS key or alias ARN (arn:aws:kms:<region>:<account>:key/…).",
+      "range": "Out of range.",
+      "tailSafety": "The tail must be at least the safety margin."
+    },
+    "test": {
+      "ok": "The source works.",
+      "step": {
+        "describe_flow_logs": "Flow-log formats (DescribeFlowLogs, optional)",
+        "list": "List the bucket",
+        "filter": "Read the log group",
+        "read": "Read a sample",
+        "parse": "Parse the records"
+      }
+    },
+    "warning": {
+      "describe_denied": "NetworkMonitor may not call DescribeFlowLogs (optional): the format comes from the file header or your field list.",
+      "format_mismatch": "The file header differs from the flow log's format; the header is used.",
+      "data_old": "The newest record is older than the lookback.",
+      "parquet_unsupported": "Parquet files are skipped (not supported)."
+    },
+    "hint": {
+      "describe_flow_logs_optional": "Optional: without ec2:DescribeFlowLogs the format comes from the file header or your field list, and the VPC from the records.",
+      "s3_list_permission": "Allow s3:ListBucket on arn:aws:s3:::{{bucket}} with the condition s3:prefix = {{prefix}} for {{role_arn}}.",
+      "s3_bucket_policy": "The bucket is in another account: its bucket policy must allow {{role_arn}} (see Expected IAM policies).",
+      "s3_expected_owner": "The bucket {{bucket}} is not owned by the account entered as bucket owner. Check the bucket owner account.",
+      "s3_bucket_region": "The bucket {{bucket}} is in {{bucket_region}}: set the source's region to it.",
+      "s3_bucket_name": "No bucket named {{bucket}}. Check the name.",
+      "s3_no_objects": "Nothing under {{prefix}}. The prefix is the part before AWSLogs/; delivery starts a few minutes after the flow log is created.",
+      "s3_prefix_has_awslogs": "The prefix ends with AWSLogs/: enter only the part before it.",
+      "s3_get_permission": "Allow s3:GetObject on arn:aws:s3:::{{bucket}}/{{prefix}} for {{role_arn}}.",
+      "s3_kms_decrypt": "The bucket uses SSE-KMS: allow kms:Decrypt on the bucket key, and the key policy must allow {{role_arn}}.",
+      "s3_not_gzip": "The object is not a gzip text file.",
+      "logs_permission": "Allow logs:FilterLogEvents on the log group {{log_group_arn}} for {{role_arn}}.",
+      "logs_group_name": "No log group {{log_group}} in {{region}}: check the name, region and account.",
+      "logs_cross_account": "A log group of another account is read through a role in that account (access: assume a role).",
+      "logs_empty_window": "No events in the last hour: is the flow log active, and is the stream prefix right?",
+      "format_mismatch": "The file header differs from the flow log's format; the header is used.",
+      "format_unusable": "The format lacks srcaddr, dstaddr, bytes, packets or both start and end.",
+      "format_fields": "The number of fields differs from the field list: enter the flow log's format.",
+      "format_vpc_id": "The records carry no vpc-id: add vpc-id and subnet-id to the flow log's custom format, or records of subnet / ENI flow logs go to “VPC unknown”.",
+      "parquet_unsupported": "Parquet files are not supported: create a flow log with the text format.",
+      "data_old": "The newest record is older than the lookback ({{lookback_h}} h)."
+    },
+    "detected": {
+      "title": "Detected",
+      "layout": "Layout",
+      "hourly": "hourly partitions",
+      "daily": "daily partitions",
+      "accounts": "Accounts",
+      "regions": "Regions",
+      "flowLogs": "Flow logs",
+      "fields": "Fields",
+      "newestRecord": "Newest record",
+      "sample": "Sample",
+      "sampleLine": "{{records}} records in {{lines}} lines, {{errors}} parse errors; accepted {{accept}}, rejected {{reject}}"
+    },
+    "stats": {
+      "lastPoll": "{{time}} · {{records}} records · {{ms}} ms",
+      "never": "never",
+      "lastError": "Last error",
+      "counters": "Counters since {{time}}"
+    },
+    "counter": {
+      "objects": "Objects read",
+      "events": "Events read",
+      "records": "Records",
+      "bytes": "Bytes in records",
+      "skipped_old": "Objects older than the lookback (skipped)",
+      "unsupported_format": "Unsupported files (Parquet)",
+      "foreign_keys": "Keys outside the layout",
+      "failed_objects": "Failed objects",
+      "too_large": "Objects over the size limit",
+      "changed_after_read": "Objects changed after reading",
+      "parse_errors": "Parse errors",
+      "nodata": "NODATA records",
+      "skipdata": "SKIPDATA records (AWS skipped records)",
+      "action_unknown": "Records without an action",
+      "direction_unknown": "Records without a direction",
+      "twin_skipped": "Twin records skipped",
+      "too_old": "Records older than the retention",
+      "conv_too_old": "Conversations older than their retention",
+      "deferred_pages": "List pages deferred",
+      "deferred_partitions": "Partitions deferred",
+      "deferred_polls": "Polls deferred",
+      "late_recovered": "Late data recovered",
+      "throttled": "Throttled by AWS",
+      "tail_overflow": "Event-id tail overflows",
+      "eni_limit": "ENI limit reached",
+      "vpc_limit": "VPC limit reached",
+      "aggregation_overflow": "Aggregation overflow",
+      "db_error": "Database errors"
+    },
+    "reason": {
+      "falling_behind": "falling behind",
+      "late_risk": "late events may be lost",
+      "parse_errors": "parse errors",
+      "skipdata": "AWS skipped records",
+      "stale": "no new data",
+      "describe_denied": "DescribeFlowLogs not allowed (optional)",
+      "limit": "limit reached: {{setting}}"
+    },
+    "policies": {
+      "title": "Expected IAM policies",
+      "intro": "The policies this source needs, with your values. NetworkMonitor never changes a policy: copy them into IAM.",
+      "reader_policy": "Reader identity policy",
+      "bucket_policy": "Bucket policy (bucket in another account)",
+      "hop_caller_policy": "Policy of the connection's identity (to assume the role)",
+      "hop_trust_policy": "Trust policy of the role",
+      "stale": "The values changed since these policies were rendered.",
+      "refresh": "Refresh"
+    },
+    "discover": {
+      "title": "Discover flow logs",
+      "intro": "Lists the flow logs of a region (DescribeFlowLogs, read-only). Use opens the source form prefilled.",
+      "regionHint": "Empty: the connection's region.",
+      "allDestinations": "S3 and CloudWatch Logs",
+      "run": "Discover",
+      "denied": "NetworkMonitor may not call ec2:DescribeFlowLogs. Optional: allow ec2:DescribeFlowLogs on * to list the flow logs here, or add the source by hand.",
+      "empty": "No flow logs in this region.",
+      "truncated": "Not every flow log is listed (page limit reached).",
+      "already": "already the source “{{name}}”",
+      "use": "Use",
+      "col": {
+        "flowLog": "Flow log",
+        "resource": "Resource",
+        "destination": "Destination",
+        "format": "Format",
+        "status": "Status"
+      },
+      "reason": {
+        "transit_gateway": "Transit Gateway flow logs are not supported",
+        "parquet": "Parquet files are not supported",
+        "firehose": "Delivery to Data Firehose is not supported",
+        "other": "Not supported"
+      }
+    },
+    "limits": {
+      "title": "Limits",
+      "intro": "Every limit of VPC Flow Logs is a setting. Reaching one is counted per source, logged and shown on the Flows page; nothing is dropped silently.",
+      "protection": "Protection",
+      "requireTest": "Enabling a source needs a successful Test",
+      "requireTestHint": "An enabled source must pass a Test of its current values (on by default).",
+      "range": "Range {{min}}–{{max}} · default {{def}}",
+      "cidrBlocks": "Named CIDR blocks",
+      "cidrBlocksHint": "Names for address blocks when talkers are grouped by CIDR block (longest prefix wins).",
+      "cidrName": "Name",
+      "cidrAdd": "Add block",
+      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates."
+    },
+    "limit": {
+      "aws_flowlogs_poll_s": {
+        "label": "Poll interval (s)",
+        "reason": "AWS delivers S3 objects every 1–10 minutes; polling faster costs LIST requests and (CloudWatch Logs) re-reads."
+      },
+      "aws_flowlogs_max_sources": {
+        "label": "Sources",
+        "reason": "Bounds the poll tasks of one server."
+      },
+      "aws_flowlogs_max_records_s": {
+        "label": "Records per second (all sources)",
+        "reason": "CPU share of parsing; separate from the NetFlow collector's budget so flow logs never starve NetFlow."
+      },
+      "aws_flowlogs_max_concurrent_reads": {
+        "label": "Objects read at once",
+        "reason": "Memory and bandwidth of objects in flight."
+      },
+      "aws_flowlogs_max_object_mb": {
+        "label": "Object size (MB)",
+        "reason": "AWS writes objects of at most 75 MB; a larger one is not a flow-log file."
+      },
+      "aws_flowlogs_max_decompressed_mb": {
+        "label": "Decompressed size per object (MB)",
+        "reason": "Decompression-bomb guard per object."
+      },
+      "aws_flowlogs_batch_records": {
+        "label": "Records per batch",
+        "reason": "Memory of one in-flight batch and the size of one transaction."
+      },
+      "aws_flowlogs_batch_objects": {
+        "label": "Objects per batch",
+        "reason": "The same, for many small objects."
+      },
+      "aws_flowlogs_max_list_pages": {
+        "label": "List pages per poll",
+        "reason": "LIST requests per source and poll."
+      },
+      "aws_flowlogs_full_list_pages": {
+        "label": "Full-list threshold (pages)",
+        "reason": "Above this a partition is listed per flow-log id."
+      },
+      "aws_flowlogs_max_partitions": {
+        "label": "Partitions per poll",
+        "reason": "Prefixes listed per source and poll (accounts × regions × days / hours)."
+      },
+      "aws_flowlogs_discovery_min": {
+        "label": "Re-discovery (minutes)",
+        "reason": "How often accounts and regions under AWSLogs/ are discovered again and partitions fully re-listed."
+      },
+      "aws_flowlogs_max_page_mb": {
+        "label": "AWS response page (MB)",
+        "reason": "Size of one AWS response page held in memory."
+      },
+      "aws_flowlogs_cwl_max_pages": {
+        "label": "CloudWatch Logs pages per slice",
+        "reason": "FilterLogEvents pages per slice before the slice is split."
+      },
+      "aws_flowlogs_cwl_tail_max": {
+        "label": "CloudWatch Logs tail ids",
+        "reason": "Rows of the exactly-once event-id tail per source."
+      },
+      "aws_flowlogs_max_keys_per_batch": {
+        "label": "Aggregation keys per batch",
+        "reason": "Memory of aggregation; past it traffic goes to “other” rows."
+      },
+      "aws_flowlogs_max_vpcs": {
+        "label": "VPCs",
+        "reason": "Cloud exporter pairs (accepted / rejected per VPC)."
+      },
+      "aws_flowlogs_max_enis_per_vpc": {
+        "label": "ENIs per VPC",
+        "reason": "Interface rows per VPC (per-minute interface rows grow with it)."
+      },
+      "aws_flowlogs_max_addresses_per_eni": {
+        "label": "Addresses per ENI",
+        "reason": "Learned or looked-up addresses kept per ENI."
+      },
+      "aws_flowlogs_retry_failed": {
+        "label": "Retries of a failed object",
+        "reason": "Read attempts of an object that failed."
+      },
+      "aws_flowlogs_lookup_timeout_ms": {
+        "label": "Name lookup time (ms)",
+        "reason": "A name lookup never delays a view or ingestion by more."
+      },
+      "aws_flowlogs_group_prefix_v4": {
+        "label": "IPv4 grouping prefix",
+        "reason": "CIDR grouping of unnamed private IPv4 addresses (flow-only mode)."
+      },
+      "aws_flowlogs_group_prefix_v6": {
+        "label": "IPv6 grouping prefix",
+        "reason": "The same for IPv6 unique-local addresses."
+      }
+    },
+    "page": {
+      "scope": "Source",
+      "scopeDevice": "Devices (NetFlow / IPFIX / sFlow)",
+      "scopeCloud": "AWS (VPC Flow Logs)",
+      "subline": "AWS VPC Flow Logs",
+      "flowOnly": "Built from flow logs only: ids and CIDR blocks. Turn on AWS inventory for names.",
+      "openFeatures": "Open Features",
+      "namesPartial": "Some names are unavailable right now; ids are shown.",
+      "approximate": "Approximate: direction could not be determined for some records",
+      "ifRange": "With a subnet or ENI filter the top lists are available for ranges of up to 24 hours.",
+      "pickEni": "Choose an ENI",
+      "eniPeak": "Peak sent {{in}} · received {{out}}",
+      "eniMirror": "Traffic sent by the ENI is drawn above the axis, received below.",
+      "sources": "Flow-log sources"
+    },
+    "eniDir": {
+      "in": "sent by the ENI",
+      "out": "received by the ENI"
+    },
+    "filter": {
+      "account": "Account",
+      "region": "Region",
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "eni": "ENI",
+      "source": "Source",
+      "action": "Action",
+      "all": "All",
+      "deleted": "deleted",
+      "search": "Search id or name…",
+      "searchIn": "Search in {{name}}"
+    },
+    "action": {
+      "accept": "Accepted",
+      "reject": "Rejected",
+      "all": "All"
+    },
+    "group": {
+      "label": "Group by",
+      "ip": "IP",
+      "cidr": "CIDR block",
+      "eni": "ENI",
+      "subnet": "Subnet",
+      "vpc": "VPC",
+      "internet": "Internet",
+      "outside": "Outside the logged ENIs"
+    },
+    "breakdown": {
+      "title": "Breakdown",
+      "by": "Breakdown by",
+      "byOpt": {
+        "vpc": "VPC",
+        "subnet": "Subnet",
+        "eni": "ENI",
+        "account": "Account",
+        "action": "Action"
+      },
+      "accepted": "Accepted",
+      "rejected": "Rejected",
+      "sent": "Sent",
+      "received": "Received",
+      "pick": "Filter by this row"
+    },
+    "degraded": {
+      "title": "Some data is missing in this range",
+      "openSources": "Open the sources",
+      "raise": "Limit to raise:",
+      "code": {
+        "skipped_old": "{{n}} objects older than the lookback were skipped (source {{source}}).",
+        "failed_objects": "{{n}} objects could not be read (source {{source}}).",
+        "too_large": "{{n}} objects were over the size limit (source {{source}}).",
+        "unsupported_format": "{{n}} files in an unsupported format were skipped (source {{source}}).",
+        "parse_errors": "{{n}} lines could not be parsed (source {{source}}).",
+        "skipdata": "AWS skipped records in {{n}} capture windows (source {{source}}).",
+        "late_risk": "Late events may be lost (source {{source}}).",
+        "falling_behind": "Reading is falling behind (source {{source}}).",
+        "stale": "No new data arrived (source {{source}}).",
+        "tail_overflow": "The event-id tail overflowed {{n}} times: late events may be lost (source {{source}}).",
+        "eni_limit": "The ENI limit was reached {{n}} times (source {{source}}).",
+        "vpc_limit": "The VPC limit was reached {{n}} times (source {{source}}).",
+        "aggregation_overflow": "Some traffic was counted as “other” (aggregation limit, source {{source}}).",
+        "deferred_polls": "{{n}} polls were deferred (source {{source}}).",
+        "deferred_pages": "{{n}} list pages were deferred (source {{source}}).",
+        "deferred_partitions": "{{n}} partitions were deferred (source {{source}}).",
+        "throttled": "AWS throttled {{n}} requests (source {{source}}).",
+        "too_old": "{{n}} records were older than the flow retention (source {{source}}).",
+        "conv_too_old": "{{n}} conversations were older than their retention (source {{source}}).",
+        "changed_after_read": "{{n}} objects changed after they were read (source {{source}}).",
+        "other": "Source {{source}}: {{code}} {{n}}"
       }
     }
   }

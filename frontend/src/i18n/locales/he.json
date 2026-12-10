@@ -799,7 +799,21 @@
     "aws_assume_role_invalid": "‏AWS STS דחה את הבקשה לתפקיד (ARN של התפקיד, משך הסשן או אזור STS).",
     "aws_connection_unconfigured": "חיבור ה-AWS חסר או אינו שלם.",
     "test_required": "הרץ קודם בדיקה מוצלחת של הערכים האלה.",
-    "assistant_unconfigured": "העוזר עדיין לא הוגדר."
+    "assistant_unconfigured": "העוזר עדיין לא הוגדר.",
+    "aws_write_refused": "הבקשה נדחתה לפני שליחתה: NetworkMonitor רק קורא מ-AWS.",
+    "aws_s3_access_denied": "S3 דחה את הבקשה (הגישה נדחתה).",
+    "aws_s3_owner_mismatch": "הדלי אינו שייך לחשבון הבעלים שהוזן.",
+    "aws_s3_no_such_bucket": "הדלי אינו קיים.",
+    "aws_s3_wrong_region": "הדלי נמצא באזור אחר.",
+    "aws_kms_denied": "מפתח ה-KMS של הדלי דחה את הקריאה (kms:Decrypt).",
+    "aws_logs_access_denied": "CloudWatch Logs דחה את הבקשה (הגישה נדחתה).",
+    "aws_logs_not_found": "קבוצת היומנים אינה קיימת (שם, אזור או חשבון).",
+    "aws_ec2_access_denied": "DescribeFlowLogs אינו מותר לזהות זו.",
+    "aws_response_too_large": "עמוד תשובה של AWS חרג ממגבלת גודל העמוד.",
+    "flowlog_format_unusable": "בפורמט של יומן הזרימה חסרים שדות חובה.",
+    "flowlog_no_data": "לא נמצאו נתוני יומני זרימה.",
+    "cwl_slice_too_large": "פרוסת זמן של CloudWatch Logs מכילה יותר מדי עמודים גם ב-10 שניות.",
+    "aws_throttled": "AWS הגבילה את קצב הבקשות; הבקשה תנוסה שוב מאוחר יותר."
   },
   "sensorType": {
     "ping": "Ping",
@@ -2026,7 +2040,8 @@
       "ai_chat_ask": "שאלות מטלגרם (/ask)",
       "ai_report_summary": "סיכום AI בדוחות",
       "send_config_excerpts": "שליחת קטעי תצורה",
-      "alert_severity": "חומרת התראות"
+      "alert_severity": "חומרת התראות",
+      "aws_flow_logs": "יומני זרימה של AWS VPC"
     },
     "desc": {
       "traps": "קבלת מלכודות SNMP ‏(v1/v2c/v3) מהתקנים, שמירה וחיפוש.",
@@ -2057,7 +2072,8 @@
       "ai_knowledge": "מאפשר לעוזר לחפש במאגר הידע שלך ב-Amazon Bedrock (נהלים, תרשימים) ולצטט ממנו.",
       "ai_chat_ask": "מנהלים מקושרים יכולים לשלוח ‎/ask <שאלה> לבוט הטלגרם בצ׳אט פרטי.",
       "ai_report_summary": "פסקת סיכום קצרה בראש דוחות שבחרו בכך.",
-      "alert_severity": "סיווג כל התראה כקריטית, חמורה, קלה, אזהרה או מידע, כמו במערכות NMS מקצועיות: תגיות וספירות בדף הבית ובאירועים, סינון לפי חומרה, כללי התראה לחומרות מסוימות בלבד ושורת חומרה בהודעות דוא״ל, Telegram ו-Teams. כבוי: שום דבר לא משתנה."
+      "alert_severity": "סיווג כל התראה כקריטית, חמורה, קלה, אזהרה או מידע, כמו במערכות NMS מקצועיות: תגיות וספירות בדף הבית ובאירועים, סינון לפי חומרה, כללי התראה לחומרות מסוימות בלבד ושורת חומרה בהודעות דוא״ל, Telegram ו-Teams. כבוי: שום דבר לא משתנה.",
+      "aws_flow_logs": "קריאת יומני זרימה של VPC מ-S3 או מ-CloudWatch Logs לתצוגות התעבורה"
     },
     "hint": {
       "needsIngest": "נדרשות מלכודות SNMP או Syslog פעילות כדי לקבל משהו.",
@@ -2087,7 +2103,8 @@
       "ruleDraftsIngest": "טיוטות של כללי אירועים דורשות Traps או Syslog.",
       "kbAws": "דורש מאגר ידע בחשבון ה-AWS שלך.",
       "chatAskChannel": "הפעל \"אפשר ‎/ask\" בערוץ טלגרם.",
-      "severityMapping": "אחרי ההפעלה, הסיווג נמצא בהגדרות ← כללי ← חומרת התראות; לחיישנים, לכללי ההתראה ולכללי המלכודות וה-Syslog נוספות אפשרויות חומרה."
+      "severityMapping": "אחרי ההפעלה, הסיווג נמצא בהגדרות ← כללי ← חומרת התראות; לחיישנים, לכללי ההתראה ולכללי המלכודות וה-Syslog נוספות אפשרויות חומרה.",
+      "awsFlowLogsConfigured": "מוגדר בהגדרות ← AWS (מקורות, מגבלות ומדיניות ה-IAM הצפויה)."
     },
     "status": {
       "on": "פעילה",
@@ -5981,6 +5998,11 @@
     "download": "הורדה",
     "fileExpired": "פג תוקף הקובץ",
     "fileRemoved": "הקובץ הוסר",
+    "fileAvailableUntilLabel": "זמין עד",
+    "fileAvailableUntil": "זמין עד {{date}}",
+    "fileExpiredHint": "הקובץ נמחק כשתם זמן השמירה שלו. כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "fileRemovedHint": "הקובץ הוסר (שינוי מגבלה על ידי מנהל, או שהקובץ חסר). כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "finishWithFile": "{{text}} · {{until}}",
     "cancel": "ביטול",
     "cancelling": "מבטל…",
     "cancelConfirmTitle": "לבטל את הפעולה?",
@@ -6575,7 +6597,8 @@
       "lastOk": "תקין · {{time}}",
       "lastFail": "{{code}} · {{time}}",
       "consumer": {
-        "assistant": "העוזר"
+        "assistant": "העוזר",
+        "flowlog_source": "מקור יומני זרימה {{name}}"
       },
       "accessShort": {
         "direct": "ישירות",
@@ -6860,6 +6883,486 @@
         "certificate": "העלה למטה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה השמורה, שמור את שינוי נקודת הקצה ואז העלה מחדש את התעודה והמפתח שלה.",
         "certificateCsr": "התעודה הונפקה עבור CSR שהמפתח שלו לעולם לא יצא מהשרת, ולכן אי אפשר לאשר אותה: מחק את התעודה, שמור את שינוי נקודת הקצה ואז צור CSR חדש והעלה את התעודה שתונפק.",
         "csr": "מחק את ה-CSR הממתין, שמור את שינוי נקודת הקצה ואז צור CSR חדש."
+      }
+    }
+  },
+  "awsFlow": {
+    "title": "יומני זרימה של VPC (VPC Flow Logs)",
+    "intro": "קריאת יומני הזרימה של Amazon VPC מדלי ה-S3 או מקבוצת היומנים ב-CloudWatch Logs שאליהם AWS כבר מעבירה אותם, דרך אחד מחיבורי ה-AWS שלמעלה. NetworkMonitor רק קורא: הוא לעולם אינו יוצר או משנה יומן זרימה, דלי, קבוצת יומנים או מדיניות.",
+    "health": {
+      "ok": "תקין",
+      "warning": "אזהרה",
+      "error": "שגיאה",
+      "disabled": "מושבת"
+    },
+    "destination": {
+      "s3": "S3",
+      "cwl": "CloudWatch Logs",
+      "firehose": "Data Firehose"
+    },
+    "layout": {
+      "auto": "אוטומטי",
+      "plain": "רגיל (AWSLogs/…)",
+      "hive": "תואם Hive (aws-account-id=…)"
+    },
+    "level": {
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "eni": "ENI",
+      "tgw": "Transit Gateway",
+      "tgw_attachment": "חיבור Transit Gateway",
+      "other": "אחר"
+    },
+    "fieldSource": {
+      "header": "משורת הכותרת של הקובץ",
+      "describe": "מ-DescribeFlowLogs",
+      "admin": "מרשימת השדות שהוזנה",
+      "default": "פורמט ברירת המחדל של AWS (גרסה 2)"
+    },
+    "col": {
+      "name": "שם",
+      "location": "דלי ותחילית / קבוצת יומנים",
+      "connection": "חיבור",
+      "health": "מצב",
+      "lag": "פיגור",
+      "records": "רשומות בקריאה האחרונה",
+      "lastPoll": "קריאה אחרונה"
+    },
+    "sources": {
+      "add": "הוספת מקור",
+      "discover": "איתור יומני זרימה",
+      "empty": "אין עדיין מקורות של יומני זרימה. אפשר להוסיף מקור או לאתר את יומני הזרימה של חשבון.",
+      "pollNow": "קריאה עכשיו",
+      "pollQueued": "הקריאה נכנסה לתור.",
+      "pollNot": {
+        "running": "קריאה כבר מתבצעת.",
+        "disabled": "המקור מושבת."
+      },
+      "enable": "הפעלה",
+      "disable": "השבתה",
+      "testAndEnable": "בדיקה והפעלה",
+      "enableTitle": "הפעלת „{{name}}”",
+      "testTitle": "בדיקת „{{name}}”",
+      "enableIntro": "מקור מופעל חייב לעבור קודם בדיקה מוצלחת של הערכים הנוכחיים שלו (ההגנה „הפעלת מקור דורשת בדיקה מוצלחת”).",
+      "enabledOk": "„{{name}}” הופעל.",
+      "deleteConfirm": "למחוק את המקור „{{name}}”? מיקום הקריאה שלו נמחק; נתוני התעבורה שכבר נשמרו נשארים עד שתוקפם יפוג."
+    },
+    "form": {
+      "titleNew": "מקור חדש של יומני זרימה",
+      "titleEdit": "מקור יומני זרימה „{{name}}”",
+      "name": "שם",
+      "enabled": "מופעל",
+      "destination": "יעד",
+      "service": "יומני הזרימה",
+      "region": "אזור",
+      "regionHint": "האזור של הדלי או של קבוצת היומנים.",
+      "bucket": "דלי",
+      "bucketOwner": "חשבון הבעלים של הדלי",
+      "bucketOwnerHint": "מזהה חשבון בן 12 ספרות; נשלח בכל בקשה כדי שלעולם לא ייקרא דלי של בעלים אחר.",
+      "prefix": "תחילית",
+      "prefixHint": "החלק שלפני AWSLogs/ (ריק כשיומן הזרימה כותב לשורש הדלי).",
+      "layout": "מבנה",
+      "hourly": "מחיצות לפי שעה",
+      "hourlyOpt": {
+        "auto": "אוטומטי",
+        "yes": "כן",
+        "no": "לא"
+      },
+      "logAccounts": "חשבונות ביומנים",
+      "logRegions": "אזורים ביומנים",
+      "flowLogIds": "מזהי יומני זרימה",
+      "emptyAll": "מופרדים בפסיק או ברווח; ריק = כל מה שנמצא.",
+      "logGroup": "קבוצת יומנים",
+      "logGroupHint": "שם (‎/aws/vpc/flowlogs) או ARN.",
+      "streamPrefix": "תחילית זרם",
+      "streamPrefixHint": "אופציונלי, למשל eni-0abc.",
+      "fields": "רשימת שדות",
+      "fieldsHint": "נחוצה רק כש-NetworkMonitor אינו רשאי לקרוא ל-DescribeFlowLogs. מקבלת את הפורמט של יומן הזרימה (${version} ${vpc-id} …) או שמות שדות רגילים.",
+      "fieldsMissing": "חסרים שדות חובה: {{list}}",
+      "advanced": "מתקדם",
+      "kms": "ARN של מפתח KMS",
+      "kmsHint": "אופציונלי: רק עבור מדיניות ה-IAM הצפויה של דלי המוצפן ב-SSE-KMS. לעולם אינו נקרא מ-AWS.",
+      "cwlRereads": "בערכים אלה כל אירוע של CloudWatch Logs נקרא כ-{{n}} פעמים (חפיפה ÷ פרוסה + 1) כדי שאירועים מאוחרים לא יאבדו.",
+      "limit": {
+        "lookback_h": {
+          "label": "טווח קריאה לאחור (שעות)",
+          "reason": "עד כמה אחורה קריאה מגיעה; אובייקטים ישנים יותר מדולגים ונספרים. לכל היותר שמירת הדקות של התעבורה פחות שעתיים."
+        },
+        "max_records_per_poll": {
+          "label": "רשומות לקריאה",
+          "reason": "מסיים קריאה אחרי האצווה הנוכחית; השאר נקרא בקריאה הבאה (נספר כנדחה)."
+        },
+        "cwl_overlap_s": {
+          "label": "חפיפה ב-CloudWatch Logs (שניות)",
+          "reason": "אירועים עשויים להופיע עד זמן זה אחרי זמן הקליטה שלהם; קוראים שוב כדי לתפוס אותם."
+        },
+        "cwl_safety_s": {
+          "label": "מרווח ביטחון ב-CloudWatch Logs (שניות)",
+          "reason": "השניות האחרונות נשארות לקריאה הבאה (אירועים שעדיין מגיעים)."
+        },
+        "cwl_tail_s": {
+          "label": "זנב ב-CloudWatch Logs (שניות)",
+          "reason": "מזהי אירועים שנשמרים כדי שכל אירוע ייקרא פעם אחת בדיוק; לפחות מרווח הביטחון."
+        },
+        "cwl_slice_s": {
+          "label": "פרוסה ב-CloudWatch Logs (שניות)",
+          "reason": "אורך שאילתת FilterLogEvents אחת; מפוצלת אוטומטית כשיש בה יותר מדי עמודים."
+        }
+      },
+      "needsTest": "יש להריץ בדיקה מוצלחת של ערכים אלה לפני שמירת מקור מופעל.",
+      "testRequired": {
+        "enable": "הפעלת המקור דורשת בדיקה מוצלחת של הערכים הנוכחיים שלו. יש להריץ בדיקה ולשמור שוב.",
+        "changed": "הערכים השתנו מאז הבדיקה המוצלחת האחרונה. יש להריץ בדיקה ולשמור שוב."
+      },
+      "test": "בדיקה",
+      "create": "יצירת מקור"
+    },
+    "err": {
+      "required": "שדה חובה.",
+      "name": "עד 128 תווים.",
+      "region": "אינו אזור AWS (למשל eu-west-1).",
+      "bucket": "שם דלי לא תקין (3–63 אותיות לטיניות קטנות, ספרות, נקודות ומקפים).",
+      "account": "12 ספרות.",
+      "prefix": "רק אותיות, ספרות ו-! _ . * ' ( ) = / -; בלי / בהתחלה ובלי ..",
+      "prefixAwsLogs": "יש להשמיט את AWSLogs/: התחילית היא החלק שלפניו.",
+      "accounts": "כל אחד מזהה חשבון בן 12 ספרות (עד 1000).",
+      "regions": "כל אחד אזור AWS (עד 50).",
+      "flowLogIds": "כל אחד מזהה יומן זרימה (fl-…, עד 1000).",
+      "logGroup": "שם או ARN של קבוצת יומנים.",
+      "streamPrefix": "בלי : או * (עד 512 תווים).",
+      "fields": "עד 64 שמות שדות (אותיות, ספרות, -).",
+      "kms": "ARN של מפתח KMS או של כינוי (arn:aws:kms:<region>:<account>:key/…).",
+      "range": "מחוץ לטווח.",
+      "tailSafety": "הזנב חייב להיות לפחות מרווח הביטחון."
+    },
+    "test": {
+      "ok": "המקור עובד.",
+      "step": {
+        "describe_flow_logs": "פורמטים של יומני הזרימה (DescribeFlowLogs, אופציונלי)",
+        "list": "רשימת הדלי",
+        "filter": "קריאת קבוצת היומנים",
+        "read": "קריאת דגימה",
+        "parse": "פענוח הרשומות"
+      }
+    },
+    "warning": {
+      "describe_denied": "NetworkMonitor אינו רשאי לקרוא ל-DescribeFlowLogs (אופציונלי): הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות.",
+      "format_mismatch": "שורת הכותרת של הקובץ שונה מהפורמט של יומן הזרימה; נעשה שימוש בשורת הכותרת.",
+      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור.",
+      "parquet_unsupported": "קובצי Parquet מדולגים (אינם נתמכים)."
+    },
+    "hint": {
+      "describe_flow_logs_optional": "אופציונלי: בלי ec2:DescribeFlowLogs הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות, וה-VPC מהרשומות.",
+      "s3_list_permission": "יש לאפשר s3:ListBucket על arn:aws:s3:::{{bucket}} עם התנאי s3:prefix = {{prefix}} עבור {{role_arn}}.",
+      "s3_bucket_policy": "הדלי נמצא בחשבון אחר: מדיניות הדלי חייבת לאפשר את {{role_arn}} (ראו מדיניות IAM צפויה).",
+      "s3_expected_owner": "הדלי {{bucket}} אינו שייך לחשבון שהוזן כבעלים. יש לבדוק את חשבון הבעלים של הדלי.",
+      "s3_bucket_region": "הדלי {{bucket}} נמצא באזור {{bucket_region}}: יש להגדיר אזור זה במקור.",
+      "s3_bucket_name": "אין דלי בשם {{bucket}}. יש לבדוק את השם.",
+      "s3_no_objects": "אין דבר תחת {{prefix}}. התחילית היא החלק שלפני AWSLogs/; המסירה מתחילה כמה דקות אחרי יצירת יומן הזרימה.",
+      "s3_prefix_has_awslogs": "התחילית מסתיימת ב-AWSLogs/: יש להזין רק את החלק שלפניו.",
+      "s3_get_permission": "יש לאפשר s3:GetObject על arn:aws:s3:::{{bucket}}/{{prefix}} עבור {{role_arn}}.",
+      "s3_kms_decrypt": "הדלי מוצפן ב-SSE-KMS: יש לאפשר kms:Decrypt על מפתח הדלי, ומדיניות המפתח חייבת לאפשר את {{role_arn}}.",
+      "s3_not_gzip": "האובייקט אינו קובץ טקסט בדחיסת gzip.",
+      "logs_permission": "יש לאפשר logs:FilterLogEvents על קבוצת היומנים {{log_group_arn}} עבור {{role_arn}}.",
+      "logs_group_name": "אין קבוצת יומנים {{log_group}} באזור {{region}}: יש לבדוק את השם, האזור והחשבון.",
+      "logs_cross_account": "קבוצת יומנים של חשבון אחר נקראת דרך תפקיד באותו חשבון (גישה: קבלת תפקיד).",
+      "logs_empty_window": "אין אירועים בשעה האחרונה: האם יומן הזרימה פעיל, והאם תחילית הזרם נכונה?",
+      "format_mismatch": "שורת הכותרת של הקובץ שונה מהפורמט של יומן הזרימה; נעשה שימוש בשורת הכותרת.",
+      "format_unusable": "בפורמט חסרים srcaddr,‏ dstaddr,‏ bytes,‏ packets או גם start וגם end.",
+      "format_fields": "מספר השדות שונה מרשימת השדות: יש להזין את הפורמט של יומן הזרימה.",
+      "format_vpc_id": "ברשומות אין vpc-id: יש להוסיף vpc-id ו-subnet-id לפורמט המותאם של יומן הזרימה, אחרת רשומות של יומני תת-רשת / ENI ישויכו ל-„VPC לא ידוע”.",
+      "parquet_unsupported": "קובצי Parquet אינם נתמכים: יש ליצור יומן זרימה בפורמט טקסט.",
+      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור ({{lookback_h}} שעות)."
+    },
+    "detected": {
+      "title": "זוהה",
+      "layout": "מבנה",
+      "hourly": "מחיצות לפי שעה",
+      "daily": "מחיצות לפי יום",
+      "accounts": "חשבונות",
+      "regions": "אזורים",
+      "flowLogs": "יומני זרימה",
+      "fields": "שדות",
+      "newestRecord": "הרשומה החדשה ביותר",
+      "sample": "דגימה",
+      "sampleLine": "{{records}} רשומות ב-{{lines}} שורות, {{errors}} שגיאות פענוח; התקבלו {{accept}}, נדחו {{reject}}"
+    },
+    "stats": {
+      "lastPoll": "{{time}} · {{records}} רשומות · {{ms}} ms",
+      "never": "אף פעם",
+      "lastError": "שגיאה אחרונה",
+      "counters": "מונים מאז {{time}}"
+    },
+    "counter": {
+      "objects": "אובייקטים שנקראו",
+      "events": "אירועים שנקראו",
+      "records": "רשומות",
+      "bytes": "בתים ברשומות",
+      "skipped_old": "אובייקטים ישנים מטווח הקריאה לאחור (דולגו)",
+      "unsupported_format": "קבצים שאינם נתמכים (Parquet)",
+      "foreign_keys": "מפתחות מחוץ למבנה",
+      "failed_objects": "אובייקטים שנכשלו",
+      "too_large": "אובייקטים מעל מגבלת הגודל",
+      "changed_after_read": "אובייקטים שהשתנו אחרי הקריאה",
+      "parse_errors": "שגיאות פענוח",
+      "nodata": "רשומות NODATA",
+      "skipdata": "רשומות SKIPDATA (רשומות ש-AWS דילגה עליהן)",
+      "action_unknown": "רשומות ללא פעולה",
+      "direction_unknown": "רשומות ללא כיוון",
+      "twin_skipped": "רשומות תאומות שדולגו",
+      "too_old": "רשומות ישנות מתקופת השמירה",
+      "conv_too_old": "שיחות ישנות מתקופת השמירה שלהן",
+      "deferred_pages": "עמודי רשימה שנדחו",
+      "deferred_partitions": "מחיצות שנדחו",
+      "deferred_polls": "קריאות שנדחו",
+      "late_recovered": "נתונים מאוחרים שנאספו",
+      "throttled": "הגבלת קצב של AWS",
+      "tail_overflow": "גלישות של זנב מזהי האירועים",
+      "eni_limit": "הגעה למגבלת ה-ENI",
+      "vpc_limit": "הגעה למגבלת ה-VPC",
+      "aggregation_overflow": "גלישת צבירה",
+      "db_error": "שגיאות מסד נתונים"
+    },
+    "reason": {
+      "falling_behind": "מפגר",
+      "late_risk": "אירועים מאוחרים עלולים לאבוד",
+      "parse_errors": "שגיאות פענוח",
+      "skipdata": "AWS דילגה על רשומות",
+      "stale": "אין נתונים חדשים",
+      "describe_denied": "DescribeFlowLogs אינו מותר (אופציונלי)",
+      "limit": "הגעה למגבלה: {{setting}}"
+    },
+    "policies": {
+      "title": "מדיניות IAM צפויה",
+      "intro": "המדיניות שהמקור הזה צריך, עם הערכים שלך. NetworkMonitor לעולם אינו משנה מדיניות: יש להעתיק אותה ל-IAM.",
+      "reader_policy": "מדיניות הזהות של הקורא",
+      "bucket_policy": "מדיניות הדלי (דלי בחשבון אחר)",
+      "hop_caller_policy": "מדיניות הזהות של החיבור (לקבלת התפקיד)",
+      "hop_trust_policy": "מדיניות האמון של התפקיד",
+      "stale": "הערכים השתנו מאז שהמדיניות הוצגה.",
+      "refresh": "רענון"
+    },
+    "discover": {
+      "title": "איתור יומני זרימה",
+      "intro": "מציג את יומני הזרימה של אזור (DescribeFlowLogs, קריאה בלבד). „שימוש” פותח את טופס המקור ממולא מראש.",
+      "regionHint": "ריק: האזור של החיבור.",
+      "allDestinations": "S3 ו-CloudWatch Logs",
+      "run": "איתור",
+      "denied": "NetworkMonitor אינו רשאי לקרוא ל-ec2:DescribeFlowLogs. אופציונלי: יש לאפשר ec2:DescribeFlowLogs על * כדי להציג כאן את יומני הזרימה, או להוסיף את המקור ידנית.",
+      "empty": "אין יומני זרימה באזור זה.",
+      "truncated": "לא כל יומני הזרימה מוצגים (הגעה למגבלת העמודים).",
+      "already": "כבר המקור „{{name}}”",
+      "use": "שימוש",
+      "col": {
+        "flowLog": "יומן זרימה",
+        "resource": "משאב",
+        "destination": "יעד",
+        "format": "פורמט",
+        "status": "סטטוס"
+      },
+      "reason": {
+        "transit_gateway": "יומני זרימה של Transit Gateway אינם נתמכים",
+        "parquet": "קובצי Parquet אינם נתמכים",
+        "firehose": "מסירה ל-Data Firehose אינה נתמכת",
+        "other": "לא נתמך"
+      }
+    },
+    "limits": {
+      "title": "מגבלות",
+      "intro": "כל מגבלה של יומני הזרימה היא הגדרה. הגעה למגבלה נספרת לכל מקור, נרשמת ביומן ומוצגת בדף התעבורה; שום דבר אינו נזרק בשקט.",
+      "protection": "הגנה",
+      "requireTest": "הפעלת מקור דורשת בדיקה מוצלחת",
+      "requireTestHint": "מקור מופעל חייב לעבור בדיקה של הערכים הנוכחיים שלו (מופעל כברירת מחדל).",
+      "range": "טווח {{min}}–{{max}} · ברירת מחדל {{def}}",
+      "cidrBlocks": "בלוקי CIDR עם שמות",
+      "cidrBlocksHint": "שמות לבלוקי כתובות כשמקבצים את המדברים לפי בלוק CIDR (התחילית הארוכה ביותר קובעת).",
+      "cidrName": "שם",
+      "cidrAdd": "הוספת בלוק",
+      "cidrInvalid": "לכל בלוק נדרשים שם (1–64 תווים) ו-CIDR תקין, בלי כפילויות."
+    },
+    "limit": {
+      "aws_flowlogs_poll_s": {
+        "label": "מרווח קריאה (שניות)",
+        "reason": "AWS מוסרת אובייקטים ל-S3 כל 1–10 דקות; קריאה תכופה יותר עולה בבקשות LIST וב-CloudWatch Logs בקריאות חוזרות."
+      },
+      "aws_flowlogs_max_sources": {
+        "label": "מקורות",
+        "reason": "מגביל את משימות הקריאה של שרת אחד."
+      },
+      "aws_flowlogs_max_records_s": {
+        "label": "רשומות לשנייה (כל המקורות)",
+        "reason": "חלק המעבד של הפענוח; נפרד מהתקציב של אוסף ה-NetFlow כדי שיומני הזרימה לעולם לא ירעיבו את NetFlow."
+      },
+      "aws_flowlogs_max_concurrent_reads": {
+        "label": "אובייקטים הנקראים במקביל",
+        "reason": "זיכרון ורוחב פס של אובייקטים בקריאה."
+      },
+      "aws_flowlogs_max_object_mb": {
+        "label": "גודל אובייקט (MB)",
+        "reason": "AWS כותבת אובייקטים של עד 75 MB; אובייקט גדול יותר אינו קובץ יומן זרימה."
+      },
+      "aws_flowlogs_max_decompressed_mb": {
+        "label": "גודל לאחר פריסה לכל אובייקט (MB)",
+        "reason": "הגנה מפני פצצת דחיסה בכל אובייקט."
+      },
+      "aws_flowlogs_batch_records": {
+        "label": "רשומות לאצווה",
+        "reason": "זיכרון של אצווה אחת בעיבוד וגודל של טרנזקציה אחת."
+      },
+      "aws_flowlogs_batch_objects": {
+        "label": "אובייקטים לאצווה",
+        "reason": "אותו דבר, עבור אובייקטים קטנים רבים."
+      },
+      "aws_flowlogs_max_list_pages": {
+        "label": "עמודי רשימה לקריאה",
+        "reason": "בקשות LIST לכל מקור ולכל קריאה."
+      },
+      "aws_flowlogs_full_list_pages": {
+        "label": "סף רשימה מלאה (עמודים)",
+        "reason": "מעל סף זה מחיצה נסרקת לפי מזהה יומן זרימה."
+      },
+      "aws_flowlogs_max_partitions": {
+        "label": "מחיצות לקריאה",
+        "reason": "תחיליות שנסרקות לכל מקור ולכל קריאה (חשבונות × אזורים × ימים / שעות)."
+      },
+      "aws_flowlogs_discovery_min": {
+        "label": "איתור מחדש (דקות)",
+        "reason": "באיזו תדירות מאותרים מחדש החשבונות והאזורים תחת AWSLogs/ והמחיצות נסרקות שוב במלואן."
+      },
+      "aws_flowlogs_max_page_mb": {
+        "label": "עמוד תשובה של AWS (MB)",
+        "reason": "גודל עמוד תשובה אחד של AWS המוחזק בזיכרון."
+      },
+      "aws_flowlogs_cwl_max_pages": {
+        "label": "עמודי CloudWatch Logs לפרוסה",
+        "reason": "עמודי FilterLogEvents לפרוסה לפני שהיא מפוצלת."
+      },
+      "aws_flowlogs_cwl_tail_max": {
+        "label": "מזהים בזנב של CloudWatch Logs",
+        "reason": "שורות של זנב מזהי האירועים (קריאה פעם אחת בדיוק) לכל מקור."
+      },
+      "aws_flowlogs_max_keys_per_batch": {
+        "label": "מפתחות צבירה לאצווה",
+        "reason": "זיכרון הצבירה; מעבר לכך התעבורה נספרת בשורות „אחר”."
+      },
+      "aws_flowlogs_max_vpcs": {
+        "label": "VPC",
+        "reason": "זוגות של מייצאי ענן (התקבל / נדחה לכל VPC)."
+      },
+      "aws_flowlogs_max_enis_per_vpc": {
+        "label": "ENI לכל VPC",
+        "reason": "שורות ממשק לכל VPC (שורות הממשק לדקה גדלות בהתאם)."
+      },
+      "aws_flowlogs_max_addresses_per_eni": {
+        "label": "כתובות לכל ENI",
+        "reason": "כתובות שנלמדו או אותרו שנשמרות לכל ENI."
+      },
+      "aws_flowlogs_retry_failed": {
+        "label": "ניסיונות חוזרים לאובייקט שנכשל",
+        "reason": "ניסיונות קריאה של אובייקט שנכשל."
+      },
+      "aws_flowlogs_lookup_timeout_ms": {
+        "label": "זמן איתור שמות (ms)",
+        "reason": "איתור שמות לעולם אינו מעכב תצוגה או קליטה ביותר מזה."
+      },
+      "aws_flowlogs_group_prefix_v4": {
+        "label": "תחילית קיבוץ IPv4",
+        "reason": "קיבוץ CIDR של כתובות IPv4 פרטיות ללא שם (מצב יומני זרימה בלבד)."
+      },
+      "aws_flowlogs_group_prefix_v6": {
+        "label": "תחילית קיבוץ IPv6",
+        "reason": "אותו דבר עבור כתובות IPv6 מקומיות ייחודיות."
+      }
+    },
+    "page": {
+      "scope": "מקור",
+      "scopeDevice": "התקנים (NetFlow / IPFIX / sFlow)",
+      "scopeCloud": "AWS (VPC Flow Logs)",
+      "subline": "יומני זרימה של AWS VPC",
+      "flowOnly": "נבנה מיומני הזרימה בלבד: מזהים ובלוקי CIDR. להצגת שמות יש להפעיל את מלאי AWS.",
+      "openFeatures": "פתיחת התכונות",
+      "namesPartial": "חלק מהשמות אינם זמינים כרגע; מוצגים מזהים.",
+      "approximate": "בקירוב: לא ניתן היה לקבוע את הכיוון של חלק מהרשומות",
+      "ifRange": "עם מסנן תת-רשת או ENI הרשימות המובילות זמינות לטווחים של עד 24 שעות.",
+      "pickEni": "בחירת ENI",
+      "eniPeak": "שיא נשלח {{in}} · התקבל {{out}}",
+      "eniMirror": "תעבורה שנשלחה מה-ENI מוצגת מעל הציר, תעבורה שהתקבלה – מתחתיו.",
+      "sources": "מקורות יומני זרימה"
+    },
+    "eniDir": {
+      "in": "נשלח מה-ENI",
+      "out": "התקבל ב-ENI"
+    },
+    "filter": {
+      "account": "חשבון",
+      "region": "אזור",
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "eni": "ENI",
+      "source": "מקור",
+      "action": "פעולה",
+      "all": "הכול",
+      "deleted": "נמחק",
+      "search": "חיפוש מזהה או שם…",
+      "searchIn": "חיפוש ב{{name}}"
+    },
+    "action": {
+      "accept": "התקבל (ACCEPT)",
+      "reject": "נדחה (REJECT)",
+      "all": "הכול"
+    },
+    "group": {
+      "label": "קיבוץ לפי",
+      "ip": "כתובת IP",
+      "cidr": "בלוק CIDR",
+      "eni": "ENI",
+      "subnet": "תת-רשת",
+      "vpc": "VPC",
+      "internet": "אינטרנט",
+      "outside": "מחוץ ל-ENI הנרשמים"
+    },
+    "breakdown": {
+      "title": "פילוח",
+      "by": "פילוח לפי",
+      "byOpt": {
+        "vpc": "VPC",
+        "subnet": "תת-רשת",
+        "eni": "ENI",
+        "account": "חשבון",
+        "action": "פעולה"
+      },
+      "accepted": "התקבל",
+      "rejected": "נדחה",
+      "sent": "נשלח",
+      "received": "התקבל",
+      "pick": "סינון לפי שורה זו"
+    },
+    "degraded": {
+      "title": "חלק מהנתונים חסרים בטווח זה",
+      "openSources": "פתיחת המקורות",
+      "raise": "המגבלה להגדלה:",
+      "code": {
+        "skipped_old": "{{n}} אובייקטים ישנים מטווח הקריאה לאחור דולגו (מקור {{source}}).",
+        "failed_objects": "{{n}} אובייקטים לא נקראו (מקור {{source}}).",
+        "too_large": "{{n}} אובייקטים חרגו ממגבלת הגודל (מקור {{source}}).",
+        "unsupported_format": "{{n}} קבצים בפורמט שאינו נתמך דולגו (מקור {{source}}).",
+        "parse_errors": "{{n}} שורות לא פוענחו (מקור {{source}}).",
+        "skipdata": "AWS דילגה על רשומות ב-{{n}} חלונות לכידה (מקור {{source}}).",
+        "late_risk": "אירועים מאוחרים עלולים לאבוד (מקור {{source}}).",
+        "falling_behind": "הקריאה מפגרת (מקור {{source}}).",
+        "stale": "לא הגיעו נתונים חדשים (מקור {{source}}).",
+        "tail_overflow": "זנב מזהי האירועים גלש {{n}} פעמים: אירועים מאוחרים עלולים לאבוד (מקור {{source}}).",
+        "eni_limit": "הגעה למגבלת ה-ENI ‏{{n}} פעמים (מקור {{source}}).",
+        "vpc_limit": "הגעה למגבלת ה-VPC ‏{{n}} פעמים (מקור {{source}}).",
+        "aggregation_overflow": "חלק מהתעבורה נספר כ-„אחר” (מגבלת צבירה, מקור {{source}}).",
+        "deferred_polls": "{{n}} קריאות נדחו (מקור {{source}}).",
+        "deferred_pages": "{{n}} עמודי רשימה נדחו (מקור {{source}}).",
+        "deferred_partitions": "{{n}} מחיצות נדחו (מקור {{source}}).",
+        "throttled": "AWS הגבילה את הקצב של {{n}} בקשות (מקור {{source}}).",
+        "too_old": "{{n}} רשומות היו ישנות מתקופת השמירה (מקור {{source}}).",
+        "conv_too_old": "{{n}} שיחות היו ישנות מתקופת השמירה שלהן (מקור {{source}}).",
+        "changed_after_read": "{{n}} אובייקטים השתנו אחרי שנקראו (מקור {{source}}).",
+        "other": "מקור {{source}}: {{code}} {{n}}"
       }
     }
   }

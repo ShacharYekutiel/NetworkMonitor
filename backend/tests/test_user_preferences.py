@@ -75,6 +75,12 @@ def test_whitelist_validation() -> None:
         "operations.toast_own_screen": True,
         "exports.mode": "background",
         "operations.scheduled": True,
+        "flows_cloud": {
+            "scope": "cloud",
+            "action": "reject",
+            "group": "cidr",
+            "breakdown_by": "eni",
+        },
         "table.sensors": {"order": ["name", "status"], "widths": {"name": 240}},
         "table.syslog-top-talkers": {"widths": {}},
     }

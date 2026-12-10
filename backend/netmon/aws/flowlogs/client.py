@@ -1,0 +1,274 @@
+"""[1.10.0] part 2: the shared plumbing of the flow-log AWS clients (architecture § 15.2.4).
+
+`AwsCaller` signs (SigV4; service `s3` with a single-encoded path and `x-amz-content-sha256`),
+sends through a `transport.make_client(cfg, operations=FLOWLOG_OPERATIONS)` client, caps each
+response page (`aws_flowlogs_max_page_mb`) and maps errors to the api.md codes. AWS error
+**messages** are read in memory for classification only: the `AwsError` raised carries our
+own text and the AWS error code (`aws_type`), never AWS's wording."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+
+from netmon.aws import awsxml, sigv4
+from netmon.aws import transport as tp
+from netmon.aws.errors import AssistantError, error_type, make, parse_body
+
+AwsError = AssistantError
+
+AUTH_CODES = {
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "InvalidClientTokenId",
+    "UnrecognizedClientException",
+    "InvalidSignatureException",
+    "IncompleteSignature",
+    "IncompleteSignatureException",
+    "MissingAuthenticationToken",
+    "AuthFailure",
+    "InvalidToken",
+}
+EXPIRED_CODES = {"ExpiredToken", "ExpiredTokenException", "TokenRefreshRequired"}
+SKEW_CODES = {"RequestTimeTooSkewed", "RequestExpired", "SignatureExpired"}
+THROTTLE_CODES = {
+    "SlowDown",
+    "Throttling",
+    "ThrottlingException",
+    "RequestLimitExceeded",
+    "TooManyRequestsException",
+    "LimitExceededException",
+}
+
+
+def _err(code: str, aws_type: str | None, status: int | None, **details: Any) -> AwsError:
+    err = make(code, aws_type=aws_type, http_status=status)
+    if details:
+        err.details = [{k: v for k, v in details.items() if v is not None}]
+    return err
+
+
+def _common(code: str, status: int) -> str | None:
+    if code in EXPIRED_CODES:
+        return "aws_token_expired"
+    if code in SKEW_CODES:
+        return "aws_clock_skew"
+    if code in AUTH_CODES:
+        return "aws_auth_failed"
+    if code in THROTTLE_CODES or status in (429, 503) or code.startswith("Throttling"):
+        return "aws_throttled"
+    return None
+
+
+def _xml_error(body: bytes) -> tuple[str, str]:
+    try:
+        code, message = awsxml.parse_error(body)
+    except awsxml.XmlError:
+        return "", ""
+    return code or "", message or ""
+
+
+def map_s3(status: int, headers: Mapping[str, str], body: bytes) -> AwsError:
+    code, message = _xml_error(body)
+    low = message.lower()
+    region = headers.get("x-amz-bucket-region")
+    if status == 301 or code in ("PermanentRedirect", "AuthorizationHeaderMalformed"):
+        return _err("aws_s3_wrong_region", code or None, status, bucket_region=region)
+    if code == "NoSuchBucket":
+        return _err("aws_s3_no_such_bucket", code, status)
+    common = _common(code, status)
+    if common:
+        return _err(common, code or None, status)
+    if code.startswith("KMS") or "kms" in low:
+        return _err("aws_kms_denied", code or None, status)
+    if status == 403 or code == "AccessDenied":
+        if "bucket owner" in low or "expectedbucketowner" in low.replace(" ", ""):
+            return _err("aws_s3_owner_mismatch", code or None, status)
+        return _err("aws_s3_access_denied", code or None, status)
+    return make(
+        "aws_network",
+        host="s3",
+        aws=f"{code or 'HTTP'} {status}",
+        aws_type=code or None,
+        http_status=status,
+    )
+
+
+def map_logs(status: int, headers: Mapping[str, str], body: bytes) -> AwsError:
+    parsed = parse_body(body)
+    code = error_type(headers, parsed) or ""
+    common = _common(code, status)
+    if common:
+        return _err(common, code or None, status)
+    if code == "AccessDeniedException" or status == 403:
+        return _err("aws_logs_access_denied", code or None, status)
+    if code == "ResourceNotFoundException":
+        return _err("aws_logs_not_found", code, status)
+    return make(
+        "aws_network",
+        host="logs",
+        aws=f"{code or 'HTTP'} {status}",
+        aws_type=code or None,
+        http_status=status,
+    )
+
+
+def map_ec2(status: int, headers: Mapping[str, str], body: bytes) -> AwsError:
+    code, _ = _xml_error(body)
+    common = _common(code, status)
+    if common:
+        return _err(common, code or None, status)
+    if code in ("UnauthorizedOperation", "AccessDenied") or status == 403:
+        return _err("aws_ec2_access_denied", code or None, status)
+    return make(
+        "aws_network",
+        host="ec2",
+        aws=f"{code or 'HTTP'} {status}",
+        aws_type=code or None,
+        http_status=status,
+    )
+
+
+def map_exc(exc: BaseException, url: str, cfg: dict[str, Any]) -> AwsError:
+    from netmon.aws.errors import map_exception
+
+    host = tp.host_of(url)
+    err = map_exception(exc, host=host, via=tp.via(url, cfg))
+    if err.code == "assistant_timeout":
+        err = make("aws_network", host=host, aws="timed out")
+        err.details = [{"host": host, "via": tp.via(url, cfg)}]
+    return err
+
+
+class AwsCaller:
+    """One source's signed calls. `creds` is a provider with `async get()`."""
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        creds: Any,
+        cfg: dict[str, Any],
+        *,
+        max_page_bytes: int = 16 * 1024 * 1024,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.http = http
+        self.creds = creds
+        self.cfg = cfg
+        self.max_page_bytes = max_page_bytes
+        self.now = now or (lambda: datetime.now(UTC))
+        self.requests = 0
+
+    async def _signed(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes,
+        *,
+        service: str,
+        region: str,
+    ) -> dict[str, str]:
+        c = await self.creds.get()
+        s3 = service == "s3"
+        if s3:
+            headers = {**headers, "x-amz-content-sha256": sigv4.sha256_hex(body)}
+        signed = sigv4.sign_v4(
+            method,
+            url,
+            headers,
+            body,
+            access_key=c.access_key_id,
+            secret_key=c.secret_access_key,
+            session_token=c.session_token,
+            region=region,
+            service=service,
+            amzdate=sigv4.amz_date(self.now()),
+            double_encode=not s3,
+        )
+        return signed.headers
+
+    async def call(
+        self,
+        method: str,
+        url: str,
+        *,
+        service: str,
+        region: str,
+        headers: dict[str, str] | None = None,
+        body: bytes = b"",
+        mapper: Callable[[int, Mapping[str, str], bytes], AwsError],
+        extensions: dict[str, Any] | None = None,
+    ) -> tuple[httpx.Response, bytes]:
+        """A non-streamed call: (response, body ≤ the page cap); an error status raises."""
+        h = await self._signed(
+            method, url, dict(headers or {}), body, service=service, region=region
+        )
+        req = self.http.build_request(
+            method, url, headers=h, content=body or None, extensions=extensions or {}
+        )
+        self.requests += 1
+        try:
+            resp = await self.http.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            raise map_exc(exc, url, self.cfg) from None
+        try:
+            data = await self._read_capped(resp)
+        except httpx.HTTPError as exc:
+            raise map_exc(exc, url, self.cfg) from None
+        finally:
+            await resp.aclose()
+        if resp.status_code >= 300:
+            raise mapper(resp.status_code, resp.headers, data)
+        return resp, data
+
+    async def _read_capped(self, resp: httpx.Response) -> bytes:
+        buf = bytearray()
+        async for chunk in resp.aiter_raw():
+            buf += chunk
+            if len(buf) > self.max_page_bytes:
+                raise make("aws_response_too_large")
+        return bytes(buf)
+
+    async def stream(
+        self,
+        url: str,
+        *,
+        region: str,
+        headers: dict[str, str],
+        extensions: dict[str, Any],
+    ) -> httpx.Response:
+        """A streamed S3 `GetObject`; the caller reads and closes the response. An error
+        status raises (its body capped)."""
+        h = await self._signed("GET", url, dict(headers), b"", service="s3", region=region)
+        req = self.http.build_request(
+            "GET",
+            url,
+            headers=h,
+            extensions={
+                **extensions,
+                "timeout": {
+                    "connect": tp.CONNECT_TIMEOUT_S,
+                    "read": tp.IDLE_TIMEOUT_S,
+                    "write": tp.IDLE_TIMEOUT_S,
+                    "pool": tp.CONNECT_TIMEOUT_S,
+                },
+            },
+        )
+        self.requests += 1
+        try:
+            resp = await self.http.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            raise map_exc(exc, url, self.cfg) from None
+        if resp.status_code >= 300:
+            try:
+                data = await self._read_capped(resp)
+            except (httpx.HTTPError, AwsError):
+                data = b""
+            finally:
+                await resp.aclose()
+            raise map_s3(resp.status_code, resp.headers, data)
+        return resp

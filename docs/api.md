@@ -7878,3 +7878,229 @@ change, switch into `default_chain` with endpoints), `aws_connection.endpoint_pr
 
 ### [4] Assistant AWS tool
 `list_aws_connections` **[1.10.0]** (row in the [3b] tools table): read-only, admins only.
+
+## [1.10.0] Phase 4, part 2: VPC Flow Logs (feature `aws_flow_logs`)
+<a id="aws-flowlogs-1-10"></a>
+
+Design: [architecture § 15.2](architecture.md#aws-flowlogs-1-10). Data model:
+[data-model.md § 1.10.0 part 2](data-model.md#aws-flowlogs-1-10). Ported from the phase-4 contract ("[4] VPC Flow
+Logs"), trimmed and changed as architecture § 15.2.17 lists (paths: `/api/aws/flowlogs/*` for configuration, the
+existing `/api/flows/*` with `scope=cloud` for data, instead of `/api/cloud/flowlogs/*` and `/api/cloud/traffic/*`).
+
+**Feature gate.** `feature_aws_flow_logs_enabled` (default **false**, `PUT /api/settings`, broadcast
+`features.changed`, readable in `GET /api/settings/public` `features`). While OFF every endpoint of this section and
+every `scope=cloud` request answers `409 feature_disabled` (`details: [{"feature": "aws_flow_logs"}]`), and nothing
+calls AWS. The `/api/flows/*` read endpoints are served when `flows` **or** `aws_flow_logs` is ON; `scope=device`
+needs `flows`, `scope=cloud` needs `aws_flow_logs`.
+
+**Permissions.** Configuration (`/api/aws/flowlogs/*`): **admin, session only** (API tokens get `403`, as all of
+`/api/aws/*`). Reads (`/api/flows/*`, `/api/flows/cloud/*`): **viewer** (tokens allowed, as phase 3); viewers never
+see bucket, prefix, log group, connection or access fields (only source id, name, destination, health).
+
+### [4] Errors (flow-log part)
+| HTTP | code | When |
+|---|---|---|
+| 409 | `feature_disabled` | `aws_flow_logs` OFF (or `flows` OFF for `scope=device`) |
+| 422 | `validation_error` | field rules of data-model `aws_flowlog_sources` (`loc` per field); cloud filters with `scope=device`; `lookback_h` > `flow_minute_retention_hours − 2` (message names both values) |
+| 422 | `test_required` | create / PATCH that leaves the source `enabled` with a new `source_hash` (or enables it) without a valid `aws_flowlog_source` `test_id` of those values, while `aws_flowlogs_require_test` is true; `details: [{"source_id": 3 \| null, "reason": "enable" \| "changed"}]` |
+| 409 | `conflict` | duplicate name; more than `aws_flowlogs_max_sources`; `PATCH` / `DELETE` of a cloud exporter on `/api/flows/exporters/{id}` ("managed by VPC flow-log sources") |
+| 409 | `aws_connection_unconfigured` | the source's connection is missing or incomplete (Test step `config`, Discover) |
+| 429 | `rate_limited` | Test, Discover, Policies: 10 per admin per 10 min, shared with the AWS connection tests |
+| 500 | `aws_write_refused` | the flow-log client's operation allowlist refused a request (never sent) |
+| 502 | `aws_s3_access_denied` | S3 `AccessDenied` on ListObjectsV2 / GetObject (hints `s3_list_permission` / `s3_get_permission` / `s3_bucket_policy`) |
+| 502 | `aws_s3_owner_mismatch` | 403 caused by `x-amz-expected-bucket-owner` (hint `s3_expected_owner`) |
+| 502 | `aws_s3_no_such_bucket` | `NoSuchBucket` |
+| 502 | `aws_s3_wrong_region` | 301 `PermanentRedirect` / `AuthorizationHeaderMalformed` (`details: [{"bucket_region": "eu-central-1"}]` from `x-amz-bucket-region`) |
+| 502 | `aws_kms_denied` | GetObject refused for the bucket's KMS key (hint `s3_kms_decrypt`) |
+| 502 | `aws_logs_access_denied` | `AccessDeniedException` on FilterLogEvents |
+| 502 | `aws_logs_not_found` | `ResourceNotFoundException` (log group) |
+| 502 | `aws_ec2_access_denied` | DescribeFlowLogs denied — in a Test a **warning**, in Discover the answer's `error` |
+| 502 | `aws_response_too_large` | an AWS page over `aws_flowlogs_max_page_mb` |
+| 502 | `flowlog_format_unusable` | the field list lacks `srcaddr`, `dstaddr`, `bytes`, `packets` or both of `start` / `end` |
+| 502 | `flowlog_no_data` | Test: nothing under `<prefix>AWSLogs/` / no event in the last hour |
+| 502 | `cwl_slice_too_large` | a 10-second slice still needs more than `aws_flowlogs_cwl_max_pages` pages |
+| 502 | `aws_throttled`, `aws_network`, `aws_auth_failed`, `aws_token_expired`, `aws_clock_skew`, `aws_assume_role_denied`, `aws_assume_role_invalid` | as § [4] connections |
+
+AWS error **messages** are never returned, stored or logged (codes only; Test hints carry our own text with values).
+
+**[backend 1.10.0] implementation notes (additive to the shapes below):** `FlowLogStats.counters` also carries
+`invalid_id` (ids in records that do not match their pattern, architecture § 15.2.14); `FlowLogSource.last_test`
+also carries `account` and `arn` (the reading identity of that Test, used to render the bucket policy); a Test's
+`error.message` is our own step detail, never AWS's text; `POST /api/aws/flowlogs/discover` answers `409
+aws_connection_unconfigured` for a missing / incomplete connection and `422 validation_error` for an invalid region
+or access; the `/api/flows/*` gate: `scope=device` (default) needs `flows` (the 409 body is unchanged:
+`details: [{"feature": "flows"}]`), `scope=cloud`, `kind=aws_*` and `/api/flows/cloud/*` need `aws_flow_logs`.
+In a Test these codes appear as `steps[].error_code` of a `200` answer.
+
+### [4] Shapes
+```ts
+type FlowLogDestination = "s3" | "cwl";
+type FlowLogHealth = "ok" | "warning" | "error" | "disabled";
+type FlowLogDetected = {
+  layout?: "plain" | "hive"; hourly?: boolean; accounts?: string[]; regions?: string[];
+  flow_logs?: { id: string; resource_id: string; level: "vpc" | "subnet" | "eni"; log_format: string;
+                destination: string }[];
+  fields?: string[]; field_source?: "header" | "describe" | "admin" | "default";
+  describe?: "ok" | "denied" | "error"; at?: string };
+type FlowLogStats = {
+  since: string | null;
+  counters: { objects: number; events: number; records: number; bytes: number; skipped_old: number;
+    unsupported_format: number; foreign_keys: number; failed_objects: number; too_large: number;
+    changed_after_read: number; parse_errors: number; nodata: number; skipdata: number; action_unknown: number;
+    direction_unknown: number; twin_skipped: number; too_old: number; conv_too_old: number; deferred_pages: number;
+    deferred_partitions: number; deferred_polls: number; late_recovered: number; throttled: number;
+    tail_overflow: number; eni_limit: number; vpc_limit: number; aggregation_overflow: number; db_error: number };
+  last_poll: { at: string; ms: number; objects: number; events: number; records: number; ok: boolean } | null;
+  lag_s: number | null; newest_object_at: string | null; delay_p99_s: number | null; delay_max_s: number | null;
+  last_ok: string | null; last_error: { code: string; at: string } | null };
+type FlowLogSource = {
+  id: number; name: string; enabled: boolean; destination: FlowLogDestination;
+  connection_id: number | null;                       // null = the default connection
+  connection: { id: number; name: string; is_default: boolean } | null;   // read-only, resolved
+  access: AwsAccess;                                  // § [4] connections
+  region: string;
+  bucket: string | null; bucket_owner: string | null; prefix: string;     // s3
+  layout: "auto" | "plain" | "hive"; hourly: boolean | null;
+  log_accounts: string[]; log_regions: string[]; flow_log_ids: string[];
+  log_group: string | null; stream_prefix: string | null;                // cwl
+  fields: string[] | null; kms_key_arn: string | null;
+  lookback_h: number; max_records_per_poll: number;
+  cwl_overlap_s: number; cwl_safety_s: number; cwl_tail_s: number; cwl_slice_s: number;
+  detected: FlowLogDetected; health: FlowLogHealth; health_reasons: string[]; stats: FlowLogStats;
+  last_test: { ok: boolean; at: string; by: string; error_code: string | null } | null;
+  created_at: string; updated_at: string };
+type FlowLogSourceIn = Partial<Omit<FlowLogSource, "id" | "connection" | "detected" | "health" | "health_reasons"
+  | "stats" | "last_test" | "created_at" | "updated_at">> & { test_id?: string | null };
+  // `fields` also accepts one string: "${version} ${account-id} …" or "version account-id …" (split server-side)
+type FlowLogTestResult = TestResult & {         // § [4] connections TestResult; steps: architecture § 15.2.12
+  identity: { account: string; arn: string } | null; hop_identity: { account: string; arn: string } | null;
+  detected: FlowLogDetected & {
+    newest_object_key_time: string | null; newest_record_end: string | null;
+    sample: { lines: number; records: number; parse_errors: number; nodata: number; skipdata: number;
+              accept: number; reject: number; enis: string[]; vpcs: string[]; subnets: string[] } | null } };
+type FlowLogDiscovered = {
+  flow_log_id: string; resource_id: string;
+  level: "vpc" | "subnet" | "eni" | "tgw" | "tgw_attachment" | "other";
+  destination_type: "s3" | "cwl" | "firehose"; destination: string;   // "bucket/prefix" or the log group name
+  log_format: string; fields: string[]; max_aggregation_s: number | null;
+  file_format: "plain-text" | "parquet" | null; hive: boolean | null; hourly: boolean | null;
+  status: string; traffic_type: "ACCEPT" | "REJECT" | "ALL" | null;
+  supported: boolean; reason: null | "transit_gateway" | "parquet" | "firehose";
+  source_id: number | null;                     // an existing source already reads this destination
+  prefill: FlowLogSourceIn | null };            // null when !supported
+type CloudFlowScope = { scope: "cloud"; action?: "accept" | "reject" | "all"; account_id?: string; region?: string;
+  vpc_id?: string; subnet_id?: string; eni_id?: string; source_id?: number };
+type FlowNames = "inventory" | "ids" | "partial";
+type FlowDegraded = { source_id: number; source_name: string; code: string;   // a counter name or a health reason
+  count: number | null; since: string | null; setting: string | null };       // `setting`: the limit to raise
+```
+
+### [4] Sources (admin, session only)
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/aws/flowlogs/sources` | — | `{"items": FlowLogSource[]}` (by name) |
+| `POST /api/aws/flowlogs/sources` | `FlowLogSourceIn` with `name`, `destination`, `region` and the destination's required fields | `201 FlowLogSource`; `422 validation_error`, `422 test_required`, `409 conflict`; audited `aws_flowlog_source.create` |
+| `GET /api/aws/flowlogs/sources/{id}` | — | `FlowLogSource`; `404` |
+| `PATCH /api/aws/flowlogs/sources/{id}` | `FlowLogSourceIn` | `FlowLogSource`; same errors; changing `log_group` / `stream_prefix` resets the CWL cursor (first poll from `now − lookback_h`); changing `bucket` / `prefix` / `bucket_owner` deletes the register rows (the new location is read from the lookback); audited `aws_flowlog_source.update` (changed field names; `access.external_id_set`) / `.enable` / `.disable` |
+| `DELETE /api/aws/flowlogs/sources/{id}` | — | `204`; register, tail and cursor deleted; **stored flow data is kept** (it expires with the flow retention; unresolved exporters show "(deleted source)"); audited `aws_flowlog_source.delete` |
+| `POST /api/aws/flowlogs/sources/{id}/poll` | — | `202 {"queued": true}` or `202 {"queued": false, "reason": "running" \| "disabled"}`; audited `aws_flowlog_source.poll_now` |
+| `POST /api/aws/flowlogs/test` | `{"source_id": 3 \| null, "source": FlowLogSourceIn \| null}` — `source_id: null` + `source` = an unsaved form; both = a saved source with unsaved edits | `200 FlowLogTestResult` (also when `ok` is false); `test_id` (kind `aws_flowlog_source`, bound to the `source_hash`, valid 15 min) on success; `429`; audited `aws_flowlog_source.test` (id or name, ok, failing step, error code) |
+| `POST /api/aws/flowlogs/discover` | `{"connection_id": 1 \| null, "access": AwsAccess \| null, "region": "eu-west-1", "destination": "s3" \| "cwl" \| null}` (POST: the ExternalId never travels in a URL) | `200 {"items": FlowLogDiscovered[], "truncated": false, "error": {"code": "aws_ec2_access_denied", "message": "…"} \| null}` — live `DescribeFlowLogs` (page cap `aws_flowlogs_max_list_pages`; `truncated` when reached); a credential failure → the code as in a Test (`502`); audited `aws_flowlog_source.discover` (connection id, region, count) |
+| `POST /api/aws/flowlogs/policies` | `{"source_id": 3 \| null, "source": FlowLogSourceIn \| null}` | `{"reader_policy": object, "bucket_policy": object \| null, "hop_caller_policy": object \| null, "hop_trust_policy": object \| null, "notes": string[]}` (architecture § 15.2.13; `notes` say which parts are optional or missing, e.g. "bucket_policy: the bucket owner equals the reader's account" or "run the Test first to know the reader's role ARN") |
+
+Example `POST /api/aws/flowlogs/sources` (S3):
+```json
+{"name": "central-logs", "enabled": true, "destination": "s3", "connection_id": null,
+ "access": {"mode": "assume_role", "role_arn": "arn:aws:iam::123456789010:role/netmon-flowlogs-reader",
+            "external_id": "Zq81kP0wNw2s7XbD4mVc9LrT6aYe3HfG"},
+ "region": "eu-west-1", "bucket": "example-flow-logs", "bucket_owner": "123456789010", "prefix": "central/",
+ "layout": "auto", "hourly": null, "log_accounts": [], "log_regions": ["eu-west-1"], "flow_log_ids": [],
+ "lookback_h": 6, "test_id": "t_5f0c…"}
+```
+Example CloudWatch Logs `FlowLogSourceIn`: `{"name": "prod-cwl", "destination": "cwl", "region": "eu-west-1",
+"log_group": "/aws/vpc/flowlogs", "stream_prefix": null, "fields": "${version} ${vpc-id} ${subnet-id} ${interface-id}
+${account-id} ${srcaddr} ${dstaddr} ${srcport} ${dstport} ${protocol} ${packets} ${bytes} ${start} ${end} ${action}
+${log-status} ${flow-direction}", "enabled": false}`.
+
+Example Test step (failed list):
+```json
+{"step": "list", "hop": 1, "ok": false, "ms": 182, "error_code": "aws_s3_access_denied",
+ "detail": "ListObjectsV2 example-flow-logs/central/AWSLogs/ was refused",
+ "hints": [{"code": "s3_list_permission",
+            "text": "Allow s3:ListBucket on arn:aws:s3:::example-flow-logs with the condition s3:prefix = central/AWSLogs/* for arn:aws:iam::123456789010:role/netmon-flowlogs-reader.",
+            "values": {"bucket": "example-flow-logs", "prefix": "central/AWSLogs/*",
+                       "role_arn": "arn:aws:iam::123456789010:role/netmon-flowlogs-reader"}}]}
+```
+Hint codes (texts: architecture § 15.2.12; values never secret): `describe_flow_logs_optional`, `s3_list_permission`,
+`s3_bucket_policy`, `s3_expected_owner`, `s3_bucket_region`, `s3_bucket_name`, `s3_no_objects`,
+`s3_prefix_has_awslogs`, `s3_get_permission`, `s3_kms_decrypt`, `s3_not_gzip`, `logs_permission`, `logs_group_name`,
+`logs_cross_account`, `logs_empty_window`, `format_mismatch`, `format_unusable`, `format_fields`, `format_vpc_id`,
+`parquet_unsupported`, `data_old`, `clock_skew` (**[backend 1.10.0]** CWL: the server clock differs from AWS's `Date` by more than `cwl_safety_s / 2`; step `filter` fails with `aws_clock_skew`, and a poll fails before reading with health `error` / reason `aws_clock_skew`, cursor unchanged), and the connection hints of § [4] connections for the chain steps.
+
+**Connections (changed, additive):** `AwsConnection.used_by[].kind` gains `"flowlog_source"` (`id`, `name`,
+`access_mode`); `DELETE /api/aws/connections/{id}` → `409 conflict` while a source uses it (explicitly or as the
+default); an **enabled** source is an ON consumer for `PATCH …/{id}` / `POST …/default` `test_required`
+(`details[0].used_by` lists `"flowlog_source"`, plus `"source_ids": [3]`); `POST /api/aws/connections/test` without
+`access` also runs one hop per distinct access of the enabled sources. `AwsEndpointOverride.service` gains `"s3"`,
+`"logs"`, `"ec2"`.
+
+### [4] Flows API: cloud scope (viewer)
+**Existing endpoints, additive parameters** (`GET /api/flows/top/talkers`, `/top/applications`,
+`/top/conversations`, `/series`, `/interfaces`):
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `scope` | `device` (default) \| `cloud` | `device` = phase 3, unchanged responses; `cloud` = VPC flow logs only (never mixed) |
+| `action` | `accept` (default) \| `reject` \| `all` | cloud only |
+| `account_id`, `region`, `vpc_id`, `subnet_id`, `eni_id`, `source_id` | ids | cloud only; combinable (AND). `subnet_id` / `eni_id` switch tops to the conversation table (range ≤ 24 h for conversations as phase 3) |
+| `group` | `ip` (default) \| `cidr` \| `eni` \| `subnet` \| `vpc` | talkers, cloud only |
+| `exporter_id`, `if_index` | | still accepted; a cloud exporter id is allowed with `scope=cloud` (its `action` wins) |
+
+Cloud responses add, on `FlowTop` / `FlowSeries`: `scope: "cloud"`, `approximate: boolean`, `names: FlowNames`,
+`degraded: FlowDegraded[]` (the counters of the sources in scope that touch the range); on `FlowTopItem`:
+`eni_id`, `vpc_id`, `subnet_id`, `name` (lookup name or null), `group_kind` (`ip` | `cidr` | `named_cidr` | `eni` |
+`subnet` | `vpc` | `internet` | `outside`), conversations `in_eni`, `out_eni` (null for if_index 0); on
+`FlowSeries.interface` for an ENI: `{exporter_id, if_index, name, eni_id, speed_bps: null}` and series
+`direction` `in` = "sent by the ENI", `out` = "received by the ENI".
+
+`GET /api/flows/exporters` gains `?kind=device|aws_vpc|aws_unresolved` (default `device`). With `kind=aws_vpc` /
+`aws_unresolved` (needs `aws_flow_logs`) each `FlowExporter` also carries `kind`, `ext_key`, `cloud_key`, `action`,
+`account_id`, `region`, `vpc_id`, `source_id`, `name` (lookup name or null) and `address: null`. **[backend
+1.10.0]** the default `kind=device` listing is byte-identical to 1.10.0 part 1 (no new keys: the binding rule
+"device scope unchanged" wins over adding the fields there). `PATCH` / `DELETE` of a cloud exporter → `409
+conflict`.
+
+**New endpoints:**
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/flows/cloud/status` | Query `since`, `until` (optional; for `degraded`) | `{"names": FlowNames, "records_per_s": 1200.5, "budget_per_s": 20000, "sources": [{"id", "name", "destination", "enabled", "health", "health_reasons", "lag_s", "last_poll", "last_ok", "newest_object_at", "records_last_poll", "last_error": {"code", "at"} \| null}], "degraded": FlowDegraded[]}` |
+| `GET /api/flows/cloud/entities` | `kind=account\|region\|vpc\|subnet\|eni\|source`, optional `account_id`, `region`, `vpc_id`, `subnet_id`, `q` (id / name substring), `limit` (1–500, default 100) | `{"items": [{"kind", "id", "name": string \| null, "account_id", "region", "vpc_id", "subnet_id", "last_seen", "deleted": boolean, "unresolved": boolean, "source_id": number \| null}], "names": FlowNames}` — entities that have flow data (from `flow_exporters` / `aws_flow_interfaces`). `kind=vpc` also lists each source's "VPC unknown" exporters: `id: "unresolved:<source id>"`, `unresolved: true`, `source_id`, `name: "VPC unknown (source <name>)"` (`deleted: true` when the source is gone); that id is accepted as the `vpc_id` filter everywhere |
+| `GET /api/flows/cloud/breakdown` | `by=vpc\|subnet\|eni\|account\|region\|action\|source`, `since`, `until`, the cloud filters, `limit` (1–200, default 20) | `{"since", "until", "source": "minute" \| "hour", "by", "total_bytes", "items": [{"key", "label", "name", "accept_bytes", "reject_bytes", "sent_bytes": number \| null, "received_bytes": number \| null, "packets", "flows", "share", "unresolved": boolean, "source_id": number \| null}], "other": {"accept_bytes", "reject_bytes"}, "scope": "cloud", "approximate", "names", "degraded"}` (`sent` / `received` for `subnet` / `eni` only). Needs `aws_flow_logs` only; `scope` is not required; `action` defaults to `all` here (each row splits accepted / rejected bytes). With `by=vpc` a source's "VPC unknown" row has `key: "unresolved:<source id>"`, `unresolved: true`, `source_id`, `label` = `name` = "VPC unknown (source <name>)"; with `by=source`, `source_id` is the row's source |
+
+Example `GET /api/flows/top/talkers?scope=cloud&vpc_id=vpc-0a1b2c3d4e5f67890&action=reject&group=ip&side=src&limit=2`:
+```json
+{"since": "2026-12-09T02:00:00Z", "until": "2026-12-09T03:00:00Z", "source": "minute", "scope": "cloud",
+ "total_bytes": 180, "other_bytes": 0, "approximate": false, "names": "ids", "degraded": [],
+ "items": [
+  {"key": "10.0.1.10", "label": "10.0.1.10", "ip": "10.0.1.10", "hostname": null, "device_id": null,
+   "eni_id": "eni-0aaaaaaaaaaaaaaaa", "vpc_id": "vpc-0a1b2c3d4e5f67890", "subnet_id": null, "name": null,
+   "group_kind": "ip", "bytes": 120, "packets": 2, "flows": 1, "share": 0.667},
+  {"key": "198.51.100.7", "label": "198.51.100.7", "ip": "198.51.100.7", "hostname": null, "device_id": null,
+   "eni_id": null, "vpc_id": null, "subnet_id": null, "name": null, "group_kind": "ip",
+   "bytes": 60, "packets": 1, "flows": 1, "share": 0.333}]}
+```
+
+### [4] Settings and preferences
+`GET/PUT /api/settings` gain the `aws_flowlogs_*` keys of data-model § "Flow-log settings keys" (admin; `422` outside
+the range; `aws_flowlogs_cidr_blocks` validated as CIDRs, names 1–64 characters, no duplicate CIDR).
+[prefs] `preferences.flows_cloud = {"scope": "device" | "cloud", "action": "accept" | "reject" | "all", "group":
+"ip" | "cidr" | "eni" | "subnet" | "vpc", "breakdown_by": "vpc" | "subnet" | "eni" | "account" | "action"}` (merge
+patch through `PATCH /api/auth/me/preferences`).
+
+### [4] Audit actions (flow-log part)
+`aws_flowlog_source.create|update|enable|disable|delete|test|discover|poll_now` — details: source id and name,
+destination, region, bucket, prefix, log group, connection id, `access.mode`, `access.role_arn`,
+`access.external_id_set`, changed field names, Test result (ok, failing step, error code). Never an ExternalId
+value, a credential, an AWS error message or record content. Settings changes are audited by the existing
+`settings.update` action (key names).

@@ -265,7 +265,8 @@ def test_endpoint_overrides_and_builder() -> None:
     ]
     assert endpoints.override_errors(good, test_mode=False) == []
     bad = [
-        {"service": "ec2", "region": "il-central-1", "url": "https://10.9.9.9"},
+        # [1.10.0] part 2: s3, logs, ec2 are services now; "monitoring" is not
+        {"service": "monitoring", "region": "il-central-1", "url": "https://10.9.9.9"},
         {"service": "sts", "region": "Israel", "url": "https://10.9.9.9"},
         {"service": "sts", "region": "il-central-1", "url": "https://169.254.169.254"},
         {"service": "sts", "region": "il-central-1", "url": "https://10.9.9.9/path"},

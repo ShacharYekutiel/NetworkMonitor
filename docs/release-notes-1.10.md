@@ -1,7 +1,7 @@
 # NetworkMonitor 1.10.0: release notes (draft)
 
-> Not released yet. This file collects the 1.10.0 notes; part 1 (shared AWS connections) is below, part 2 (AWS cloud
-> view and VPC Flow Logs) is added when it lands. Detail: [architecture.md § 19](architecture.md#aws-1-10),
+> Not released yet. This file collects the 1.10.0 notes; part 1 (shared AWS connections) and part 2 (VPC Flow
+> Logs) are below; the AWS inventory and cloud map are the infrastructure line's notes. Detail: [architecture.md § 19](architecture.md#aws-1-10),
 > [api.md § 1.10.0](api.md#aws-connections-1-10), [data-model.md § 1.10.0](data-model.md#aws-connections-1-10).
 
 ## Shared AWS connections (new)
@@ -20,6 +20,38 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
   without a key (also `.p7b`), copy a certificate from another connection.
 - **Read-only toward AWS:** NetworkMonitor only reads. Every AWS request is checked against a read-only allowlist
   before it is sent; anything else is refused.
+
+## VPC Flow Logs (new, part 2; feature `aws_flow_logs`, OFF by default)
+
+Turn it on in *Settings → Features*; sources are added in *Settings → AWS → VPC Flow Logs*. Detail:
+[architecture.md § 15.2](architecture.md#aws-flowlogs-1-10), [api.md](api.md#aws-flowlogs-1-10),
+[data-model.md](data-model.md#aws-flowlogs-1-10).
+
+- **Sources:** an S3 bucket (text files, plain or Hive-compatible folders, daily or hourly) or a CloudWatch Logs log
+  group, read through one of the shared AWS connections with an optional role hop. **Discover** lists the flow logs
+  of a connection and region and fills the form. VPC-, subnet- and ENI-level flow logs, the default format and
+  custom formats (versions 2–5).
+- **In the Flows page:** a new *AWS (VPC Flow Logs)* scope with Account / Region / VPC / Subnet / ENI filters,
+  Accepted / Rejected traffic, top talkers (also grouped by CIDR block, ENI, subnet or VPC), applications / ports,
+  conversations and a per-VPC / subnet / ENI breakdown.
+- **Works with flow logs alone:** without the AWS inventory (or without `Describe*` permissions) the views use the ids
+  in the records and CIDR blocks; with the inventory on they show names.
+- **Test** names the failing step (connection, role hop, DescribeFlowLogs (optional), list, read, parse) with hints
+  that carry your bucket, prefix, log group and role ARN; **Expected IAM policies** renders the exact JSON.
+- **Nothing lost, nothing counted twice:** each source keeps a cursor (an object register for S3, an ingestion-time
+  cursor for CloudWatch Logs), so a restart neither loses nor duplicates records. Every limit is a setting; skipped,
+  late or truncated data is counted and shown on the source and on the Flows page.
+- **Read-only:** only `s3:ListBucket`, `s3:GetObject`, `logs:FilterLogEvents`, `ec2:DescribeFlowLogs` (optional) and
+  the credential calls; the flow-log clients refuse anything else before it is sent.
+- Not in 1.10.0: Transit Gateway flow logs, Parquet files, Firehose delivery, alert rules on traffic, the cloud map.
+- Setup guide: [setup/aws-flow-logs.md](setup/aws-flow-logs.md) (Hebrew:
+  [setup/aws-flow-logs.he.md](setup/aws-flow-logs.he.md)).
+- Migration `0045_aws_flow_logs` (after `0044_aws_inventory`; both database modes). A rollback with sources
+  configured is refused unless `NETMON_FORCE_DOWNGRADE=1`, which deletes the cloud flow data.
+
+## Config backup
+
+- **New driver, Lenovo ENOS** (unverified; ThinkSystem / RackSwitch NE- and G-series): `enable`, the session-only `terminal-length 0`, `show running-config` (show only), matched by the template `lenovo_enos` or the exact sysObjectID `1.3.6.1.4.1.19046.1.18.27`; needs an account that can enter Privileged EXEC.
 
 ## Upgrade notes — what moves, no action needed
 
@@ -45,5 +77,9 @@ VPC endpoints). The assistant uses one of them to reach Amazon Bedrock; later AW
   now remembers whether its certificate's key was uploaded or created for a CSR, so the prompt offers the key only
   when it can work (certificates stored before this change: offered, as the origin is unknown). With the server's
   default credential chain the change is allowed and audited.
+- **VPC Flow Logs (part 2):** the upgrade adds the flow-log tables and new columns on `flow_exporters` (existing
+  NetFlow / IPFIX / sFlow exporters become `kind = 'device'`; their data and every Flows view are unchanged). The
+  feature is OFF: nothing calls AWS until you turn it on and add a source. Turning `flows` OFF does not affect flow
+  logs, and the Flows page shows when either feature is ON.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).

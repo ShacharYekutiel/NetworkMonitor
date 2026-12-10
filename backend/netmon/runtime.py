@@ -108,6 +108,7 @@ class Runtime:
         from netmon.aws.credcache import AwsRuntime
 
         self.aws: Any = AwsRuntime(self)
+        self.flowlogs: Any = None  # [1.10.0] part 2 (netmon.aws.flowlogs.service)
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
@@ -287,6 +288,11 @@ class Runtime:
         self.flows = FlowCollector(self)
         await self.flows.bootstrap()
         self.features.register(self.flows)
+        # [1.10.0] part 2: VPC Flow Logs collector (runs while `aws_flow_logs` is ON)
+        from netmon.aws.flowlogs.service import FlowLogCollector
+
+        self.flowlogs = FlowLogCollector(self)
+        self.features.register(self.flowlogs)
         # [3] config backup runner, new-device detector
         from netmon.configbackup.runner import ConfigBackupRunner
         from netmon.newdev.service import NewDeviceDetector

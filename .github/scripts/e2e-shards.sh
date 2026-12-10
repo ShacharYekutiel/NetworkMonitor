@@ -19,6 +19,8 @@
 # minutes of Playwright time):
 #   1: 01-22   ~10.0     2: 23-50   ~9.8      3: 51-70   ~11.9
 #   4: 71-100  ~12.8     5: 101-105 ~16.7     6: 106-    ~14.4
+# [1.10.0] part 2: 100-aws-flow-logs (shard 4, ~1.0 min) and 101-aws-flow-logs-cwl (shard 5, ~0.8 min; each
+# restarts the backend twice) need the shared AWS mock of run.sh (E2E_PHASE3B=1, the default).
 # Spec files without a leading number (e.g. the infrastructure line's i01-*) are not part of this plan.
 # New specs land in the shard whose range contains their number; move a boundary when a shard grows.
 set -euo pipefail

@@ -74,6 +74,9 @@ FEATURES: tuple[str, ...] = (
     "ai_report_summary",
     # [severity] alert severity (netmon.services.severity)
     "alert_severity",
+    # [1.10.0] part 2 (network line): VPC Flow Logs (netmon.aws.flowlogs); no FEATURE_REQUIRES.
+    # Before the infra block: every network feature precedes the infra ones (test_infra_features)
+    "aws_flow_logs",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
     # [infra-F0] infrastructure areas: a schema-2 template's `requires.feature` names one

@@ -818,11 +818,41 @@ async def used_by(session: Any, row: dict[str, Any], *, assistant_on: bool) -> l
                     "access_mode": access["mode"],
                 }
             )
+    for src in await flowlog_sources_of(session, row):  # [1.10.0] part 2
+        out.append(
+            {
+                "kind": "flowlog_source",
+                "id": src["id"],
+                "name": src["name"],
+                "access_mode": src["access"]["mode"],
+            }
+        )
     # [1.10] inventory accounts that name the connection (aws_accounts.connection_id is
     # ON DELETE RESTRICT: listed here, a delete answers 409 instead of a database error)
     from netmon.cloud.accounts import using_connection
 
     out += await using_connection(session, int(row["id"]))
+    return out
+
+
+async def flowlog_sources_of(
+    session: Any, row: dict[str, Any], *, enabled_only: bool = False
+) -> list[dict[str, Any]]:
+    """[1.10.0] part 2: the VPC flow-log sources that use a connection (explicitly, or as the
+    default with `connection_id: null`)."""
+    res = await session.execute(
+        text(
+            "SELECT id, name, access, enabled FROM aws_flowlog_sources WHERE (connection_id = :id "
+            "OR (connection_id IS NULL AND :is_default))"
+            + (" AND enabled" if enabled_only else "")
+            + " ORDER BY name, id"
+        ),
+        {"id": row.get("id") or 0, "is_default": bool(row.get("is_default"))},
+    )
+    out = []
+    for r in res.mappings():
+        out.append({"id": int(r["id"]), "name": r["name"], "enabled": bool(r["enabled"]),
+                    "access": normalize_access(_json(r["access"]))})  # fmt: skip
     return out
 
 

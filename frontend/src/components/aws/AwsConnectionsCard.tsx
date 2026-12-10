@@ -51,7 +51,7 @@ function deleteBlock(c: AwsConnection, count: number, t: TFunction): string | nu
   if (c.used_by.length > 0)
     return t('aws.connections.deleteUsed', {
       list: c.used_by
-        .map((u) => t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name }))
+        .map((u) => t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name, name: u.name }))
         .join(', '),
     });
   if (c.is_default && count > 1) return t('aws.connections.deleteDefault');
@@ -183,7 +183,14 @@ function SetDefaultDialog({
  * *Edit*, *Set as default*, *Delete* (disabled with the reason while used). The editor opens
  * inline under the table.
  */
-export function AwsConnectionsCard({ assistantOn }: { assistantOn: boolean }) {
+export function AwsConnectionsCard({
+  assistantOn,
+  flowLogsOn = false,
+}: {
+  assistantOn: boolean;
+  /** [1.10.0] `aws_flow_logs` ON (endpoint overrides of s3 / logs / ec2) */
+  flowLogsOn?: boolean;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: qk4.connections, queryFn: endpoints4.connections });
@@ -313,9 +320,12 @@ export function AwsConnectionsCard({ assistantOn }: { assistantOn: boolean }) {
                       ) : (
                         c.used_by.map((u) => (
                           <span key={`${u.kind}-${u.id ?? ''}`} className="block">
-                            {t(`aws.connections.consumer.${u.kind}`, { defaultValue: u.name })} ·{' '}
-                            {t(`aws.connections.accessShort.${u.access_mode}`)}
-                            {chain && (
+                            {t(`aws.connections.consumer.${u.kind}`, {
+                              defaultValue: u.name,
+                              name: u.name,
+                            })}{' '}
+                            · {t(`aws.connections.accessShort.${u.access_mode}`)}
+                            {chain && u.kind === 'assistant' && (
                               <span
                                 className={cx(
                                   'ms-1',
@@ -378,6 +388,7 @@ export function AwsConnectionsCard({ assistantOn }: { assistantOn: boolean }) {
           connection={current}
           connections={list}
           assistantOn={assistantOn}
+          flowLogsOn={flowLogsOn}
           onClose={() => setEditing(null)}
           onCreated={(c) => {
             qc.setQueryData<AwsConnection[]>(qk4.connections, (old) => [
