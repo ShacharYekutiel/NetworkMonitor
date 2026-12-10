@@ -194,5 +194,9 @@ async def test_connection_in_use_by_account(
     r = await on.delete(f"/api/aws/connections/{conn['id']}")
     assert r.status_code == 409, r.text
     assert r.json()["error"]["details"] == [{"used_by": ["aws_inventory"]}]
+    # both rows are intact after the refused delete
+    assert (await on.get(f"/api/aws/connections/{conn['id']}")).status_code == 200
+    kept = (await on.get(f"/api/cloud/accounts/{a['id']}")).json()
+    assert kept["connection_id"] == conn["id"]
     assert (await on.delete(f"/api/cloud/accounts/{a['id']}")).status_code == 204
     assert (await on.delete(f"/api/aws/connections/{conn['id']}")).status_code == 204
