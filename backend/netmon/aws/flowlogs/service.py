@@ -191,6 +191,38 @@ class FlowLogCollector:
             if n:
                 await self.limit_hit(src, key, fls.num(self.cfg, key), what.format(n=n))
 
+    async def report_raw(self, src: dict[str, Any], outcome: Any) -> None:
+        """[1.10.0 search] A committed batch's record-store outcome: records over the daily
+        budget and failed raw writes are never silent (WARNING; one `system` event per process,
+        source and budget value / per process and source for errors)."""
+        from netmon.services import events as events_svc
+
+        if outcome is None:
+            return
+        if outcome.dropped:
+            budget = fls.num(self.cfg, "aws_flowlogs_raw_max_records_day")
+            dropped_today = int((outcome.raw or {}).get("dropped_today") or outcome.dropped)
+            msg = (
+                f"Flow-log source '{src['name']}' reached its daily record budget ({budget}): "
+                f"{dropped_today} records were not stored for search today; the summaries are "
+                "complete. Raise aws_flowlogs_raw_max_records_day or set 0 for no limit."
+            )
+            log.warning("%s", msg)
+            mark = ("aws_flowlogs_raw_max_records_day", budget, src["id"])
+            if mark not in self.reported:
+                self.reported.add(mark)
+                await events_svc.write_system_event(self.rt, msg)
+        if outcome.errors:
+            msg = (
+                f"Flow-log source '{src['name']}': {outcome.errors} records could not be stored "
+                f"for search (database error {outcome.error_code}); the summaries are complete."
+            )
+            log.warning("%s", msg)
+            mark = ("raw_store_error", src["id"])
+            if mark not in self.reported:
+                self.reported.add(mark)
+                await events_svc.write_system_event(self.rt, msg)
+
     # ------------------------------------------------------------ detected helpers
     def flow_log_infos(
         self, src: dict[str, Any], detected: dict[str, Any]
@@ -449,8 +481,16 @@ class FlowLogCollector:
                 sid, list(getattr(st, "errors", []) or []), list(stats.get("failed_codes") or [])
             )
         lines = sum(committed.get(k, 0) for k in ("records", "parse_errors", "nodata", "skipdata"))
+        raw = await self._raw_stats(sid)  # [1.10.0 search] written by this poll's commits
         health, reasons = self.health(
-            src, {**stats, **gauges}, committed, delta, err_code, lines, detected, now
+            src,
+            {**stats, **gauges, **({"raw": raw} if raw else {})},
+            committed,
+            delta,
+            err_code,
+            lines,
+            detected,
+            now,
         )
         cursor = (
             getattr(st, "cursor", None) if src["destination"] == "s3" and st is not None else None
@@ -476,6 +516,20 @@ class FlowLogCollector:
             "committed": committed,
             "counters": delta,
         }
+
+    async def _raw_stats(self, sid: int) -> dict[str, Any] | None:
+        async with self.rt.sessionmaker() as s:
+            v = (
+                await s.execute(
+                    text("SELECT stats -> 'raw' FROM aws_flowlog_sources WHERE id = :id"),
+                    {"id": sid},
+                )
+            ).scalar()
+        if isinstance(v, str):
+            import json
+
+            v = json.loads(v)
+        return v if isinstance(v, dict) else None
 
     async def failed_codes(self, sid: int, new: list[str], prev: list[str]) -> list[str]:
         """Why objects of the source are not read (§ 15.2.11 `failed_objects:<code>`): the
@@ -538,6 +592,9 @@ class FlowLogCollector:
                 pass
         reasons += [f"failed_objects:{c}" for c in stats.get("failed_codes") or []]
         reasons += [f"limit:{k}" for k in sorted(self.limits_hit.get(src["id"], set()))]
+        from netmon.aws.flowlogs import rawstore  # [1.10.0 search]
+
+        reasons += [r for r in rawstore.health_reasons(stats, now) if r not in reasons]
         health = "warning" if reasons else "ok"
         if detected.get("describe") == "denied":
             reasons.append("describe_denied")  # informational: does not make a warning
@@ -591,8 +648,7 @@ class FlowLogCollector:
                         await s.commit()
                         if (res.rowcount or 0) < 10000:
                             break
-                rollup_d = int(self.cfg.get("flow_rollup_retention_days", 30))
-                old = now - timedelta(days=rollup_d + 1)
+                old = now - self.dimension_keep()
                 await s.execute(
                     text("DELETE FROM aws_flow_interfaces WHERE last_seen < :c"), {"c": old}
                 )
@@ -603,11 +659,25 @@ class FlowLogCollector:
             await self.refresh_dirty(now)
             await self.retire_exporters(now)
             await self.fill_from_lookup(now)
+            from netmon.aws.flowlogs import rawstore  # [1.10.0 search]
+
+            await rawstore.refresh_usage(self.rt)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Flow-log maintenance failed")
         del storage
+
+    def dimension_keep(self) -> timedelta:
+        """[1.10.0 search] Dimension rows (cloud exporters, interfaces, addresses) are kept
+        while a stored record may still reference them: `max(flow_rollup_retention_days + 1 d,
+        aws_flowlogs_raw_retention_hours + 24 h)` (architecture § 15.2.22)."""
+        from netmon.aws.flowlogs import rawstore
+
+        rollup_d = int(self.cfg.get("flow_rollup_retention_days", 30))
+        return max(
+            timedelta(days=rollup_d + 1), timedelta(hours=rawstore.retention_h(self.cfg) + 24)
+        )
 
     async def retire_exporters(self, now: datetime) -> int:
         """Cloud exporters unseen for `flow_rollup_retention_days + 1` days, with no source and
@@ -615,16 +685,23 @@ class FlowLogCollector:
         § 15.2.9 "Retention"). "No source": an unresolved exporter whose source is gone, or a
         VPC exporter no source's records went to (`stats.cloud_keys`). Device exporters are
         never touched (`kind <> 'device'` on every statement)."""
+        from netmon.aws.flowlogs import rawstore
         from netmon.flows import storage
 
-        rollup_d = int(self.cfg.get("flow_rollup_retention_days", 30))
-        cut = now - timedelta(days=rollup_d + 1)
+        cut = now - self.dimension_keep()
         tables = list(storage.MINUTE_TABLES)
         if getattr(self.rt, "flows_rollup", None) == "table":
             tables += list(storage.HOURLY)
         no_rows = " AND ".join(
             f"NOT EXISTS (SELECT 1 FROM {t} x WHERE x.exporter_id = e.id)" for t in tables
         )
+        params: dict[str, Any] = {"c": cut}
+        if rawstore.state_of(self.rt).mode is not None:  # a record inside the retention
+            no_rows += (
+                " AND NOT EXISTS (SELECT 1 FROM aws_flow_records r WHERE r.exporter_id = e.id "
+                "AND r.start_ts >= :raw_cut)"
+            )
+            params["raw_cut"] = now - timedelta(hours=rawstore.retention_h(self.cfg))
         async with self.rt.sessionmaker() as s:
             keys: set[str] = set()
             for r in await srcs.list_rows(s):
@@ -638,7 +715,7 @@ class FlowLogCollector:
                     + no_rows
                     + " RETURNING e.id"
                 ),
-                {"c": cut, "keys": sorted(keys)},
+                {**params, "keys": sorted(keys)},
             )
             n = len(res.all())
             await s.commit()
@@ -775,6 +852,7 @@ class FlowLogCollector:
                     "newest_object_at": st["newest_object_at"],
                     "records_last_poll": (st["last_poll"] or {}).get("records"),
                     "last_error": st["last_error"],
+                    "raw_store": bool(r.get("raw_store")),  # [1.10.0 search]
                 }
             )
         return {
