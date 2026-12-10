@@ -72,7 +72,7 @@ const RESULT: FindResult = {
 };
 
 function routes(features: Record<string, boolean>, lang = 'en') {
-  return (m: string, url: string) => {
+  return (_m: string, url: string) => {
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
