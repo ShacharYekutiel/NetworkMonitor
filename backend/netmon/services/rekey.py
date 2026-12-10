@@ -158,6 +158,16 @@ def rekey_all(conn: Any, old: str, new: str) -> int:
             v = _box(old, new, r.data, fields, f"node_credential:{r.id}")
             if v is not None:
                 upd("UPDATE node_credentials SET data = CAST(:v AS jsonb) WHERE id = :i", v, i=r.id)
+    # [idea-S9] shared credential accounts (owner credential_account:<id>, the password)
+    if conn.execute(text("SELECT to_regclass('public.credential_accounts') IS NOT NULL")).scalar():
+        for r in conn.execute(text("SELECT id, data FROM credential_accounts")).all():
+            v = _box(old, new, r.data, ("password",), f"credential_account:{r.id}")
+            if v is not None:
+                upd(
+                    "UPDATE credential_accounts SET data = CAST(:v AS jsonb) WHERE id = :i",
+                    v,
+                    i=r.id,
+                )
     ssh_pairs = [(f"{f}_enc", f"ssh.{f}".encode()) for f in SSH_FIELDS]
     for r in conn.execute(text("SELECT id, options FROM discovery_profiles")).all():
         owner = secretbox.profile_owner(r.id)

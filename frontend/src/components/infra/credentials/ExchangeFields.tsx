@@ -34,6 +34,7 @@ import {
 } from './ldapForm';
 import { KeytabField } from './WinrmFields';
 import { kdcList } from './winrmForm';
+import { withoutLoginErrors, type AccountLogin } from './accountLogin';
 
 const label = 'mb-1.5 block text-[13.5px] text-ink-muted';
 
@@ -108,14 +109,17 @@ export function LdapFields({
   value,
   onChange,
   existing,
+  account,
 }: {
   value: LdapForm;
   onChange: (f: LdapForm) => void;
   existing: LdapCredentials | null | undefined;
+  /** [idea-S9] the shared-account choice (profile form only) */
+  account?: AccountLogin;
 }) {
   const ti = useInfraT();
   const set = <K extends keyof LdapForm>(k: K, v: LdapForm[K]) => onChange({ ...value, [k]: v });
-  const errs = ldapFormErrors(value, existing);
+  const errs = withoutLoginErrors(ldapFormErrors(value, existing), !!account?.on);
   const has = (k: LdapFormError) => errs.includes(k);
   const own = value.source === 'credential';
   const pinErr = has('pinRequired') ? 'pinRequired' : has('pinFormat') ? 'pinFormat' : null;
@@ -214,37 +218,42 @@ export function LdapFields({
             testId="ldap-port"
           />
           <span className="hidden sm:block" />
-          <label className="block min-w-0">
-            <span className={label}>
-              {ti('s6.ldap.username')}
-              <span className="ms-0.5 text-status-down">*</span>
-            </span>
-            <Input
-              value={value.username}
-              onChange={(e) => set('username', e.target.value)}
-              maxLength={256}
-              dir="ltr"
-              autoComplete="off"
-              placeholder="netmon-read@example.test"
-              aria-invalid={has('username')}
-              data-testid="ldap-username"
-            />
-            {has('username') ? (
-              <Err code="username" kind="ldap" />
-            ) : (
-              <span className="mt-1.5 block text-xs text-ink-subtle">{ti('s6.upnHint')}</span>
-            )}
-          </label>
-          <Secret
-            label={ti('f0.cred.password')}
-            value={value.password}
-            isSet={!!existing?.password_set}
-            clear={value.passwordClear}
-            onValue={(v) => set('password', v)}
-            onClear={(v) => onChange({ ...value, passwordClear: v, password: '' })}
-            invalid={has('password')}
-            testId="ldap-password"
-          />
+          {account?.picker}
+          {!account?.on && (
+            <>
+              <label className="block min-w-0">
+                <span className={label}>
+                  {ti('s6.ldap.username')}
+                  <span className="ms-0.5 text-status-down">*</span>
+                </span>
+                <Input
+                  value={value.username}
+                  onChange={(e) => set('username', e.target.value)}
+                  maxLength={256}
+                  dir="ltr"
+                  autoComplete="off"
+                  placeholder="netmon-read@example.test"
+                  aria-invalid={has('username')}
+                  data-testid="ldap-username"
+                />
+                {has('username') ? (
+                  <Err code="username" kind="ldap" />
+                ) : (
+                  <span className="mt-1.5 block text-xs text-ink-subtle">{ti('s6.upnHint')}</span>
+                )}
+              </label>
+              <Secret
+                label={ti('f0.cred.password')}
+                value={value.password}
+                isSet={!!existing?.password_set}
+                clear={value.passwordClear}
+                onValue={(v) => set('password', v)}
+                onClear={(v) => onChange({ ...value, passwordClear: v, password: '' })}
+                invalid={has('password')}
+                testId="ldap-password"
+              />
+            </>
+          )}
           <TlsFields
             value={value}
             onChange={(p) => onChange({ ...value, ...p })}
@@ -264,17 +273,20 @@ export function PsrpFields({
   existing,
   httpsOnly,
   kdcRequired,
+  account,
 }: {
   value: PsrpForm;
   onChange: (f: PsrpForm) => void;
   existing: PsrpCredentials | null | undefined;
   httpsOnly: boolean;
   kdcRequired?: boolean;
+  /** [idea-S9] the shared-account choice (profile form only) */
+  account?: AccountLogin;
 }) {
   const ti = useInfraT();
   const id = useId();
   const set = <K extends keyof PsrpForm>(k: K, v: PsrpForm[K]) => onChange({ ...value, [k]: v });
-  const errs = psrpFormErrors(value, existing, httpsOnly);
+  const errs = withoutLoginErrors(psrpFormErrors(value, existing, httpsOnly), !!account?.on);
   const has = (k: PsrpFormError) => errs.includes(k);
   const pinErr = has('pinRequired') ? 'pinRequired' : has('pinFormat') ? 'pinFormat' : null;
   return (
@@ -283,40 +295,45 @@ export function PsrpFields({
       {existing?.credentials_unreadable && (
         <p className="m-0 text-xs text-status-down sm:col-span-2">{ti('f0.cred.unreadable')}</p>
       )}
-      <label className="block min-w-0">
-        <span className={label}>
-          {ti('s6.psrp.username')}
-          <span className="ms-0.5 text-status-down">*</span>
-        </span>
-        <Input
-          value={value.username}
-          onChange={(e) => set('username', e.target.value)}
-          maxLength={256}
-          dir="ltr"
-          autoComplete="off"
-          placeholder="netmon-exch@example.test"
-          aria-invalid={has('username')}
-          aria-describedby={`${id}-u`}
-          data-testid="psrp-username"
-        />
-        {has('username') ? (
-          <Err code="username" kind="psrp" />
-        ) : (
-          <span id={`${id}-u`} className="mt-1.5 block text-xs text-ink-subtle">
-            {ti('s6.psrp.usernameHint')}
-          </span>
-        )}
-      </label>
-      <Secret
-        label={ti('f0.cred.password')}
-        value={value.password}
-        isSet={!!existing?.password_set}
-        clear={value.passwordClear}
-        onValue={(v) => set('password', v)}
-        onClear={(v) => onChange({ ...value, passwordClear: v, password: '' })}
-        invalid={has('secret')}
-        testId="psrp-password"
-      />
+      {account?.picker}
+      {!account?.on && (
+        <>
+          <label className="block min-w-0">
+            <span className={label}>
+              {ti('s6.psrp.username')}
+              <span className="ms-0.5 text-status-down">*</span>
+            </span>
+            <Input
+              value={value.username}
+              onChange={(e) => set('username', e.target.value)}
+              maxLength={256}
+              dir="ltr"
+              autoComplete="off"
+              placeholder="netmon-exch@example.test"
+              aria-invalid={has('username')}
+              aria-describedby={`${id}-u`}
+              data-testid="psrp-username"
+            />
+            {has('username') ? (
+              <Err code="username" kind="psrp" />
+            ) : (
+              <span id={`${id}-u`} className="mt-1.5 block text-xs text-ink-subtle">
+                {ti('s6.psrp.usernameHint')}
+              </span>
+            )}
+          </label>
+          <Secret
+            label={ti('f0.cred.password')}
+            value={value.password}
+            isSet={!!existing?.password_set}
+            clear={value.passwordClear}
+            onValue={(v) => set('password', v)}
+            onClear={(v) => onChange({ ...value, passwordClear: v, password: '' })}
+            invalid={has('secret')}
+            testId="psrp-password"
+          />
+        </>
+      )}
       <KerberosFqdnHint testId="psrp-krb-fqdn" />
       <KeytabField value={value} onChange={onChange} existing={existing} prefix="psrp" />
       {has('secret') && (

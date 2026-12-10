@@ -1,0 +1,325 @@
+// [idea-S9] Settings › Connection profiles › Shared accounts: one login (username + write-only
+// password) that WinRM, LDAP, PowerShell (Exchange) and SQL Server profiles can sign in with. Changing
+// the password here changes it for every profile that uses the account (in the same save). Shown
+// while an infra area is ON, or while accounts exist (never hidden then); OFF with none = as before.
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { isApiError } from '../../../api/client';
+import {
+  accountsApi,
+  qka,
+  type AccountUse,
+  type CredentialAccount,
+} from '../../../api/credentialAccounts';
+import { qkp } from '../../../api/profiles';
+import { useInfraAreasOn } from '../../../hooks/infraFeatures';
+import { useInfraT } from '../../../i18n/infra';
+import { EditIcon, PlusIcon, TrashIcon } from '../../icons';
+import { useToast } from '../../toast';
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  Empty,
+  ErrorBox,
+  Field,
+  ICON_BUTTON,
+  Input,
+  Modal,
+  ModalActions,
+  Textarea,
+} from '../../ui';
+import { useCredentialAccounts } from './accountLogin';
+
+type Form = { name: string; description: string; username: string; password: string };
+const EMPTY: Form = { name: '', description: '', username: '', password: '' };
+
+/** The form's problems: a name and a username always; a password for a new account. */
+export function accountFormErrors(f: Form, isNew: boolean): (keyof Form)[] {
+  const e: (keyof Form)[] = [];
+  if (!f.name.trim() || f.name.trim().length > 128) e.push('name');
+  if (!f.username.trim() || f.username.trim().length > 256) e.push('username');
+  if (isNew && !f.password) e.push('password');
+  if (f.password.length > 1024) e.push('password');
+  return e;
+}
+
+/** A field's error in place of its hint. */
+function errText(msg: string | false): React.ReactNode | undefined {
+  return msg ? (
+    <span className="text-status-down" role="alert">
+      {msg}
+    </span>
+  ) : undefined;
+}
+
+function UsedBy({ uses }: { uses: AccountUse[] }) {
+  const { t } = useTranslation();
+  const ti = useInfraT();
+  if (!uses.length) return <span className="text-ink-muted">{ti('acct.unused')}</span>;
+  return (
+    <ul className="m-0 list-none p-0" data-testid="account-used-by">
+      {uses.map((u) => (
+        <li key={u.id}>
+          <bdi>{u.name}</bdi>{' '}
+          <span className="text-xs text-ink-muted">({t(`profiles.kind.${u.kind}`)})</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AccountForm({
+  open,
+  account,
+  onClose,
+}: {
+  open: boolean;
+  account: CredentialAccount | null;
+  onClose: () => void;
+}) {
+  const ti = useInfraT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [tried, setTried] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm(
+      account
+        ? {
+            name: account.name,
+            description: account.description,
+            username: account.username ?? '',
+            password: '',
+          }
+        : EMPTY,
+    );
+    setTried(false);
+  }, [open, account]);
+  const errs = accountFormErrors(form, !account);
+  const save = useMutation({
+    mutationFn: () => {
+      const base = {
+        name: form.name.trim(),
+        description: form.description,
+        username: form.username.trim(),
+      };
+      if (!account) return accountsApi.create({ ...base, password: form.password });
+      return accountsApi.update(
+        account.id,
+        form.password ? { ...base, password: form.password } : base,
+      );
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qka.all });
+      // the profiles that use the account were refreshed with it
+      void qc.invalidateQueries({ queryKey: qkp.all });
+      toast.push('success', ti('acct.saved'));
+      onClose();
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (errs.length) return;
+    save.mutate();
+  };
+  const bad = (k: keyof Form) => tried && errs.includes(k);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={account ? ti('acct.editTitle') : ti('acct.addTitle')}
+    >
+      <form onSubmit={submit} noValidate data-testid="account-form">
+        <div className="grid grid-cols-1 gap-3">
+          <Field label={ti('acct.name')} hint={errText(bad('name') && ti('acct.err.name'))}>
+            <Input
+              value={form.name}
+              maxLength={128}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              aria-invalid={bad('name')}
+              data-testid="account-name"
+            />
+          </Field>
+          <Field label={ti('acct.description')}>
+            <Textarea
+              value={form.description}
+              maxLength={1000}
+              rows={2}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
+          </Field>
+          <Field
+            label={ti('acct.username')}
+            hint={errText(bad('username') && ti('acct.err.username')) ?? ti('acct.usernameHint')}
+          >
+            <Input
+              value={form.username}
+              maxLength={256}
+              dir="ltr"
+              autoComplete="off"
+              placeholder="netmon@example.test"
+              onChange={(e) => setForm({ ...form, username: e.target.value })}
+              aria-invalid={bad('username')}
+              data-testid="account-username"
+            />
+          </Field>
+          <Field
+            label={ti('acct.password')}
+            hint={
+              errText(bad('password') && ti('acct.err.password')) ??
+              (account ? ti('acct.passwordKeep') : undefined)
+            }
+          >
+            <Input
+              type="password"
+              autoComplete="new-password"
+              dir="ltr"
+              value={form.password}
+              placeholder={account?.password_set ? ti('acct.savedHidden') : ''}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              aria-invalid={bad('password')}
+              data-testid="account-password"
+            />
+          </Field>
+          {account && account.used_by.length > 0 && (
+            <p className="m-0 text-xs text-ink-muted" data-testid="account-follows">
+              {ti('acct.follows', { count: account.used_by.length })}
+            </p>
+          )}
+          <ErrorBox error={save.error} />
+        </div>
+        <ModalActions>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {ti('acct.cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={save.isPending}>
+            {ti('acct.save')}
+          </Button>
+        </ModalActions>
+      </form>
+    </Modal>
+  );
+}
+
+export function CredentialAccountsCard() {
+  const ti = useInfraT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const on = useInfraAreasOn();
+  const list = useCredentialAccounts(true);
+  const items = list.data?.items ?? [];
+  const [editing, setEditing] = useState<CredentialAccount | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<CredentialAccount | null>(null);
+  const del = useMutation({
+    mutationFn: (a: CredentialAccount) => accountsApi.remove(a.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qka.all });
+      toast.push('success', ti('acct.deleted'));
+      setDeleting(null);
+    },
+    onError: (e) => {
+      if (isApiError(e) && e.code === 'account_in_use')
+        void qc.invalidateQueries({ queryKey: qka.all });
+    },
+  });
+  // OFF with no account: nothing (Settings as before); accounts that exist are always listed
+  if (!on && !items.length) return null;
+  return (
+    <Card
+      title={ti('acct.title')}
+      actions={
+        on ? (
+          <Button variant="primary" size="sm" onClick={() => setEditing('new')}>
+            <PlusIcon size={14} /> {ti('acct.add')}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div data-testid="credential-accounts">
+        <p className="m-0 mb-4 text-[13.5px] text-ink-muted">{ti('acct.intro')}</p>
+        <ErrorBox error={list.error} />
+        {list.isSuccess && !items.length && <Empty>{ti('acct.none')}</Empty>}
+        {items.length > 0 && (
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {items.map((a) => (
+              <li
+                key={a.id}
+                className="flex flex-wrap items-start gap-3 py-3"
+                data-testid={`account-row-${a.id}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">
+                    <bdi>{a.name}</bdi>
+                  </div>
+                  <div className="text-xs text-ink-muted" dir="ltr">
+                    {a.username}
+                  </div>
+                  {a.description && (
+                    <div className="mt-0.5 text-xs text-ink-muted" dir="auto">
+                      {a.description}
+                    </div>
+                  )}
+                  {a.credentials_unreadable && (
+                    <div className="mt-0.5 text-xs text-status-down">{ti('acct.unreadable')}</div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="text-xs text-ink-muted">{ti('acct.usedBy')}</div>
+                  <UsedBy uses={a.used_by} />
+                </div>
+                <div className="flex items-center gap-1">
+                  {on && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={ICON_BUTTON.sm}
+                      aria-label={ti('acct.edit', { name: a.name })}
+                      title={ti('acct.edit', { name: a.name })}
+                      onClick={() => setEditing(a)}
+                    >
+                      <EditIcon size={15} />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={ICON_BUTTON.sm}
+                    aria-label={ti('acct.delete', { name: a.name })}
+                    title={
+                      a.used_by.length ? ti('acct.inUse') : ti('acct.delete', { name: a.name })
+                    }
+                    disabled={a.used_by.length > 0}
+                    onClick={() => {
+                      del.reset();
+                      setDeleting(a);
+                    }}
+                  >
+                    <TrashIcon size={15} />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <AccountForm
+        open={editing !== null}
+        account={editing && editing !== 'new' ? editing : null}
+        onClose={() => setEditing(null)}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        title={deleting ? ti('acct.deleteTitle', { name: deleting.name }) : ''}
+        message={ti('acct.deleteConfirm')}
+        onConfirm={() => deleting && del.mutate(deleting)}
+        onClose={() => setDeleting(null)}
+        busy={del.isPending}
+        error={del.error}
+      />
+    </Card>
+  );
+}
