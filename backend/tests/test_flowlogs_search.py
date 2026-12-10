@@ -605,3 +605,49 @@ async def test_saved_filters_preference(admin: httpx.AsyncClient) -> None:
     assert r.json()["error"]["details"][0]["msg"] == "the preferences may take at most 32768 bytes"
     me = (await admin.get("/api/auth/me")).json()["user"]["preferences"]
     assert me["flows_saved_filters"] == big and "tree.expanded" not in me
+
+
+async def test_records_basis_conversation_keys_are_unique_per_exporter(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """Two VPC exporters with the same if_index and 5-tuple: two rows, two keys (records basis;
+    the summaries' twin is in test_flowlogs_query.py)."""
+    await feats(admin, aws_flow_logs=True)
+    sid = await insert_source(rt, raw_store=True)
+    start = rt.clock.now().replace(microsecond=0) - timedelta(minutes=20)
+    if rawstore.state_of(rt).mode == "partitioned":
+        await rawstore.ensure_partitions(rt, [start.date(), rt.clock.now().date()])
+    for vpc in ("vpc-0a0000000000000a1", "vpc-0a0000000000000a2"):
+        ck = f"aws:{ACCT}:eu-west-1:{vpc}"
+        await execute(
+            rt,
+            "INSERT INTO flow_exporters (address, kind, ext_key, cloud_key, action, account_id, "
+            "region, vpc_id, state, protocols, sampling_seen, first_seen, last_seen) VALUES "
+            "(NULL, 'aws_vpc', :e, :ck, 'accept', :a, 'eu-west-1', :v, 'accepted', "
+            "ARRAY['vpc_flow_log'], 1, now(), now())",
+            e=f"{ck}:accept",
+            ck=ck,
+            a=ACCT,
+            v=vpc,
+        )
+        await execute(
+            rt,
+            "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, if_index, "
+            "src_ip, dst_ip, src_port, dst_port, protocol, packets, bytes, action, direction, "
+            "counted) SELECT :t, :t, :sid, id, 1, '10.0.1.10', '10.0.2.20', 51000, 443, 6, 10, "
+            "1000, 1, 2, true FROM flow_exporters WHERE cloud_key = :ck",
+            t=start,
+            sid=sid,
+            ck=ck,
+        )
+    q = {
+        "scope": "cloud",
+        "filter": "dst_port = 443",
+        "since": (start - timedelta(minutes=5)).isoformat(),
+        "until": rt.clock.now().isoformat(),
+    }
+    r = await admin.get("/api/flows/top/conversations", params=q)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["source"] == "records" and len(body["items"]) == 2
+    assert len({i["key"] for i in body["items"]}) == 2
