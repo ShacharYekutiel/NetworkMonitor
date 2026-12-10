@@ -267,15 +267,30 @@ export async function deleteSources(api: Api, names: string[]): Promise<void> {
 }
 
 /**
- * Poll now and wait for that poll to finish (stats.last_poll.at moves). A poll already running (autopoll at
+ * Poll now and wait for THAT poll to finish (stats.last_poll.at moves). A poll already running (autopoll at
  * start, `queued: false, reason: running`) is waited for and the request repeated.
+ *
+ * `last_poll.at` is the poll's START time with whole-second precision (service.py). Two races follow from
+ * that, both seen in CI (56cd7590: a scheduled poll that listed the bucket before the test's object existed
+ * was taken for the requested one, `too_large` 0):
+ * - a scheduled poll that finished between reading `before` and queueing: `before` is therefore read again
+ *   right before every queue request, so any poll finished by then is already "before";
+ * - the requested poll starting in the same second as the previous one (same `at` string, never seen as
+ *   new): the request is sent only once the second of the previous `at` has passed.
  */
 export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promise<any> {
-  const before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
   const end = Date.now() + timeout;
+  let before: string | null = null;
   let queued = false;
   let queuedAt = 0;
   while (!queued && Date.now() < end) {
+    before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
+    const nextSecond = before ? Date.parse(before) + 1000 : 0;
+    if (Date.now() < nextSecond) {
+      // wait, then read `before` again: a poll may finish meanwhile
+      await new Promise((res) => setTimeout(res, nextSecond - Date.now() + 50));
+      continue;
+    }
     queuedAt = Date.now();
     const r = await raw(api, 'POST', `/api/aws/flowlogs/sources/${id}/poll`);
     expect(r.status, r.text).toBe(202);
@@ -286,11 +301,7 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
     }
   }
   expect(queued, 'poll queued').toBe(true);
-  // wait for THE poll queued above: a scheduled poll that was already running when it was queued (it
-  // started before new objects / events existed) can finish first and change last_poll.at too — so
-  // the finished poll must have started after the request. `last_poll.at` IS the poll's start time
-  // (service.py: `now` taken before the poll, `ms` its duration) — not its end: subtracting `ms` made
-  // any poll slower than ~1 s never match (CI 2ecbc2ee). 1 s slack: `at` has whole-second precision
+  // the requested poll started after the request (1 s slack: `at` is truncated to the second)
   let src: any = null;
   await expect
     .poll(async () => {
