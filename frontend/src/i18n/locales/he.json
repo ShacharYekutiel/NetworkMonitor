@@ -7378,5 +7378,115 @@
         "other": "מקור {{source}}: {{code}} {{n}}"
       }
     }
+  },
+  "awsInventory": {
+    "title": "מלאי AWS",
+    "intro": "חשבונות AWS שהמשאבים שלהם (VPC, רשתות משנה, מכונות ועוד) נקראים למלאי ולמפת הענן. קריאה בלבד מול AWS.",
+    "allRegions": "כל האזורים המופעלים",
+    "health": {
+      "ok": "תקין",
+      "errors": "שגיאות",
+      "never": "טרם רוענן",
+      "running": "מתבצע רענון",
+      "queued": "ממתין בתור",
+      "disabled": "מושבת"
+    },
+    "col": {
+      "name": "שם",
+      "accountId": "Account ID",
+      "regions": "אזורים",
+      "enabled": "מופעל",
+      "lastRefresh": "רענון אחרון",
+      "status": "מצב"
+    },
+    "accounts": {
+      "add": "הוספת חשבון",
+      "empty": "עדיין אין חשבונות AWS. הוסיפו חשבון כדי להתחיל לקרוא את המלאי שלו.",
+      "deleteConfirm": "למחוק את החשבון \"{{name}}\"? המלאי שלו לא ירוענן עוד."
+    },
+    "refresh": {
+      "all": "רענון הכול עכשיו",
+      "now": "רענון עכשיו",
+      "started": "הרענון התחיל.",
+      "notStarted": "אין מה לרענן כרגע (החשבון מושבת או כבר ממתין בתור).",
+      "running": "רענון כבר מתבצע. נסו שוב כשיסתיים.",
+      "inProgress": "מתבצע רענון; המצב מתעדכן כל 10 שניות."
+    },
+    "details": {
+      "truncated": "הרשימה נעצרה במגבלה:"
+    },
+    "accountError": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון AWS אחר ({{account}}, צפוי {{expected}}).",
+      "aws_connection_unconfigured": "חיבור ה-AWS אינו מוגדר. השלימו אותו בחיבורי AWS המשותפים.",
+      "network": "לא ניתן להגיע ל-AWS (שגיאת רשת). בדקו את ה-proxy ואת נקודות הקצה.",
+      "timeout": "AWS לא ענה בזמן.",
+      "other": "הרענון של החשבון הזה נכשל."
+    },
+    "form": {
+      "titleNew": "הוספת חשבון AWS",
+      "titleEdit": "עריכת החשבון \"{{name}}\"",
+      "create": "הוספת חשבון",
+      "accountId": "Account ID",
+      "accountIdHint": "12 ספרות",
+      "name": "שם",
+      "service": "AWS",
+      "regions": "אזורים",
+      "regionsHint": "קודי אזורים מופרדים בפסיקים או בשורות, למשל eu-west-1, us-east-1",
+      "allRegions": "כל האזורים המופעלים",
+      "allRegionsHint": "כל אזור שמופעל בחשבון נקרא; הרשימה אינה בשימוש.",
+      "enabled": "מופעל",
+      "externalIdSet": "מוגדר",
+      "externalIdCleared": "יימחק",
+      "externalIdKeep": "השאירו ריק כדי לשמור על ה-ExternalId הקיים; הקלידו ערך חדש כדי להחליף אותו.",
+      "externalIdHint": "רשות; נדרש רק אם מדיניות האמון של התפקיד דורשת אותו.",
+      "externalIdClear": "מחיקת ה-ExternalId השמור"
+    },
+    "err": {
+      "accountId": "Account ID הוא בדיוק 12 ספרות.",
+      "name": "נדרש שם (1–128 תווים).",
+      "regionsRequired": "הזינו לפחות אזור אחד, או בחרו בכל האזורים המופעלים.",
+      "region": "קוד אזור לא תקין (למשל eu-west-1).",
+      "duplicate": "כבר קיים חשבון עם Account ID זה.",
+      "tagKey": "כל מפתח תגית הוא 1–128 אותיות, ספרות, רווחים או ‎_ . : / = + - @‎.",
+      "tagKeysMax": "לכל היותר {{max}} מפתחות תגית."
+    },
+    "limits": {
+      "title": "מגבלות",
+      "intro": "מגבלות כלליות של מלאי AWS. הגעה למגבלה נרשמת במצב האזור; שום דבר אינו נזרק בשקט.",
+      "range": "טווח {{min}}–{{max}} · ברירת מחדל {{def}}",
+      "zeroUnlimited": "0 = ללא מגבלה",
+      "tagKeys": "מפתחות תגית לשמירה",
+      "tagKeysHint": "מפתח תגית AWS אחד בכל שורה (לכל היותר {{max}}); התגיות האלה נשמרות עם כל משאב."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "מרווח רענון (דקות)",
+        "reason": "באיזו תדירות נקרא כל חשבון מופעל."
+      },
+      "aws_change_retention_days": {
+        "label": "היסטוריית שינויים (ימים)",
+        "reason": "כמה זמן נשמרים השינויים שזוהו."
+      },
+      "aws_deleted_keep_days": {
+        "label": "שמירת משאבים שנמחקו (ימים)",
+        "reason": "כמה זמן משאב שנעלם מ-AWS נשאר מוצג כמחוק."
+      },
+      "aws_inventory_max_pages": {
+        "label": "מקסימום עמודים לקריאה",
+        "reason": "עוצר קריאת רשימה בודדת אחרי מספר עמודים זה (מסומנת כקטועה)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "קריאות במקביל",
+        "reason": "קריאות AWS שרצות בו-זמנית; הקטינו אם AWS מגביל את הקצב."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "גודל משאב מרבי (KB)",
+        "reason": "רשומות משאב גדולות יותר נשמרות מקוצרות."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "עמוד תשובה מרבי (MB)",
+        "reason": "מגן על הזיכרון מפני תשובות AWS גדולות במיוחד."
+      }
+    }
   }
 }

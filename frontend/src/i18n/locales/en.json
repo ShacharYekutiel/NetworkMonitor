@@ -7197,5 +7197,115 @@
         "other": "Source {{source}}: {{code}} {{n}}"
       }
     }
+  },
+  "awsInventory": {
+    "title": "AWS inventory",
+    "intro": "AWS accounts whose resources (VPCs, subnets, instances and more) are read into the inventory and the cloud map. Read-only towards AWS.",
+    "allRegions": "All enabled regions",
+    "health": {
+      "ok": "OK",
+      "errors": "Errors",
+      "never": "Not refreshed yet",
+      "running": "Refreshing",
+      "queued": "Queued",
+      "disabled": "Disabled"
+    },
+    "col": {
+      "name": "Name",
+      "accountId": "Account ID",
+      "regions": "Regions",
+      "enabled": "Enabled",
+      "lastRefresh": "Last refresh",
+      "status": "Status"
+    },
+    "accounts": {
+      "add": "Add account",
+      "empty": "No AWS accounts yet. Add an account to start reading its inventory.",
+      "deleteConfirm": "Delete the account \"{{name}}\"? Its inventory is no longer refreshed."
+    },
+    "refresh": {
+      "all": "Refresh all now",
+      "now": "Refresh now",
+      "started": "Refresh started.",
+      "notStarted": "Nothing to refresh right now (the account is disabled or already queued).",
+      "running": "A refresh is already running. Try again when it has finished.",
+      "inProgress": "A refresh is in progress; the status updates every 10 seconds."
+    },
+    "details": {
+      "truncated": "Listing stopped at a limit:"
+    },
+    "accountError": {
+      "account_mismatch": "The credentials belong to another AWS account ({{account}}, expected {{expected}}).",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "timeout": "AWS did not answer in time.",
+      "other": "The refresh of this account failed."
+    },
+    "form": {
+      "titleNew": "Add AWS account",
+      "titleEdit": "Edit account \"{{name}}\"",
+      "create": "Add account",
+      "accountId": "Account ID",
+      "accountIdHint": "12 digits",
+      "name": "Name",
+      "service": "AWS",
+      "regions": "Regions",
+      "regionsHint": "Region codes separated by commas or lines, e.g. eu-west-1, us-east-1",
+      "allRegions": "All enabled regions",
+      "allRegionsHint": "Every region enabled in the account is read; the list is ignored.",
+      "enabled": "Enabled",
+      "externalIdSet": "Set",
+      "externalIdCleared": "Will be cleared",
+      "externalIdKeep": "Leave empty to keep the stored ExternalId; type a new one to replace it.",
+      "externalIdHint": "Optional; required only if the role's trust policy asks for it.",
+      "externalIdClear": "Clear the stored ExternalId"
+    },
+    "err": {
+      "accountId": "An Account ID is exactly 12 digits.",
+      "name": "Name is required (1–128 characters).",
+      "regionsRequired": "Enter at least one region, or choose All enabled regions.",
+      "region": "Not a valid region code (e.g. eu-west-1).",
+      "duplicate": "An account with this Account ID already exists.",
+      "tagKey": "Each tag key is 1–128 letters, digits, spaces or _ . : / = + - @.",
+      "tagKeysMax": "At most {{max}} tag keys."
+    },
+    "limits": {
+      "title": "Limits",
+      "intro": "Global limits of the AWS inventory. Reaching one is recorded in the region's status; nothing is dropped silently.",
+      "range": "Range {{min}}–{{max}} · default {{def}}",
+      "zeroUnlimited": "0 = no limit",
+      "tagKeys": "Tag keys to keep",
+      "tagKeysHint": "One AWS tag key per line (at most {{max}}); these tags are stored with each resource."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "Refresh interval (minutes)",
+        "reason": "How often each enabled account is read."
+      },
+      "aws_change_retention_days": {
+        "label": "Change history (days)",
+        "reason": "How long detected changes are kept."
+      },
+      "aws_deleted_keep_days": {
+        "label": "Keep deleted resources (days)",
+        "reason": "How long a resource that disappeared from AWS stays visible as deleted."
+      },
+      "aws_inventory_max_pages": {
+        "label": "Max pages per call",
+        "reason": "Stops a single listing call after this many pages (marked as truncated)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "Parallel calls",
+        "reason": "AWS calls run at the same time; lower it if AWS throttles."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "Max resource size (KB)",
+        "reason": "Larger resource records are stored trimmed."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "Max response page (MB)",
+        "reason": "Protects memory from unusually large AWS responses."
+      }
+    }
   }
 }
