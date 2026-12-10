@@ -542,9 +542,20 @@ async def top_conversations(
         )
         items.append(
             {
+                # unique per row: the exporter is part of the GROUP BY (two VPCs can share an
+                # if_index and a 5-tuple); opaque to the client
                 "key": "|".join(
                     str(x)
-                    for x in (r.in_if, r.out_if, r.src, r.dst, r.protocol, r.src_port, r.dst_port)
+                    for x in (
+                        r.exporter_id,
+                        r.in_if,
+                        r.out_if,
+                        r.src,
+                        r.dst,
+                        r.protocol,
+                        r.src_port,
+                        r.dst_port,
+                    )
                 ),
                 "label": f"{r.src} → {r.dst} {svc}",
                 "src_ip": r.src,
