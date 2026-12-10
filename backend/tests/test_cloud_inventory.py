@@ -332,17 +332,67 @@ async def test_purge_keeps_recent_and_drops_old(rt: Runtime, lab: Any) -> None:
     from datetime import timedelta
 
     async with rt.sessionmaker() as s:
-        await inv.purge(s, now + timedelta(days=inv.DELETED_KEEP_DAYS - 1), 180)
+        await inv.purge(s, now + timedelta(days=29), 180, 30)
         await s.commit()
     assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 3}]
     async with rt.sessionmaker() as s:
-        await inv.purge(s, now + timedelta(days=inv.DELETED_KEEP_DAYS + 1), 180)
+        await inv.purge(s, now + timedelta(days=31), 180, 30)
         await s.commit()
     assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 0}]
     assert ("eni", "eni-1") not in await _live(rt)
     n_changes = (await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes"))[0]["n"]
     assert n_changes >= 1
     async with rt.sessionmaker() as s:
-        await inv.purge(s, now + timedelta(days=181), 180)
+        await inv.purge(s, now + timedelta(days=181), 180, 30)
         await s.commit()
     assert await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes") == [{"n": 0}]
+
+
+@requires_db
+async def test_tag_keys_setting_stores_only_the_listed_tags(rt: Runtime, lab: Any) -> None:
+    c, fake, acct = lab
+    fake.world(REGION)["vpc"][0]["tagSet"] = [
+        {"key": "Name", "value": "prod"},
+        {"key": "env", "value": "production"},
+        {"key": "owner", "value": "someone@example.com"},
+    ]
+    await rt.cloud.refresh_account(acct["id"])
+    assert "tags" not in (await _live(rt))[("vpc", "vpc-1")]["data"]  # default: none
+    r = await c.put("/api/settings", json={"aws_inventory_tag_keys": ["env", "env"]})
+    assert r.status_code == 200, r.text
+    assert (await c.get("/api/settings")).json()["aws_inventory_tag_keys"] == ["env"]
+    await rt.cloud.refresh_account(acct["id"])
+    assert (await _live(rt))[("vpc", "vpc-1")]["data"]["tags"] == {"env": "production"}
+    r = await c.put("/api/settings", json={"aws_inventory_tag_keys": []})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"aws_inventory_tag_keys": ["bad\nkey"]},
+        {"aws_inventory_tag_keys": [""]},
+        {"aws_inventory_tag_keys": ["k" * 129]},
+        {"aws_inventory_tag_keys": [f"k{i}" for i in range(51)]},
+        {"aws_deleted_keep_days": 0},
+        {"aws_deleted_keep_days": True},
+    ],
+)
+@requires_db
+async def test_settings_validation(admin: httpx.AsyncClient, body: dict[str, Any]) -> None:
+    r = await admin.put("/api/settings", json=body)
+    assert r.status_code == 422, r.text
+
+
+@requires_db
+async def test_deleted_keep_days_setting(admin: httpx.AsyncClient) -> None:
+    keys = ["aws:cloudformation:stack-name", "Cost Center"]
+    body = {"aws_deleted_keep_days": 1, "aws_inventory_tag_keys": keys}
+    r = await admin.put("/api/settings", json=body)
+    assert r.status_code == 200, r.text
+    got = (await admin.get("/api/settings")).json()
+    assert got["aws_deleted_keep_days"] == 1
+    assert got["aws_inventory_tag_keys"] == keys
+    body = {"aws_deleted_keep_days": 30, "aws_inventory_tag_keys": []}
+    r = await admin.put("/api/settings", json=body)
+    assert r.status_code == 200, r.text

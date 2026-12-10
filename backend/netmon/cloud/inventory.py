@@ -63,7 +63,6 @@ DEPENDS: dict[str, tuple[str, ...]] = {
     "security_group": ("sg_rule",),
 }
 TICK_S = 30.0
-DELETED_KEEP_DAYS = 30  # deleted rows stay resolvable this long (lookup § deleted_at)
 
 Send = Callable[[str, dict[str, str]], Awaitable[tuple[int, bytes]]]
 
@@ -300,11 +299,12 @@ async def apply_plan(
         )
 
 
-async def purge(session: Any, now: datetime, retention_days: int) -> None:
-    """Deleted rows past their keep time, and change records past the retention setting."""
+async def purge(session: Any, now: datetime, retention_days: int, deleted_keep_days: int) -> None:
+    """Deleted rows past `aws_deleted_keep_days`, change records past
+    `aws_change_retention_days`."""
     await session.execute(
         text("DELETE FROM aws_resources WHERE deleted_at IS NOT NULL AND deleted_at < :t"),
-        {"t": now - timedelta(days=DELETED_KEEP_DAYS)},
+        {"t": now - timedelta(days=deleted_keep_days)},
     )
     await session.execute(
         text("DELETE FROM aws_ip_index i WHERE NOT EXISTS (SELECT 1 FROM aws_resources r "
@@ -405,7 +405,7 @@ class InventoryCollector:
         self.http.clear()
 
     # ------------------------------------------------------------ settings
-    async def limits(self, session: Any) -> tuple[Limits, int, int]:
+    async def limits(self, session: Any) -> tuple[Limits, int, tuple[int, int]]:
         from netmon.services import settings as settings_svc
 
         async def num(k: str) -> int:
@@ -416,8 +416,10 @@ class InventoryCollector:
             concurrency=max(1, await num("aws_inventory_concurrency")),
             max_row_kb=await num("aws_inventory_max_row_kb"),
             max_page_mb=await num("aws_inventory_max_page_mb"),
+            tag_keys=tuple(await settings_svc.get(session, "aws_inventory_tag_keys") or ()),
         )
-        return lim, await num("aws_inventory_interval_min"), await num("aws_change_retention_days")
+        keep = (await num("aws_change_retention_days"), await num("aws_deleted_keep_days"))
+        return lim, await num("aws_inventory_interval_min"), keep
 
     # ------------------------------------------------------------ loop
     async def _loop(self) -> None:
@@ -439,7 +441,7 @@ class InventoryCollector:
         now = self.rt.clock.now()
         async with self.rt.sessionmaker() as s:
             rows = await accts.list_rows(s)
-            _, interval_min, retention = await self.limits(s)
+            _, interval_min, (retention, deleted_keep) = await self.limits(s)
         due: list[int] = [i for i in sorted(self.requested) if any(r["id"] == i for r in rows)]
         for r in rows:
             if not r["enabled"] or r["id"] in due or not self.autorun:
@@ -455,7 +457,7 @@ class InventoryCollector:
         if time.monotonic() - self.last_purge >= 3600:
             self.last_purge = time.monotonic()
             async with self.rt.sessionmaker() as s:
-                await purge(s, self.rt.clock.now(), retention)
+                await purge(s, self.rt.clock.now(), retention, deleted_keep)
                 await s.commit()
 
     # ------------------------------------------------------------ one account
