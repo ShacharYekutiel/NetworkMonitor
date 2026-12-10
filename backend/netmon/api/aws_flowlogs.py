@@ -348,7 +348,10 @@ async def patch_source(
     if (needs or used) and body.test_id:
         rt.aws.tests.consume(body.test_id)
     svc = _svc(rt)
-    if svc is not None and (reset_s3 or reset_cwl or not src["enabled"]):
+    access_moved = src.get("connection_id") != before.get("connection_id") or src.get(
+        "access"
+    ) != before.get("access")
+    if svc is not None and (reset_s3 or reset_cwl or not src["enabled"] or access_moved):
         svc.forget(sid)
     return await _out(session, after)
 

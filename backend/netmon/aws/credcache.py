@@ -266,6 +266,23 @@ class CredentialCache:
         self.bases.pop((base.conn_id, base.conn_hash), None)
         self._spawn(self._close_later(base.http))
 
+    def forget_consumers(self, prefix: str) -> None:
+        """A consumer is gone (a deleted / disabled flow-log source, the feature OFF): its entry
+        leaves `by_consumer` — so it is no longer listed in the connection's `chains` — and its
+        chain is dropped when no other consumer uses it. `prefix` is a consumer name, or a name
+        prefix ending in ':' (e.g. "flowlog:" for every flow-log source)."""
+        names = [
+            c for c in self.by_consumer
+            if c == prefix or (prefix.endswith(":") and c.startswith(prefix))
+        ]  # fmt: skip
+        for name in names:
+            ch = self.by_consumer.pop(name)
+            if any(other is ch for other in self.by_consumer.values()):
+                continue
+            if self.chains.get(ch.key) is ch:
+                self.chains.pop(ch.key)
+            self._drop_base_if_unused(ch.base)
+
     def invalidate(self, conn_id: int | None = None) -> None:
         """Drop the chains of a connection (all when None): the next use builds new ones."""
         for key in [
@@ -341,6 +358,9 @@ class AwsRuntime:
 
     def invalidate(self, conn_id: int | None = None) -> None:
         self.cache.invalidate(conn_id)
+
+    def forget_consumers(self, prefix: str) -> None:
+        self.cache.forget_consumers(prefix)
 
     async def aclose(self) -> None:
         await self.cache.aclose()
