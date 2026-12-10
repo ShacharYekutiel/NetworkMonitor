@@ -28,7 +28,7 @@ export function CloudChangesView() {
   return (
     <div className="grid min-w-0 gap-4" data-testid="cloud-changes">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,14rem)]">
-        <Field label={t('cloud.filter.kind')}>
+        <Field label={t('cloud.filter.kind')} help="help.cloud.kind">
           <Select
             value={kind}
             data-testid="chg-kind"

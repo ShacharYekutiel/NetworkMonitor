@@ -12,6 +12,7 @@ import { AuthProvider } from '../hooks/auth';
 import { ThemeProvider } from '../hooks/theme';
 import { AppRoutes } from '../router';
 import { adminUser, mockFetch, type Call, type Route } from '../test/v13';
+import { expectEveryFieldHasHelp } from '../test/help';
 import type {
   AwsResource,
   AwsResourceDetail,
@@ -481,5 +482,21 @@ describe('[1.10] /cloud Changes', () => {
     await within(view).findByText('net-7');
     expect(within(view).queryByText('net-10')).toBeNull();
     expect(cloudCalls(calls).some((c) => c.url.includes('kind=deleted'))).toBe(true);
+  });
+});
+
+describe('[help] /cloud: every filter has its (i) help', () => {
+  it('Map (account, region, VPC), Resources (type, search, include deleted), Changes (kind)', async () => {
+    mount('/cloud', { on: true });
+    const map = await screen.findByTestId('cloud-map');
+    expect(expectEveryFieldHasHelp(map)).toEqual({ fields: 3, covered: 3 });
+    cleanup();
+    mount('/cloud?tab=resources', { on: true });
+    const resources = await screen.findByTestId('cloud-resources');
+    expect(expectEveryFieldHasHelp(resources)).toEqual({ fields: 3, covered: 3 });
+    cleanup();
+    mount('/cloud?tab=changes', { on: true });
+    const changes = await screen.findByTestId('cloud-changes');
+    expect(expectEveryFieldHasHelp(changes)).toEqual({ fields: 1, covered: 1 });
   });
 });

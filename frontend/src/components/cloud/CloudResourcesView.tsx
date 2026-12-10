@@ -59,7 +59,7 @@ export function CloudResourcesView({ onOpen }: { onOpen: (id: number) => void })
   return (
     <div className="grid min-w-0 gap-4" data-testid="cloud-resources">
       <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]">
-        <Field label={t('cloud.filter.type')}>
+        <Field label={t('cloud.filter.type')} help="help.cloud.type">
           <Select
             value={type}
             data-testid="res-type"
@@ -76,7 +76,7 @@ export function CloudResourcesView({ onOpen }: { onOpen: (id: number) => void })
             ))}
           </Select>
         </Field>
-        <Field label={t('cloud.filter.search')}>
+        <Field label={t('cloud.filter.search')} help="help.cloud.search">
           <Input
             type="search"
             value={text}
@@ -88,6 +88,7 @@ export function CloudResourcesView({ onOpen }: { onOpen: (id: number) => void })
         <div className="pb-2">
           <Checkbox
             label={t('cloud.filter.includeDeleted')}
+            help="help.cloud.includeDeleted"
             checked={includeDeleted}
             onChange={(v) => {
               setIncludeDeleted(v);

@@ -7,6 +7,7 @@ import { adminUser, authRoutes, Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
 import { AwsTab } from './AwsTab';
 import { AwsInventoryCard, inventoryBusy } from './AwsInventoryCard';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -405,5 +406,26 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
     fireEvent.submit(limits);
     await new Promise((res) => setTimeout(res, 50));
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+});
+
+describe('[help] AWS inventory card: the limits have their (i) help', () => {
+  it('every limit and the tag keys', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap auth>
+        <HelpOn>
+          <AwsInventoryCard settings={settings()} />
+        </HelpOn>
+      </Wrap>,
+    );
+    const limits = await screen.findByTestId('inv-limits');
+    // 7 limits + the tag keys
+    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 8, covered: 8 });
+    // the placeholders come from INVENTORY_LIMITS / TAG_KEYS_MAX
+    const text = (k: string) =>
+      document.querySelector(`[data-help-text="help.awsInventory.${k}"]`)?.textContent ?? '';
+    expect(text('aws_inventory_interval_min')).toContain('Default 15, 5–1,440');
+    expect(text('aws_inventory_tag_keys')).toContain('at most 50');
   });
 });

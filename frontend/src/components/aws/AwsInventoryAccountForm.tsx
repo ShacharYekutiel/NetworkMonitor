@@ -30,6 +30,7 @@ import {
   cx,
 } from '../ui';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
+import { useHelpFieldId } from '../HelpTip';
 
 function ErrText({ children, field }: { children: ReactNode; field: string }) {
   return (
@@ -56,6 +57,7 @@ function ExternalIdWriteOnly({
   onClear: (v: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const fieldId = useHelpFieldId();
   const gen = useMutation({
     mutationFn: endpoints4.externalId,
     onSuccess: (r) => {
@@ -81,6 +83,7 @@ function ExternalIdWriteOnly({
             )}
           </>
         }
+        help={{ key: 'help.awsInventory.externalId', fieldId }}
         hint={
           err ??
           (isSet ? t('awsInventory.form.externalIdKeep') : t('awsInventory.form.externalIdHint'))
@@ -88,6 +91,7 @@ function ExternalIdWriteOnly({
       >
         <div className="flex gap-2">
           <Input
+            id={fieldId}
             value={value}
             onChange={(e) => onValue(e.target.value)}
             disabled={clear}
@@ -113,6 +117,7 @@ function ExternalIdWriteOnly({
       {isSet && (
         <Checkbox
           label={t('awsInventory.form.externalIdClear')}
+          help="help.awsInventory.externalIdClear"
           checked={clear}
           onChange={(v) => {
             onClear(v);
@@ -228,6 +233,7 @@ export function AwsInventoryAccountForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field
             label={t('awsInventory.form.accountId')}
+            help="help.awsInventory.accountId"
             required
             hint={accountIdErr ?? t('awsInventory.form.accountIdHint')}
           >
@@ -244,6 +250,7 @@ export function AwsInventoryAccountForm({
           </Field>
           <Field
             label={t('awsInventory.form.name')}
+            help="help.awsInventory.name"
             required
             hint={serverErr('name') ?? clientErr('name')}
           >
@@ -293,11 +300,13 @@ export function AwsInventoryAccountForm({
         <div className="space-y-2">
           <Checkbox
             label={t('awsInventory.form.allRegions')}
+            help="help.awsInventory.allRegions"
             checked={f.all_regions}
             onChange={(v) => set('all_regions', v)}
           />
           <Field
             label={t('awsInventory.form.regions')}
+            help="help.awsInventory.regions"
             required={!f.all_regions}
             hint={
               serverErr('regions') ??
@@ -326,6 +335,7 @@ export function AwsInventoryAccountForm({
             checked={f.enabled}
             onChange={(v) => set('enabled', v)}
             label={t('awsInventory.form.enabled')}
+            help="help.awsInventory.enabled"
           />
           <span className="text-sm">{t('awsInventory.form.enabled')}</span>
         </div>

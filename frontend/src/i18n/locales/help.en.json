@@ -211,6 +211,32 @@
     "region": "The region whose flow logs are listed (read-only, DescribeFlowLogs). Empty: the connection's region.",
     "destination": "List only the flow logs published to S3, only those published to CloudWatch Logs, or both (the default)."
   },
+  "awsInventory": {
+    "accountId": "The 12-digit id of the AWS account to inventory. NetworkMonitor is read-only toward AWS: only Describe* calls and sts:GetCallerIdentity.",
+    "name": "A name of your choice for this account; the cloud map and its account filter show it. Required.",
+    "externalId": "The value sts:AssumeRole sends; put the same value into the target role's trust policy (sts:ExternalId). Write-only: it is never shown again, and leaving the field empty keeps the stored one. Generate creates a random one.",
+    "externalIdClear": "Removes the stored ExternalId when you save; leave it unchecked to keep it.",
+    "allRegions": "Read every region enabled in the account: NetworkMonitor asks AWS (DescribeRegions) at each refresh, so a newly enabled region is picked up by itself.",
+    "regions": "The regions read for this account, comma or space separated, for example eu-west-1. Not used while All enabled regions is checked.",
+    "enabled": "Only enabled accounts are read from AWS. Turn it off to pause this account without deleting it.",
+    "aws_inventory_interval_min": "Minutes between two refreshes of each account; a failed or truncated call never deletes anything. Default {{default}}, {{min}}–{{max}}.",
+    "aws_change_retention_days": "Days the record of created, changed and deleted resources (the Changes tab of the cloud map) is kept. Default {{default}}, {{min}}–{{max}}.",
+    "aws_deleted_keep_days": "Days a deleted resource stays known, so older flows still show its name. Default {{default}}, {{min}}–{{max}}.",
+    "aws_inventory_max_pages": "Pages read from one AWS list call before the listing is marked truncated. Default {{default}}, up to {{max}}; 0 = no limit.",
+    "aws_inventory_concurrency": "AWS API calls made at the same time for one account. Default {{default}}, {{min}}–{{max}}.",
+    "aws_inventory_max_row_kb": "The largest stored detail of one resource, in KB; longer lists are shortened and marked truncated. Default {{default}}, up to {{max}}; 0 = no limit.",
+    "aws_inventory_max_page_mb": "The largest answer accepted from one AWS call, in MB. Default {{default}}, up to {{max}}; 0 = no limit.",
+    "aws_inventory_tag_keys": "AWS tag keys stored besides Name, one per line, at most {{max}}. No other tag is ever stored."
+  },
+  "cloud": {
+    "account": "Show only the resources of this inventory account (Settings → AWS → AWS inventory). All accounts: every account.",
+    "region": "Show only this region; the list holds the regions of the chosen account.",
+    "vpc": "Show only this VPC and what is inside it; the list follows the chosen account and region.",
+    "type": "List only one kind of resource, for example subnets or security groups.",
+    "search": "Finds the resources whose name, AWS id or CIDR contains this text.",
+    "includeDeleted": "Also list resources already deleted in AWS that are still kept (Keep deleted resources in the inventory limits); they are marked deleted.",
+    "kind": "Show only the creations, updates or deletions seen between two refreshes. They are kept as long as Change history in the inventory limits sets."
+  },
   "group": {
     "name": "The group's name in the tree, the maps and the notifications. Required.",
     "parent": "The group this group sits in. Its settings that are set to Inherit (credentials, dependency, noise protection, grouping) come from there; empty puts it at the top level.",

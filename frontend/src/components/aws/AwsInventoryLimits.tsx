@@ -72,6 +72,7 @@ export function AwsInventoryLimits({ settings }: { settings: Settings }) {
           <Field
             key={d.key}
             label={t(`awsInventory.limit.${d.key}.label`)}
+            help={`help.awsInventory.${d.key}`}
             hint={
               <>
                 <span className={cx('block', bad[d.key] && 'text-status-down')}>
@@ -102,6 +103,7 @@ export function AwsInventoryLimits({ settings }: { settings: Settings }) {
       </div>
       <Field
         label={t('awsInventory.limits.tagKeys')}
+        help="help.awsInventory.aws_inventory_tag_keys"
         hint={
           tagErr ? (
             <span className="text-status-down" data-error="tag_keys">

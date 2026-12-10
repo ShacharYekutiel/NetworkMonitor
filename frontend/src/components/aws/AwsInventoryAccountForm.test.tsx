@@ -5,6 +5,7 @@ import type { CloudAccount } from '../../api/typesAwsInventory';
 import { Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
 import { AwsInventoryAccountForm } from './AwsInventoryAccountForm';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -248,5 +249,51 @@ describe('[1.10] AWS inventory account form', () => {
         'data-error',
       ),
     ).toBe('account_id');
+  });
+});
+
+describe('[help] AwsInventoryAccountForm: every field has its (i) help', () => {
+  it('edit, with a role hop and a stored ExternalId (Clear shown)', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <HelpOn>
+          <AwsInventoryAccountForm account={stored} onClose={() => undefined} onSaved={vi.fn()} />
+        </HelpOn>
+      </Wrap>,
+    );
+    await connectionsLoaded();
+    expect(screen.getByTestId('inv-external-id')).toBeTruthy();
+    // account id, name, connection, access mode (radios), role ARN, ExternalId, Clear, all regions,
+    // regions, enabled
+    const r = expectEveryFieldHasHelp(form());
+    expect(r.covered).toBe(r.fields);
+    for (const k of [
+      'accountId',
+      'name',
+      'externalId',
+      'externalIdClear',
+      'allRegions',
+      'regions',
+      'enabled',
+    ])
+      expect(form().querySelector(`[data-helptip="help.awsInventory.${k}"]`), k).toBeTruthy();
+    // the access block keeps its own shared help (not duplicated)
+    expect(form().querySelector('[data-helptip="help.awsAccess.connection"]')).toBeTruthy();
+    expect(form().querySelector('[data-helptip="help.awsAccess.mode"]')).toBeTruthy();
+  });
+
+  it('new account, no role hop', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <HelpOn>
+          <AwsInventoryAccountForm account={null} onClose={() => undefined} onSaved={vi.fn()} />
+        </HelpOn>
+      </Wrap>,
+    );
+    await connectionsLoaded();
+    const r = expectEveryFieldHasHelp(form());
+    expect(r.covered).toBe(r.fields);
   });
 });

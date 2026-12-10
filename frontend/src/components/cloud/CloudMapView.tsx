@@ -69,7 +69,7 @@ export function CloudMapView({ onOpen }: { onOpen: (resourceId: number) => void 
   return (
     <div className="grid min-w-0 gap-4" data-testid="cloud-map">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Field label={t('cloud.filter.account')}>
+        <Field label={t('cloud.filter.account')} help="help.cloud.account">
           <Select
             value={accountId}
             data-testid="map-account"
@@ -87,7 +87,7 @@ export function CloudMapView({ onOpen }: { onOpen: (resourceId: number) => void 
             ))}
           </Select>
         </Field>
-        <Field label={t('cloud.filter.region')}>
+        <Field label={t('cloud.filter.region')} help="help.cloud.region">
           <Select
             value={region}
             data-testid="map-region"
@@ -104,7 +104,7 @@ export function CloudMapView({ onOpen }: { onOpen: (resourceId: number) => void 
             ))}
           </Select>
         </Field>
-        <Field label="VPC">
+        <Field label="VPC" help="help.cloud.vpc">
           <Select value={vpcId} data-testid="map-vpc" onChange={(e) => setVpcId(e.target.value)}>
             <option value="">{t('cloud.filter.allVpcs')}</option>
             {(vpcs.data?.items ?? []).map((v) => (
