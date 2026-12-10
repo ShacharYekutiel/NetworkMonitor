@@ -90,8 +90,6 @@ FEATURES: tuple[str, ...] = (
     "infra_mgmt_cmdlets",
     # [1.10] AWS inventory and the cloud map (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md)
     "aws_inventory",
-    # [idea-S4] the connection health page (read only; services/connhealth.py)
-    "connection_health",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
 # tests count `FEATURES` without these, so neither line's additions break the other's count.
@@ -105,7 +103,6 @@ INFRA_FEATURES: tuple[str, ...] = (
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] not an area (NON_AREA_FEATURES); needs infra_applications
     "aws_inventory",  # [1.10] not a template area (NON_AREA_FEATURES)
-    "connection_health",  # [idea-S4] not a template area (NON_AREA_FEATURES)
 )
 # [infra-S6] a feature that runs only while another is ON: stored ON with that one OFF it is
 # "inactive" (nothing runs; the setting is kept and comes back with the other one)
@@ -124,7 +121,7 @@ def dependents_of(feature: str, values: Any) -> list[str]:
 # [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
 # [infra-S6] explicit exclusion: an area appended later is never dropped silently
 NON_AREA_FEATURES: tuple[str, ...] = (
-    "dashboards", "user_teams", "infra_mgmt_cmdlets", "aws_inventory", "connection_health",
+    "dashboards", "user_teams", "infra_mgmt_cmdlets", "aws_inventory",
 )  # fmt: skip
 INFRA_AREA_FEATURES: tuple[str, ...] = tuple(
     f for f in INFRA_FEATURES if f not in NON_AREA_FEATURES

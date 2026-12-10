@@ -15,8 +15,6 @@ export const INFRA_FEATURE_NAMES = [
   'infra_mgmt_cmdlets',
   // [1.10] AWS inventory and the cloud map (read-only towards AWS; docs/dev/aws-inventory-1.10.md)
   'aws_inventory',
-  // [idea-S4] the connection health page (read only)
-  'connection_health',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 

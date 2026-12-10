@@ -3,7 +3,7 @@ import { NavLink, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/auth';
 import { useFeatures } from '../../hooks/features';
-import { useInfraFeature } from '../../hooks/infraFeatures';
+import { useInfraAreasOn, useInfraFeature } from '../../hooks/infraFeatures';
 import { activeMenuKey, menuSections, type MenuIconKey, type MenuTab } from '../../lib/menu';
 import {
   AuditIcon,
@@ -101,7 +101,8 @@ export function MenuPanel({
   const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
   const servers = useInfraFeature('infra_servers').on; // [infra-S3]
   const cloud = useInfraFeature('aws_inventory').on; // [1.10]
-  const connHealth = useInfraFeature('connection_health').on; // [idea-S4]
+  // [idea-S4] no toggle of its own: while an infra area or the AWS inventory is ON
+  const connHealth = useInfraAreasOn() || cloud;
   const sections = menuSections({ isAdmin, features, dashboards, vms, servers, cloud, connHealth });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);

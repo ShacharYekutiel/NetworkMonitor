@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from './api/endpoints';
 import { infraFeatureOn } from './hooks/infraFeatures';
+import { INFRA_AREAS } from './api/infra'; // [idea-S4]
 import { Layout } from './components/Layout';
 import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
@@ -86,14 +87,19 @@ function CloudRoute() {
   return <NotFound />;
 }
 
-/** [idea-S4] `/connection-health` exists only while `connection_health` is ON (as `/cloud`). */
+/**
+ * [idea-S4] `/connection-health` exists only while an infra area or the AWS inventory is ON (no toggle
+ * of its own, as Find across the system); otherwise it is an unknown path like `/cloud` while OFF.
+ */
 function ConnHealthRoute() {
   const q = useQuery({
     queryKey: qk.publicSettings,
     queryFn: endpoints.publicSettings,
     staleTime: 60_000,
   });
-  if (infraFeatureOn(q.data?.features, 'connection_health')) return <ConnectionHealthPage />;
+  const f = q.data?.features;
+  const on = INFRA_AREAS.some((a) => infraFeatureOn(f, a)) || infraFeatureOn(f, 'aws_inventory');
+  if (on) return <ConnectionHealthPage />;
   if (q.isPending) return <Loading />;
   return <NotFound />;
 }

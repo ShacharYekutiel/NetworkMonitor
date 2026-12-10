@@ -178,6 +178,7 @@ function Infra({ rows }: { rows: ChInfra[] }) {
           ti('connHealth.col.lastAttempt'),
           ti('connHealth.col.error'),
           ti('connHealth.col.credential'),
+          ti('connHealth.col.passwordExpiry'),
         ]}
       >
         {rows.map((r) => (
@@ -221,6 +222,10 @@ function Infra({ rows }: { rows: ChInfra[] }) {
               ) : (
                 '—'
               )}
+            </td>
+            <td className={cx(td, 'text-ink-muted')} data-testid="ch-pw-expiry">
+              {/* never known to NetworkMonitor (password_expires_at is null): shown, not blank */}
+              {r.password_expires_at ?? ti('connHealth.unknown')}
             </td>
           </tr>
         ))}

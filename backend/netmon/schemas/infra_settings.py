@@ -76,7 +76,6 @@ class InfraSettingsPut(BaseModel):
     feature_infra_applications_enabled: bool | None = None
     feature_infra_mgmt_cmdlets_enabled: bool | None = None  # [infra-S6] option B
     feature_aws_inventory_enabled: bool | None = None  # [1.10] AWS inventory
-    feature_connection_health_enabled: bool | None = None  # [idea-S4] connection health page
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)

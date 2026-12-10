@@ -529,8 +529,7 @@
       "infra_hardware": "Server hardware",
       "infra_applications": "Applications",
       "infra_mgmt_cmdlets": "Exchange management cmdlets",
-      "aws_inventory": "AWS inventory",
-      "connection_health": "Connection health"
+      "aws_inventory": "AWS inventory"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
@@ -541,8 +540,7 @@
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues.",
-      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept.",
-      "connection_health": "One page with the state of every connection to the outside: AWS connections and accounts, vCenter, NetApp, WinRM, SQL Server, LDAP and the other collectors, with the last Test, the last success, the error, a paused credential and a certificate's expiry where it is known. Read only. Off: the page and its menu entry are gone."
+      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
@@ -3136,7 +3134,8 @@
       "device": "Device",
       "until": "Paused until",
       "targets": "Failed targets",
-      "lastRefresh": "Last refresh"
+      "lastRefresh": "Last refresh",
+      "passwordExpiry": "Password expiry"
     },
     "certDays_one": "expires in {{count}} day",
     "certDays_other": "expires in {{count}} days",
@@ -3155,6 +3154,7 @@
       "db": "SQL Server",
       "ldap": "LDAP",
       "psrp": "Exchange PowerShell"
-    }
+    },
+    "unknown": "Unknown"
   }
 }

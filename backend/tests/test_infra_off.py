@@ -95,7 +95,6 @@ NEW_FEATURES = (
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B
     "aws_inventory",  # [1.10] AWS inventory
-    "connection_health",  # [idea-S4] connection health page
     "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.

@@ -128,6 +128,7 @@ describe('[idea-S4] connection health page', () => {
     expect(within(win).getByText('2 failed sign-ins')).toBeInTheDocument();
     expect(within(win).getByText('Access is denied')).toBeInTheDocument();
     expect(within(win).getByRole('link', { name: 'srv2' })).toHaveAttribute('href', '/devices/7');
+    expect(within(win).getByTestId('ch-pw-expiry')).toHaveTextContent('Unknown');
     const vc = screen.getByTestId('ch-infra-8-vsphere');
     expect(within(vc).getByText('Paused')).toBeInTheDocument();
     expect(within(vc).getByText('manual')).toBeInTheDocument();
@@ -165,7 +166,7 @@ describe('[idea-S4] connection health page', () => {
     expect(screen.getAllByText('בריאות החיבורים').length).toBeGreaterThan(0);
   });
 
-  it('the menu entry only while connection_health is ON', () => {
+  it('the menu entry only while an infra area or the AWS inventory is ON (no toggle of its own)', () => {
     const keys = (on: boolean) =>
       menuSections({ isAdmin: false, features: {}, connHealth: on }).flatMap((s) =>
         s.items.map((i) => i.key),

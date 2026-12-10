@@ -52,7 +52,7 @@ type Ctx = {
   servers?: boolean;
   /** [1.10] the `aws_inventory` toggle: the AWS cloud map */
   cloud?: boolean;
-  /** [idea-S4] the `connection_health` toggle: the connection health page */
+  /** [idea-S4] the connection health page: an infra area or the AWS inventory is ON */
   connHealth?: boolean;
 };
 

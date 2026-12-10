@@ -1,6 +1,7 @@
-"""[idea-S4] Connection health (`GET /api/connection-health`, feature `connection_health` OFF by
-default): read only from what is stored; one `health` per row; each part only while its own feature
-is ON; the credential named by its profile (or "manual"); paused credentials; no secret."""
+"""[idea-S4] Connection health (`GET /api/connection-health`; no toggle of its own: on while an
+infra area or aws_inventory is ON, 409 otherwise like the other gated routes): read only from what
+is stored; one `health` per row; each part only while its own feature is ON; the credential named
+by its profile (or "manual"); paused credentials; no secret."""
 
 from __future__ import annotations
 
@@ -22,20 +23,22 @@ PW = "health-pw-for-tests-only"  # test credential, never a real one
 
 @pytest.fixture
 async def health(rt: Runtime) -> AsyncIterator[None]:
-    rt.features.values["connection_health"] = True
+    rt.features.values["aws_inventory"] = True  # one of the features that turn the page on
     try:
         yield
     finally:
-        for f in ("connection_health", "infra_servers", "aws_inventory"):
+        for f in ("infra_servers", "aws_inventory"):
             rt.features.values.pop(f, None)
 
 
 async def test_off_is_409(rt: Runtime, viewer: httpx.AsyncClient) -> None:
-    rt.features.values.pop("connection_health", None)
+    for f in ("infra_servers", "aws_inventory"):
+        rt.features.values.pop(f, None)
     r = await viewer.get(URL)
-    assert r.status_code == 409 and r.json()["error"]["details"] == [
-        {"feature": "connection_health"}
-    ]
+    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    # the same answer as Find across the system (the other route on these features)
+    other = await viewer.get("/api/search/objects", params={"q": "web"})
+    assert r.json()["error"]["details"] == other.json()["error"]["details"]
 
 
 async def test_anonymous(client: httpx.AsyncClient) -> None:
@@ -43,10 +46,16 @@ async def test_anonymous(client: httpx.AsyncClient) -> None:
 
 
 async def test_on_with_nothing(rt: Runtime, viewer: httpx.AsyncClient, health: None) -> None:
-    r = await viewer.get(URL)
+    rt.features.values.pop("aws_inventory", None)
+    rt.features.values["infra_storage"] = True  # an infra area alone turns it on too
+    try:
+        r = await viewer.get(URL)
+    finally:
+        rt.features.values.pop("infra_storage", None)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["aws_connections"] == [] and "aws_accounts" not in got and "infra" not in got
+    assert got["aws_connections"] == [] and "aws_accounts" not in got
+    assert got["infra"] == [] and got["paused_credentials"] == []
     assert got["summary"] == {"ok": 0, "failing": 0, "paused": 0, "disabled": 0, "unknown": 0}
 
 
@@ -171,9 +180,8 @@ async def test_parts_follow_their_features(
     rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, health: None
 ) -> None:
     await _seed(rt, admin)
-    rt.features.values.pop("infra_servers", None)  # every infra area OFF
-    rt.features.values.pop("aws_inventory", None)
+    rt.features.values.pop("infra_servers", None)  # every infra area OFF, aws_inventory ON
     got = (await viewer.get(URL)).json()
-    assert "infra" not in got and "paused_credentials" not in got and "aws_accounts" not in got
-    assert len(got["aws_connections"]) == 1
-    assert got["summary"]["failing"] == 1
+    assert "infra" not in got and "paused_credentials" not in got
+    assert len(got["aws_connections"]) == 1 and len(got["aws_accounts"]) == 3
+    assert got["summary"]["failing"] == 2

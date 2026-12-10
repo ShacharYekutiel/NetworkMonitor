@@ -1,5 +1,5 @@
 """[idea-S4] Connection health: one read of every connection NetworkMonitor keeps to the outside
-(feature `connection_health`, OFF by default).
+(no toggle of its own: on while any infra area or `aws_inventory` is ON).
 
 Read only, from what is already stored: nothing is tested or asked of a monitored system here.
 - AWS connections (`aws_connections`): the last Test, the Roles Anywhere certificate's expiry.

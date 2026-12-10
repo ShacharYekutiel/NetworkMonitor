@@ -3912,9 +3912,9 @@ filtered by name (`/infra/vms?q=`) or the vCenter's page; the cloud map's resour
 
 ## [idea-S4] Connection health
 
-`GET /api/connection-health` (viewer). Feature `connection_health` (Settings › Features › Infrastructure and
-dashboards; OFF by default: `409 feature_disabled`; the page `/connection-health` and its menu entry exist only
-while ON). Read only: what is already stored about every connection to the outside; nothing is tested or asked
+`GET /api/connection-health` (viewer). No toggle of its own: on while any infra area or `aws_inventory` is ON
+(as Find across the system); all OFF → `409 feature_disabled` (`details` = those features), and the page
+`/connection-health` and its menu entry do not exist (the menu, routes and API are exactly as before). Read only: what is already stored about every connection to the outside; nothing is tested or asked
 of a monitored system here (each card keeps its own Test).
 
 ```json
@@ -3939,7 +3939,8 @@ of a monitored system here (each card keeps its own Test).
   failing, `backoff` → paused, `disabled` / `blocked` → disabled).
 - `aws_accounts` only while `aws_inventory` is ON; `infra` and `paused_credentials` only while an infra area
   is ON. `certificate.expiring` below `EXPIRING_DAYS` (30) or the connection's own `cert_expiring` warning.
-- A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null). No secret in any
+- A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null; the page shows
+  "Unknown", never a blank). No secret in any
   field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
   device's collection status).
 
