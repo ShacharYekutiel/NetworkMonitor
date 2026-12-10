@@ -262,6 +262,17 @@ describe('[1.10.0 search] B: the Flows search bar (AWS scope)', () => {
       'Subnetweb-asubnet-0123456789abcdef1 · 10.0.1.0/24 · vpc prod',
     ]);
     expect(input().getAttribute('aria-expanded')).toBe('true');
+    // QA: the name keeps its width; only the id / detail truncates (390 px, RTL)
+    const label = within(opts[0]).getByTestId('suggest-label');
+    const detail = within(opts[0]).getByTestId('suggest-detail');
+    expect(label.textContent).toBe('web-1');
+    expect(label.className).toContain('shrink-0');
+    expect(label.className).not.toContain('min-w-0');
+    expect(detail.className).toContain('truncate');
+    expect(detail.className).toContain('flex-1');
+    expect(opts[0].getAttribute('title')).toBe(
+      'web-1 · i-0aaaaaaaaaaaaaaa1 · 10.0.1.10 · subnet web-a · eu-west-1',
+    );
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     expect(input().getAttribute('aria-activedescendant')).toBe(opts[1].id);

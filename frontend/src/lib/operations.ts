@@ -127,11 +127,12 @@ export const KINDS: Record<OperationKind, KindMeta> = {
     export: true,
     confirmCancel: true,
   },
-  // [1.10.0 search] flow-log records of a filter (own screen: the Flows page)
+  // [1.10.0 search] flow-log records of a filter. Like the audit export: no own screen. The Flows
+  // page shows nothing of the operation, so treating /flows as its own screen silenced the finish
+  // toast (and its Download) there.
   'export.flow_records_csv': {
     counters: ['rows'],
     own: 'none',
-    routes: () => ['/flows'],
     export: true,
     confirmCancel: true,
   },

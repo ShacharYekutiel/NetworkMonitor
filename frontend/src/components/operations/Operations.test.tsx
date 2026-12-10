@@ -468,6 +468,29 @@ describe('[ops] completion toasts', () => {
     expect(await screen.findByText(/Available until/)).toHaveTextContent(formatDateTime(until));
   });
 
+  it('[1.10.0 search] QA: a flow-records export finished on /flows toasts with Download', async () => {
+    await liveFinish(
+      op(
+        17,
+        {
+          params: { filter: 'port = 3343' },
+          counters: { rows: 2 },
+          file: {
+            name: 'flow-records-20261210T1410Z-20261210T1425Z.csv',
+            media_type: 'text/csv',
+            size: 9,
+            state: 'ready',
+            expires_at: null,
+          },
+        },
+        'export.flow_records_csv',
+      ),
+      '/flows?scope=cloud&q=port+%3D+3343',
+    );
+    expect(await screen.findByText(/Flow records export/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
+  });
+
   it('a burst becomes one merged toast', async () => {
     mount(<OperationToasts />);
     await waitFor(() => expect(qc).toBeDefined());
