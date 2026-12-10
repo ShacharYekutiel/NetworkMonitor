@@ -6,6 +6,8 @@ import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
 import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
 import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from './flowLogs';
+import { INVENTORY_LIMITS } from './awsInventory';
+import type { InfraFeatureName } from './infraFeatures';
 
 export type SettingsFieldDef = {
   labelKey: string;
@@ -27,6 +29,11 @@ export type SettingsCardDef = {
   hintKey?: string;
   /** The card is rendered only while one of these features is on. */
   feature?: FeatureName[];
+  /**
+   * [1.10] The card exists only while this infrastructure-line switch is on: while it is off
+   * the card is not in the index at all (the index is then exactly what it was without it).
+   */
+  infraFeature?: InfraFeatureName;
   terms?: string[];
   fields: SettingsFieldDef[];
   /** [4] a card shown only on demand (an open editor): scroll to this card when it is absent */
@@ -717,6 +724,29 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
     ],
     fields: [],
   },
+  // --- [1.10] Settings → AWS → AWS inventory: in the index only while `aws_inventory` is ON
+  {
+    id: 'awsInventory',
+    tab: 'aws',
+    titleKey: 'awsInventory.title',
+    hintKey: 'awsInventory.intro',
+    infraFeature: 'aws_inventory',
+    terms: ['aws', 'inventory', 'account', 'region', 'vpc', 'describe', 'cloud map'],
+    fields: [
+      { labelKey: 'awsInventory.accounts.add', terms: ['account id', 'externalid'] },
+      {
+        labelKey: 'awsInventory.limits.tagKeys',
+        terms: ['tag', 'aws_inventory_tag_keys'],
+        anchor: 'inv-limits',
+      },
+      ...INVENTORY_LIMITS.map(({ key: k }) => ({
+        labelKey: `awsInventory.limit.${k}.label`,
+        hintKey: `awsInventory.limit.${k}.reason`,
+        terms: [k],
+        anchor: 'inv-limits',
+      })),
+    ],
+  },
   // --- [1.10.0] Settings → AWS → VPC Flow Logs (only while aws_flow_logs is ON). The source form
   // is a drawer opened on demand: its results fall back to the card.
   {
@@ -1060,10 +1090,16 @@ export type SettingsEntry = {
 const anchorSel = (a: string) => `[data-anchor="${a}"]`;
 export const featureSel = (n: FeatureName) => `[data-feature="${n}"]`;
 
-/** All searchable entries: every card, its fields, and every feature switch. */
-export function settingsEntries(): SettingsEntry[] {
+/**
+ * All searchable entries: every card, its fields, and every feature switch. [1.10] A card tied to
+ * an infrastructure-line switch (`infraFeature`) is included only while `infra` has it on.
+ */
+export function settingsEntries(
+  infra?: Partial<Record<InfraFeatureName, boolean>>,
+): SettingsEntry[] {
   const out: SettingsEntry[] = [];
   for (const c of SETTINGS_CARDS) {
+    if (c.infraFeature && !infra?.[c.infraFeature]) continue;
     const card = anchorSel(cardAnchor(c.id));
     const fb = c.fallback ? [anchorSel(cardAnchor(c.fallback))] : [];
     out.push({

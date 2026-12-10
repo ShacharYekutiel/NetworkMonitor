@@ -21,6 +21,7 @@ import {
   type AccountHealth,
 } from '../../lib/awsInventory';
 import { formatDateTime } from '../../lib/format';
+import { cardAnchor } from '../../lib/settingsIndex';
 import { STATUS_SOFT, statusClass } from '../../lib/status';
 import { PlusIcon } from '../icons';
 import { StatusGlyph } from '../Status';
@@ -187,7 +188,7 @@ export function AwsInventoryCard({ settings }: { settings: Settings }) {
   return (
     <Card
       title={t('awsInventory.title')}
-      anchor="settings-awsInventory"
+      anchor={cardAnchor('awsInventory')}
       actions={
         isAdmin ? (
           <>
