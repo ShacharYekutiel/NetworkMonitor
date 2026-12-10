@@ -17,9 +17,10 @@ import { raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { PHASE3B, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
 import {
-  ACCT, OWNER, REGION, RECORDS_PATHS, deleteSources, ensureFlowConnection, flowFeatures, flowMock, nowS, pollAndWait,
+  ACCT, OWNER, REGION, deleteSources, ensureFlowConnection, flowFeatures, flowMock, nowS, pollAndWait,
   rangeQ, recordsStatus, recordsUsage, setFlowFeatures, sourceByName, type V5,
 } from '../lib/flowlogs';
+import { SEARCH_PATHS } from '../lib/flowsearch';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!PHASE3B, 'the shared AWS mock (Bedrock mock with the flow-log stubs) is not running');
@@ -70,7 +71,7 @@ function recordRequests(page: Page): string[] {
   const seen: string[] = [];
   page.on('request', (r: Request) => {
     const path = new URL(r.url()).pathname;
-    if (RECORDS_PATHS.includes(path)) seen.push(path);
+    if (SEARCH_PATHS.includes(path)) seen.push(path);
   });
   return seen;
 }
@@ -189,8 +190,11 @@ test('OFF is today: the poll fills the summaries, stores no record, and no page 
   await page.getByTestId('cloud-action').getByRole('tab', { name: tr('awsFlow.action.all'), exact: true }).click();
   await expect(page.getByTestId('chart-talkers')).toContainText('10.19.1.10', { timeout: 30_000 });
   await expect(page.getByTestId('flow-records')).toHaveCount(0);
+  // no search part beyond the bar: no requests vs replies, no hint, no boundary, no "not searched" line
+  for (const id of ['flow-rr', 'rr-hint', 'records-boundary', 'records-none', 'records-not-searched', 'records-export'])
+    await expect(page.getByTestId(id), id).toHaveCount(0);
   await page.waitForLoadState('networkidle');
-  expect(seen, 'requests to the record store while no source stores records').toEqual([]);
+  expect(seen, 'search / record-store requests while no source stores records').toEqual([]);
 });
 
 test('turn ON (no new Test): a new object is stored; the card shows stored today, the size and the Record store line', async ({ page }) => {

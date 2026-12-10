@@ -362,8 +362,6 @@ export async function recordsUsage(api: Api, sourceId: number): Promise<any> {
   expect(s, `source ${sourceId} in /api/flows/cloud/records/status`).toBeTruthy();
   return s.usage;
 }
-/** The record-store requests of the SPA (records status, records, records.csv): exact paths. */
-export const RECORDS_PATHS = ['/api/flows/cloud/records/status', '/api/flows/cloud/records', '/api/flows/cloud/records.csv'];
 
 /**
  * The parent revision of the record-store migration (`down_revision` of 0048_aws_flow_records): read from the
