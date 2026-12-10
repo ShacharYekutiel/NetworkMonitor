@@ -7,7 +7,8 @@
 // (s3 / logs / ec2 of REGION → the mock), i.e. through the read-only transport with its operation allowlist.
 import { expect } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { type Api } from './helpers';
 import { raw } from './lab';
 import { setFeatures } from './lab3';
@@ -45,6 +46,30 @@ export const SUBNET_D1 = 'subnet-0d1b2c3d4e5f60001';
 export const SUBNET_E1 = 'subnet-0e1b2c3d4e5f60001';
 export const ENI_D = 'eni-0dddddddddddddddd';
 export const ENI_E = 'eni-0eeeeeeeeeeeeeeee';
+
+// polish (spec 100, second part): buckets / VPCs of their own per case, so a source filter (the source's
+// unresolved exporters + the VPCs its records went to) never mixes the cases
+/** SSE-KMS bucket: GetObject is refused with "… kms:Decrypt" while the stub's key policy denies the reader. */
+export const BUCKET_KMS = 'qa-e2e-flow-logs-kms';
+/** A bucket in OTHER_REGION, read by a source of REGION: 301 PermanentRedirect + x-amz-bucket-region. */
+export const BUCKET_ELSEWHERE = 'qa-e2e-flow-logs-elsewhere';
+export const OTHER_REGION = 'eu-central-1';
+/** Hive-compatible / hourly layouts, one prefix per layout. */
+export const BUCKET_LAYOUTS = 'qa-e2e-flow-logs-layouts';
+/** Read only through the assume-role hop (the bucket policy names the hop role, not the static user). */
+export const BUCKET_HOP = 'qa-e2e-flow-logs-hop';
+export const HOP_ACCT = '555566667777';
+export const HOP_ROLE = `arn:aws:iam::${HOP_ACCT}:role/qa-flowlogs-reader`;
+export const HOP_EXT_ID = 'qa-fake-external-id-0001';
+/** The mock's static access-key user (tests/sim/aws/mock_sts.py STATIC_USER). */
+export const STATIC_USER = `arn:aws:iam::${OWNER}:user/netmon-static`;
+export const KMS_KEY = `arn:aws:kms:${REGION}:${ACCT}:key/00000000-0000-4000-8000-00000000f10a`;
+export const VPC_K = 'vpc-0f1b2c3d4e5f60001';
+export const VPC_H = ['vpc-0f1b2c3d4e5f60002', 'vpc-0f1b2c3d4e5f60003', 'vpc-0f1b2c3d4e5f60004'];
+export const VPC_R = 'vpc-0f1b2c3d4e5f60005';
+export const VPC_P = 'vpc-0f1b2c3d4e5f60006';
+export const SUBNET_F1 = 'subnet-0f1b2c3d4e5f60001';
+export const ENI_F = 'eni-0ffffffffffffffff';
 
 /** build.CUSTOM_V5 as a flow log's LogFormat (DescribeFlowLogs). */
 export const CUSTOM_V5_FORMAT =
@@ -118,6 +143,71 @@ export function s3Object(fl: string, t: number, records: V5[], extra: Record<str
     ...extra,
   };
 }
+/** One gzip text object of the custom v5 format in any bucket / prefix / layout. */
+export function s3ObjectIn(
+  bucket: string, prefix: string, fl: string, t: number, records: V5[],
+  layout: { hive?: boolean; hourly?: boolean; account?: string; region?: string } = {},
+) {
+  return {
+    bucket,
+    key: { prefix, account: layout.account ?? ACCT, region: layout.region ?? REGION, fl, t, hive: !!layout.hive, hourly: !!layout.hourly },
+    header: 'v5',
+    records: records.map(v5),
+  };
+}
+/** One v5 record of the polish cases (ENI_F / SUBNET_F1 in `vpc`), `nbytes` at `t`. */
+export const recF = (vpc: string, t: number, nbytes: number, sport = 40100): V5 => ({
+  vpc, subnet: SUBNET_F1, eni: ENI_F, src: '10.15.1.10', dst: '198.51.100.7', sport, dport: 443, nbytes,
+  start: t - 60, end: t, direction: 'egress',
+});
+/**
+ * The STS stub's trust model for the hop (`POST $BEDROCK_URL/_sts/roles`, added to what is there): the static
+ * user may assume HOP_ROLE, whose trust policy names it and requires HOP_EXT_ID.
+ */
+export async function stsHopTrust(): Promise<void> {
+  const r = await fetch(`${BEDROCK_URL}/_sts/roles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      roles: [{ arn: HOP_ROLE, trusted_principals: [STATIC_USER], external_id: HOP_EXT_ID, trust_allows: ['sts:AssumeRole'] }],
+      callers: [{ arn: STATIC_USER, allows: ['sts:AssumeRole'], resources: [HOP_ROLE] }],
+    }),
+  });
+  expect(r.status, await r.text()).toBe(200);
+}
+/** The STS requests (GetCallerIdentity / AssumeRole) the mock recorded after `since`. */
+export async function stsRequests(since = 0): Promise<any[]> {
+  return (await mockRequests(`since=${since}`)).filter((e) => String(e.op ?? '').startsWith('sts_'));
+}
+/** A flow-log source Test through the API (`POST /api/aws/flowlogs/test`, draft). */
+export async function testSource(api: Api, source: Record<string, unknown>): Promise<any> {
+  const r = await raw(api, 'POST', '/api/aws/flowlogs/test', { source_id: null, source });
+  expect(r.status, r.text).toBe(200);
+  return r.body;
+}
+/** Test, then save enabled with the Test's test_id (the protection stays ON). */
+export async function createTestedSource(api: Api, source: Record<string, unknown>): Promise<{ test: any; source: any }> {
+  const t = await testSource(api, source);
+  expect(t.ok, JSON.stringify(t.steps)).toBe(true);
+  const r = await raw(api, 'POST', '/api/aws/flowlogs/sources', { ...source, enabled: true, test_id: t.test_id });
+  expect(r.status, r.text).toBe(201);
+  return { test: t, source: r.body };
+}
+/**
+ * The hint-text contract of 101 for any flow-log hint: every {{variable}} of awsFlow.hint.<code> / aws.hint.<code>
+ * (en, he) must be among the hint's `values` — else the admin reads "?". Returns the missing ones.
+ */
+export function hintVarsMissing(h: { code: string; values: Record<string, string> }): string[] {
+  const missing: string[] = [];
+  for (const lang of ['en', 'he'] as const) {
+    const all = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'frontend', 'src', 'i18n', 'locales', `${lang}.json`), 'utf8'));
+    const tpl: string | undefined = all.aws?.hint?.[h.code] ?? all.awsFlow?.hint?.[h.code];
+    if (tpl === undefined) { missing.push(`${lang}:<no text for ${h.code}>`); continue; }
+    for (const m of tpl.matchAll(/\{\{\s*(\w+)\s*\}\}/g)) if (!(m[1] in h.values)) missing.push(`${lang}:${m[1]}`);
+  }
+  return missing;
+}
+
 /** The three flow logs Discover finds: two VPC flow logs to the bucket (supported), one Parquet (greyed). */
 export function discoverRows(): Record<string, unknown>[] {
   const base = {

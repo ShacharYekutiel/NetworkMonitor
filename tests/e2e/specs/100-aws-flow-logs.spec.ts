@@ -9,17 +9,23 @@
 //   green + Detected → Save; Poll now → Flows (AWS scope): top talkers, Accepted / Rejected, ports, Breakdown by
 //   VPC / subnet / ENI, flow-only note (inventory OFF); a backend restart neither loses nor duplicates totals; a
 //   volume limit hit (object size) shows the degradation banner; Hebrew RTL at 390 px; the stubs saw no request
-//   outside the read-only allowlist. Leaves aws_flow_logs OFF and `flows` as it found it.
+//   outside the read-only allowlist. Polish cases: SSE-KMS objects (KMS key field + hint, `read` fails with
+//   s3_kms_decrypt, kms:Decrypt in the expected policy, then read), a bucket in another region (`list`,
+//   s3_bucket_region), Hive-compatible / hourly layouts (detected, every partition read once), an assume-role hop
+//   with ExternalId (`hop` fails on a wrong one; read through the hop role). Leaves aws_flow_logs OFF and `flows` as
+//   it found it.
 import { expect, test, type Page } from '@playwright/test';
 import { apiAs, loginViaApi, type Api } from '../lib/helpers';
 import { horizontalOverflow, raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { PHASE3B, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
 import {
-  ACCT, BUCKET, CONN_NAME, ENI_A, ENI_B, ENI_C, FL_A, FL_B, FL_PARQUET, OTHER_ROLE, OWNER, PREFIX, REGION, SUBNET_A1,
-  SUBNET_A2, SUBNET_B1, VPC_A, VPC_B, canRestart, cloudTotals, deleteSources, discoverRows, ensureFlowConnection,
-  expectReadOnlyTraffic, flowFeatures, flowMock, flowRequests, lastMockSeq, nowS, pollAndWait, rangeQ,
-  restartBackend, s3Object, setFlowFeatures, sourceByName, type V5,
+  ACCT, BUCKET, BUCKET_ELSEWHERE, BUCKET_HOP, BUCKET_KMS, BUCKET_LAYOUTS, CONN_NAME, ENI_A, ENI_B, ENI_C, FL_A, FL_B,
+  FL_PARQUET, HOP_ACCT, HOP_EXT_ID, HOP_ROLE, KMS_KEY, OTHER_REGION, OTHER_ROLE, OWNER, PREFIX, REGION, SUBNET_A1,
+  SUBNET_A2, SUBNET_B1, VPC_A, VPC_B, VPC_H, VPC_K, VPC_P, VPC_R, canRestart, cloudTotals, createTestedSource,
+  deleteSources, discoverRows, ensureFlowConnection, expectReadOnlyTraffic, flowFeatures, flowMock, flowRequests,
+  hintVarsMissing, lastMockSeq, mockRequests, nowS, pollAndWait, rangeQ, recF, restartBackend, s3Object, s3ObjectIn,
+  setFlowFeatures, sourceByName, stsHopTrust, stsRequests, type V5,
 } from '../lib/flowlogs';
 
 test.describe.configure({ mode: 'serial' });
@@ -27,6 +33,19 @@ test.skip(!PHASE3B, 'the shared AWS mock (Bedrock mock with the flow-log stubs) 
 
 const ADMIN_FL = { username: 'qa-flowlogs-admin', password: 'Flowlogs-admin-1' };
 const SRC = 'qa-central-logs';
+// the polish cases: admins of their own (the source Test is rate limited: 10 per admin per 10 min)
+const ADMIN_KMS = { username: 'qa-flowlogs-kms-admin', password: 'Flowlogs-kms-1' };
+const ADMIN_HOP = { username: 'qa-flowlogs-hop-admin', password: 'Flowlogs-hop-1' };
+const SRC_KMS = 'qa-kms-logs';
+const SRC_REGION = 'qa-wrong-region-logs';
+const SRC_HOP = 'qa-hop-logs';
+const LAYOUTS = [
+  { name: 'qa-layout-hive-hourly', prefix: 'hive-hourly/', hive: true, hourly: true, vpc: VPC_H[0] },
+  { name: 'qa-layout-plain-hourly', prefix: 'plain-hourly/', hive: false, hourly: true, vpc: VPC_H[1] },
+  { name: 'qa-layout-hive-daily', prefix: 'hive-daily/', hive: true, hourly: false, vpc: VPC_H[2] },
+] as const;
+const ALL_SOURCES = [SRC, FL_A, SRC_KMS, SRC_REGION, SRC_HOP, ...LAYOUTS.map((l) => l.name)];
+const FL_POLISH = 'fl-0f1b2c3d4e5f60001';
 let admin: Api; // the run's admin (settings, features)
 let api: Api; // own admin: own Test / Discover rate-limit bucket
 let was: { flows: boolean; aws_flow_logs: boolean };
@@ -64,7 +83,7 @@ test.beforeAll(async () => {
   was = await flowFeatures(admin);
   // a rerun starts clean: no source of this spec, feature OFF
   if (!was.aws_flow_logs) await setFlowFeatures(admin, { aws_flow_logs: true });
-  await deleteSources(admin, [SRC, FL_A]);
+  await deleteSources(admin, ALL_SOURCES);
   await setFlowFeatures(admin, { aws_flow_logs: false, flows: false });
   T = nowS();
   const r = await flowMock({
@@ -81,7 +100,7 @@ test.afterAll(async () => {
   if (!admin) return;
   await raw(admin, 'PUT', '/api/settings', { aws_flowlogs_max_object_mb: 256, aws_flowlogs_require_test: true });
   await setFlowFeatures(admin, { aws_flow_logs: true }).catch(() => undefined);
-  await deleteSources(admin, [SRC, FL_A]).catch(() => undefined);
+  await deleteSources(admin, ALL_SOURCES).catch(() => undefined);
   const c = ((await admin.get('/api/aws/connections')) as any[]).find((x) => x.name === CONN_NAME);
   if (c) await raw(admin, 'DELETE', `/api/aws/connections/${c.id}`);
   await setFlowFeatures(admin, { aws_flow_logs: false, flows: was.flows }).catch(() => undefined);
@@ -408,6 +427,222 @@ test('Hebrew, RTL, 390 px: Settings › AWS card, source form, Flows (AWS scope)
   } finally {
     await hebrew(page, false);
   }
+});
+
+// ------------------------------------------------------------------------------------------------ polish cases
+/** The JSON of the next `POST /api/aws/flowlogs/test` the page makes (the UI's own Test). */
+const nextTestResponse = (page: Page) =>
+  page.waitForResponse((r) => r.url().includes('/api/aws/flowlogs/test') && r.request().method() === 'POST', { timeout: 60_000 });
+
+async function openNewSource(page: Page, user: { username: string; password: string }, name: string) {
+  await loginViaApi(page, user, '/settings?tab=aws');
+  await card(page);
+  await page.getByTestId('flowlog-add').click();
+  const form = page.getByTestId('flowlog-source-form');
+  await expect(form).toBeVisible();
+  await form.getByTestId('flowlog-name').fill(name);
+  await form.getByTestId('flowlog-dest-s3').check();
+  await form.getByTestId('access-connection').selectOption(String(conn.id));
+  await form.getByTestId('flowlog-region').fill(REGION);
+  return form;
+}
+
+test('SSE-KMS bucket: KMS key field + hint; a refused kms:Decrypt fails at `read` (s3_kms_decrypt); the key ARN adds kms:Decrypt to the policy; key policy fixed → Test green → Save → data', async ({ page }) => {
+  test.setTimeout(180_000);
+  await ensureAdminUser(admin, ADMIN_KMS);
+  const T3 = nowS();
+  await flowMock({
+    buckets: { [BUCKET_KMS]: { owner: OWNER, region: REGION, principals: null, clear: true } },
+    objects: [{ ...s3ObjectIn(BUCKET_KMS, '', FL_POLISH, T3 - 600, [recF(VPC_K, T3 - 660, 2100)]), kms_denied: true }],
+  });
+  const form = await openNewSource(page, ADMIN_KMS, SRC_KMS);
+  await form.getByTestId('flowlog-bucket').fill(BUCKET_KMS);
+  await form.getByTestId('flowlog-bucket-owner').fill(OWNER);
+  await form.getByLabel(tr('awsFlow.form.enabled'), { exact: true }).check();
+  // the KMS key field (Advanced) with its hint: only for the expected policy, never read from AWS
+  await form.getByTestId('flowlog-advanced').locator('summary').click();
+  const kms = form.getByLabel(tr('awsFlow.form.kms'));
+  await expect(kms).toBeVisible();
+  await expect(form.getByText(tr('awsFlow.form.kmsHint'))).toBeVisible();
+  // a malformed ARN is flagged before anything is sent
+  await kms.fill('arn:aws:kms:not-a-key');
+  await expect(form.getByText(tr('awsFlow.err.kms'))).toBeVisible();
+  await expect(form.getByTestId('flowlog-save')).toBeDisabled();
+  await kms.fill(KMS_KEY);
+  await expect(form.getByText(tr('awsFlow.err.kms'))).toHaveCount(0);
+
+  // the objects are SSE-KMS and the key policy does not allow the reader: list ok, read refused
+  const resp = nextTestResponse(page);
+  await form.getByTestId('flowlog-test').click();
+  const body = await (await resp).json();
+  const res = form.getByTestId('flowlog-test-result');
+  await expect(res).toHaveAttribute('data-ok', 'false', { timeout: 60_000 });
+  await expect(res.locator('[data-step="list"]')).toHaveAttribute('data-ok', 'true');
+  const read = res.locator('[data-step="read"]');
+  await expect(read).toHaveAttribute('data-ok', 'false');
+  await expect(read.locator('[data-hint="s3_kms_decrypt"]')).toBeVisible();
+  await expect(read.locator('[data-hint="s3_kms_decrypt"]')).not.toContainText('?');
+  await expect(res.locator('[data-step="parse"]')).toHaveCount(0);
+  const step = (body.steps as any[]).find((x) => x.step === 'read');
+  expect(step, JSON.stringify(body.steps)).toMatchObject({ ok: false, error_code: 'aws_kms_denied' });
+  const h = step.hints.find((x: any) => x.code === 's3_kms_decrypt');
+  expect(hintVarsMissing(h), `hint values ${JSON.stringify(h.values)}`).toEqual([]);
+  await expect(form.getByTestId('flowlog-save')).toBeDisabled();
+  await shot3b(page, '100-kms-denied');
+
+  // Expected IAM policies: the reader policy carries kms:Decrypt on the typed key
+  const pol = form.getByTestId('flowlog-policies');
+  await pol.locator('summary').click();
+  const reader = pol.locator('[data-policy="reader_policy"] pre');
+  await expect(reader).toContainText('"kms:Decrypt"', { timeout: 20_000 });
+  await expect(reader).toContainText(KMS_KEY);
+  await expect(reader).toContainText('NetMonitorFlowLogsKms');
+
+  // the key policy now allows the reader → every step green → Save
+  await flowMock({ kms: [{ bucket: BUCKET_KMS, denied: false }] });
+  await form.getByTestId('flowlog-test').click();
+  await expect(res).toHaveAttribute('data-ok', 'true', { timeout: 60_000 });
+  for (const st of ['list', 'read', 'parse']) await expect(res.locator(`[data-step="${st}"]`), st).toHaveAttribute('data-ok', 'true');
+  await form.getByTestId('flowlog-save').click();
+  await expect.poll(async () => (await sourceByName(api, SRC_KMS))?.enabled ?? null, { timeout: 15_000 }).toBe(true);
+  const s = await sourceByName(api, SRC_KMS);
+  expect(s).toMatchObject({ bucket: BUCKET_KMS, kms_key_arn: KMS_KEY });
+  await pollAndWait(api, s.id);
+  expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 2100, reject: 0, total: 2100 });
+  const after = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
+  expect(after.stats.counters).toMatchObject({ objects: 1, records: 1 });
+  expect(after.stats.counters.failed_objects ?? 0).toBe(0);
+});
+
+test('a bucket in another region: the Test fails at `list` with s3_bucket_region naming the bucket\'s region', async ({ page }) => {
+  test.setTimeout(120_000);
+  const T4 = nowS();
+  await flowMock({
+    buckets: { [BUCKET_ELSEWHERE]: { owner: OWNER, region: OTHER_REGION, principals: null, clear: true } },
+    objects: [s3ObjectIn(BUCKET_ELSEWHERE, '', FL_POLISH, T4 - 600, [recF(VPC_R, T4 - 660, 10)], { region: OTHER_REGION })],
+  });
+  const seq = await lastMockSeq();
+  const form = await openNewSource(page, ADMIN_KMS, SRC_REGION);
+  await form.getByTestId('flowlog-bucket').fill(BUCKET_ELSEWHERE);
+  await form.getByTestId('flowlog-bucket-owner').fill(OWNER);
+  const resp = nextTestResponse(page);
+  await form.getByTestId('flowlog-test').click();
+  const body = await (await resp).json();
+  const res = form.getByTestId('flowlog-test-result');
+  await expect(res).toHaveAttribute('data-ok', 'false', { timeout: 60_000 });
+  for (const st of ['config', 'credentials', 'identity'])
+    await expect(res.locator(`[data-step="${st}"]`), st).toHaveAttribute('data-ok', 'true');
+  const list = res.locator('[data-step="list"]');
+  await expect(list).toHaveAttribute('data-ok', 'false');
+  const hint = list.locator('[data-hint="s3_bucket_region"]');
+  await expect(hint).toBeVisible();
+  await expect(hint.locator('[data-value="bucket_region"]')).toHaveText(OTHER_REGION);
+  await expect(hint.locator('[data-value="bucket"]')).toHaveText(BUCKET_ELSEWHERE);
+  await expect(hint).toContainText(OTHER_REGION);
+  await expect(res.locator('[data-step="read"]')).toHaveCount(0);
+  const step = (body.steps as any[]).find((x) => x.step === 'list');
+  expect(step, JSON.stringify(body.steps)).toMatchObject({ ok: false, error_code: 'aws_s3_wrong_region' });
+  const h = step.hints.find((x: any) => x.code === 's3_bucket_region');
+  expect(hintVarsMissing(h), `hint values ${JSON.stringify(h.values)}`).toEqual([]);
+  await shot3b(page, '100-wrong-region');
+  // the 301 was not followed anywhere: every S3 request went to the stub, signed for the source's region
+  const s3 = (await flowRequests(seq)).filter((e) => e.op === 's3_list_objects_v2');
+  expect(s3.length).toBeGreaterThan(0);
+  expect(new Set(s3.map((e) => e.region))).toEqual(new Set([REGION]));
+  expect(await sourceByName(api, SRC_REGION)).toBeUndefined();
+});
+
+test('Hive-compatible and hourly layouts: the Test detects each (auto), polls read every partition of the lookback', async () => {
+  test.setTimeout(180_000);
+  const hopApi = await ensureAdminUser(admin, ADMIN_HOP);
+  const T5 = nowS();
+  // two objects per layout, about an hour apart (two hourly partitions when hourly)
+  await flowMock({
+    buckets: { [BUCKET_LAYOUTS]: { owner: OWNER, region: REGION, principals: null, clear: true } },
+    objects: LAYOUTS.flatMap((l, i) => [
+      s3ObjectIn(BUCKET_LAYOUTS, l.prefix, FL_POLISH, T5 - 4200, [recF(l.vpc, T5 - 4260, 100 + i)], l),
+      s3ObjectIn(BUCKET_LAYOUTS, l.prefix, FL_POLISH, T5 - 300, [recF(l.vpc, T5 - 360, 1000 + i, 40101)], l),
+    ]),
+  });
+  const keys: string[] = (await flowMock()).buckets[BUCKET_LAYOUTS].objects.map((o: any) => o.key as string);
+  expect(keys.filter((k) => k.startsWith('hive-hourly/AWSLogs/aws-account-id=') && /\/hour=\d\d\//.test(k))).toHaveLength(2);
+  expect(keys.filter((k) => k.startsWith(`plain-hourly/AWSLogs/${ACCT}/vpcflowlogs/${REGION}/`) && /\/\d{4}\/\d\d\/\d\d\/\d\d\//.test(k))).toHaveLength(2);
+  expect(keys.filter((k) => k.startsWith('hive-daily/') && !k.includes('/hour='))).toHaveLength(2);
+  for (const [i, l] of LAYOUTS.entries()) {
+    const { test: t, source: s } = await createTestedSource(hopApi, {
+      name: l.name, destination: 's3', connection_id: conn.id, region: REGION, bucket: BUCKET_LAYOUTS,
+      bucket_owner: OWNER, prefix: l.prefix, layout: 'auto', hourly: null,
+    });
+    expect(t.detected, l.name).toMatchObject({ layout: l.hive ? 'hive' : 'plain', hourly: l.hourly, accounts: [ACCT], regions: [REGION] });
+    await pollAndWait(hopApi, s.id);
+    const src = await hopApi.get(`/api/aws/flowlogs/sources/${s.id}`);
+    expect(src.detected, l.name).toMatchObject({ layout: l.hive ? 'hive' : 'plain', hourly: l.hourly });
+    expect(src.stats.counters, l.name).toMatchObject({ objects: 2, records: 2 });
+    expect(src.stats.counters.foreign_keys ?? 0, l.name).toBe(0);
+    expect(await cloudTotals(hopApi, `source_id=${s.id}`), l.name).toEqual({ accept: 1100 + 2 * i, reject: 0, total: 1100 + 2 * i });
+    // a second poll reads nothing again
+    await pollAndWait(hopApi, s.id);
+    expect((await cloudTotals(hopApi, `source_id=${s.id}`)).total, l.name).toBe(1100 + 2 * i);
+  }
+});
+
+test('assume-role hop with ExternalId: a wrong ExternalId fails at `hop`; the right one → hop steps green → Save → the poll reads through the hop', async ({ page }) => {
+  test.setTimeout(180_000);
+  await stsHopTrust();
+  const T6 = nowS();
+  // the bucket policy names only the hop role: the static user itself cannot read it
+  await flowMock({
+    buckets: { [BUCKET_HOP]: { owner: HOP_ACCT, region: REGION, principals: [HOP_ROLE], clear: true } },
+    objects: [s3ObjectIn(BUCKET_HOP, '', FL_POLISH, T6 - 600, [recF(VPC_P, T6 - 660, 3300, 40102)], { account: HOP_ACCT })],
+  });
+  const seq = await lastMockSeq();
+  const form = await openNewSource(page, ADMIN_HOP, SRC_HOP);
+  await form.getByTestId('flowlog-bucket').fill(BUCKET_HOP);
+  await form.getByTestId('flowlog-bucket-owner').fill(HOP_ACCT);
+  await form.getByTestId('access-assume_role').check();
+  await form.getByTestId('access-role-arn').fill(HOP_ROLE);
+  await form.getByTestId('external-id').fill('qa-wrong-external-id-0000');
+  await form.getByLabel(tr('awsFlow.form.enabled'), { exact: true }).check();
+  await form.getByTestId('flowlog-test').click();
+  const res = form.getByTestId('flowlog-test-result');
+  await expect(res).toHaveAttribute('data-ok', 'false', { timeout: 60_000 });
+  await expect(res.locator('[data-step="identity"]')).toHaveAttribute('data-ok', 'true');
+  const hop = res.locator('[data-step="hop"]');
+  await expect(hop).toHaveAttribute('data-ok', 'false');
+  await expect(hop).toHaveAttribute('data-hop', '1');
+  await expect(hop.locator('[data-hint="external_id"]')).toBeVisible();
+  await expect(res.locator('[data-step="list"]')).toHaveCount(0);
+  await expect(form.getByTestId('flowlog-save')).toBeDisabled();
+  await shot3b(page, '100-hop-failed');
+
+  await form.getByTestId('external-id').fill(HOP_EXT_ID);
+  await form.getByTestId('flowlog-test').click();
+  await expect(res).toHaveAttribute('data-ok', 'true', { timeout: 60_000 });
+  for (const st of ['config', 'credentials', 'identity', 'hop', 'hop_identity', 'describe_flow_logs', 'list', 'read', 'parse'])
+    await expect(res.locator(`[data-step="${st}"]`), st).toHaveAttribute('data-ok', 'true');
+  await expect(res.locator('[data-step="hop"]')).toContainText(HOP_ROLE);
+  await expect(res.locator('[data-step="hop_identity"]')).toContainText(`account ${HOP_ACCT}`);
+  for (const st of ['list', 'read']) await expect(res.locator(`[data-step="${st}"]`), st).toHaveAttribute('data-hop', '1');
+  await shot3b(page, '100-hop-ok');
+  await form.getByTestId('flowlog-save').click();
+  await expect.poll(async () => (await sourceByName(api, SRC_HOP))?.enabled ?? null, { timeout: 15_000 }).toBe(true);
+  const s = await sourceByName(api, SRC_HOP);
+  // the ExternalId is shown to admins (the source API is admin-only; the form edits it — § 15.1); that it never
+  // reaches an audit row is backend/tests/test_flowlogs_api.py's (the audit feature is OFF in this run)
+  expect(s.access).toEqual({ mode: 'assume_role', role_arn: HOP_ROLE, external_id: HOP_EXT_ID });
+  await pollAndWait(api, s.id);
+  expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 3300, reject: 0, total: 3300 });
+  // read through the hop: AssumeRole with the ExternalId, every request to the bucket made by the hop role
+  const ar = (await stsRequests(seq)).filter((e) => e.op === 'sts_assume_role');
+  expect(ar.length).toBeGreaterThanOrEqual(2); // the passing Test and the poll (a refused one before)
+  expect(ar.filter((e) => e.external_id_sent === HOP_EXT_ID).length).toBeGreaterThanOrEqual(2);
+  expect(ar.every((e) => !e.forbidden_param), JSON.stringify(ar.map((e) => e.forbidden_param))).toBe(true);
+  const reads = (await flowRequests(seq)).filter((e) => String(e.path).startsWith(`/${BUCKET_HOP}`));
+  expect(reads.some((e) => e.op === 's3_get_object')).toBe(true);
+  expect(new Set(reads.filter((e) => e.sig?.ok).map((e) => e.caller))).toEqual(new Set([HOP_ROLE]));
+  // no request log entry carries the ExternalId in clear (the stub masks it in bodies)
+  expect(JSON.stringify(await mockRequests(`since=${seq}`)).split(HOP_EXT_ID).length - 1)
+    .toBe(ar.filter((e) => e.external_id_sent === HOP_EXT_ID).length);
 });
 
 test('the AWS stubs recorded no forbidden request; every flow-log request was SigV4-verified', async () => {
