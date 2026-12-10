@@ -156,6 +156,78 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         10_000,
         "CloudWatch Logs pages the Test reads for the volume estimate (FilterLogEvents requests)",
     ),
+    # [1.10.0 search] search, filter language, suggestions, CSV export (milestone B)
+    "aws_flowlogs_search_timeout_ms": (
+        15_000,
+        100,
+        3_600_000,
+        "longest one records query may run (a broad filter over a long range on a busy store); "
+        "past it the query is cancelled and the page says how to narrow it",
+    ),
+    "aws_flowlogs_search_concurrency": (
+        4,
+        1,
+        256,
+        "records queries running at once on this server (database CPU / IO share for the rest "
+        "of NetworkMonitor)",
+    ),
+    "aws_flowlogs_search_page_max": (
+        1000,
+        10,
+        1_000_000,
+        "rows of one records page (browser memory and response size)",
+    ),
+    "aws_flowlogs_filter_max_chars": (
+        2000,
+        100,
+        1_000_000,
+        "length of one filter expression (it travels in URLs; parser time)",
+    ),
+    "aws_flowlogs_filter_max_terms": (
+        64,
+        1,
+        100_000,
+        "comparisons in one expression (SQL size and planning time)",
+    ),
+    "aws_flowlogs_filter_max_depth": (
+        16,
+        1,
+        1000,
+        "nesting of parentheses / NOT (parser recursion)",
+    ),
+    "aws_flowlogs_filter_max_in_values": (256, 1, 1_000_000, "values in one IN (...)"),
+    "aws_flowlogs_filter_max_expansion": (
+        5000,
+        10,
+        10_000_000,
+        "ENIs / ids one name or subnet may expand to (SQL size)",
+    ),
+    "aws_flowlogs_suggest_window_min": (
+        60,
+        1,
+        10_080,
+        "addresses / ports suggested from the records of this recent window (a scan of that "
+        "window per keystroke)",
+    ),
+    "aws_flowlogs_suggest_timeout_ms": (
+        2000,
+        100,
+        60_000,
+        "autocomplete must stay interactive",
+    ),
+    "aws_flowlogs_export_direct_max_rows": (
+        100_000,
+        1000,
+        100_000_000,
+        "rows of a direct CSV download (built while the browser waits); more: the background "
+        "export",
+    ),
+    "aws_flowlogs_export_max_rows": (
+        10_000_000,
+        1000,
+        10_000_000_000,
+        "rows of one background CSV (disk; the [ops] space limits also apply)",
+    ),
 }
 RAW_KEYS = tuple(k for k in LIMITS if k.startswith("aws_flowlogs_raw_"))
 MAX_CIDR_BLOCKS = 1000
@@ -238,6 +310,20 @@ class FlowLogSettingsMixin(BaseModel):
         "aws_flowlogs_raw_partitions_ahead_days"
     )
     aws_flowlogs_test_estimate_pages: int | None = _bounded("aws_flowlogs_test_estimate_pages")
+    aws_flowlogs_search_timeout_ms: int | None = _bounded("aws_flowlogs_search_timeout_ms")
+    aws_flowlogs_search_concurrency: int | None = _bounded("aws_flowlogs_search_concurrency")
+    aws_flowlogs_search_page_max: int | None = _bounded("aws_flowlogs_search_page_max")
+    aws_flowlogs_filter_max_chars: int | None = _bounded("aws_flowlogs_filter_max_chars")
+    aws_flowlogs_filter_max_terms: int | None = _bounded("aws_flowlogs_filter_max_terms")
+    aws_flowlogs_filter_max_depth: int | None = _bounded("aws_flowlogs_filter_max_depth")
+    aws_flowlogs_filter_max_in_values: int | None = _bounded("aws_flowlogs_filter_max_in_values")
+    aws_flowlogs_filter_max_expansion: int | None = _bounded("aws_flowlogs_filter_max_expansion")
+    aws_flowlogs_suggest_window_min: int | None = _bounded("aws_flowlogs_suggest_window_min")
+    aws_flowlogs_suggest_timeout_ms: int | None = _bounded("aws_flowlogs_suggest_timeout_ms")
+    aws_flowlogs_export_direct_max_rows: int | None = _bounded(
+        "aws_flowlogs_export_direct_max_rows"
+    )
+    aws_flowlogs_export_max_rows: int | None = _bounded("aws_flowlogs_export_max_rows")
     aws_flowlogs_cidr_blocks: list[CidrBlock] | None = Field(
         default=None, max_length=MAX_CIDR_BLOCKS
     )
