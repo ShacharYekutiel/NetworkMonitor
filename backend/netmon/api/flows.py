@@ -606,6 +606,32 @@ async def cloud_records_csv(
     )
 
 
+@router.get("/api/flows/cloud/rr")
+async def cloud_rr(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - must be rr-eligible
+    bucket_s: int | None = None,
+    orientation: Literal["auto", "in", "out"] = "auto",
+) -> dict:
+    """[1.10.0 search] Requests vs replies of one port or one conversation (architecture
+    § 15.2.28): records only, inside the retention, through the search guard."""
+    from netmon.aws.flowlogs import rr
+
+    return await rr.series(
+        rt,
+        session,
+        filter_=filter,
+        since=since,
+        until=until,
+        bucket_s=bucket_s,
+        orientation=orientation,
+    )
+
+
 @router.get("/api/flows/cloud/suggest")
 async def cloud_suggest(
     _: Viewer,

@@ -6313,8 +6313,9 @@ bytes per row (table size / rows) instead of the constants.
 `day` (UTC date), `stored_today`, `dropped_today` (over budget), `stored_total`, `dropped_total`, `too_old_total`,
 `errors_total`, `first_stored_at`, `last_stored_at`, `last_error_at` (the last failed raw write: drives
 `raw_store_error`), `days` (`{"2026-12-10": n, …}`, rows stored per UTC day **of the write**, the days inside the
-retention + 1 only). Globally, the bootstrap at start, the collector's maintenance (every 5 min) and the retention loop when the feature is
-OFF refresh
+retention + 1 only). Globally, the bootstrap at start, the collector's maintenance (every 5 min), the retention loop when the feature is
+OFF and — so the first stored records show their size and oldest record at once — a batch that stored rows when
+the last measurement is older than 60 s (internal pacing, `rawstore.USAGE_STALE_S`) refresh
 `rawstore.usage(rt)`: `table_bytes` (`hypertable_size` / sum of `pg_total_relation_size` of the partitions),
 `uncompressed_bytes` (Timescale `hypertable_compression_stats`, else null), `oldest_record_at`, `rows_estimate`
 (`pg_class.reltuples` of the partitions / chunks); a source's `approx_bytes` = `table_bytes × its rows in the
@@ -6620,7 +6621,9 @@ matched records) − window_s` (AWS has not delivered both directions yet; never
 `SKIPDATA` record (`log_status` 1 / 2) of an ENI of the scope (the ENIs with matched records in the range, plus the
 filter's `instance` / `eni` ENIs) overlaps the bucket (`missing: "nodata" | "skipdata"`); `idle` — `req <
 aws_flowlogs_rr_min_requests`; **`red`** — `ratio < aws_flowlogs_rr_red_ratio_pct / 100`; `ok` otherwise.
-Consecutive red buckets merge into `spans` with their sums ("received 900 packets, sent 560 replies (62%)": the
+When a bucket overlaps both a NODATA and a SKIPDATA record it reads `missing: "nodata"`. The lag of `pending` is the
+largest `lag_s` of the sources with matched records (with none: of the sources storing records); `pending_from` is
+the first pending bucket. Consecutive red buckets merge into `spans` with their sums ("received 900 packets, sent 560 replies (62%)": the
 percentage is `answered / req` of the span, rounded down).
 
 **TCP** (only when the matched rows carry `tcp_flags`; else the fields are null and the UI hides the line): per
@@ -6737,6 +6740,21 @@ visible on the page or the card).
   scenario window with replies `[37]*10 + [38]*5` (560); `tcp_handshake(...)` with a window of SYN-only records (flags
   2) and no SYN-ACK; a NODATA and a SKIPDATA minute on the same ENI; control key `"scenario": "heartbeat_3343"`
   (objects with key times inside the lookback). The inventory stub names the ENI's instance `sql-node-2`.
+  **As built (milestone C):** `build.v5x(...)` (a CUSTOM_V5 record with protocol, packets, bytes, tcp-flags and
+  instance chosen), `build.status_v5(...)` (a v5 NODATA / SKIPDATA line), `build.heartbeat(...)` (as above; a 0 in
+  `rep_per_min` = no reply record; `nodata_at` / `skipdata_at` minutes carry the status line instead),
+  `build.tcp_handshake(eni, local, client, port, t0, minutes, unanswered=(…))` (one SYN (2) per minute from
+  `client:50000+m`, a SYN-ACK (18) reply except in `unanswered`), and `build.scenario(name, …)` with the defaults of
+  `build.SCENARIO_DEFAULTS` (`heartbeat_3343`: local 10.0.2.40, remote 10.20.0.5, UDP 3343, 120 minutes, 60 / min,
+  replies `[37]*10 + [38]*5` from minute 40, NODATA minute 100, SKIPDATA minute 101; `tcp_syn`: local 10.0.2.40:1433,
+  client 10.20.0.9, 30 minutes, minutes 10–14 unanswered). Over HTTP (E2E): `POST $BEDROCK_URL/_flowlogs` with
+  `{"scenarios": [{"name": "heartbeat_3343" | "tcp_syn", "bucket", "prefix", "account", "region", "fl", "vpc",
+  "subnet", "eni", "instance"?, "end"? (epoch s, default now), …any SCENARIO_DEFAULTS override}]}` writes one v5
+  object per scenario (key time = `end`, so it is inside the lookback); the answer adds `"scenarios": [{"name", "key",
+  "expect"}]` with what the chart must show (epoch s: `t0`; heartbeat: `red` {start, end, req_packets, rep_packets,
+  pct}, `nodata`, `skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket}). The inventory name
+  `sql-node-2` is the E2E's inventory stub to configure (the records carry `instance-id`, so `instance = <id>`
+  works without it).
 - **Backend** (`backend/tests/`): `test_flowlogs_filterlang.py` (grammar: precedence, NOT / IN / ranges / CIDR /
   quoting / keywords as quoted values, every scope-doc example parses to the expected AST; error codes and exact
   positions incl. Hebrew names and non-BMP characters; limits; `analyze`: conjuncts, coarse, rr, mirror),

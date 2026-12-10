@@ -228,6 +228,26 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         10_000_000_000,
         "rows of one background CSV (disk; the [ops] space limits also apply)",
     ),
+    # [1.10.0 search] requests vs replies (milestone C)
+    "aws_flowlogs_rr_red_ratio_pct": (
+        80,
+        1,
+        100,
+        "a bucket is red when answered request packets are below this share; healthy request / "
+        "reply traffic is about 100 %, timing noise between the two directions' windows a few %",
+    ),
+    "aws_flowlogs_rr_min_requests": (
+        10,
+        1,
+        1_000_000,
+        "request packets a bucket needs before it can be red (a lone packet is not a failure)",
+    ),
+    "aws_flowlogs_rr_max_points": (
+        1500,
+        60,
+        100_000,
+        "buckets of one requests-vs-replies chart (the bucket grows with the range)",
+    ),
 }
 RAW_KEYS = tuple(k for k in LIMITS if k.startswith("aws_flowlogs_raw_"))
 MAX_CIDR_BLOCKS = 1000
@@ -324,6 +344,9 @@ class FlowLogSettingsMixin(BaseModel):
         "aws_flowlogs_export_direct_max_rows"
     )
     aws_flowlogs_export_max_rows: int | None = _bounded("aws_flowlogs_export_max_rows")
+    aws_flowlogs_rr_red_ratio_pct: int | None = _bounded("aws_flowlogs_rr_red_ratio_pct")
+    aws_flowlogs_rr_min_requests: int | None = _bounded("aws_flowlogs_rr_min_requests")
+    aws_flowlogs_rr_max_points: int | None = _bounded("aws_flowlogs_rr_max_points")
     aws_flowlogs_cidr_blocks: list[CidrBlock] | None = Field(
         default=None, max_length=MAX_CIDR_BLOCKS
     )

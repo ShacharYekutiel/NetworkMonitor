@@ -8191,7 +8191,9 @@ type RrPoint = { t: string;                      // bucket start
   syn: number | null; syn_ack: number | null; syn_unanswered: number | null;
   state: RrState; missing: "nodata" | "skipdata" | null };
 type RrSpan = { start: string; end: string; state: "red"; req_packets: number; rep_packets: number;
-  answered_packets: number; ratio: number; pct: number };        // pct = floor(ratio × 100)
+  answered_packets: number; ratio: number; pct: number;           // pct = floor(ratio × 100)
+  // [C, additive] the records query that opens the span: GET /api/flows/cloud/records with these
+  records: { filter: string; since: string; until: string; symmetric: true; action: "all" } };
 type RrSeries = FlowRecordsMeta & {
   since: string; until: string; bucket_s: number; window_s: 60 | 600;
   orientation: "in" | "out"; orientation_source: "filter_port" | "lower_port" | "request";
@@ -8320,7 +8322,9 @@ Example `GET /api/flows/cloud/rr?filter=port%20%3D%203343%20AND%20instance%20%3D
    "req_rejected_packets": 0, "rep_rejected_packets": 0, "conversations": 1, "syn": null, "syn_ack": null,
    "syn_unanswered": null, "state": "red", "missing": null}],
  "spans": [{"start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:25:00Z", "state": "red", "req_packets": 900,
-            "rep_packets": 560, "answered_packets": 560, "ratio": 0.622, "pct": 62}],
+            "rep_packets": 560, "answered_packets": 560, "ratio": 0.622, "pct": 62,
+            "records": {"filter": "port = 3343 AND instance = sql-node-2", "since": "2026-12-10T14:10:00Z",
+                        "until": "2026-12-10T14:25:00Z", "symmetric": true, "action": "all"}}],
  "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
  "filter": {"…": "as above"}, "names": "inventory", "degraded": []}
 ```
