@@ -322,8 +322,12 @@ def test_map_exception_keeps_cause_without_urls() -> None:
     )
     err = awserr.map_exception(exc, host="b.s3.il-central-1.amazonaws.com", via="proxy")
     assert err.code == "aws_network" and err.details[0]["cause"] == "tls_untrusted"
-    assert "CERTIFICATE_VERIFY_FAILED" in err.message
-    assert "https://b.s3.il-central-1.amazonaws.com" in err.message
+    # the whole message: the URL is cut to scheme://host — nothing (no path, query or signature)
+    # follows the host
+    assert err.message == (
+        "Cannot reach b.s3.il-central-1.amazonaws.com: ConnectError: failed for "
+        "https://b.s3.il-central-1.amazonaws.com " + TLS_TEXT
+    )
     for bad in ("list-type", "prefix=", "X-Amz-Signature", "abc123"):
         assert bad not in err.message
     proxied = awserr.map_exception(httpx.ProxyError("403 Forbidden"), host="h", via="p")
