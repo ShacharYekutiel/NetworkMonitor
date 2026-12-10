@@ -540,7 +540,7 @@
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues.",
-      "aws_inventory": "Groundwork in this version: turning it on has no effect yet. A later 1.10 update reads your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection and draws the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made."
+      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
