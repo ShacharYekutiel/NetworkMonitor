@@ -276,7 +276,7 @@ export function CredentialAccountsCard() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className={ICON_BUTTON}
+                      className={ICON_BUTTON.sm}
                       aria-label={ti('acct.edit', { name: a.name })}
                       title={ti('acct.edit', { name: a.name })}
                       onClick={() => setEditing(a)}
@@ -287,7 +287,7 @@ export function CredentialAccountsCard() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className={ICON_BUTTON}
+                    className={ICON_BUTTON.sm}
                     aria-label={ti('acct.delete', { name: a.name })}
                     title={
                       a.used_by.length ? ti('acct.inUse') : ti('acct.delete', { name: a.name })
