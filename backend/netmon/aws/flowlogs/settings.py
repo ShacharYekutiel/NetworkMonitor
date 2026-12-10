@@ -113,7 +113,51 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         "flow-only CIDR grouping of unnamed private IPv4 addresses",
     ),
     "aws_flowlogs_group_prefix_v6": (48, 16, 128, "the same for IPv6 unique-local addresses"),
+    # [1.10.0 search] the record store (data-model "[search] Settings keys")
+    "aws_flowlogs_raw_retention_hours": (
+        72,
+        1,
+        87_600,
+        "records are kept this long for search; space grows linearly (about 0.34 GB per 1M "
+        "records/day per day kept, plain PostgreSQL); the summaries keep their own retention. "
+        "Raising it keeps only what is not deleted yet",
+    ),
+    "aws_flowlogs_raw_max_records_day": (
+        0,
+        0,
+        10_000_000_000,
+        "per source and UTC day; 0 = unlimited. A busy VPC writes 10-100M records a day; the "
+        "budget caps the space one source can take; over it the records are counted, not stored "
+        "(summaries complete)",
+    ),
+    "aws_flowlogs_raw_compress_after_hours": (
+        6,
+        1,
+        87_600,
+        "TimescaleDB only: chunks older than this are compressed (8-15x smaller; searches on "
+        "them decompress); newer chunks stay fast to write (late records still arrive within "
+        "the lookback)",
+    ),
+    "aws_flowlogs_raw_chunk_minutes": (
+        60,
+        15,
+        1440,
+        "TimescaleDB chunk length: the unit of retention and compression; applies to new chunks",
+    ),
+    "aws_flowlogs_raw_partitions_ahead_days": (
+        2,
+        1,
+        365,
+        "plain PostgreSQL: day partitions created ahead so the ingest path never waits for DDL",
+    ),
+    "aws_flowlogs_test_estimate_pages": (
+        5,
+        1,
+        10_000,
+        "CloudWatch Logs pages the Test reads for the volume estimate (FilterLogEvents requests)",
+    ),
 }
+RAW_KEYS = tuple(k for k in LIMITS if k.startswith("aws_flowlogs_raw_"))
 MAX_CIDR_BLOCKS = 1000
 
 DEFAULTS: dict[str, Any] = {
@@ -184,6 +228,16 @@ class FlowLogSettingsMixin(BaseModel):
     aws_flowlogs_lookup_timeout_ms: int | None = _bounded("aws_flowlogs_lookup_timeout_ms")
     aws_flowlogs_group_prefix_v4: int | None = _bounded("aws_flowlogs_group_prefix_v4")
     aws_flowlogs_group_prefix_v6: int | None = _bounded("aws_flowlogs_group_prefix_v6")
+    aws_flowlogs_raw_retention_hours: int | None = _bounded("aws_flowlogs_raw_retention_hours")
+    aws_flowlogs_raw_max_records_day: int | None = _bounded("aws_flowlogs_raw_max_records_day")
+    aws_flowlogs_raw_compress_after_hours: int | None = _bounded(
+        "aws_flowlogs_raw_compress_after_hours"
+    )
+    aws_flowlogs_raw_chunk_minutes: int | None = _bounded("aws_flowlogs_raw_chunk_minutes")
+    aws_flowlogs_raw_partitions_ahead_days: int | None = _bounded(
+        "aws_flowlogs_raw_partitions_ahead_days"
+    )
+    aws_flowlogs_test_estimate_pages: int | None = _bounded("aws_flowlogs_test_estimate_pages")
     aws_flowlogs_cidr_blocks: list[CidrBlock] | None = Field(
         default=None, max_length=MAX_CIDR_BLOCKS
     )
@@ -253,3 +307,8 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
         return
     if any(before.get(k) != after.get(k) for k in KEYS):
         svc.configure(values_of(after))
+    # [1.10.0 search] a record-store key changed: the Timescale policies are re-applied at once
+    if any(before.get(k, DEFAULTS[k]) != after.get(k, DEFAULTS[k]) for k in RAW_KEYS):
+        from netmon.aws.flowlogs import rawstore
+
+        await rawstore.settings_changed(rt, values_of(after))
