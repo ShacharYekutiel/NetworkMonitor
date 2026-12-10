@@ -5,7 +5,7 @@
 // headers are present; a logout kills the cookie server-side; the Security settings card saves.
 import { randomUUID } from 'node:crypto';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, HTTP_TARGET_URL, apiAs, defaultGroupId, loginViaApi, uid, waitForSensor, newApiContext } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, HTTP_TARGET_URL, apiAs, defaultGroupId, loginViaApi, uid, waitForSensor, newApiContext, lbl } from '../lib/helpers';
 
 type Violation = { page: string; text: string };
 
@@ -197,14 +197,14 @@ test('Settings → Security: the card saves; frame ancestors reach the header', 
   await loginViaApi(page, ADMIN, '/settings');
   const card = page.getByTestId('security-settings');
   await expect(card).toBeVisible();
-  await expect(card.getByLabel('Maximum session age (hours)')).toHaveValue('168');
-  await expect(card.getByLabel('Failed logins per address (5 minutes)')).toHaveValue('20');
+  await expect(card.getByLabel(lbl('Maximum session age (hours)'))).toHaveValue('168');
+  await expect(card.getByLabel(lbl('Failed logins per address (5 minutes)'))).toHaveValue('20');
   await expect(card.getByRole('switch', { name: /Allow monitoring and notification targets on this server/ })).not.toBeChecked();
-  const ancestors = card.getByLabel('Sites that may embed NetworkMonitor in a frame');
+  const ancestors = card.getByLabel(lbl('Sites that may embed NetworkMonitor in a frame'));
   await ancestors.fill('not an origin');
   await expect(card.getByRole('button', { name: 'Save' })).toBeDisabled();
   await ancestors.fill('https://wall.example.com/');
-  await card.getByLabel('Maximum session age (hours)').fill('72');
+  await card.getByLabel(lbl('Maximum session age (hours)')).fill('72');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect.poll(async () => (await api.get('/api/settings')).frame_ancestors).toEqual(['https://wall.example.com']);
   expect((await api.get('/api/settings')).session_max_age_h).toBe(72);

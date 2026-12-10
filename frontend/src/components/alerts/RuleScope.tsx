@@ -326,7 +326,7 @@ export function RuleScopeField({
   const localCount = useMemo(() => countMatches(value, data.sensors), [value, data.sensors]);
 
   return (
-    <FieldGroup label={t('rules.scope')}>
+    <FieldGroup label={t('rules.scope')} help="help.alertRule.scope">
       <div className="grid gap-3" data-testid="rule-scope-field">
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <OptionCard
@@ -351,7 +351,11 @@ export function RuleScopeField({
             <p className="m-0 text-[13px] text-ink-muted" data-testid="scope-explain">
               {t('ruleScope.explain')}
             </p>
-            <FieldGroup label={t('ruleScope.types')} hint={t('ruleScope.typesHint')}>
+            <FieldGroup
+              label={t('ruleScope.types')}
+              hint={t('ruleScope.typesHint')}
+              help="help.alertRule.scopeTypes"
+            >
               {typeRows.length ? (
                 <div className="flex flex-wrap gap-2" data-testid="scope-types">
                   {typeRows.map(({ type, count }) => (
@@ -380,14 +384,18 @@ export function RuleScopeField({
                 <p className="m-0 text-[13px] text-ink-muted">{t('ruleScope.nothingToPick')}</p>
               )}
             </FieldGroup>
-            <FieldGroup label={t('ruleScope.groups')} hint={t('ruleScope.groupsHint')}>
+            <FieldGroup
+              label={t('ruleScope.groups')}
+              hint={t('ruleScope.groupsHint')}
+              help="help.alertRule.scopeGroups"
+            >
               <GroupPicker
                 rows={data.groupRows}
                 value={value.group_ids}
                 onChange={(group_ids) => set({ group_ids })}
               />
             </FieldGroup>
-            <FieldGroup label={t('ruleScope.devices')}>
+            <FieldGroup label={t('ruleScope.devices')} help="help.alertRule.scopeDevices">
               <SearchMultiPicker
                 label={t('ruleScope.devices')}
                 options={deviceOptions}
@@ -398,7 +406,11 @@ export function RuleScopeField({
                 testId="scope-devices"
               />
             </FieldGroup>
-            <FieldGroup label={t('ruleScope.specificSensors')} hint={t('ruleScope.specificHint')}>
+            <FieldGroup
+              label={t('ruleScope.specificSensors')}
+              hint={t('ruleScope.specificHint')}
+              help="help.alertRule.scopeSensors"
+            >
               <SearchMultiPicker
                 label={t('ruleScope.specificSensors')}
                 options={sensorOptions}

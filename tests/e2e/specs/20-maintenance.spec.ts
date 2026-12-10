@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, uid, lbl } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { createWebhook, hooks, httpDevice, quiet, resetClock, rule, setClock, shot2b, target, waitStatus } from '../lib/lab2b';
 
@@ -212,7 +212,7 @@ test('weekly window: occurrences preview in the drawer and the API; schedule tex
 
 test('settings page has a time-zone select', async ({ page }) => {
   await loginViaApi(page, undefined, '/settings');
-  const sel = page.getByLabel(/Time zone/);
+  const sel = page.getByLabel(lbl(/Time zone/));
   await expect(sel).toBeVisible();
   await expect(sel).toHaveValue('UTC');
 });

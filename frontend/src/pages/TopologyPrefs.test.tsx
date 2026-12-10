@@ -8,6 +8,7 @@ import { ToastProvider } from '../components/toast';
 import { AuthProvider } from '../hooks/auth';
 import { ThemeProvider } from '../hooks/theme';
 import { TopologyPage } from './TopologyPage';
+import { expectEveryFieldHasHelp, HelpOn } from '../test/help';
 
 vi.mock('../components/TopologyChart', () => ({
   TopologyChart: () => <div data-testid="topology-chart" />,
@@ -144,5 +145,28 @@ describe('[prefs] topology view options', () => {
     await waitFor(() =>
       expect(account).toEqual({ 'topology.neighbors': true, 'topology.group': 1 }),
     );
+  });
+});
+
+describe('[help] topology view options have their (i) help', () => {
+  it('group, stale links, neighbours, traffic', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <ThemeProvider>
+          <ToastProvider>
+            <MemoryRouter>
+              <AuthProvider>
+                <HelpOn>
+                  <TopologyPage />
+                </HelpOn>
+              </AuthProvider>
+            </MemoryRouter>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(box(i18n.t('topology.includeStale'))).toBeChecked());
+    expect(expectEveryFieldHasHelp(container)).toEqual({ fields: 4, covered: 4 });
   });
 });

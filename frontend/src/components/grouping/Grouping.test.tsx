@@ -29,6 +29,7 @@ import { AckPage } from '../../pages/AckPage';
 import { ThemeProvider } from '../../hooks/theme';
 import { groupingFormFrom } from '../../lib/groupingOverride';
 import { applyLiveMessage, InvalidationBatcher } from '../../lib/liveCache';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -861,5 +862,34 @@ describe('[grouping] live updates', () => {
     );
     unsub();
     batch.dispose();
+  });
+});
+
+describe('[help] grouping forms: every field has its (i) help', () => {
+  it('settings card, group / device override and the rule field', () => {
+    mockFetch(() => undefined);
+    const { container } = render(
+      <Wrap>
+        <HelpOn>
+          <AlertGroupingCard settings={{} as Settings} />
+          <GroupingOverrideFields
+            value={groupingFormFrom({
+              grouping: 'inherit',
+              min_sensors: null,
+              window_s: 10,
+              join_max_age_h: null,
+            })}
+            onChange={() => undefined}
+            level="device"
+            selfId={9}
+            effective={EFF}
+          />
+          <RuleGroupingField value={null} onChange={() => undefined} delayS={60} />
+        </HelpOn>
+      </Wrap>,
+    );
+    // card: switch, N, W, A, held events (+ the mode control, a tablist); override: 4; rule: 1
+    expect(expectEveryFieldHasHelp(container)).toEqual({ fields: 10, covered: 10 });
+    expect(screen.getByRole('button', { name: 'Help: Default grouping mode' })).toBeTruthy();
   });
 });

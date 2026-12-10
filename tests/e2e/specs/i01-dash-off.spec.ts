@@ -15,6 +15,7 @@ import {
   INFRA_FEATURES,
   INFRA_I18N,
   bodyDump,
+  withoutHelpTips,
   useBaseSpa,
   createUser,
   deleteDashboard,
@@ -224,7 +225,8 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
 // toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
 // Features (the switches that turn the features on) and the always-on [ops] items of OPS_ADDITIONS (lib/dash.ts;
 // architecture § 18), the AWS line's AWS_ADDITIONS (the AWS tab; the OFF "AWS VPC Flow Logs" switch row of
-// Settings › Features) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name. A device with `infra_kind` set keeps today's page.
+// Settings › Features) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name;
+// this build's (i) help buttons (HELP_ADDITIONS help-tips) are removed from its own side. A device with `infra_kind` set keeps today's page.
 test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and the kiosk screen form are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const nocWas = (await publicFeatures(admin)).noc;
@@ -266,7 +268,7 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           }
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
           a = (await bodyDump(today)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
-          b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
+          b = withoutHelpTips(await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime); // HELP_ADDITIONS help-tips
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(want(a));
@@ -290,7 +292,7 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
       await expect
         .poll(async () => {
           fa = await bodyDump(today, [], '[role=dialog]');
-          fb = await bodyDump(now, [], '[role=dialog]');
+          fb = withoutHelpTips(await bodyDump(now, [], '[role=dialog]')); // HELP_ADDITIONS help-tips
           return JSON.stringify(fa) === JSON.stringify(fb);
         }, { timeout: 10_000 })
         .toBe(true)
@@ -328,7 +330,7 @@ test('flows and aws_flow_logs OFF: /flows and the ☰ menu are 1.8.0\'s (en 1280
         await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
         await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
         a = (await bodyDump(today)).map(relTime).map(as190).map(asNav190); // FIXES_1_9_0 on the 1.8.0 side only
-        b = (await bodyDump(now)).map(relTime);
+        b = withoutHelpTips(await bodyDump(now)).map(relTime); // HELP_ADDITIONS help-tips
         if (JSON.stringify(a) === JSON.stringify(b)) break;
       }
       expect(b, `${lang} ${width}px /flows: as 1.8.0`).toEqual(a);

@@ -95,7 +95,11 @@ export function FlowLogDiscoverDialog({
           showPolicies={false}
         />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('awsFlow.form.region')} hint={t('awsFlow.discover.regionHint')}>
+          <Field
+            label={t('awsFlow.form.region')}
+            hint={t('awsFlow.discover.regionHint')}
+            help="help.awsFlowDiscover.region"
+          >
             <Input
               value={region}
               onChange={(e) => setRegion(e.target.value)}
@@ -104,7 +108,7 @@ export function FlowLogDiscoverDialog({
               data-testid="discover-region"
             />
           </Field>
-          <Field label={t('awsFlow.form.destination')}>
+          <Field label={t('awsFlow.form.destination')} help="help.awsFlowDiscover.destination">
             <Select
               value={dest}
               onChange={(e) => setDest(e.target.value as FlowLogDestination | '')}
