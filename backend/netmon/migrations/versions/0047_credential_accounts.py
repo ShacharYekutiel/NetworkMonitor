@@ -21,7 +21,7 @@ import os
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0048"
+revision = "0047"
 down_revision = "0046"
 branch_labels = None
 depends_on = None
@@ -59,7 +59,7 @@ def downgrade() -> None:
     )
     if n and os.environ.get("NETMON_FORCE_DOWNGRADE") != "1":
         raise RuntimeError(
-            f"0048 downgrade refused: {n} shared credential accounts exist. Delete them in "
+            f"0047 downgrade refused: {n} shared credential accounts exist. Delete them in "
             "Settings → Connection profiles (or set NETMON_FORCE_DOWNGRADE=1 to drop them with "
             "the downgrade; the profiles keep their last login)."
         )

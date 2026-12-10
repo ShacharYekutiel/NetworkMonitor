@@ -4797,7 +4797,7 @@ checked by format in the database and by the registry in the API.
 
 ## [idea-S9] `credential_accounts`
 
-Shared logins (migration `CRED-ACCOUNTS`, `0048_credential_accounts`; nothing else touched).
+Shared logins (migration `CRED-ACCOUNTS`, `0047_credential_accounts`; nothing else touched).
 
 | Column | Type | Notes |
 |---|---|---|

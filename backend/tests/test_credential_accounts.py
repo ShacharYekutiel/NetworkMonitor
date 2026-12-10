@@ -6,6 +6,7 @@ any response, audit row or error."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -304,3 +305,61 @@ async def test_rekey_covers_accounts(rt: Any, infra: httpx.AsyncClient) -> None:
     assert not bad and plain["password"] == PW
     plain, bad = secretbox.open_with(new_key, prof, cr.WINRM_FIELDS, cr.profile_owner(w["id"]))
     assert not bad and plain["password"] == PW and plain["account_id"] == a["id"]
+
+
+_ENC = re.compile(r'"[a-z_]+_enc"\s*:\s*"(?!\*\*\*)')
+
+
+async def test_no_sealed_material_in_audit_or_responses(rt: Any, infra: httpx.AsyncClient) -> None:
+    """Coordinator checks: (a) the audit rows of an account change and of the profiles it refreshes
+    carry ids / names and masked values only, never a sealed blob; (b) the account and profile
+    answers never carry the sealed copy (`password: null`, `password_set` only)."""
+    a = await _account(infra)
+    w = await _profile(infra, "winrm", "win", {"account_id": a["id"]})
+    await infra.patch(f"{URL}/{a['id']}", json={"password": PW2, "username": "other@corp.example"})
+    sealed = []
+    async with rt.sessionmaker() as s:
+        for table, i in (("credential_accounts", a["id"]), ("connection_profiles", w["id"])):
+            data = (
+                await s.execute(text(f"SELECT data FROM {table} WHERE id = :i"), {"i": i})  # noqa: S608
+            ).scalar_one()
+            sealed += [v for k, v in data.items() if k.endswith("_enc")]
+    assert sealed  # the ciphertexts exist in the database ...
+    for kind in ("credential_account", "connection_profile"):
+        rows = (await infra.get("/api/audit", params={"entity_type": kind})).json()
+        blob = json.dumps(rows)
+        for c in sealed:  # ... and never in an audit row
+            assert c not in blob
+        assert not _ENC.search(blob), blob[:400]  # every *_enc value is "***"
+        _no_secret(blob, "other@corp.example")
+        for item in rows["items"]:
+            assert item["entity_id"] in (a["id"], w["id"])
+    answers = [
+        (await infra.get(URL)).json(),
+        (await infra.get(f"{URL}/{a['id']}")).json(),
+        (await infra.get(f"{PROFILES}/{w['id']}")).json(),
+        (await infra.get(PROFILES, params={"kind": "winrm"})).json(),
+    ]
+    for ans in answers:
+        blob = json.dumps(ans)
+        assert "_enc" not in blob and "sealed" not in blob
+        for c in sealed:
+            assert c not in blob
+        _no_secret(blob)
+    acc = answers[1]
+    assert acc["password"] is None and acc["password_set"] is True
+    prof = answers[2]["credentials"]
+    assert prof["password"] is None and prof["password_set"] is True
+
+
+async def test_infra_off_like_other_infra_routes(rt: Any, admin: httpx.AsyncClient) -> None:
+    """With every infra area OFF and no account: writes answer exactly as the infra credential
+    kinds do (409 feature_disabled naming the areas); reading lists nothing."""
+    r = await admin.post(URL, json={"name": "a", "username": UPN, "password": PW})
+    other = await admin.post(
+        PROFILES, json={"kind": "http_api", "name": "h", "credentials": {"auth": "none"}}
+    )
+    assert r.status_code == other.status_code == 409
+    assert r.json()["error"]["code"] == other.json()["error"]["code"] == "feature_disabled"
+    assert r.json()["error"]["details"] == other.json()["error"]["details"]
+    assert (await admin.get(URL)).json() == {"items": [], "total": 0}
