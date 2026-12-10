@@ -631,6 +631,91 @@ async def _run_probe(rt: Runtime, ctx: _Ctx, cand: _Candidate) -> None:
 _device_locks: dict[int, tuple[asyncio.Lock, int]] = {}
 
 
+@dataclass
+class TableRow:
+    """[idea-S5] One row an `snmp_table` entry would monitor now (`plan_table_rows`)."""
+
+    key: tuple[Any, ...]  # identity()
+    type: str
+    name: str
+    config: dict[str, Any]
+    overrides: dict[str, dict[str, float | None]]
+    interval_s: int | None
+    entry: int  # index of the entry in template["entries"]
+
+
+@dataclass
+class TablePlan:
+    rows: list[TableRow]
+    # entry index -> "ok" (every row read), "partial" (rows past the entry's `max` or the
+    # table-row ceiling were not read), "empty" (no matching rows), "failed" (walk failed, timed
+    # out, a `when` not met, ...): only the rows of an "ok" entry may be called missing; the
+    # rows of an "ok" or "partial" entry may be added
+    entries: dict[int, str]
+    walk_oids: dict[int, str]  # entry index -> its walked column (a sensor's oid lies under it)
+    capped: list[dict[str, Any]]  # entries with more rows than their `max`
+    truncated: list[str]  # columns past snmp_template_table_max_rows
+
+
+async def plan_table_rows(
+    rt: Runtime,
+    device_id: int,
+    template: dict[str, Any],
+    lang: str = "en",
+    *,
+    budget_s: float = BUDGET_S,
+) -> TablePlan:
+    """[idea-S5] Read-only: the rows the template's `snmp_table` entries would monitor on the
+    device now, every row (whether a sensor exists or not), with the same names, configs and
+    identity keys as `apply_template`. SNMP gets / walks only; nothing is written and no
+    sensor is renamed. Used by the keep-in-sync of a device template
+    (netmon.services.template_sync)."""
+    loop = asyncio.get_running_loop()
+    async with rt.sessionmaker() as session:
+        device = await session.get(Device, device_id)
+        if device is None:
+            raise ApiError(404, "not_found", "Device not found")
+        creds = await effective_credentials(session, device)
+        host = device.host
+    ctx = _Ctx(host, creds, lang if lang in ("en", "he") else "en", set(), loop.time() + budget_s)
+    ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
+    ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
+    out = TablePlan([], {}, {}, [], [])
+    for i, entry in enumerate(template["entries"]):
+        if entry["kind"] != "snmp_table":
+            continue
+        out.walk_oids[i] = str(entry["walk_oid"]).strip(".")
+        if _remaining(ctx) <= 0:
+            out.entries[i] = "failed"
+            continue
+        state = "ok"
+        partial = False
+        rows: list[TableRow] = []
+        for slot in await _table_slots(rt, entry, ctx):
+            if slot.skip is not None:
+                reason = slot.skip["reason"]
+                if reason == "max_reached":
+                    out.capped.append(slot.skip)
+                    partial = True
+                elif reason == "no_rows":
+                    state = "empty"
+                else:  # snmp_error, probe_failed, a `when` not met, ...: not evaluated
+                    state = "failed"
+                continue
+            cand = slot.candidate
+            if cand is None or (key := identity(cand.type, cand.config)) is None:
+                continue
+            rows.append(TableRow(key, cand.type, cand.name, cand.config, cand.overrides,
+                                 cand.interval_s, i))  # fmt: skip
+        if state == "ok" and (partial or out.walk_oids[i] in ctx.truncated):
+            state = "partial"
+        out.entries[i] = state if rows or state == "failed" else "empty"
+        if out.entries[i] in ("ok", "partial"):
+            out.rows.extend(rows)
+    out.truncated = list(ctx.truncated)
+    return out
+
+
 async def apply_template(
     rt: Runtime,
     device_id: int,

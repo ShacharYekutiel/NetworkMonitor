@@ -97,6 +97,8 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("aws_flow_logs", "aws_flowlog_sources", None),
     # [idea-S9] shared credential accounts (a database stamped by another numbering is refused)
     ("credential_accounts", "credential_accounts", None),
+    # [idea-S5] device templates kept in sync
+    ("template_sync", "device_template_sync", None),
 )
 
 

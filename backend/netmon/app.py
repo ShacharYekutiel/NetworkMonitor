@@ -53,6 +53,7 @@ from netmon.api import (  # [3]
     severity,  # [severity]
     sso,
     syslog_filters,  # [syslog-protection]
+    template_sync,  # [idea-S5] keep a device template in sync
     templates,
     testclock,
     timeline,
@@ -206,6 +207,7 @@ ROUTERS = (
     cloud.router,  # [1.10] AWS inventory (feature aws_inventory)
     find.router,  # [idea-S2] viewer; on while an infra area or aws_inventory is ON
     connhealth.router,  # [idea-S4] viewer; on while an infra area or aws_inventory is ON
+    template_sync.router,  # [idea-S5] admin only
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations

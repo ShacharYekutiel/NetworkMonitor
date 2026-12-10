@@ -110,6 +110,7 @@ class Runtime:
         self.aws: Any = AwsRuntime(self)
         self.flowlogs: Any = None  # [1.10.0] part 2 (netmon.aws.flowlogs.service)
         self.cloud: Any = None  # [1.10] AWS inventory (netmon.cloud.inventory)
+        self.template_sync: Any = None  # [idea-S5] netmon.services.template_sync
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
@@ -299,6 +300,11 @@ class Runtime:
 
         self.cloud = InventoryCollector(self)
         self.features.register(self.cloud)
+        # [idea-S5] device templates kept in sync (no feature: a pair syncs once a user enables it)
+        from netmon.services.template_sync import TemplateSyncRunner
+
+        self.template_sync = TemplateSyncRunner(self)
+        self.features.register(self.template_sync)
         # [3] config backup runner, new-device detector
         from netmon.configbackup.runner import ConfigBackupRunner
         from netmon.newdev.service import NewDeviceDetector
