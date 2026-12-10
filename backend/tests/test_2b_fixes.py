@@ -514,6 +514,43 @@ async def test_m4_cascade_coalesced_and_indexed(
     assert (await admin.get(f"/api/sensors/{cs['id']}")).json()["status"] == "up"
 
 
+async def test_m4_changes_during_the_first_load_cost_no_second_load(
+    rt: Runtime, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Backlog 1.9.1 § 4 (root cause of the flaky test above): status changes that arrive while
+    the burst's inventory load is still running (the parents index unknown) are queued; once the
+    index is known, the ones for devices nobody depends on are dropped — one load, not two.
+    Deterministic: the load waits on a gate until the later changes are submitted."""
+    from netmon.services import status as status_mod
+
+    gp, child, cs = await _parent_child(admin)
+    lonely = await make_device(admin, name="lonely2", host="10.2.0.10")
+    ls = await make_sensor(admin, lonely["id"], "ping")
+    loads: list[int] = []
+    gate = asyncio.Event()
+    real = status_mod.load_inventory
+
+    async def gated(session: Any) -> Any:
+        loads.append(1)
+        await gate.wait()
+        return await real(session)
+
+    monkeypatch.setattr(status_mod, "load_inventory", gated)
+    monkeypatch.setattr(dependencies, "CASCADE_DEBOUNCE_S", 0.05)
+    now = datetime.now(UTC)
+    await persist(rt, gp["id"], UP, 1.0, now)
+    for _ in range(200):  # the first window fired and is inside its load
+        if loads:
+            break
+        await asyncio.sleep(0.01)
+    assert loads == [1]
+    await persist(rt, cs["id"], UP, 1.0, now)  # the child: depends on gp, is no parent itself
+    await persist(rt, ls["id"], UP, 1.0, now)  # nobody depends on `lonely2`
+    gate.set()
+    await rt.drain()
+    assert len(loads) == 1  # without the fix: 2 (a second window for cs / ls)
+
+
 async def test_l2_cascade_rechecks_parent_in_lock(
     rt: Runtime, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -6685,7 +6685,10 @@
       "max_session": "The role's maximum session duration must be at least 1 hour.",
       "vpc_endpoint_or_proxy": "Allow {{host}} through the proxy, or add an interface VPC endpoint for {{service}} and enter it under Endpoint overrides as ({{service}}, {{region}}).",
       "cn_not_source_identity_safe": "The CN {{cert_cn}} contains characters a source identity cannot carry. Prefer a CN of letters, digits and . - _ @.",
-      "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}."
+      "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}.",
+      "tls_corporate_ca": "The certificate presented for {{host}} is not trusted: a TLS-inspecting proxy or firewall re-signs HTTPS with a corporate CA. Put that root CA (PEM / .crt) in deploy/certs (the container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already.",
+      "dns_resolve": "The name {{host}} does not resolve on the NetworkMonitor server: check its DNS servers (in Docker, the container's DNS), or reach AWS through the proxy, which resolves names itself.",
+      "network_timeout": "{{host}} did not answer in time: a firewall may drop outbound HTTPS (port 443) to it; allow it, or set the proxy under Proxy."
     },
     "reentry": {
       "title": "An endpoint changed: enter the stored credentials again",
@@ -6875,7 +6878,9 @@
       "describe_denied": "NetworkMonitor may not call DescribeFlowLogs (optional): the format comes from the file header or your field list.",
       "format_mismatch": "The file header differs from the flow log's format; the header is used.",
       "data_old": "The newest record is older than the lookback.",
-      "parquet_unsupported": "Parquet files are skipped (not supported)."
+      "parquet_unsupported": "Parquet files are skipped (not supported).",
+      "describe_error": "DescribeFlowLogs (optional) did not answer: the format comes from the file header or your field list and the VPC from the records. The step above shows why.",
+      "format_vpc_id": "The records carry no vpc-id: records of subnet / ENI flow logs go to “VPC unknown” unless the inventory knows the ENI."
     },
     "hint": {
       "describe_flow_logs_optional": "Optional: without ec2:DescribeFlowLogs the format comes from the file header or your field list, and the VPC from the records.",
@@ -6898,7 +6903,8 @@
       "format_fields": "The number of fields differs from the field list: enter the flow log's format.",
       "format_vpc_id": "The records carry no vpc-id: add vpc-id and subnet-id to the flow log's custom format, or records of subnet / ENI flow logs go to “VPC unknown”.",
       "parquet_unsupported": "Parquet files are not supported: create a flow log with the text format.",
-      "data_old": "The newest record is older than the lookback ({{lookback_h}} h)."
+      "data_old": "The newest record is older than the lookback ({{lookback_h}} h).",
+      "clock_skew": "The server clock differs from AWS time by {{skew_s}} s; reading CloudWatch Logs needs less than {{limit_s}} s (cwl_safety_s / 2). Synchronise the clock (NTP)."
     },
     "detected": {
       "title": "Detected",

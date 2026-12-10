@@ -7788,6 +7788,9 @@ type TestStep = { step: string; hop: 0 | 1 | null; ok: boolean; detail: string; 
 Hint codes: `ra_trust_policy`, `ra_subject_cn`, `ra_issuer_cn`, `ra_profile_role`, `ra_untrusted_cert`,
 `ra_disabled`, `ra_revoked`, `set_source_identity`, `tag_session`, `caller_policy`, `trust_policy`, `external_id`,
 `scp`, `sts_region`, `role_arn_invalid`, `max_session`, `vpc_endpoint_or_proxy`, `cn_not_source_identity_safe`,
+[1.10.0, additive] the network-cause hints `tls_corporate_ca`, `dns_resolve`, `network_timeout` (before
+`vpc_endpoint_or_proxy` on an `aws_network` step of STS / Roles Anywhere / S3 / EC2 / CloudWatch Logs; the cause is
+also in the step's `detail`; architecture § 15.1.7 "Network causes"),
 and (4-0a implementation, additive) `model_access` on the assistant's `converse` step (texts and values:
 architecture § 15.1.7; implementation notes § 15.1.16). `TestResult` of these endpoints also carries
 `identity` / `hop_identity` (`{account, arn, user_id}` or null).

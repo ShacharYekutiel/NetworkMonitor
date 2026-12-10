@@ -350,6 +350,81 @@ def map_rolesanywhere(status: int, headers: Mapping[str, str], body: bytes | str
     )  # fmt: skip
 
 
+# [1.10.0] network causes of an `aws_network` error (architecture § 15.1.7 "Network causes"):
+# the class decides the Test's "What to check" hints. Markers are the httpx / ssl / OS wordings
+# on Linux, Windows and macOS (truststore) and the egress guard's own texts.
+NETWORK_CAUSES = ("tls_untrusted", "tls", "proxy", "dns", "refused", "timeout", "connect")
+_TLS_UNTRUSTED = (
+    "certificate_verify_failed",
+    "certificate verify failed",
+    "unable to get local issuer",
+    "self signed certificate",
+    "self-signed certificate",
+    "is not trusted",
+    "not trusted by the trust provider",
+    "untrusted root",
+)
+_DNS = (
+    "could not resolve",
+    "name or service not known",
+    "nodename nor servname",
+    "temporary failure in name resolution",
+    "no address associated",
+    "getaddrinfo failed",
+    "name resolution",
+    "errno -2]",
+    "errno -3]",
+    "errno -5]",
+    "errno 11001]",
+    "errno 11004]",
+)
+_REFUSED = ("connection refused", "connectionrefused", "errno 111]", "winerror 10061", "errno 61]")
+_TIMEOUT = ("timed out", "timeout")
+_URL = re.compile(r"\b(https?)://([^/\s'\"?#]+)[^\s'\"]*", re.IGNORECASE)
+
+
+def scrub_urls(text: str) -> str:
+    """Full URLs in an exception text → `scheme://host` (no path, query string or signature)."""
+    return _URL.sub(lambda m: f"{m.group(1)}://{m.group(2).rsplit('@', 1)[-1]}", text)
+
+
+def network_cause(text: str, exc: BaseException | None = None) -> str:
+    """Pure: the class of a transport failure (`NETWORK_CAUSES`) from the exception type, when
+    there is one, and the (English, OS-specific) text."""
+    low = (text or "").lower()
+    if exc is not None:
+        import httpx
+
+        if isinstance(exc, TimeoutError | httpx.TimeoutException):
+            return "timeout"
+    if any(m in low for m in _TLS_UNTRUSTED):
+        return "tls_untrusted"
+    if exc is not None:
+        import httpx
+
+        if isinstance(exc, httpx.ProxyError):
+            return "proxy"
+    if "proxy error" in low:
+        return "proxy"
+    if any(m in low for m in _DNS):
+        return "dns"
+    if any(m in low for m in _REFUSED):
+        return "refused"
+    if any(m in low for m in _TIMEOUT):
+        return "timeout"
+    if "ssl" in low or "tls" in low or "handshake" in low:
+        return "tls"
+    return "connect"
+
+
+def network_error(host: str, via: str, text: str, cause: str) -> AssistantError:
+    """`aws_network` for a transport failure: the cause stays in the message (host names only,
+    never a full URL) and in `details[0].cause`."""
+    err = make("aws_network", host=host, aws=scrub_urls(text))
+    err.details = [{"host": host, "via": via, "cause": cause}]
+    return err
+
+
 def map_exception(exc: BaseException, *, host: str, via: str) -> AssistantError:
     """Connect / TLS / proxy / DNS errors and our timeouts."""
     import httpx
@@ -363,9 +438,7 @@ def map_exception(exc: BaseException, *, host: str, via: str) -> AssistantError:
     text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     if isinstance(exc, httpx.ProxyError):
         text = f"proxy error: {exc}"
-    err = make("aws_network", host=host, aws=text)
-    err.details = [{"host": host, "via": via}]
-    return err
+    return network_error(host, via, text, network_cause(text, exc))
 
 
 # ---------------------------------------------------------------- [4] STS (Query protocol)
@@ -522,6 +595,23 @@ HINT_TEXTS: dict[str, str] = {
         "Allow {host} through the proxy, or add an interface VPC endpoint for {service} and enter "
         "it under Endpoint overrides as ({service}, {region})."
     ),
+    # [1.10.0] network causes (`network_hints`), before `vpc_endpoint_or_proxy`
+    "tls_corporate_ca": (
+        "The certificate presented for {host} is not trusted: a TLS-inspecting proxy or firewall "
+        "re-signs HTTPS with a corporate CA. Put that root CA (PEM / .crt) in deploy/certs (the "
+        "container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, "
+        "then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate "
+        "store is trusted already."
+    ),
+    "dns_resolve": (
+        "The name {host} does not resolve on the NetworkMonitor server: check its DNS servers "
+        "(in Docker, the container's DNS), or reach AWS through the proxy, which resolves names "
+        "itself."
+    ),
+    "network_timeout": (
+        "{host} did not answer in time: a firewall may drop outbound HTTPS (port 443) to it; "
+        "allow it, or set the proxy under Proxy."
+    ),
     "cn_not_source_identity_safe": (
         "The CN {cert_cn} contains characters a source identity cannot carry. Prefer a CN of "
         "letters, digits and . - _ @."
@@ -532,6 +622,32 @@ HINT_TEXTS: dict[str, str] = {
         "for the account {account}."
     ),
 }
+
+
+# [1.10.0] the cause-specific "What to check" hints of an `aws_network` error, before the
+# proxy / VPC endpoint one (`network_hints`)
+CAUSE_HINTS: dict[str, str] = {
+    "tls_untrusted": "tls_corporate_ca",
+    "dns": "dns_resolve",
+    "timeout": "network_timeout",
+}
+NETWORK_HINT_SERVICES = frozenset({"sts", "rolesanywhere", "s3", "ec2", "logs"})
+
+
+def network_hints(err: AssistantError, c: dict[str, Any]) -> list[dict[str, Any]]:
+    """Hints of an `aws_network` error of an AWS service the Tests reach (STS, Roles Anywhere,
+    and the flow-log services S3 / EC2 / CloudWatch Logs): the cause's own hint (corporate CA,
+    DNS, timeout) first, then `vpc_endpoint_or_proxy` (the proxy allow-list for the host, or an
+    interface VPC endpoint). An error that came with an AWS answer (HTTP status) gets none."""
+    d = err.details[0] if err.details else {}
+    host = d.get("host") or c.get("host") or ""
+    service = c.get("service") or (host.split(".", 1)[0] if host else "")
+    if service not in NETWORK_HINT_SERVICES or err.http_status is not None:
+        return []
+    cause = d.get("cause") or network_cause(err.message)
+    vals = dict(host=host, service=service, region=c.get("region"))
+    out = [hint(CAUSE_HINTS[cause], **vals)] if cause in CAUSE_HINTS else []
+    return out + [hint("vpc_endpoint_or_proxy", **vals)]
 
 
 class _Fmt(dict):  # type: ignore[type-arg]
@@ -555,11 +671,7 @@ def hints_for(step: str, err: AssistantError, ctx: dict[str, Any]) -> list[dict[
     c = ctx
     msg = (err.message or "").lower()
     if err.code == "aws_network":
-        host = (err.details[0].get("host") if err.details else None) or c.get("host") or ""
-        service = c.get("service") or (host.split(".", 1)[0] if host else "")
-        if service not in ("sts", "rolesanywhere"):
-            return []
-        return [hint("vpc_endpoint_or_proxy", host=host, service=service, region=c.get("region"))]
+        return network_hints(err, c)
     if err.code == "rolesanywhere_failed":
         ra = dict(
             trust_anchor_arn=c.get("trust_anchor_arn"),

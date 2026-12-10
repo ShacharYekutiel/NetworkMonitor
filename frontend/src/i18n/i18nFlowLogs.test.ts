@@ -38,6 +38,15 @@ const HINTS = [
   'format_vpc_id',
   'parquet_unsupported',
   'data_old',
+  'clock_skew',
+];
+// every warning the source Test adds (testsrc.WARNINGS); a missing one showed as its raw code
+const WARNINGS = [
+  'describe_denied',
+  'describe_error',
+  'format_mismatch',
+  'format_vpc_id',
+  'data_old',
 ];
 const ERRORS = [
   'aws_write_refused',
@@ -54,6 +63,8 @@ const ERRORS = [
   'flowlog_no_data',
   'cwl_slice_too_large',
   'aws_throttled',
+  'aws_network',
+  'aws_clock_skew',
 ];
 
 describe('[1.10.0] awsFlow i18n', () => {
@@ -62,6 +73,7 @@ describe('[1.10.0] awsFlow i18n', () => {
       ...['ok', 'warning', 'error', 'disabled'].map((h) => `awsFlow.health.${h}`),
       ...FLOWLOG_COUNTERS.map((c) => `awsFlow.counter.${c}`),
       ...HINTS.map((h) => `awsFlow.hint.${h}`),
+      ...WARNINGS.map((w) => `awsFlow.warning.${w}`),
       ...['describe_flow_logs', 'list', 'filter', 'read', 'parse'].map(
         (s) => `awsFlow.test.step.${s}`,
       ),
