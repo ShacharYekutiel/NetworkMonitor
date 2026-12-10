@@ -326,7 +326,11 @@ class MemoryLookup:
         return [h[2] for h in hits]
 
     async def enis_of(self, instance_ids: Iterable[str]) -> dict[str, list[str]]:
-        """Instance → its ENI ids (the instance row's `eni_ids` ∪ ENIs naming the instance)."""
+        """Instance → its ENI ids (the instance row's `eni_ids` ∪ ENIs naming the instance).
+
+        Deleted ENIs (still kept within the inventory retention) are included ON PURPOSE: an
+        instance's old ENI still matches that instance's past flows in the flow search. Do not
+        filter them out."""
         out: dict[str, list[str]] = {}
         for i in {str(x) for x in instance_ids}:
             enis = (
@@ -559,6 +563,9 @@ class DbLookup:
         return await mem.by_name(kind, name)
 
     async def enis_of(self, instance_ids: Iterable[str]) -> dict[str, list[str]]:
+        """MemoryLookup's rule over the stored rows. Deleted ENIs (`deleted_at` set, still kept)
+        are included ON PURPOSE: an instance's old ENI still matches that instance's past flows
+        in the flow search. Do not add a `deleted_at IS NULL` condition."""
         if not self.available():
             return {}
         ids = sorted({str(i) for i in instance_ids})
