@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.util.netcause import with_cause
 
 log = logging.getLogger("netmon.poller.ping")
 
@@ -24,9 +25,9 @@ async def run(ctx: CheckContext) -> CheckResult:
     try:
         rtts, sent = await _ping(ctx.host, count, timeout_ms, size)
     except _ResolveError as exc:
-        return CheckResult(False, f"Cannot resolve host: {exc}")
+        return CheckResult(False, with_cause(f"Cannot resolve host: {exc}", exc))
     except Exception as exc:  # noqa: BLE001
-        return CheckResult(False, f"Ping failed: {exc}")
+        return CheckResult(False, with_cause(f"Ping failed: {exc}", exc))
     return result_from_rtts(rtts, sent)
 
 

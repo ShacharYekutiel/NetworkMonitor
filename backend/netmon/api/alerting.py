@@ -34,6 +34,7 @@ from netmon.services import audit, rule_scope, secretbox
 from netmon.services import notification_log as nlog_svc
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso, notification_channel_out, now_utc, page
+from netmon.util import netcause
 
 router = APIRouter()
 
@@ -295,15 +296,34 @@ async def test_channel(channel_id: int, _: Admin, rt: RT, session: DB) -> dict:
     if exc is None:
         return {"ok": True, "message": "sent"}
     msg = fields.get("error") or type(exc).__name__
+    err: ApiError | None = None
     if isinstance(exc, SmtpError):
-        raise ApiError(502, "smtp_error", msg) from exc
-    if isinstance(exc, WebhookError):
-        raise ApiError(502, "webhook_error", msg) from exc
-    if isinstance(exc, TelegramError):
-        raise ApiError(502, "telegram_error", msg) from None
-    if isinstance(exc, TeamsError):
-        raise ApiError(502, "teams_error", msg) from None
-    raise exc
+        err = ApiError(502, "smtp_error", msg)
+    elif isinstance(exc, WebhookError):
+        err = ApiError(502, "webhook_error", msg)
+    elif isinstance(exc, TelegramError):
+        err = ApiError(502, "telegram_error", msg)
+    elif isinstance(exc, TeamsError):
+        err = ApiError(502, "teams_error", msg)
+    if err is None:
+        raise exc
+    # [1.10.0] owner item 3: the plain cause + "What to check" hints of a connection failure
+    err.extra.update(netcause.error_extra(exc, host=_channel_host(channel, cfg["smtp"])))
+    if isinstance(exc, SmtpError | WebhookError):
+        raise err from exc
+    raise err from None
+
+
+def _channel_host(channel: dict[str, Any], smtp: dict[str, Any]) -> str | None:
+    """The host a channel Test reaches (for the hints' values): the SMTP server, the webhook /
+    Teams URL's host, or the Telegram API."""
+    if channel["type"] == "email":
+        return (smtp or {}).get("host") or None
+    if channel["type"] == "telegram":
+        from netmon.alerts import telegram
+
+        return netcause.host_of_url(telegram.api_base())
+    return netcause.host_of_url((channel.get("config") or {}).get("url"))
 
 
 # ---------------------------------------------------------------- alert rules

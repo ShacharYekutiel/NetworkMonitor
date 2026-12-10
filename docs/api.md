@@ -8109,3 +8109,41 @@ destination, region, bucket, prefix, log group, connection id, `access.mode`, `a
 `access.external_id_set`, changed field names, Test result (ok, failing step, error code). Never an ExternalId
 value, a credential, an AWS error message or record content. Settings changes are audited by the existing
 `settings.update` action (key names).
+
+## [1.10.0] Connection-failure causes (owner item 3)
+
+Every connection failure the API shows a user carries its **plain cause** and the matching **"What to
+check" hints**, additively (no existing member, value or code changes). The classifier is
+`netmon/util/netcause.py` (vendor-neutral; the AWS `errors.network_cause` / `scrub_urls` /
+`NETWORK_CAUSES` are re-exports of it, with the AWS classes unchanged).
+
+**Causes** (`cause`): `tls_untrusted`, `tls_expired`, `tls_name`, `tls`, `proxy`, `dns`, `refused`,
+`timeout`, `connect`. A failure that is not a connection failure (authentication, an HTTP status, an
+egress-policy block, a certificate-pin mismatch, a missing collector) has none (`null` / absent).
+
+**Hints** (`hints`): `[{code, text, values}]` — the AWS Test hint shape. One per cause: `net_tls_ca`
+(the corporate / own root CA in `deploy/certs`, read from `/etc/netmon/certs`, or
+`NETMON_EXTRA_CA_FILE`, then restart; or the connection's own CA / pin), `net_tls_expired`,
+`net_tls_name`, `net_tls`, `net_proxy`, `net_dns`, `net_refused`, `net_timeout`, `net_connect`.
+`text` is the English fallback (the client shows `netcause.hint.<code>` in en / he); `values` holds
+`host` (a host name only — never a URL, user info, path or query string) and `port` when known.
+
+Where (all additive):
+
+| Place | New members |
+|---|---|
+| Error envelope of a failed Test (`502` of `POST /api/connection-profiles[/{id}]/test` — every kind —, `POST /api/notification-channels/{id}/test`, `POST /api/settings/smtp/test`) | `error.cause`, `error.hints` (only when the failure is a connection failure) |
+| A failed Test's `details[0].steps[]` (and a 200 answer's `steps[]`) | the **first** failed step: `cause`, `hints` (steps that did not run: nothing) |
+| `POST /api/ldap/test` | `servers[].cause` / `servers[].hints` (a failed server), `cause` / `hints` (while no server answered; else `null` / `[]`) |
+| `POST /api/ldap/test-user` | `steps[]` (first failed step) `cause` / `hints`; `cause` / `hints` (`null` / `[]`) |
+| `POST /api/sensors/test`, `POST /api/sensors/{id}/run` (`CheckResult`) | `cause` (`null`), `hints` (`[]`) |
+| `Sensor` | `status_cause`, `status_hints` — **only** while the sensor is not up and its stored message is a connection failure (every other sensor object is unchanged) |
+| `CollectionState` (`GET /api/devices/{id}/infra/collection`, `infra.collection` frame) | `cause` (`null`), `hints` (`[]`) |
+| `POST /api/assistant/test` | the failed `endpoint` step's `hints` (was `[]`): the AWS cause hint (`tls_corporate_ca` / `dns_resolve` / `network_timeout`), else the `net_*` one |
+
+**Sensor status messages.** Only where the text is a raw exception (HTTP(S) `Connection failed: …` and
+other transport errors, TCP `Connection to port N failed: …`, DNS `Cannot resolve DNS server …` /
+`DNS query failed: …`, SNMP `SNMP: …`, ping `Cannot resolve host: …` / `Ping failed: …`) the short plain
+cause is appended: ` — the name does not resolve (DNS)`, ` — the server's certificate is not trusted`,
+… Not when the text already says it ("refused", "timed out"), nor for a protocol error. Every other
+status text is unchanged.

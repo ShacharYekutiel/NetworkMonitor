@@ -7,6 +7,7 @@ from typing import Any
 
 from netmon.poller.snmp_client import SnmpError, snmp_walk
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.util.netcause import with_cause
 
 
 def _int(v: Any) -> int | None:
@@ -35,7 +36,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     try:
         rows = await snmp_walk(ctx.host, ctx.snmp, oid, max_rows=max_rows)
     except SnmpError as exc:
-        return CheckResult(False, f"SNMP: {exc}")
+        return CheckResult(False, with_cause(f"SNMP: {exc}", exc))
     n, matched, unmatched = count_rows([v for _, v in rows], cfg.get("count_values"))
     return CheckResult(
         True,

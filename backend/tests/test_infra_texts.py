@@ -304,7 +304,14 @@ async def test_rest_and_frame_carry_l10n(
     await _collect(coll, rt)
     st = await _state(admin, did)
     # the older shape is unchanged: same keys, same English values
-    assert OLD_KEYS <= set(st) and set(st) - OLD_KEYS == {"error_l10n", "credential_l10n"}
+    # [1.10.0] owner item 3: + `cause` / `hints` (additive; None / [] for an auth failure)
+    assert OLD_KEYS <= set(st) and set(st) - OLD_KEYS == {
+        "error_l10n",
+        "credential_l10n",
+        "cause",
+        "hints",
+    }
+    assert (st["cause"], st["hints"]) == (None, [])
     assert (st["error_class"], st["error"], st["credential"]) == (
         "auth_failed",
         "authentication failed",
@@ -326,7 +333,8 @@ async def test_rest_and_frame_carry_l10n(
     assert any(f"לעוד {s} כדי" in st["error_l10n"]["he"] for s in ("שעה", "59 דקות"))
     assert frames[-1]["state"] == "backoff" and "לעוד" in frames[-1]["error_l10n"]["he"]
     for f in frames:
-        assert set(f) == OLD_KEYS | {"error_l10n", "credential_l10n"}
+        # [1.10.0] owner item 3: + `cause` / `hints` (additive)
+        assert set(f) == OLD_KEYS | {"error_l10n", "credential_l10n", "cause", "hints"}
         assert PW not in str(f) and "wrong-pw" not in str(f) and "127.0.0.1" not in str(f)
 
 
