@@ -10145,7 +10145,8 @@ its 32 KiB bound. The URL, not a preference, carries the current filter (archite
 ## [search] Operation kind, audit
 - Operation kind `export.flow_records_csv` ([ops] registry; any role; feature `aws_flow_logs`; slot `exports`;
   params whitelist `filter`, `since`, `until`, `action`, `symmetric`; unit rows; counters `rows`, `truncated`; cancel
-  between pages; no "Run again"; own screen `/flows`). File name `flow-records-<since>-<until>.csv` (UTC,
+  between pages; no "Run again"; no own screen, like `export.audit_csv`, so the finish toast with
+  Download also shows on `/flows`). File name `flow-records-<since>-<until>.csv` (UTC,
   `YYYYMMDDTHHMMZ`).
 - Audit actions `aws_flowlog_source.raw_store_on`, `aws_flowlog_source.raw_store_off` (source id, name);
   `flow_records.export` (filter text, since, until, action, symmetric, rows, `direct` | `background`). Never record
