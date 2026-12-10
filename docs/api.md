@@ -2585,6 +2585,10 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
 | `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
 | `list_aws_connections` [1.10.0] | `{}` | 50 | `id, name (untrusted), is_default, auth_mode, region, proxy_mode, endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code, account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]` — admins only (others `feature_disabled`), offered while `assistant` is ON; never a secret, key id, ExternalId or full URL (architecture § 15.1.19) |
+| `list_cloud_resources` [idea-S6] | `{type?: AWS resource type, vpc?: id or Name ≤256, name?: string≤100, account_id?: 12 digits, region?: string≤32, added_since?: ISO time, include_deleted?: bool (false), limit?: 1–100}` | 100 | `id, type, resource_id, name (untrusted), vpc_id, vpc_name (untrusted), account_id, region, state, first_seen, last_seen, deleted_at` — newest first; offered while `assistant` and `aws_inventory` are ON; the stored inventory only (nothing asked of AWS); unknown VPC → `not_found` |
+| `list_cloud_changes` [idea-S6] | `{since?, until?, vpc?, type?, kind?: "created"\|"updated"\|"deleted", resource_id?, limit?: 1–200}` | range ≤ 31 d (default 7 d), 200 | `time, kind, type, resource_id, name (untrusted), vpc_id, account_id, region, fields` (the changed fields' **names** only, never their values) — `assistant` and `aws_inventory` ON |
+| `list_infra_objects` [idea-S6] | `{type?: "vm"\|"host" ("vm"), name?: string≤100, power?: "poweredOn"\|"poweredOff"\|"suspended", with_condition?: bool, limit?: 1–100}` | 100 | `id, type, name (untrusted), power, ip, guest_os (untrusted), host (untrusted), conditions [names], device_id, source (untrusted), first_seen, last_seen` — removed objects never; `assistant` and `infra_virtualization` ON |
+| `get_infra_status` [idea-S6] | `{device_id: int, since?: ISO time (24 h ago)}` | — | `device {id, name}, bindings [{template, version, paused, applied_at, updated_at, changed_since}], collection [{source, state, last_success_at, last_attempt_at, error_class, error (≤200, untrusted), auth_failures, backoff_until}], windows {os (untrusted), version, privileges} \| null` — `assistant` and any infra area ON; status changes and alerts in the period come from `get_timeline` / `list_events` |
 
 ### [1.8.0] Assistant table export (Excel / CSV)
 Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
@@ -3878,6 +3882,67 @@ unsaved values (`POST /api/connection-profiles/test`, `…/{id}/test` with `cred
 **Secrets.** The password is never returned, logged, put in an event, an export or an error; the audit masks
 it and the username (`username_enc`) as for the infra kinds. Audit actions: `credential_account.create`,
 `credential_account.update`, `credential_account.delete` (entity `credential_account`).
+
+## [idea-S2] Find across the system
+
+`GET /api/search/objects?q=<IP or name>&limit=` (viewer). One Find for the whole system: the devices, the
+vCenter inventory (VMs and ESXi hosts), the Windows servers and the AWS inventory that match. Read only: the
+stored inventory, never a monitored system. On while any infra area or `aws_inventory` is ON; while all of them
+are OFF: `409 feature_disabled` (`details` = those features) and the Find page is exactly as before (MAC / IP
+over the port tables, `GET /api/search/mac`).
+
+- `q`: an IP address (IPv4 / IPv6) is matched exactly; anything else is a case-insensitive substring (at
+  least 2 characters, at most 256; `%` and `_` are literal). `limit` (default 25) applies to each part, at most
+  the setting `infra_view_max_rows` (`422` above it).
+- Answer: `{query: {q, ip}, parts: {devices, vsphere?, cloud?}}`, each part `{items, truncated}`:
+  - `devices` (always): `{id, name, host, group_name, windows_server, os}` (by `host` for an IP, by name / host
+    otherwise). `windows_server` / `os` from `infra_winrm_hosts` while `infra_servers` is ON (false / null
+    otherwise).
+  - `vsphere` (with `infra_virtualization`): VMs and ESXi hosts not removed: `{id, type: vm|host, name, ip,
+    power_state, device_id, source_device_id, source_name}`; an IP matches a VM's `ip` / `ips` or a host's
+    `mgmt_ip`.
+  - `cloud` (with `aws_inventory`): for an IP the flow views' own lookup (`CloudRef`, the owner behind the ENI,
+    plus `resource_pk`, the inventory row to open); for a name the inventory rows not deleted (ENIs excluded:
+    they are found by address): `{id, account_id, region, vpc_id, name, type, resource_id, state}`.
+
+UI: Find shows "Across the system" under the search line; a name that is not a MAC searches the system only
+(`/find?name=`), an IP searches both. Links: a device page; a promoted VM / host's device page, else the VM list
+filtered by name (`/infra/vms?q=`) or the vCenter's page; the cloud map's resource panel
+(`/cloud?tab=resources&resource=<id>`).
+
+## [idea-S4] Connection health
+
+`GET /api/connection-health` (viewer). No toggle of its own: on while any infra area or `aws_inventory` is ON
+(as Find across the system); all OFF → `409 feature_disabled` (`details` = those features), and the page
+`/connection-health` and its menu entry do not exist (the menu, routes and API are exactly as before). Read only: what is already stored about every connection to the outside; nothing is tested or asked
+of a monitored system here (each card keeps its own Test).
+
+```json
+{ "generated_at": "…",
+  "summary": {"ok": 2, "failing": 3, "paused": 1, "disabled": 1, "unknown": 0},
+  "aws_connections": [ {"id", "name", "auth_mode", "region", "health",
+      "last_test": {"ok", "at", "error_code"} | null,
+      "certificate": {"subject", "not_after", "days_left", "expiring"} | null,
+      "password_expires_at": null} ],
+  "aws_accounts": [ {"id", "account_id", "name", "health", "last_refresh", "error_code",
+      "last_test": {"ok", "at"} | null} ],
+  "infra": [ {"device_id", "device_name", "host", "source", "health", "state", "last_success_at",
+      "last_attempt_at", "error_step", "error_class", "error", "auth_failures", "backoff_until",
+      "credential": {"kind": "profile" | "manual", "name"} | null, "password_expires_at": null} ],
+  "paused_credentials": [ {"credential": {"kind", "name", "profile_kind"}, "paused_until", "since",
+      "failed_targets"} ] }
+```
+
+- `health`: `ok` | `failing` | `paused` | `disabled` | `unknown` (never tested / never run). AWS connection:
+  from its last Test (an expired Roles Anywhere certificate is `failing`); inventory account: disabled, the
+  last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
+  failing, `backoff` → paused, `disabled` / `blocked` → disabled).
+- `aws_accounts` only while `aws_inventory` is ON; `infra` and `paused_credentials` only while an infra area
+  is ON. `certificate.expiring` below `EXPIRING_DAYS` (30) or the connection's own `cert_expiring` warning.
+- A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null; the page shows
+  "Unknown", never a blank). No secret in any
+  field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
+  device's collection status).
 
 ## [if-noise] Interface sensor event noise
 

@@ -312,12 +312,18 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
         "config_search": [{"text": "password"}, {"text": "cipher"}, {"text": MARK}],
         "list_notification_channels": [{}],
         "list_aws_connections": [{}],  # [1.10.0]
+        # [idea-S6]
+        "list_cloud_resources": [{}], "list_cloud_changes": [{}], "list_infra_objects": [{}],
+        "get_infra_status": [{"device_id": core}],
     }  # fmt: skip
     # export_table returns no data of its own (a download_ready status for a table_ref)
     assert set(broad) | {"search_knowledge", "export_table"} == set(tools.ORDER)
     for name, arg_list in broad.items():
         for args in arg_list:
-            g = gate("rule_draft" if name == "list_notification_channels" else "ask", **ALL_ON)
+            # [idea-S6] the infra / AWS inventory tools run under their own features too
+            feats = {**ALL_ON, "aws_inventory": True, "infra_virtualization": True,
+                     "infra_servers": True}  # fmt: skip
+            g = gate("rule_draft" if name == "list_notification_channels" else "ask", **feats)
             res = await call(rt, name, args, g=g)
             blob = json.dumps(res.envelope)
             assert MARK not in blob, (name, args, blob[:500])
