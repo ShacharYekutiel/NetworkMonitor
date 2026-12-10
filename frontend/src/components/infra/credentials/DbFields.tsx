@@ -27,6 +27,7 @@ import {
   type DbProtections,
 } from './dbForm';
 import { kdcList } from './winrmForm';
+import { withoutLoginErrors, type AccountLogin } from './accountLogin';
 
 const label = 'mb-1.5 block text-[13.5px] text-ink-muted';
 
@@ -92,6 +93,7 @@ export function DbFields({
   existing,
   protections,
   kdcRequired,
+  account,
 }: {
   value: DbForm;
   onChange: (f: DbForm) => void;
@@ -100,11 +102,13 @@ export function DbFields({
   protections: DbProtections;
   /** a connection test answered `kdc_required_with_sso` */
   kdcRequired?: boolean;
+  /** [idea-S9] the shared-account choice (profile form only) */
+  account?: AccountLogin;
 }) {
   const ti = useInfraT();
   const id = useId();
   const set = <K extends keyof DbForm>(k: K, v: DbForm[K]) => onChange({ ...value, [k]: v });
-  const errs = dbFormErrors(value, existing, protections);
+  const errs = withoutLoginErrors(dbFormErrors(value, existing, protections), !!account?.on);
   const has = (k: DbFormError) => errs.includes(k);
   const a = value.auth;
   const si = protections.serviceIdentity;
@@ -177,7 +181,8 @@ export function DbFields({
         </Notice>
       )}
 
-      {dbUsesLogin(a) && (
+      {dbUsesLogin(a) && account?.picker}
+      {dbUsesLogin(a) && !account?.on && (
         <>
           <label className="block min-w-0">
             <span className={label}>
