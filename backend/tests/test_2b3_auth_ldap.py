@@ -162,10 +162,10 @@ async def test_wrong_certificate_fails_closed(
         assert res["ok"] is False
         row = res["servers"][0]
         assert row["ok"] is False and "certificate verify failed" in row["error"]
-        # [1.10.0] owner item 3: the plain cause and the deploy/certs hint (additive)
-        assert row["cause"] == "tls_untrusted" and res["cause"] == "tls_untrusted"
-        assert [h["code"] for h in res["hints"]] == ["net_tls_ca"]
-        assert "deploy/certs" in res["hints"][0]["text"]
+        # [1.10.0] owner item 3: the plain cause (the CA is trusted here; the certificate is
+        # issued for another name) and what to check (additive)
+        assert row["cause"] == "tls_name" and res["cause"] == "tls_name"
+        assert [h["code"] for h in res["hints"]] == ["net_tls_name"]
     finally:
         await ad.stop()
 

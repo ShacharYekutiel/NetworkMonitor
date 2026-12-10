@@ -537,7 +537,8 @@ export type Sensor = {
   status_message: string;
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
-  /** [1.10.0] owner item 3: only while the message is a connection failure (absent otherwise) */
+  /** [1.10.0] owner item 3: GET /api/sensors/{id} only, while the message is a connection
+   * failure (absent otherwise) */
   status_cause?: string;
   status_hints?: NetHint[];
   last_check_at: string | null;

@@ -8137,7 +8137,7 @@ Where (all additive):
 | `POST /api/ldap/test` | `servers[].cause` / `servers[].hints` (a failed server), `cause` / `hints` (while no server answered; else `null` / `[]`) |
 | `POST /api/ldap/test-user` | `steps[]` (first failed step) `cause` / `hints`; `cause` / `hints` (`null` / `[]`) |
 | `POST /api/sensors/test`, `POST /api/sensors/{id}/run` (`CheckResult`) | `cause` (`null`), `hints` (`[]`) |
-| `Sensor` | `status_cause`, `status_hints` — **only** while the sensor is not up and its stored message is a connection failure (every other sensor object is unchanged) |
+| `GET /api/sensors/{id}` (`Sensor`, the detail endpoint only) | `status_cause`, `status_hints` — **only** while the sensor is not up and its stored message is a connection failure (lists, the dashboard and every other sensor object are unchanged) |
 | `CollectionState` (`GET /api/devices/{id}/infra/collection`, `infra.collection` frame) | `cause` (`null`), `hints` (`[]`) |
 | `POST /api/assistant/test` | the failed `endpoint` step's `hints` (was `[]`): the AWS cause hint (`tls_corporate_ca` / `dns_resolve` / `network_timeout`), else the `net_*` one |
 

@@ -426,9 +426,10 @@ def status_message_l10n_of(s: Any) -> dict[str, str] | None:
     return sensor_texts.status_message_l10n(getattr(s, "status_message", None))
 
 
-def status_cause_of(s: Any) -> dict[str, Any]:
-    """`Sensor.status_cause` / `status_hints` (additive, api.md): read from the stored status
-    message of a sensor that is not up; `{}` when the message is no connection failure."""
+def status_cause_of(s: Any, host: str | None = None) -> dict[str, Any]:
+    """`Sensor.status_cause` / `status_hints` (additive, api.md; `GET /api/sensors/{id}` only,
+    so the list / dashboard objects stay as they are): read from the stored status message of a
+    sensor that is not up; `{}` when the message is no connection failure."""
     if getattr(s, "status", None) in (None, "up", "unknown", "paused"):
         return {}
     msg = getattr(s, "status_message", None)
@@ -436,7 +437,7 @@ def status_cause_of(s: Any) -> dict[str, Any]:
         return {}
     from netmon.util import netcause
 
-    d = netcause.describe(str(msg))
+    d = netcause.describe(str(msg), host=host)
     if d is None:
         return {}
     return {"status_cause": d["cause"], "status_hints": d["hints"]}
@@ -481,9 +482,6 @@ def sensor_out(
         # ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (read time);
         # the key only on an infra sensor (a network sensor's object is unchanged)
         **_message_l10n(s),
-        # [1.10.0] owner item 3: the plain cause + hints of a connection failure (read time;
-        # the keys only while the message is one — every other sensor's object is unchanged)
-        **status_cause_of(s),
         "last_check_at": iso(s.last_check_at),
         "last_status_change_at": iso(s.last_status_change_at),
         "primary_channel": _primary_channel(s, tdef),

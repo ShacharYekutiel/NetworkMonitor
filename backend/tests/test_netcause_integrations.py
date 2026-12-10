@@ -501,3 +501,27 @@ async def test_ldap_test(admin: httpx.AsyncClient) -> None:
     assert row["cause"] == "refused" and row["hints"][0]["values"]["host"] == "127.0.0.1"
     assert res["cause"] == "refused" and res["hints"] == row["hints"]
     _clean(res)
+
+
+@requires_db
+async def test_sensor_detail_status_cause(admin: httpx.AsyncClient, rt: Runtime) -> None:
+    """`GET /api/sensors/{id}` carries `status_cause` / `status_hints` while the message is a
+    connection failure; the list keeps its objects unchanged (no key)."""
+    from tests.conftest import make_sensor
+
+    d = await make_device(admin, name="nc-detail", host="10.9.9.9")
+    s = await make_sensor(admin, d["id"], "tcp_port", {"port": 22})
+    msg = "Connection to port 22 failed: No route to host — the server could not be reached"
+    async with rt.engine.begin() as conn:
+        from sqlalchemy import text
+
+        await conn.execute(
+            text("UPDATE sensors SET status = 'down', status_message = :m WHERE id = :i"),
+            {"m": msg, "i": s["id"]},
+        )
+    one = (await admin.get(f"/api/sensors/{s['id']}")).json()
+    assert one["status_message"] == msg and one["status_cause"] == "connect"
+    assert one["status_hints"][0]["code"] == "net_connect"
+    assert one["status_hints"][0]["values"] == {"host": "10.9.9.9"}
+    items = (await admin.get(f"/api/sensors?device_id={d['id']}")).json()["items"]
+    assert "status_cause" not in items[0] and "status_hints" not in items[0]
