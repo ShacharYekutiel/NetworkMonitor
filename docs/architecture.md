@@ -6412,7 +6412,8 @@ field       = WORD ;                                  (* one of the field table 
 value       = WORD | QUOTED ;
 ```
 Tokens: `(` `)` `,` `=` `!=`; keywords `AND` `OR` `NOT` `IN` (a WORD equal to a keyword, any case; to use a keyword as
-a value, quote it); `QUOTED` = `"…"` or `'…'` with `\"`, `\'`, `\\` escapes, no newline; `WORD` = a maximal run of
+a value, quote it — except `in`, which is a value wherever a value is expected, so the scope doc's `direction = in`
+works unquoted); `QUOTED` = `"…"` or `'…'` with `\"`, `\'`, `\\` escapes, no newline; `WORD` = a maximal run of
 characters other than whitespace and `( ) , = ! " '`. So `10.0.0.0/8`, `2001:db8::/32`, `1024-65535`, `web-1`,
 `i-0abc…`, `syn-ack` are single words. A lone `!` is an error. Meaning: `a != v` ≡ `NOT a = v`; `a NOT IN (…)` ≡ `NOT a
 IN (…)`; `a IN (v1, v2)` ≡ `a = v1 OR a = v2`.
@@ -6561,6 +6562,25 @@ the first syntax error; value and name errors are all reported (up to 20).
   tcp_flags, packets, bytes, log_status, pkt_src_ip, pkt_dst_ip`; BOM, formula guard and quoting of the existing CSV
   exports; the source **name** only. Audited `flow_records.export` (filter text, range, action, rows, direct /
   background); never record content in the audit row.
+
+**Implementation notes (milestone B; recorded where the text above leaves a choice):**
+- *Conjuncts*: chains `a AND b AND c` are one n-ary `and`; a parenthesised group stays one conjunct (not flattened
+  into its parent), so the bar's chips never split a parenthesised text segment. `too_many_terms` marks the field
+  word of the first comparison over the limit; `too_deep` the `(` / `NOT` that passes it.
+- *Basis rule details*: the summary endpoints keep today's default action (`accept`) on the records basis too; the
+  records endpoint and the breakdown default to `all`. A coarse filter whose `action` disagrees with the `action`
+  parameter is served from the records (the AND of both). `exporter_id` / `if_index` together with a records filter
+  → `422` (`loc ["query","filter"]`); `/api/flows/interfaces` refuses `filter` (`422`); a records-basis series
+  supports `split=none` only (`422` otherwise).
+- *Records-basis conversations*: a record has one interface (the capturing ENI), so `in_if` = that ENI for egress /
+  unknown direction and `out_if` = it for ingress; the other side is 0.
+- *`field_absent`*: when no source storing records has `tcp-flags` / `flow-direction` in its detected format.
+- *Suggestions*: `field=fields` items carry the en description in `detail` (the UI translates by field);
+  `instance|eni|subnet|vpc|account` add the flow-only ids of `aws_flow_interfaces` / `flow_exporters` after the
+  inventory's; `protocol|action|direction|flow_direction|tcp_flags` answer the fixed values.
+- *CSV*: the `protocol` column holds the protocol name when known (`tcp`), else the number; the background file's
+  last line, when cut, is `# truncated: more than N records (aws_flowlogs_export_max_rows)`; `counters.truncated`
+  is 0 / 1; the estimate's `rows` is null when the count did not finish under the search timeout.
 
 #### 15.2.28 Requests vs replies
 `GET /api/flows/cloud/rr` (`filter`, `since`, `until`, optional `bucket_s`, `orientation=auto|in|out`). Records only,

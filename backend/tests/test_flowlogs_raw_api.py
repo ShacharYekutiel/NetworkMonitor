@@ -7,7 +7,6 @@ dimension rows kept while a stored record may reference them."""
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from typing import Any
 
@@ -145,8 +144,11 @@ async def test_records_status_viewer_and_no_location_fields(
     (s,) = st["sources"]
     assert set(s) == {"id", "name", "raw_store", "records_from", "deleted", "usage"}
     assert s["raw_store"] is True and s["records_from"] is None
-    dump = json.dumps(st)
-    assert BUCKET not in dump and "central/" not in dump
+    from tests.test_flowlogs_search import _walk
+
+    keys, values = _walk(st)
+    assert not keys & {"bucket", "bucket_owner", "prefix", "log_group", "connection", "access"}
+    assert not values & {BUCKET, "central/"}
 
 
 async def test_feature_off_no_partition_no_row_retention_runs(

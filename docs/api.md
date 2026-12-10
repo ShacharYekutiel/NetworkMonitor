@@ -5393,7 +5393,8 @@ The kind's own errors of its old synchronous endpoint keep their status and code
 
 One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
 `frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
-rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` (any role).
+rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` and
+[1.10.0 search] `export.flow_records_csv` (any role).
 **Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
 **Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
 dialog that started it, while it is open).
@@ -5425,6 +5426,7 @@ dialog that started it, while it is open).
 | `export.config_zip` | `POST /api/operations` | `group_name` (or null = all) | `group` or null | devices / devices with a stored version | `devices` | file | yes | yes | admin, `config_backup` | none |
 | `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
 | `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
+| `export.flow_records_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action`, `symmetric` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` | `/flows` |
 
 The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
 `operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as

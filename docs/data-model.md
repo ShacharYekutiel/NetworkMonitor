@@ -10130,7 +10130,8 @@ its 32 KiB bound. The URL, not a preference, carries the current filter (archite
   content.
 
 ## [search] Pure vectors
-**Grammar / AST** (`filterlang.parse`; AST as S-expressions, `and` / `or` n-ary and flattened, values typed):
+**Grammar / AST** (`filterlang.parse`; AST as S-expressions, `and` / `or` n-ary and flattened (a parenthesised group
+stays one child), values typed):
 - `instance = web-1` → `(= instance "web-1")`.
 - `dst_ip = 10.0.3.15 AND dst_port = 5432` → `(and (= dst_ip 10.0.3.15) (= dst_port 5432))`.
 - `subnet = web-a AND action = REJECT` → `(and (= subnet "web-a") (= action reject))`; `coarse = {subnet_id:
@@ -10145,7 +10146,10 @@ its 32 KiB bound. The URL, not a preference, carries the current filter (archite
 - Sugar: `port != 53` → `(not (= port 53))`; `port NOT IN (53, 123)` → `(not (in port 53 123))`; `port = 1024-65535`
   → `(= port [1024, 65535])`; `instance = "and"` → name `and`; `tcp_flags = syn-ack` → contains mask 18;
   `tcp_flags = 18` → exact 18; `srcAddr = 10.0.0.1` → `(= src_ip 10.0.0.1)` (alias).
-- Empty string or only spaces → no filter.
+- Empty string or only spaces → no filter. `direction = in` → `(= direction in)` (`in` is a value in a value
+  position).
+- Audit `flow_records.export` details (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+  `action`, `symmetric`, `rows`, `mode` (`direct` | `background`), `truncated`.
 
 **Errors** (`start`, `end` in code points):
 - `dst_port = abc` → `bad_value` 11–14 ("port: 0–65535 or a range a-b").
