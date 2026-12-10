@@ -128,6 +128,15 @@ export function liveSetQueriesData<T>(
   });
 }
 
+/** [1.10.0] ש7: the sensor without the additive `stuck` / `stuck_since` keys. */
+export function withoutStuck(s: Sensor): Sensor {
+  if (!('stuck' in s) && !('stuck_since' in s)) return s;
+  const out = { ...s };
+  delete out.stuck;
+  delete out.stuck_since;
+  return out;
+}
+
 function patchPages<T extends { id: number }>(
   qc: QueryClient,
   prefix: string,
@@ -223,7 +232,8 @@ export function applyLiveMessage(
       batch.add(qk.conditions(msg.data.id));
       const d = msg.data;
       const patchSensor = (s: Sensor): Sensor => ({
-        ...s,
+        // [1.10.0] ש7: a sensor that was just checked is not stuck any more
+        ...withoutStuck(s),
         // [2b-1] any status change clears the acknowledgement (sensor.ack follows as well).
         acknowledgement:
           d.acknowledged === false || (d.status_changed && d.acknowledged !== true)

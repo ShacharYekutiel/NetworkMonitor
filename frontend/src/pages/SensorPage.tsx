@@ -18,6 +18,7 @@ import { HistoryChart } from '../components/HistoryChart';
 import { EditIcon, PauseIcon, PlayIcon, RefreshIcon, TrashIcon } from '../components/icons';
 import { EditSensorModal, useSensorActions } from '../components/SensorForms';
 import { StatusBadge, StatusDot } from '../components/Status';
+import { StuckMarker } from '../components/StuckMarker';
 import { SeverityTag } from '../components/kit';
 import { useFeature } from '../hooks/features';
 import { ThresholdEditor } from '../components/ThresholdEditor';
@@ -165,6 +166,8 @@ export function SensorPage() {
           <>
             <span className="truncate">{s.name}</span>
             <StatusBadge status={s.status} labelled />
+            {/* [1.10.0] ש7: not checked within N intervals (status unchanged) */}
+            <StuckMarker sensor={s} />
             {/* [severity] the current alert's severity while the sensor has one */}
             {severityOn && (s.status === 'down' || s.status === 'warning') && (
               <SeverityTag severity={s.severity} size="md" testId="sensor-severity" />

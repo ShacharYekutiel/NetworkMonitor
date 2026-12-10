@@ -198,6 +198,12 @@ class Runtime:
             self.hub.configure(
                 {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
             )
+            # [1.10.0] ש7 poll robustness settings (cached: no settings read per check)
+            from netmon.poller import guard as poll_guard
+
+            poll_guard.configure(
+                {k: await settings_svc.get(session, k) for k in settings_svc.POLL_KEYS}
+            )
         await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
 

@@ -74,6 +74,7 @@ async def resolve(body: TokenIn, user: SessionUser, rt: RT, session: DB) -> dict
             s,
             d.name,
             d.group_id,
+            device_enabled=bool(d.enabled),  # [1.10.0] ש7
             reveal_secrets=user.role == "admin",
             in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
         ),
@@ -148,6 +149,7 @@ async def acknowledge(body: AckIn, user: SessionAdmin, rt: RT, session: DB, ctx:
         s,
         d.name,
         d.group_id,
+        device_enabled=bool(d.enabled),  # [1.10.0] ש7
         reveal_secrets=True,
         in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
     )

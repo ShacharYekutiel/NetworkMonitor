@@ -964,7 +964,15 @@
       "writeFailures_other": "{{count}} results could not be saved",
       "show": "Show the {{count}} slowest",
       "hide": "Hide",
-      "lag": "{{s}} s late"
+      "lag": "{{s}} s late",
+      "stuckOnly": "Some checks are not finishing",
+      "stuckRuns_one": "{{count}} check has been running much longer than its timeout",
+      "stuckRuns_other": "{{count}} checks have been running much longer than their timeout",
+      "notSaved_one": "{{count}} check result was not saved in the last 5 minutes (database lock)",
+      "notSaved_other": "{{count}} check results were not saved in the last 5 minutes (database lock)",
+      "showStuck_one": "Show the check",
+      "showStuck_other": "Show the {{count}} checks",
+      "running": "running {{s}} s (timeout and margin {{limit}} s)"
     },
     "secret": {
       "forTest": "Secret for this test",

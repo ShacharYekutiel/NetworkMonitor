@@ -67,9 +67,9 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 |---|---|---|
 | API | `netmon.api.*` | REST endpoints per [api.md](api.md); auth dependency; error envelope |
 | RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. **[ws-burst]** One bounded outbox and sender task per socket: state frames of one entity are coalesced (latest wins), an overflow drops the waiting state frames and queues one `resync` instead of closing the socket, a send without progress for `ws_send_timeout_s` closes it (1008). Rules: [api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync). |
-| Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
+| Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. **[1.10.0]** A run longer than its timeout plus a margin is reported once per episode and listed by `stuck()` (§ 20). |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
-| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
+| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. **[1.10.0]** The transaction has a lock timeout and a statement timeout (settings); a write that gives up is logged, counted and releases the sensor (§ 20). |
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
@@ -6209,6 +6209,67 @@ examples until the backend lands.
   Settings, Features and Flows identical to the 1.10.0 part-1 build except the new OFF toggle row).
 - Q4 Real-AWS acceptance (owner): one S3 source (central bucket, Hive, hourly) and one CWL source, with a role hop and
   ExternalId; compare a day's bytes per VPC against CloudWatch / Athena totals (± 1 %).
+
+## 20. Release 1.10.0: poll robustness (owner item ש7)
+<a id="poll-robustness-1-10"></a>
+
+**Risk.** `poller.processor.persist` takes the root locks (`FOR KEY SHARE` on the group / device, § 1 "Lock order")
+and the sensor row lock with no lock or statement timeout. A transaction that holds a conflicting lock without end
+(left idle in transaction, a stuck bulk delete) blocked the write, so the sensor never left the scheduler's running
+set and every later scheduled run was skipped with only a DEBUG line. `waiting()` (IT-X28) did not show it (the run
+had its slot); the only symptom was an old `last_check_at`. Three protections close the gap; each is a setting with
+a reason (owner rule: no hard-coded ceilings; data-model § [1.10.0] Poll robustness settings), ON by default, and
+with them at their defaults a healthy system shows nothing new. Code: `netmon.poller.guard` (settings cache,
+counters, the marker), `poller/processor.py`, `poller/scheduler.py`. No migration (settings are code defaults).
+
+**1. Bounded result write** (`poll_write_timeouts_enabled`, `poll_write_lock_timeout_ms` 5000,
+`poll_write_statement_timeout_s` 30). `persist` opens its transaction with
+`SELECT set_config('lock_timeout', '<n>ms', true), set_config('statement_timeout', '<n>s', true)` — the
+transaction-local `SET LOCAL` that takes bind parameters; the pooled connection keeps nothing after the commit or
+rollback. A write that gives up (SQLSTATE `55P03` lock_not_available / `57014` query_canceled) rolls back (nothing of
+that check is stored), logs one WARNING naming the sensor, the timeout and its setting (no SQL, no values), is
+counted (`guard.counters`: total, by kind, the last time, per-minute buckets for `recent`) and raises
+`guard.WriteGaveUp`. The scheduler's `_run_one` catches it (already logged) and its `finally` releases the sensor,
+which runs again at its next scheduled time. `POST /api/sensors/{id}/run` answers `503 check_not_saved`. OFF: no
+`set_config`, the write waits as before. The settings are cached in memory (`guard.configure`: at start-up and
+after every `PUT /api/settings`), so a check never reads a settings row.
+
+**2. Runs that do not finish** (`poll_stuck_watch_enabled`, `poll_stuck_margin_s` 60). The scheduler records, per
+running sensor, the loop time its run started and its check timeout (`min(interval_s, 120)`, replaced by
+`CheckContext.timeout_s` once the context is built). A run older than *timeout + margin* starts an **episode**: one
+WARNING (`Sensor N has been running for … s, longer than its check timeout plus poll_stuck_margin_s (… s); its
+scheduled runs are skipped until it finishes`), found either when a scheduled run is skipped or by the loop's own
+look at the running checks (the loop wakes at least every `STUCK_SWEEP_S` = 10 s while a check runs — a cadence of
+the observation, never a limit on a check). The first skipped run of an episode is logged at WARNING, the later ones
+at DEBUG as before; the end of the run logs one INFO line with the run's duration and the number of skipped runs.
+Nothing about scheduling changes (a run is never stopped or restarted by this). OFF: DEBUG only, as before.
+
+**3. `Scheduler.stuck()`** → `[(sensor_id, running_s, limit_s)]`, the runs past their limit, oldest first; empty
+while `poll_stuck_watch_enabled` is OFF. It sits next to `waiting()` (IT-X28) and is exposed where `waiting()` is:
+`GET /api/infra/load` (`InfraLoad.stuck_runs`, names joined at read time, deleted sensors skipped, and
+`InfraLoad.poll_write_timeouts`) and the monitoring-load banner (§ IT, F0-F3: admins, while an infrastructure area is
+ON), which also shows while a run is stuck or a result was not saved in the last 5 minutes.
+
+**4. The "stuck" marker** (`sensor_stuck_intervals` 3; 0 = OFF; 1 is refused). A sensor whose last check is older
+than N × its interval carries `stuck: true` and `stuck_since` in the `Sensor` object (api.md § [1.10.0] Poll
+robustness); the keys are **absent** otherwise, so a sensor that is not stuck is byte-identical to before (the 1.8.0
+goldens hold). The reference is the last check or the start of **this process's poller**, whichever is later: a
+restart after a downtime does not mark every sensor until the poller had N intervals to check it (the rule of the
+deferred stale pass, `Runtime._mark_stale_sensors`). Never stuck: a process without a running poller, a paused
+sensor (`enabled` false or status `paused`), a disabled device, a type the poller does not schedule (passive and
+binding-only), a sensor never checked (it is *pending*). N = 3 matches the stale pass's three intervals. The marker
+is computed at read time from `last_check_at` (no column, no query); it is not an alert, writes no event and does
+not change `status`. A starved poller (every slot busy for longer than N intervals) also shows its sensors stuck —
+the monitoring-load banner then shows the lag. The UI (`StuckMarker`) shows a clock glyph and the word (*Stuck* /
+*תקוע*) next to the unchanged status badge in the sensor table and on the sensor page, with the explanation as its
+tooltip; a `sensor.update` frame (a fresh check) removes it from the cache.
+
+Tests: `backend/tests/test_poll_robustness.py` (a real row lock held by another connection, idle in transaction:
+the write gives up after the lock timeout, the sensor is released and the next run writes; the root (device) lock
+and the statement timeout; OFF waits like before; the timeouts are transaction-local; `503 check_not_saved`; the
+episode WARNING once, the first skip WARNING, the end line; `stuck()` and `InfraLoad`; the marker rules and the
+settings' validation), `frontend/src/components/StuckMarker.test.tsx`. Release notes:
+[docs/dev/release-notes-1.10-poll-robustness.md](dev/release-notes-1.10-poll-robustness.md).
 
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 

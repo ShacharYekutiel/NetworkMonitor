@@ -99,6 +99,7 @@ fallback.
 | 409 | `setup_already_done` | `POST /api/setup` when users exist |
 | 405 | `method_not_allowed` | The path exists but not with this method |
 | 409 | `sensor_paused` | `POST /api/sensors/{id}/run` on a sensor that is paused (or whose device is disabled) |
+| 503 | **[1.10.0]** `check_not_saved` | `POST /api/sensors/{id}/run`: the check ran but its result write gave up on a lock / statement timeout (`details: [{"reason": "lock_timeout" \| "statement_timeout"}]`; § [1.10.0] Poll robustness) |
 | 409 | `last_admin` | You may not delete, demote or deactivate the last active admin, or yourself |
 | 415 | `unsupported_media_type` | |
 | 422 | `validation_error` | Pydantic validation. `details` is a list of `{loc, msg}`. |
@@ -203,6 +204,7 @@ type Sensor = { id: number; device_id: number; device_name: string; group_id: nu
   enabled: boolean; status: Status; status_message: string;
   status_message_l10n?: L10n | null;   // ONTAP 9.12.1P5 round, finding 8: infra sensors only (below)
   last_check_at: string | null; last_status_change_at: string | null;
+  stuck?: true; stuck_since?: string;  // [1.10.0] only while not checked for N intervals (§ Poll robustness)
   primary_channel: string; channels: Channel[]; sort_order: number;
   created_at: string; updated_at: string };
 
@@ -417,7 +419,7 @@ Create request:
 | **[1.3]** `POST /api/sensors/bulk-impact` | admin | `{"sensor_ids": [7, 8], "impact": "warning"}` | `{"updated": n}` ([§ 1.3](#13-release-13-contract)) |
 | `POST /api/sensors/bulk-delete` | admin | `{"sensor_ids": [7, 8]}` | `{"deleted": n}` ([§ Sensor bulk delete](#sensor-bulk-delete)) |
 | `DELETE /api/sensors/{id}` | admin | — | `204` |
-| `POST /api/sensors/{id}/run` | admin | — (no body) | `200 CheckResult`. Runs the check now and persists it (measurements, status, events, WS) like a scheduled run. Does not move the schedule. A paused sensor (or disabled device) → `409 sensor_paused`. |
+| `POST /api/sensors/{id}/run` | admin | — (no body) | `200 CheckResult`. Runs the check now and persists it (measurements, status, events, WS) like a scheduled run. Does not move the schedule. A paused sensor (or disabled device) → `409 sensor_paused`. **[1.10.0]** The result write gave up on a lock / statement timeout → `503 check_not_saved` (nothing stored). |
 | `POST /api/sensors/test` | admin | `{"device_id":3,"type":"http","config":{...}}`. You may send `"host"` instead of `device_id`; a test against an unsaved device then uses `"snmp_credentials"` from the body. | `200 CheckResult`. Persists **nothing**. |
 | `GET /api/sensors/{id}/history` | viewer | Query: `range` = `1h`\|`24h`\|`7d`\|`30d` (default `24h`), **or** `from` + `to` (ISO). Optional `channels=latency_ms,packet_loss_pct`. | See below |
 
@@ -8153,3 +8155,65 @@ destination, region, bucket, prefix, log group, connection id, `access.mode`, `a
 `access.external_id_set`, changed field names, Test result (ok, failing step, error code). Never an ExternalId
 value, a credential, an AWS error message or record content. Settings changes are audited by the existing
 `settings.update` action (key names).
+
+## [1.10.0] Poll robustness
+<a id="poll-robustness-1-10"></a>
+
+Owner item ש7. Implementation: [architecture § 20](architecture.md#poll-robustness-1-10); settings:
+[data-model § [1.10.0] Poll robustness](data-model.md#poll-robustness-settings). Everything here is **additive**:
+with the protections at their defaults a healthy system answers exactly as before (the 1.8.0 goldens hold). No
+migration.
+
+### Settings keys (`GET/PUT /api/settings`, admin)
+
+Applied at once after a `PUT` (no restart). `422 validation_error` outside the ranges.
+
+| Key | Type / range | Default | Meaning and why it exists |
+|---|---|---|---|
+| `poll_write_timeouts_enabled` | bool | `true` | A check's database write gives up instead of waiting without end on a lock another transaction holds; the sensor is released and the give-up counted (protection, ON). `false` = the write waits as before. |
+| `poll_write_lock_timeout_ms` | int 100–600 000 | 5000 | Longest a check's write waits for a row lock (a write normally takes milliseconds). |
+| `poll_write_statement_timeout_s` | int 1–3600 | 30 | Longest one statement of a check's write may run, the lock wait included. |
+| `poll_stuck_watch_enabled` | bool | `true` | Log a warning once when a check runs much longer than its timeout, and list it in `InfraLoad.stuck_runs` (protection, ON). |
+| `poll_stuck_margin_s` | int 0–86 400 | 60 | Time beyond a check's own timeout before its run counts as not finishing. |
+| `sensor_stuck_intervals` | int 0 or 2–1000 | 3 | A sensor not checked for this many of its intervals shows as stuck (`Sensor.stuck`); 0 = never; 1 → `422`. |
+
+### `Sensor` — **changed** (additive)
+
+```ts
+type Sensor = Sensor & {
+  stuck?: true;          // present only while the sensor is stuck; absent otherwise (never `false`)
+  stuck_since?: string;  // with `stuck`: max(last_check_at, the poller's start) + N × interval_s
+};
+```
+
+Every endpoint that returns `Sensor` objects (sensor detail / list / create / patch, the dashboard's problem lists,
+ports, chat-ack, ingest) carries the keys while the sensor is stuck. **Stuck** = not checked within
+`sensor_stuck_intervals` × `interval_s` while this server's poller has been running at least that long. Never stuck:
+the setting 0, a paused sensor or one of a disabled device, a passive or binding-only type, a sensor never checked
+yet (*pending*). `status` and every other key are unchanged; it is not an alert type, writes no event and has no
+WebSocket frame of its own: a `sensor.update` frame (a fresh check) means the sensor is no longer stuck, and clients
+drop the keys from their copy. Clients show a glyph plus the word (en *Stuck*, he *תקוע*) next to the status, never
+colour alone, with the plain-language explanation (en *"not checked as scheduled since {time}. The status shown may
+be out of date."*, he *"לא נבדק כמתוכנן מאז {time}. ייתכן שהסטטוס המוצג אינו עדכני."*).
+
+### `InfraLoad` — **changed** (additive; `GET /api/infra/load`, admin)
+
+```ts
+type InfraLoad = InfraLoad & {
+  // network checks running longer than their check timeout + poll_stuck_margin_s, oldest first; names joined at
+  // read time, deleted sensors skipped; [] while poll_stuck_watch_enabled is false. Next to the IT-X28 waiting runs.
+  stuck_runs: { sensor_id: number; name: string; device_name: string; running_s: number; limit_s: number }[];
+  // check results not saved because the write gave up (since the server started; `recent`: the last 5 minutes,
+  // the window of the lag figures); last_at null before the first one
+  poll_write_timeouts: { recent: number; total: number; lock: number; statement: number; last_at: string | null };
+};
+```
+
+The monitoring-load banner (admins, while an infrastructure area is ON) also shows while `stuck_runs` is non-empty or
+`poll_write_timeouts.recent` > 0, with the stuck checks on request.
+
+### `POST /api/sensors/{id}/run` — **changed**
+
+`503 check_not_saved` when the result write gave up (`details: [{"reason": "lock_timeout" | "statement_timeout"}]`);
+nothing of the check is stored. The WARNING log line names the sensor id, the timeout and its setting — never SQL,
+values or secrets.

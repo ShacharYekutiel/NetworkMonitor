@@ -540,6 +540,13 @@ export type Sensor = {
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
   last_check_at: string | null;
+  /**
+   * [1.10.0] ש7: present (true) only while the sensor has not been checked within
+   * `sensor_stuck_intervals` of its intervals; the status is unchanged (api.md § Poll robustness)
+   */
+  stuck?: true;
+  /** [1.10.0] ש7: when it became stuck (present with `stuck`) */
+  stuck_since?: string;
   last_status_change_at: string | null;
   primary_channel: string;
   channels: Channel[];
@@ -1166,6 +1173,17 @@ export type Settings = {
   ws_queue_max_frames?: number;
   /** [ws-burst] a send without progress for this long closes the socket, s (5–600) */
   ws_send_timeout_s?: number;
+  /** [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; protections ON) */
+  poll_write_timeouts_enabled?: boolean;
+  /** a check's database write waits at most this long for a lock, ms (100–600 000) */
+  poll_write_lock_timeout_ms?: number;
+  /** longest one statement of a check's write, s (1–3600) */
+  poll_write_statement_timeout_s?: number;
+  poll_stuck_watch_enabled?: boolean;
+  /** time beyond a check's timeout before its run counts as not finishing, s (0–86 400) */
+  poll_stuck_margin_s?: number;
+  /** a sensor not checked for this many intervals shows as stuck; 0 = off (0, 2–1000) */
+  sensor_stuck_intervals?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */

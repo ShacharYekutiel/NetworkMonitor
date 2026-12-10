@@ -434,9 +434,12 @@ def sensor_out(
     in_maintenance: bool = False,
     effective_noise: Any = None,
     grouping: dict[str, Any] | None = None,
+    device_enabled: bool = True,
 ) -> dict[str, Any]:
     """[grouping] `grouping`: {device_incident_id, pending_notification[,
-    pending_notifications]} (`services.device_incidents.sensor_fields`); null fields without."""
+    pending_notifications]} (`services.device_incidents.sensor_fields`); null fields without.
+    [1.10.0] ש7 `device_enabled`: a sensor of a disabled device is never "stuck"."""
+    from netmon.poller.guard import stuck_fields
     from netmon.services.noise_override import override_of
 
     tdef = SENSOR_TYPES.get(s.type)
@@ -466,6 +469,9 @@ def sensor_out(
         # the key only on an infra sensor (a network sensor's object is unchanged)
         **_message_l10n(s),
         "last_check_at": iso(s.last_check_at),
+        # [1.10.0] ש7: `stuck: true` / `stuck_since` only while not checked for N intervals
+        # (additive; a sensor that is not stuck has neither key, its status is unchanged)
+        **stuck_fields(s, device_enabled),
         "last_status_change_at": iso(s.last_status_change_at),
         "primary_channel": _primary_channel(s, tdef),
         "channels": [

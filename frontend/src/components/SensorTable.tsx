@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { Sensor } from '../api/types';
 import { formatRelative, sensorValueText } from '../lib/format';
 import { StatusBadge } from './Status';
+import { StuckMarker } from './StuckMarker';
 import { AckBadge } from './Acknowledge';
 import { StatusMessage } from './Dependency';
 import { useLocalizeMessage } from '../hooks/localize';
@@ -181,6 +182,8 @@ export function SensorTable({
           <td key={c.id} className={cx(td, 'overflow-hidden')}>
             <span className="inline-flex items-center gap-1">
               <StatusBadge status={s.status} />
+              {/* [1.10.0] ש7: not checked within N intervals (status unchanged) */}
+              <StuckMarker sensor={s} compact />
               {s.acknowledgement && <AckBadge ack={s.acknowledgement} compact />}
               {s.in_maintenance && <MaintenanceBadge compact />}
               {/* [grouping] a listed member of an active device incident */}
