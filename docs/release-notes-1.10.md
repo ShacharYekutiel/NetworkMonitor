@@ -1,7 +1,7 @@
 # NetworkMonitor 1.10.0: release notes
 
-> Released 10 December 2026. New: shared AWS connections, VPC Flow Logs (OFF by default) and a Lenovo ENOS
-> config-backup driver. Includes the 1.9.1 fixes. Detail: [architecture.md § 19](architecture.md#aws-1-10),
+> Released 10 December 2026. New: shared AWS connections, VPC Flow Logs and the AWS inventory with a cloud map (both
+> OFF by default), help buttons on every form, and a Lenovo ENOS config-backup driver. Includes the 1.9.1 fixes. Detail: [architecture.md § 19](architecture.md#aws-1-10),
 > [api.md § 1.10.0](api.md#aws-connections-1-10), [data-model.md § 1.10.0](data-model.md#aws-connections-1-10).
 
 ## Shared AWS connections (new)
@@ -43,7 +43,7 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
   late or truncated data is counted and shown on the source and on the Flows page.
 - **Read-only:** only `s3:ListBucket`, `s3:GetObject`, `logs:FilterLogEvents`, `ec2:DescribeFlowLogs` (optional) and
   the credential calls; the flow-log clients refuse anything else before it is sent.
-- Not in 1.10.0: Transit Gateway flow logs, Parquet files, Firehose delivery, alert rules on traffic, the cloud map.
+- Not in 1.10.0: Transit Gateway flow logs, Parquet files, Firehose delivery, alert rules on traffic.
 - Setup guide: [setup/aws-flow-logs.md](setup/aws-flow-logs.md) (Hebrew:
   [setup/aws-flow-logs.he.md](setup/aws-flow-logs.he.md)).
 - Migration `0045_aws_flow_logs` (after `0044_aws_inventory`; both database modes). A rollback with sources
@@ -83,28 +83,55 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
   logs, and the Flows page shows when either feature is ON.
 - Migration `0043_aws_connections`; works on TimescaleDB and plain PostgreSQL. A test database made from the
   `phase4-0a` branch is refused (recreate it).
+- **AWS inventory:** migrations `0044_aws_inventory` (four new tables) and `0046_aws_state_sensors` (the sensor type
+  `aws_tgw_attachment`); both database modes, no existing data touched. The feature is **OFF** after the upgrade:
+  nothing calls AWS and no screen changes until you turn it on and add an account.
+- **Rollback:** the `0046` downgrade is refused while AWS transit gateway attachment sensors exist (delete them, or
+  set `NETMON_FORCE_DOWNGRADE=1` to delete them with the downgrade). The `0044` downgrade is refused while AWS
+  accounts are configured (delete them in Settings → AWS, or set `NETMON_FORCE_DOWNGRADE=1` to drop them).
 
-## AWS inventory: groundwork only (feature `aws_inventory`, OFF)
+## AWS inventory and cloud map (new; feature `aws_inventory`, OFF by default)
 
-1.10.0 ships the inventory's database tables (migration `0044_aws_inventory`) and its switch in *Settings →
-Features → Infrastructure*, but not yet the accounts, the refresh or the views; they come in a 1.10.x release.
-**Leave the switch OFF.** Turning it ON changes nothing today except that VPC Flow Logs may look up names in the
-(still empty) inventory and show ids as before.
+Turn it on in *Settings → Features*; accounts are added in *Settings → AWS → AWS inventory*.
+
+- **Accounts:** a 12-digit account id, one of the shared AWS connections and its access (direct, a role in the
+  account with an optional ExternalId, or another role of the same Roles Anywhere profile), typed regions or all
+  enabled regions. **Test** checks the identity, the regions, EC2 and every permission (a missing one is a warning);
+  **Expected IAM policy** shows the exact read-only policy.
+- **Inventory:** VPCs, subnets, route tables, internet / egress-only / NAT gateways, peering, transit gateways and
+  attachments, ENIs (with their owner), instances, security groups and NACLs, refreshed every 15 minutes
+  (configurable) or with *Refresh now*.
+- **Cloud page** (menu *Cloud*): a structure map (account → VPC → subnets and gateways; click a VPC for its ENIs and
+  instances), a searchable resource list and the changes between refreshes.
+- **Correct by design:** a failed or truncated call never deletes and never records a change; a resource is deleted
+  only after two complete refreshes without it, and kept 30 days so older flows keep its name.
+- **New sensor** *AWS transit gateway attachment*: the attachment's state from the last refresh, no extra AWS call.
+- **Flow logs** show ENI, subnet and VPC names from the inventory; without it they keep working with ids.
+- **Read-only:** only EC2 `Describe*`, `DescribeRegions` and `sts:GetCallerIdentity`; anything else is refused before
+  it is sent. Only AWS error codes are stored, never messages.
+- Every limit is a setting. Setup guide: [setup/aws-inventory.md](setup/aws-inventory.md) (Hebrew:
+  [setup/aws-inventory.he.md](setup/aws-inventory.he.md)).
+- Not in 1.10.0: VPN / Direct Connect, VPC endpoints, alerts on AWS changes, changes in the device timeline.
 
 ## Also in this release
 
 - The 1.9.1 fixes (Kerberos with SSO in the same realm; the Exchange service name).
 - Operations: a completion message no longer appears over its own dialog, and an export file shows when it
   expires.
-- VPC Flow Logs: when S3 objects cannot be read, the source health says why (`failed_objects:<code>`).
-- Migrations `0043_aws_connections`, `0044_aws_inventory`, `0045_aws_flow_logs`. A pre-deploy database backup is
+- **Help buttons (i)** next to the fields of every form, always on, in English and Hebrew.
+- VPC Flow Logs: when S3 objects cannot be read, the source health says why (`failed_objects:<code>`); every AWS
+  *Test* step now shows the real network cause (untrusted certificate of a TLS-inspecting proxy, proxy refusal, DNS,
+  timeout) with hints, e.g. add the corporate root CA to `deploy/certs`.
+- Dependencies: a status change that arrives during the first load no longer triggers a second, unneeded load.
+- Migrations `0043_aws_connections`, `0044_aws_inventory`, `0045_aws_flow_logs`, `0046_aws_state_sensors`. A pre-deploy database backup is
   taken automatically; the database is never rolled back automatically.
 
 ## Known issues
 
-- **Not yet tested against a real AWS account:** VPC Flow Logs and the new AWS connections were verified against an
-  AWS simulation that checks request signing, not against a real account. Run *Test* on the connection (and on a
-  flow-log source) after the upgrade before relying on them.
+- **Not yet fully tested against a real AWS account:** the AWS connections, VPC Flow Logs and the AWS inventory were
+  verified against an AWS simulation that checks request signing. A first run against a real account stopped at a
+  TLS-inspecting proxy (fixed by adding the corporate root CA). Run *Test* on the connection, the flow-log source and
+  the inventory account after the upgrade before relying on them.
 - **Lenovo ENOS driver:** verified against a simulation only, not yet against a real switch.
 
 ---
@@ -112,8 +139,10 @@ Features → Infrastructure*, but not yet the accounts, the refresh or the views
 ## בקצרה (עברית)
 
 **חדש:** חיבורי AWS משותפים בהגדרות › AWS (העוזר עובר אליהם אוטומטית, בלי שום פעולה); VPC Flow Logs מ-S3 או
-CloudWatch, כבוי כברירת מחדל; גיבוי קונפיג למתגי Lenovo ENOS (לא אומת מול מתג אמיתי). Flow Logs וחיבורי AWS נבדקו מול סימולציה בלבד, עדיין לא
-מול חשבון AWS אמיתי. המערכת רק קוראת מ-AWS ולעולם
-לא משנה בו דבר. **מלאי AWS:** רק התשתית נכנסה, המתג קיים אבל להשאיר אותו כבוי עד גרסת 1.10.x. כולל את תיקוני 1.9.1, ובנוסף: הודעת סיום לא מופיעה יותר מעל החלון שלה, וקובץ ייצוא מציג מתי יפוג.
-שלוש מיגרציות למסד הנתונים; גיבוי נלקח אוטומטית לפני הפריסה.
-
+CloudWatch; **מלאי AWS ומפת ענן**: חשבונות, VPC, רשתות, gateways, ממשקים ומכונות, רשימת משאבים, שינויים בין סריקות
+וחיישן חדש למצב transit gateway attachment. Flow Logs והמלאי כבויים כברירת מחדל. כפתורי עזרה (i) ליד השדות בכל
+הטפסים, תמיד דלוקים. גיבוי קונפיג למתגי Lenovo ENOS (לא אומת מול מתג אמיתי).
+המערכת רק קוראת מ-AWS ולעולם לא משנה בו דבר. היכולות של AWS נבדקו מול סימולציה, ועדיין לא עד הסוף מול חשבון אמיתי;
+מאחורי פרוקסי שבודק HTTPS יש להוסיף את תעודת ה-CA הארגונית ל-`deploy/certs`.
+כולל את תיקוני 1.9.1, ובנוסף: הודעת סיום לא מופיעה יותר מעל החלון שלה, וקובץ ייצוא מציג מתי יפוג.
+ארבע מיגרציות למסד הנתונים (0043 עד 0046); גיבוי נלקח אוטומטית לפני הפריסה.
