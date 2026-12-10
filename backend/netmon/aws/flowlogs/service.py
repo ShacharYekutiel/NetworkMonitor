@@ -199,6 +199,10 @@ class FlowLogCollector:
 
         if outcome is None:
             return
+        from netmon.aws.flowlogs import rawstore
+
+        # the first stored records show their size / oldest record at once (internal pacing)
+        await rawstore.refresh_usage_after_write(self.rt, outcome.stored)
         if outcome.dropped:
             budget = fls.num(self.cfg, "aws_flowlogs_raw_max_records_day")
             dropped_today = int((outcome.raw or {}).get("dropped_today") or outcome.dropped)

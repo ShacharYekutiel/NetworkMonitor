@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -111,6 +112,7 @@ class StoreState:
     compression: bool | None = None  # TimescaleDB compression configured (None outside it)
     retention_policy: bool = False  # Timescale retention policy in place
     usage: dict[str, Any] = field(default_factory=dict)
+    usage_at: float | None = None  # time.monotonic() of the last measurement
     warned_table: bool = False
     partition_retries: int = 0
 
@@ -553,9 +555,26 @@ async def refresh_usage(rt: Any) -> dict[str, Any]:
     st = state_of(rt)
     try:
         st.usage = await usage(rt)
+        st.usage_at = time.monotonic()
     except Exception as exc:  # noqa: BLE001
         log.warning("Measuring the flow-log record store failed: %s", pg_code(exc))
     return st.usage
+
+
+USAGE_STALE_S = 60.0  # internal pacing: after a batch that stored rows, re-measure when older
+
+
+async def refresh_usage_after_write(rt: Any, stored: int) -> bool:
+    """A batch stored rows and the numbers are older than `USAGE_STALE_S` (or were never
+    measured): re-measure now, so the first stored records show their size and the oldest
+    record without waiting for the 5-minute maintenance. Returns whether it measured."""
+    if stored <= 0:
+        return False
+    st = state_of(rt)
+    if st.usage_at is not None and time.monotonic() - st.usage_at < USAGE_STALE_S:
+        return False
+    await refresh_usage(rt)
+    return True
 
 
 def measured_row_bytes(u: dict[str, Any]) -> int | None:
