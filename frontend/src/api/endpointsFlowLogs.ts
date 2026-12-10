@@ -20,6 +20,7 @@ import type {
   FlowLogSourceIn,
   FlowLogTestRequest,
   FlowLogTestResult,
+  FlowRecordsStatus,
 } from './types';
 
 export const qkFlowLogs = {
@@ -31,6 +32,8 @@ export const qkFlowLogs = {
   cloudTop: (kind: string, q: object) => ['flows-cloud-top', kind, q] as const,
   cloudSeries: (q: object) => ['flows-cloud-series', q] as const,
   cloudInterfaces: (q: object) => ['flows-cloud-interfaces', q] as const,
+  /** [1.10.0 search] */
+  recordsStatus: ['flows-cloud-records-status'] as const,
 };
 
 const src = (id: number) => `/aws/flowlogs/sources/${id}`;
@@ -72,4 +75,7 @@ export const endpointsFlowLogs = {
   }) => api.get<CloudEntities>('/flows/cloud/entities', q as Query),
   cloudBreakdown: (q: Omit<CloudFlowQuery, 'scope'> & { by: CloudBreakdownBy }) =>
     api.get<CloudBreakdown>('/flows/cloud/breakdown', q as Query),
+
+  // --- [1.10.0 search] record store
+  recordsStatus: () => api.get<FlowRecordsStatus>('/flows/cloud/records/status'),
 };

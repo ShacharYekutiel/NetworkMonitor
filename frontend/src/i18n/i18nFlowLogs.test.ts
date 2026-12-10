@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import en from './locales/en.json';
 import he from './locales/he.json';
 import { CLOUD_ACTIONS, CLOUD_BREAKDOWNS, CLOUD_GROUPS, FLOWLOG_COUNTERS } from '../api/types';
-import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
+import { allFlowLogLimits, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
 
 type Tree = { [k: string]: string | Tree };
 function lookup(obj: Tree, key: string): string | undefined {
@@ -78,7 +78,7 @@ describe('[1.10.0] awsFlow i18n', () => {
         (s) => `awsFlow.test.step.${s}`,
       ),
       ...ERRORS.map((e) => `errors.${e}`),
-      ...FLOWLOG_LIMITS.flatMap((l) => [
+      ...allFlowLogLimits().flatMap((l) => [
         `awsFlow.limit.${l.key}.label`,
         `awsFlow.limit.${l.key}.reason`,
       ]),
@@ -116,5 +116,29 @@ describe('[1.10.0] awsFlow i18n', () => {
     expect(both('awsFlow.action.reject')).toEqual(['Rejected', 'נדחה (REJECT)']);
     expect(both('awsFlow.eniDir.in')).toEqual(['sent by the ENI', 'נשלח מה-ENI']);
     expect(both('awsFlow.health.disabled')).toEqual(['Disabled', 'מושבת']);
+  });
+});
+
+/** [1.10.0 search] The labels of architecture § 15.2.29's table, exact in en and he. */
+export const DESIGN_LABELS_A: [string, string, string][] = [
+  ['awsFlow.raw.toggle', 'Store records for search', 'שמירת רשומות לחיפוש'],
+  ['awsFlow.raw.storedToday', 'Stored today: {{n}} records', 'נשמרו היום: {{n}} רשומות'],
+  ['awsFlow.raw.size', 'Space: about {{size}}', 'נפח: כ-{{size}}'],
+  [
+    'awsFlow.raw.overBudget',
+    'Daily budget reached: {{n}} records were not stored for search today (the summaries are complete).',
+    'התקציב היומי נוצל: {{n}} רשומות לא נשמרו היום לחיפוש (הסיכומים מלאים).',
+  ],
+  [
+    'awsFlow.raw.estimate',
+    'Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention',
+    'נפח משוער: כ-{{n}} רשומות ביום ← כ-{{size}} בשמירה של {{h}} שעות',
+  ],
+];
+
+describe('[1.10.0 search] A: record store labels', () => {
+  it.each(DESIGN_LABELS_A)('%s', (k, e, h) => {
+    expect(lookup(en as Tree, k)).toBe(e);
+    expect(lookup(he as Tree, k)).toBe(h);
   });
 });

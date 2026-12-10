@@ -4,7 +4,15 @@ import '../../i18n';
 import type { Settings } from '../../api/types';
 import { Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
-import { cwlSource, discovered, failedListTest, mkSource, okTest } from '../../test/flowLogs';
+import {
+  cwlSource,
+  discovered,
+  failedListTest,
+  mkRaw,
+  mkSource,
+  okTest,
+  recordsStatus,
+} from '../../test/flowLogs';
 import { AwsTab } from './AwsTab';
 import { FlowLogSourcesCard } from './FlowLogSourcesCard';
 import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
@@ -280,12 +288,93 @@ describe('[help] VPC Flow Logs card: limits and Discover have their (i) help', (
     );
     const limits = await screen.findByTestId('flowlog-limits');
     fireEvent.click(within(limits).getByTestId('cidr-add'));
-    // require test + 23 limits + the two inputs of a CIDR row
-    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 26, covered: 26 });
+    // require test + 23 limits + 6 record store limits + the two inputs of a CIDR row
+    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 32, covered: 32 });
     fireEvent.click(await screen.findByTestId('flowlog-discover-open'));
     const run = await screen.findByTestId('discover-run');
     const dialog = run.closest('[role="dialog"]') as HTMLElement;
     const r = expectEveryFieldHasHelp(dialog);
     expect(r.covered).toBe(r.fields);
+  });
+});
+
+describe('[1.10.0 search] A: the record store on the sources card', () => {
+  const stored = mkSource(1, { raw_store: true, raw: mkRaw() });
+  const over = mkSource(3, {
+    name: 'busy-logs',
+    raw_store: true,
+    health: 'warning',
+    health_reasons: ['limit:aws_flowlogs_raw_max_records_day'],
+    raw: mkRaw({
+      budget: 1_000_000,
+      stored_today: 1_000_000,
+      dropped_today: 204_113,
+      over_budget: true,
+    }),
+  });
+  const withStore: Route = (m, url) => {
+    if (m === 'GET' && url === '/api/aws/flowlogs/sources')
+      return { status: 200, body: { items: [stored, cwlSource, over] } };
+    if (m === 'GET' && url === '/api/flows/cloud/records/status')
+      return { status: 200, body: recordsStatus };
+    return undefined;
+  };
+
+  it('OFF everywhere: the column says Off and the records status is not requested', async () => {
+    const calls = mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <FlowLogSourcesCard settings={settings()} />
+      </Wrap>,
+    );
+    const r = await row('central-logs');
+    expect(r.querySelector('[data-raw-store="off"]')?.textContent).toBe('Off');
+    expect(screen.getByRole('columnheader', { name: 'Records for search' })).toBeInTheDocument();
+    expect(screen.queryByTestId('record-store-line')).toBeNull();
+    expect(calls.some((c) => c.url.includes('/records/status'))).toBe(false);
+  });
+
+  it('stored today, size, the over-budget chip with the reason text, and the record store line', async () => {
+    mockAwsFetch(routes(withStore));
+    render(
+      <Wrap>
+        <FlowLogSourcesCard settings={settings()} />
+      </Wrap>,
+    );
+    const r = await row('central-logs');
+    expect(within(r).getByTestId('raw-stored-today').textContent).toBe(
+      'Stored today: 412k records',
+    );
+    expect(within(r).getByTestId('raw-size').textContent).toContain('Space: about 640');
+    expect(within(r).queryByTestId('raw-over-budget')).toBeNull();
+    const b = await row('busy-logs');
+    expect(within(b).getByTestId('raw-over-budget').textContent).toContain('Daily budget reached');
+    expect(within(b).getByTestId('health-reasons').textContent).toContain(
+      'Daily record budget reached',
+    );
+    expect(within(b).getByTestId('health-reasons').textContent).toContain(
+      'aws_flowlogs_raw_max_records_day',
+    );
+    const line = await screen.findByTestId('record-store-line');
+    expect(line.textContent).toContain('PostgreSQL (daily partitions)');
+    expect(line.textContent).toContain('kept 72 h');
+  });
+
+  it('Hebrew: the column and the over-budget chip', async () => {
+    const { default: i18n } = await import('../../i18n');
+    await i18n.changeLanguage('he');
+    try {
+      mockAwsFetch(routes(withStore));
+      render(
+        <Wrap>
+          <FlowLogSourcesCard settings={settings()} />
+        </Wrap>,
+      );
+      const b = await row('busy-logs');
+      expect(within(b).getByTestId('raw-over-budget').textContent).toContain('התקציב היומי נוצל');
+      expect(screen.getByRole('columnheader', { name: 'רשומות לחיפוש' })).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 });

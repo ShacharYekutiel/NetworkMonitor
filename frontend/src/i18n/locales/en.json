@@ -6761,7 +6761,8 @@
       "health": "Health",
       "lag": "Lag",
       "records": "Records last poll",
-      "lastPoll": "Last poll"
+      "lastPoll": "Last poll",
+      "stored": "Records for search"
     },
     "sources": {
       "add": "Add source",
@@ -6974,7 +6975,9 @@
         "gzip_error": "the object is not valid gzip",
         "read_error": "the object could not be read completely",
         "format_unusable": "the object’s format lacks required fields"
-      }
+      },
+      "rawBudget": "Daily record budget reached: further records today are not stored for search, the summaries are complete ({{setting}}; 0 = no limit)",
+      "raw_store_error": "Records could not be stored for search"
     },
     "policies": {
       "title": "Expected IAM policies",
@@ -7022,7 +7025,13 @@
       "cidrBlocksHint": "Names for address blocks when talkers are grouped by CIDR block (longest prefix wins).",
       "cidrName": "Name",
       "cidrAdd": "Add block",
-      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates."
+      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates.",
+      "group": {
+        "store": "Record store for search"
+      },
+      "groupIntro": {
+        "store": "Applies to the sources with \"Store records for search\" on. How long records are kept, how many a source may store a day, and how the database keeps them; the summaries keep their own retention."
+      }
     },
     "limit": {
       "aws_flowlogs_poll_s": {
@@ -7116,6 +7125,30 @@
       "aws_flowlogs_group_prefix_v6": {
         "label": "IPv6 grouping prefix",
         "reason": "The same for IPv6 unique-local addresses."
+      },
+      "aws_flowlogs_raw_retention_hours": {
+        "label": "Record retention (hours)",
+        "reason": "Records are kept this long for search; space grows linearly (about 0.34 GB per million records a day for each day kept, plain PostgreSQL). Raising it keeps only what was not deleted yet."
+      },
+      "aws_flowlogs_raw_max_records_day": {
+        "label": "Daily record budget per source (0 = unlimited)",
+        "reason": "A busy VPC writes 10–100 million records a day; the budget caps the space one source can take. Over it the records are counted, not stored, and the summaries stay complete."
+      },
+      "aws_flowlogs_raw_compress_after_hours": {
+        "label": "Compress after (hours, TimescaleDB)",
+        "reason": "TimescaleDB only: older chunks are compressed (8–15× smaller; searches on them decompress); newer chunks stay fast to write while late records still arrive."
+      },
+      "aws_flowlogs_raw_chunk_minutes": {
+        "label": "Chunk length (minutes, TimescaleDB)",
+        "reason": "TimescaleDB chunk length: the unit of retention and compression; applies to new chunks."
+      },
+      "aws_flowlogs_raw_partitions_ahead_days": {
+        "label": "Day partitions ahead (plain PostgreSQL)",
+        "reason": "Plain PostgreSQL: day partitions created ahead so storing records never waits for the database to create one."
+      },
+      "aws_flowlogs_test_estimate_pages": {
+        "label": "Test estimate pages (CloudWatch Logs)",
+        "reason": "CloudWatch Logs pages the source Test reads for the volume estimate (FilterLogEvents requests)."
       }
     },
     "page": {
@@ -7209,6 +7242,40 @@
         "other": "Source {{source}}: {{code}} {{n}}"
       },
       "reason": "Source {{source}}: {{reason}}"
+    },
+    "raw": {
+      "title": "Records for search",
+      "toggle": "Store records for search",
+      "toggleHint": "Keeps every record of this source as AWS wrote it, so the Flows page can search it by names, IP, port and direction. Off by default; the summaries work without it.",
+      "runTest": "Run Test to see the estimated volume.",
+      "estimateTitle": "Volume for search",
+      "estimate": "Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention",
+      "estimateAtLeast": "Estimated volume: at least {{n}} records a day → at least {{size}} at {{h}} h retention",
+      "modePlain": "PostgreSQL: about {{size}} (up to {{max}} before the oldest day is dropped)",
+      "modeTimescale": "TimescaleDB with compression: about {{size}}",
+      "estimatePartial": "Measured on one partition ({{partition}}); this source reads more accounts or regions, so the total is higher.",
+      "estimateBudget": "At this volume the daily budget of {{budget}} records would leave about {{n}} records a day unstored (the summaries stay complete).",
+      "off": "Off",
+      "storedToday": "Stored today: {{n}} records",
+      "size": "Space: about {{size}}",
+      "overBudget": "Daily budget reached: {{n}} records were not stored for search today (the summaries are complete).",
+      "overBudgetShort": "Daily budget reached",
+      "budget": "Daily budget",
+      "unlimited": "Unlimited",
+      "errors": "{{n}} records could not be stored for search (database error); the summaries are complete.",
+      "since": "Stored since",
+      "storeLine": "Record store:",
+      "mode": {
+        "hypertable": "TimescaleDB",
+        "partitioned": "PostgreSQL (daily partitions)",
+        "table": "PostgreSQL (single table)",
+        "none": "not ready (database error)"
+      },
+      "retention": "kept {{h}} h",
+      "total": "total about {{size}}",
+      "compressionOn": "compressed after {{h}} h",
+      "compressionOff": "no compression",
+      "oldest": "oldest record {{time}}"
     }
   },
   "awsInventory": {

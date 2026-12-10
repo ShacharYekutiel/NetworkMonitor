@@ -6,18 +6,20 @@ import { useTranslation } from 'react-i18next';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
 import type {
   FlowLogHealth,
+  FlowLogRawUsage,
   FlowLogSource,
   FlowLogTestRequest,
   FlowLogTestResult,
+  FlowLogVolumeEstimate,
 } from '../../api/types';
 import { FLOWLOG_COUNTERS } from '../../api/types';
 import { formatDateTime, formatRelative } from '../../lib/format';
-import { formatCount } from '../../lib/flows';
-import { formatLag } from '../../lib/flowLogs';
+import { formatBytes, formatCount } from '../../lib/flows';
+import { estimateBytes, formatLag, RAW_BUDGET_REASON } from '../../lib/flowLogs';
 import { STATUS_SOFT, statusClass } from '../../lib/status';
 import { StatusGlyph } from '../Status';
 import { useToast } from '../toast';
-import { Button, ErrorBox, Spinner, cx } from '../ui';
+import { Button, ErrorBox, Spinner, TAG, TAG_TONE, cx } from '../ui';
 import { PolicyList } from './AwsPoliciesPanel';
 import { AwsTestSteps, TestWarnings } from './AwsTestSteps';
 import { policyJson } from '../../lib/aws';
@@ -34,6 +36,9 @@ const HEALTH_STATUS: Record<FlowLogHealth, string> = {
 export function useReasonText() {
   const { t } = useTranslation();
   return (r: string): string => {
+    // [1.10.0 search] the record store's daily budget: what it means, not only which limit
+    if (r === RAW_BUDGET_REASON)
+      return t('awsFlow.reason.rawBudget', { setting: r.slice('limit:'.length) });
     if (r.startsWith('limit:'))
       return t('awsFlow.reason.limit', { setting: r.slice('limit:'.length) });
     // [1.10.0] objects not read and why: an AWS error code or the register reason
@@ -153,6 +158,8 @@ export function DetectedPanel({ d }: { d: FlowLogTestResult['detected'] }) {
         )}
       </>,
     ]);
+  // [1.10.0 search] the volume the record store would take (before turning it on)
+  if (d.estimate) rows.push([t('awsFlow.raw.estimateTitle'), <VolumeEstimate e={d.estimate} />]);
   if (!rows.length) return null;
   return (
     <section className="rounded-md border border-line p-3" data-testid="flowlog-detected">
@@ -166,6 +173,137 @@ export function DetectedPanel({ d }: { d: FlowLogTestResult['detected'] }) {
         ))}
       </dl>
     </section>
+  );
+}
+
+/**
+ * [1.10.0 search] The Test's volume estimate: records a day and the space at the current retention
+ * in both database modes (the running one first), "at least" / partial notes and what the daily
+ * budget would leave out.
+ */
+export function VolumeEstimate({ e }: { e: FlowLogVolumeEstimate }) {
+  const { t } = useTranslation();
+  const ts = e.mode === 'hypertable';
+  const plain = t('awsFlow.raw.modePlain', {
+    size: formatBytes(e.storage_bytes.plain),
+    max: formatBytes(e.storage_bytes.plain_max),
+  });
+  const timescale = t('awsFlow.raw.modeTimescale', {
+    size: formatBytes(e.storage_bytes.timescale),
+  });
+  return (
+    <span className="block space-y-0.5" data-testid="flowlog-estimate">
+      <span className="block font-medium">
+        {t(e.lower_bound ? 'awsFlow.raw.estimateAtLeast' : 'awsFlow.raw.estimate', {
+          n: formatCount(e.records_per_day),
+          size: formatBytes(estimateBytes(e)),
+          h: e.retention_h,
+        })}
+      </span>
+      <span className="block text-ink-muted">
+        <span className={cx(!ts && 'font-medium text-ink')}>{plain}</span>
+        {' · '}
+        <span className={cx(ts && 'font-medium text-ink')}>{timescale}</span>
+      </span>
+      {e.partial && (
+        <span className="block text-ink-muted" data-testid="estimate-partial">
+          {t('awsFlow.raw.estimatePartial', { partition: e.measured.partition ?? '—' })}
+        </span>
+      )}
+      {e.over_budget_per_day > 0 && (
+        <span className="block text-status-warning" data-testid="estimate-budget">
+          {t('awsFlow.raw.estimateBudget', {
+            budget: formatCount(e.budget),
+            n: formatCount(e.over_budget_per_day),
+          })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * [1.10.0 search] A source's record store in short: OFF, or stored today and its space, with a
+ * warning chip when the daily budget was reached or the store failed (the summaries are complete).
+ */
+export function RawStoreCell({
+  s,
+}: {
+  s: Pick<FlowLogSource, 'raw_store' | 'raw' | 'health_reasons'>;
+}) {
+  const { t } = useTranslation();
+  const raw: FlowLogRawUsage | null | undefined = s.raw;
+  const failed = s.health_reasons.includes('raw_store_error');
+  const over = !!raw?.over_budget || s.health_reasons.includes(RAW_BUDGET_REASON);
+  if (!s.raw_store && !raw?.stored_total)
+    return (
+      <span className="text-xs text-ink-subtle" data-raw-store="off">
+        {t('awsFlow.raw.off')}
+      </span>
+    );
+  return (
+    <span
+      className="inline-flex flex-col items-end gap-0.5 text-xs"
+      data-raw-store={s.raw_store ? 'on' : 'off'}
+    >
+      {!s.raw_store && <span className="text-ink-subtle">{t('awsFlow.raw.off')}</span>}
+      <span className="tabular-nums" data-testid="raw-stored-today">
+        {t('awsFlow.raw.storedToday', { n: formatCount(raw?.stored_today ?? 0) })}
+      </span>
+      {raw?.approx_bytes !== null && raw?.approx_bytes !== undefined && (
+        <span className="tabular-nums text-ink-muted" data-testid="raw-size">
+          {t('awsFlow.raw.size', { size: formatBytes(raw.approx_bytes) })}
+        </span>
+      )}
+      {over && (
+        <span className={cx(TAG, TAG_TONE.warning)} data-testid="raw-over-budget">
+          <StatusGlyph status="warning" />
+          {t('awsFlow.raw.overBudgetShort')}
+        </span>
+      )}
+      {failed && (
+        <span className={cx(TAG, TAG_TONE.down)} data-testid="raw-error">
+          <StatusGlyph status="down" />
+          {t('awsFlow.reason.raw_store_error')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** [1.10.0 search] The record store usage of one source (the form's counters). */
+export function RawUsage({ raw }: { raw: FlowLogRawUsage }) {
+  const { t } = useTranslation();
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" data-testid="raw-usage">
+      <dt className="text-ink-muted">{t('awsFlow.raw.title')}</dt>
+      <dd className="tabular-nums">
+        {t('awsFlow.raw.storedToday', { n: formatCount(raw.stored_today) })}
+        {raw.approx_bytes !== null && (
+          <> · {t('awsFlow.raw.size', { size: formatBytes(raw.approx_bytes) })}</>
+        )}
+      </dd>
+      <dt className="text-ink-muted">{t('awsFlow.raw.budget')}</dt>
+      <dd className="tabular-nums">
+        {raw.budget ? formatCount(raw.budget) : t('awsFlow.raw.unlimited')}
+      </dd>
+      {raw.dropped_today > 0 && (
+        <dd className="col-span-2 text-status-warning" data-testid="raw-dropped">
+          {t('awsFlow.raw.overBudget', { n: formatCount(raw.dropped_today) })}
+        </dd>
+      )}
+      {raw.errors_total > 0 && (
+        <dd className="col-span-2 text-status-down">
+          {t('awsFlow.raw.errors', { n: formatCount(raw.errors_total) })}
+        </dd>
+      )}
+      {raw.first_stored_at && (
+        <>
+          <dt className="text-ink-muted">{t('awsFlow.raw.since')}</dt>
+          <dd>{formatDateTime(raw.first_stored_at)}</dd>
+        </>
+      )}
+    </dl>
   );
 }
 

@@ -8,8 +8,11 @@ import type {
   CloudTop,
   FlowLogCounter,
   FlowLogDiscoverResult,
+  FlowLogRawUsage,
   FlowLogSource,
   FlowLogTestResult,
+  FlowLogVolumeEstimate,
+  FlowRecordsStatus,
 } from '../api/types';
 import { FLOWLOG_COUNTERS } from '../api/types';
 import type { Route } from './aws';
@@ -77,6 +80,8 @@ export function mkSource(id: number, extra: Partial<FlowLogSource> = {}): FlowLo
     last_test: { ok: true, at: '2026-12-08T10:00:00Z', by: 'admin', error_code: null },
     created_at: '2026-12-01T00:00:00Z',
     updated_at: '2026-12-08T10:00:00Z',
+    raw_store: false,
+    raw: null,
     ...extra,
   };
 }
@@ -437,4 +442,71 @@ export const cloudFlowRoutes: Route = (m, url) => {
       },
     };
   return undefined;
+};
+
+// --- [1.10.0 search] record store (api.md "[1.10.0 search]") ---------------------------------
+
+/** A Test estimate: 1.2M records a day, plain PostgreSQL, budget 1M. */
+export const estimate: FlowLogVolumeEstimate = {
+  records_per_day: 1_200_000,
+  basis: 's3_sample',
+  approximate: true,
+  partial: true,
+  lower_bound: false,
+  measured: {
+    partition: 'AWSLogs/123456789010/vpcflowlogs/eu-west-1/2026/12/09/',
+    objects_per_hour: 12,
+    records_per_object: 4166,
+  },
+  row_bytes: { plain: 345, timescale: 40 },
+  retention_h: 72,
+  storage_bytes: { plain: 1_240_000_000, plain_max: 1_650_000_000, timescale: 150_000_000 },
+  mode: 'partitioned',
+  budget: 1_000_000,
+  over_budget_per_day: 200_000,
+};
+
+export const okTestWithEstimate: FlowLogTestResult = {
+  ...okTest,
+  detected: { ...okTest.detected, estimate },
+};
+
+export function mkRaw(extra: Partial<FlowLogRawUsage> = {}): FlowLogRawUsage {
+  return {
+    day: '2026-12-10',
+    stored_today: 412_000,
+    dropped_today: 0,
+    stored_total: 1_900_000,
+    dropped_total: 0,
+    too_old_total: 0,
+    errors_total: 0,
+    first_stored_at: '2026-12-08T09:12:00Z',
+    last_stored_at: '2026-12-10T10:55:00Z',
+    approx_bytes: 640_000_000,
+    budget: 0,
+    over_budget: false,
+    ...extra,
+  };
+}
+
+export const recordsStatus: FlowRecordsStatus = {
+  mode: 'partitioned',
+  retention_h: 72,
+  compress_after_h: null,
+  compression: null,
+  table_bytes: 640_000_000,
+  uncompressed_bytes: null,
+  measured_row_bytes: 337,
+  oldest_record_at: '2026-12-08T09:12:00Z',
+  boundary: '2026-12-07T11:00:00Z',
+  sources: [
+    {
+      id: 1,
+      name: 'central-logs',
+      raw_store: true,
+      records_from: '2026-12-08T09:12:00Z',
+      deleted: false,
+      usage: mkRaw(),
+    },
+  ],
 };

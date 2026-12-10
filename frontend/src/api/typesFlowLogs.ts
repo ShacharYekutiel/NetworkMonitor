@@ -116,6 +116,10 @@ export type FlowLogSource = {
   last_test: { ok: boolean; at: string; by: string; error_code: string | null } | null;
   created_at: string;
   updated_at: string;
+  /** [1.10.0 search] keep every record of this source for search (OFF by default) */
+  raw_store: boolean;
+  /** [1.10.0 search] record store usage (absent on a server before the record store) */
+  raw?: FlowLogRawUsage | null;
 };
 
 /** `fields` also accepts one string ("${version} ${account-id} …"), split by the server. */
@@ -132,6 +136,7 @@ export type FlowLogSourceIn = Partial<
     | 'created_at'
     | 'updated_at'
     | 'fields'
+    | 'raw'
   >
 > & { fields?: string[] | string | null; test_id?: string | null };
 
@@ -155,6 +160,8 @@ export type FlowLogTestResult = Omit<AwsTestResult, 'identity' | 'hop_identity'>
     newest_object_key_time: string | null;
     newest_record_end: string | null;
     sample: FlowLogSample | null;
+    /** [1.10.0 search] null when the Test did not reach `parse` (absent on an older server) */
+    estimate?: FlowLogVolumeEstimate | null;
   };
 };
 
@@ -290,6 +297,8 @@ export type CloudFlowStatusSource = {
   newest_object_at: string | null;
   records_last_poll: number | null;
   last_error: { code: string; at: string } | null;
+  /** [1.10.0 search] the source stores records for search */
+  raw_store?: boolean;
 };
 export type CloudFlowStatus = {
   names: FlowNames;
@@ -345,4 +354,73 @@ export type FlowsCloudPref = {
   action: CloudAction;
   group: CloudGroup;
   breakdown_by: CloudBreakdownPref;
+};
+
+// --- [1.10.0 search] record store (docs/api.md "[1.10.0 search]") ------------------------------
+
+export type FlowRecordsMode = 'hypertable' | 'partitioned' | 'table';
+
+/** FlowLogSource.raw (admin) and the records status (viewer, no bucket). */
+export type FlowLogRawUsage = {
+  day: string | null;
+  stored_today: number;
+  dropped_today: number;
+  stored_total: number;
+  dropped_total: number;
+  too_old_total: number;
+  errors_total: number;
+  first_stored_at: string | null;
+  last_stored_at: string | null;
+  approx_bytes: number | null;
+  /** aws_flowlogs_raw_max_records_day (0 = unlimited) */
+  budget: number;
+  over_budget: boolean;
+};
+
+export type FlowRecordsSource = {
+  id: number;
+  name: string;
+  raw_store: boolean;
+  records_from: string | null;
+  deleted: boolean;
+};
+
+export type FlowRecordsStatus = {
+  /** null: the bootstrap did not run (database error) */
+  mode: FlowRecordsMode | null;
+  retention_h: number;
+  /** null outside TimescaleDB */
+  compress_after_h: number | null;
+  compression: boolean | null;
+  table_bytes: number | null;
+  uncompressed_bytes: number | null;
+  measured_row_bytes: number | null;
+  oldest_record_at: string | null;
+  /** now − retention */
+  boundary: string;
+  sources: (FlowRecordsSource & { usage: FlowLogRawUsage })[];
+};
+
+/** FlowLogTestResult.detected.estimate */
+export type FlowLogVolumeEstimate = {
+  records_per_day: number;
+  basis: 's3_sample' | 'cwl_window';
+  approximate: true;
+  partial: boolean;
+  lower_bound: boolean;
+  measured: {
+    partition?: string;
+    objects_per_hour?: number;
+    records_per_object?: number;
+    window_s?: number;
+    events?: number;
+  };
+  row_bytes: { plain: number; timescale: number };
+  retention_h: number;
+  /** plain_max: before a day partition drops */
+  storage_bytes: { plain: number; plain_max: number; timescale: number };
+  mode: FlowRecordsMode | null;
+  budget: number;
+  /** records a day the current budget would not store */
+  over_budget_per_day: number;
 };

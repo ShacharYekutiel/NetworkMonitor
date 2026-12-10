@@ -7,7 +7,7 @@ import type { Settings, SettingsInput } from '../../api/types';
 import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 import { Button, Checkbox, ErrorBox, Field, FieldGroup, Input, cx } from '../ui';
-import { FLOWLOG_LIMITS, type FlowLogLimitDef } from '../../lib/flowLogs';
+import { allFlowLogLimits, FLOWLOG_LIMIT_GROUPS, type FlowLogLimitDef } from '../../lib/flowLogs';
 
 type Block = { name: string; cidr: string };
 type LimitsForm = { nums: Record<string, string>; requireTest: boolean; blocks: Block[] };
@@ -30,7 +30,7 @@ function settingValue(s: Settings, k: string): unknown {
 
 function toForm(s: Settings): LimitsForm {
   const nums: Record<string, string> = {};
-  for (const d of FLOWLOG_LIMITS) {
+  for (const d of allFlowLogLimits()) {
     const v = settingValue(s, d.key);
     nums[d.key] = String(typeof v === 'number' ? v : d.def);
   }
@@ -58,7 +58,7 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
   const set = form.setValues;
   const fmt = (n: number) => n.toLocaleString(i18n.language);
   const bad = Object.fromEntries(
-    FLOWLOG_LIMITS.map((d) => [d.key, !numOk(v.nums[d.key] ?? '', d)]),
+    allFlowLogLimits().map((d) => [d.key, !numOk(v.nums[d.key] ?? '', d)]),
   );
   const cidrs = v.blocks.map((b) => b.cidr.trim());
   const blockBad = v.blocks.map(
@@ -75,7 +75,7 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
     submit(
       (x) =>
         ({
-          ...Object.fromEntries(FLOWLOG_LIMITS.map((d) => [d.key, Number(x.nums[d.key])])),
+          ...Object.fromEntries(allFlowLogLimits().map((d) => [d.key, Number(x.nums[d.key])])),
           aws_flowlogs_require_test: x.requireTest,
           aws_flowlogs_cidr_blocks: x.blocks.map((b) => ({
             name: b.name.trim(),
@@ -96,35 +96,51 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
           help="help.awsFlowLimits.aws_flowlogs_require_test"
         />
       </FieldGroup>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {FLOWLOG_LIMITS.map((d) => (
-          <Field
-            key={d.key}
-            label={t(`awsFlow.limit.${d.key}.label`)}
-            help={`help.awsFlowLimits.${d.key}`}
-            hint={
-              <>
-                <span className={cx('block', bad[d.key] && 'text-status-down')}>
-                  {t('awsFlow.limits.range', { min: fmt(d.min), max: fmt(d.max), def: fmt(d.def) })}
-                </span>
-                <span className="block">{t(`awsFlow.limit.${d.key}.reason`)}</span>
-              </>
-            }
-          >
-            <Input
-              type="number"
-              min={d.min}
-              max={d.max}
-              step={1}
-              value={v.nums[d.key] ?? ''}
-              onChange={(e) => set((x) => ({ ...x, nums: { ...x.nums, [d.key]: e.target.value } }))}
-              dir="ltr"
-              aria-invalid={bad[d.key]}
-              data-testid={`limit-${d.key}`}
-            />
-          </Field>
-        ))}
-      </div>
+      {FLOWLOG_LIMIT_GROUPS.map((g) => (
+        <section key={g.id} className="space-y-2" data-limit-group={g.id}>
+          {g.id !== 'ingest' && (
+            <>
+              <h4 className="text-sm font-semibold">{t(`awsFlow.limits.group.${g.id}`)}</h4>
+              <p className="text-xs text-ink-muted">{t(`awsFlow.limits.groupIntro.${g.id}`)}</p>
+            </>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {g.defs.map((d) => (
+              <Field
+                key={d.key}
+                label={t(`awsFlow.limit.${d.key}.label`)}
+                help={`help.awsFlowLimits.${d.key}`}
+                hint={
+                  <>
+                    <span className={cx('block', bad[d.key] && 'text-status-down')}>
+                      {t('awsFlow.limits.range', {
+                        min: fmt(d.min),
+                        max: fmt(d.max),
+                        def: fmt(d.def),
+                      })}
+                    </span>
+                    <span className="block">{t(`awsFlow.limit.${d.key}.reason`)}</span>
+                  </>
+                }
+              >
+                <Input
+                  type="number"
+                  min={d.min}
+                  max={d.max}
+                  step={1}
+                  value={v.nums[d.key] ?? ''}
+                  onChange={(e) =>
+                    set((x) => ({ ...x, nums: { ...x.nums, [d.key]: e.target.value } }))
+                  }
+                  dir="ltr"
+                  aria-invalid={bad[d.key]}
+                  data-testid={`limit-${d.key}`}
+                />
+              </Field>
+            ))}
+          </div>
+        </section>
+      ))}
       <FieldGroup
         label={t('awsFlow.limits.cidrBlocks')}
         hint={t('awsFlow.limits.cidrBlocksHint')}

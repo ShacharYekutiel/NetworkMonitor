@@ -178,7 +178,8 @@
     "cwl_overlap_s": "CloudWatch Logs events can appear this long after their time, so each poll reads this far back again, in seconds. Default {{default}}, {{min}}–{{max}}.",
     "cwl_safety_s": "The newest seconds a poll leaves for the next one, while their events still arrive. Default {{default}}, {{min}}–{{max}}.",
     "cwl_tail_s": "How long the ids of read events are remembered so each event is counted exactly once, in seconds (at least the safety margin). Default {{default}}, {{min}}–{{max}}.",
-    "cwl_slice_s": "The length of one FilterLogEvents query, in seconds; a slice with too many pages is split automatically. Default {{default}}, {{min}}–{{max}}."
+    "cwl_slice_s": "The length of one FilterLogEvents query, in seconds; a slice with too many pages is split automatically. Default {{default}}, {{min}}–{{max}}.",
+    "raw_store": "Keep every record of this source for search on the Flows page (one row per AWS record, both directions). Off by default: turn it on only for the sources you want to search. Run Test to see the estimated volume first; the retention and the daily budget are in Limits."
   },
   "awsFlowLimits": {
     "aws_flowlogs_require_test": "An enabled source must pass a Test of its current values before it is saved, so a typo never starts failing polls. On by default.",
@@ -205,7 +206,13 @@
     "aws_flowlogs_retry_failed": "How many times an object that failed to read is tried again. Default {{default}}, up to {{max}}; 0 = never.",
     "aws_flowlogs_lookup_timeout_ms": "The longest a name lookup may delay a view or the ingestion, in milliseconds. Default {{default}}, {{min}}–{{max}}.",
     "aws_flowlogs_group_prefix_v4": "The prefix length unnamed private IPv4 addresses are grouped by, when talkers are grouped by CIDR block. Default /{{default}}, {{min}}–{{max}}.",
-    "aws_flowlogs_group_prefix_v6": "The same for IPv6 unique-local addresses. Default /{{default}}, {{min}}–{{max}}."
+    "aws_flowlogs_group_prefix_v6": "The same for IPv6 unique-local addresses. Default /{{default}}, {{min}}–{{max}}.",
+    "aws_flowlogs_raw_retention_hours": "How long records are kept for search, in hours. Default {{default}}, {{min}}–{{max}}. Older records are deleted; the summaries keep their own retention, so the charts of older ranges still work.",
+    "aws_flowlogs_raw_max_records_day": "The most records one source may store for search per UTC day. Default {{default}} (unlimited), {{min}}–{{max}}. Over it, records are counted and the source shows a warning; the summaries stay complete.",
+    "aws_flowlogs_raw_compress_after_hours": "TimescaleDB only: records older than this many hours are compressed (8–15× smaller). Default {{default}}, {{min}}–{{max}}.",
+    "aws_flowlogs_raw_chunk_minutes": "TimescaleDB only: the length of one chunk of the record store, the unit that is compressed and deleted. Default {{default}}, {{min}}–{{max}}; applies to new chunks.",
+    "aws_flowlogs_raw_partitions_ahead_days": "Plain PostgreSQL only: how many day partitions are created ahead of time. Default {{default}}, {{min}}–{{max}}.",
+    "aws_flowlogs_test_estimate_pages": "How many CloudWatch Logs pages the source Test reads to estimate the volume. Default {{default}}, {{min}}–{{max}}; more pages give a better estimate and cost more requests."
   },
   "awsFlowDiscover": {
     "region": "The region whose flow logs are listed (read-only, DescribeFlowLogs). Empty: the connection's region.",
