@@ -190,6 +190,33 @@ export const AWS_ADDITIONS = [
   },
 ] as const;
 
+// [help] The (i) help next to each setting (backlog 1.9.1 § 2, infra-pending-owner § 65) is always on (owner
+// decision 2026-12-10, no toggle). Unlike OPS_ADDITIONS / AWS_ADDITIONS it is removed from THIS build's side:
+// every (i) button carries `data-helptip="<help key>"`, `bodyDump` writes it as one `helptip:<key>` line (and
+// nothing else: the button has no text, and the help text copy for screen readers is `hidden`, so the dump
+// never contains it), and `withoutHelpTips` drops exactly those lines. Any other difference still fails.
+export const HELP_ADDITIONS = [
+  {
+    id: 'help-tips',
+    reason:
+      'the (i) help button next to a setting\'s label (`data-helptip`), on every form and settings page — backlog 1.9.1 § 2 / infra-pending-owner § 65, owner decision 2026-12-10: always on, no toggle',
+  },
+] as const;
+
+const HELPTIP_LINE = /^helptip:help\.[A-Za-z][\w.]*$/;
+
+/**
+ * HELP_ADDITIONS `help-tips`: this build's `bodyDump` without its (i) help buttons. Throws on a `helptip:`
+ * line that is not a help key, so nothing but a help button can ever be removed.
+ */
+export function withoutHelpTips(dump: string[]): string[] {
+  return dump.filter((line) => {
+    if (!line.startsWith('helptip:')) return true;
+    if (!HELPTIP_LINE.test(line)) throw new Error(`withoutHelpTips: not a help button line: ${JSON.stringify(line)}`);
+    return false;
+  });
+}
+
 /** AWS_ADDITIONS `features-row:aws_flow_logs`: the row's `bodyDump` while the feature is OFF. */
 export function awsFlowLogsFeatureRow(lang: 'en' | 'he'): string[] {
   const name = tr('features.name.aws_flow_logs', {}, lang);
@@ -618,6 +645,11 @@ export async function bodyDump(page: Page, exclude: string[] = [], root = 'main'
       const st = getComputedStyle(el);
       if (st.display === 'none' || st.visibility === 'hidden') return;
       if (el.tagName === 'A') out.push(`a:${el.getAttribute('href')}`);
+      // HELP_ADDITIONS: an (i) help button is one marker line (withoutHelpTips removes it)
+      if (el.hasAttribute('data-helptip')) {
+        out.push(`helptip:${el.getAttribute('data-helptip')}`);
+        return;
+      }
       if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'switch' || el.getAttribute('role') === 'tab')
         out.push(`${el.tagName.toLowerCase()}[${el.getAttribute('role') ?? ''}]:${el.getAttribute('aria-label') ?? ''}:${el.getAttribute('aria-checked') ?? el.getAttribute('aria-selected') ?? ''}`);
       if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') out.push(`${el.tagName.toLowerCase()}:${(el as HTMLInputElement).name || el.getAttribute('aria-label') || ''}`);

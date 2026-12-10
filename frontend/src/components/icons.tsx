@@ -221,6 +221,13 @@ export const QuestionIcon = (p: P) => (
     <path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01" />
   </Svg>
 );
+/** (i): the help button next to a setting (HelpTip) */
+export const InfoIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 8h.01" />
+  </Svg>
+);
 export const CheckIcon = (p: P) => (
   <Svg {...p}>
     <path d="M5 12l5 5L20 7" />

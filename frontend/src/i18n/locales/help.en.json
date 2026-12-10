@@ -1,0 +1,6 @@
+{
+  "ui": {
+    "button": "Help: {{label}}",
+    "buttonBare": "Help"
+  }
+}
