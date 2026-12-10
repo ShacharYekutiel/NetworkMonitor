@@ -109,3 +109,31 @@ describe('[4] AwsAccessBlock', () => {
     expect(screen.getByTestId('no-connection').textContent).toMatch(/Settings → AWS/);
   });
 });
+
+describe('[1.10.0] consumer wording of the shared access block', () => {
+  it('neutral for every consumer, Bedrock only for the assistant', () => {
+    mockAwsFetch(() => undefined);
+    const v: AccessValue = { connection_id: '', mode: 'direct', role_arn: '', external_id: '' };
+    const { unmount } = render(
+      <Wrap>
+        <AwsAccessBlock value={v} connections={conns} errors={{}} onChange={() => undefined} />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('aws-access').textContent).not.toMatch(/bedrock/i);
+    unmount();
+    render(
+      <Wrap>
+        <AwsAccessBlock
+          consumer="assistant"
+          value={v}
+          connections={conns}
+          errors={{}}
+          onChange={() => undefined}
+        />
+      </Wrap>,
+    );
+    const text = screen.getByTestId('aws-access').textContent ?? '';
+    expect(text).toContain('How to reach Bedrock');
+    expect(text).toContain('for example the Bedrock account');
+  });
+});

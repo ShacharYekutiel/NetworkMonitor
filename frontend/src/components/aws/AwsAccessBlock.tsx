@@ -82,7 +82,7 @@ export function AwsAccessBlock({
   connections,
   errors,
   onChange,
-  service = 'Bedrock',
+  consumer = 'other',
   showPolicies = true,
   externalIdSlot,
 }: {
@@ -90,9 +90,13 @@ export function AwsAccessBlock({
   connections: AwsConnection[] | undefined;
   errors: AccessErrors;
   onChange: (v: AccessValue) => void;
-  service?: string;
   /** [1.10.0] false: the consumer shows its own policies panel (flow-log sources) */
+  /** unused since 1.10.0 (the wording follows `consumer`); kept so existing callers still compile */
+  service?: string;
   showPolicies?: boolean;
+  /** [1.10.0] the shared block's wording: only the assistant names Bedrock; flow logs, the
+   *  inventory and every other consumer read neutral AWS texts */
+  consumer?: 'assistant' | 'other';
   /** [1.10] replaces the ExternalId field (AWS inventory accounts: the ExternalId is write-only) */
   externalIdSlot?: ReactNode;
 }) {
@@ -157,7 +161,7 @@ export function AwsAccessBlock({
         </Link>
       </div>
       <FieldGroup
-        label={t('aws.access.how', { service })}
+        label={consumer === 'assistant' ? t('aws.access.assistant.how') : t('aws.access.how')}
         hint={errText(errors.mode)}
         help="help.awsAccess.mode"
       >
@@ -175,7 +179,11 @@ export function AwsAccessBlock({
               <span>
                 <span className="font-medium">{t(`aws.access.mode.${m}`)}</span>
                 <span className="block text-xs text-ink-muted">
-                  {t(`aws.access.modeHint.${m}`)}
+                  {t(
+                    consumer === 'assistant'
+                      ? [`aws.access.assistant.modeHint.${m}`, `aws.access.modeHint.${m}`]
+                      : `aws.access.modeHint.${m}`,
+                  )}
                 </span>
               </span>
             </label>

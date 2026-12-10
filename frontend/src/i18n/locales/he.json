@@ -6577,13 +6577,13 @@
     "loadHint": "העריכות שלך יימחקו ויוצגו ההגדרות השמורות."
   },
   "aws": {
-    "tabIntro": "חיבורי AWS משותפים: הזהות שבה NetworkMonitor פונה ל-AWS. העוזר (ובהמשך תכונות AWS נוספות) בוחר חיבור, ואם צריך גם תפקיד אחד שאליו יעבור ממנו.",
+    "tabIntro": "חיבורי AWS משותפים: הזהות שבה NetworkMonitor פונה ל-AWS. העוזר, יומני הזרימה של VPC ומלאי AWS בוחרים כל אחד חיבור, ואם צריך גם תפקיד אחד שאליו יעברו ממנו.",
     "connections": {
       "title": "חיבורי AWS",
       "connections": "חיבורים",
       "defaultConnection": "חיבור ברירת המחדל",
       "add": "הוספת חיבור",
-      "empty": "אין עדיין חיבור AWS. הוסף חיבור כדי להשתמש בעוזר או בתכונות AWS אחרות.",
+      "empty": "אין עדיין חיבור AWS. הוסף חיבור כדי להשתמש בעוזר, ביומני הזרימה של VPC או במלאי AWS.",
       "col": {
         "name": "שם",
         "auth": "אימות",
@@ -6812,7 +6812,7 @@
       "defaultOption": "חיבור ברירת המחדל ({{name}})",
       "defaultNone": "חיבור ברירת המחדל (עדיין אין)",
       "manage": "ניהול חיבורים",
-      "how": "איך להגיע ל-Bedrock",
+      "how": "איך להגיע ל-AWS",
       "mode": {
         "direct": "שימוש ישיר בחיבור",
         "assume_role": "מעבר לתפקיד (Assume role)",
@@ -6820,7 +6820,7 @@
       },
       "modeHint": {
         "direct": "ההרשאות של החיבור עצמו (גם למשאב שמדיניות המשאב שלו מתירה את התפקיד שלו).",
-        "assume_role": "‏sts:AssumeRole לתפקיד בכל חשבון (למשל חשבון ה-Bedrock), עם ExternalId.",
+        "assume_role": "‏sts:AssumeRole לתפקיד בכל חשבון (למשל החשבון שהיומנים או המשאבים שייכים לו), עם ExternalId.",
         "ra_role": "סשן Roles Anywhere נוסף עם אותה תעודה, לתפקיד אחר בחשבון של הפרופיל."
       },
       "roleArn": "ARN של התפקיד",
@@ -6829,7 +6829,13 @@
       "generate": "יצירה",
       "noConnection": "אין עדיין חיבור AWS: הוסף אחד בהגדרות ← AWS.",
       "current": "כעת: {{name}} — {{mode}}",
-      "defaultConnection": "חיבור ברירת המחדל"
+      "defaultConnection": "חיבור ברירת המחדל",
+      "assistant": {
+        "how": "איך להגיע ל-Bedrock",
+        "modeHint": {
+          "assume_role": "‏sts:AssumeRole לתפקיד בכל חשבון (למשל חשבון ה-Bedrock), עם ExternalId."
+        }
+      }
     },
     "test": {
       "step": {

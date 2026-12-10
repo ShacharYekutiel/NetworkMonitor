@@ -282,7 +282,6 @@ export function FlowLogSourceForm({
               external_id: v.external_id,
             }))
           }
-          service={t('awsFlow.form.service')}
           showPolicies={false}
         />
 
