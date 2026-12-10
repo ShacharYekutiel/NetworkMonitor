@@ -18,7 +18,7 @@ import { raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { setFeatures } from '../lib/lab3';
 import { PHASE3B, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
-import { deleteSources, flowFeatures, nowS, setFlowFeatures } from '../lib/flowlogs';
+import { ENI_A, deleteSources, flowFeatures, nowS, setFlowFeatures } from '../lib/flowlogs';
 import {
   ENI_CACHE1, ENI_SQL, ENI_WEB1, ENI_WEB2, IP, I_CACHE1, I_CACHE2, I_WEB1, I_WEB2, S_SUB_DB, S_SUB_WEB, S_VPC,
   ensureSearchInventory, flowsUrl, recordRows, sObject, searchRequests, searchSource, urlQ, type SRec,
@@ -165,8 +165,16 @@ test('the bar: `web` suggests web-1, web-2, Subnet web-a; web-1 → chip; record
   await expect(list.locator(`[data-suggest="instance=${I_WEB1}"]`)).toHaveCount(1);
   expect((await opts.evaluateAll((els) => els.map((e) => e.getAttribute('data-suggest')))).sort())
     .toEqual([`eni=${ENI_WEB1}`, `eni=${ENI_WEB2}`, `instance=${I_WEB1}`, `instance=${I_WEB2}`, `subnet=${S_SUB_WEB}`].sort());
-  await expect(list.locator(`[data-suggest="instance=${I_WEB1}"]`)).toContainText('web-1');
-  await expect(list.locator(`[data-suggest="subnet=${S_SUB_WEB}"]`)).toContainText('web-a');
+  // the name is shown whole (never truncated in favour of the detail): exactly "web-1", "web-2", "web-a"
+  await expect(list.locator(`[data-suggest="instance=${I_WEB1}"]`).getByTestId('suggest-label')).toHaveText('web-1');
+  await expect(list.locator(`[data-suggest="instance=${I_WEB2}"]`).getByTestId('suggest-label')).toHaveText('web-2');
+  await expect(list.locator(`[data-suggest="subnet=${S_SUB_WEB}"]`).getByTestId('suggest-label')).toHaveText('web-a');
+  for (const sel of [`instance=${I_WEB1}`, `subnet=${S_SUB_WEB}`]) {
+    const lab = list.locator(`[data-suggest="${sel}"]`).getByTestId('suggest-label');
+    const clipped = await lab.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+    expect(clipped, `${sel}: the name is not cut off`).toBe(false);
+  }
+  await expect(list.locator(`[data-suggest="instance=${I_WEB1}"]`).getByTestId('suggest-detail')).toContainText(I_WEB1);
   await shot3b(page, '120-autocomplete');
   await list.locator(`[data-suggest="instance=${I_WEB1}"]`).dispatchEvent('mousedown');
   await expect.poll(() => urlQ(page)).toBe(`instance = ${I_WEB1}`);
@@ -184,6 +192,13 @@ test('the bar: `web` suggests web-1, web-2, Subnet web-a; web-1 → chip; record
   await expect.poll(() => urlQ(page)).toBe(`instance = ${I_WEB1} AND port = 443`);
   await expect(chipButton(page, 'port = 443')).toBeVisible();
   await expect.poll(() => rowsShown(page)).toEqual([row(W1, '198.51.100.7', 443)]);
+  // Top conversations: exactly the one conversation at web-1's ENI — never a row of another VPC's ENI with the
+  // same 5-tuple (spec 100 has 10.0.1.10:40001 → 198.51.100.7:443 at ENI_A of VPC A; keys are per exporter)
+  const conv = page.getByTestId('top-conversations').locator('tbody tr');
+  await expect(conv).toHaveCount(1);
+  await expect(conv.first().getByTestId('conv-enis')).toHaveText(`${ENI_WEB1} → —`);
+  await expect(conv.first()).toContainText(`${IP.web1} → 198.51.100.7`);
+  await expect(page.getByTestId('top-conversations')).not.toContainText(ENI_A);
   await shot3b(page, '120-search-chips');
   // the records table: one row per AWS record, the address with its instance name; a row expands
   const r1 = recordRows(page).first();
@@ -417,13 +432,18 @@ test('CSV export: direct download and the background operation give the same row
   expect(started.status()).toBe(202);
   const op = (await started.json()).operation;
   expect(op.kind).toBe('export.flow_records_csv');
-  await expect.poll(async () => (await api.get(`/api/operations/${op.id}`)).state, { timeout: 120_000 }).toBe('succeeded');
-  // the file from My operations (panel card)
-  await page.getByTestId('ops-button').click();
-  const opCard = page.getByTestId('op-panel').locator('[data-testid="op-card"]').first();
-  await expect(opCard.getByTestId('op-download')).toBeVisible();
-  const [bg] = await Promise.all([page.waitForEvent('download'), opCard.getByTestId('op-download').click()]);
+  // the finish toast on /flows carries Download (as spec 116's audit export)
+  const done = page.getByRole('status').filter({ hasText: tr('operations.download') });
+  await expect(done.getByTestId('toast-action')).toBeVisible({ timeout: 120_000 });
+  const [bg] = await Promise.all([page.waitForEvent('download'), done.getByTestId('toast-action').click()]);
+  expect((await api.get(`/api/operations/${op.id}`)).state).toBe('succeeded');
   const bgText = readFileSync(await bg.path(), 'utf8');
   expect(bgText.trim().split(/\r?\n/).slice(1)).toEqual(lines.slice(1));
   expect(bgText.trim().split(/\r?\n/)[0]).toBe(lines[0]);
+  // the same file from My operations (panel card)
+  await page.getByTestId('ops-button').click();
+  const opCard = page.getByTestId('op-panel').locator('[data-testid="op-card"]').first();
+  await expect(opCard.getByTestId('op-download')).toBeVisible();
+  const [again] = await Promise.all([page.waitForEvent('download'), opCard.getByTestId('op-download').click()]);
+  expect(readFileSync(await again.path(), 'utf8')).toBe(bgText);
 });
