@@ -19,7 +19,7 @@ from netmon.api.deps import DB, RT, Admin, Audit, Page, SessionUser, Viewer
 from netmon.api.errors import ApiError
 from netmon.aws import connections as conns
 from netmon.cloud import accounts as accts
-from netmon.cloud import inventory, lookup, project
+from netmon.cloud import inventory, lookup, project, testacct
 from netmon.cloud.graph import Res, structure_graph
 from netmon.cloud.lookup import norm_ip
 from netmon.models import Device
@@ -29,6 +29,7 @@ from netmon.schemas.cloud import (
     AwsAccountPatch,
     CloudLookupIn,
     CloudRefreshIn,
+    CloudTestIn,
 )
 from netmon.services import audit
 from netmon.services import settings as settings_svc
@@ -460,3 +461,63 @@ async def batch_lookup(body: CloudLookupIn, _: Viewer, rt: RT) -> dict[str, Any]
     refs = await lk.resolve_ips(ips, vpc_id=body.vpc_id, account_id=body.account_id)
     names = await lk.names(body.ids) if body.ids else {}
     return {"ips": {str(k): _ref_out(v) for k, v in refs.items()}, "names": names}
+
+
+# ---------------------------------------------------------------- [1.10] Test, expected policy
+@router.post("/api/cloud/test")
+async def test_account(
+    body: CloudTestIn, user: Admin, __: SessionUser, rt: RT, session: DB
+) -> dict[str, Any]:
+    """The account Test (read-only). A saved account's last result is kept in `last_test`
+    (`ok`, time, user, error code, identity account, refused actions — never a secret)."""
+    if not rt.aws.tests.allow(user.id):
+        raise ApiError(429, "rate_limited", "Too many tests; try again in a few minutes")
+    row = await _or_404(session, body.account_id) if body.account_id is not None else None
+    if row is None and body.account is None:
+        raise ApiError(422, "validation_error", "account_id or account is required",
+                       [{"loc": ["body", "account"], "msg": "required"}])  # fmt: skip
+    fields = body.account.changes() if body.account is not None else {}
+    base: dict[str, Any] = dict(row) if row else {
+        "account_id": "", "name": "", "connection_id": None, "access": {"mode": "direct"},
+        "regions": [], "all_regions": False, "enabled": True, "device_id": None,
+    }  # fmt: skip
+    if "access" in fields:
+        new_access = conns.normalize_access(fields["access"] or {})
+        old = (row or {}).get("access") or {}
+        sent = (
+            body.account.access.model_fields_set if body.account and body.account.access else set()
+        )
+        if (new_access["mode"] == "assume_role" and new_access["external_id"] is None
+                and old.get("mode") == "assume_role"
+                and new_access["role_arn"] == old.get("role_arn")
+                and "external_id" not in sent):  # fmt: skip
+            new_access["external_id"] = old.get("external_id")  # write-only: kept
+        fields["access"] = new_access
+    acct = {**base, **fields}
+    acct["account_id"] = str(acct.get("account_id") or "").strip()
+    conn_row = await conns.resolve(session, acct.get("connection_id"))
+    result = await testacct.run_test(
+        rt, acct, conn_row, test_mode=bool(getattr(rt.settings, "netmon_test_mode", False))
+    )
+    if row is not None and not fields:
+        ident = result.get("hop_identity") or result.get("identity") or {}
+        last = {
+            "ok": bool(result["ok"]),
+            "at": iso(rt.clock.now()),
+            "by": user.username,
+            "error_code": (result.get("error") or {}).get("code"),
+            "account": ident.get("account"),
+            "missing": result.get("missing") or [],
+        }
+        await session.execute(
+            text("UPDATE aws_accounts SET last_test = CAST(:t AS jsonb) WHERE id = :i"),
+            {"t": json.dumps(last), "i": row["id"]},
+        )
+        await session.commit()
+    return result
+
+
+@router.get("/api/cloud/policy")
+async def expected_policy(_: Viewer) -> dict[str, Any]:
+    """The identity policy the inventory needs (exactly the actions it calls)."""
+    return {"actions": project.required_actions(), "policy": testacct.expected_policy()}

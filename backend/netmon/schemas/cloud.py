@@ -62,3 +62,11 @@ class CloudLookupIn(_Strict):
     ids: list[str] = Field(default_factory=list)
     vpc_id: str | None = Field(default=None, max_length=32)
     account_id: str | None = Field(default=None, pattern=ACCOUNT_ID)
+
+
+class CloudTestIn(_Strict):
+    """`POST /api/cloud/test`: a saved account (`account_id`, the row id) with optional unsaved
+    changes (`account`), or an unsaved account alone."""
+
+    account_id: int | None = None
+    account: AwsAccountPatch | None = None
