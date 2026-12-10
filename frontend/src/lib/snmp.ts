@@ -31,13 +31,20 @@ export type SnmpFormState = {
   v3_priv_key_clear: boolean;
 };
 
+/** [help] SNMP credential ranges and defaults (backend schemas SnmpCredentials; helpRanges.test.ts) */
+export const SNMP_RANGES = {
+  port: { min: 1, max: 65535, def: 161 },
+  timeout_s: { min: 1, max: 30, def: 2 },
+  retries: { min: 0, max: 5, def: 1 },
+};
+
 export function snmpFormFrom(c: SnmpCredentials | null): SnmpFormState {
   return {
     inherit: c === null,
     version: c?.version ?? 'v2c',
-    port: String(c?.port ?? 161),
-    timeout_s: String(c?.timeout_s ?? 2),
-    retries: String(c?.retries ?? 1),
+    port: String(c?.port ?? SNMP_RANGES.port.def),
+    timeout_s: String(c?.timeout_s ?? SNMP_RANGES.timeout_s.def),
+    retries: String(c?.retries ?? SNMP_RANGES.retries.def),
     community: '',
     community_set: c?.community_set ?? false,
     community_clear: false,

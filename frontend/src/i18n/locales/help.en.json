@@ -180,5 +180,64 @@
   "awsFlowDiscover": {
     "region": "The region whose flow logs are listed (read-only, DescribeFlowLogs). Empty: the connection's region.",
     "destination": "List only the flow logs published to S3, only those published to CloudWatch Logs, or both (the default)."
+  },
+  "group": {
+    "name": "The group's name in the tree, the maps and the notifications. Required.",
+    "parent": "The group this group sits in. Its settings that are set to Inherit (credentials, dependency, noise protection, grouping) come from there; empty puts it at the top level.",
+    "description": "A free note about the group, shown on its page. Optional.",
+    "sortOrder": "The position among its sibling groups in the tree: lower numbers come first, equal numbers by name. Optional."
+  },
+  "device": {
+    "name": "The device's name in the tree, on maps and in the notifications. Required.",
+    "host": "The host name, IPv4 or IPv6 address that the sensors check and SNMP / SSH connect to. Required.",
+    "group": "The group the device belongs to; settings set to Inherit (credentials, dependency, noise protection, alert grouping) come from it.",
+    "sortOrder": "The position among the devices of its group in the tree: lower numbers come first, equal numbers by name. Optional.",
+    "description": "A free note about the device, shown on its page. Optional.",
+    "enabled": "Off pauses the device: none of its sensors are checked and it sends no alerts until it is enabled again. On by default.",
+    "sourceAddresses": "Other IP addresses this device sends traps or syslog from (one per line, at most {{max}}), so those messages are matched to it. Plain addresses, no prefixes.",
+    "portInventory": "Whether the device's ports are read (interfaces, VLANs, MAC table, PoE). Auto (the default) reads them for switches; it needs an SNMP sensor on the device.",
+    "arpCollect": "Whether the device's ARP table is read to learn the IP addresses behind MACs. Auto (the default) reads it for routers and firewalls; it needs an SNMP sensor.",
+    "autoSensors": "Sensors created together with the new device, with the default interval. More can be added later, by hand or with a template."
+  },
+  "credentials": {
+    "mode": "Where these credentials come from: Inherit uses the group's (and follows its changes), Profile references a shared connection profile, Manual stores them on this item only.",
+    "profile": "The connection profile to use. It is a reference: later changes to the profile apply here at once.",
+    "restore": "Use the manual settings that were saved before a profile was chosen (secrets included), or enter new ones."
+  },
+  "snmp": {
+    "version": "The SNMP version the device answers: v2c (the default) for most devices, v3 for authentication and encryption, v1 only for very old devices.",
+    "port": "The device's SNMP port (UDP). Default {{default}}, {{min}}–{{max}}.",
+    "timeout_s": "How long to wait for each SNMP answer, in seconds. Default {{default}}, {{min}}–{{max}}; raise it for slow devices or links.",
+    "retries": "How many times a request without an answer is sent again before the check fails. Default {{default}}, {{min}}–{{max}}.",
+    "community": "The SNMP v1 / v2c community the device accepts, which works like a password. Stored encrypted and never shown again; empty uses the built-in default community.",
+    "v3Username": "The SNMPv3 user name (security name) configured on the device.",
+    "securityLevel": "noAuthNoPriv sends no password, authNoPriv authenticates each request, authPriv also encrypts it (recommended). It must match the user on the device.",
+    "authProtocol": "The hash the device's SNMPv3 user authenticates with. Use the one configured on the device; prefer SHA-256 or stronger where it is offered.",
+    "authKey": "The SNMPv3 authentication password of the user. Stored encrypted and never shown again; leave it empty to keep the stored one.",
+    "privProtocol": "The cipher the device's SNMPv3 user encrypts with. Use the one configured on the device; prefer AES.",
+    "privKey": "The SNMPv3 privacy (encryption) password of the user. Stored encrypted and never shown again; leave it empty to keep the stored one."
+  },
+  "ssh": {
+    "username": "The user NetworkMonitor logs in to the device with to read its configuration. A read-only account is enough for most drivers.",
+    "port": "The device's SSH port. Usually 22.",
+    "password": "The SSH login password. Stored encrypted and never shown again; leave it empty to keep the stored one, or use a private key instead.",
+    "enablePassword": "For devices that need an enable (privileged) mode to show their configuration, such as Cisco IOS. Stored encrypted and never shown again.",
+    "privateKey": "A private key (OpenSSH or PEM) to log in with instead of, or besides, the password. Stored encrypted and never shown again.",
+    "passphrase": "The passphrase of an encrypted private key. Stored encrypted and never shown again.",
+    "legacy": "Allows old key exchange methods and ciphers, only for devices that cannot use modern SSH. Off by default; it weakens the connection.",
+    "backupMode": "Automatic (the default) backs the device up when SSH credentials and a driver are available; On always does and reports what is missing as a failure; Off never does.",
+    "driver": "The driver that knows the device's commands. Automatic (the default) takes it from the device template or its system OID; set it only when detection is wrong."
+  },
+  "dependency": {
+    "mode": "The device this one depends on (for example its uplink switch): when that parent is down, this device's failing sensors are shown as unreachable and send no alerts. Inherit (the default) takes the group's choice.",
+    "modeGroup": "The parent device for the devices of this group that inherit: when it is down, their failing sensors are shown as unreachable and send no alerts. Inherit (the default) takes the parent group's choice.",
+    "parentDevice": "The parent device, usually the switch or router this device is reached through.",
+    "sensor": "The sensor of the parent that decides whether it is down. Automatic (the default) uses its ping sensor, else all of its sensors."
+  },
+  "noiseOverride": {
+    "debounce": "Whether a status change is written to the event log only after it held (debounce). Inherit (the default) takes the group's or the global setting; On or Off decides here.",
+    "flap": "Whether a sensor that keeps changing status gets one “flapping” event instead of a row per change. Inherit (the default) takes the group's or the global setting.",
+    "polls": "Own number of checks that must confirm a change, {{min}}–{{max}}. Empty inherits the value shown in the field.",
+    "minS": "Own minimum hold in seconds, up to {{max}}; 0 = only the checks count. Empty inherits the value shown in the field."
   }
 }

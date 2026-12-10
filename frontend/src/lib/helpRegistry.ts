@@ -4,6 +4,8 @@
 // One block per area; an area's module may also register its own values (and be imported here).
 import { rangeValues, registerHelpResolver, registerHelpValues } from './helpValues';
 import { RA_SESSION } from './aws';
+import { SNMP_RANGES } from './snmp';
+import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
 import { FLOWLOG_LIMITS, SOURCE_LIMITS } from './flowLogs';
 import { GROUPING_RANGE } from './groupingOverride';
 import { FRAME_ANCESTORS_MAX } from './security';
@@ -51,4 +53,18 @@ registerHelpResolver('help.awsFlowSource.', (key) => {
 registerHelpResolver('help.awsFlowLimits.', (key) => {
   const d = FLOWLOG_LIMITS.find((x) => x.key === key.slice('help.awsFlowLimits.'.length));
   return d ? rangeValues(d) : undefined;
+});
+
+// --- Groups and devices
+registerHelpValues({
+  'help.device.sourceAddresses': () => ({ max: SOURCE_ADDRESSES_MAX }),
+  'help.snmp.port': () => rangeValues(SNMP_RANGES.port),
+  'help.snmp.timeout_s': () => rangeValues(SNMP_RANGES.timeout_s),
+  'help.snmp.retries': () => rangeValues(SNMP_RANGES.retries),
+  // an override inherits by default: the range only
+  'help.noiseOverride.polls': () => {
+    const { min, max } = SETTING_RANGES.sensor_event_debounce_polls;
+    return { min, max };
+  },
+  'help.noiseOverride.minS': () => ({ max: SETTING_RANGES.sensor_event_debounce_min_s.max }),
 });

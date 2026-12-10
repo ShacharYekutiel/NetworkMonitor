@@ -4,6 +4,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SETTING_RANGES, type SettingRange } from './settingsRanges';
+import { SNMP_RANGES } from './snmp';
+import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
 
 function pyFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {
@@ -36,4 +38,20 @@ describe('SETTING_RANGES matches the backend', () => {
       expect(num(def![1]), `${key} default`).toBe(r.def);
     });
   }
+});
+
+describe('other ranges the help texts show match the backend', () => {
+  it('SNMP credentials (SnmpIn)', () => {
+    const cls = /class SnmpIn\([\s\S]*?\n\n/.exec(backend)?.[0] ?? '';
+    for (const [k, r] of Object.entries(SNMP_RANGES)) {
+      const m = new RegExp(`\\b${k}: int = Field\\(default=(\\d+), ge=(\\d+), le=(\\d+)\\)`).exec(
+        cls,
+      );
+      expect(m, k).not.toBeNull();
+      expect([num(m![1]), num(m![2]), num(m![3])], k).toEqual([r.def, r.min, r.max]);
+    }
+  });
+  it('source addresses of a device', () => {
+    expect(num(/MAX_SOURCE_ADDRESSES = (\d+)/.exec(backend)![1])).toBe(SOURCE_ADDRESSES_MAX);
+  });
 });

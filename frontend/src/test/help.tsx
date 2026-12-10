@@ -27,6 +27,9 @@ const FIELD_SELECTOR = [
   'select',
   'textarea',
   '[role=switch]',
+  // ARIA radios / checkboxes drawn with buttons (segmented choices): covered by their group's help
+  '[role=radio]:not(input)',
+  '[role=checkbox]:not(input)',
 ].join(',');
 
 function helpTextOf(root: ParentNode, id: string): Element | null {

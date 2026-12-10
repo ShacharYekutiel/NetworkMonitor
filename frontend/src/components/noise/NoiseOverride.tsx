@@ -111,14 +111,22 @@ export function NoiseOverrideFields({
       intro={t(`noiseOv.intro.${level}`)}
       testId={testId}
     >
-      <Field label={t('noise.debounce')} hint={nowHint(t, effective, 'debounce', level, selfId)}>
+      <Field
+        label={t('noise.debounce')}
+        hint={nowHint(t, effective, 'debounce', level, selfId)}
+        help="help.noiseOverride.debounce"
+      >
         <ModeSelect
           testId={`${testId}-debounce`}
           value={value.debounce}
           onChange={(v) => onChange({ ...value, debounce: v as NoiseMode })}
         />
       </Field>
-      <Field label={t('noise.flap')} hint={nowHint(t, effective, 'flap', level, selfId)}>
+      <Field
+        label={t('noise.flap')}
+        hint={nowHint(t, effective, 'flap', level, selfId)}
+        help="help.noiseOverride.flap"
+      >
         <ModeSelect
           testId={`${testId}-flap`}
           value={value.flap}
@@ -129,6 +137,7 @@ export function NoiseOverrideFields({
         <>
           <Field
             label={t('noise.polls')}
+            help="help.noiseOverride.polls"
             hint={
               err.polls ? (
                 <span className="text-status-down">{t('noise.pollsErr')}</span>
@@ -150,6 +159,7 @@ export function NoiseOverrideFields({
           </Field>
           <Field
             label={t('noise.minS')}
+            help="help.noiseOverride.minS"
             hint={
               err.minS ? (
                 <span className="text-status-down">{t('noise.minSErr')}</span>
