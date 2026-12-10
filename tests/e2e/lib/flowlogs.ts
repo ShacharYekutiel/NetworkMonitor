@@ -335,18 +335,8 @@ export function restartBackend(): void {
 
 // ------------------------------------------------------------------------------------------------ [1.10.0 search]
 // docs/architecture.md § 15.2.21–15.2.33, api.md "[1.10.0 search]". Milestone A (record store) is testable on its
-// own; the search bar of the Flows page (milestone B) needs GET /api/flows/cloud/filter before it renders the page
+// own; the search bar of the Flows page (milestone B) calls GET /api/flows/cloud/filter before it renders the page
 // under any `q`, and sends `filter=` to the summaries.
-
-/** Why a step of the search bar cannot run yet (skip reason; exact, so the report names what is missing). */
-export const SEARCH_API_MISSING =
-  'blocked on backend milestone B: GET /api/flows/cloud/filter is not served (404), so the Flows page renders ' +
-  'nothing under a `q` and the summaries do not take `filter=`';
-/** True when the backend serves the 1.10.0 search API (milestone B): `/api/flows/cloud/filter` exists. */
-export async function searchApiServed(api: Api): Promise<boolean> {
-  const r = await raw(api, 'GET', `/api/flows/cloud/filter?filter=${encodeURIComponent('action = ACCEPT')}`);
-  return r.status !== 404 && r.status !== 405;
-}
 
 /** `GET /api/flows/cloud/records/status` (FlowRecordsStatus). */
 export async function recordsStatus(api: Api): Promise<any> {

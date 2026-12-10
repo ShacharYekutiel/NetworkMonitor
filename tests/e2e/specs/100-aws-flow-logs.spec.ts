@@ -25,7 +25,7 @@ import {
   SUBNET_A2, SUBNET_B1, VPC_A, VPC_B, VPC_H, VPC_K, VPC_P, VPC_R, canRestart, cloudTotals, createTestedSource,
   deleteSources, discoverRows, ensureFlowConnection, expectReadOnlyTraffic, flowFeatures, flowMock, flowRequests,
   hintVarsMissing, lastMockSeq, mockRequests, nowS, pollAndWait, rangeQ, recF, restartBackend, s3Object, s3ObjectIn,
-  SEARCH_API_MISSING, searchApiServed, setFlowFeatures, sourceByName, stsHopTrust, stsRequests, type V5,
+  setFlowFeatures, sourceByName, stsHopTrust, stsRequests, type V5,
 } from '../lib/flowlogs';
 
 test.describe.configure({ mode: 'serial' });
@@ -310,7 +310,6 @@ test('Poll now → Flows (AWS scope): talkers, Accepted / Rejected, ports, Break
 // [1.10.0 search] a breakdown row adds `vpc = <id>` to the ONE search bar (architecture § 15.2.29 "From any table"),
 // the filter is in the URL (`q`), and the page shows VPC B only — with the same numbers as the summaries.
 test('a breakdown row adds the chip `vpc = <id>` to the search bar (q in the URL): VPC B only, same numbers', async ({ page }) => {
-  test.skip(!(await searchApiServed(api)), SEARCH_API_MISSING);
   await loginViaApi(page, ADMIN_FL, '/flows');
   const talkers = page.getByTestId('chart-talkers');
   await expect(talkers).toContainText('10.0.1.10', { timeout: 30_000 });

@@ -18,7 +18,7 @@ import { PHASE3B, ensureAdminUser, shot3b } from '../lib/lab3b';
 import {
   CONN_NAME, CWL_FIELDS, ENI_D, ENI_E, FL_CWL, LOG_GROUP, OWNER, REGION, SUBNET_D1, SUBNET_E1, VPC_D, VPC_E,
   canRestart, cloudTotals, cwlMessage, deleteSources, ensureFlowConnection, expectReadOnlyTraffic, flowFeatures,
-  flowMock, flowRequests, lastMockSeq, pollAndWait, rangeQ, restartBackend, SEARCH_API_MISSING, searchApiServed,
+  flowMock, flowRequests, lastMockSeq, pollAndWait, rangeQ, restartBackend,
   setFlowFeatures, sourceByName, type V5,
 } from '../lib/flowlogs';
 
@@ -187,7 +187,6 @@ test('poll → AWS scope data from the log group; the Flows page shows the searc
 // [1.10.0 search] `source = <name>` typed in the bar (a pin field: served from the summaries, architecture
 // § 15.2.26 basis rule); the bar checks every expression with GET /api/flows/cloud/filter before it applies it.
 test('the search bar: `source = <name>` + Enter → q in the URL, this source\'s talkers, Rejected, Breakdown by ENI', async ({ page }) => {
-  test.skip(!(await searchApiServed(api)), SEARCH_API_MISSING);
   test.setTimeout(150_000);
   const s = await sourceByName(api, SRC);
   await loginViaApi(page, ADMIN_CWL, '/flows');
