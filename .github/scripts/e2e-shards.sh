@@ -23,6 +23,7 @@
 # restarts the backend twice) need the shared AWS mock of run.sh (E2E_PHASE3B=1, the default).
 # [1.10.0 search] 118-aws-flow-records-upgrade (downgrade to the record store's parent revision + upgrade) must run
 # before 119-aws-flow-records-store (stored records refuse that downgrade); both in shard 6, both need the AWS mock.
+# 120-aws-flow-search and 121-aws-flow-rr-3343 (shard 6) need the AWS mock's flow-log and EC2 inventory stubs.
 # Spec files without a leading number (e.g. the infrastructure line's i01-*) are not part of this plan.
 # New specs land in the shard whose range contains their number; move a boundary when a shard grows.
 set -euo pipefail
