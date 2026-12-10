@@ -3966,13 +3966,18 @@ Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
 - **Gone** row → its template sensor is paused with the message "No longer present on the device"
   (`state.template_sync_missing`), never deleted; resumed by the sync when the row is back (only a sensor the
   sync paused). A sensor the user deleted is never re-added.
-- Only rows of a table read in full may be called missing: a table that fails, times out, is skipped by a
-  `when`, answers no rows (`failed_entries`) or is read in part (past its `max` or `snmp_template_table_max_rows`:
-  `partial_entries`) never marks anything missing.
+- A sensor is gone only when its table was walked in full and the walk no longer answers its row at all. A row
+  the walk answers but the template does not select now (value 0 with `skip_zero`, dropped by `filters`, past
+  `max`) is "present, not selected": never added by the sync, never paused. A table that fails, times out, is
+  skipped by a `when` or answers no rows (`failed_entries`), or is cut at `snmp_template_table_max_rows`, marks
+  nothing missing. `failed_entries` / `partial_entries` name the table by its walked column (`walk_oid`), so an
+  edit of the template's entry list never points them at another table.
 - One `infra_sync` event per sync that changed at least `template_sync_event_min` sensors (default 1), never one
   per sensor (pause / resume write no status-change event of their own); every automatic change is audited
   (`device.template_sync`, actor `system`); turning sync on / off is audited (`device.template_sync_set`).
-- Serialized with apply-template and the discovery import on the device (the same per-device lock).
+- Serialized with apply-template and the discovery import on the device (the same per-device lock), for the
+  compare-and-write only: the SNMP read runs before the lock and the sensors are re-read under it, so an apply or
+  import never waits for a walk.
 
 ## [if-noise] Interface sensor event noise
 

@@ -2,7 +2,10 @@
 template was applied is picked up (marked "new"), one removed is paused "No longer present on the
 device" (never deleted) and resumed when it is back; a device with sync OFF is untouched; a table
 that fails or answers nothing is a collection failure, not "every row missing"; one event per
-sync, never one per sensor; the cap is a setting; a sensor the user deleted is never re-added."""
+sync, never one per sensor; the cap is a setting; a sensor the user deleted is never re-added.
+Only a row the walk no longer answers is gone: a row that is zero (`skip_zero`) or filtered out
+now is "present, not selected" (never paused, never re-created when it flips back), and a `when`
+that turns false is a collection failure."""
 
 from __future__ import annotations
 
@@ -25,6 +28,9 @@ pytestmark = requires_db
 TID = "qa_psu_sync"
 COL = "1.3.6.1.4.1.99999.7.1.5"  # status column
 LBL = "1.3.6.1.4.1.99999.7.1.8"  # label column
+OPER = "1.3.6.1.4.1.99999.7.1.6"  # oper column (1 up, 2 down)
+FLAG = "1.3.6.1.4.1.99999.7.2.0"  # scalar for `when` (1 = the table applies)
+TID_F = "qa_psu_sync_filtered"
 TEMPLATE = {
     "schema": 1,
     "id": TID,
@@ -46,6 +52,21 @@ TEMPLATE = {
 }
 
 
+def _filtered() -> dict[str, Any]:
+    """The same table with `skip_zero`, a filter on the oper column and a `when`."""
+    t = {**TEMPLATE, "id": TID_F, "name": {"en": "QA PSU filtered", "he": "ספקים מסוננים QA"}}
+    t["entries"] = [
+        TEMPLATE["entries"][0],
+        {
+            **TEMPLATE["entries"][1],
+            "skip_zero": True,
+            "filters": [{"oid": OPER, "in": [1]}],
+            "when": [{"oid": FLAG, "in": [1]}],
+        },
+    ]
+    return t
+
+
 def _port(ip: str) -> int:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind((ip, 0))
@@ -54,10 +75,13 @@ def _port(ip: str) -> int:
     return p
 
 
-def _records(psus: list[int]) -> list[Any]:
-    out = system("QA PSU box", "1.3.6.1.4.1.99999.7.1", "psu-box")
-    for i in psus:
-        out += [(f"{COL}.{i}", 2, "40"), (f"{LBL}.{i}", 4, f"PSU {i}")]
+def _records(psus: list[int] | dict[int, tuple[int, int]], flag: int = 1) -> list[Any]:
+    """psus: indexes (value 40, oper up) or index -> (value, oper)."""
+    rows = psus if isinstance(psus, dict) else {i: (40, 1) for i in psus}
+    out = system("QA PSU box", "1.3.6.1.4.1.99999.7.1", "psu-box") + [(FLAG, 2, str(flag))]
+    for i, (value, oper) in rows.items():
+        out += [(f"{COL}.{i}", 2, str(value)), (f"{LBL}.{i}", 4, f"PSU {i}"),
+                (f"{OPER}.{i}", 2, str(oper))]  # fmt: skip
     return out
 
 
@@ -67,14 +91,14 @@ class Box:
     def __init__(self, ip: str) -> None:
         self.ip, self.port, self.agent = ip, _port(ip), None
 
-    async def serve(self, psus: list[int]) -> None:
+    async def serve(self, psus: list[int] | dict[int, tuple[int, int]], flag: int = 1) -> None:
         import asyncio
 
         if self.agent is not None:
             await asyncio.to_thread(self.agent.stop)
         # start_agent waits with asyncio.run: in a thread of its own
         self.agent = await asyncio.to_thread(
-            start_agent, self.ip, self.port, {"public": _records(psus)}
+            start_agent, self.ip, self.port, {"public": _records(psus, flag)}
         )
         if self.agent is None:
             pytest.skip("snmpsim not available")
@@ -96,16 +120,27 @@ def template() -> Iterator[dict[str, Any]]:
 
 
 @pytest.fixture
+def filtered() -> Iterator[dict[str, Any]]:
+    t = validate_template(_filtered(), TID_F)
+    reg = registry.current()
+    reg.by_id[TID_F] = t
+    try:
+        yield t
+    finally:
+        reg.by_id.pop(TID_F, None)
+
+
+@pytest.fixture
 def box() -> Iterator[Box]:
     b = Box("127.0.7.140")
     yield b
     b.stop()
 
 
-async def _device(admin: httpx.AsyncClient, box: Box, name: str) -> dict[str, Any]:
+async def _device(admin: httpx.AsyncClient, box: Box, name: str, tid: str = TID) -> dict[str, Any]:
     creds = {"port": box.port, "timeout_s": 1, "retries": 0}
     dev = await make_device(admin, name=name, host=box.ip, snmp_credentials=creds)
-    r = await admin.post(f"/api/devices/{dev['id']}/apply-template", json={"template_id": TID})
+    r = await admin.post(f"/api/devices/{dev['id']}/apply-template", json={"template_id": tid})
     assert r.status_code == 200, r.text
     return dev
 
@@ -192,7 +227,7 @@ async def test_failures_are_not_missing_and_deleted_is_not_readded(
     # the table answers nothing at all: a collection failure, nothing paused
     await box.serve([])
     out = await ts.run(rt, dev["id"], TID)
-    assert out["missing"] == [] and out["failed_entries"] == [1]
+    assert out["missing"] == [] and out["failed_entries"] == [COL]
     # the agent is gone (timeout): nothing paused either
     box.stop()
     box.agent = None
@@ -241,19 +276,65 @@ async def test_off_and_errors(rt: Any, admin: httpx.AsyncClient, template: Any, 
     assert await rt.template_sync.tick() == 0
 
 
-def test_partial_table_never_missing() -> None:
-    """A table read in part (rows past its `max` or the row ceiling) adds new rows but never
-    calls a row missing: the row may only be past the limit."""
+async def test_filtered_or_zero_rows_are_present_not_gone(
+    rt: Any, admin: httpx.AsyncClient, filtered: Any, box: Box
+) -> None:
+    """Ops review: a row that is filtered out (oper down) or zero now is present on the device:
+    never paused, and not re-created when it flips back; a `when` that turns false pauses
+    nothing; only a row the walk no longer answers is gone."""
+    await box.serve({1: (40, 1), 2: (40, 1)})
+    dev = await _device(admin, box, "psu-filt", TID_F)
+    r = await admin.put(f"{URL.format(d=dev['id'])}/{TID_F}", json={"enabled": True})
+    assert r.status_code == 200, r.text
+    first = await _psus(rt, dev["id"])
+    assert set(first) == {"PSU 1", "PSU 2"}
+    # PSU 2 oper down -> up -> down, PSU 1 value 0: nothing paused, nothing added
+    for rows in ({1: (40, 1), 2: (40, 2)}, {1: (40, 1), 2: (40, 1)}, {1: (0, 1), 2: (40, 2)}):
+        await box.serve(rows)
+        out = await ts.run(rt, dev["id"], TID_F)
+        assert (out["missing"], out["added"], out["back"]) == ([], [], []), (rows, out)
+        now = await _psus(rt, dev["id"])
+        assert {n: s.id for n, s in now.items()} == {n: s.id for n, s in first.items()}
+        assert all(s.enabled for s in now.values())
+    # the `when` turns false: the table is not evaluated, nothing paused
+    await box.serve({1: (40, 1), 2: (40, 1)}, flag=2)
+    out = await ts.run(rt, dev["id"], TID_F)
+    assert out["missing"] == [] and out["failed_entries"] == [COL]
+    assert all(s.enabled for s in (await _psus(rt, dev["id"])).values())
+    # PSU 2 really gone (the walk no longer answers it): paused
+    await box.serve({1: (40, 1)})
+    out = await ts.run(rt, dev["id"], TID_F)
+    assert [m["sensor_id"] for m in out["missing"]] == [first["PSU 2"].id]
+    assert await _events(rt, dev["id"]) != []
+
+
+def test_only_rows_the_walk_no_longer_answers_are_gone() -> None:
+    """Pure: a sensor is gone only when its column was walked in full (`present`) and its row
+    suffix is not in it. A row past `max` (walked, not selected) is not gone; a column cut at the
+    row ceiling or failed (absent from `present`) calls nothing gone; the entry is keyed by its
+    column, not by its position in the template."""
     from types import SimpleNamespace
 
     from netmon.templates.apply import TablePlan, TableRow
 
     row = TableRow(("snmp_custom", f"{COL}.1", None), "snmp_custom", "PSU 1",
-                   {"oid": f"{COL}.1"}, {}, None, 1)  # fmt: skip
-    gone = SimpleNamespace(type="snmp_custom", config={"oid": f"{COL}.9"}, origin=f"template:{TID}",
-                           state={}, enabled=True, id=9, name="PSU 9")  # fmt: skip
-    for state, missing in (("partial", []), ("ok", [9])):
-        plan = TablePlan([row], {1: state}, {1: COL}, [], [])
-        d = ts.diff(plan, [gone], TID, set(), set(), 0)  # type: ignore[list-item]
-        assert [s.id for s in d.missing] == missing, state
+                   {"oid": f"{COL}.1"}, {}, None, COL)  # fmt: skip
+
+    def sensor(i: int) -> Any:
+        return SimpleNamespace(type="snmp_custom", config={"oid": f"{COL}.{i}"},
+                               origin=f"template:{TID}", state={}, enabled=True, id=i,
+                               name=f"PSU {i}")  # fmt: skip
+
+    cases = (
+        ("partial", {COL: frozenset({"1", "9"})}, []),  # 9 past max: present, not selected
+        ("partial", {}, []),  # cut at the ceiling: not read in full
+        ("failed", {}, []),
+        ("ok", {COL: frozenset({"1"})}, [9]),  # the walk no longer answers 9: gone
+    )
+    for state, present, missing in cases:
+        plan = TablePlan([row], {COL: state}, present, [], [])
+        d = ts.diff(plan, [sensor(9)], TID, set(), set(), 0)
+        assert [s.id for s in d.missing] == missing, (state, present)
         assert [r.name for r in d.new] == ["PSU 1"]
+    assert ts.row_of(f".{COL}.9", [COL, "1.3.6.1.4.1.99999.7"]) == (COL, "9")
+    assert ts.row_of("1.3.6.1.2.1.1.3.0", [COL]) is None

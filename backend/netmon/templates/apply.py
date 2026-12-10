@@ -116,6 +116,9 @@ class _Ctx:
     # columns that had more (ApplyTemplateResult.truncated_tables)
     table_max_rows: int = MAX_TABLE_ROWS
     truncated: list[str] = field(default_factory=list)
+    # [idea-S5] when set (the read-only `plan_table_rows` only): walked column -> every row
+    # suffix the walk answered, before `skip_zero`, `filters` and `max`
+    walked: dict[str, set[str]] | None = None
 
 
 def _l10n(name: Any, lang: str) -> str:
@@ -399,6 +402,8 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
         return [_Slot(skip=_skip(label, "snmp_custom", "snmp_error", str(exc)))]
     if not values:
         return [_Slot(skip=_skip(label, "snmp_custom", "no_rows", "The table has no rows"))]
+    if ctx.walked is not None:
+        ctx.walked[walk_oid] = set(values)
     suffixes = sorted(values, key=_suffix_key)
     if entry.get("skip_zero"):
         suffixes = [x for x in suffixes if _nonzero_number(values[x])]
@@ -641,18 +646,21 @@ class TableRow:
     config: dict[str, Any]
     overrides: dict[str, dict[str, float | None]]
     interval_s: int | None
-    entry: int  # index of the entry in template["entries"]
+    column: str  # the entry's walked column (`walk_oid`): stable when the template is edited
 
 
 @dataclass
 class TablePlan:
-    rows: list[TableRow]
-    # entry index -> "ok" (every row read), "partial" (rows past the entry's `max` or the
-    # table-row ceiling were not read), "empty" (no matching rows), "failed" (walk failed, timed
-    # out, a `when` not met, ...): only the rows of an "ok" entry may be called missing; the
-    # rows of an "ok" or "partial" entry may be added
-    entries: dict[int, str]
-    walk_oids: dict[int, str]  # entry index -> its walked column (a sensor's oid lies under it)
+    rows: list[TableRow]  # the rows the entries select now (after skip_zero, filters and max)
+    # walked column -> "ok" (every selected row read), "partial" (rows past the entry's `max`
+    # or the table-row ceiling were not read), "empty" (no row selected), "failed" (walk failed,
+    # timed out, a `when` not met, ...); keyed by column, never by entry position
+    entries: dict[str, str]
+    # walked column -> every row suffix the walk answered, before skip_zero / filters / max; only
+    # for a column read in full (not failed, not empty, not cut at the ceiling). A sensor is
+    # "gone" only when its column is here and its row suffix is not: a row present but zero or
+    # filtered out now is "present, not selected", never gone
+    present: dict[str, frozenset[str]]
     capped: list[dict[str, Any]]  # entries with more rows than their `max`
     truncated: list[str]  # columns past snmp_template_table_max_rows
 
@@ -667,8 +675,9 @@ async def plan_table_rows(
 ) -> TablePlan:
     """[idea-S5] Read-only: the rows the template's `snmp_table` entries would monitor on the
     device now, every row (whether a sensor exists or not), with the same names, configs and
-    identity keys as `apply_template`. SNMP gets / walks only; nothing is written and no
-    sensor is renamed. Used by the keep-in-sync of a device template
+    identity keys as `apply_template`, and every row each walked column answered. SNMP gets /
+    walks only; nothing is written and no sensor is renamed (no existing sensors are given, so no
+    rename and no legacy-label walk). Used by the keep-in-sync of a device template
     (netmon.services.template_sync)."""
     loop = asyncio.get_running_loop()
     async with rt.sessionmaker() as session:
@@ -680,17 +689,19 @@ async def plan_table_rows(
     ctx = _Ctx(host, creds, lang if lang in ("en", "he") else "en", set(), loop.time() + budget_s)
     ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
     ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
+    ctx.walked = {}
     out = TablePlan([], {}, {}, [], [])
-    for i, entry in enumerate(template["entries"]):
+    for entry in template["entries"]:
         if entry["kind"] != "snmp_table":
             continue
-        out.walk_oids[i] = str(entry["walk_oid"]).strip(".")
+        column = str(entry["walk_oid"]).strip(".")
         if _remaining(ctx) <= 0:
-            out.entries[i] = "failed"
+            out.entries[column] = "failed"
             continue
         state = "ok"
         partial = False
         rows: list[TableRow] = []
+        ctx.walked.pop(column, None)  # a column of two entries: this entry's own walk
         for slot in await _table_slots(rt, entry, ctx):
             if slot.skip is not None:
                 reason = slot.skip["reason"]
@@ -706,12 +717,23 @@ async def plan_table_rows(
             if cand is None or (key := identity(cand.type, cand.config)) is None:
                 continue
             rows.append(TableRow(key, cand.type, cand.name, cand.config, cand.overrides,
-                                 cand.interval_s, i))  # fmt: skip
-        if state == "ok" and (partial or out.walk_oids[i] in ctx.truncated):
+                                 cand.interval_s, column))  # fmt: skip
+        cut = column in ctx.truncated
+        if state == "ok" and (partial or cut):
             state = "partial"
-        out.entries[i] = state if rows or state == "failed" else "empty"
-        if out.entries[i] in ("ok", "partial"):
+        state = state if rows or state == "failed" else "empty"
+        # two entries on one column: the worse state wins (failed > empty > partial > ok)
+        rank = {"ok": 0, "partial": 1, "empty": 2, "failed": 3}
+        if rank[state] >= rank[out.entries.get(column, "ok")]:
+            out.entries[column] = state
+        walked = ctx.walked.get(column)
+        if state != "failed" and walked and not cut:
+            out.present[column] = frozenset(walked) | out.present.get(column, frozenset())
+        if state in ("ok", "partial"):
             out.rows.extend(rows)
+    for column, st in out.entries.items():
+        if st == "failed":  # any failed entry on a column: nothing on it may be called gone
+            out.present.pop(column, None)
     out.truncated = list(ctx.truncated)
     return out
 

@@ -15,11 +15,14 @@ is compared with the device's sensors:
   back by itself when the row reappears (only a sensor this sync paused is resumed).
 - A sensor the user deleted is never re-added (its key stays in `known`); a row the user excluded
   (`ignored`) is never added.
-- Flood protection: only rows of a table walked successfully may be called missing; a table that
-  fails, times out, is skipped by a `when`, or answers no rows at all is a collection failure,
-  not "every row missing". One `infra_sync` event per sync when it changed at least
-  `template_sync_event_min` sensors, never one event per sensor (the pause / resume write no
-  status-change event of their own); every automatic change is audited with actor `system`.
+- Flood protection: a sensor is "gone" only when its table was walked in full and the walk did
+  not answer its row at all. A row the walk answered but the template does not select now (value
+  0 with `skip_zero`, dropped by `filters`, past `max`) is "present, not selected": never created
+  by the sync, never paused. A table that fails, times out, is skipped by a `when`, is cut at the
+  row ceiling or answers no rows at all is a collection failure, not "every row missing".
+- One `infra_sync` event per sync when it changed at least `template_sync_event_min` sensors,
+  never one event per sensor (the pause / resume write no status-change event of their own);
+  every automatic change is audited with actor `system`.
 
 With sync OFF (the default; no row) the device is exactly as before: nothing is read or written.
 """
@@ -64,8 +67,8 @@ class Diff:
     capped: list[Any] = field(default_factory=list)  # TableRow past the cap
     missing: list[Sensor] = field(default_factory=list)  # to pause
     back: list[Sensor] = field(default_factory=list)  # paused by the sync, present again
-    failed: list[int] = field(default_factory=list)  # entries not evaluated (or no rows)
-    partial: list[int] = field(default_factory=list)  # entries read in part: nothing missing
+    failed: list[str] = field(default_factory=list)  # columns not evaluated (or no rows)
+    partial: list[str] = field(default_factory=list)  # columns read in part
     truncated: list[str] = field(default_factory=list)
     known_now: set[tuple[Any, ...]] = field(default_factory=set)
 
@@ -85,8 +88,11 @@ class Diff:
         }
 
 
-def _under(oid: str, column: str) -> bool:
-    return oid.lstrip(".").startswith(column + ".")
+def row_of(oid: str, columns: Iterable[str]) -> tuple[str, str] | None:
+    """(column, row suffix) of a sensor's oid under the longest of `columns`, else None."""
+    oid = oid.strip(".")
+    best = max((c for c in columns if oid.startswith(c + ".")), key=len, default=None)
+    return None if best is None else (best, oid[len(best) + 1 :])
 
 
 def diff(
@@ -103,13 +109,11 @@ def diff(
     out = Diff(present=len(plan.rows), truncated=list(plan.truncated))
     out.failed = sorted(i for i, st in plan.entries.items() if st in ("failed", "empty"))
     out.partial = sorted(i for i, st in plan.entries.items() if st == "partial")
-    ok_columns = [plan.walk_oids[i] for i, st in plan.entries.items() if st == "ok"]
     by_key: dict[tuple[Any, ...], Sensor] = {}
     for s in sensors:
         k = identity(s.type, s.config or {})
         if k is not None:
             by_key.setdefault(k, s)
-    present = {r.key for r in plan.rows}
     for r in plan.rows:
         out.known_now.add(r.key)
         if r.key in by_key or r.key in known or r.key in ignored:
@@ -119,14 +123,14 @@ def diff(
         else:
             out.new.append(r)
     mine = origin(template_id)
-    for k, s in by_key.items():
+    for s in by_key.values():
         if s.origin != mine or s.type != "snmp_custom":
             continue
-        oid = str((s.config or {}).get("oid") or "")
-        if not any(_under(oid, col) for col in ok_columns):
-            continue  # its table was not read: never called missing
+        at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
+        if at is None:
+            continue  # its table was not read in full: never called missing, never resumed
         flagged = bool((s.state or {}).get(MISSING_FLAG))
-        if k in present:
+        if at[1] in plan.present[at[0]]:  # the walk answered its row (selected or not)
             if flagged:
                 out.back.append(s)
         elif not flagged and s.enabled:
@@ -199,18 +203,22 @@ def _new_sensor(device: Device, r: Any, template_id: str, sort: int, interval: i
 async def run(rt: Any, device_id: int, template_id: str, *, first: bool = False) -> dict[str, Any]:
     """One sync of (device, template). `first`: the sync that turns it on (the preview the user
     accepted): it adds the rows shown there and records every row as known. Serialized with
-    apply-template / discovery import on the device (`device_lock`)."""
+    apply-template / discovery import on the device (`device_lock`) only for the
+    compare-and-write: the SNMP plan (up to the walk budget) is read before the lock, and the
+    sensors are re-read under it, so an apply or import never waits for a walk."""
     from netmon.templates.apply import device_lock
 
+    _template, plan = await _plan(rt, device_id, template_id)
     async with device_lock(device_id):
-        return await _run(rt, device_id, template_id, first=first)
+        return await _write(rt, device_id, template_id, plan, first=first)
 
 
-async def _run(rt: Any, device_id: int, template_id: str, *, first: bool) -> dict[str, Any]:
+async def _write(
+    rt: Any, device_id: int, template_id: str, plan: Any, *, first: bool
+) -> dict[str, Any]:
     from netmon.services import audit
     from netmon.services import events as events_svc
 
-    _template, plan = await _plan(rt, device_id, template_id)
     now = datetime.now(UTC)
     created: list[Sensor] = []
     paused: list[int] = []
