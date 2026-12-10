@@ -56,7 +56,7 @@ async def _tables(url: str) -> set[str]:
 
 
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
-async def test_up_down_up(mode: str, rt: Runtime) -> None:
+async def test_up_down_up(mode: str, rt: Runtime, monkeypatch: pytest.MonkeyPatch) -> None:
     from netmon.db import timescale
     from netmon.db.engine import make_engine
 
@@ -113,9 +113,17 @@ async def test_up_down_up(mode: str, rt: Runtime) -> None:
                 assert await c.fetchval("SELECT nextval('aws_refresh_id_seq')") >= 1
             finally:
                 await c.close()
+            # configured accounts: refused, nothing changed (the 0043 / 0045 / 0046 precedent)
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE", raising=False)
+            with pytest.raises(RuntimeError, match="0044 downgrade refused: 1 AWS inventory"):
+                async with engine.connect() as ac:
+                    await ac.run_sync(_alembic("downgrade", before))
+            assert await _tables(url) == base | set(TABLES)
+            monkeypatch.setenv("NETMON_FORCE_DOWNGRADE", "1")
             async with engine.connect() as ac:
                 await ac.run_sync(_alembic("downgrade", before))
                 await ac.commit()
+            monkeypatch.delenv("NETMON_FORCE_DOWNGRADE")
             assert await _tables(url) == base
     finally:
         await engine.dispose()
