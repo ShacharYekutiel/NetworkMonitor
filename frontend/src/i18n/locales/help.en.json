@@ -87,7 +87,25 @@
     "join_max_age_h": "Own silent join limit in hours, up to {{max}}; 0 = no limit. Empty inherits the value shown in the field."
   },
   "alertRule": {
-    "grouping": "How this rule's first message about a grouped device is sent: Wait holds it for the collection window, Immediate sends it at once with a summary after. The default follows the global grouping mode."
+    "grouping": "How this rule's first message about a grouped device is sent: Wait holds it for the collection window, Immediate sends it at once with a summary after. The default follows the global grouping mode.",
+    "name": "A name for the rule, shown in the list of rules and the send log. Required.",
+    "scope": "Which sensors the rule watches: all of them (also ones added later) or a selection by sensor type, group, device or single sensors.",
+    "scopeTypes": "Narrows the chosen groups and devices to these sensor types; with no group or device chosen, the types apply everywhere.",
+    "scopeGroups": "Sensors in these groups, including every subgroup and device below them.",
+    "scopeDevices": "Sensors of these devices.",
+    "scopeSensors": "Single sensors that are always included, whatever else is chosen.",
+    "statuses": "The status changes that send a notification. Up is sent only on a recovery from Down or Warning.",
+    "severities": "Sends only for problems of these severities. Nothing chosen (the default) = every severity.",
+    "delay": "The notification is sent only if the status still holds after this many seconds, so short blips send nothing. Default {{default}}, up to {{max}}.",
+    "channels": "The channels this rule sends to. At least one.",
+    "escalate": "Sends the alert to more channels when it is neither acknowledged nor recovered after the time below. Off by default.",
+    "escalationAfter": "Minutes from the start of the alert until it escalates, {{min}}–{{max}}; at least the rule's delay.",
+    "escalationChannels": "Who gets the escalation, for example the on-call manager. They also get the recovery.",
+    "remind": "Repeats the notification to the rule's channels until the alert is acknowledged or recovers. Off by default.",
+    "repeat": "Minutes between reminders, {{min}}–{{max}}.",
+    "aiNote": "After the first notification of an alert, adds a short AI note (a Telegram edit, a Teams follow-up or an email reply). The notification itself is never delayed.",
+    "enabled": "Off keeps the rule but sends nothing. On by default.",
+    "existing": "What to do with the sensors that already have a problem this rule covers: nothing (only new changes notify), one summary per channel, or a notification for each as if new."
   },
   "aws": {
     "name": "A name of your choice for this connection; the features that use it (the assistant, VPC Flow Logs) show it in their lists. Unique, required.",
@@ -239,5 +257,40 @@
     "flap": "Whether a sensor that keeps changing status gets one “flapping” event instead of a row per change. Inherit (the default) takes the group's or the global setting.",
     "polls": "Own number of checks that must confirm a change, {{min}}–{{max}}. Empty inherits the value shown in the field.",
     "minS": "Own minimum hold in seconds, up to {{max}}; 0 = only the checks count. Empty inherits the value shown in the field."
+  },
+  "maintenance": {
+    "name": "A name for the window, shown in the list, on the devices in maintenance and in the event log. Required.",
+    "enabled": "Off keeps the window without applying it: nothing is paused. On by default.",
+    "scope": "What the window applies to: all devices, a group with its subgroups, or one device. While it is active their notifications are paused; the sensors keep being checked.",
+    "group": "The group the window applies to, together with all its subgroups and their devices.",
+    "device": "The one device the window applies to.",
+    "kind": "One-time runs once between a start and an end; Weekly repeats on the chosen days at the start time, for the given duration.",
+    "starts": "When the one-time window begins, in the server's time zone.",
+    "ends": "When the one-time window ends, in the server's time zone; it must be after the start.",
+    "weekdays": "The days of the week the weekly window starts on. At least one.",
+    "startTime": "The time of day the weekly window starts, as HH:MM in the server's time zone.",
+    "durationMin": "How long each weekly occurrence lasts, in minutes, {{min}}–{{max}}; it may run past midnight.",
+    "comment": "A free note, for example the change ticket or what is being done. Optional."
+  },
+  "channel": {
+    "name": "A name for the channel, shown in the alert rules that send to it. Required.",
+    "type": "Where the alerts go: email (through the SMTP server in Settings), a webhook, Telegram or Microsoft Teams. Cannot be changed after the channel is created.",
+    "teamsUrl": "The URL of a Teams Workflows webhook (“Post to a channel when a webhook request is received”). It holds a token, so it is stored encrypted and never shown again, only its host.",
+    "botToken": "The token of your Telegram bot, from @BotFather. Stored encrypted and never shown again; leave it empty to keep the stored one.",
+    "chatId": "Where the bot posts: a number for a private chat, a negative id (-100…) for a group or channel, or @channelname for a public channel.",
+    "parseMode": "Formatted (the default) sends bold names and links as HTML; Plain text sends the message as it is.",
+    "silent": "Sends the messages without a notification sound on the recipients' phones. Off by default.",
+    "recipients": "The email addresses that get the alerts, one per line or separated by commas.",
+    "webhookUrl": "The full address the alert is POSTed to as JSON, including any token in it. Stored encrypted; after saving only its host is shown.",
+    "headers": "Extra HTTP headers, one “Name: value” per line, for example an authorization header. The values are stored encrypted and never shown again.",
+    "timeout": "How long to wait for the webhook to answer, in seconds. Default {{default}}, {{min}}–{{max}}.",
+    "verifyTls": "Checks the HTTPS certificate of the webhook server. On by default; turn it off only for an internal server with a self-signed certificate.",
+    "ackButtons": "Adds an Acknowledge button to the Telegram messages; pressing it acknowledges the alert in NetworkMonitor (linked administrator accounts only).",
+    "ackLinkTelegram": "Adds a button that opens the alert in NetworkMonitor to acknowledge it there. Not needed with the Acknowledge button above.",
+    "ackLink": "Adds an Acknowledge link that opens NetworkMonitor in the browser. It needs the public base URL (Settings → General).",
+    "aiAsk": "Lets linked administrators ask the assistant questions in a private chat with this bot (/ask).",
+    "aiNoteEmail": "For alert rules with an AI note: the note is sent as a threaded reply to the alert email.",
+    "enabled": "Off keeps the channel but sends nothing to it, also from the rules that use it. On by default.",
+    "defaultRule": "Also creates an alert rule that sends to this channel when any sensor goes down and when it recovers. The rule can be changed or deleted later."
   }
 }

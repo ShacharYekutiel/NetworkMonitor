@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SETTING_RANGES, type SettingRange } from './settingsRanges';
 import { SNMP_RANGES } from './snmp';
+import { ALERT_RANGES } from './alertRanges';
+import { MW_DURATION_MIN } from './maintenance';
 import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
 
 function pyFiles(dir: string): string[] {
@@ -53,5 +55,42 @@ describe('other ranges the help texts show match the backend', () => {
   });
   it('source addresses of a device', () => {
     expect(num(/MAX_SOURCE_ADDRESSES = (\d+)/.exec(backend)![1])).toBe(SOURCE_ADDRESSES_MAX);
+  });
+  it('alert rules, webhook channels and maintenance windows', () => {
+    const field = (k: string) => {
+      const m = new RegExp(
+        `\\b${k}: int(?: \\| None)? = Field\\(default=(\\w+), ge=(\\d+), le=(\\d+)\\)`,
+      ).exec(backend);
+      expect(m, k).not.toBeNull();
+      return { def: m![1], min: num(m![2]), max: num(m![3]) };
+    };
+    const d = field('delay_s');
+    expect([Number(d.def), d.min, d.max]).toEqual([
+      ALERT_RANGES.delay_s.def,
+      ALERT_RANGES.delay_s.min,
+      ALERT_RANGES.delay_s.max,
+    ]);
+    const e = field('escalation_after_s');
+    expect([e.min, e.max]).toEqual([
+      ALERT_RANGES.escalation_after_min.min * 60,
+      ALERT_RANGES.escalation_after_min.max * 60,
+    ]);
+    const r = field('repeat_every_s');
+    expect([r.min, r.max]).toEqual([
+      ALERT_RANGES.repeat_every_min.min * 60,
+      ALERT_RANGES.repeat_every_min.max * 60,
+    ]);
+    const w =
+      /verify_tls: bool = True\n\s+timeout_s: int = Field\(default=(\d+), ge=(\d+), le=(\d+)\)/.exec(
+        backend,
+      );
+    expect(w).not.toBeNull();
+    expect(w!.slice(1).map(Number)).toEqual([
+      ALERT_RANGES.webhook_timeout_s.def,
+      ALERT_RANGES.webhook_timeout_s.min,
+      ALERT_RANGES.webhook_timeout_s.max,
+    ]);
+    const mw = field('duration_min');
+    expect([mw.min, mw.max]).toEqual([MW_DURATION_MIN.min, MW_DURATION_MIN.max]);
   });
 });

@@ -58,13 +58,19 @@ export function ChatAckFields({
       </legend>
       {type === 'telegram' && (
         <>
-          <Checkbox label={t('chatAck.ackButtons')} checked={ackButtons} onChange={onAckButtons} />
+          <Checkbox
+            label={t('chatAck.ackButtons')}
+            checked={ackButtons}
+            onChange={onAckButtons}
+            help="help.channel.ackButtons"
+          />
           <p className="text-xs text-ink-muted">{t('chatAck.ackButtonsHint')}</p>
           <Checkbox
             label={t('chatAck.ackLinkTelegram')}
             checked={ackLink}
             disabled={ackButtons}
             onChange={onAckLink}
+            help="help.channel.ackLinkTelegram"
           />
           {isTelegram && poller && (
             <p
@@ -96,7 +102,12 @@ export function ChatAckFields({
       )}
       {(type === 'teams' || type === 'email') && (
         <>
-          <Checkbox label={t('chatAck.ackLink')} checked={ackLink} onChange={onAckLink} />
+          <Checkbox
+            label={t('chatAck.ackLink')}
+            checked={ackLink}
+            onChange={onAckLink}
+            help="help.channel.ackLink"
+          />
           <p className="text-xs text-ink-muted">
             {type === 'teams' ? t('chatAck.teamsLimit') : t('chatAck.emailHint')}
           </p>

@@ -5,6 +5,8 @@
 import { rangeValues, registerHelpResolver, registerHelpValues } from './helpValues';
 import { RA_SESSION } from './aws';
 import { SNMP_RANGES } from './snmp';
+import { MW_DURATION_MIN } from './maintenance';
+import { ALERT_RANGES } from './alertRanges';
 import { SOURCE_ADDRESSES_MAX } from '../components/EntityForms';
 import { FLOWLOG_LIMITS, SOURCE_LIMITS } from './flowLogs';
 import { GROUPING_RANGE } from './groupingOverride';
@@ -67,4 +69,15 @@ registerHelpValues({
     return { min, max };
   },
   'help.noiseOverride.minS': () => ({ max: SETTING_RANGES.sensor_event_debounce_min_s.max }),
+});
+
+// --- Maintenance windows
+registerHelpValues({ 'help.maintenance.durationMin': () => rangeValues(MW_DURATION_MIN) });
+
+// --- Notification channels and alert rules
+registerHelpValues({
+  'help.channel.timeout': () => rangeValues(ALERT_RANGES.webhook_timeout_s),
+  'help.alertRule.delay': () => rangeValues(ALERT_RANGES.delay_s),
+  'help.alertRule.escalationAfter': () => rangeValues(ALERT_RANGES.escalation_after_min),
+  'help.alertRule.repeat': () => rangeValues(ALERT_RANGES.repeat_every_min),
 });
