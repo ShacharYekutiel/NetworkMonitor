@@ -16,6 +16,7 @@ import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { PrivilegeCard } from '../servers/PrivilegeCard';
 import { productTypeText } from '../credentials/WinrmTestDialog';
+import { NetCause } from '../../NetCause';
 
 /** The `winrm` collection line: blocked, failed at a step, or nothing to say. */
 export function WinrmCollectionLine({ host }: { host: WinrmHost }) {
@@ -40,6 +41,7 @@ export function WinrmCollectionLine({ host }: { host: WinrmHost }) {
           {ti('s3.card.failed', { step: c.error_step ?? '—' })}{' '}
           {serverText(c.error, c.error_l10n, i18n.language)}
         </span>
+        <NetCause cause={c.cause} hints={c.hints} className="mt-1" />
       </Notice>
     );
   if (host.stale)

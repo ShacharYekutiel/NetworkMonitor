@@ -7463,5 +7463,31 @@
       "lastSeen": "Last seen",
       "deletedAt": "Deleted"
     }
+  },
+  "netcause": {
+    "title": "Cause",
+    "whatToCheck": "What to check",
+    "cause": {
+      "tls_untrusted": "The server's certificate is not trusted",
+      "tls_expired": "The server's certificate has expired",
+      "tls_name": "The server's certificate is for another name",
+      "tls": "The secure connection (TLS) failed",
+      "proxy": "The proxy refused or failed the connection",
+      "dns": "The name does not resolve (DNS)",
+      "refused": "The connection was refused",
+      "timeout": "No answer in time (timeout)",
+      "connect": "The server could not be reached"
+    },
+    "hint": {
+      "net_tls_ca": "The server's certificate is not trusted by NetworkMonitor: it is self-signed, issued by your organization's own CA, or re-signed by a TLS-inspecting proxy or firewall. Put that root CA (PEM / .crt) in deploy/certs (the container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already. Where the connection has its own CA or certificate pin setting, that works too.",
+      "net_tls_expired": "The server's certificate has expired, or the NetworkMonitor server's clock is wrong: renew the certificate on the server and check the clock (NTP).",
+      "net_tls_name": "The server's certificate is not issued for the address used: connect by the name the certificate names, or reissue the certificate with this name.",
+      "net_tls": "The secure connection could not be set up: check that the port speaks TLS (not plain text), that the server allows TLS 1.2 or later, and that no proxy or firewall cuts the connection.",
+      "net_proxy": "The proxy refused or could not open the connection: check the proxy address and that its allow-list includes this server.",
+      "net_dns": "The name does not resolve on the NetworkMonitor server: check the spelling and the server's DNS servers (in Docker, the container's DNS), or use the IP address.",
+      "net_refused": "The server answered, but nothing accepts connections on this port: check that the service is running and listening, and that the port is right.",
+      "net_timeout": "The server did not answer in time: check that it is up and that firewalls between NetworkMonitor and it allow this port.",
+      "net_connect": "The server could not be reached: check the address, the network route and the firewalls between NetworkMonitor and it."
+    }
   }
 }

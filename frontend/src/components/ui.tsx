@@ -20,6 +20,7 @@ import { ChevronIcon, XIcon } from './icons';
 import { CHECKBOX } from './kit';
 import { errorMessage, remoteErrorL10n, type ErrorContext } from '../lib/errors';
 import { HelpTip, useHelpFieldId, type HelpValues } from './HelpTip';
+import { ApiNetCause } from './NetCause';
 
 /**
  * [help] The (i) help of a field: a `help.<area>.<field>` key, or the key with placeholder values and the
@@ -353,6 +354,8 @@ export function ErrorBox({
       {format
         ? format(t, error)
         : remoteErrorL10n(error, i18n.language) || errorMessage(t, error, context)}
+      {/* [1.10.0] owner item 3: a connection failure's plain cause + "What to check" */}
+      <ApiNetCause error={error} className="mt-2" />
     </div>
   );
 }

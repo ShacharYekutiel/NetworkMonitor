@@ -52,6 +52,7 @@ import {
 import { membersInvalid } from '../bindings/MembersEditor';
 import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
+import { NetCause } from '../../NetCause';
 
 /** The device's `sharepoint_farm` binding ids (none while the feature is OFF: no request). */
 export function useSharePointBindingIds(deviceId: number): number[] {
@@ -406,6 +407,7 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
                 {ti('s3.card.failed', { step: c.error_step ?? '—' })}{' '}
                 {serverText(c.error, c.error_l10n, lang)}
               </span>
+              <NetCause cause={c.cause} hints={c.hints} className="mt-1" />
             </Notice>
           )}
           {farm.stale && (
