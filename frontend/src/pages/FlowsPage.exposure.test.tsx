@@ -220,7 +220,7 @@ describe('[1.10.0 search, exposure] the Internet exposure tab', () => {
     expect(within(rows[0]).getByTestId('exposure-accept').textContent).toContain('30 packets');
     expect(within(rows[0]).getByTestId('exposure-reject').textContent).toContain('30 packets');
     expect(screen.getByTestId('exposure-limits').textContent).toBe(
-      'Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory.',
+      'Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory. Records AWS delivered late are counted too: they are real connection attempts.',
     );
     // the range control stays (the page's range)
     expect(screen.getByTestId('cloud-range')).toBeInTheDocument();
@@ -308,6 +308,9 @@ describe('[1.10.0 search, exposure] the Internet exposure tab', () => {
     const rows = await screen.findAllByTestId('exposure-row');
     expect(screen.getByRole('tab', { name: 'חשיפה לאינטרנט' })).toBeInTheDocument();
     expect(within(rows[0]).getByTestId('exposure-sensitive').textContent).toBe('רגיש');
+    expect(screen.getByTestId('exposure-limits').textContent).toContain(
+      'גם רשומות ש-AWS מסר באיחור נספרות: אלה ניסיונות התחברות אמיתיים.',
+    );
     expect(
       within(rows[0]).getByTestId('exposure-port').querySelector('bdi')?.getAttribute('dir'),
     ).toBe('ltr');

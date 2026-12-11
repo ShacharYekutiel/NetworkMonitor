@@ -472,7 +472,7 @@
     "servicePort": "A conversation keeps the service port (for example 443 or 53) and sets the client's temporary port to 0, so a port filter matches the service port and a client port matches nothing."
   },
   "flowsExposure": {
-    "title": "Inbound flow-log records from public addresses, per ENI, protocol and destination port, from the stored records of the range. Each row counts the distinct public sources and the accepted and rejected packets. It shows connection attempts on the cloud side only, not whether a service answered or was exploited.",
+    "title": "Inbound flow-log records from public addresses, per ENI, protocol and destination port, from the stored records of the range. Each row counts the distinct public sources and the accepted and rejected packets, records AWS delivered late included. It shows connection attempts on the cloud side only, not whether a service answered or was exploited.",
     "public": "A source is public unless it is private (RFC 1918, CGNAT, IPv6 unique-local), link-local, loopback, multicast or unspecified, or inside the named CIDR blocks of Settings › AWS › VPC Flow Logs. Traffic through a load balancer may show the balancer's address instead of the client.",
     "sensitive": "Rows on the sensitive ports of the setting (remote access, file sharing, databases) come first, marked with a sign and the word. Then the rows with the most public sources, then the most bytes.",
     "search": "Open in search puts the row's exact filter in the search bar with the same range, so the records table shows exactly the records counted here. Save filter keeps it in your saved filters."

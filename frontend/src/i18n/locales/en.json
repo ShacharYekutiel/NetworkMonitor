@@ -7696,7 +7696,7 @@
     },
     "exposure": {
       "title": "Internet exposure",
-      "limits": "Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory.",
+      "limits": "Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory. Records AWS delivered late are counted too: they are real connection attempts.",
       "legendPublic": "Public sources",
       "legendSensitive": "Sensitive ports first",
       "legendSearch": "Exact search filter",

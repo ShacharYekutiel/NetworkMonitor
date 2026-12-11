@@ -185,6 +185,7 @@ search** on; it reads only the stored records (nothing is asked of AWS).
   link-local, loopback, multicast or unspecified, and not inside your **Named CIDR blocks** (same settings card).
 - **What it cannot tell:** it is the cloud side only; a flow log shows connection attempts, not whether a service was
   exploited; names need the AWS inventory. Traffic through a load balancer may show the balancer's address.
+- Records AWS delivered late are counted too: they are real connection attempts.
 - When no source stores records, the tab says so and how to turn storage on. While the setting is off, the tab is not
   shown and the page and its API are exactly as before.
 
@@ -208,5 +209,6 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   link-local,‏ loopback,‏ multicast או כתובת לא מוגדרת, ולא בתוך **גושי ה-CIDR בעלי השם** שלך (באותו כרטיס הגדרות).
 - **מה היא לא יכולה לספר:** צד הענן בלבד; יומן זרימה מראה ניסיונות התחברות, לא אם שירות נוצל; שמות דורשים את מלאי
   AWS. תעבורה דרך מאזן עומסים עשויה להציג את כתובת המאזן.
+- גם רשומות ש-AWS מסר באיחור נספרות: אלה ניסיונות התחברות אמיתיים.
 - כשאף מקור אינו שומר רשומות, הלשונית אומרת זאת ומסבירה איך להפעיל את השמירה. כל עוד ההגדרה כבויה, הלשונית אינה
   מוצגת והדף וה-API שלו בדיוק כמו קודם.

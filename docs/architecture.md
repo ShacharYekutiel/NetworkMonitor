@@ -7124,7 +7124,8 @@ makes no `/exposure` request (`tab=exposure` in a URL falls back to the Top tab)
   ENI, which is not inbound. **Contract note:** the approved text says "counted rows (twins excluded)"; filtering on
   `counted` as well would also drop `too_old` rows (late but real attempts) and cannot be expressed in the search
   language, which would break the exact `search_q` round trip below. The direction rule already excludes twins, so
-  `counted` is not used.
+  `counted` is not used. (Coordinator: accepted, on condition that the page says so: the limits line states
+  that records AWS delivered late are counted too, as real connection attempts.)
 - **Public source** = not in `query.PRIVATE_NETS` (RFC 1918, CGNAT `100.64.0.0/10`, ULA `fc00::/7`: the ranges the
   AWS flow-log views already treat as private), not link-local (`169.254.0.0/16`, `fe80::/10`), loopback
   (`127.0.0.0/8`, `::1`), multicast (`224.0.0.0/4`, `ff00::/8`) or unspecified (`0.0.0.0`, `::`), and not inside the
@@ -7166,7 +7167,8 @@ cancel between pages), so the background file is the direct download's bytes. Au
 
 **Frontend** (`components/flows/FlowExposure.tsx`; `CLOUD_TABS_EXPOSURE` in `CloudFlows.tsx`; `useFlowsExposure()` in
 `hooks/features.tsx`): the tab after "Top lists" with the page's range control; the limits line ("cloud side only; a
-flow log shows connection attempts, not whether a service was exploited; names need the inventory"), HelpTips
+flow log shows connection attempts, not whether a service was exploited; names need the inventory", then "records AWS
+delivered late are counted too: they are real connection attempts"), HelpTips
 (`help.flowsExposure.{title,public,sensitive,search}`); the Action switch; Export CSV (direct / background by the
 estimate). Each row: the sensitive mark (alert glyph + the word, never colour alone), target (name + ENI, `bdi`),
 `port/protocol`, distinct public sources, ACCEPT / REJECT packets and bytes, bytes, first – last seen, and an
