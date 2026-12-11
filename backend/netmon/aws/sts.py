@@ -73,20 +73,31 @@ class StsClient:
     ) -> bytes:
         url = f"{self.endpoint}/"
         body = sigv4.query_body(action, params)
-        signed = sigv4.sign_v4(
-            "POST",
-            url,
-            {"Content-Type": sigv4.FORM_CONTENT_TYPE},
-            body,
-            access_key=creds.access_key_id,
-            secret_key=creds.secret_access_key,
-            session_token=creds.session_token,
-            region=self.region,
-            service="sts",
-            amzdate=sigv4.amz_date(self.now()),
-        )
+
+        async def build() -> httpx.Request:  # [1.10.0] re-signed for a keep-alive retry
+            signed = sigv4.sign_v4(
+                "POST",
+                url,
+                {"Content-Type": sigv4.FORM_CONTENT_TYPE},
+                body,
+                access_key=creds.access_key_id,
+                secret_key=creds.secret_access_key,
+                session_token=creds.session_token,
+                region=self.region,
+                service="sts",
+                amzdate=sigv4.amz_date(self.now()),
+            )
+            return self.http.build_request("POST", url, content=body, headers=signed.headers)
+
         try:
-            resp = await self.http.post(url, content=body, headers=signed.headers)
+            # [1.10.0] a stale pooled keep-alive connection: a read once more on a new one
+            resp = await tp.send_retrying_stale(
+                self.http, build, allow_retry=tp.read_action(action)
+            )
+            try:
+                await resp.aread()
+            finally:
+                await resp.aclose()
         except httpx.HTTPError as exc:
             err = map_exception(exc, host=tp.host_of(url), via=self.via)
             if err.code == "assistant_timeout":
