@@ -5543,7 +5543,7 @@ The kind's own errors of its old synchronous endpoint keep their status and code
 One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
 `frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
 rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` and
-[1.10.0 search] `export.flow_records_csv` (any role).
+[1.10.0 search] `export.flow_records_csv`, `export.flow_conversations_csv` and `export.flow_exposure_csv` (any role).
 **Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
 **Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
 dialog that started it, while it is open).
@@ -5577,6 +5577,7 @@ dialog that started it, while it is open).
 | `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
 | `export.flow_records_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action`, `symmetric` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` | none (like `export.audit_csv`: the finish toast with Download also shows on `/flows`) |
 | `export.flow_conversations_csv` | `POST /api/operations` | `filter`, `since`, `until`, `exporter_id` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `flows` + setting `flows_device_search_enabled` | none (the finish toast with Download also shows on `/flows`) |
+| `export.flow_exposure_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` + setting `flows_exposure_enabled` | none (the finish toast with Download also shows on `/flows`) |
 
 The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
 `operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
@@ -8700,6 +8701,112 @@ every list saved before stays valid); names are unique case-insensitively **with
 **URL of the Flows page:** the device scope uses the same parameters (`q`, `range`, `since`, `until`, `tab`; no
 `scope` or `scope=device`): `/flows?q=exporter%20%3D%20core-sw%20AND%20port%20%3D%20443&range=6h`. The range of the
 device scope is in the URL too (presets + Custom), in both tabs.
+
+## [1.10.0 search] Internet exposure (Flows › AWS)
+<a id="aws-flow-exposure-1-10"></a>
+
+Design: [architecture § 15.2.36](architecture.md#aws-flow-exposure-1-10). Data model:
+[data-model.md § 1.10.0 search, exposure](data-model.md#aws-flow-exposure-1-10). Viewer (API tokens allowed, as
+`/api/flows/*`). **Gate:** `aws_flow_logs` (else the router's `409 feature_disabled`) **and** the setting
+`flows_exposure_enabled` (default OFF): while it is OFF both endpoints and the kind `export.flow_exposure_csv` answer
+`409 feature_disabled` with `details: [{"feature": "aws_flow_logs", "setting": "flows_exposure_enabled"}]` (message
+"The Internet exposure view is turned off (flows_exposure_enabled)"), and `GET /api/settings/public` is unchanged —
+it carries `flows_exposure: true` only while the setting and `aws_flow_logs` are ON. Nothing here calls AWS: the
+answers read the local record store (`aws_flow_records`) inside its retention, through the search guard (READ ONLY,
+`aws_flowlogs_search_timeout_ms`, the shared `aws_flowlogs_search_concurrency`: `503 search_timeout` /
+`search_busy` as § [search] Errors). No bucket, prefix, log group, ARN or connection field anywhere; the flow-log
+source by name (`sources`).
+
+### [exposure] Shapes
+```ts
+type ExposureSource = { ip: string; packets: number; bytes: number;
+  action_mix: "accept" | "reject" | "mixed" | "none" };     // the actions of this source's records
+type ExposureItem = {
+  target: { eni: string; instance_id: string | null;
+            name: string | null;            // inventory name (instance, else ENI): UNTRUSTED text
+            subnet_id: string | null; vpc_id: string | null };
+  protocol: number; protocol_name: string | null; port: number;    // the destination port
+  sensitive: boolean;                 // TCP / UDP / SCTP and port in aws_flowlogs_exposure_sensitive_ports
+  public_sources: number;             // distinct public source addresses
+  records: number; packets: number; bytes: number;                  // every matched record (the round trip)
+  accept: { packets: number; bytes: number }; reject: { packets: number; bytes: number };
+  first_seen: string; last_seen: string;                            // min(start), max(end) of the records
+  top_sources: ExposureSource[];      // ≤ aws_flowlogs_exposure_top_sources, most packets first (then bytes, address)
+  more_sources: number;               // public_sources − top_sources.length (never cut silently)
+  search_q: string | null;            // the row as a search filter (below)
+  search_q_reason: string | null };   // null, "eni_id" (not id-shaped) or the FilterError code it would hit (e.g. "too_long")
+type Exposure = FlowRecordsMeta & {   // records_since, clipped, retention_h, sources: as the records search
+  since: string; until: string; action: "all" | "accept" | "reject";
+  reason: "no_records_stored" | null; // no source stores records (or stored some inside the retention): items []
+  items: ExposureItem[];              // sensitive first, then public_sources desc, then bytes desc
+  truncated: boolean; row_cap: number; row_cap_setting: "aws_flowlogs_search_page_max";
+  top_sources_n: number; sensitive_ports: number[];
+  filter: FilterInfo;                 // of the optional `filter`
+  names: FlowNames; untrusted_fields: ["items.target.name"]; degraded: FlowDegraded[] };
+```
+
+### [exposure] Endpoints
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/flows/cloud/exposure` | `since`, `until` (ISO; default the last hour; `since < until`; ≤ 31 days; never floored), `action` (`all` default · `accept` · `reject`), `filter` (optional extra narrowing in the search language; `422 filter_invalid` with positions in that text) | `Exposure`; `409`, `422`, `503` |
+| `GET /api/flows/cloud/exposure.csv` | as above | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-exposure-<since>-<until>.csv"` (UTC `YYYYMMDDTHHMMZ`), BOM, formula guard; the rows in the answer's order (columns: data-model § [exposure]); ≤ `aws_flowlogs_export_direct_max_rows`, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_exposure.export` (`direct`) |
+
+**Inbound, public, per row.** A record counts when it is a data record (`log_status = 0`) inside
+`[max(since, now − aws_flowlogs_raw_retention_hours), until)` by `start`, its direction is `in` (ingress at the
+capturing ENI: AWS's `flow-direction` when present, else the destination is the ENI's address — the record store's
+rule, also used by requests vs replies) and its source is public: not RFC 1918, not CGNAT `100.64.0.0/10`, not
+link-local (`169.254.0.0/16`, `fe80::/10`), not loopback, not multicast, not unspecified, not IPv6 ULA `fc00::/7`,
+and not inside the customer's named blocks `aws_flowlogs_cidr_blocks`. Rows per (ENI, protocol, destination port).
+
+**`search_q`** — the row's records as a filter of the search language, e.g.
+`eni = eni-0aaaaaaaaaaaaaaaa AND protocol = tcp AND dst_port = 3389 AND direction = in AND NOT src_ip IN
+(10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7, 169.254.0.0/16, 127.0.0.0/8, 224.0.0.0/4,
+0.0.0.0, fe80::/10, ::1, ff00::/8, ::)` (more `NOT src_ip IN (…)` groups when the ranges pass
+`aws_flowlogs_filter_max_in_values`; then the customer's blocks; `AND action = ACCEPT|REJECT` for that `action`;
+`AND (<filter>)` with the normalized extra filter). The answer itself is computed from exactly this expression, so
+`GET /api/flows/cloud/records?filter=<search_q>&since=<since>&until=<until>&action=all` (every page) returns exactly
+`records` records whose packets / bytes sum to the row's `packets` / `bytes` (and per action to `accept` /
+`reject`). `search_q` is `null` when it would not open in the search (`search_q_reason`: the ENI id is not id-shaped,
+or the text passes a filter limit such as `aws_flowlogs_filter_max_chars`).
+
+**Operations (additive):** kind `export.flow_exposure_csv` — `POST /api/operations` `{"kind":
+"export.flow_exposure_csv", "params": {"filter", "since", "until", "action"}}` (`since` / `until` required strings);
+`POST /api/operations/estimate` → `ExportEstimate` (`rows` = the exposure rows counted up to `direct_max + 1` under the
+search timeout; `null` on a timeout); `OperationLimits.exports.direct_max_rows` gains `"export.flow_exposure_csv"`.
+Same file, columns, order and name as the direct CSV (the same bytes), complete up to `aws_flowlogs_export_max_rows`
+(beyond: `counters.truncated = 1` and the file's last line says so), page by page through the guard, cancel between
+pages. Permission any role; feature `aws_flow_logs`; the setting checked at start (`409` as above).
+
+**Settings (admin, `GET/PUT /api/settings`):** `flows_exposure_enabled` (bool, `false`),
+`aws_flowlogs_exposure_sensitive_ports` (int[] of 1–65535, ≤ 1024, no repeats; default in data-model),
+`aws_flowlogs_exposure_top_sources` (1–50, default 5); `422` otherwise. **Audit:** `flow_exposure.export`.
+
+**URL of the Flows page:** `tab=exposure` (cloud scope, only while the setting is ON; otherwise the Top tab) with the
+page's `range` / `since` / `until`. "Open in search" sets `q=<search_q>`, `action=all`, `range=custom` with the
+answer's `since` / `until`, and the Top tab.
+
+Example `GET /api/flows/cloud/exposure?since=2026-12-11T09:00:00Z&until=2026-12-11T10:00:00Z` (abridged: one row):
+```json
+{"since": "2026-12-11T09:00:00Z", "until": "2026-12-11T10:00:00Z", "records_since": "2026-12-11T09:00:00Z",
+ "clipped": false, "retention_h": 72, "action": "all", "reason": null, "truncated": false, "row_cap": 1000,
+ "row_cap_setting": "aws_flowlogs_search_page_max", "top_sources_n": 5,
+ "sensitive_ports": [22, 23, 135, 139, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 5985, 5986, 6379, 9200, 11211, 27017],
+ "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
+ "items": [{"target": {"eni": "eni-0aaaaaaaaaaaaaaaa", "instance_id": "i-0123456789abcdef0", "name": "rdp-host",
+             "subnet_id": "subnet-0123456789abcdef0", "vpc_id": "vpc-0a1b2c3d4e5f67890"},
+            "protocol": 6, "protocol_name": "tcp", "port": 3389, "sensitive": true, "public_sources": 3,
+            "records": 30, "packets": 60, "bytes": 3600, "accept": {"packets": 30, "bytes": 1800},
+            "reject": {"packets": 30, "bytes": 1800}, "first_seen": "2026-12-11T09:50:00Z",
+            "last_seen": "2026-12-11T09:59:59Z",
+            "top_sources": [{"ip": "192.0.2.30", "packets": 20, "bytes": 1200, "action_mix": "mixed"},
+                            {"ip": "198.51.100.20", "packets": 20, "bytes": 1200, "action_mix": "reject"},
+                            {"ip": "203.0.113.10", "packets": 20, "bytes": 1200, "action_mix": "accept"}],
+            "more_sources": 0,
+            "search_q": "eni = eni-0aaaaaaaaaaaaaaaa AND protocol = tcp AND dst_port = 3389 AND direction = in AND NOT src_ip IN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7, 169.254.0.0/16, 127.0.0.0/8, 224.0.0.0/4, 0.0.0.0, fe80::/10, ::1, ff00::/8, ::)",
+            "search_q_reason": null}],
+ "filter": {"expr": "", "normalized": "", "empty": true, "…": "FilterInfo"}, "names": "inventory",
+ "untrusted_fields": ["items.target.name"], "degraded": []}
+```
 
 ## [1.10.0] Poll robustness
 <a id="poll-robustness-1-10"></a>
