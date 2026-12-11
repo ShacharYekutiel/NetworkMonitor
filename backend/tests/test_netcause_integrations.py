@@ -415,9 +415,19 @@ async def test_dns_check_messages_unchanged() -> None:
         _unchanged_and_cause(r.message, "timeout")
 
 
-async def test_ping_and_snmp_check_messages_unchanged() -> None:
+async def test_ping_and_snmp_check_messages_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    import icmplib
+
     from netmon.poller.checks import ping as ping_check
 
+    # The ping mode depends on the host (icmplib unprivileged / privileged, or the system `ping`
+    # binary, which reports a lookup failure as "Host unreachable" on some runners): the name
+    # lookup failure is raised by icmplib itself so the message is the one the check builds.
+    async def no_such_name(host: str, **_: object) -> None:
+        raise icmplib.NameLookupError(host)
+
+    monkeypatch.setattr(icmplib, "async_ping", no_such_name)
+    monkeypatch.setattr(ping_check, "_mode", None)
     r = await ping_check.run(_ctx("ping", {"count": 1, "timeout_ms": 500}, host=BAD_HOST))
     assert r.message.startswith("Cannot resolve host: ")
     _unchanged_and_cause(r.message, "dns")
