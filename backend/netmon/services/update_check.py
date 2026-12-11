@@ -40,12 +40,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon import __version__, tlsutil
-
-# TODO(owner item 3): use the shared classifier `netmon.util.netcause` once that branch is
-# merged; until then the AWS one (same causes: dns, tls_untrusted, tls, proxy, refused, timeout,
-# connect) classifies transport failures.
-from netmon.aws.errors import network_cause, scrub_urls
-from netmon.util import egress
+from netmon.util import egress, netcause  # owner item 3: the shared classifier
 
 log = logging.getLogger("netmon.update_check")
 
@@ -285,12 +280,15 @@ def classify(exc: BaseException) -> CheckFailed:
     if isinstance(exc, CheckFailed):
         return exc
     text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-    detail = scrub_urls(text)[:300]
+    detail = netcause.scrub_urls(text)[:300]
     if isinstance(exc, egress.EgressBlocked):
         return CheckFailed("blocked", detail)
     if isinstance(exc, httpx.ProxyError):
         return CheckFailed("proxy", detail)
-    return CheckFailed(network_cause(text, exc), detail)
+    cause = netcause.classify(text, exc)
+    # the card's causes: an expired / wrong-name certificate reads as the TLS failure it is
+    # (not "untrusted", whose advice is to add a CA)
+    return CheckFailed("tls" if cause in ("tls_expired", "tls_name") else cause, detail)
 
 
 async def fetch_latest(url: str) -> dict[str, Any]:
