@@ -75,7 +75,7 @@ async def _seed(rt: Runtime, admin: httpx.AsyncClient) -> dict[str, Any]:
         for t in ("aws_ip_index", "aws_resources", "aws_accounts"):
             await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608 - not in the TRUNCATE list
         await s.execute(text("DELETE FROM aws_connections"))
-        await s.execute(text("DELETE FROM infra_credential_backoff"))  # not in the TRUNCATE list
+        await s.execute(text("DELETE FROM infra_credential_backoff"))
         for dev, source, state, ref, err, fails in (
             (d1["id"], "winrm", "ok", f"profile:{pid}", None, 0),
             (d2["id"], "winrm", "failed", f"profile:{pid}", "Access is denied", 2),
