@@ -7,6 +7,7 @@ from typing import Any
 
 from netmon.poller.snmp_client import SnmpError, snmp_get
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.util.netcause import with_cause
 
 IF_SPEED = "1.3.6.1.2.1.2.2.1.5"
 IF_OPER = "1.3.6.1.2.1.2.2.1.8"
@@ -103,7 +104,7 @@ async def run(ctx: CheckContext) -> CheckResult:
             )
             in_oct, out_oct = lo.get(f"{IF_IN_OCTETS}.{idx}"), lo.get(f"{IF_OUT_OCTETS}.{idx}")
     except SnmpError as exc:
-        return CheckResult(False, f"SNMP: {exc}")
+        return CheckResult(False, with_cause(f"SNMP: {exc}", exc))
     now = ctx.now if ctx.now is not None else time.time()
     oper = vals.get(f"{IF_OPER}.{idx}")
     override = ctx.config.get("speed_bps_override")

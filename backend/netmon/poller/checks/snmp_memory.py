@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from netmon.poller.snmp_client import SnmpError, as_text, snmp_get, snmp_walk, walk_to_index
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.util.netcause import with_cause
 
 HR_STORAGE_TYPE = "1.3.6.1.2.1.25.2.3.1.2"
 HR_STORAGE_DESCR = "1.3.6.1.2.1.25.2.3.1.3"
@@ -28,7 +29,7 @@ async def run(ctx: CheckContext) -> CheckResult:
         ]
         vals = await snmp_get(ctx.host, ctx.snmp, oids)
     except SnmpError as exc:
-        return CheckResult(False, f"SNMP: {exc}")
+        return CheckResult(False, with_cause(f"SNMP: {exc}", exc))
     descr, units, size, used = (vals.get(o) for o in oids)
     if not all(isinstance(v, int) for v in (units, size, used)):
         return CheckResult(False, f"hrStorage row {index} not available")

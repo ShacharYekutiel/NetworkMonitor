@@ -99,6 +99,7 @@ import {
 } from '../components/alerts/ExistingProblems';
 import { useHelpFieldId } from '../components/HelpTip';
 import { ALERT_RANGES } from '../lib/alertRanges';
+import { withNetCause } from '../lib/netcause';
 
 function channelTarget(c: NotificationChannel): string {
   if (c.type === 'email') return (c.config as EmailChannelConfig).to?.join(', ') ?? '';
@@ -1273,7 +1274,8 @@ export function NotificationsPage() {
         r.ok ? 'success' : 'error',
         `${c.name}: ${r.ok ? t('channels.testOk') : r.message}`,
       ),
-    onError: (e) => toast.push('error', errorMessage(t, e)),
+    // [1.10.0] owner item 3: + the plain cause of a connection failure (the hints: the dialog)
+    onError: (e) => toast.push('error', withNetCause(t, errorMessage(t, e), e)),
   });
   const delCh = useMutation({
     mutationFn: (c: NotificationChannel) => endpoints.deleteChannel(c.id),

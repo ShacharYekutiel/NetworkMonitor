@@ -233,7 +233,22 @@ def state_out(
         "backoff_until": iso(row["backoff_until"]),
         "credential": lab["en"] if lab else None,
         "credential_l10n": dict(lab) if lab else None,
+        **collection_cause(row),
     }
+
+
+# [1.10.0] owner item 3: the error classes that can be a connection failure
+_NET_CLASSES = frozenset({"timeout", "tls", "refused", "unreachable", "protocol"})
+
+
+def collection_cause(row: Mapping[str, Any]) -> dict[str, Any]:
+    """`CollectionState.cause` / `hints` (additive): the plain cause of a connection failure
+    (`netmon.util.netcause`) and its "What to check" hints; None / [] otherwise."""
+    from netmon.util import netcause
+
+    if row["state"] == "ok" or row["error_class"] not in _NET_CLASSES:
+        return {"cause": None, "hints": []}
+    return netcause.fields(str(row["error"] or ""), step=row["error_step"], cls=row["error_class"])
 
 
 # ---------------------------------------------------------------- connection test steps
