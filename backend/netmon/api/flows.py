@@ -62,8 +62,10 @@ class Cloud:
         subnet_id: str | None = Query(default=None, max_length=32),
         eni_id: str | None = Query(default=None, max_length=32),
         source_id: int | None = None,
+        filter: str | None = None,  # noqa: A002 - the API parameter name ([1.10.0 search])
     ) -> None:
         self.scope = scope
+        self.filter = filter
         self.f = {
             "action": action,
             "account_id": account_id,
@@ -85,6 +87,8 @@ class Cloud:
                     raise validation_error(["query", k], "cloud filters need scope=cloud")
             if group is not None:
                 raise validation_error(["query", "group"], "cloud filters need scope=cloud")
+            if self.filter is not None:
+                raise validation_error(["query", "filter"], "cloud filters need scope=cloud")
 
 
 CloudQ = Depends(Cloud)
@@ -310,6 +314,7 @@ async def talkers(
             limit,
             side,
             group or "ip",
+            filter_=cloud.filter,
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
@@ -356,6 +361,7 @@ async def applications(
             until,
             limit,
             _services(rt),
+            filter_=cloud.filter,
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
@@ -402,6 +408,7 @@ async def conversations(
             until,
             limit,
             _services(rt),
+            filter_=cloud.filter,
         )
     rng = _range(rt, since, until, conv=True)
     _iface_needs_exporter(if_index, exporter_id, device_id)
@@ -429,6 +436,8 @@ async def interfaces(
     cloud: Cloud = CloudQ,
 ) -> dict:
     cloud.check()
+    if cloud.filter is not None:  # [1.10.0 search] the Interfaces view takes no expression
+        raise validation_error(["query", "filter"], "not supported by /api/flows/interfaces")
     if cloud.cloud:
         from netmon.aws.flowlogs import api_flows
 
@@ -468,6 +477,7 @@ async def flow_series(
             until,
             split,
             _services(rt),
+            filter_=cloud.filter,
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
@@ -504,6 +514,148 @@ async def cloud_status(
     from netmon.aws.flowlogs import api_flows
 
     return await api_flows.status(rt, session, since, until)
+
+
+# ---------------------------------------------------------------- [1.10.0 search]
+@router.get("/api/flows/cloud/filter")
+async def cloud_filter(_: Viewer, rt: RT, session: DB, filter: str | None = None) -> dict:  # noqa: A002
+    """Parse and resolve names (no records query); `422 filter_invalid`."""
+    from netmon.aws.flowlogs import filterresolve as fr
+    from netmon.aws.flowlogs import search
+    from netmon.aws.flowlogs import settings as fls
+
+    cfg = await fls.load(session)
+    return fr.info(await search.check(rt, session, filter, cfg))
+
+
+@router.get("/api/flows/cloud/records")
+async def cloud_records(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - missing = empty
+    action: Literal["all", "accept", "reject"] = "all",
+    symmetric: bool = False,
+    order: Literal["desc", "asc"] = "desc",
+    limit: int = 100,
+    cursor: str | None = Query(default=None, max_length=512),
+) -> dict:
+    from netmon.aws.flowlogs import search
+
+    return await search.records(
+        rt,
+        session,
+        filter_=filter,
+        since=since,
+        until=until,
+        action=action,
+        symmetric=symmetric,
+        order=order,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get("/api/flows/cloud/records.csv")
+async def cloud_records_csv(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - missing = empty
+    action: Literal["all", "accept", "reject"] = "all",
+    symmetric: bool = False,
+) -> Response:
+    """The direct CSV (oldest first, ≤ aws_flowlogs_export_direct_max_rows; more: the first N and
+    `X-Netmon-Truncated: true`); audited `flow_records.export` (direct)."""
+    from netmon.aws.flowlogs import search
+    from netmon.aws.flowlogs import settings as fls
+
+    cfg = await fls.load(session)
+    s, u = search.parse_range(since, until)
+    res = await search.check(rt, session, filter, cfg)
+    w = search.window(rt, cfg, s, u)
+    mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
+    parts: list[str] = []
+    rows = 0
+    truncated = False
+    async for chunk, n, trunc in search.csv_chunks(
+        rt, cfg, res, w, action=None if action == "all" else action, symmetric=symmetric,
+        max_rows=mx,
+    ):  # fmt: skip
+        parts.append(chunk)
+        rows += n
+        truncated = truncated or trunc
+    await audit.record(
+        session,
+        ctx,
+        "flow_records.export",
+        None,
+        search.export_audit(filter, s, u, action, symmetric, rows, "direct", truncated),
+    )
+    await session.commit()
+    headers = {"Content-Disposition": f'attachment; filename="{search.csv_name(s, u)}"'}
+    if truncated:
+        headers["X-Netmon-Truncated"] = "true"
+    return Response(
+        "".join(parts).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers
+    )
+
+
+@router.get("/api/flows/cloud/rr")
+async def cloud_rr(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - must be rr-eligible
+    bucket_s: int | None = None,
+    orientation: Literal["auto", "in", "out"] = "auto",
+) -> dict:
+    """[1.10.0 search] Requests vs replies of one port or one conversation (architecture
+    § 15.2.28): records only, inside the retention, through the search guard."""
+    from netmon.aws.flowlogs import rr
+
+    return await rr.series(
+        rt,
+        session,
+        filter_=filter,
+        since=since,
+        until=until,
+        bucket_s=bucket_s,
+        orientation=orientation,
+    )
+
+
+@router.get("/api/flows/cloud/suggest")
+async def cloud_suggest(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    field: Literal[
+        "any", "fields", "src_ip", "dst_ip", "ip", "src_port", "dst_port", "port", "protocol",
+        "action", "direction", "flow_direction", "tcp_flags", "instance", "eni", "subnet", "vpc",
+        "account", "region", "source",
+    ] = "any",
+    q: str = Query(default="", max_length=128),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:  # fmt: skip
+    from netmon.aws.flowlogs import search
+
+    return await search.suggest(rt, session, field=field, q=q, limit=limit, services=_services(rt))
+
+
+@router.get("/api/flows/cloud/records/status")
+async def cloud_records_status(_: Viewer, rt: RT, session: DB) -> dict:
+    """[1.10.0 search] The record store's mode, size, boundary and per-source usage."""
+    from netmon.aws.flowlogs import api_flows
+
+    return await api_flows.records_status(rt, session)
 
 
 @router.get("/api/flows/cloud/entities")
@@ -547,4 +699,4 @@ async def cloud_breakdown(
     f = dict(cloud.f)
     if by == "action" and f.get("action") is None:
         f["action"] = "all"
-    return await api_flows.breakdown(rt, session, f, by, since, until, limit)
+    return await api_flows.breakdown(rt, session, f, by, since, until, limit, filter_=cloud.filter)

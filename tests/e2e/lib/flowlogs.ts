@@ -267,15 +267,30 @@ export async function deleteSources(api: Api, names: string[]): Promise<void> {
 }
 
 /**
- * Poll now and wait for that poll to finish (stats.last_poll.at moves). A poll already running (autopoll at
+ * Poll now and wait for THAT poll to finish (stats.last_poll.at moves). A poll already running (autopoll at
  * start, `queued: false, reason: running`) is waited for and the request repeated.
+ *
+ * `last_poll.at` is the poll's START time with whole-second precision (service.py). Two races follow from
+ * that, both seen in CI (56cd7590: a scheduled poll that listed the bucket before the test's object existed
+ * was taken for the requested one, `too_large` 0):
+ * - a scheduled poll that finished between reading `before` and queueing: `before` is therefore read again
+ *   right before every queue request, so any poll finished by then is already "before";
+ * - the requested poll starting in the same second as the previous one (same `at` string, never seen as
+ *   new): the request is sent only once the second of the previous `at` has passed.
  */
 export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promise<any> {
-  const before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
   const end = Date.now() + timeout;
+  let before: string | null = null;
   let queued = false;
   let queuedAt = 0;
   while (!queued && Date.now() < end) {
+    before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
+    const nextSecond = before ? Date.parse(before) + 1000 : 0;
+    if (Date.now() < nextSecond) {
+      // wait, then read `before` again: a poll may finish meanwhile
+      await new Promise((res) => setTimeout(res, nextSecond - Date.now() + 50));
+      continue;
+    }
     queuedAt = Date.now();
     const r = await raw(api, 'POST', `/api/aws/flowlogs/sources/${id}/poll`);
     expect(r.status, r.text).toBe(202);
@@ -286,11 +301,7 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
     }
   }
   expect(queued, 'poll queued').toBe(true);
-  // wait for THE poll queued above: a scheduled poll that was already running when it was queued (it
-  // started before new objects / events existed) can finish first and change last_poll.at too — so
-  // the finished poll must have started after the request. `last_poll.at` IS the poll's start time
-  // (service.py: `now` taken before the poll, `ms` its duration) — not its end: subtracting `ms` made
-  // any poll slower than ~1 s never match (CI 2ecbc2ee). 1 s slack: `at` has whole-second precision
+  // the requested poll started after the request (1 s slack: `at` is truncated to the second)
   let src: any = null;
   await expect
     .poll(async () => {
@@ -331,4 +342,42 @@ export const canRestart = () => !!BACKEND_RESTART && existsSync(BACKEND_RESTART)
 export function restartBackend(): void {
   const r = spawnSync('bash', [BACKEND_RESTART], { encoding: 'utf8', timeout: 120_000 });
   if (r.status !== 0) throw new Error(`backend restart failed: ${r.status} ${r.stdout} ${r.stderr}`);
+}
+
+// ------------------------------------------------------------------------------------------------ [1.10.0 search]
+// docs/architecture.md § 15.2.21–15.2.33, api.md "[1.10.0 search]". Milestone A (record store) is testable on its
+// own; the search bar of the Flows page (milestone B) calls GET /api/flows/cloud/filter before it renders the page
+// under any `q`, and sends `filter=` to the summaries.
+
+/** `GET /api/flows/cloud/records/status` (FlowRecordsStatus). */
+export async function recordsStatus(api: Api): Promise<any> {
+  const r = await raw(api, 'GET', '/api/flows/cloud/records/status');
+  expect(r.status, r.text).toBe(200);
+  return r.body;
+}
+/** One source's record-store usage from the records status (viewer view, no bucket). */
+export async function recordsUsage(api: Api, sourceId: number): Promise<any> {
+  const st = await recordsStatus(api);
+  const s = (st.sources as any[]).find((x) => x.id === sourceId);
+  expect(s, `source ${sourceId} in /api/flows/cloud/records/status`).toBeTruthy();
+  return s.usage;
+}
+
+/**
+ * The parent revision of the record-store migration (`down_revision` of 0048_aws_flow_records): read from the
+ * migration itself, so the upgrade check follows the chain the branch has (0046 or 0047).
+ */
+export function recordsParentRevision(): string {
+  const dir = join(__dirname, '..', '..', '..', 'backend', 'netmon', 'migrations', 'versions');
+  const text = readFileSync(join(dir, '0048_aws_flow_records.py'), 'utf8');
+  const m = text.match(/^down_revision\s*=\s*"([0-9a-z_]+)"/m);
+  if (!m) throw new Error('down_revision of 0048_aws_flow_records not found');
+  return m[1];
+}
+/** restart_backend.sh --to REV (the server stopped while `netmon migrate --to REV` runs): status and stderr. */
+export function restartBackendTo(rev: string, env: Record<string, string> = {}): { ok: boolean; out: string } {
+  const r = spawnSync('bash', [BACKEND_RESTART, '--to', rev], {
+    encoding: 'utf8', timeout: 180_000, env: { ...process.env, ...env },
+  });
+  return { ok: r.status === 0, out: `${r.stdout}\n${r.stderr}` };
 }

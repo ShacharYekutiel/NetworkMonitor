@@ -2585,6 +2585,10 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
 | `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
 | `list_aws_connections` [1.10.0] | `{}` | 50 | `id, name (untrusted), is_default, auth_mode, region, proxy_mode, endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code, account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]` — admins only (others `feature_disabled`), offered while `assistant` is ON; never a secret, key id, ExternalId or full URL (architecture § 15.1.19) |
+| `list_cloud_resources` [idea-S6] | `{type?: AWS resource type, vpc?: id or Name ≤256, name?: string≤100, account_id?: 12 digits, region?: string≤32, added_since?: ISO time, include_deleted?: bool (false), limit?: 1–100}` | 100 | `id, type, resource_id, name (untrusted), vpc_id, vpc_name (untrusted), account_id, region, state, first_seen, last_seen, deleted_at` — newest first; offered while `assistant` and `aws_inventory` are ON; the stored inventory only (nothing asked of AWS); unknown VPC → `not_found` |
+| `list_cloud_changes` [idea-S6] | `{since?, until?, vpc?, type?, kind?: "created"\|"updated"\|"deleted", resource_id?, limit?: 1–200}` | range ≤ 31 d (default 7 d), 200 | `time, kind, type, resource_id, name (untrusted), vpc_id, account_id, region, fields` (the changed fields' **names** only, never their values) — `assistant` and `aws_inventory` ON |
+| `list_infra_objects` [idea-S6] | `{type?: "vm"\|"host" ("vm"), name?: string≤100, power?: "poweredOn"\|"poweredOff"\|"suspended", with_condition?: bool, limit?: 1–100}` | 100 | `id, type, name (untrusted), power, ip, guest_os (untrusted), host (untrusted), conditions [names], device_id, source (untrusted), first_seen, last_seen` — removed objects never; `assistant` and `infra_virtualization` ON |
+| `get_infra_status` [idea-S6] | `{device_id: int, since?: ISO time (24 h ago)}` | — | `device {id, name}, bindings [{template, version, paused, applied_at, updated_at, changed_since}], collection [{source, state, last_success_at, last_attempt_at, error_class, error (≤200, untrusted), auth_failures, backoff_until}], windows {os (untrusted), version, privileges} \| null` — `assistant` and any infra area ON; status changes and alerts in the period come from `get_timeline` / `list_events` |
 
 ### [1.8.0] Assistant table export (Excel / CSV)
 Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
@@ -3834,6 +3838,111 @@ There is no start-up repair (dormant data behind a reference is a normal state s
 socket (it carries no data). The client invalidates the profile queries **and** the group, device and tree
 queries (names and origins shown on group / device pages change on a rename or delete). Assigning a profile
 broadcasts `config.changed` for that group / device as for any edit.
+
+## [idea-S9] Shared credential accounts
+
+Admin only (viewer / viewer token: `403 forbidden`). One login (`username` + write-only `password`) that
+connection profiles of the kinds `winrm`, `ldap`, `psrp` and `db` may sign in with instead of their own. Only
+the login is shared: auth method, transport, port, TLS trust, realm / KDC, LDAP hosts and the DB instance stay
+per profile, and each profile keeps its own Test (every protocol is tested separately). Writes need at least
+one infra area ON (`409 feature_disabled`, `details` = the infra areas); reading and deleting never do.
+
+`CredentialAccount`:
+
+```json
+{ "id": 4, "name": "svc-netmon", "description": "AD reader", "username": "svc-netmon@corp.example",
+  "password": null, "password_set": true, "credentials_unreadable": false,
+  "used_by": [ { "id": 11, "kind": "winrm", "name": "Windows servers" } ],
+  "created_at": "…", "updated_at": "…" }
+```
+
+| Method | Path | Body / answer |
+|---|---|---|
+| GET | `/api/credential-accounts` | `{items: CredentialAccount[], total}` (by name) |
+| POST | `/api/credential-accounts` | `{name, description?, username, password}` → `201 CredentialAccount`; name unique (case-insensitive) → `409 conflict` |
+| GET | `/api/credential-accounts/{id}` | `CredentialAccount` / `404` |
+| PATCH | `/api/credential-accounts/{id}` | subset of `{name, description, username, password}`; `password` omitted / null keeps it, `""` → `422` (cannot be cleared) |
+| DELETE | `/api/credential-accounts/{id}` | `204`; while a profile uses it → `409 account_in_use`, `details` = `[{id, kind, name}]` |
+
+**A change reaches every profile.** A PATCH that changes the username or password refreshes, in the same
+transaction, the sealed copy of the login in every profile that uses the account: each such profile gets its
+own `connection_profile.update` audit row (secrets masked), its authentication back-off is cleared and
+`config.changed` is sent for it, exactly as after an edit of the profile. Its sessions reopen (the stored data
+changed). The same login again changes nothing.
+
+**Profiles.** `credentials.account_id` in `POST` / `PATCH /api/connection-profiles` (kinds `winrm`, `ldap`,
+`psrp`, `db`): a number takes that account, `null` detaches it (the profile keeps the login it was given last,
+as its own), absent keeps the stored choice. While an account is used, a typed `username` / `password` →
+`422` at `credentials.account_id`; so are an unknown account, another kind, a login that is not a password
+(`winrm` `certificate` / `service_identity`, `db` `service_identity`, `ldap` `source: login_settings`). The
+profile answer carries `account_id` only when it uses one (other profiles: unchanged). A connection test of
+unsaved values (`POST /api/connection-profiles/test`, `…/{id}/test` with `credentials`) may name
+`account_id`: its login is used as if typed.
+
+**Secrets.** The password is never returned, logged, put in an event, an export or an error; the audit masks
+it and the username (`username_enc`) as for the infra kinds. Audit actions: `credential_account.create`,
+`credential_account.update`, `credential_account.delete` (entity `credential_account`).
+
+## [idea-S2] Find across the system
+
+`GET /api/search/objects?q=<IP or name>&limit=` (viewer). One Find for the whole system: the devices, the
+vCenter inventory (VMs and ESXi hosts), the Windows servers and the AWS inventory that match. Read only: the
+stored inventory, never a monitored system. On while any infra area or `aws_inventory` is ON; while all of them
+are OFF: `409 feature_disabled` (`details` = those features) and the Find page is exactly as before (MAC / IP
+over the port tables, `GET /api/search/mac`).
+
+- `q`: an IP address (IPv4 / IPv6) is matched exactly; anything else is a case-insensitive substring (at
+  least 2 characters, at most 256; `%` and `_` are literal). `limit` (default 25) applies to each part, at most
+  the setting `infra_view_max_rows` (`422` above it).
+- Answer: `{query: {q, ip}, parts: {devices, vsphere?, cloud?}}`, each part `{items, truncated}`:
+  - `devices` (always): `{id, name, host, group_name, windows_server, os}` (by `host` for an IP, by name / host
+    otherwise). `windows_server` / `os` from `infra_winrm_hosts` while `infra_servers` is ON (false / null
+    otherwise).
+  - `vsphere` (with `infra_virtualization`): VMs and ESXi hosts not removed: `{id, type: vm|host, name, ip,
+    power_state, device_id, source_device_id, source_name}`; an IP matches a VM's `ip` / `ips` or a host's
+    `mgmt_ip`.
+  - `cloud` (with `aws_inventory`): for an IP the flow views' own lookup (`CloudRef`, the owner behind the ENI,
+    plus `resource_pk`, the inventory row to open); for a name the inventory rows not deleted (ENIs excluded:
+    they are found by address): `{id, account_id, region, vpc_id, name, type, resource_id, state}`.
+
+UI: Find shows "Across the system" under the search line; a name that is not a MAC searches the system only
+(`/find?name=`), an IP searches both. Links: a device page; a promoted VM / host's device page, else the VM list
+filtered by name (`/infra/vms?q=`) or the vCenter's page; the cloud map's resource panel
+(`/cloud?tab=resources&resource=<id>`).
+
+## [idea-S4] Connection health
+
+`GET /api/connection-health` (viewer). No toggle of its own: on while any infra area or `aws_inventory` is ON
+(as Find across the system); all OFF → `409 feature_disabled` (`details` = those features), and the page
+`/connection-health` and its menu entry do not exist (the menu, routes and API are exactly as before). Read only: what is already stored about every connection to the outside; nothing is tested or asked
+of a monitored system here (each card keeps its own Test).
+
+```json
+{ "generated_at": "…",
+  "summary": {"ok": 2, "failing": 3, "paused": 1, "disabled": 1, "unknown": 0},
+  "aws_connections": [ {"id", "name", "auth_mode", "region", "health",
+      "last_test": {"ok", "at", "error_code"} | null,
+      "certificate": {"subject", "not_after", "days_left", "expiring"} | null,
+      "password_expires_at": null} ],
+  "aws_accounts": [ {"id", "account_id", "name", "health", "last_refresh", "error_code",
+      "last_test": {"ok", "at"} | null} ],
+  "infra": [ {"device_id", "device_name", "host", "source", "health", "state", "last_success_at",
+      "last_attempt_at", "error_step", "error_class", "error", "auth_failures", "backoff_until",
+      "credential": {"kind": "profile" | "manual", "name"} | null, "password_expires_at": null} ],
+  "paused_credentials": [ {"credential": {"kind", "name", "profile_kind"}, "paused_until", "since",
+      "failed_targets"} ] }
+```
+
+- `health`: `ok` | `failing` | `paused` | `disabled` | `unknown` (never tested / never run). AWS connection:
+  from its last Test (an expired Roles Anywhere certificate is `failing`); inventory account: disabled, the
+  last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
+  failing, `backoff` → paused, `disabled` / `blocked` → disabled).
+- `aws_accounts` only while `aws_inventory` is ON; `infra` and `paused_credentials` only while an infra area
+  is ON. `certificate.expiring` below `EXPIRING_DAYS` (30) or the connection's own `cert_expiring` warning.
+- A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null; the page shows
+  "Unknown", never a blank). No secret in any
+  field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
+  device's collection status).
 
 ## [if-noise] Interface sensor event noise
 
@@ -5393,7 +5502,8 @@ The kind's own errors of its old synchronous endpoint keep their status and code
 
 One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
 `frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
-rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` (any role).
+rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` and
+[1.10.0 search] `export.flow_records_csv` (any role).
 **Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
 **Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
 dialog that started it, while it is open).
@@ -5425,6 +5535,7 @@ dialog that started it, while it is open).
 | `export.config_zip` | `POST /api/operations` | `group_name` (or null = all) | `group` or null | devices / devices with a stored version | `devices` | file | yes | yes | admin, `config_backup` | none |
 | `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
 | `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
+| `export.flow_records_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action`, `symmetric` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` | none (like `export.audit_csv`: the finish toast with Download also shows on `/flows`) |
 
 The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
 `operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
@@ -8147,3 +8258,230 @@ other transport errors, TCP `Connection to port N failed: …`, DNS `Cannot reso
 cause is appended: ` — the name does not resolve (DNS)`, ` — the server's certificate is not trusted`,
 … Not when the text already says it ("refused", "timed out"), nor for a protocol error. Every other
 status text is unchanged.
+
+## [1.10.0 search] VPC Flow Logs: record store, search, requests vs replies
+<a id="aws-flow-search-1-10"></a>
+
+Design: [architecture § 15.2.21–15.2.33](architecture.md#aws-flow-search-1-10). Data model:
+[data-model.md § 1.10.0 search](data-model.md#aws-flow-search-1-10). Same gate as § 1.10.0 part 2: every endpoint and
+parameter below needs `aws_flow_logs` (else `409 feature_disabled`); reads are **viewer** (API tokens allowed, as
+`/api/flows/*`), configuration is admin + session (`/api/aws/flowlogs/*`). Nothing here calls AWS except the source
+Test (unchanged path). Viewers never see bucket, prefix, log group, connection or access fields: records and CSV carry
+the flow-log **source name** only.
+
+### [search] Errors
+| HTTP | code | When |
+|---|---|---|
+| 422 | `filter_invalid` | the `filter` expression does not parse, names a field outside the list, has a bad value, an unknown / ambiguous name, or passes a filter limit; `details: FilterError[]` (positions in Unicode code points) |
+| 422 | `validation_error` | `since` / `until` missing where required, `since >= until`, `limit` out of range, a cursor of another query (`loc ["query","cursor"]`), `filter` together with `account_id` / `region` / `vpc_id` / `subnet_id` / `eni_id` / `source_id` (`loc ["query","filter"]`), `bucket_s` not a positive multiple of 60 |
+| 503 | `search_timeout` | a records query ran longer than `aws_flowlogs_search_timeout_ms`; `details: [{"timeout_ms": 15000, "setting": "aws_flowlogs_search_timeout_ms"}]`; message "Narrow the time range or the filter, or raise aws_flowlogs_search_timeout_ms." |
+| 503 | `search_busy` | `aws_flowlogs_search_concurrency` queries already running and none finished within the timeout; `details: [{"setting": "aws_flowlogs_search_concurrency"}]` |
+
+### [search] Shapes
+```ts
+type FilterField = "src_ip" | "dst_ip" | "ip" | "src_port" | "dst_port" | "port" | "protocol" | "action"
+  | "direction" | "flow_direction" | "tcp_flags" | "instance" | "eni" | "subnet" | "vpc" | "account" | "region"
+  | "source";
+type NamedRef = { kind: "instance" | "eni" | "subnet" | "vpc" | "account" | "region" | "source"; id: string;
+  name: string | null; account_id: string | null; region: string | null; vpc_id: string | null;
+  subnet_id: string | null; detail: string | null };          // detail e.g. "10.0.1.10 · subnet web-a · eu-west-1"
+type FilterError = {
+  code: "syntax" | "unknown_field" | "bad_value" | "unknown_name" | "ambiguous_name" | "too_many_matches"
+      | "lookup_timeout" | "too_long" | "too_many_terms" | "too_deep" | "too_many_values";
+  message: string;                 // English; the UI shows awsFlow.filter.err.<code> with the fields below
+  start: number; end: number;      // [start, end) in Unicode code points of `filter`
+  field: FilterField | null; expected: string[] | null; suggestion: string | null;
+  candidates: NamedRef[] | null;   // ambiguous_name (≤ 10)
+  hint: "inventory" | null;        // unknown_name while the inventory lookup is unavailable
+  setting: string | null };        // the limit to raise (too_* codes, too_many_matches)
+type FilterTerm = { start: number; end: number; simple: boolean; negated: boolean;
+  field: FilterField | null; op: "=" | "in" | null; values: string[]; labels: (string | null)[] };   // labels: names of resolved ids
+type FilterInfo = {
+  expr: string; normalized: string;          // canonical spelling (canonical field names, single spaces)
+  empty: boolean;
+  conjuncts: FilterTerm[];                   // the top-level AND list (chips = simple ones)
+  coarse: { account_id?: string; region?: string; vpc_id?: string; subnet_id?: string; eni_id?: string;
+            source_id?: number; action?: "accept" | "reject" } | null;   // non-null → served from the summaries
+  rr: { eligible: boolean; kind: "port" | "conversation" | null; port: number | null; protocol: number | null;
+        reason: "not_narrow" | null };
+  warnings: { code: "no_data" | "field_absent"; field: FilterField; start: number; end: number; message: string }[];
+  resolved: { start: number; end: number; field: FilterField; value: string; ids: string[]; label: string | null }[] };
+type FlowRecordsSource = { id: number; name: string; raw_store: boolean;
+  records_from: string | null;    // max(first record stored, now − retention); null: never stored
+  deleted: boolean };
+type FlowRecordsMeta = {
+  records_since: string;        // the effective start: max(since, now − retention)
+  clipped: boolean;             // the request started before the retention
+  retention_h: number; sources: FlowRecordsSource[] };   // the sources the scope can reach
+type FlowRecord = {
+  id: string; start: string; end: string;
+  source_id: number; source_name: string | null;          // null: deleted source
+  account_id: string | null; region: string | null; vpc_id: string | null; subnet_id: string | null;
+  eni_id: string | null; instance_id: string | null;
+  eni_name: string | null; instance_name: string | null; subnet_name: string | null; vpc_name: string | null;
+  src_ip: string | null; src_port: number; src_name: string | null;
+  dst_ip: string | null; dst_port: number; dst_name: string | null;
+  protocol: number; protocol_name: string | null;          // "tcp", "udp", … or null
+  action: "accept" | "reject" | null; direction: "in" | "out" | null;
+  flow_direction: "ingress" | "egress" | null;
+  tcp_flags: number | null; tcp_flag_names: ("fin" | "syn" | "rst" | "syn-ack")[];
+  pkt_src_ip: string | null; pkt_dst_ip: string | null;
+  packets: number; bytes: number; log_status: "ok" | "nodata" | "skipdata"; counted: boolean };
+type FlowRecordPage = FlowRecordsMeta & {
+  since: string; until: string; order: "desc" | "asc"; items: FlowRecord[];
+  next_cursor: string | null; has_more: boolean;
+  filter: FilterInfo; names: FlowNames; degraded: FlowDegraded[] };
+type RrState = "ok" | "red" | "idle" | "missing" | "pending";
+type RrPoint = { t: string;                      // bucket start
+  req_packets: number; rep_packets: number; answered_packets: number; ratio: number | null;
+  req_rejected_packets: number; rep_rejected_packets: number; conversations: number;
+  syn: number | null; syn_ack: number | null; syn_unanswered: number | null;
+  state: RrState; missing: "nodata" | "skipdata" | null };
+type RrSpan = { start: string; end: string; state: "red"; req_packets: number; rep_packets: number;
+  answered_packets: number; ratio: number; pct: number;           // pct = floor(ratio × 100)
+  // [C, additive] the records query that opens the span: GET /api/flows/cloud/records with these
+  records: { filter: string; since: string; until: string; symmetric: true; action: "all" } };
+type RrSeries = FlowRecordsMeta & {
+  since: string; until: string; bucket_s: number; window_s: 60 | 600;
+  orientation: "in" | "out"; orientation_source: "filter_port" | "lower_port" | "request";
+  service: { port: number | null; protocol: number | null };
+  threshold_pct: number; min_requests: number; tcp_flags: boolean;
+  pending_from: string | null;                    // buckets from here on are "pending"
+  points: RrPoint[]; spans: RrSpan[];
+  filter: FilterInfo; names: FlowNames; degraded: FlowDegraded[] };
+type FlowSuggestItem = { field: FilterField; value: string;   // what the chip / expression gets (an id for named kinds)
+  label: string;                                               // what the list shows ("web-1", "10.0.1.10 (web-1)", "443 (https)")
+  kind: NamedRef["kind"] | "ip" | "port" | "enum"; id: string | null; detail: string | null;
+  match: "name" | "id" | "value" };
+type FlowSuggest = { field: FilterField | "any" | "fields"; items: FlowSuggestItem[]; truncated: boolean;
+  names: FlowNames };
+type FlowLogRawUsage = {                     // FlowLogSource.raw (admin) and the records status (viewer, no bucket)
+  day: string | null; stored_today: number; dropped_today: number; stored_total: number; dropped_total: number;
+  too_old_total: number; errors_total: number; first_stored_at: string | null; last_stored_at: string | null;
+  approx_bytes: number | null; budget: number;                    // aws_flowlogs_raw_max_records_day (0 = unlimited)
+  over_budget: boolean };                                         // dropped_today > 0 (today's counters are 0 on a new UTC day)
+type FlowRecordsStatus = {
+  mode: "hypertable" | "partitioned" | "table" | null;          // null: bootstrap did not run (database error)
+  retention_h: number; compress_after_h: number | null;          // null outside TimescaleDB
+  compression: boolean | null; table_bytes: number | null; uncompressed_bytes: number | null;
+  measured_row_bytes: number | null; oldest_record_at: string | null; boundary: string;   // now − retention
+  sources: (FlowRecordsSource & { usage: FlowLogRawUsage })[] };
+type FlowLogVolumeEstimate = {                // FlowLogTestResult.detected.estimate
+  records_per_day: number; basis: "s3_sample" | "cwl_window"; approximate: true; partial: boolean;
+  lower_bound: boolean; measured: { partition?: string; objects_per_hour?: number; records_per_object?: number;
+                                    window_s?: number; events?: number };
+  row_bytes: { plain: number; timescale: number }; retention_h: number;
+  storage_bytes: { plain: number; plain_max: number; timescale: number };   // plain_max: before a day partition drops
+  mode: "hypertable" | "partitioned" | "table" | null;
+  budget: number; over_budget_per_day: number };           // records a day the current budget would not store
+```
+
+### [search] Endpoints
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/flows/cloud/filter` | `filter` (≤ `aws_flowlogs_filter_max_chars`) | `FilterInfo`; `422 filter_invalid`. Parses and resolves names; runs no records query |
+| `GET /api/flows/cloud/records` | `filter` (may be empty), `since`, `until` (**both required**), `action` (`all` default here · `accept` · `reject`), `symmetric` (`false` default: `true` = the filter or its mirror, requests and replies), `order` (`desc` · `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor` | `FlowRecordPage`; `422`, `503` |
+| `GET /api/flows/cloud/records.csv` | as records without `order` (always `asc`), `limit`, `cursor` | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-records-<since>-<until>.csv"`; ≤ `aws_flowlogs_export_direct_max_rows` rows, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_records.export` (`direct`) |
+| `GET /api/flows/cloud/rr` | `filter` (must be `rr.eligible`, else `422 validation_error` `loc ["query","filter"]` "narrow the filter to one port or one conversation"), `since`, `until` (required), `bucket_s` (optional), `orientation` (`auto` default · `in` · `out`) | `RrSeries`; `503` |
+| `GET /api/flows/cloud/suggest` | `field` (`any` default, `fields`, or a `FilterField`), `q` (≤ 128, prefix; may be empty), `limit` (1–100, default 20) | `FlowSuggest` (under `aws_flowlogs_suggest_timeout_ms`; a timeout → what the inventory gave, `truncated: true`) |
+| `GET /api/flows/cloud/records/status` | — | `FlowRecordsStatus` |
+
+**Existing endpoints, additive parameter `filter`** (`scope=cloud`): `GET /api/flows/top/talkers`,
+`/top/applications`, `/top/conversations`, `/series`, and `GET /api/flows/cloud/breakdown`. Without `filter` (or
+with an empty one) the answers are byte-identical to § 1.10.0 part 2. With `filter`:
+- `FilterInfo.coarse` non-null → served from the summaries with those parameters (same rules and ranges as today),
+  plus `"filter": FilterInfo`;
+- otherwise served from the records: same shape with `source: "records"`, plus `FlowRecordsMeta` fields and
+  `"filter": FilterInfo`; the range is clipped to the retention; `other_bytes` exact; talkers / applications /
+  conversations / breakdown count `counted` records (each flow once per VPC); the series: `in` = sent by the ENI
+  (egress + unknown direction), `out` = received by the ENI (ingress); `bucket_s ≥ 600` when the records use
+  10-minute windows.
+
+**Operations (additive):** kind `export.flow_records_csv` — `POST /api/operations` `{"kind":
+"export.flow_records_csv", "params": {"filter", "since", "until", "action", "symmetric"}}`; `POST
+/api/operations/estimate` → `ExportEstimate` (`rows` = a count bounded by `direct_max + 1` under the search timeout;
+`null` on a timeout); `OperationLimits.exports.direct_max_rows` gains `"export.flow_records_csv"`. Same file, columns
+and name as the direct CSV, complete up to `aws_flowlogs_export_max_rows` (beyond: `counters.truncated = true` and the
+file's last line says so). Permission any role; feature `aws_flow_logs`.
+
+**Sources (admin, additive):** `FlowLogSource` gains `raw_store: boolean` and `raw: FlowLogRawUsage`;
+`FlowLogSourceIn.raw_store` (no Test needed: not part of `source_hash`); audited `aws_flowlog_source.raw_store_on` /
+`.raw_store_off`. `FlowLogStats.counters` is unchanged; `health_reasons` may hold `limit:aws_flowlogs_raw_max_records_day`
+and `raw_store_error`. `FlowLogTestResult.detected.estimate: FlowLogVolumeEstimate | null` (null when the Test did not
+reach `parse`). `GET /api/flows/cloud/status` `sources[]` gains `raw_store` (viewer).
+
+**Settings:** the `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_suggest_*`, `…_rr_*`, `…_export_*`,
+`…_test_estimate_pages` keys of data-model § [search] Settings keys (admin, `422` outside the range).
+**Preferences:** `flows_saved_filters: {name, expr}[]` (≤ 25; data-model). **Audit:** `aws_flowlog_source.raw_store_on|
+raw_store_off`, `flow_records.export`.
+
+**URL of the Flows page** (frontend contract, shareable): `/flows?scope=cloud&q=<filter>&range=15m|1h|6h|24h|7d|31d|custom&since=<ISO>&until=<ISO>&action=accept|reject|all&sym=1&rr=in|out&tab=top`
+(every parameter optional; `since` / `until` only with `range=custom`).
+
+Example `GET /api/flows/cloud/filter?filter=instance%20%3D%20web-1%20AND%20prt%20%3D%201` →
+`422 {"code": "filter_invalid", "message": "Unknown field 'prt'", "details": [{"code": "unknown_field", "message":
+"Unknown field 'prt' (did you mean 'port'?)", "start": 21, "end": 24, "field": null, "expected": null, "suggestion":
+"port", "candidates": null, "hint": null, "setting": null}]}`.
+
+Example `GET /api/flows/cloud/records?filter=port%20%3D%203343%20AND%20instance%20%3D%20sql-node-2&since=2026-12-10T14:10:00Z&until=2026-12-10T14:11:00Z&symmetric=true&limit=2`:
+```json
+{"since": "2026-12-10T14:10:00Z", "until": "2026-12-10T14:11:00Z", "records_since": "2026-12-10T14:10:00Z",
+ "clipped": false, "retention_h": 72, "order": "desc", "has_more": false, "next_cursor": null, "names": "inventory",
+ "degraded": [],
+ "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
+ "filter": {"expr": "port = 3343 AND instance = sql-node-2", "normalized": "port = 3343 AND instance = sql-node-2",
+   "empty": false, "coarse": null,
+   "conjuncts": [{"start": 0, "end": 11, "simple": true, "negated": false, "field": "port", "op": "=", "values": ["3343"], "labels": [null]},
+                 {"start": 16, "end": 37, "simple": true, "negated": false, "field": "instance", "op": "=", "values": ["sql-node-2"], "labels": ["sql-node-2"]}],
+   "rr": {"eligible": true, "kind": "port", "port": 3343, "protocol": null, "reason": null},
+   "warnings": [], "resolved": [{"start": 27, "end": 37, "field": "instance", "value": "sql-node-2", "ids": ["i-0123456789abcdef0"], "label": "sql-node-2"}]},
+ "items": [
+  {"id": "48211907", "start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:11:00Z", "source_id": 3,
+   "source_name": "central-logs", "account_id": "123456789010", "region": "eu-west-1",
+   "vpc_id": "vpc-0a1b2c3d4e5f67890", "subnet_id": "subnet-0123456789abcdef0", "eni_id": "eni-0aaaaaaaaaaaaaaaa",
+   "instance_id": "i-0123456789abcdef0", "eni_name": null, "instance_name": "sql-node-2", "subnet_name": "db-a",
+   "vpc_name": "prod", "src_ip": "10.0.2.40", "src_port": 3343, "src_name": "sql-node-2", "dst_ip": "10.20.0.5",
+   "dst_port": 3343, "dst_name": null, "protocol": 17, "protocol_name": "udp", "action": "accept",
+   "direction": "out", "flow_direction": "egress", "tcp_flags": null, "tcp_flag_names": [], "pkt_src_ip": "10.0.2.40",
+   "pkt_dst_ip": "10.20.0.5", "packets": 37, "bytes": 3108, "log_status": "ok", "counted": true},
+  {"id": "48211906", "start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:11:00Z", "source_id": 3,
+   "source_name": "central-logs", "account_id": "123456789010", "region": "eu-west-1",
+   "vpc_id": "vpc-0a1b2c3d4e5f67890", "subnet_id": "subnet-0123456789abcdef0", "eni_id": "eni-0aaaaaaaaaaaaaaaa",
+   "instance_id": "i-0123456789abcdef0", "eni_name": null, "instance_name": "sql-node-2", "subnet_name": "db-a",
+   "vpc_name": "prod", "src_ip": "10.20.0.5", "src_port": 3343, "src_name": null, "dst_ip": "10.0.2.40",
+   "dst_port": 3343, "dst_name": "sql-node-2", "protocol": 17, "protocol_name": "udp", "action": "accept",
+   "direction": "in", "flow_direction": "ingress", "tcp_flags": null, "tcp_flag_names": [], "pkt_src_ip": "10.20.0.5",
+   "pkt_dst_ip": "10.0.2.40", "packets": 60, "bytes": 5040, "log_status": "ok", "counted": true}]}
+```
+
+Example `GET /api/flows/cloud/rr?filter=port%20%3D%203343%20AND%20instance%20%3D%20sql-node-2&since=2026-12-09T15:00:00Z&until=2026-12-10T15:00:00Z`
+(abridged: two of 1440 points):
+```json
+{"since": "2026-12-09T15:00:00Z", "until": "2026-12-10T15:00:00Z", "records_since": "2026-12-09T15:00:00Z",
+ "clipped": false, "retention_h": 72, "bucket_s": 60, "window_s": 60, "orientation": "in",
+ "orientation_source": "filter_port", "service": {"port": 3343, "protocol": 17}, "threshold_pct": 80,
+ "min_requests": 10, "tcp_flags": false, "pending_from": "2026-12-10T14:52:00Z",
+ "points": [
+  {"t": "2026-12-10T14:09:00Z", "req_packets": 60, "rep_packets": 60, "answered_packets": 60, "ratio": 1.0,
+   "req_rejected_packets": 0, "rep_rejected_packets": 0, "conversations": 1, "syn": null, "syn_ack": null,
+   "syn_unanswered": null, "state": "ok", "missing": null},
+  {"t": "2026-12-10T14:10:00Z", "req_packets": 60, "rep_packets": 37, "answered_packets": 37, "ratio": 0.617,
+   "req_rejected_packets": 0, "rep_rejected_packets": 0, "conversations": 1, "syn": null, "syn_ack": null,
+   "syn_unanswered": null, "state": "red", "missing": null}],
+ "spans": [{"start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:25:00Z", "state": "red", "req_packets": 900,
+            "rep_packets": 560, "answered_packets": 560, "ratio": 0.622, "pct": 62,
+            "records": {"filter": "port = 3343 AND instance = sql-node-2", "since": "2026-12-10T14:10:00Z",
+                        "until": "2026-12-10T14:25:00Z", "symmetric": true, "action": "all"}}],
+ "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
+ "filter": {"…": "as above"}, "names": "inventory", "degraded": []}
+```
+
+Example `GET /api/flows/cloud/suggest?q=web` →
+```json
+{"field": "any", "truncated": false, "names": "inventory", "items": [
+ {"field": "instance", "value": "i-0aaaaaaaaaaaaaaa1", "label": "web-1", "kind": "instance", "id": "i-0aaaaaaaaaaaaaaa1", "detail": "10.0.1.10 · subnet web-a · eu-west-1", "match": "name"},
+ {"field": "instance", "value": "i-0aaaaaaaaaaaaaaa2", "label": "web-2", "kind": "instance", "id": "i-0aaaaaaaaaaaaaaa2", "detail": "10.0.1.11 · subnet web-a · eu-west-1", "match": "name"},
+ {"field": "subnet", "value": "subnet-0123456789abcdef1", "label": "web-a", "kind": "subnet", "id": "subnet-0123456789abcdef1", "detail": "10.0.1.0/24 · vpc prod", "match": "name"}]}
+```
+A chosen item becomes the chip `instance = i-0aaaaaaaaaaaaaaa1` shown as "web-1" (ids are unambiguous; the typed text
+`instance = web-1` works as well).

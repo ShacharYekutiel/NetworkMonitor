@@ -534,5 +534,6 @@ async def test_status_provider_lists_tools(rt: Any, admin: httpx.AsyncClient, as
     parts = [await p(1) for p in rt.assistant.status_providers]
     part = next(p for p in parts if "tools" in p)
     tools_ = {t["name"]: t for t in part["tools"]}
-    assert len(tools_) == 27 and tools_["search_syslog"]["reason"] == "feature_off:syslog"
+    # [idea-S6] + 4 tools (AWS inventory / infra), listed whether offered or not
+    assert len(tools_) == 31 and tools_["search_syslog"]["reason"] == "feature_off:syslog"
     assert part["running_message_id"] is None

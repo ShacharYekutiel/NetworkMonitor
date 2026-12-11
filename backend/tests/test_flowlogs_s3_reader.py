@@ -551,3 +551,40 @@ async def test_deleted_or_disabled_source_leaves_the_connection_chains(
     assert f"flowlog:{sid2}" in await consumers()
     await feats(admin, aws_flow_logs=False)
     assert not [c for c in await consumers() if c.startswith("flowlog:")]
+
+
+async def test_hourly_detected_right_after_midnight_utc(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """Right after midnight UTC today's day partition is still empty and the newest objects sit
+    in yesterday's: the hourly layout is still detected (CI 12bde4be failed at 00:12 UTC)."""
+    from datetime import UTC, datetime
+
+    real = datetime.now(UTC)
+    midnight = (real + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+    offset = int((midnight - real).total_seconds())
+    mock = fl_env["mock"]
+    rt.clock.set_offset(offset)
+    mock.state.config["clock_offset_s"] = offset  # the AWS stub's clock moves with ours (SigV4)
+    try:
+        t = rt.clock.now() - timedelta(minutes=20)  # 23:45 of the previous UTC day
+        assert t.date() != rt.clock.now().date()
+        ts = int(t.timestamp())
+        vpc, sub = "vpc-0a1b2c3d4e5f67890", "subnet-0123456789abcdef0"
+        lines = [
+            build.v5(vpc, sub, A, "10.0.1.10", "10.0.2.20", 51000, 443, 1500, ts, ts + 60, "egress")
+        ]
+        put(
+            mock,
+            build.key("central/", ACCT, REGION, FL, t, hive=True, hourly=True),
+            build.obj(lines, build.CUSTOM_V5),
+        )
+        sid = await insert_source(rt)
+        out = await poll(rt, sid)
+        assert out["ok"], out
+        src = await source(rt, sid)
+        assert src["detected"]["layout"] == "hive"
+        assert src["detected"]["hourly"] is True
+    finally:
+        rt.clock.set_offset(0)
+        mock.state.config["clock_offset_s"] = 0

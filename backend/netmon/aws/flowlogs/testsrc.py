@@ -19,6 +19,7 @@ from netmon.aws import transport as tp
 from netmon.aws.errors import AssistantError, network_hints
 from netmon.aws.flowlogs import fields as flf
 from netmon.aws.flowlogs import layout as lay
+from netmon.aws.flowlogs import rawstore
 from netmon.aws.flowlogs import sources as srcs
 from netmon.aws.flowlogs.client import AwsCaller
 from netmon.aws.flowlogs.ec2api import Ec2Api, level_of
@@ -123,6 +124,9 @@ class Run:
         self.warnings: list[str] = []
         self.error: dict[str, Any] | None = None
         self.detected: dict[str, Any] = {}
+        self.parsed = False  # [1.10.0 search] the parse step passed
+        self.sample_lines = 0  # data lines of the sample (records, NODATA / SKIPDATA, errors)
+        self.ipv6_share = 0.0
 
     def ok(self, name: str, hop: int | None, detail: str, t0: float, **kw: Any) -> dict[str, Any]:
         st = awstest.step(name, hop, True, detail, t0, None, kw.get("hints"))
@@ -223,6 +227,7 @@ def _result(run: Run, identity: Any, hop_identity: Any) -> dict[str, Any]:
         "newest_object_key_time": None,
         "newest_record_end": None,
         "sample": None,
+        "estimate": None,  # [1.10.0 search] FlowLogVolumeEstimate once `parse` passed
         **run.detected,
     }
     return {
@@ -368,6 +373,7 @@ async def _s3(
             )
             pairs += [(a, r) for r in regs]
         newest = None
+        newest_page: tuple[str, list[Any]] = ("", [])
         hourly = src.get("hourly")
         for a, r in pairs[:5]:
             for t in reversed(lay.partition_times(now, int(src["lookback_h"]) + 24, False)):
@@ -379,6 +385,7 @@ async def _s3(
                     o, i = max(infos, key=lambda x: (x[1].key_time, x[0].key))
                     if newest is None or i.key_time > newest[1].key_time:
                         newest = (o, i)
+                        newest_page = (day, [x[1] for x in infos])
                     hourly = i.hourly if hourly is None else hourly
                     break
     except AssistantError as err:
@@ -461,6 +468,30 @@ async def _s3(
     header = parse_header(lines[0]) if lines else []
     run.detected.update(fields=header, field_source="header")
     _parse_step(run, src, header, lines[1:], hop, now, "header", obj_flow_log=info.flow_log_id)
+    if run.parsed:  # [1.10.0 search] the volume estimate from what was read
+        part, page_infos = newest_page
+        per_hour = sum(
+            1
+            for i in page_infos
+            if info.key_time - timedelta(hours=1) < i.key_time <= info.key_time
+        )
+        per_object = rawstore.s3_records_per_object(
+            run.sample_lines, int(obj.size), min(len(raw), int(obj.size))
+        )
+        run.detected["estimate"] = rawstore.estimate(
+            records_per_day=per_object * max(1, per_hour) * 24,
+            basis="s3_sample",
+            fields=header,
+            cfg=_cfg(rt),
+            mode=getattr(rt, "flow_records_mode", None),
+            partial=len(pairs) > 1,
+            measured={
+                "partition": part,
+                "objects_per_hour": max(1, per_hour),
+                "records_per_object": per_object,
+            },
+            ipv6_share=run.ipv6_share,
+        )
 
 
 async def _cwl(
@@ -539,6 +570,47 @@ async def _cwl(
     fields, how = field_list(src, run.detected)
     run.detected.update(fields=fields, field_source=how)
     _parse_step(run, src, fields, [e.message for e in events], hop, now, how)
+    if run.parsed:  # [1.10.0 search] one bounded FilterLogEvents window for the estimate
+        run.detected["estimate"] = await _cwl_estimate(rt, api, now, fields, run.ipv6_share)
+
+
+def _cfg(rt: Any) -> dict[str, Any]:
+    return rt.flowlogs.cfg if getattr(rt, "flowlogs", None) is not None else {}
+
+
+async def _cwl_estimate(
+    rt: Any, api: LogsApi, now: datetime, fields: list[str], ipv6_share: float
+) -> dict[str, Any] | None:
+    """Events of `[now − 15 min, now − 10 min)` (delivery lag) × 288, paged up to
+    `aws_flowlogs_test_estimate_pages`; the cap reached → a lower bound ("at least")."""
+    from netmon.aws.flowlogs import settings as fls
+
+    cfg = _cfg(rt)
+    end = int(now.timestamp() * 1000) - 600_000
+    start = end - 300_000
+    max_pages = fls.num(cfg, "aws_flowlogs_test_estimate_pages")
+    events = 0
+    token = None
+    pages = 0
+    try:
+        while True:
+            evs, token = await api.page(start, end - 1, token)
+            pages += 1
+            events += sum(1 for e in evs if start <= e.timestamp < end)
+            if not token or pages >= max_pages:
+                break
+    except AssistantError:
+        return None
+    return rawstore.estimate(
+        records_per_day=events * 288,
+        basis="cwl_window",
+        fields=fields,
+        cfg=cfg,
+        mode=getattr(rt, "flow_records_mode", None),
+        lower_bound=bool(token),
+        measured={"window_s": 300, "events": events},
+        ipv6_share=ipv6_share,
+    )
 
 
 def _parse_step(
@@ -578,10 +650,14 @@ def _parse_step(
     }
     newest = None
     counts: dict[int, int] = {}
+    n6 = 0
+    # every data line of the read counts for the volume estimate (the sample stops at 5000)
+    run.sample_lines = sum(1 for ln in lines[SAMPLE_LINES:] if ln.strip())
     for ln in lines[:SAMPLE_LINES]:
         if not ln.strip():
             continue
         sample["lines"] += 1
+        run.sample_lines += 1
         counts[len(ln.split())] = counts.get(len(ln.split()), 0) + 1
         r = parser.parse(ln)
         if r == PARSE_ERRORS:
@@ -592,6 +668,7 @@ def _parse_step(
             sample["skipdata"] += 1
         elif not isinstance(r, str):
             sample["records"] += 1
+            n6 += ":" in r.src
             sample["reject" if r.action == "reject" else "accept"] += 1
             for k, val in (("enis", r.eni), ("vpcs", r.vpc), ("subnets", r.subnet)):
                 if val:
@@ -599,6 +676,7 @@ def _parse_step(
             newest = r.end if newest is None or r.end > newest else newest
     for k in ("enis", "vpcs", "subnets"):
         sample[k] = sorted(sample[k])[:50]
+    run.ipv6_share = n6 / sample["records"] if sample["records"] else 0.0
     run.detected["sample"] = sample
     if newest is not None:
         run.detected["newest_record_end"] = iso(datetime.fromtimestamp(newest, UTC))
@@ -641,3 +719,4 @@ def _parse_step(
         t0,
         hints=hints,
     )
+    run.parsed = True

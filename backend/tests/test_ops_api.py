@@ -405,6 +405,7 @@ async def test_limits(admin: httpx.AsyncClient, viewer: httpx.AsyncClient) -> No
     assert a["exports"]["direct_max_rows"] == {
         "export.audit_csv": 100000,
         "export.assistant_table": 5000,
+        "export.flow_records_csv": 100000,  # [1.10.0 search]
     }
     assert a["exports"]["direct_max_devices"] == {"export.config_zip": 2000}
     assert a["exports"]["retention_hours"] == 72

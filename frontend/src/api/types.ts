@@ -421,6 +421,8 @@ type ConnectionProfileBase = {
   usage: ProfileUsageCounts;
   created_at: string;
   updated_at: string;
+  /** [idea-S9] present only when the profile signs in with a shared account (winrm/ldap/psrp/db) */
+  account_id?: number;
 };
 export type ConnectionProfile =
   | (ConnectionProfileBase & { kind: 'snmp'; credentials: SnmpCredentials })

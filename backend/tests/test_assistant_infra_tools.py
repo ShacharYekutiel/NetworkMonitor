@@ -1,0 +1,242 @@
+"""[idea-S6] The assistant's read-only tools over the AWS inventory and the infrastructure areas
+(netmon.assistant.tools_infra): each offered only while the assistant and its own feature are ON;
+"which instances were added to VPC prod this week"; the changes the inventory recorded; the
+vCenter VMs; a device's infrastructure status; names written by others marked untrusted."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import text
+
+from netmon.assistant import tools
+from tests.conftest import make_device, requires_db
+from tests.test_3b_tools import ALL_ON, call, gate
+
+pytestmark = requires_db
+A = "111122223333"
+ON = {**ALL_ON, "aws_inventory": True, "infra_virtualization": True, "infra_servers": True}
+
+
+async def _aws(rt: Any) -> None:
+    now = rt.clock.now()
+    async with rt.sessionmaker() as s:
+        for t in ("aws_resource_changes", "aws_ip_index", "aws_resources", "aws_accounts"):
+            await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608 - not in the TRUNCATE list
+        await s.execute(
+            text(
+                "INSERT INTO aws_accounts (account_id, name, regions) VALUES (:a, 'Prod', "
+                "'{eu-west-1}')"
+            ),  # fmt: skip
+            {"a": A},
+        )
+        for t, rid, vpc, name, age_days, deleted in (
+            ("vpc", "vpc-1", "vpc-1", "prod", 90, None),
+            ("vpc", "vpc-2", "vpc-2", "dev", 90, None),
+            ("instance", "i-new", "vpc-1", "web-3", 2, None),
+            ("instance", "i-old", "vpc-1", "web-1", 60, None),
+            ("instance", "i-dev", "vpc-2", "dev-1", 1, None),
+            ("instance", "i-gone", "vpc-1", "web-0", 3, now),
+        ):
+            await s.execute(
+                text(
+                    "INSERT INTO aws_resources (account_id, region, type, resource_id, vpc_id, "
+                    "name, first_seen, deleted_at) VALUES (:a, 'eu-west-1', :t, :r, :v, :n, "
+                    ":fs, :del)"
+                ),
+                {
+                    "a": A,
+                    "t": t,
+                    "r": rid,
+                    "v": vpc,
+                    "n": name,
+                    "fs": now - timedelta(days=age_days),
+                    "del": deleted,
+                },  # fmt: skip
+            )
+        for kind, rid, days, change in (
+            ("created", "i-new", 2, {}),
+            ("updated", "i-old", 1, {"state": ["running", "stopped"], "tags": [{}, {}]}),
+            ("deleted", "i-gone", 0, {}),
+            ("created", "i-ancient", 40, {}),
+        ):
+            await s.execute(
+                text(
+                    "INSERT INTO aws_resource_changes (time, refresh_id, account_id, region, "
+                    "type, resource_id, vpc_id, name, kind, change) VALUES (:t, 1, :a, "
+                    "'eu-west-1', 'instance', :r, 'vpc-1', :r, :k, CAST(:c AS jsonb))"
+                ),
+                {
+                    "t": now - timedelta(days=days),
+                    "a": A,
+                    "r": rid,
+                    "k": kind,
+                    "c": json.dumps(change),
+                },  # fmt: skip
+            )
+        await s.commit()
+
+
+MINE = {"list_cloud_resources", "list_cloud_changes", "list_infra_objects", "get_infra_status"}
+
+
+def _offered(features: dict[str, bool]) -> set[str]:
+    return {t.name for t in tools.available(tools.GateInfo(features=features))} & MINE
+
+
+async def test_gates() -> None:
+    assert _offered(ALL_ON) == set()
+    assert _offered(ON) == MINE
+    assert _offered({**ON, "assistant": False}) == set()
+    # one infra area is enough for the status tool; the VM tool needs virtualization
+    assert _offered({**ALL_ON, "infra_storage": True}) == {"get_infra_status"}
+    assert _offered({**ALL_ON, "aws_inventory": True}) == {
+        "list_cloud_resources",
+        "list_cloud_changes",
+    }
+
+
+async def test_added_to_a_vpc_this_week(rt: Any, clean: Any) -> None:
+    await _aws(rt)
+    week = (rt.clock.now() - timedelta(days=7)).isoformat()
+    args = {"vpc": "prod", "type": "instance", "added_since": week}
+    res = await call(rt, "list_cloud_resources", args, g=gate(**ON))
+    assert res.ok, res.envelope
+    items = res.envelope["data"]["items"]
+    assert [i["resource_id"] for i in items] == ["i-new"]  # not the old one, not dev, not deleted
+    assert items[0]["vpc_name"] == "prod" and items[0]["name"] == "web-3"
+    assert "name" in res.envelope["untrusted_fields"]
+    # by VPC id, deleted ones included on request
+    args = {"vpc": "vpc-1", "type": "instance", "include_deleted": True}
+    res = await call(rt, "list_cloud_resources", args, g=gate(**ON))
+    assert {i["resource_id"] for i in res.envelope["data"]["items"]} == {"i-new", "i-old", "i-gone"}
+    # an unknown VPC / type
+    res = await call(rt, "list_cloud_resources", {"vpc": "nope"}, g=gate(**ON))
+    assert res.error == "not_found"
+    res = await call(rt, "list_cloud_resources", {"type": "bucket"}, g=gate(**ON))
+    assert res.error == "invalid_arguments"
+    # the feature OFF: not offered
+    res = await call(rt, "list_cloud_resources", {}, g=gate(**{**ON, "aws_inventory": False}))
+    assert res.error in ("feature_disabled", "unknown_tool")
+
+
+async def test_cloud_changes(rt: Any, clean: Any) -> None:
+    await _aws(rt)
+    res = await call(rt, "list_cloud_changes", {"vpc": "prod"}, g=gate(**ON))
+    assert res.ok, res.envelope
+    items = res.envelope["data"]["items"]
+    assert [(i["kind"], i["resource_id"]) for i in items] == [
+        ("deleted", "i-gone"),
+        ("updated", "i-old"),
+        ("created", "i-new"),
+    ]  # the default 7 days: not the 40-day-old one
+    assert items[1]["fields"] == ["state", "tags"]  # names only, never the values
+    assert "running" not in json.dumps(res.envelope)
+    month = (rt.clock.now() - timedelta(days=30)).isoformat()
+    res = await call(rt, "list_cloud_changes", {"kind": "created", "since": month}, g=gate(**ON))
+    assert [i["resource_id"] for i in res.envelope["data"]["items"]] == ["i-new"]
+    two = (rt.clock.now() - timedelta(days=60)).isoformat()
+    res = await call(rt, "list_cloud_changes", {"since": two}, g=gate(**ON))
+    assert res.error == "range_too_large"
+
+
+async def _vsphere(rt: Any, c: httpx.AsyncClient) -> int:
+    d = await make_device(c, name="vc01", host="vc01.example.test")
+    now = rt.clock.now()
+    async with rt.sessionmaker() as s:
+        b = (
+            await s.execute(
+                text(
+                    "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                    "template_source, resolved, resolved_digest) VALUES (:d, 'vmware_vcenter', "
+                    "1, 'builtin', '{}', repeat('a', 64)) RETURNING id"
+                ),
+                {"d": d["id"]},
+            )
+        ).scalar_one()
+        for ref, type_, name, attrs, cond in (
+            ("host-1", "host", "esx01", {"mgmt_ip": "10.0.0.5", "power": "poweredOn"}, {}),
+            ("vm-1", "vm", "sql01", {"ip": "10.0.2.20", "power": "poweredOn", "host_ref": "host-1",
+                                     "guest_os": "Windows Server 2022"}, {}),
+            ("vm-2", "vm", "web-1", {"power": "poweredOff", "host_ref": "host-1"},
+             {"power_off_unexpected": {"since": "x"}}),
+        ):  # fmt: skip
+            await s.execute(
+                text(
+                    "INSERT INTO infra_objects (binding_id, source_device_id, type, ref, name, "
+                    "attributes, conditions, first_seen, last_seen) VALUES (:b, :d, :t, :r, :n, "
+                    "CAST(:a AS jsonb), CAST(:c AS jsonb), :fs, :fs)"
+                ),
+                {
+                    "b": b,
+                    "d": d["id"],
+                    "t": type_,
+                    "r": ref,
+                    "n": name,
+                    "a": json.dumps(attrs),
+                    "c": json.dumps(cond),
+                    "fs": now,
+                },  # fmt: skip
+            )
+        await s.commit()
+    return int(d["id"])
+
+
+async def test_infra_objects(rt: Any, admin: httpx.AsyncClient) -> None:
+    await _vsphere(rt, admin)
+    res = await call(rt, "list_infra_objects", {}, g=gate(**ON))
+    assert res.ok, res.envelope
+    items = {i["name"]: i for i in res.envelope["data"]["items"]}
+    assert set(items) == {"sql01", "web-1"}
+    assert items["sql01"]["host"] == "esx01" and items["sql01"]["ip"] == "10.0.2.20"
+    assert items["sql01"]["guest_os"] == "Windows Server 2022"
+    res = await call(rt, "list_infra_objects", {"with_condition": True}, g=gate(**ON))
+    got = res.envelope["data"]["items"]
+    assert [i["name"] for i in got] == ["web-1"] and got[0]["conditions"] == [
+        "power_off_unexpected"
+    ]
+    res = await call(rt, "list_infra_objects", {"type": "host"}, g=gate(**ON))
+    assert [i["ip"] for i in res.envelope["data"]["items"]] == ["10.0.0.5"]
+
+
+async def test_infra_status(rt: Any, admin: httpx.AsyncClient) -> None:
+    d = await make_device(admin, name="SQL01", host="sql01.example.test")
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                "template_source, resolved, resolved_digest) VALUES (:d, 'windows_server', "
+                "2, 'builtin', '{}', repeat('b', 64))"
+            ),
+            {"d": d["id"]},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO infra_collection_state (device_id, source, state, last_attempt_at, "
+                "error_class, error, auth_failures) VALUES (:d, 'winrm', 'failed', now(), "
+                "'auth', 'Access is denied', 2)"
+            ),
+            {"d": d["id"]},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO infra_winrm_hosts (device_id, os_caption, privilege_state) "
+                "VALUES (:d, 'Microsoft Windows Server 2022', 'read_only')"
+            ),  # fmt: skip
+            {"d": d["id"]},
+        )
+        await s.commit()
+    res = await call(rt, "get_infra_status", {"device_id": d["id"]}, g=gate(**ON))
+    assert res.ok, res.envelope
+    data = res.envelope["data"]
+    assert data["bindings"][0]["template"] == "windows_server"
+    assert data["bindings"][0]["changed_since"] is True  # applied within the last 24 h
+    assert data["collection"][0]["state"] == "failed"
+    assert data["collection"][0]["auth_failures"] == 2
+    assert data["windows"]["privileges"] == "read_only"
+    assert "error" in res.envelope["untrusted_fields"]
+    res = await call(rt, "get_infra_status", {"device_id": 999999}, g=gate(**ON))
+    assert res.error == "not_found"

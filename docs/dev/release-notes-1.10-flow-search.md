@@ -1,0 +1,64 @@
+# 1.10.0 — VPC Flow Logs search: release-notes draft
+
+> Draft text for `docs/release-notes-1.10.md` (merged there when milestone C lands). Design: architecture.md
+> § 15.2.21–15.2.33; API: api.md § 1.10.0 search; data model: data-model.md § 1.10.0 search. Milestones:
+> A record store, B search, C requests vs replies.
+
+## English
+
+### Search VPC Flow Logs (feature `aws_flow_logs`, OFF by default; record storage OFF by default per source)
+
+Search flow logs inside NetworkMonitor by names, IP, port and direction, and get the answer in seconds: no CloudWatch
+query, no ENI-id hunting, no per-scan cost. Every search runs on NetworkMonitor's own database; nothing is sent to AWS.
+
+- **Record storage per source.** In *Settings → AWS → VPC Flow Logs*, a source can keep every flow-log record as AWS
+  wrote it (*Store records for search*, OFF by default). The source **Test** estimates the volume before you turn it
+  on (records a day and the space at the retention). The source card shows the records stored today, the space they
+  take and a warning when the daily budget is reached. Settings, each with its reason: retention (72 h), daily record
+  budget per source (unlimited), compress after (6 h, TimescaleDB only: 8–15× smaller). The per-minute summaries keep
+  working exactly as before, whatever the budget.
+- **One search bar** above the Flows page (AWS scope) that applies to the whole page: the chart, top talkers,
+  applications, conversations, the breakdown and the new **records table** (one row per AWS record; an address shows
+  its instance name when known: `10.0.1.10 (web-1)`). Build a filter by picking a field and typing (autocomplete from
+  the inventory: `web` → web-1, web-2, Subnet web-a), by clicking any value in a table (Alt-click excludes it), or by
+  typing an expression with AND, OR, NOT and parentheses — an error is marked exactly where it is. Examples:
+  `instance = web-1`, `dst_ip = 10.0.3.15 AND dst_port = 5432`, `dst_port IN (22, 3389) AND NOT src_ip = 10.0.0.0/8`.
+- **Save and share:** filters saved by name; the filter is in the page URL (send the link, a colleague sees the same);
+  CSV export (direct, or in the background for large results).
+- **Requests vs replies.** When the filter narrows to one port or one conversation, a chart shows the requests and the
+  replies over time; a window with requests and no or far fewer replies is red: "received 900 packets, sent 560
+  replies (62%)". Click it to open the records of those minutes. With TCP flags in the format, connection attempts
+  (SYN) without SYN-ACK are shown too. The red threshold is a setting (80 %).
+- **Honest limits, on the page:** AWS counts packets per 1- or 10-minute window (not single packets; 1-minute windows
+  recommended); no content; the cloud side only; AWS delivers with a few minutes' lag; NODATA / SKIPDATA windows are
+  shown as missing data; records older than the retention can be filtered only by account, region, VPC, subnet, ENI,
+  source and ACCEPT / REJECT (from the summaries), and the page marks that boundary; names need the AWS inventory.
+- **Upgrade:** migration `0048` adds the record table (empty) and the per-source switch (OFF). Nothing changes until
+  you turn storage on for a source.
+
+## עברית
+
+### חיפוש ביומני הזרימה של VPC (התכונה `aws_flow_logs` כבויה כברירת מחדל; שמירת רשומות כבויה כברירת מחדל בכל מקור)
+
+מחפשים ביומני הזרימה בתוך NetworkMonitor לפי שמות, IP, פורט וכיוון, ומקבלים תשובה בתוך שניות: בלי שאילתות
+CloudWatch, בלי לחפש מזהי ENI ובלי עלות לכל סריקה. כל חיפוש רץ על מסד הנתונים של NetworkMonitor; דבר אינו נשלח ל-AWS.
+
+- **שמירת רשומות לכל מקור.** ב*הגדרות ← AWS ← יומני זרימה של VPC* אפשר לשמור כל רשומה כפי ש-AWS כתב אותה
+  (*שמירת רשומות לחיפוש*, כבוי כברירת מחדל). **בדיקת** המקור מעריכה את הנפח לפני ההפעלה (רשומות ביום והנפח בזמן
+  השמירה). כרטיס המקור מציג כמה רשומות נשמרו היום, כמה מקום הן תופסות ואזהרה כשהתקציב היומי נוצל. הגדרות, כל אחת עם
+  הסיבה שלה: זמן שמירה (72 שעות), תקציב רשומות יומי לכל מקור (ללא הגבלה), דחיסה אחרי (6 שעות, TimescaleDB בלבד:
+  קטן פי 8–15). הסיכומים לפי דקה ממשיכים לעבוד בדיוק כמו קודם, בכל תקציב.
+- **שורת חיפוש אחת** מעל דף התעבורה (תחום AWS) שחלה על כל הדף: הגרף, המדברים המובילים, היישומים, השיחות, הפילוח
+  ו**טבלת הרשומות** החדשה (שורה לכל רשומת AWS; ליד כתובת מופיע שם המכונה כשהוא ידוע: `10.0.1.10 (web-1)`). בונים
+  סינון בבחירת שדה והקלדה (השלמה אוטומטית מהמלאי: `web` ← web-1, web-2, Subnet web-a), בלחיצה על ערך בטבלה (Alt+לחיצה
+  מחריגה אותו), או בהקלדת ביטוי עם AND, OR, NOT וסוגריים — שגיאה מסומנת בדיוק במקומה.
+- **שמירה ושיתוף:** סינונים נשמרים בשם; הסינון נמצא בכתובת הדף (שולחים קישור, והעמית רואה אותו דבר); ייצוא ל-CSV
+  (ישיר, או ברקע לתוצאות גדולות).
+- **בקשות מול תשובות.** כשהסינון מצטמצם לפורט אחד או לשיחה אחת, גרף מציג בקשות ותשובות לאורך הזמן; חלון עם בקשות
+  וללא תשובות, או עם הרבה פחות תשובות, מסומן באדום: „התקבלו 900 מנות, נשלחו 560 תשובות (62%)”. לחיצה פותחת את
+  הרשומות של אותן דקות. כשבפורמט יש דגלי TCP מוצגים גם ניסיונות התחברות (SYN) ללא SYN-ACK. סף האדום הוא הגדרה (80%).
+- **מגבלות גלויות בדף:** AWS סופר מנות בחלונות של דקה או 10 דקות (לא מנות בודדות; מומלץ חלון של דקה); אין תוכן; צד
+  הענן בלבד; AWS מוסר באיחור של כמה דקות; חלונות NODATA / SKIPDATA מוצגים כנתונים חסרים; לפני זמן השמירה אפשר לסנן
+  רק לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT / REJECT (מהסיכומים), והדף מסמן את הגבול; שמות דורשים את מלאי AWS.
+- **שדרוג:** ההגירה `0048` מוסיפה את טבלת הרשומות (ריקה) ואת המתג לכל מקור (כבוי). דבר אינו משתנה עד שמפעילים שמירה
+  במקור.

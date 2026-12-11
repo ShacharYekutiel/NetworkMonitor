@@ -70,6 +70,7 @@ class SourceIn(BaseModel):
     cwl_safety_s: int | None = None
     cwl_tail_s: int | None = None
     cwl_slice_s: int | None = None
+    raw_store: bool | None = None  # [1.10.0 search] not part of source_hash: no Test needed
     test_id: str | None = Field(default=None, max_length=64)
 
     def changes(self) -> dict[str, Any]:
@@ -95,6 +96,7 @@ class SourceIn(BaseModel):
                     "log_accounts",
                     "log_regions",
                     "flow_log_ids",
+                    "raw_store",
                 )
                 and v is None
             ):
@@ -135,8 +137,26 @@ async def _conn(session: Any, src: dict[str, Any]) -> dict[str, Any] | None:
     return await conns.resolve(session, src.get("connection_id"))
 
 
-async def _out(session: Any, row: dict[str, Any]) -> dict[str, Any]:
-    return srcs.out(row, await _conn(session, row))
+async def _raw_usage(rt: Any, session: Any) -> dict[int, dict[str, Any]]:
+    """[1.10.0 search] `FlowLogRawUsage` of every source (its share of the measured size)."""
+    from netmon.aws.flowlogs import rawstore
+
+    cfg = await _cfg(session)
+    rows = await srcs.list_rows(session)
+    now = now_utc()
+    table_bytes = rawstore.state_of(rt).usage.get("table_bytes")
+    share = rawstore.approx_bytes(rows, table_bytes, cfg, now)
+    return {
+        int(r["id"]): rawstore.usage_out(r.get("stats"), cfg, now, approx_bytes=share[r["id"]])
+        for r in rows
+    }
+
+
+async def _out(
+    session: Any, row: dict[str, Any], rt: Any, usage: dict[int, Any] | None = None
+) -> dict[str, Any]:
+    usage = usage if usage is not None else await _raw_usage(rt, session)
+    return srcs.out(row, await _conn(session, row), usage.get(int(row["id"])))
 
 
 def _hash(rt: Any, src: dict[str, Any], conn_row: dict[str, Any] | None) -> str:
@@ -227,8 +247,9 @@ def _svc(rt: Any) -> Any:
 
 # ---------------------------------------------------------------- CRUD
 @router.get("/api/aws/flowlogs/sources")
-async def list_sources(_: Admin, __: SessionUser, session: DB) -> dict:
-    return {"items": [await _out(session, r) for r in await srcs.list_rows(session)]}
+async def list_sources(_: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
+    usage = await _raw_usage(rt, session)
+    return {"items": [await _out(session, r, rt, usage) for r in await srcs.list_rows(session)]}
 
 
 @router.post("/api/aws/flowlogs/sources", status_code=201)
@@ -269,15 +290,17 @@ async def create_source(
         )
     row = await _row_or_404(session, sid)
     await audit.record(session, ctx, "aws_flowlog_source.create", _entity(row), _details(row))
+    if row.get("raw_store"):  # [1.10.0 search]
+        await audit.record(session, ctx, "aws_flowlog_source.raw_store_on", _entity(row))
     await session.commit()
     if (needs or used) and body.test_id:
         rt.aws.tests.consume(body.test_id)
-    return await _out(session, row)
+    return await _out(session, row, rt)
 
 
 @router.get("/api/aws/flowlogs/sources/{sid}")
-async def get_source(sid: int, _: Admin, __: SessionUser, session: DB) -> dict:
-    return await _out(session, await _row_or_404(session, sid))
+async def get_source(sid: int, _: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
+    return await _out(session, await _row_or_404(session, sid), rt)
 
 
 @router.patch("/api/aws/flowlogs/sources/{sid}")
@@ -333,7 +356,9 @@ async def patch_source(
             {"h": "ok" if src["enabled"] else "disabled", "id": sid},
         )
     names = sorted(
-        k for k in srcs.EDITABLE if k not in ("enabled",) and src.get(k) != before.get(k)
+        k
+        for k in srcs.EDITABLE
+        if k not in ("enabled", "raw_store") and src.get(k) != before.get(k)
     )
     after = await _row_or_404(session, sid)
     if names:
@@ -344,6 +369,13 @@ async def patch_source(
     if src["enabled"] != row["enabled"]:
         action = "aws_flowlog_source.enable" if src["enabled"] else "aws_flowlog_source.disable"
         await audit.record(session, ctx, action, _entity(after))
+    if bool(src.get("raw_store")) != bool(before.get("raw_store")):  # [1.10.0 search]
+        action = (
+            "aws_flowlog_source.raw_store_on"
+            if src.get("raw_store")
+            else "aws_flowlog_source.raw_store_off"
+        )
+        await audit.record(session, ctx, action, _entity(after))
     await session.commit()
     if (needs or used) and body.test_id:
         rt.aws.tests.consume(body.test_id)
@@ -353,7 +385,7 @@ async def patch_source(
     ) != before.get("access")
     if svc is not None and (reset_s3 or reset_cwl or not src["enabled"] or access_moved):
         svc.forget(sid)
-    return await _out(session, after)
+    return await _out(session, after, rt)
 
 
 @router.delete("/api/aws/flowlogs/sources/{sid}", status_code=204)
@@ -418,7 +450,7 @@ async def test_source(
     det = {
         k: v
         for k, v in result["detected"].items()
-        if k not in ("sample", "newest_object_key_time", "newest_record_end")
+        if k not in ("sample", "newest_object_key_time", "newest_record_end", "estimate")
     }
     det = {**((row or {}).get("detected") or {}), **det, "at": iso(now_utc())}
     last = {

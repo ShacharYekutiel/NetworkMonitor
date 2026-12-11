@@ -103,10 +103,14 @@ TABLES = (
     "user_sessions, "  # [premium] signed-in browsers (migration 0014)
     # [profiles] connection profiles (assignments also cascade with groups / devices)
     "connection_profile_assignments, connection_profiles, "
+    "credential_accounts, "  # [idea-S9] shared credential accounts
     "aws_connections, "  # [4] PR 4-0a (1.10.0)
+    # [1.10] the AWS inventory (a test leaving rows broke the next one in another order)
+    "aws_ip_index, aws_resource_changes, aws_resources, aws_accounts, "
     # [1.10.0] part 2: VPC flow logs
     "aws_flowlog_sources, aws_flowlog_objects, aws_flowlog_cwl_tail, aws_flow_interfaces, "
-    "aws_flow_addresses"
+    "aws_flow_addresses, "
+    "aws_flow_records"  # [1.10.0 search] the record store (hypertable / partitioned / table)
 )
 
 

@@ -76,3 +76,129 @@ def bomb(mb: int) -> bytes:
         for _ in range(mb):
             f.write(chunk)
     return buf.getvalue()
+
+
+# ------------------------------------------------- [1.10.0 search] requests vs replies
+UDP_PACKET_BYTES = 84  # one heartbeat datagram (the api.md example: 60 packets = 5040 bytes)
+
+
+def v5x(vpc: str, subnet: str, eni: str, src: str, dst: str, sport: int, dport: int, *,
+        start: int, end: int, direction: str, proto: int = 17, packets: int = 1,
+        nbytes: int | None = None, action: str = "ACCEPT", tcp_flags: int | None = None,
+        instance: str = "i-0123456789abcdef0", account: str = "123456789010") -> str:
+    """A CUSTOM_V5 record with every field chosen (v5 above fixes TCP, 1 packet, SYN)."""
+    nb = packets * UDP_PACKET_BYTES if nbytes is None else nbytes
+    flags = "-" if tcp_flags is None else str(tcp_flags)
+    return (f"5 {vpc} {subnet} {instance} {eni} {account} IPv4 {src} {dst} {sport} {dport} "
+            f"{src} {dst} {proto} {nb} {packets} {start} {end} {action} {flags} OK {direction} 1")
+
+
+def status_v5(vpc: str, subnet: str, eni: str, start: int, status: str = "NODATA",
+              account: str = "123456789010", seconds: int = 60) -> str:
+    """A CUSTOM_V5 NODATA / SKIPDATA line (24 fields; no addresses)."""
+    return (f"5 {vpc} {subnet} - {eni} {account} - - - - - - - - - - {start} "
+            f"{start + seconds} - - {status} - -")
+
+
+def heartbeat(eni: str, local: str, remote: str, port: int, proto: int, t0: int, minutes: int,
+              req_per_min: int, rep_per_min: list[int], *, vpc: str, subnet: str,
+              instance: str = "i-0123456789abcdef0", account: str = "123456789010",
+              nodata_at: tuple[int, ...] = (), skipdata_at: tuple[int, ...] = ()) -> list[str]:
+    """One minute per record pair at the local ENI: an ingress record `remote:port → local:port`
+    (`req_per_min` packets) and an egress reply `local:port → remote:port`
+    (`rep_per_min[m]` packets; 0 = no reply record). Minutes in `nodata_at` / `skipdata_at`
+    carry a NODATA / SKIPDATA line instead (AWS: no traffic / records skipped)."""
+    out: list[str] = []
+    for m in range(minutes):
+        t = t0 + 60 * m
+        if m in nodata_at or m in skipdata_at:
+            status = "NODATA" if m in nodata_at else "SKIPDATA"
+            out.append(status_v5(vpc, subnet, eni, t, status, account))
+            continue
+        common = dict(start=t, end=t + 59, proto=proto, instance=instance, account=account)
+        out.append(v5x(vpc, subnet, eni, remote, local, port, port, direction="ingress",
+                       packets=req_per_min, **common))
+        rep = rep_per_min[m]
+        if rep:
+            out.append(v5x(vpc, subnet, eni, local, remote, port, port, direction="egress",
+                           packets=rep, **common))
+    return out
+
+
+def tcp_handshake(eni: str, local: str, client: str, port: int, t0: int, minutes: int, *,
+                  vpc: str, subnet: str, unanswered: tuple[int, ...] = (), syn_packets: int = 3,
+                  instance: str = "i-0123456789abcdef0",
+                  account: str = "123456789010") -> list[str]:
+    """One TCP connection attempt per minute from `client:<50000+m>` to `local:port`: an ingress
+    SYN record (tcp-flags 2) and, except in the `unanswered` minutes, an egress SYN-ACK record
+    (tcp-flags 18)."""
+    out: list[str] = []
+    for m in range(minutes):
+        t = t0 + 60 * m
+        cport = 50000 + m
+        common = dict(start=t, end=t + 59, proto=6, instance=instance, account=account)
+        out.append(v5x(vpc, subnet, eni, client, local, cport, port, direction="ingress",
+                       packets=syn_packets, nbytes=60 * syn_packets, tcp_flags=2, **common))
+        if m not in unanswered:
+            out.append(v5x(vpc, subnet, eni, local, client, port, cport, direction="egress",
+                           packets=syn_packets, nbytes=60 * syn_packets, tcp_flags=18, **common))
+    return out
+
+
+SCENARIO_DEFAULTS: dict[str, dict] = {
+    # the scope doc's 3343 case: a cluster heartbeat UDP 3343 ↔ 3343, 60 / min both ways, except a
+    # 15-minute window with replies [37]*10 + [38]*5 (560 of 900); a NODATA and a SKIPDATA minute
+    "heartbeat_3343": {
+        "local": "10.0.2.40", "remote": "10.20.0.5", "port": 3343, "proto": 17,
+        "minutes": 120, "req_per_min": 60, "rep_per_min": 60, "red_at": 40,
+        "red_replies": [37] * 10 + [38] * 5, "nodata_at": [100], "skipdata_at": [101],
+    },
+    # TCP connection attempts to a local server, a window of SYN without SYN-ACK
+    "tcp_syn": {
+        "local": "10.0.2.40", "remote": "10.20.0.9", "port": 1433, "minutes": 30,
+        "unanswered_at": 10, "unanswered_n": 5, "syn_packets": 3, "nodata_at": [],
+        "skipdata_at": [],
+    },
+}
+
+
+def scenario(name: str, *, vpc: str, subnet: str, eni: str, end: int,
+             instance: str = "i-0123456789abcdef0", account: str = "123456789010",
+             **overrides: object) -> tuple[list[str], dict]:
+    """(lines, expect): the records of a named scenario ending at `end` (epoch s; minutes start at
+    `end − minutes × 60`, floored to the minute) and what the requests-vs-replies chart must show
+    (the red / unanswered window and its sums)."""
+    cfg = {**SCENARIO_DEFAULTS[name], **overrides}
+    minutes = int(cfg["minutes"])
+    t0 = (int(end) - minutes * 60) // 60 * 60
+    if name == "heartbeat_3343":
+        reps = [int(cfg["rep_per_min"])] * minutes
+        red = list(cfg["red_replies"])
+        at = int(cfg["red_at"])
+        for i, v in enumerate(red):
+            if at + i < minutes:
+                reps[at + i] = int(v)
+        lines = heartbeat(eni, cfg["local"], cfg["remote"], int(cfg["port"]), int(cfg["proto"]),
+                          t0, minutes, int(cfg["req_per_min"]), reps, vpc=vpc, subnet=subnet,
+                          instance=instance, account=account,
+                          nodata_at=tuple(cfg["nodata_at"]), skipdata_at=tuple(cfg["skipdata_at"]))
+        req = int(cfg["req_per_min"]) * len(red)
+        rep = sum(red)
+        expect = {"t0": t0, "red": {"start": t0 + 60 * at, "end": t0 + 60 * (at + len(red)),
+                                    "req_packets": req, "rep_packets": rep,
+                                    "pct": rep * 100 // req if req else 0},
+                  "nodata": [t0 + 60 * m for m in cfg["nodata_at"]],
+                  "skipdata": [t0 + 60 * m for m in cfg["skipdata_at"]]}
+        return lines, expect
+    if name == "tcp_syn":
+        at, n = int(cfg["unanswered_at"]), int(cfg["unanswered_n"])
+        lines = tcp_handshake(eni, cfg["local"], cfg["remote"], int(cfg["port"]), t0, minutes,
+                              vpc=vpc, subnet=subnet, unanswered=tuple(range(at, at + n)),
+                              syn_packets=int(cfg["syn_packets"]), instance=instance,
+                              account=account)
+        for m in cfg["nodata_at"]:
+            lines.append(status_v5(vpc, subnet, eni, t0 + 60 * int(m), "NODATA", account))
+        expect = {"t0": t0, "unanswered": {"start": t0 + 60 * at, "end": t0 + 60 * (at + n),
+                                           "syn_unanswered_per_bucket": 1}}
+        return lines, expect
+    raise ValueError(f"unknown scenario {name}")

@@ -7,6 +7,8 @@ import { ShareBar } from '../kit';
 import { Card, cx, Empty, ErrorBox, Loading } from '../ui';
 import { formatShortTime } from '../../lib/format';
 import { formatBits, formatBytes, formatCount, formatShare } from '../../lib/flows';
+import type { PickTerm } from '../../lib/flowFilter';
+import { FilterValue } from './FilterValue';
 
 /** A big number with its unit small after it (prototype .big). */
 export function BigStat({ label, text }: { label: string; text: string }) {
@@ -30,7 +32,14 @@ export function BigStat({ label, text }: { label: string; text: string }) {
  * Traffic over the range as flat bars (prototype "תעבורה": .bars, time left → right): the inbound
  * rate per bucket summed over every series, with five time labels under it.
  */
-export function TrafficBars({ series }: { series: FlowSeries }) {
+export function TrafficBars({
+  series,
+  boundary,
+}: {
+  series: FlowSeries;
+  /** [1.10.0 search] the record retention boundary (records basis): drawn on the time axis */
+  boundary?: { at: string; label: string } | null;
+}) {
   const { t } = useTranslation();
   const sums = new Map<string, number>();
   for (const x of series.series)
@@ -40,14 +49,29 @@ export function TrafficBars({ series }: { series: FlowSeries }) {
   const since = Date.parse(series.since);
   const until = Date.parse(series.until);
   const ticks = [0, 1, 2, 3, 4].map((i) => since + ((until - since) * i) / 4);
+  const b = boundary ? Date.parse(boundary.at) : NaN;
+  const bPct = b > since && b < until ? ((b - since) / (until - since)) * 100 : null;
   return (
     <div className="mt-5" data-testid="flows-bars">
       <div
-        className="flex h-[120px] items-end gap-[3px]"
+        // `relative` only with a boundary: the device scope's bars stay exactly as before
+        className={cx('flex h-[120px] items-end gap-[3px]', bPct !== null && 'relative')}
         dir="ltr"
         role="img"
         aria-label={t('flows.overTime')}
       >
+        {bPct !== null && boundary && (
+          <span
+            className="pointer-events-none absolute inset-y-0 z-10 border-s-2 border-dashed border-status-warning"
+            style={{ left: `${bPct}%` }}
+            data-testid="flows-boundary"
+            title={boundary.label}
+          >
+            <span className="absolute -top-1 start-1 whitespace-nowrap rounded bg-status-warning-soft px-1 text-[11px] text-status-warning">
+              {boundary.label}
+            </span>
+          </span>
+        )}
         {pts.map(([tm, v]) => (
           <i
             key={tm}
@@ -77,6 +101,7 @@ export function TopTable<I extends FlowTopItem = FlowTopItem>({
   kind,
   labelOf,
   extra,
+  pickOf,
 }: {
   top: Omit<FlowTop, 'items'> & { items: I[] };
   kind: 'talkers' | 'apps' | 'conversations';
@@ -84,6 +109,8 @@ export function TopTable<I extends FlowTopItem = FlowTopItem>({
   labelOf?: (x: I) => string;
   /** [1.10.0] a second line under the name (cloud: ENIs of a conversation) */
   extra?: (x: I) => React.ReactNode;
+  /** [1.10.0 search] the filter terms a click on the row's name adds (cloud scope) */
+  pickOf?: (x: I) => readonly PickTerm[] | null;
 }) {
   const { t } = useTranslation();
   const max = Math.max(1, ...top.items.map((x) => x.bytes));
@@ -103,7 +130,13 @@ export function TopTable<I extends FlowTopItem = FlowTopItem>({
               <div className="grid gap-1.5">
                 <span className="flex min-w-0 items-baseline gap-2">
                   <bdi dir="ltr" className="num min-w-0 truncate">
-                    {labelOf ? labelOf(x) : x.label}
+                    {pickOf ? (
+                      <FilterValue terms={pickOf(x)}>{labelOf ? labelOf(x) : x.label}</FilterValue>
+                    ) : labelOf ? (
+                      labelOf(x)
+                    ) : (
+                      x.label
+                    )}
                   </bdi>
                   {x.device_id ? (
                     <Link
@@ -153,6 +186,7 @@ export function TopCard<I extends FlowTopItem = FlowTopItem>({
   testId,
   labelOf,
   extra,
+  pickOf,
 }: {
   title: string;
   q: { isLoading: boolean; error: unknown; data?: Omit<FlowTop, 'items'> & { items: I[] } };
@@ -162,6 +196,7 @@ export function TopCard<I extends FlowTopItem = FlowTopItem>({
   testId: string;
   labelOf?: (x: I) => string;
   extra?: (x: I) => React.ReactNode;
+  pickOf?: (x: I) => readonly PickTerm[] | null;
 }) {
   const { t } = useTranslation();
   return (
@@ -172,7 +207,7 @@ export function TopCard<I extends FlowTopItem = FlowTopItem>({
         <ErrorBox error={q.error} />
         {q.data && !q.data.items.length && <Empty>{t('flows.noData')}</Empty>}
         {q.data && q.data.items.length > 0 && (
-          <TopTable top={q.data} kind={kind} labelOf={labelOf} extra={extra} />
+          <TopTable top={q.data} kind={kind} labelOf={labelOf} extra={extra} pickOf={pickOf} />
         )}
       </div>
     </Card>

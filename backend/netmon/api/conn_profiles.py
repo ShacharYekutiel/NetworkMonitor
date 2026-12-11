@@ -74,6 +74,44 @@ async def _check_policy(session: DB, kind: str, pending: Any) -> None:
         await check_policy(session, kind, pending)
 
 
+async def _expand_account(
+    session: DB, kind: str, raw: Any, p: ConnectionProfile | None
+) -> tuple[Any, int | None]:
+    """[idea-S9] `credentials.account_id`: the shared account's login in place of a typed one
+    (kinds winrm / ldap / psrp / db). Other kinds: unchanged (an `account_id` is refused)."""
+    from netmon.infra import accounts
+
+    if kind not in accounts.ACCOUNT_KINDS and not (isinstance(raw, dict) and "account_id" in raw):
+        return raw, None
+    stored = None
+    if p is not None:
+        from netmon.infra import credentials as cr
+
+        stored = cr.open_data(p.data, cr.profile_owner(p.id))[0]
+    return await accounts.expand(session, kind, raw, stored)
+
+
+async def _test_account(session: DB, kind: str, raw: Any) -> Any:
+    """[idea-S9] A test of unsaved values that name a shared account: its login, typed (the
+    stored-secret rules then see an entered secret, as when the user types it)."""
+    if not (isinstance(raw, dict) and raw.get("account_id") is not None):
+        if isinstance(raw, dict) and "account_id" in raw:
+            raw = {k: v for k, v in raw.items() if k != "account_id"}
+        return raw
+    from netmon.infra import accounts
+
+    return (await accounts.expand(session, kind, raw, None))[0]
+
+
+def _mark_account(kind: str, pending: Any, account_id: int | None) -> Any:
+    from netmon.infra import accounts
+
+    if kind not in accounts.ACCOUNT_KINDS or not isinstance(pending, dict):
+        return pending
+    accounts.check_auth(kind, pending, account_id)
+    return accounts.mark(pending, account_id)
+
+
 def _entity(p: Any) -> audit.Entity:
     return audit.entity("connection_profile", p.id, p.name)
 
@@ -157,10 +195,10 @@ async def create_profile(
 ) -> dict[str, Any]:
     sp = _check_kind(body.kind, ["body", "kind"], rt)
     await _unique_name(session, body.kind, body.name, None)
-    incoming = conn_profiles.validate_credentials(
-        body.kind, body.credentials, ("body", "credentials")
-    )
+    raw, account_id = await _expand_account(session, body.kind, body.credentials, None)
+    incoming = conn_profiles.validate_credentials(body.kind, raw, ("body", "credentials"))
     pending = sp.prepare(incoming, None, None, rt.secret_key, ("body", "credentials"))
+    pending = _mark_account(body.kind, pending, account_id)
     await _check_policy(session, body.kind, pending)  # [infra-S5] ntlm_disabled (db)
     p = ConnectionProfile(
         kind=body.kind,
@@ -212,10 +250,10 @@ async def patch_profile(
     if "description" in fields and body.description is not None:
         p.description = body.description
     if "credentials" in fields and body.credentials is not None:
-        incoming = conn_profiles.validate_credentials(
-            p.kind, body.credentials, ("body", "credentials")
-        )
+        raw, account_id = await _expand_account(session, p.kind, body.credentials, p)
+        incoming = conn_profiles.validate_credentials(p.kind, raw, ("body", "credentials"))
         pending = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
+        pending = _mark_account(p.kind, pending, account_id)
         await _check_policy(session, p.kind, pending)  # [infra-S5] ntlm_disabled (db)
         new = sp.store(pending, p.id)
         if p.kind == "snmp":
@@ -753,6 +791,7 @@ async def test_new_profile(
     `credentials` and with `device_id`: the device's effective winrm credential (its stored
     secret goes only to that device: the 1.8.1 rule)."""
     sp = _check_kind(body.kind, ["body", "kind"], rt)
+    body.credentials = await _test_account(session, body.kind, body.credentials)
     if body.kind == "db":  # [infra-S5] NL-1: the stored-secret gate, before any connection
         from netmon.infra.credentials import db_test_form
 
@@ -965,6 +1004,7 @@ async def test_profile(
 ) -> dict[str, Any]:
     p = await _get(session, profile_id)
     sp = _check_kind(p.kind, ["body", "kind"], rt)
+    body.credentials = await _test_account(session, p.kind, body.credentials)
     if sp.node_table:  # [infra-S2] the 1.8.1 stored-secret rule for node-table kinds
         await _check_node_secret_target(session, p, body)
     else:

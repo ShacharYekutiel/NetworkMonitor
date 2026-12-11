@@ -4795,6 +4795,28 @@ checked by format in the database and by the registry in the API.
   back to the default community (same rule as [1.4.2]); SSH devices using it are not eligible for config backup
   (`no_credentials`). Re-entering the secret in the profile repairs every device that uses it.
 
+## [idea-S9] `credential_accounts`
+
+Shared logins (migration `CRED-ACCOUNTS`, `0047_credential_accounts`; nothing else touched).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | integer identity | PK |
+| name | varchar(128) | NOT NULL; unique index `ux_credential_accounts_name (lower(name))` |
+| description | text | NOT NULL DEFAULT '' |
+| data | jsonb | NOT NULL: `{username, password_enc}`, sealed with the owner `credential_account:<id>` (the password encrypted only) |
+| created_at / updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+A profile of kind `winrm` / `ldap` / `psrp` / `db` that uses an account has `account_id` (clear) in its own
+`connection_profiles.data` **and a sealed copy** of the account's username / password in its own secret fields
+(owner `conn_profile:<id>`, as before). Every reader of profiles (collector handles, tests, AD import, an older
+release after a downgrade) therefore reads the profile unchanged; `PATCH /api/credential-accounts/{id}`
+refreshes the copies in the same transaction. No foreign key (the reference lives in JSONB): deleting an account
+in use is refused by the API (`account_in_use`, rows locked `FOR UPDATE` / `FOR SHARE` against a concurrent
+profile save). A manual copy to a group / device (`copy-from-profile`) copies the login, never `account_id`.
+`netmon secrets rekey` re-encrypts `credential_accounts.data`. Downgrade: refused while accounts exist unless
+`NETMON_FORCE_DOWNGRADE=1`; profiles keep their last login.
+
 ## [profiles] `connection_profile_assignments`
 One row per (node, kind) in mode `profile`.
 
@@ -9735,6 +9757,9 @@ Ported from the phase-4 data model of `phase4-0a` (`aws_flowlog_sources`, `aws_f
 `flow_exporters` changes P4-3), trimmed to 1.10.0; the plan's `aws_flow_paths`, `aws_flow_rejects`,
 `aws_flow_edges`, `aws_tgw_drops` are **not** created (architecture § 15.2.17). No new time-series table: flow-log
 records are stored in the phase-3 `flow_*_1m` tables and hourly objects (§ [3] Flow collector).
+**[1.10.0 search]** the opt-in record store `aws_flow_records` (§ [1.10.0 search] below) is the one time-series table
+added later; it also lengthens the retention of `aws_flow_interfaces` / `aws_flow_addresses` / cloud exporters to
+`max(flow_rollup_retention_days + 1 days, aws_flowlogs_raw_retention_hours + 24 h)`.
 
 ## [4] Enum changes (flow-log part)
 | Name | Values |
@@ -10021,3 +10046,206 @@ statement on `arn:aws:s3:::example-flow-logs` with `"s3:prefix": ["central/AWSLo
   stamped by another numbering is refused unchanged.
 - Upgrade 1.10.0-part-1 → part 2 with phase-3 flow data: device exporters, their rows and the flows views are
   unchanged (tested in both modes: `test_flowlogs_migration.py`, `test_3_flows.py`).
+
+# **[1.10.0 search]** VPC Flow Logs: record store, search, requests vs replies
+<a id="aws-flow-search-1-10"></a>
+
+Design: [architecture § 15.2.21–15.2.33](architecture.md#aws-flow-search-1-10). API:
+[api.md § 1.10.0 search](api.md#aws-flow-search-1-10). Owner scope: "Flow Logs search in 1.10.0" (rev 8). Everything
+here is behind `aws_flow_logs` (OFF by default) **and** the per-source `raw_store` (OFF by default).
+
+## [search] `aws_flowlog_sources` changes
+| Column | Change |
+|---|---|
+| `raw_store` | **new** `boolean NOT NULL DEFAULT false` — keep this source's records in `aws_flow_records` for search. Not part of `source_hash` (no Test needed to toggle it); audited `aws_flowlog_source.raw_store_on` / `.raw_store_off` |
+| `stats` | gains the object `raw` (written only by the commit transaction under the row lock): `{"day": "2026-12-10" (UTC), "stored_today", "dropped_today", "stored_total", "dropped_total", "too_old_total", "errors_total", "first_stored_at", "last_stored_at", "last_error_at", "days": {"2026-12-08": n, …}}` — `days` = rows stored per UTC day of the write, kept for the days inside `aws_flowlogs_raw_retention_hours` + 1 day; a new UTC day resets `stored_today` / `dropped_today` (the API shows 0 for them once `day` is not today); `last_error_at` = the last failed raw write (`raw_store_error` while it is within the last hour). The key is absent until a batch of a source with `raw_store` ON commits |
+| `health_reasons` | new values `limit:aws_flowlogs_raw_max_records_day` (while `dropped_today > 0`), `raw_store_error` (a raw write failed in the last hour) |
+
+## [search] `aws_flow_records`
+One row per VPC flow-log record of a source with `raw_store` ON (both directions; also `NODATA` / `SKIPDATA` lines).
+No primary key (append-only; see architecture § 15.2.22). Sequence `aws_flow_records_id_seq` (`AS bigint`).
+
+| Column | Type | Constraints / meaning |
+|---|---|---|
+| id | bigint | NOT NULL DEFAULT `nextval('aws_flow_records_id_seq')` — the keyset tie-breaker (sent to clients as a string) |
+| start_ts | timestamptz | NOT NULL — the record's `start` (partition / hypertable column) |
+| end_ts | timestamptz | NOT NULL — the record's `end` (`start` when absent) |
+| source_id | integer | NOT NULL — `aws_flowlog_sources.id` (no FK: a deleted source's records age out with the retention; answers show "(deleted source)") |
+| exporter_id | integer | NOT NULL — the cloud exporter (`flow_exporters`, `kind <> 'device'`) of the record's VPC × action, as the aggregates use; `NODATA` / `SKIPDATA` rows: that VPC's accept exporter when it exists (this or an earlier batch; never created for a status row), else the source's unresolved accept exporter |
+| if_index | integer | NOT NULL DEFAULT 0 — the capturing ENI in `aws_flow_interfaces (cloud_key of exporter_id, if_index)`; 0 = no `interface-id` / ENI cap |
+| src_ip, dst_ip | inet | NULL only for `log_status <> 0` |
+| src_port, dst_port | integer | NOT NULL DEFAULT 0, `CHECK (… BETWEEN 0 AND 65535)` |
+| protocol | smallint | NOT NULL DEFAULT 0, `CHECK (protocol BETWEEN 0 AND 255)` |
+| packets, bytes | bigint | NOT NULL DEFAULT 0 |
+| action | smallint | NOT NULL — 0 none (`-`, status rows), 1 ACCEPT, 2 REJECT |
+| direction | smallint | NOT NULL — 0 unknown, 1 in (ingress at the ENI), 2 out (egress); derived (architecture § 15.2.23) |
+| counted | boolean | NOT NULL — the summaries counted this record (false: `twin_skipped`, `too_old`, status rows) |
+| log_status | smallint | NOT NULL DEFAULT 0 — 0 OK (or absent), 1 NODATA, 2 SKIPDATA; `CHECK ((log_status = 0) = (src_ip IS NOT NULL AND dst_ip IS NOT NULL))` |
+| tcp_flags | smallint | NULL — `tcp-flags` (0–255) when the format has it |
+| flow_direction | smallint | NULL — `flow-direction`: 1 ingress, 2 egress |
+| pkt_src_ip, pkt_dst_ip | inet | NULL — `pkt-srcaddr` / `pkt-dstaddr` when the format has them |
+
+Indexes (created by the migration on the plain table; the plain-PostgreSQL bootstrap re-creates them on the
+partitioned parent, so every partition has them; on a hypertable they are per chunk and replaced by the compressed
+form after compression):
+`ix_aws_flow_records_time (start_ts DESC, id DESC)`, `ix_aws_flow_records_eni (exporter_id, if_index, start_ts)`,
+`ix_aws_flow_records_src_ip (src_ip, start_ts)`, `ix_aws_flow_records_dst_ip (dst_ip, start_ts)`,
+`ix_aws_flow_records_src_port (src_port, start_ts)`, `ix_aws_flow_records_dst_port (dst_port, start_ts)`.
+
+**Modes** (architecture § 15.2.22): `hypertable` (TimescaleDB: `create_hypertable('aws_flow_records', 'start_ts',
+chunk_time_interval => INTERVAL '<aws_flowlogs_raw_chunk_minutes> minutes', create_default_indexes => FALSE)`;
+`ALTER TABLE aws_flow_records SET (timescaledb.compress, timescaledb.compress_segmentby = 'exporter_id, if_index',
+timescaledb.compress_orderby = 'start_ts DESC, id DESC')`; `add_compression_policy(…, INTERVAL '<compress_after>
+hours')` (or `add_columnstore_policy` where only that name exists); `add_retention_policy(…, INTERVAL '<retention>
+hours')`; each re-applied with `remove_…_policy(if_exists => TRUE)` first), `partitioned` (plain PostgreSQL:
+`PARTITION BY RANGE (start_ts)`, children `aws_flow_records_pYYYYMMDD` `FOR VALUES FROM ('YYYY-MM-DD 00:00:00+00') TO
+('YYYY-MM-DD+1 00:00:00+00')`, created ahead / on demand, dropped when the upper bound < `now − retention`),
+`table` (a non-empty plain table that was never converted: batched DELETE). Conversion happens only while the table
+is empty.
+
+**Row size** (plain PostgreSQL, IPv4, no optional field present): tuple header 24 B + null bitmap → 32 B; data:
+id 8, start 8, end 8, source 4, exporter 4, if_index 4, two inet 2 × 8, two ports 2 × 4, protocol / action /
+direction / log_status 4 × 2, counted 1, packets 8, bytes 8, alignment ≈ 5 → ≈ 100 B; item pointer 4 B → **≈ 136 B
+heap**. Each B-tree entry ≈ 28 B + line pointer, ≈ 31–36 B with page fill → six indexes **≈ 190–220 B**. Total
+**≈ 340 B per record** (the estimate constant `ROW_BYTES_PLAIN = 340`; optional fields add ≈ 4 B (`tcp_flags`,
+`flow_direction`) and ≈ 16 B heap + 0 index (packet addresses); IPv6 adds ≈ 24 B heap + ≈ 32 B index per row).
+TimescaleDB compressed: **≈ 25 B per record** (`ROW_BYTES_COMPRESSED`, typical 8–15× on flow data). These constants
+only feed estimates; the card shows measured numbers once rows exist.
+
+## [search] Settings keys (`GET/PUT /api/settings`, admin; read per request / per batch, no restart)
+| Key | Type | Default | Range | Reason |
+|---|---|---|---|---|
+| `aws_flowlogs_raw_retention_hours` | int | 72 | 1–87 600 | records are kept this long for search; space grows linearly (≈ 0.34 GB per 1M records/day per day kept, plain PostgreSQL); the summaries keep their own retention. Raising it keeps only what is not deleted yet |
+| `aws_flowlogs_raw_max_records_day` | int | 0 | 0–10 000 000 000 | per source and UTC day; 0 = unlimited. A busy VPC writes 10–100M records a day; the budget caps the space one source can take; over it the records are counted, not stored (summaries complete) |
+| `aws_flowlogs_raw_compress_after_hours` | int | 6 | 1–87 600 | TimescaleDB only: chunks older than this are compressed (8–15× smaller; searches on them decompress); newer chunks stay fast to write (late records still arrive within the lookback) |
+| `aws_flowlogs_raw_chunk_minutes` | int | 60 | 15–1440 | TimescaleDB chunk length: the unit of retention and compression; applies to new chunks |
+| `aws_flowlogs_raw_partitions_ahead_days` | int | 2 | 1–365 | plain PostgreSQL: day partitions created ahead so the ingest path never waits for DDL |
+| `aws_flowlogs_search_timeout_ms` | int | 15 000 | 100–3 600 000 | longest one records query may run (a broad filter over a long range on a busy store); past it the query is cancelled and the page says how to narrow it |
+| `aws_flowlogs_search_concurrency` | int | 4 | 1–256 | records queries running at once on this server (database CPU / IO share for the rest of NetworkMonitor) |
+| `aws_flowlogs_search_page_max` | int | 1000 | 10–1 000 000 | rows of one records page (browser memory and response size) |
+| `aws_flowlogs_filter_max_chars` | int | 2000 | 100–1 000 000 | length of one filter expression (it travels in URLs; parser time) |
+| `aws_flowlogs_filter_max_terms` | int | 64 | 1–100 000 | comparisons in one expression (SQL size and planning time) |
+| `aws_flowlogs_filter_max_depth` | int | 16 | 1–1000 | nesting of parentheses / NOT (parser recursion) |
+| `aws_flowlogs_filter_max_in_values` | int | 256 | 1–1 000 000 | values in one `IN (…)` |
+| `aws_flowlogs_filter_max_expansion` | int | 5000 | 10–10 000 000 | ENIs / ids one name or subnet may expand to (SQL size) |
+| `aws_flowlogs_suggest_window_min` | int | 60 | 1–10 080 | addresses / ports suggested from the records of this recent window (a scan of that window per keystroke) |
+| `aws_flowlogs_suggest_timeout_ms` | int | 2000 | 100–60 000 | autocomplete must stay interactive |
+| `aws_flowlogs_rr_red_ratio_pct` | int | 80 | 1–100 | a bucket is red when answered request packets are below this share; healthy request / reply traffic is ≈ 100 %, timing noise between the two directions' windows a few % |
+| `aws_flowlogs_rr_min_requests` | int | 10 | 1–1 000 000 | request packets a bucket needs before it can be red (a lone packet is not a failure) |
+| `aws_flowlogs_rr_max_points` | int | 1500 | 60–100 000 | buckets of one requests-vs-replies chart (the bucket grows with the range) |
+| `aws_flowlogs_export_direct_max_rows` | int | 100 000 | 1000–100 000 000 | rows of a direct CSV download (built while the browser waits); more: the background export |
+| `aws_flowlogs_export_max_rows` | int | 10 000 000 | 1000–10 000 000 000 | rows of one background CSV (disk; the [ops] space limits also apply) |
+| `aws_flowlogs_test_estimate_pages` | int | 5 | 1–10 000 | CloudWatch Logs pages the Test reads for the volume estimate (FilterLogEvents requests) |
+
+## [search] Preference `flows_saved_filters`
+`users.preferences.flows_saved_filters` (whitelisted in `netmon.services.preferences`): a list of ≤ 25 objects
+`{"name": 1–64 characters, unique case-insensitively, "expr": 1–1000 characters}`; the whole preferences object keeps
+its 32 KiB bound. The URL, not a preference, carries the current filter (architecture § 15.2.27).
+
+## [search] Operation kind, audit
+- Operation kind `export.flow_records_csv` ([ops] registry; any role; feature `aws_flow_logs`; slot `exports`;
+  params whitelist `filter`, `since`, `until`, `action`, `symmetric`; unit rows; counters `rows`, `truncated`; cancel
+  between pages; no "Run again"; no own screen, like `export.audit_csv`, so the finish toast with
+  Download also shows on `/flows`). File name `flow-records-<since>-<until>.csv` (UTC,
+  `YYYYMMDDTHHMMZ`).
+- Audit actions `aws_flowlog_source.raw_store_on`, `aws_flowlog_source.raw_store_off` (source id, name);
+  `flow_records.export` (filter text, since, until, action, symmetric, rows, `direct` | `background`). Never record
+  content.
+
+## [search] Pure vectors
+**Grammar / AST** (`filterlang.parse`; AST as S-expressions, `and` / `or` n-ary and flattened (a parenthesised group
+stays one child), values typed):
+- `instance = web-1` → `(= instance "web-1")`.
+- `dst_ip = 10.0.3.15 AND dst_port = 5432` → `(and (= dst_ip 10.0.3.15) (= dst_port 5432))`.
+- `subnet = web-a AND action = REJECT` → `(and (= subnet "web-a") (= action reject))`; `coarse = {subnet_id:
+  <web-a's id>, action: "reject"}` → summaries.
+- `src_ip = 192.168.0.0/16 AND direction = in` → `(and (= src_ip 192.168.0.0/16) (= direction in))`; coarse null.
+- `dst_port IN (22, 3389) AND NOT src_ip = 10.0.0.0/8` → `(and (in dst_port 22 3389) (not (= src_ip 10.0.0.0/8)))`.
+- `port = 3343` → `(= port 3343)`; `rr = {eligible: true, kind: "port", port: 3343, protocol: null}`.
+- `instance = app-2 AND protocol = udp AND NOT port = 53` → `(and (= instance "app-2") (= protocol 17) (not (= port
+  53)))`.
+- Precedence: `port = 22 OR port = 3389 AND action = REJECT` → `(or (= port 22) (and (= port 3389) (= action
+  reject)))`; `NOT port = 53 OR port = 54` → `(or (not (= port 53)) (= port 54))`.
+- Sugar: `port != 53` → `(not (= port 53))`; `port NOT IN (53, 123)` → `(not (in port 53 123))`; `port = 1024-65535`
+  → `(= port [1024, 65535])`; `instance = "and"` → name `and`; `tcp_flags = syn-ack` → contains mask 18;
+  `tcp_flags = 18` → exact 18; `srcAddr = 10.0.0.1` → `(= src_ip 10.0.0.1)` (alias).
+- Empty string or only spaces → no filter. `direction = in` → `(= direction in)` (`in` is a value in a value
+  position).
+- Audit `flow_records.export` details (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+  `action`, `symmetric`, `rows`, `mode` (`direct` | `background`), `truncated`.
+
+**Errors** (`start`, `end` in code points):
+- `dst_port = abc` → `bad_value` 11–14 ("port: 0–65535 or a range a-b").
+- `src_ip = 10.0.0.300` → `bad_value` 9–19.
+- `port = 70000-80` → `bad_value` 7–15.
+- `instance = web-1 AND` → `syntax` 20–20, `expected ["(", "NOT", "<field>"]`.
+- `port = 3343 AND (ip = 10.20.0.5` → `syntax` 31–31, `expected ["AND", "OR", ")"]`.
+- `port = 22 port = 23` → `syntax` 10–14, `expected ["AND", "OR"]` (no implicit AND).
+- `protocl = udp` → `unknown_field` 0–7, `suggestion "protocol"`.
+- `instance = "a😀b" AND prt = 1` → `unknown_field` 21–24 (UTF-16 22–25), `suggestion "port"`.
+- `port = 1 ! port = 2` → `syntax` 9–10.
+- `instance = web-1` with two instances named `web-1` → `ambiguous_name` 11–16 with both candidates; with none →
+  `unknown_name` 11–16; with the inventory unavailable → `unknown_name` with `hint: "inventory"`.
+- 2001 characters (default limit) → `too_long` 2000–2001; 65 comparisons → `too_many_terms` at the 65th; 17 nested
+  parentheses → `too_deep` at the 17th `(`.
+
+**Compile** (`filtersql.compile(resolved_ast, alias="r")` → SQL fragment + params; parameter names `p1…` in order):
+- `dst_ip = 10.0.3.15 AND dst_port = 5432` → `(r.dst_ip = CAST(:p1 AS inet) AND r.dst_port = :p2)`,
+  `{p1: "10.0.3.15", p2: 5432}`; mirror → `(r.src_ip = CAST(:p1 AS inet) AND r.src_port = :p2)`.
+- `ip = 10.0.0.0/8` → `(r.src_ip <<= CAST(:p1 AS cidr) OR r.dst_ip <<= CAST(:p1 AS cidr))`.
+- `port = 1024-65535` → `((r.src_port BETWEEN :p1 AND :p2) OR (r.dst_port BETWEEN :p1 AND :p2))`.
+- `tcp_flags = syn` → `((r.tcp_flags & :p1) = :p1)`, `{p1: 2}`; `action = REJECT` → `(r.action = :p1)`, `{p1: 2}`.
+- `vpc = vpc-0a1b2c3d4e5f67890` (exporters 11, 12) → `(r.exporter_id = ANY(:p1))`, `{p1: [11, 12]}`.
+- `eni = eni-0aaaaaaaaaaaaaaaa` (cloud key with exporters 11, 12, if_index 1) → `((r.exporter_id = ANY(:p1) AND
+  r.if_index = ANY(:p2)))`, `{p1: [11, 12], p2: [1]}`.
+- `NOT src_ip = 10.0.0.0/8` → `(NOT (r.src_ip <<= CAST(:p1 AS cidr)))`.
+
+**Budget** (`rawrows.split_budget(n, stored_today, budget)`): (10, 95, 100) → store 5, drop 5; (10, 0, 0) → store 10;
+(10, 100, 100) → store 0, drop 10; a batch on a new UTC day starts from `stored_today = 0`.
+
+**Direction / counted** (the § "Flow-log pure vectors" records r1–r4, store ON): r1 → direction 2, counted; r2 →
+direction 1, **counted false** (twin), stored; r3 → direction 1, counted, action 2; r4 → direction 1, counted, action 2;
+the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses NULL.
+
+**Requests vs replies** (`rr.points`, bucket 60 s, threshold 80 %, min 10):
+- One K: req 60, rep 37 → answered 37, ratio 0.617, `red`. req 60, rep 60 → `ok`. req 5, rep 0 → `idle`.
+- Two K in one bucket: K1 60 / 60, K2 60 / 0 → req 120, rep 60, answered 60, ratio 0.5, `red`. K1 60 / 120, K2 60 / 0
+  → req 120, rep 120, answered 60, ratio 0.5, `red` (plain sums would show 100 %: one conversation's surplus never
+  hides another's deficit).
+- Fifteen consecutive buckets of req 60 with rep `[37]*10 + [38]*5` → one span: req 900, rep 560, answered 560,
+  "62%".
+- A NODATA record of the scope's ENI overlapping a bucket → `missing: "nodata"`, never red; a bucket ending after
+  `now − lag − window` → `pending`.
+- Orientation auto: local 10.0.2.40:3343, remote 10.20.0.5:3343 → inbound requests; local 10.0.1.10:51000, remote
+  10.0.3.15:5432 → outbound requests (lower port remote).
+- SYN: request records with flags 2, 2, 3 and reply records with 18 in the same K and bucket → `syn 3`, `syn_ack 1`,
+  `syn_unanswered 2`.
+
+**Estimate** (`rawstore.estimate`): S3 object 2 000 000 B, 1 048 576 compressed bytes read → 25 000 records;
+12 objects in the last hour → records/object 47 683, `records_per_day 13 732 704`; default format, IPv4, 72 h:
+`plain 14 007 358 080` B (up to 18 676 477 440 before a day partition drops), `timescale 2 111 403 240` B
+(66 h × 25 B + 6 h × 340 B). 1M/day → plain 1 020 000 000 B, timescale 153 750 000 B.
+
+## [search] Migration `0048_aws_flow_records` (chain confirmed at landing)
+- File `backend/netmon/migrations/versions/0048_aws_flow_records.py`, `revision = "0048"`, `down_revision = "0047"`
+  (the infrastructure line's `0047_credential_accounts`; this migration was `0047` on `0046_aws_state_sensors` in the
+  first draft); tests find it by `PLACEHOLDER = "AWS-RAW"` and never assert the number.
+- **Upgrade** (plain DDL, idempotent, identical in both modes): `CREATE SEQUENCE IF NOT EXISTS aws_flow_records_id_seq
+  AS bigint`; `CREATE TABLE IF NOT EXISTS aws_flow_records (…)` as a **plain table** with the CHECKs; the six indexes
+  (`IF NOT EXISTS`); `ALTER TABLE aws_flowlog_sources ADD COLUMN IF NOT EXISTS raw_store boolean NOT NULL DEFAULT false`
+  (catalog-only). No row, setting, hypertable or aggregate touched; every existing source has `raw_store = false`,
+  so ingest and every view are unchanged. The run-time bootstrap (architecture § 15.2.22) converts the empty table to
+  a hypertable or a partitioned table at the next start.
+- **Downgrade:** refused while `aws_flow_records` holds a row (`SELECT EXISTS (SELECT 1 FROM aws_flow_records)`) or a
+  source has `raw_store = true`, unless `NETMON_FORCE_DOWNGRADE=1` (the 0043 / 0045 / 0046 pattern): *"0048 downgrade
+  refused: N flow-log sources store records and the record store is not empty. Turn record storage off in Settings →
+  AWS and wait for the retention, or set NETMON_FORCE_DOWNGRADE=1 to delete the stored records."* With the override (or
+  nothing to keep): `DROP TABLE IF EXISTS aws_flow_records CASCADE` (partitions / chunks and Timescale jobs with it),
+  `DROP SEQUENCE IF EXISTS aws_flow_records_id_seq`, `ALTER TABLE aws_flowlog_sources DROP COLUMN IF EXISTS raw_store`.
+  `stats.raw` keys and the settings rows stay (harmless, ignored by the older code).
+- **Lineage** (`netmon.db.migrate.LINEAGE_MARKERS`): `("aws_flow_records", "aws_flowlog_sources", "raw_store")` — a
+  column the migration creates and only its downgrade removes (the table itself is re-created by the bootstrap in
+  plain-PostgreSQL mode, so the column is the stable marker).
+- Upgrade to 0048 with flow-log data being ingested: sources, register, cursors, aggregates and every flows answer
+  unchanged (tested in both modes: `test_flowlogs_raw_migration.py`, the `test_flowlogs_query.py` goldens, the E2E
+  upgrade job).
