@@ -1,3 +1,5 @@
+Merged into docs/release-notes-1.10.md
+
 # Release notes text: new-version check (1.10.0, owner item 8)
 
 Contract: [api.md § [update-check]](../api.md#update-check), [data-model § [update-check]](../data-model.md#update-check),

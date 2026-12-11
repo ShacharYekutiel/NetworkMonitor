@@ -1,3 +1,5 @@
+Merged into docs/release-notes-1.10.md
+
 # NetworkMonitor 1.10.0: poll robustness (owner item ש7) — release-notes text
 
 > Draft text for the 1.10.0 release notes (`docs/release-notes-1.10.md`), to be merged by the coordinator. Detail:

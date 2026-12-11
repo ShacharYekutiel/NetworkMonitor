@@ -1,3 +1,5 @@
+Merged into docs/release-notes-1.10.md
+
 # 1.10.0 — VPC Flow Logs search: release-notes draft
 
 > Draft text for `docs/release-notes-1.10.md` (merged there when milestone C lands). Design: architecture.md
