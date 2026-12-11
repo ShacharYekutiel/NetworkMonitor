@@ -591,6 +591,38 @@
       "notificationsGrouping": "Notifications › Grouping",
       "operations": "Operations and exports",
       "aws": "AWS"
+    },
+    "updateCheck": {
+      "title": "New versions",
+      "intro": "NetworkMonitor can tell administrators when a newer version is published. Off by default: while it is off, the server sends nothing anywhere to learn about versions.",
+      "enabled": "Check for new versions",
+      "enabledHint": "Once per interval, one request reads the latest release. Nothing about this installation is sent; the versions are compared on this server.",
+      "interval": "Check every (hours)",
+      "intervalHint": "24–720; default 24 (once a day).",
+      "intervalErr": "Enter a whole number of hours from 24 to 720.",
+      "url": "Release address",
+      "urlHint": "The project's public release page by default. For a network without Internet access: an internal mirror that serves the same document.",
+      "urlErr": "Enter an https:// address without a user name, password or #fragment.",
+      "statusOff": "Off: no check is made.",
+      "statusNever": "No check yet: the first one runs shortly.",
+      "statusChecking": "Checking…",
+      "statusFailed": "The last check ({{time}}) did not succeed: {{cause}}",
+      "statusNewer": "Checked {{time}}: version {{version}} is available (this server runs {{current}}).",
+      "statusCurrent": "Checked {{time}}: this server runs the latest version ({{current}}).",
+      "nextCheck": "Next check: {{time}}",
+      "cause": {
+        "blocked": "the address is blocked by the outbound address protection (loopback, link-local or cloud metadata).",
+        "dns": "the name of the release server could not be resolved (DNS). Check this server's DNS settings, or set an internal mirror.",
+        "tls_untrusted": "the release server's certificate is not trusted. Behind a TLS-inspecting firewall, add your organization's root CA to deploy/certs or NETMON_EXTRA_CA_FILE.",
+        "tls": "the secure (TLS) connection to the release server failed.",
+        "proxy": "the outbound proxy refused or failed the request. Check HTTPS_PROXY and NO_PROXY.",
+        "refused": "the release server refused the connection.",
+        "timeout": "the release server did not answer in time.",
+        "connect": "the release server could not be reached.",
+        "http": "the release server answered with HTTP {{status}}.",
+        "invalid_response": "the answer is not a release document.",
+        "interrupted": "the server stopped during the check; the next check runs at its usual time."
+      }
     }
   },
   "users": {
@@ -7815,6 +7847,15 @@
       "lastSeen": "Last seen",
       "deletedAt": "Deleted"
     }
+  },
+  "updateBanner": {
+    "title": "Version {{version}} is available",
+    "security": "Includes a security fix",
+    "current": "This server runs {{version}}.",
+    "showChanges": "What changed",
+    "hideChanges": "Hide changes",
+    "notes": "Release notes",
+    "dismiss": "Dismiss"
   },
   "netcause": {
     "title": "Cause",

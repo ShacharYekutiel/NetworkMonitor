@@ -47,6 +47,7 @@ import {
   ReportSettingsTab,
 } from '../components/features/Phase3Settings';
 import { SecurityCard } from '../components/settings/SecuritySettings';
+import { UpdateCheckCard } from '../components/settings/UpdateCheckSettings';
 import { SsoTab } from '../components/features/SsoSettings';
 import { NocTab } from '../components/features/NocSettings';
 import { cardAnchor } from '../lib/settingsIndex';
@@ -551,6 +552,10 @@ export function SettingsPage() {
           )}
           <SectionBoundary name="SecurityCard" resetKey={tab}>
             <SecurityCard settings={q.data} />
+          </SectionBoundary>
+          {/* [1.10.0] owner item 8: new-version check (OFF by default) */}
+          <SectionBoundary name="UpdateCheckCard" resetKey={tab}>
+            <UpdateCheckCard settings={q.data} />
           </SectionBoundary>
         </>
       )}

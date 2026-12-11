@@ -112,6 +112,14 @@ def _table_view(v: Any) -> str | None:
     return None
 
 
+_RELEASE_VERSION = re.compile(r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
+
+
+def _release_version(v: Any) -> str | None:
+    ok = isinstance(v, str) and _RELEASE_VERSION.match(v)
+    return None if ok else "must be a release version such as 1.11.0"
+
+
 def _model_id(v: Any) -> str | None:
     return None if isinstance(v, str) and _MODEL_ID.match(v) else "must be a model id"
 
@@ -348,6 +356,9 @@ FAMILIES: tuple[Family, ...] = (
     Family("infra.server.tab", re.compile(r"^infra\.server\.tab$"), _infra_server_tab, 1),
     # [infra-S1] the VM list's filters / sort / hidden columns (no search text); one-key family
     Family("infra.vms.view", re.compile(r"^infra\.vms\.view$"), _infra_vms_view, 1),
+    # [1.10.0] owner item 8: the release version whose "new version" banner this admin dismissed
+    # (a newer release shows the banner again); one-key family as above
+    Family("update.dismissed", re.compile(r"^update\.dismissed$"), _release_version, 1),
 )
 
 

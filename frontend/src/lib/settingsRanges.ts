@@ -40,6 +40,8 @@ export const SETTING_RANGES = {
   session_max_age_h: { min: 1, max: 720, def: 168 },
   login_ip_max_failures: { min: 0, max: 10000, def: 20 },
   login_user_slowdown_after: { min: 0, max: 1000, def: 5 },
+  // Settings → General → New versions ([1.10.0] owner item 8)
+  update_check_interval_h: { min: 24, max: 720, def: 24 },
 } satisfies Record<string, SettingRange>;
 
 export type RangedSetting = keyof typeof SETTING_RANGES;

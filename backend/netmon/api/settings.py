@@ -71,6 +71,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.REALTIME_KEYS,  # [ws-burst]
         *settings_svc.OPERATIONS_KEYS,  # [ops]
         *settings_svc.CEILING_KEYS,  # [next] read by each run: no apply step
+        *settings_svc.UPDATE_CHECK_KEYS,  # [1.10.0] owner item 8 (applied below)
         *settings_svc.POLL_KEYS,  # [1.10.0] ש7: applied below (poller.guard.configure)
     ):
         if key in fields and getattr(body, key) is not None:
@@ -136,6 +137,8 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     poll_guard.configure(values)  # [1.10.0] ש7: the next check / API read follows at once
     if rt.operations is not None:  # [ops] flush / frame intervals, export limits at once
         rt.operations.configure(values)
+    if getattr(rt, "update_check", None) is not None:  # [1.10.0] owner item 8: start / stop
+        rt.update_check.configure(values)
     await _apply_noise(rt, current, values)  # [if-noise]
     if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(
         "alert_grouping_enabled"

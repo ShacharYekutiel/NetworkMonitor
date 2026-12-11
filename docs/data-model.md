@@ -10048,6 +10048,34 @@ statement on `arn:aws:s3:::example-flow-logs` with `"s3:prefix": ["central/AWSLo
 - Upgrade 1.10.0-part-1 → part 2 with phase-3 flow data: device exporters, their rows and the flows views are
   unchanged (tested in both modes: `test_flowlogs_migration.py`, `test_3_flows.py`).
 
+# **[1.10.0]** New-version check (owner item 8)
+<a id="update-check"></a>
+
+## [update-check] Settings keys (`GET/PUT /api/settings`, admin; applied at once, no restart)
+
+| Key | Default | Range | Reason |
+|---|---|---|---|
+| `update_check_enabled` | `false` | — | OFF by default: while it is off the server makes no request of any kind to learn about new versions (no name lookup, nothing scheduled) |
+| `update_check_interval_h` | `24` | 24–720 | hours between two checks; at least 24 (once a day) is polite to the release server and enough for releases that come weeks apart; at most 30 days so a security release is not missed for long |
+| `update_check_url` | `https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest` | https only, ≤ 512, no user name / password / fragment | where the latest release is read: the project's public release (the same GitHub release the native installers download from, `.github/workflows/release.yml`), or an internal mirror that serves the same JSON document for a network without Internet access |
+
+Source of truth: `backend/netmon/services/update_check.py` (`SETTINGS_DEFAULTS`, `REASONS`,
+`UpdateCheckSettingsMixin`). The three rows are written by `ensure_defaults` like every other key.
+
+## [update-check] Stored state (settings row `update_check_state`, not a setting)
+
+A JSON object in the `settings` table under the key `update_check_state`, written only by the checker (never by
+`PUT /api/settings`, never returned by `GET /api/settings`, not created while the check is OFF):
+`last_check_at` (ISO time of the last **attempt**, written before the request goes out), `in_progress` (true while an
+attempt runs), `last_success_at`, `cause`, `http_status`, `detail`, `latest` (the parsed release: `version`, `tag`,
+`name`, `url`, `published_at`, `notes`, `notes_truncated`, `security`, `prerelease`). The next check is due at
+`last_check_at + update_check_interval_h`, also across restarts. No migration: the `settings` table is a key/value
+store.
+
+## [update-check] Account preference `update.dismissed`
+`users.preferences["update.dismissed"]`: the release version (`1.11.0`) whose banner this admin dismissed
+(`backend/netmon/services/preferences.py`, a one-key family).
+
 # **[1.10.0 search]** VPC Flow Logs: record store, search, requests vs replies
 <a id="aws-flow-search-1-10"></a>
 

@@ -56,7 +56,10 @@
     "config_change_clear_min": "A configuration-change alert clears by itself after this many minutes. Default {{default}}, {{min}}–{{max}}.",
     "config_backup_run_report": "When several devices fail in one run, each channel gets one message listing them instead of one per device. On by default.",
     "config_backup_mask_secrets": "Replaces passwords, keys and community strings in the stored configurations with a mask, so the backups hold no secrets. On by default; turn it off only if you need restorable full copies.",
-    "config_change_alert": "Raises an alert whenever a device's configuration differs from its previous version, so unplanned changes are noticed. Off by default."
+    "config_change_alert": "Raises an alert whenever a device's configuration differs from its previous version, so unplanned changes are noticed. Off by default.",
+    "update_check_enabled": "Off by default: while it is off, the server makes no request of any kind (not even a name lookup) to learn about versions. On: one request per interval reads the latest release, carries nothing about this installation (no version, server name or identifier), and the comparison is made on this server. Administrators then see a notice when a newer version exists; nothing is installed or downloaded.",
+    "update_check_interval_h": "Hours between two checks. Default {{default}}, {{min}}–{{max}}. At most once a day keeps the check polite to the release server; releases come weeks apart.",
+    "update_check_url": "Where the latest release is read: the project's public release page by default, or an internal https mirror that serves the same document for a network without Internet access. The request uses this server's proxy settings and trusted certificates (deploy/certs, NETMON_EXTRA_CA_FILE)."
   },
   "smtp": {
     "host": "Host name or IP address of the mail server that NetworkMonitor sends its email through.",

@@ -103,6 +103,11 @@ export type User = {
   ldap_synced_at?: string | null;
   /** [prefs] UI preferences of the account (keys: lib/prefs.ts; absent on older servers) */
   preferences?: Preferences;
+  /**
+   * [1.10.0] owner item 8: present (true) only on the signed-in admin's own user while the
+   * new-version check is ON; the shell asks for GET /api/update-check only then
+   */
+  update_check?: boolean;
 };
 /** [prefs] partial object; a key set to null in a PATCH removes it */
 export type Preferences = Record<string, unknown>;
@@ -1225,6 +1230,12 @@ export type Settings = {
   alert_grouping_mode?: GroupingMode;
   /** [grouping] write notification_held events (ON by default) */
   alert_hold_events_enabled?: boolean;
+  /** [1.10.0] owner item 8: check for a new version (OFF by default: no request while OFF) */
+  update_check_enabled?: boolean;
+  /** [1.10.0] hours between two checks (24–720, default 24) */
+  update_check_interval_h?: number;
+  /** [1.10.0] where the latest release is read (https; default the public repository) */
+  update_check_url?: string;
 } & Partial<Settings2b3> &
   Partial<Settings3> &
   Partial<Settings3b>;

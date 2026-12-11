@@ -453,6 +453,7 @@ def test_netcause_only_in_api_fields_and_ui() -> None:
         "api/ldap.py", "api/sensors.py",  # API response fields
         "services/serialize.py",  # Sensor detail / CheckResult fields (read time)
         "infra/texts.py",  # CollectionState fields (REST / UI frame)
+        "services/update_check.py",  # the update-check status line (settings card, API only)
     }  # fmt: skip
     users = {
         str(p.relative_to(root))

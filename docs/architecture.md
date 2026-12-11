@@ -6214,6 +6214,46 @@ examples until the backend lands.
 - Q4 Real-AWS acceptance (owner): one S3 source (central bucket, Hive, hourly) and one CWL source, with a role hop and
   ExternalId; compare a day's bytes per VPC against CloudWatch / Athena totals (± 1 %).
 
+## 20. New-version check (1.10.0, owner item 8)
+<a id="update-check"></a>
+
+Contract: [api.md § [update-check]](api.md#update-check), [data-model § [update-check]](data-model.md#update-check).
+Code: `backend/netmon/services/update_check.py` (`UpdateChecker`, `rt.update_check`), `backend/netmon/api/update_check.py`;
+UI: Settings → General → "New versions" (`UpdateCheckCard`) and the admin banner in the shell (`UpdateBanner`).
+
+- **OFF is nothing.** `update_check_enabled` is false by default. While it is false no task exists
+  (`rt.update_check.task is None`), no client is built and no name is resolved. `GET /api/update-check` reads stored
+  state only. Tested with every outbound path patched to fail (`tests/test_update_check.py`).
+- **Source.** The project publishes each `v*` tag as a GitHub release (`.github/workflows/release.yml`,
+  `softprops/action-gh-release`); the native installers download from it (deploy/README.md). The check reads
+  `GET https://api.github.com/repos/<owner>/<repo>/releases/latest`: one unauthenticated GET that returns the tag, the
+  title, the notes and the notes link. The ghcr.io tag list was not chosen: even for a public package it needs a token
+  request first (two requests, an `Authorization` header), the package is private for production, and a tag list has no
+  release notes. An air-gapped site points `update_check_url` at an internal https mirror of the same JSON document.
+- **One path out.** The client is the one every server-side HTTP client uses (Teams, webhooks, Telegram):
+  `egress.guard_client` (the SSRF filter checks and pins every connection), `trust_env=True` (the environment's
+  `HTTPS_PROXY` / `NO_PROXY`; a proxy connection is checked, not pinned) and `tlsutil.httpx_verify(True)` (OS store,
+  certifi, `NETMON_EXTRA_CA_FILE`, `deploy/certs` mounted at `/etc/netmon/certs`). Redirects are not followed; the
+  answer is read up to 1 MiB.
+- **Nothing about the customer.** Fixed headers only (`Accept`, `Accept-Encoding`, `User-Agent: netmon-update-check`);
+  no query string, cookie, credential, instance id, installed version or host name. The version comparison is local.
+- **Schedule.** One asyncio task while ON. It reads `last_check_at` from the stored state and sleeps until
+  `last_check_at + interval` (re-reading at least hourly, and at once after a settings save). The attempt time is
+  committed **before** the request, so neither a restart nor a crash mid-request adds a check inside the interval; a
+  failure counts as an attempt. A stored time more than 5 minutes in the future (the clock was set back) is not
+  trusted. Turning the setting OFF cancels the task.
+- **Quiet failures.** A failure is classified (`blocked`, `dns`, `tls_untrusted`, `tls`, `proxy`, `refused`,
+  `timeout`, `connect`, `http`, `invalid_response`, `interrupted`) and shown as a plain-language status line on the
+  settings card. No event, alert, notification or audit row; one INFO log line. The transport causes come from
+  `netmon.aws.errors.network_cause` until the shared classifier of owner item 3 (`netmon.util.netcause`) is merged
+  (TODO in the code).
+- **Banner.** Admins only (`GET /api/update-check` is admin-only). The shell asks for it only when the admin's own
+  user object carries `update_check: true` (set by `me_out` while the check is ON, absent while OFF; the settings card
+  updates it in the browser after a save), so with the check OFF no screen sends anything new. "Version X is
+  available", "Includes a security fix" when the metadata says so, "What changed" (the notes as plain text) and a link
+  to the release notes. Never an update or a download. Dismissed per version into the account preferences
+  (`update.dismissed`); a later version shows again.
+
 #### 15.2.21 [1.10.0 search] Record store, search and requests vs replies: scope and decisions
 <a id="aws-flow-search-1-10"></a>
 

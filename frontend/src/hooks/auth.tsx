@@ -107,7 +107,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (u: User) =>
       setUserState((prev) =>
         u.preferences === undefined && prev?.id === u.id
-          ? { ...u, preferences: prev.preferences }
+          ? // [1.10.0] a users-API object carries neither: keep the own user's update-check hint
+            prev.update_check === undefined
+            ? { ...u, preferences: prev.preferences }
+            : { ...u, preferences: prev.preferences, update_check: prev.update_check }
           : u,
       ),
     [],
@@ -206,6 +209,11 @@ async function applyPreLoginLanguage(): Promise<void> {
   } catch {
     /* keep current */
   }
+}
+
+/** [1.10.0] The auth context, or null outside an AuthProvider (forms mounted alone in tests). */
+export function useAuthOptional(): AuthCtx | null {
+  return useContext(Ctx);
 }
 
 export function useAuth(): AuthCtx {
