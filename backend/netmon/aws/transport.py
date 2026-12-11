@@ -31,7 +31,7 @@ import ipaddress
 import re
 import socket
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -260,3 +260,33 @@ def address_class(host: str) -> str | None:
             continue
         return "private" if (ip.is_private or ip.is_loopback or ip.is_link_local) else "public"
     return None
+
+
+# ------------------------------------------------------------------ [1.10.0] stale keep-alive
+STALE_CONNECTION_ERRORS = (httpx.RemoteProtocolError, httpx.ReadError)
+
+
+async def send_retrying_stale(
+    http: httpx.AsyncClient,
+    build: Callable[[], Awaitable[httpx.Request]],
+    *,
+    on_retry: Callable[[], None] | None = None,
+    stream: bool = True,
+) -> httpx.Response:
+    """Send the request `build()` returns; when a pooled keep-alive connection turns out to be
+    closed by the server or a middlebox at the moment it is reused, so the request got NO
+    response (`RemoteProtocolError` "Server disconnected without sending a response", or a
+    `ReadError` before the headers), build it again (signed afresh) and send it ONCE more on a
+    new connection. Anything else, or a second failure, propagates as before.
+
+    For read-only calls only: the caller decides that by its operation allowlist (the read-only
+    hook and `operations` of `make_client` refuse anything else before it is sent), never by the
+    HTTP method (EC2 / STS reads are POSTs). The request's own timeouts apply to each send. A 5 s
+    idle close on the server side meets httpx's 5 s keep-alive expiry (QA 2026-12-11), and S3,
+    proxies, NAT and VPC endpoints close idle connections the same way."""
+    try:
+        return await http.send(await build(), stream=stream)
+    except STALE_CONNECTION_ERRORS:
+        if on_retry is not None:
+            on_retry()
+        return await http.send(await build(), stream=stream)

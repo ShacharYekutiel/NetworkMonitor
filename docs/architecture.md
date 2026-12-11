@@ -5621,9 +5621,11 @@ Gateway flow logs, Parquet files, delivery to Amazon Data Firehose, a Firehose-t
   segment, never parsed as URLs); no URL is ever taken from AWS data.
 - **A stale keep-alive connection is retried once.** When a pooled connection was closed by the server or a
   middlebox at the moment it is reused, so the request got no response at all (`RemoteProtocolError` "Server
-  disconnected without sending a response", or a `ReadError` before the headers), `AwsCaller` sends the same
-  request once more on a new connection; any other error, or a second failure, is the poll's error as before.
-  Every flow-log operation below is a read, so a repeat is harmless. [1.10.0] Found by an e2e loop: a 5 s idle
+  disconnected without sending a response", or a `ReadError` before the headers), `AwsCaller` builds the request
+  again (signed afresh, credentials read again) and sends it once more on a new connection, through the shared
+  `transport.send_retrying_stale`; any other error, or a second failure, is the poll's error as before. Every send
+  counts in the caller's request counter. Every flow-log operation below is a read, so a repeat is harmless; what
+  counts as a read is the operation allowlist, never the HTTP method (EC2 and STS reads are POSTs). [1.10.0] Found by an e2e loop: a 5 s idle
   close on the server side met httpx's 5 s keep-alive expiry, and a poll ended as `aws_network` without reaching
   the server (S3, proxies, NAT and VPC endpoints close idle connections the same way).
 - **Exact operation allowlist.** Every flow-log client is built with

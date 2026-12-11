@@ -8,7 +8,7 @@ own text and the AWS error code (`aws_type`), never AWS's wording."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -206,15 +206,17 @@ class AwsCaller:
         extensions: dict[str, Any] | None = None,
     ) -> tuple[httpx.Response, bytes]:
         """A non-streamed call: (response, body ≤ the page cap); an error status raises."""
-        h = await self._signed(
-            method, url, dict(headers or {}), body, service=service, region=region
-        )
-        req = self.http.build_request(
-            method, url, headers=h, content=body or None, extensions=extensions or {}
-        )
-        self.requests += 1
+
+        async def build() -> httpx.Request:  # signed afresh for every send (a retry too)
+            h = await self._signed(
+                method, url, dict(headers or {}), body, service=service, region=region
+            )
+            return self.http.build_request(
+                method, url, headers=h, content=body or None, extensions=extensions or {}
+            )
+
         try:
-            resp = await self._send(req)
+            resp = await self._send(build)
         except httpx.HTTPError as exc:
             raise map_exc(exc, url, self.cfg) from None
         try:
@@ -227,20 +229,21 @@ class AwsCaller:
             raise mapper(resp.status_code, resp.headers, data)
         return resp, data
 
-    async def _send(self, req: httpx.Request) -> httpx.Response:
-        """Send, retrying ONCE on a new connection when a pooled keep-alive connection turns out
-        to be closed by the server or a middlebox at the moment it is reused: the request got no
-        response at all (`RemoteProtocolError` "Server disconnected without sending a response",
-        or a `ReadError` before the headers). Idle-close races of that kind are common (S3,
-        proxies, NAT, VPC endpoints close idle connections; a 5 s idle close meets httpx's 5 s
-        keep-alive expiry). Every call made here is a read (List / Get / Describe /
-        FilterLogEvents, STS AssumeRole), so sending it again is safe. Anything else is not
-        retried, and a second failure is the caller's error as before."""
-        try:
-            return await self.http.send(req, stream=True)
-        except (httpx.RemoteProtocolError, httpx.ReadError):
+    async def _send(self, build: Callable[[], Awaitable[httpx.Request]]) -> httpx.Response:
+        """Send through `transport.send_retrying_stale`: a pooled keep-alive connection found
+        already closed (no response at all) is retried ONCE on a new connection, with the request
+        built and signed again. Every operation this caller sends is a read (the client's
+        FLOWLOG_OPERATIONS allowlist refuses anything else before it is sent), so a repeat is
+        safe. Each send counts in `requests`; a retry also in `stale_retries`."""
+
+        async def counted() -> httpx.Request:
+            self.requests += 1
+            return await build()
+
+        def retried() -> None:
             self.stale_retries += 1
-            return await self.http.send(req, stream=True)
+
+        return await tp.send_retrying_stale(self.http, counted, on_retry=retried)
 
     async def _read_capped(self, resp: httpx.Response) -> bytes:
         buf = bytearray()
@@ -260,24 +263,26 @@ class AwsCaller:
     ) -> httpx.Response:
         """A streamed S3 `GetObject`; the caller reads and closes the response. An error
         status raises (its body capped)."""
-        h = await self._signed("GET", url, dict(headers), b"", service="s3", region=region)
-        req = self.http.build_request(
-            "GET",
-            url,
-            headers=h,
-            extensions={
-                **extensions,
-                "timeout": {
-                    "connect": tp.CONNECT_TIMEOUT_S,
-                    "read": tp.IDLE_TIMEOUT_S,
-                    "write": tp.IDLE_TIMEOUT_S,
-                    "pool": tp.CONNECT_TIMEOUT_S,
+
+        async def build() -> httpx.Request:  # signed afresh for every send (a retry too)
+            h = await self._signed("GET", url, dict(headers), b"", service="s3", region=region)
+            return self.http.build_request(
+                "GET",
+                url,
+                headers=h,
+                extensions={
+                    **extensions,
+                    "timeout": {
+                        "connect": tp.CONNECT_TIMEOUT_S,
+                        "read": tp.IDLE_TIMEOUT_S,
+                        "write": tp.IDLE_TIMEOUT_S,
+                        "pool": tp.CONNECT_TIMEOUT_S,
+                    },
                 },
-            },
-        )
-        self.requests += 1
+            )
+
         try:
-            resp = await self._send(req)
+            resp = await self._send(build)
         except httpx.HTTPError as exc:
             raise map_exc(exc, url, self.cfg) from None
         if resp.status_code >= 300:

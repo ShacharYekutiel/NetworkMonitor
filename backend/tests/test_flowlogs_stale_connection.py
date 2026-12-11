@@ -17,7 +17,11 @@ URL = "https://bucket-a.s3.eu-west-1.amazonaws.com/?list-type=2"
 
 
 class _Creds:
+    def __init__(self) -> None:
+        self.gets = 0
+
     async def get(self) -> Any:
+        self.gets += 1
         return SimpleNamespace(
             access_key_id="AKIAEXAMPLE", secret_access_key="example-secret", session_token=None
         )
@@ -49,6 +53,9 @@ async def test_a_stale_connection_is_retried_once(exc: BaseException) -> None:
     assert resp.status_code == 200 and data == b"<ListBucketResult/>"
     assert len(seen) == 2 and caller.stale_retries == 1
     assert str(seen[0].url) == URL and str(seen[1].url) == URL
+    # the retry is built and signed afresh (credentials read again) and counts as a request
+    assert caller.creds.gets == 2 and caller.requests == 2
+    assert all(r.headers["authorization"].startswith("AWS4-HMAC-SHA256 ") for r in seen)
 
 
 async def test_the_streamed_get_is_retried_once_too() -> None:
@@ -72,6 +79,7 @@ async def test_other_errors_are_not_retried() -> None:
     with pytest.raises(AssistantError) as ei:
         await caller.call("GET", URL, service="s3", region="eu-west-1", mapper=map_s3)
     assert ei.value.code == "aws_network" and len(seen) == 1 and caller.stale_retries == 0
+    assert caller.requests == 1
 
 
 # ------------------------------------------------- the retry stays inside the read-only allowlist
@@ -131,3 +139,32 @@ async def test_a_write_is_refused_before_any_send_and_never_retried(through_allo
         await http.aclose()
     assert ei.value.code == "aws_write_refused"
     assert reached == [] and caller.stale_retries == 0
+
+
+async def test_the_shared_helper_retries_only_stale_errors() -> None:
+    from netmon.aws import transport as tp
+
+    builds = 0
+    fail: list[BaseException] = [httpx.ReadError("reset")]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if fail:
+            raise fail.pop(0)
+        return httpx.Response(204)
+
+    async def build() -> httpx.Request:
+        nonlocal builds
+        builds += 1
+        return http.build_request("POST", "https://ec2.eu-west-1.amazonaws.com/")
+
+    retried: list[int] = []
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        resp = await tp.send_retrying_stale(http, build, on_retry=lambda: retried.append(1))
+        assert resp.status_code == 204 and builds == 2 and retried == [1]
+        fail.append(httpx.ConnectTimeout("slow"))
+        with pytest.raises(httpx.ConnectTimeout):
+            await tp.send_retrying_stale(http, build)
+        assert builds == 3
+    finally:
+        await http.aclose()
