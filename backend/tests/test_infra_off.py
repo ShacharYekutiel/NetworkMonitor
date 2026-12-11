@@ -299,6 +299,14 @@ NEW_SETTINGS: dict[str, Any] = {
     "snmp_topology_max_rows": 5000,
     "snmp_port_table_max_rows": 5000,
     # [1.9.0] no `config_export_max_devices`: folded into config_export_direct_max_devices
+    # [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; netmon.poller.guard):
+    # protections ON by default; nothing visible changes for a healthy system
+    "poll_write_timeouts_enabled": True,
+    "poll_write_lock_timeout_ms": 5000,
+    "poll_write_statement_timeout_s": 30,
+    "poll_stuck_watch_enabled": True,
+    "poll_stuck_margin_s": 60,
+    "sensor_stuck_intervals": 3,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],

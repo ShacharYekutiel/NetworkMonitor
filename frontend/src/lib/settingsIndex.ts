@@ -5,7 +5,7 @@
 import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
 import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
-import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from './flowLogs';
+import { allFlowLogLimits, SOURCE_LIMIT_KEYS } from './flowLogs';
 import { INVENTORY_LIMITS } from './awsInventory';
 import type { InfraFeatureName } from './infraFeatures';
 
@@ -801,13 +801,15 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         hintKey: 'awsFlow.limits.requireTestHint',
         anchor: 'flowlog-limits',
       },
+      // [1.10.0 search] the per-source toggle lives in the source drawer; found here too
+      { labelKey: 'awsFlow.raw.toggle', terms: ['record store', 'search', 'raw'] },
       {
         labelKey: 'awsFlow.limits.cidrBlocks',
         hintKey: 'awsFlow.limits.cidrBlocksHint',
         terms: ['cidr', 'prefix'],
         anchor: 'flowlog-limits',
       },
-      ...FLOWLOG_LIMITS.map(({ key: k }) => ({
+      ...allFlowLogLimits().map(({ key: k }) => ({
         labelKey: `awsFlow.limit.${k}.label`,
         hintKey: `awsFlow.limit.${k}.reason`,
         terms: [k],

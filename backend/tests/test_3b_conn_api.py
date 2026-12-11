@@ -27,6 +27,7 @@ from netmon.assistant.errors import AssistantError
 from netmon.db.migrate import migration_head
 from netmon.runtime import Runtime
 from netmon.services.features import FEATURES, INFRA_FEATURES, PHASE3B_FEATURES
+from netmon.util import netcause
 from tests.aws_helpers import split
 from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, requires_db
 
@@ -388,6 +389,11 @@ async def test_bad_secret_and_network(env: httpx.AsyncClient, mock: Any) -> None
     settings = await put_conn(env, mock, endpoint_url="http://127.0.0.1:9")
     res = (await env.post("/api/assistant/test", json={"settings": settings})).json()
     assert res["steps"][-1]["step"] == "endpoint" and res["error"]["code"] == "aws_network"
+    # [1.10.0] owner item 3: the endpoint step names what to check (connection refused)
+    assert res["steps"][-1]["hints"] == [
+        {"code": "net_refused", "text": netcause.HINT_TEXTS["net_refused"],
+         "values": {"host": "127.0.0.1"}}
+    ]  # fmt: skip
     settings = await put_conn(env, mock, access_key_id=None, secret_access_key="")
     res = (await env.post("/api/assistant/test", json={"settings": settings})).json()
     assert res["steps"][0]["step"] == "config" and not res["steps"][0]["ok"]

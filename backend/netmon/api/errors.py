@@ -22,6 +22,9 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.details = details
+        # [1.10.0] additive members of the error object (`cause`, `hints` of a connection
+        # failure: `netmon.util.netcause`); never replace code / message / details
+        self.extra: dict[str, Any] = {}
 
 
 def not_found(what: str = "Resource") -> ApiError:
@@ -76,6 +79,12 @@ def _clean_msg(msg: str) -> str:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+        extra = getattr(exc, "extra", None)
+        if extra:
+            body = error_body(exc.code, exc.message, exc.details)
+            for k, v in extra.items():
+                body["error"].setdefault(k, v)
+            return JSONResponse(body, status_code=exc.status)
         return error_response(exc.status, exc.code, exc.message, exc.details)
 
     @app.exception_handler(RequestValidationError)

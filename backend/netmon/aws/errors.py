@@ -16,6 +16,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from netmon.util.netcause import (
+    NETWORK_CAUSES,  # noqa: F401  (re-export)
+    scrub_urls,
+)
+from netmon.util.netcause import classify as network_cause
+
 # code -> (HTTP status, English message template)
 CODES: dict[str, tuple[int, str]] = {
     "bedrock_throttled": (502, "Amazon Bedrock is busy (throttled). Try again in a minute."),
@@ -351,72 +357,8 @@ def map_rolesanywhere(status: int, headers: Mapping[str, str], body: bytes | str
 
 
 # [1.10.0] network causes of an `aws_network` error (architecture § 15.1.7 "Network causes"):
-# the class decides the Test's "What to check" hints. Markers are the httpx / ssl / OS wordings
-# on Linux, Windows and macOS (truststore) and the egress guard's own texts.
-NETWORK_CAUSES = ("tls_untrusted", "tls", "proxy", "dns", "refused", "timeout", "connect")
-_TLS_UNTRUSTED = (
-    "certificate_verify_failed",
-    "certificate verify failed",
-    "unable to get local issuer",
-    "self signed certificate",
-    "self-signed certificate",
-    "is not trusted",
-    "not trusted by the trust provider",
-    "untrusted root",
-)
-_DNS = (
-    "could not resolve",
-    "name or service not known",
-    "nodename nor servname",
-    "temporary failure in name resolution",
-    "no address associated",
-    "getaddrinfo failed",
-    "name resolution",
-    "errno -2]",
-    "errno -3]",
-    "errno -5]",
-    "errno 11001]",
-    "errno 11004]",
-)
-_REFUSED = ("connection refused", "connectionrefused", "errno 111]", "winerror 10061", "errno 61]")
-_TIMEOUT = ("timed out", "timeout")
-_URL = re.compile(r"\b(https?)://([^/\s'\"?#]+)[^\s'\"]*", re.IGNORECASE)
-
-
-def scrub_urls(text: str) -> str:
-    """Full URLs in an exception text → `scheme://host` (no path, query string or signature)."""
-    return _URL.sub(lambda m: f"{m.group(1)}://{m.group(2).rsplit('@', 1)[-1]}", text)
-
-
-def network_cause(text: str, exc: BaseException | None = None) -> str:
-    """Pure: the class of a transport failure (`NETWORK_CAUSES`) from the exception type, when
-    there is one, and the (English, OS-specific) text."""
-    low = (text or "").lower()
-    if exc is not None:
-        import httpx
-
-        if isinstance(exc, TimeoutError | httpx.TimeoutException):
-            return "timeout"
-    if any(m in low for m in _TLS_UNTRUSTED):
-        return "tls_untrusted"
-    if exc is not None:
-        import httpx
-
-        if isinstance(exc, httpx.ProxyError):
-            return "proxy"
-    if "proxy error" in low:
-        return "proxy"
-    if any(m in low for m in _DNS):
-        return "dns"
-    if any(m in low for m in _REFUSED):
-        return "refused"
-    if any(m in low for m in _TIMEOUT):
-        return "timeout"
-    if "ssl" in low or "tls" in low or "handshake" in low:
-        return "tls"
-    return "connect"
-
-
+# the class decides the Test's "What to check" hints. The classifier is the vendor-neutral
+# `netmon.util.netcause` (owner item 3); these names are thin re-exports of it.
 def network_error(host: str, via: str, text: str, cause: str) -> AssistantError:
     """`aws_network` for a transport failure: the cause stays in the message (host names only,
     never a full URL) and in `details[0].cause`."""
@@ -648,6 +590,21 @@ def network_hints(err: AssistantError, c: dict[str, Any]) -> list[dict[str, Any]
     vals = dict(host=host, service=service, region=c.get("region"))
     out = [hint(CAUSE_HINTS[cause], **vals)] if cause in CAUSE_HINTS else []
     return out + [hint("vpc_endpoint_or_proxy", **vals)]
+
+
+def cause_hints(err: AssistantError, host: str) -> list[dict[str, Any]]:
+    """[1.10.0] owner item 3: the cause's own hint of an `aws_network` error of an endpoint
+    that has no endpoint-override hint (the Bedrock endpoint of the assistant Test): the AWS
+    cause hint (corporate CA, DNS, timeout), else the vendor-neutral one (`netcause`)."""
+    if err.code != "aws_network" or err.http_status is not None:
+        return []
+    from netmon.util import netcause
+
+    d = err.details[0] if err.details else {}
+    cause = d.get("cause") or network_cause(err.message)
+    if cause in CAUSE_HINTS:
+        return [hint(CAUSE_HINTS[cause], host=host)]
+    return netcause.hints(cause, host=host)
 
 
 class _Fmt(dict):  # type: ignore[type-arg]

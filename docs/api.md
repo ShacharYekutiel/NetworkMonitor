@@ -99,6 +99,7 @@ fallback.
 | 409 | `setup_already_done` | `POST /api/setup` when users exist |
 | 405 | `method_not_allowed` | The path exists but not with this method |
 | 409 | `sensor_paused` | `POST /api/sensors/{id}/run` on a sensor that is paused (or whose device is disabled) |
+| 503 | **[1.10.0]** `check_not_saved` | `POST /api/sensors/{id}/run`: the check ran but its result write gave up on a lock / statement timeout (`details: [{"reason": "lock_timeout" \| "statement_timeout"}]`; § [1.10.0] Poll robustness) |
 | 409 | `last_admin` | You may not delete, demote or deactivate the last active admin, or yourself |
 | 415 | `unsupported_media_type` | |
 | 422 | `validation_error` | Pydantic validation. `details` is a list of `{loc, msg}`. |
@@ -203,6 +204,7 @@ type Sensor = { id: number; device_id: number; device_name: string; group_id: nu
   enabled: boolean; status: Status; status_message: string;
   status_message_l10n?: L10n | null;   // ONTAP 9.12.1P5 round, finding 8: infra sensors only (below)
   last_check_at: string | null; last_status_change_at: string | null;
+  stuck?: true; stuck_since?: string;  // [1.10.0] only while not checked for N intervals (§ Poll robustness)
   primary_channel: string; channels: Channel[]; sort_order: number;
   created_at: string; updated_at: string };
 
@@ -417,7 +419,7 @@ Create request:
 | **[1.3]** `POST /api/sensors/bulk-impact` | admin | `{"sensor_ids": [7, 8], "impact": "warning"}` | `{"updated": n}` ([§ 1.3](#13-release-13-contract)) |
 | `POST /api/sensors/bulk-delete` | admin | `{"sensor_ids": [7, 8]}` | `{"deleted": n}` ([§ Sensor bulk delete](#sensor-bulk-delete)) |
 | `DELETE /api/sensors/{id}` | admin | — | `204` |
-| `POST /api/sensors/{id}/run` | admin | — (no body) | `200 CheckResult`. Runs the check now and persists it (measurements, status, events, WS) like a scheduled run. Does not move the schedule. A paused sensor (or disabled device) → `409 sensor_paused`. |
+| `POST /api/sensors/{id}/run` | admin | — (no body) | `200 CheckResult`. Runs the check now and persists it (measurements, status, events, WS) like a scheduled run. Does not move the schedule. A paused sensor (or disabled device) → `409 sensor_paused`. **[1.10.0]** The result write gave up on a lock / statement timeout → `503 check_not_saved` (nothing stored). |
 | `POST /api/sensors/test` | admin | `{"device_id":3,"type":"http","config":{...}}`. You may send `"host"` instead of `device_id`; a test against an unsaved device then uses `"snmp_credentials"` from the body. | `200 CheckResult`. Persists **nothing**. |
 | `GET /api/sensors/{id}/history` | viewer | Query: `range` = `1h`\|`24h`\|`7d`\|`30d` (default `24h`), **or** `from` + `to` (ISO). Optional `channels=latency_ms,packet_loss_pct`. | See below |
 
@@ -5502,7 +5504,8 @@ The kind's own errors of its old synchronous endpoint keep their status and code
 
 One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
 `frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
-rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` (any role).
+rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` and
+[1.10.0 search] `export.flow_records_csv` (any role).
 **Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
 **Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
 dialog that started it, while it is open).
@@ -5534,6 +5537,7 @@ dialog that started it, while it is open).
 | `export.config_zip` | `POST /api/operations` | `group_name` (or null = all) | `group` or null | devices / devices with a stored version | `devices` | file | yes | yes | admin, `config_backup` | none |
 | `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
 | `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
+| `export.flow_records_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action`, `symmetric` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` | none (like `export.audit_csv`: the finish toast with Download also shows on `/flows`) |
 
 The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
 `operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
@@ -8280,3 +8284,349 @@ Exactly one `GET <update_check_url>` with the headers `Accept: application/json`
 `User-Agent: netmon-update-check` (plus the transport's `Host` and `Connection`). No query string is added, no body, no
 cookie, no `Authorization`, no instance id, installed version or host name. Redirects are not followed. No event,
 alert, notification or audit row is written for a check or its failure.
+
+## [1.10.0] Connection-failure causes (owner item 3)
+
+Every connection failure the API shows a user carries its **plain cause** and the matching **"What to
+check" hints**, additively (no existing member, value or code changes). The classifier is
+`netmon/util/netcause.py` (vendor-neutral; the AWS `errors.network_cause` / `scrub_urls` /
+`NETWORK_CAUSES` are re-exports of it, with the AWS classes unchanged).
+
+**Causes** (`cause`): `tls_untrusted`, `tls_expired`, `tls_name`, `tls`, `proxy`, `dns`, `refused`,
+`timeout`, `connect`. A failure that is not a connection failure (authentication, an HTTP status, an
+egress-policy block, a certificate-pin mismatch, a missing collector) has none (`null` / absent).
+
+**Hints** (`hints`): `[{code, text, values}]` — the AWS Test hint shape. One per cause: `net_tls_ca`
+(the corporate / own root CA in `deploy/certs`, read from `/etc/netmon/certs`, or
+`NETMON_EXTRA_CA_FILE`, then restart; or the connection's own CA / pin), `net_tls_expired`,
+`net_tls_name`, `net_tls`, `net_proxy`, `net_dns`, `net_refused`, `net_timeout`, `net_connect`.
+`text` is the English fallback (the client shows `netcause.hint.<code>` in en / he); `values` holds
+`host` (a host name only — never a URL, user info, path or query string) and `port` when known.
+
+Where (all additive):
+
+| Place | New members |
+|---|---|
+| Error envelope of a failed Test (`502` of `POST /api/connection-profiles[/{id}]/test` — every kind —, `POST /api/notification-channels/{id}/test`, `POST /api/settings/smtp/test`) | `error.cause`, `error.hints` (only when the failure is a connection failure) |
+| A failed Test's `details[0].steps[]` (and a 200 answer's `steps[]`) | the **first** failed step: `cause`, `hints` (steps that did not run: nothing) |
+| `POST /api/ldap/test` | `servers[].cause` / `servers[].hints` (a failed server), `cause` / `hints` (while no server answered; else `null` / `[]`) |
+| `POST /api/ldap/test-user` | `steps[]` (first failed step) `cause` / `hints`; `cause` / `hints` (`null` / `[]`) |
+| `POST /api/sensors/test`, `POST /api/sensors/{id}/run` (`CheckResult`) | `cause` (`null`), `hints` (`[]`) |
+| `GET /api/sensors/{id}` (`Sensor`, the detail endpoint only) | `status_cause`, `status_hints` — **only** while the sensor is not up and its stored message is a connection failure (lists, the dashboard and every other sensor object are unchanged) |
+| `CollectionState` (`GET /api/devices/{id}/infra/collection`, `infra.collection` frame) | `cause` (`null`), `hints` (`[]`) |
+| `POST /api/assistant/test` | the failed `endpoint` step's `hints` (was `[]`): the AWS cause hint (`tls_corporate_ca` / `dns_resolve` / `network_timeout`), else the `net_*` one |
+
+**Sensor status messages are unchanged.** The stored `status_message` (and so every alert, notification,
+webhook payload, event, export and report that carries it) is byte-identical to 1.9: no cause is appended.
+The cause is classified from that unchanged text at read time and appears only in API fields —
+`status_cause` / `status_hints` of `GET /api/sensors/{id}` and `cause` / `hints` of `CheckResult` — and in
+the UI.
+
+## [1.10.0 search] VPC Flow Logs: record store, search, requests vs replies
+<a id="aws-flow-search-1-10"></a>
+
+Design: [architecture § 15.2.21–15.2.33](architecture.md#aws-flow-search-1-10). Data model:
+[data-model.md § 1.10.0 search](data-model.md#aws-flow-search-1-10). Same gate as § 1.10.0 part 2: every endpoint and
+parameter below needs `aws_flow_logs` (else `409 feature_disabled`); reads are **viewer** (API tokens allowed, as
+`/api/flows/*`), configuration is admin + session (`/api/aws/flowlogs/*`). Nothing here calls AWS except the source
+Test (unchanged path). Viewers never see bucket, prefix, log group, connection or access fields: records and CSV carry
+the flow-log **source name** only.
+
+### [search] Errors
+| HTTP | code | When |
+|---|---|---|
+| 422 | `filter_invalid` | the `filter` expression does not parse, names a field outside the list, has a bad value, an unknown / ambiguous name, or passes a filter limit; `details: FilterError[]` (positions in Unicode code points) |
+| 422 | `validation_error` | `since` / `until` missing where required, `since >= until`, `limit` out of range, a cursor of another query (`loc ["query","cursor"]`), `filter` together with `account_id` / `region` / `vpc_id` / `subnet_id` / `eni_id` / `source_id` (`loc ["query","filter"]`), `bucket_s` not a positive multiple of 60 |
+| 503 | `search_timeout` | a records query ran longer than `aws_flowlogs_search_timeout_ms`; `details: [{"timeout_ms": 15000, "setting": "aws_flowlogs_search_timeout_ms"}]`; message "Narrow the time range or the filter, or raise aws_flowlogs_search_timeout_ms." |
+| 503 | `search_busy` | `aws_flowlogs_search_concurrency` queries already running and none finished within the timeout; `details: [{"setting": "aws_flowlogs_search_concurrency"}]` |
+
+### [search] Shapes
+```ts
+type FilterField = "src_ip" | "dst_ip" | "ip" | "src_port" | "dst_port" | "port" | "protocol" | "action"
+  | "direction" | "flow_direction" | "tcp_flags" | "instance" | "eni" | "subnet" | "vpc" | "account" | "region"
+  | "source";
+type NamedRef = { kind: "instance" | "eni" | "subnet" | "vpc" | "account" | "region" | "source"; id: string;
+  name: string | null; account_id: string | null; region: string | null; vpc_id: string | null;
+  subnet_id: string | null; detail: string | null };          // detail e.g. "10.0.1.10 · subnet web-a · eu-west-1"
+type FilterError = {
+  code: "syntax" | "unknown_field" | "bad_value" | "unknown_name" | "ambiguous_name" | "too_many_matches"
+      | "lookup_timeout" | "too_long" | "too_many_terms" | "too_deep" | "too_many_values";
+  message: string;                 // English; the UI shows awsFlow.filter.err.<code> with the fields below
+  start: number; end: number;      // [start, end) in Unicode code points of `filter`
+  field: FilterField | null; expected: string[] | null; suggestion: string | null;
+  candidates: NamedRef[] | null;   // ambiguous_name (≤ 10)
+  hint: "inventory" | null;        // unknown_name while the inventory lookup is unavailable
+  setting: string | null };        // the limit to raise (too_* codes, too_many_matches)
+type FilterTerm = { start: number; end: number; simple: boolean; negated: boolean;
+  field: FilterField | null; op: "=" | "in" | null; values: string[]; labels: (string | null)[] };   // labels: names of resolved ids
+type FilterInfo = {
+  expr: string; normalized: string;          // canonical spelling (canonical field names, single spaces)
+  empty: boolean;
+  conjuncts: FilterTerm[];                   // the top-level AND list (chips = simple ones)
+  coarse: { account_id?: string; region?: string; vpc_id?: string; subnet_id?: string; eni_id?: string;
+            source_id?: number; action?: "accept" | "reject" } | null;   // non-null → served from the summaries
+  rr: { eligible: boolean; kind: "port" | "conversation" | null; port: number | null; protocol: number | null;
+        reason: "not_narrow" | null };
+  warnings: { code: "no_data" | "field_absent"; field: FilterField; start: number; end: number; message: string }[];
+  resolved: { start: number; end: number; field: FilterField; value: string; ids: string[]; label: string | null }[] };
+type FlowRecordsSource = { id: number; name: string; raw_store: boolean;
+  records_from: string | null;    // max(first record stored, now − retention); null: never stored
+  deleted: boolean };
+type FlowRecordsMeta = {
+  records_since: string;        // the effective start: max(since, now − retention)
+  clipped: boolean;             // the request started before the retention
+  retention_h: number; sources: FlowRecordsSource[] };   // the sources the scope can reach
+type FlowRecord = {
+  id: string; start: string; end: string;
+  source_id: number; source_name: string | null;          // null: deleted source
+  account_id: string | null; region: string | null; vpc_id: string | null; subnet_id: string | null;
+  eni_id: string | null; instance_id: string | null;
+  eni_name: string | null; instance_name: string | null; subnet_name: string | null; vpc_name: string | null;
+  src_ip: string | null; src_port: number; src_name: string | null;
+  dst_ip: string | null; dst_port: number; dst_name: string | null;
+  protocol: number; protocol_name: string | null;          // "tcp", "udp", … or null
+  action: "accept" | "reject" | null; direction: "in" | "out" | null;
+  flow_direction: "ingress" | "egress" | null;
+  tcp_flags: number | null; tcp_flag_names: ("fin" | "syn" | "rst" | "syn-ack")[];
+  pkt_src_ip: string | null; pkt_dst_ip: string | null;
+  packets: number; bytes: number; log_status: "ok" | "nodata" | "skipdata"; counted: boolean };
+type FlowRecordPage = FlowRecordsMeta & {
+  since: string; until: string; order: "desc" | "asc"; items: FlowRecord[];
+  next_cursor: string | null; has_more: boolean;
+  filter: FilterInfo; names: FlowNames; degraded: FlowDegraded[] };
+type RrState = "ok" | "red" | "idle" | "missing" | "pending";
+type RrPoint = { t: string;                      // bucket start
+  req_packets: number; rep_packets: number; answered_packets: number; ratio: number | null;
+  req_rejected_packets: number; rep_rejected_packets: number; conversations: number;
+  syn: number | null; syn_ack: number | null; syn_unanswered: number | null;
+  state: RrState; missing: "nodata" | "skipdata" | null };
+type RrSpan = { start: string; end: string; state: "red"; req_packets: number; rep_packets: number;
+  answered_packets: number; ratio: number; pct: number;           // pct = floor(ratio × 100)
+  // [C, additive] the records query that opens the span: GET /api/flows/cloud/records with these
+  records: { filter: string; since: string; until: string; symmetric: true; action: "all" } };
+type RrSeries = FlowRecordsMeta & {
+  since: string; until: string; bucket_s: number; window_s: 60 | 600;
+  orientation: "in" | "out"; orientation_source: "filter_port" | "lower_port" | "request";
+  service: { port: number | null; protocol: number | null };
+  threshold_pct: number; min_requests: number; tcp_flags: boolean;
+  pending_from: string | null;                    // buckets from here on are "pending"
+  points: RrPoint[]; spans: RrSpan[];
+  filter: FilterInfo; names: FlowNames; degraded: FlowDegraded[] };
+type FlowSuggestItem = { field: FilterField; value: string;   // what the chip / expression gets (an id for named kinds)
+  label: string;                                               // what the list shows ("web-1", "10.0.1.10 (web-1)", "443 (https)")
+  kind: NamedRef["kind"] | "ip" | "port" | "enum"; id: string | null; detail: string | null;
+  match: "name" | "id" | "value" };
+type FlowSuggest = { field: FilterField | "any" | "fields"; items: FlowSuggestItem[]; truncated: boolean;
+  names: FlowNames };
+type FlowLogRawUsage = {                     // FlowLogSource.raw (admin) and the records status (viewer, no bucket)
+  day: string | null; stored_today: number; dropped_today: number; stored_total: number; dropped_total: number;
+  too_old_total: number; errors_total: number; first_stored_at: string | null; last_stored_at: string | null;
+  approx_bytes: number | null; budget: number;                    // aws_flowlogs_raw_max_records_day (0 = unlimited)
+  over_budget: boolean };                                         // dropped_today > 0 (today's counters are 0 on a new UTC day)
+type FlowRecordsStatus = {
+  mode: "hypertable" | "partitioned" | "table" | null;          // null: bootstrap did not run (database error)
+  retention_h: number; compress_after_h: number | null;          // null outside TimescaleDB
+  compression: boolean | null; table_bytes: number | null; uncompressed_bytes: number | null;
+  measured_row_bytes: number | null; oldest_record_at: string | null; boundary: string;   // now − retention
+  sources: (FlowRecordsSource & { usage: FlowLogRawUsage })[] };
+type FlowLogVolumeEstimate = {                // FlowLogTestResult.detected.estimate
+  records_per_day: number; basis: "s3_sample" | "cwl_window"; approximate: true; partial: boolean;
+  lower_bound: boolean; measured: { partition?: string; objects_per_hour?: number; records_per_object?: number;
+                                    window_s?: number; events?: number };
+  row_bytes: { plain: number; timescale: number }; retention_h: number;
+  storage_bytes: { plain: number; plain_max: number; timescale: number };   // plain_max: before a day partition drops
+  mode: "hypertable" | "partitioned" | "table" | null;
+  budget: number; over_budget_per_day: number };           // records a day the current budget would not store
+```
+
+### [search] Endpoints
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/flows/cloud/filter` | `filter` (≤ `aws_flowlogs_filter_max_chars`) | `FilterInfo`; `422 filter_invalid`. Parses and resolves names; runs no records query |
+| `GET /api/flows/cloud/records` | `filter` (may be empty), `since`, `until` (**both required**), `action` (`all` default here · `accept` · `reject`), `symmetric` (`false` default: `true` = the filter or its mirror, requests and replies), `order` (`desc` · `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor` | `FlowRecordPage`; `422`, `503` |
+| `GET /api/flows/cloud/records.csv` | as records without `order` (always `asc`), `limit`, `cursor` | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-records-<since>-<until>.csv"`; ≤ `aws_flowlogs_export_direct_max_rows` rows, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_records.export` (`direct`) |
+| `GET /api/flows/cloud/rr` | `filter` (must be `rr.eligible`, else `422 validation_error` `loc ["query","filter"]` "narrow the filter to one port or one conversation"), `since`, `until` (required), `bucket_s` (optional), `orientation` (`auto` default · `in` · `out`) | `RrSeries`; `503` |
+| `GET /api/flows/cloud/suggest` | `field` (`any` default, `fields`, or a `FilterField`), `q` (≤ 128, prefix; may be empty), `limit` (1–100, default 20) | `FlowSuggest` (under `aws_flowlogs_suggest_timeout_ms`; a timeout → what the inventory gave, `truncated: true`) |
+| `GET /api/flows/cloud/records/status` | — | `FlowRecordsStatus` |
+
+**Existing endpoints, additive parameter `filter`** (`scope=cloud`): `GET /api/flows/top/talkers`,
+`/top/applications`, `/top/conversations`, `/series`, and `GET /api/flows/cloud/breakdown`. Without `filter` (or
+with an empty one) the answers are byte-identical to § 1.10.0 part 2. With `filter`:
+- `FilterInfo.coarse` non-null → served from the summaries with those parameters (same rules and ranges as today),
+  plus `"filter": FilterInfo`;
+- otherwise served from the records: same shape with `source: "records"`, plus `FlowRecordsMeta` fields and
+  `"filter": FilterInfo`; the range is clipped to the retention; `other_bytes` exact; talkers / applications /
+  conversations / breakdown count `counted` records (each flow once per VPC); the series: `in` = sent by the ENI
+  (egress + unknown direction), `out` = received by the ENI (ingress); `bucket_s ≥ 600` when the records use
+  10-minute windows.
+
+**Operations (additive):** kind `export.flow_records_csv` — `POST /api/operations` `{"kind":
+"export.flow_records_csv", "params": {"filter", "since", "until", "action", "symmetric"}}`; `POST
+/api/operations/estimate` → `ExportEstimate` (`rows` = a count bounded by `direct_max + 1` under the search timeout;
+`null` on a timeout); `OperationLimits.exports.direct_max_rows` gains `"export.flow_records_csv"`. Same file, columns
+and name as the direct CSV, complete up to `aws_flowlogs_export_max_rows` (beyond: `counters.truncated = true` and the
+file's last line says so). Permission any role; feature `aws_flow_logs`.
+
+**Sources (admin, additive):** `FlowLogSource` gains `raw_store: boolean` and `raw: FlowLogRawUsage`;
+`FlowLogSourceIn.raw_store` (no Test needed: not part of `source_hash`); audited `aws_flowlog_source.raw_store_on` /
+`.raw_store_off`. `FlowLogStats.counters` is unchanged; `health_reasons` may hold `limit:aws_flowlogs_raw_max_records_day`
+and `raw_store_error`. `FlowLogTestResult.detected.estimate: FlowLogVolumeEstimate | null` (null when the Test did not
+reach `parse`). `GET /api/flows/cloud/status` `sources[]` gains `raw_store` (viewer).
+
+**Settings:** the `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_suggest_*`, `…_rr_*`, `…_export_*`,
+`…_test_estimate_pages` keys of data-model § [search] Settings keys (admin, `422` outside the range).
+**Preferences:** `flows_saved_filters: {name, expr}[]` (≤ 25; data-model). **Audit:** `aws_flowlog_source.raw_store_on|
+raw_store_off`, `flow_records.export`.
+
+**URL of the Flows page** (frontend contract, shareable): `/flows?scope=cloud&q=<filter>&range=15m|1h|6h|24h|7d|31d|custom&since=<ISO>&until=<ISO>&action=accept|reject|all&sym=1&rr=in|out&tab=top`
+(every parameter optional; `since` / `until` only with `range=custom`).
+
+Example `GET /api/flows/cloud/filter?filter=instance%20%3D%20web-1%20AND%20prt%20%3D%201` →
+`422 {"code": "filter_invalid", "message": "Unknown field 'prt'", "details": [{"code": "unknown_field", "message":
+"Unknown field 'prt' (did you mean 'port'?)", "start": 21, "end": 24, "field": null, "expected": null, "suggestion":
+"port", "candidates": null, "hint": null, "setting": null}]}`.
+
+Example `GET /api/flows/cloud/records?filter=port%20%3D%203343%20AND%20instance%20%3D%20sql-node-2&since=2026-12-10T14:10:00Z&until=2026-12-10T14:11:00Z&symmetric=true&limit=2`:
+```json
+{"since": "2026-12-10T14:10:00Z", "until": "2026-12-10T14:11:00Z", "records_since": "2026-12-10T14:10:00Z",
+ "clipped": false, "retention_h": 72, "order": "desc", "has_more": false, "next_cursor": null, "names": "inventory",
+ "degraded": [],
+ "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
+ "filter": {"expr": "port = 3343 AND instance = sql-node-2", "normalized": "port = 3343 AND instance = sql-node-2",
+   "empty": false, "coarse": null,
+   "conjuncts": [{"start": 0, "end": 11, "simple": true, "negated": false, "field": "port", "op": "=", "values": ["3343"], "labels": [null]},
+                 {"start": 16, "end": 37, "simple": true, "negated": false, "field": "instance", "op": "=", "values": ["sql-node-2"], "labels": ["sql-node-2"]}],
+   "rr": {"eligible": true, "kind": "port", "port": 3343, "protocol": null, "reason": null},
+   "warnings": [], "resolved": [{"start": 27, "end": 37, "field": "instance", "value": "sql-node-2", "ids": ["i-0123456789abcdef0"], "label": "sql-node-2"}]},
+ "items": [
+  {"id": "48211907", "start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:11:00Z", "source_id": 3,
+   "source_name": "central-logs", "account_id": "123456789010", "region": "eu-west-1",
+   "vpc_id": "vpc-0a1b2c3d4e5f67890", "subnet_id": "subnet-0123456789abcdef0", "eni_id": "eni-0aaaaaaaaaaaaaaaa",
+   "instance_id": "i-0123456789abcdef0", "eni_name": null, "instance_name": "sql-node-2", "subnet_name": "db-a",
+   "vpc_name": "prod", "src_ip": "10.0.2.40", "src_port": 3343, "src_name": "sql-node-2", "dst_ip": "10.20.0.5",
+   "dst_port": 3343, "dst_name": null, "protocol": 17, "protocol_name": "udp", "action": "accept",
+   "direction": "out", "flow_direction": "egress", "tcp_flags": null, "tcp_flag_names": [], "pkt_src_ip": "10.0.2.40",
+   "pkt_dst_ip": "10.20.0.5", "packets": 37, "bytes": 3108, "log_status": "ok", "counted": true},
+  {"id": "48211906", "start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:11:00Z", "source_id": 3,
+   "source_name": "central-logs", "account_id": "123456789010", "region": "eu-west-1",
+   "vpc_id": "vpc-0a1b2c3d4e5f67890", "subnet_id": "subnet-0123456789abcdef0", "eni_id": "eni-0aaaaaaaaaaaaaaaa",
+   "instance_id": "i-0123456789abcdef0", "eni_name": null, "instance_name": "sql-node-2", "subnet_name": "db-a",
+   "vpc_name": "prod", "src_ip": "10.20.0.5", "src_port": 3343, "src_name": null, "dst_ip": "10.0.2.40",
+   "dst_port": 3343, "dst_name": "sql-node-2", "protocol": 17, "protocol_name": "udp", "action": "accept",
+   "direction": "in", "flow_direction": "ingress", "tcp_flags": null, "tcp_flag_names": [], "pkt_src_ip": "10.20.0.5",
+   "pkt_dst_ip": "10.0.2.40", "packets": 60, "bytes": 5040, "log_status": "ok", "counted": true}]}
+```
+
+Example `GET /api/flows/cloud/rr?filter=port%20%3D%203343%20AND%20instance%20%3D%20sql-node-2&since=2026-12-09T15:00:00Z&until=2026-12-10T15:00:00Z`
+(abridged: two of 1440 points):
+```json
+{"since": "2026-12-09T15:00:00Z", "until": "2026-12-10T15:00:00Z", "records_since": "2026-12-09T15:00:00Z",
+ "clipped": false, "retention_h": 72, "bucket_s": 60, "window_s": 60, "orientation": "in",
+ "orientation_source": "filter_port", "service": {"port": 3343, "protocol": 17}, "threshold_pct": 80,
+ "min_requests": 10, "tcp_flags": false, "pending_from": "2026-12-10T14:52:00Z",
+ "points": [
+  {"t": "2026-12-10T14:09:00Z", "req_packets": 60, "rep_packets": 60, "answered_packets": 60, "ratio": 1.0,
+   "req_rejected_packets": 0, "rep_rejected_packets": 0, "conversations": 1, "syn": null, "syn_ack": null,
+   "syn_unanswered": null, "state": "ok", "missing": null},
+  {"t": "2026-12-10T14:10:00Z", "req_packets": 60, "rep_packets": 37, "answered_packets": 37, "ratio": 0.617,
+   "req_rejected_packets": 0, "rep_rejected_packets": 0, "conversations": 1, "syn": null, "syn_ack": null,
+   "syn_unanswered": null, "state": "red", "missing": null}],
+ "spans": [{"start": "2026-12-10T14:10:00Z", "end": "2026-12-10T14:25:00Z", "state": "red", "req_packets": 900,
+            "rep_packets": 560, "answered_packets": 560, "ratio": 0.622, "pct": 62,
+            "records": {"filter": "port = 3343 AND instance = sql-node-2", "since": "2026-12-10T14:10:00Z",
+                        "until": "2026-12-10T14:25:00Z", "symmetric": true, "action": "all"}}],
+ "sources": [{"id": 3, "name": "central-logs", "raw_store": true, "records_from": "2026-12-08T09:12:00Z", "deleted": false}],
+ "filter": {"…": "as above"}, "names": "inventory", "degraded": []}
+```
+
+Example `GET /api/flows/cloud/suggest?q=web` →
+```json
+{"field": "any", "truncated": false, "names": "inventory", "items": [
+ {"field": "instance", "value": "i-0aaaaaaaaaaaaaaa1", "label": "web-1", "kind": "instance", "id": "i-0aaaaaaaaaaaaaaa1", "detail": "10.0.1.10 · subnet web-a · eu-west-1", "match": "name"},
+ {"field": "instance", "value": "i-0aaaaaaaaaaaaaaa2", "label": "web-2", "kind": "instance", "id": "i-0aaaaaaaaaaaaaaa2", "detail": "10.0.1.11 · subnet web-a · eu-west-1", "match": "name"},
+ {"field": "subnet", "value": "subnet-0123456789abcdef1", "label": "web-a", "kind": "subnet", "id": "subnet-0123456789abcdef1", "detail": "10.0.1.0/24 · vpc prod", "match": "name"}]}
+```
+A chosen item becomes the chip `instance = i-0aaaaaaaaaaaaaaa1` shown as "web-1" (ids are unambiguous; the typed text
+`instance = web-1` works as well).
+
+## [1.10.0] Poll robustness
+<a id="poll-robustness-1-10"></a>
+
+Owner item ש7. Implementation: [architecture § 20](architecture.md#poll-robustness-1-10); settings:
+[data-model § [1.10.0] Poll robustness](data-model.md#poll-robustness-settings). Everything here is **additive**:
+with the protections at their defaults a healthy system answers exactly as before (the 1.8.0 goldens hold). No
+migration.
+
+### Settings keys (`GET/PUT /api/settings`, admin)
+
+Applied at once after a `PUT` (no restart). `422 validation_error` outside the ranges.
+
+| Key | Type / range | Default | Meaning and why it exists |
+|---|---|---|---|
+| `poll_write_timeouts_enabled` | bool | `true` | A check's database write gives up instead of waiting without end on a lock another transaction holds; the sensor is released and the give-up counted (protection, ON). `false` = the write waits as before. |
+| `poll_write_lock_timeout_ms` | int 100–600 000 | 5000 | Longest a check's write waits for a row lock (a write normally takes milliseconds). |
+| `poll_write_statement_timeout_s` | int 1–3600 | 30 | Longest one statement of a check's write may run, the lock wait included. |
+| `poll_stuck_watch_enabled` | bool | `true` | Log a warning once when a check runs much longer than its timeout, and list it in `InfraLoad.stuck_runs` (protection, ON). |
+| `poll_stuck_margin_s` | int 0–86 400 | 60 | Time beyond a check's own timeout before its run counts as not finishing. |
+| `sensor_stuck_intervals` | int 0 or 2–1000 | 3 | A sensor not checked for this many of its intervals shows as stuck (`Sensor.stuck`); 0 = never; 1 → `422`. |
+
+### `Sensor` — **changed** (additive)
+
+```ts
+type Sensor = Sensor & {
+  stuck?: true;          // present only while the sensor is stuck; absent otherwise (never `false`)
+  stuck_since?: string;  // with `stuck`: max(last_check_at, the poller's start) + N × interval_s
+};
+```
+
+Every endpoint that returns `Sensor` objects (sensor detail / list / create / patch, the dashboard's problem lists,
+ports, chat-ack, ingest) carries the keys while the sensor is stuck. **Stuck** = not checked within
+`sensor_stuck_intervals` × `interval_s` while this server's poller has been running at least that long. Never stuck:
+the setting 0, a paused sensor or one of a disabled device, a passive or binding-only type, a sensor never checked
+yet (*pending*). `status` and every other key are unchanged; it is not an alert type, writes no event and has no
+WebSocket frame of its own: a `sensor.update` frame (a fresh check) means the sensor is no longer stuck, and clients
+drop the keys from their copy. Clients show a glyph plus the word (en *Stuck*, he *תקוע*) next to the status, never
+colour alone, with the plain-language explanation (en *"not checked as scheduled since {time}. The status shown may
+be out of date."*, he *"לא נבדק כמתוכנן מאז {time}. ייתכן שהסטטוס המוצג אינו עדכני."*).
+
+### `InfraLoad` — **changed** (additive; `GET /api/infra/load`, admin)
+
+```ts
+type InfraLoad = InfraLoad & {
+  // network checks running longer than their check timeout + poll_stuck_margin_s, oldest first; names joined at
+  // read time, deleted sensors skipped; [] while poll_stuck_watch_enabled is false. Next to the IT-X28 waiting runs.
+  stuck_runs: { sensor_id: number; name: string; device_name: string; running_s: number; limit_s: number }[];
+  // check results not saved because the write gave up (since the server started; `recent`: the last 5 minutes,
+  // the window of the lag figures); last_at null before the first one
+  poll_write_timeouts: { recent: number; total: number; lock: number; statement: number; last_at: string | null };
+};
+```
+
+The monitoring-load banner (admins, while an infrastructure area is ON) also shows while `stuck_runs` is non-empty or
+`poll_write_timeouts.recent` > 0, with the stuck checks on request.
+
+### Lost check results are visible (follow-up)
+
+A result write that gave up loses that check's result. Besides the WARNING log line and the counters:
+
+- **Event log** (every feature set, no toggle): one `system` event at the start of a give-up episode (no give-up
+  since the sensor's last saved result), at most one per sensor per hour (`WRITE_FAILURE_EVENT_EVERY_S`, internal:
+  a lock that comes and goes would otherwise flood the log; every give-up is still logged and counted):
+  *"The result of a check of Ping on core-sw could not be saved: the database was busy (lock wait over 5000 ms). The
+  sensor will run again at its next time."* (statement timeout: *"… busy (a write took over 30 s) …"*).
+  `sensor_name` / `device_name` are set; `sensor_id` / `device_id` / `group_id` are set when the row's foreign keys
+  can be checked within the same timeouts, and are null when the lock that blocked the check also blocks them. A
+  `system` event is never an alert or a notification.
+- **`GET /api/sensors/{id}` only** (additive, like `stuck`): `last_write_failed_at?: string` — the sensor's most
+  recent give-up in this server process, present while it is newer than `last_check_at` and the protection is ON;
+  absent otherwise (lists, the dashboard and every other `Sensor` response never carry it). A `sensor.update` frame
+  means a result was saved: clients drop the key. The sensor page shows *"Last result not saved"* / *"התוצאה
+  האחרונה לא נשמרה"* with a glyph, next to the stuck marker.
+
+With `poll_write_timeouts_enabled` false no write gives up: no event and no field.
+
+### `POST /api/sensors/{id}/run` — **changed**
+
+`503 check_not_saved` when the result write gave up (`details: [{"reason": "lock_timeout" | "statement_timeout"}]`);
+nothing of the check is stored. The WARNING log line names the sensor id, the timeout and its setting — never SQL,
+values or secrets.

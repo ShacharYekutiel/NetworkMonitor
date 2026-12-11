@@ -40,6 +40,7 @@ import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { InlineFeatureSwitch } from './FeatureToggle';
 import { cardAnchor } from '../../lib/settingsIndex';
+import { NetCause } from '../NetCause';
 
 function Ok({ ok }: { ok: boolean }) {
   const { t } = useTranslation();
@@ -84,6 +85,12 @@ export function LdapTestView({ r }: { r: LdapTestResult }) {
                     </bdi>
                   )}
                 </span>
+                {/* [1.10.0] owner item 3: the plain cause of this server's failure */}
+                {s.cause && (
+                  <span className="block text-xs" data-testid="ldap-server-cause">
+                    {t(`netcause.cause.${s.cause}`, { defaultValue: s.cause })}
+                  </span>
+                )}
               </td>
               <td className={`${td} tabular-nums`}>
                 {s.latency_ms === null ? '—' : `${s.latency_ms} ms`}
@@ -108,6 +115,7 @@ export function LdapTestView({ r }: { r: LdapTestResult }) {
           ))}
         </tbody>
       </Table>
+      <NetCause cause={r.cause} hints={r.hints} />
       <ul className="space-y-1 text-sm">
         <li className="flex items-center gap-2">
           <Ok ok={r.service_bind.ok} /> {t('ldap.serviceBind')}
@@ -175,6 +183,7 @@ export function LdapUserTestView({ r }: { r: LdapUserTestResult }) {
           </li>
         ))}
       </ol>
+      <NetCause cause={r.cause} hints={r.hints} />
       {r.user && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-ink-muted">{t('ldap.user.dn')}</dt>

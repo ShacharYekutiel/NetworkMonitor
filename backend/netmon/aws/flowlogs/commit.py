@@ -50,6 +50,9 @@ class Prepared:
     newest_end: int | None = None
     interfaces_seen: set[tuple[str, str]] = field(default_factory=set)
     cloud_keys: set[str] = field(default_factory=set)  # where this batch's records went
+    # [1.10.0 search] the record store: what the batch transaction writes (None: source OFF)
+    raw: Any = None  # rawstore.RawBatch
+    raw_outcome: Any = None  # rawstore.Outcome of the committed transaction
 
 
 # ---------------------------------------------------------------- dimensions
@@ -281,16 +284,25 @@ async def prepare(
     flow_logs: dict[str, nz.FlowLogInfo],
     single: nz.FlowLogInfo | None,
     now: datetime,
+    status_records: list[RawRecord] | None = None,
 ) -> Prepared:
     """Records of one batch → the `(exporter id, Flush)` rows of the phase-3 tables (dimension
-    rows upserted on the way). Pure aggregation except for the dimension upserts."""
+    rows upserted on the way). Pure aggregation except for the dimension upserts.
+
+    [1.10.0 search] With the source's `raw_store` ON (read at poll start) the batch also carries
+    its record-store rows (`Prepared.raw`): the records and the NODATA / SKIPDATA
+    `status_records` (never aggregated). With it OFF nothing below differs from before."""
     from netmon.aws.flowlogs import settings as fls
     from netmon.flows.services import ServiceMap
 
     p = Prepared()
-    if not records:
+    raw_on = bool(src.get("raw_store"))
+    status_records = list(status_records or []) if raw_on else []
+    if not records and not status_records:
         return p
     enis = {r.eni for r in records if r.eni}
+    if status_records:
+        enis |= {r.eni for r in status_records if r.eni}
     iface_vpc, iface_subnet = await iface_maps(rt, enis)
     items = nz.classify(
         records,
@@ -340,7 +352,9 @@ async def prepare(
     raw_h = int(cfg.get("flow_raw_retention_hours", 24))
     now_ts = int(now.timestamp())
     min_minute = now_ts - (minute_h - 1) * 3600
-    res = nz.to_flow_records(items, if_index=ifx, addresses=addrs, min_minute=min_minute)
+    res = nz.to_flow_records(
+        items, if_index=ifx, addresses=addrs, min_minute=min_minute, want_counted=raw_on
+    )
     p.counters.update(res.counters)
     p.newest_end = res.newest_end
     agg = MinuteAggregator(
@@ -365,7 +379,99 @@ async def prepare(
         p.flushes.append((eid, f))
         p.exporter_records[eid] = p.exporter_records.get(eid, 0) + f.records
         p.hours.add(datetime.fromtimestamp(f.minute - f.minute % 3600, UTC))
+    if raw_on:
+        p.raw = await _raw_batch(
+            rt,
+            src,
+            items,
+            res.counted_ids,
+            status_records,
+            ids,
+            ifx,
+            addrs,
+            cfg=cfg,
+            default_account=default_account,
+            flow_logs=flow_logs,
+            single=single,
+            iface_vpc=iface_vpc,
+            iface_subnet=iface_subnet,
+            now=now,
+        )
     return p
+
+
+async def _raw_batch(
+    rt: Any,
+    src: dict[str, Any],
+    items: list[nz.Item],
+    counted_ids: set[int],
+    status_records: list[RawRecord],
+    ids: dict[str, int],
+    ifx: dict[tuple[str, str], int],
+    addrs: dict[str, dict[str, str]],
+    *,
+    cfg: dict[str, Any],
+    default_account: str | None,
+    flow_logs: dict[str, nz.FlowLogInfo],
+    single: nz.FlowLogInfo | None,
+    iface_vpc: dict[str, str],
+    iface_subnet: dict[str, str],
+    now: datetime,
+) -> Any:
+    """[1.10.0 search] The batch's record-store rows. Status records create no dimension row:
+    their exporter is their VPC's when it exists (else the source's unresolved exporter, which
+    `ensure_exporters` always creates), their `if_index` the ENI's existing interface row."""
+    from netmon.aws.flowlogs import rawstore
+
+    st_items = nz.classify(
+        status_records,
+        source_id=src["id"],
+        default_account=default_account,
+        default_region=src["region"],
+        flow_logs=flow_logs,
+        iface_vpc=iface_vpc,
+        iface_subnet=iface_subnet,
+        single=single,
+    )
+    unresolved = nz.unresolved_key(src["id"])
+    ex_ids = dict(ids)
+    ifx_all = dict(ifx)
+    if st_items:
+        want = sorted(
+            ({f"{it.ck.cloud_key}:accept" for it in st_items} | {f"{unresolved}:accept"})
+            - set(ex_ids)
+        )
+        enis = sorted({it.rec.eni for it in st_items if it.rec.eni})
+        cks = sorted({it.ck.cloud_key for it in st_items} | {unresolved})
+        async with rt.sessionmaker() as s:
+            if want:
+                for r in await s.execute(
+                    text("SELECT id, ext_key FROM flow_exporters WHERE ext_key = ANY(:k)"),
+                    {"k": want},
+                ):
+                    ex_ids[str(r.ext_key)] = int(r.id)
+            if enis:
+                for r in await s.execute(
+                    text(
+                        "SELECT cloud_key, eni_id, if_index FROM aws_flow_interfaces WHERE "
+                        "cloud_key = ANY(:c) AND eni_id = ANY(:e)"
+                    ),
+                    {"c": cks, "e": enis},
+                ):
+                    ifx_all.setdefault((str(r.cloud_key), str(r.eni_id)), int(r.if_index))
+    batch = rawstore.RawBatch(
+        source_id=src["id"],
+        items=items + st_items,
+        counted_ids=counted_ids,
+        exporter_ids=ex_ids,
+        unresolved_id=ex_ids.get(f"{unresolved}:accept", 0),
+        if_index=ifx_all,
+        addresses=addrs,
+        cfg=cfg,
+    )
+    cutoff = now - timedelta(hours=rawstore.retention_h(cfg))
+    await rawstore.ensure_partitions(rt, batch.days(cutoff))
+    return batch
 
 
 # ---------------------------------------------------------------- commits
@@ -384,6 +490,12 @@ async def _write_common(
     now: datetime,
     extra_stats: dict[str, Any] | None = None,
 ) -> None:
+    if prep.raw is not None:  # [1.10.0 search] raw rows: same transaction, own savepoint
+        from netmon.aws.flowlogs import rawstore
+
+        prep.raw_outcome = await rawstore.write(s, row, prep.raw, prep.raw.cfg, now)
+        if prep.raw_outcome.raw is not None:
+            extra_stats = {**(extra_stats or {}), "raw": prep.raw_outcome.raw}
     await storage.write_flushes(s, prep.flushes)
     for eid, n in sorted(prep.exporter_records.items()):
         await s.execute(

@@ -275,6 +275,32 @@ def _flows_cloud(v: Any) -> str | None:
     return None
 
 
+SAVED_FILTERS_MAX = 25  # [1.10.0 search] data-model § [search] Preference `flows_saved_filters`
+SAVED_FILTER_NAME_MAX = 64
+SAVED_FILTER_EXPR_MAX = 1000
+
+
+def _flows_saved_filters(v: Any) -> str | None:
+    """`[{"name": 1-64 characters, unique case-insensitively, "expr": 1-1000 characters}]`,
+    at most 25 (stored as text; the expression is checked when it is used)."""
+    if not isinstance(v, list) or len(v) > SAVED_FILTERS_MAX:
+        return f"must be a list of at most {SAVED_FILTERS_MAX} saved filters"
+    seen: set[str] = set()
+    for f in v:
+        if not isinstance(f, dict) or set(f) != {"name", "expr"}:
+            return "each saved filter must be an object with 'name' and 'expr'"
+        name, expr = f["name"], f["expr"]
+        if not isinstance(name, str) or not name.strip() or len(name) > SAVED_FILTER_NAME_MAX:
+            return f"each name must be 1-{SAVED_FILTER_NAME_MAX} characters"
+        if not isinstance(expr, str) or not expr.strip() or len(expr) > SAVED_FILTER_EXPR_MAX:
+            return f"each expression must be 1-{SAVED_FILTER_EXPR_MAX} characters"
+        key = name.strip().casefold()
+        if key in seen:
+            return f"the name '{name.strip()}' is used twice (names are compared ignoring case)"
+        seen.add(key)
+    return None
+
+
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
     "topology.neighbors": _bool,  # map: show unmanaged neighbours (false)
@@ -301,6 +327,8 @@ PREFERENCES: dict[str, Check] = {
     "operations.scheduled": _bool,
     # [1.10.0] part 2: the Flows page's cloud view (scope, action, talker grouping, breakdown)
     "flows_cloud": _flows_cloud,
+    # [1.10.0 search] the Flows search bar's saved filters ([] / none)
+    "flows_saved_filters": _flows_saved_filters,
 }
 
 

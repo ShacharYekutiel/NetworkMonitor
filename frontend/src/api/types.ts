@@ -544,7 +544,23 @@ export type Sensor = {
   status_message: string;
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
+  /** [1.10.0] owner item 3: GET /api/sensors/{id} only, while the message is a connection
+   * failure (absent otherwise) */
+  status_cause?: string;
+  status_hints?: NetHint[];
   last_check_at: string | null;
+  /**
+   * [1.10.0] ש7: present (true) only while the sensor has not been checked within
+   * `sensor_stuck_intervals` of its intervals; the status is unchanged (api.md § Poll robustness)
+   */
+  stuck?: true;
+  /** [1.10.0] ש7: when it became stuck (present with `stuck`) */
+  stuck_since?: string;
+  /**
+   * [1.10.0] ש7: GET /api/sensors/{id} only — the most recent check result that could not be
+   * saved (the database was busy), present while newer than the last successful check
+   */
+  last_write_failed_at?: string;
   last_status_change_at: string | null;
   primary_channel: string;
   channels: Channel[];
@@ -674,6 +690,14 @@ export const IMPORTANT_CRITERIA: ImportantCriterion[] = [
   'critical_sensor',
 ];
 
+/**
+ * [1.10.0] owner item 3: the plain cause of a connection failure (backend `util.netcause`) and
+ * its "What to check" hints (the AWS hint shape: `{code, text, values}`; texts `net.cause.*` /
+ * `net.hint.*`). Additive: absent on an older server.
+ */
+export type NetHint = { code: string; text: string; values: Record<string, string> };
+export type NetCauseFields = { cause?: string | null; hints?: NetHint[] };
+
 export type CheckResult = {
   ok: boolean;
   status: Status;
@@ -681,7 +705,7 @@ export type CheckResult = {
   duration_ms: number;
   checked_at: string;
   channels: { key: string; unit: string; value: number | null; status: ChannelStatus }[];
-};
+} & NetCauseFields;
 
 /** GET /api/health/details (signed-in users / API tokens only). */
 export type Health = {
@@ -1171,6 +1195,17 @@ export type Settings = {
   ws_queue_max_frames?: number;
   /** [ws-burst] a send without progress for this long closes the socket, s (5–600) */
   ws_send_timeout_s?: number;
+  /** [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; protections ON) */
+  poll_write_timeouts_enabled?: boolean;
+  /** a check's database write waits at most this long for a lock, ms (100–600 000) */
+  poll_write_lock_timeout_ms?: number;
+  /** longest one statement of a check's write, s (1–3600) */
+  poll_write_statement_timeout_s?: number;
+  poll_stuck_watch_enabled?: boolean;
+  /** time beyond a check's timeout before its run counts as not finishing, s (0–86 400) */
+  poll_stuck_margin_s?: number;
+  /** a sensor not checked for this many intervals shows as stuck; 0 = off (0, 2–1000) */
+  sensor_stuck_intervals?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */
@@ -2905,7 +2940,7 @@ export type LdapServerResult = {
   tls: { subject: string; issuer: string; not_after: string; verified: boolean } | null;
   active_directory: boolean;
   error: string | null;
-};
+} & NetCauseFields;
 export type LdapTestResult = {
   ok: boolean;
   discovered_via_dns: boolean;
@@ -2915,7 +2950,7 @@ export type LdapTestResult = {
   admin_group: { dn: string; found: boolean } | null;
   viewer_group: { dn: string; found: boolean } | null;
   message: string;
-};
+} & NetCauseFields;
 export type LdapStep =
   'connect' | 'service_bind' | 'search_user' | 'account_state' | 'user_bind' | 'groups';
 export const LDAP_STEPS: LdapStep[] = [
@@ -2928,7 +2963,12 @@ export const LDAP_STEPS: LdapStep[] = [
 ];
 export type LdapUserTestResult = {
   ok: boolean;
-  steps: { step: LdapStep; ok: boolean; detail: string; server: string | null }[];
+  steps: ({
+    step: LdapStep;
+    ok: boolean;
+    detail: string;
+    server: string | null;
+  } & NetCauseFields)[];
   user: {
     dn: string;
     sam_account_name: string;
@@ -2940,7 +2980,7 @@ export type LdapUserTestResult = {
   } | null;
   role: Role | null;
   reason: string | null;
-};
+} & NetCauseFields;
 export const LOGIN_FAILURE_REASONS = [
   'bad_password',
   'unknown_user',

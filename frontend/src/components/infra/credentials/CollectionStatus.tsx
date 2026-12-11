@@ -13,6 +13,7 @@ import { STATUS_TEXT, statusClass } from '../../../lib/status';
 import { StatusGlyph } from '../../Status';
 import { useToast } from '../../toast';
 import { Button, cx } from '../../ui';
+import { NetCause } from '../../NetCause';
 
 export const COLLECTION_STATUS: Record<CollectionState['state'], Status> = {
   ok: 'up',
@@ -106,6 +107,8 @@ export function CollectionStatus({ deviceId }: { deviceId: number }) {
                 {serverText(c.error, c.error_l10n, i18n.language)}
               </bdi>
             )}
+            {/* [1.10.0] owner item 3: the plain cause + what to check */}
+            <NetCause cause={c.cause} hints={c.hints} className="basis-full" />
             {c.credential && (
               <span>
                 · {ti('f0.coll.credential')}{' '}

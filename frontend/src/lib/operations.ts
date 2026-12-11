@@ -127,6 +127,15 @@ export const KINDS: Record<OperationKind, KindMeta> = {
     export: true,
     confirmCancel: true,
   },
+  // [1.10.0 search] flow-log records of a filter. Like the audit export: no own screen. The Flows
+  // page shows nothing of the operation, so treating /flows as its own screen silenced the finish
+  // toast (and its Download) there.
+  'export.flow_records_csv': {
+    counters: ['rows'],
+    own: 'none',
+    export: true,
+    confirmCancel: true,
+  },
 };
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -219,6 +228,8 @@ export function operationTitle(t: TFunction, op: Operation): string {
       return name ? k('exportPortsNamed', { name }) : k('exportPorts');
     case 'export.assistant_table':
       return k('exportAssistant');
+    case 'export.flow_records_csv':
+      return k('exportFlowRecords');
     default:
       return k('unknown');
   }

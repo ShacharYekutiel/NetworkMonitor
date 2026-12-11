@@ -102,6 +102,7 @@ async def build(
             s,
             d.name,
             d.group_id,
+            device_enabled=bool(d.enabled),  # [1.10.0] ש7
             reveal_secrets=reveal,
             in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
             grouping=grp.get(s.id),  # [grouping] covered by an incident / held notification

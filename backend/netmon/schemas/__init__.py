@@ -779,6 +779,13 @@ class SettingsPut(
     snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    # [1.10.0] ש7 poll robustness (netmon.poller.guard: LIMITS, REASONS)
+    poll_write_timeouts_enabled: bool | None = None
+    poll_write_lock_timeout_ms: int | None = Field(default=None, ge=100, le=600_000)
+    poll_write_statement_timeout_s: int | None = Field(default=None, ge=1, le=3600)
+    poll_stuck_watch_enabled: bool | None = None
+    poll_stuck_margin_s: int | None = Field(default=None, ge=0, le=86_400)
+    sensor_stuck_intervals: int | None = Field(default=None, ge=0, le=1000)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 
@@ -787,6 +794,13 @@ class SettingsPut(
     def _trm(cls, v: int | None) -> int | None:
         if v is not None and 0 < v < 5:
             raise ValueError("must be 0 (off) or 5-1440")
+        return v
+
+    @field_validator("sensor_stuck_intervals")
+    @classmethod
+    def _ssi(cls, v: int | None) -> int | None:
+        if v is not None and 0 < v < 2:
+            raise ValueError("must be 0 (off) or 2-1000")
         return v
 
     @field_validator("public_base_url")

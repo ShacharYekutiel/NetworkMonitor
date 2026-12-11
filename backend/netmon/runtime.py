@@ -93,6 +93,9 @@ class Runtime:
         self.ingest: Any = None  # netmon.ingest.pipeline.Ingest
         self.flows: Any = None  # [3] netmon.flows.service.FlowCollector
         self.flows_rollup: str | None = None  # [3] "cagg" | "table" | None
+        # [1.10.0 search] the flow-log record store: "hypertable" | "partitioned" | "table" | None
+        self.flow_records_mode: str | None = None
+        self.flow_records: Any = None  # netmon.aws.flowlogs.rawstore.StoreState
         self.flows_policies_ok = False
         self.configbackup: Any = None  # [3] netmon.configbackup.runner.ConfigBackupRunner
         self.newdev: Any = None  # [3] netmon.newdev.service.NewDeviceDetector
@@ -201,6 +204,12 @@ class Runtime:
             self.hub.configure(
                 {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
             )
+            # [1.10.0] ש7 poll robustness settings (cached: no settings read per check)
+            from netmon.poller import guard as poll_guard
+
+            poll_guard.configure(
+                {k: await settings_svc.get(session, k) for k in settings_svc.POLL_KEYS}
+            )
         await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
 
@@ -292,6 +301,11 @@ class Runtime:
         self.flows = FlowCollector(self)
         await self.flows.bootstrap()
         self.features.register(self.flows)
+        # [1.10.0 search] the flow-log record store (right after the flows storage bootstrap,
+        # whatever the features): converts the migration's empty table, applies the policies
+        from netmon.aws.flowlogs import rawstore
+
+        await rawstore.run_bootstrap(self)
         # [1.10.0] part 2: VPC Flow Logs collector (runs while `aws_flow_logs` is ON)
         from netmon.aws.flowlogs.service import FlowLogCollector
 

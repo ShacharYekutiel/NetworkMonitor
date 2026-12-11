@@ -11,6 +11,11 @@ Contract (agreed with the network lead; docs/dev/aws-inventory-1.10.md § Lookup
   scope the live ENI wins, then a stable order. Callers resolve by ENI id first when they have it;
 - `names` maps resource ids and account ids to the inventory's name;
 - no secrets: a CloudRef holds ids, names and addresses only.
+- [1.10.0 search] (additive, the network line's flow search, architecture § 15.2.27):
+  `find(kinds, prefix, limit)` (autocomplete: a case-insensitive prefix of the name or the id),
+  `by_name(kind, name)` (every resource of that kind whose name equals `name` case-insensitively;
+  the caller prefers exact-case matches) and `enis_of(instance_ids)`; they answer `NamedRef`
+  objects. `NullLookup` answers `[]` / `{}`.
 
 `MemoryLookup` is the pure implementation over inventory rows (tests, and the shape the
 database-backed lookup over `aws_ip_index` / `aws_resources` must match)."""
@@ -19,7 +24,7 @@ from __future__ import annotations
 
 import ipaddress
 from collections.abc import Hashable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -44,6 +49,36 @@ class CloudRef:
     deleted_at: datetime | None = None  # set while a deleted ENI is still kept
 
 
+NamedKind = Literal["instance", "eni", "subnet", "vpc", "account"]
+NAMED_KINDS: tuple[str, ...] = ("instance", "eni", "subnet", "vpc", "account")
+
+
+@dataclass(frozen=True)
+class NamedRef:
+    """[1.10.0 search] A named resource for the flow search (ids, names, addresses only)."""
+
+    kind: str  # instance | eni | subnet | vpc | account
+    id: str
+    name: str | None
+    account_id: str | None
+    region: str | None
+    vpc_id: str | None
+    subnet_id: str | None
+    detail: str | None  # e.g. "10.0.1.10 · subnet web-a · eu-west-1"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "id": self.id,
+            "name": self.name,
+            "account_id": self.account_id,
+            "region": self.region,
+            "vpc_id": self.vpc_id,
+            "subnet_id": self.subnet_id,
+            "detail": self.detail,
+        }
+
+
 class Lookup(Protocol):
     def available(self) -> bool: ...
 
@@ -54,6 +89,16 @@ class Lookup(Protocol):
     async def resolve_enis(self, eni_ids: Iterable[str]) -> dict[str, CloudRef]: ...
 
     async def names(self, ids: Iterable[str]) -> dict[str, str]: ...
+
+    async def find(
+        self, kinds: Iterable[str], prefix: str, limit: int
+    ) -> list[NamedRef]: ...  # [1.10.0 search]
+
+    async def by_name(self, kind: str, name: str) -> list[NamedRef]: ...  # [1.10.0 search]
+
+    async def enis_of(
+        self, instance_ids: Iterable[str]
+    ) -> dict[str, list[str]]: ...  # [1.10.0 search]
 
 
 class NullLookup:
@@ -71,6 +116,15 @@ class NullLookup:
         return {}
 
     async def names(self, ids: Iterable[str]) -> dict[str, str]:
+        return {}
+
+    async def find(self, kinds: Iterable[str], prefix: str, limit: int) -> list[NamedRef]:
+        return []
+
+    async def by_name(self, kind: str, name: str) -> list[NamedRef]:
+        return []
+
+    async def enis_of(self, instance_ids: Iterable[str]) -> dict[str, list[str]]:
         return {}
 
 
@@ -191,6 +245,102 @@ class MemoryLookup:
             r = self._by_id.get(key)
             if r is not None and r.name:
                 out[key] = r.name
+        return out
+
+    # ------------------------------------------------------------ [1.10.0 search] named refs
+    def _named(self, r: Res) -> NamedRef:
+        """A resource row as a NamedRef with its one-line detail."""
+        d = r.data or {}
+        sub = self._by_id.get(r.parent_id or "") if r.type in ("instance", "eni") else None
+        vpc = self._by_id.get(r.vpc_id or "")
+        detail_parts: list[str] = []
+        if r.type == "instance":
+            ips = [str(x) for x in d.get("private_ips") or [] if x]
+            detail_parts += ips[:1]
+        elif r.type == "eni":
+            prim = next((p.get("ip") for p in d.get("private_ips") or [] if p.get("primary")), None)
+            detail_parts += [str(prim)] if prim else []
+        elif r.type in ("subnet", "vpc"):
+            cidr = d.get("cidr") or next(iter(d.get("cidrs") or []), None)
+            detail_parts += [str(cidr)] if cidr else []
+        if sub is not None:
+            detail_parts.append(f"subnet {sub.name or sub.resource_id}")
+        if r.type == "subnet" and vpc is not None:
+            detail_parts.append(f"vpc {vpc.name or vpc.resource_id}")
+        elif r.type == "subnet" and r.vpc_id:
+            detail_parts.append(f"vpc {r.vpc_id}")
+        detail_parts.append(r.region)
+        return NamedRef(
+            kind=r.type,
+            id=r.resource_id,
+            name=r.name,
+            account_id=r.account_id,
+            region=r.region,
+            vpc_id=r.vpc_id,
+            subnet_id=r.parent_id
+            if r.type in ("instance", "eni")
+            else (r.resource_id if r.type == "subnet" else None),
+            detail=" · ".join(p for p in detail_parts if p) or None,
+        )
+
+    def _account_refs(self) -> list[NamedRef]:
+        ids = sorted(set(self._accounts) | {r.account_id for r in self._rows})
+        return [
+            NamedRef("account", a, self._accounts.get(a) or None, a, None, None, None, None)
+            for a in ids
+        ]
+
+    def _refs(self, kinds: Iterable[str]) -> list[tuple[NamedRef, bool]]:
+        """(ref, deleted) of the rows of `kinds` (accounts: never deleted)."""
+        want = {k for k in kinds if k in NAMED_KINDS}
+        out: list[tuple[NamedRef, bool]] = []
+        for r in self._rows:
+            if r.type in want and r.type != "account":
+                out.append((self._named(r), r.resource_id in self._deleted))
+        if "account" in want:
+            out += [(a, False) for a in self._account_refs()]
+        return out
+
+    async def find(self, kinds: Iterable[str], prefix: str, limit: int) -> list[NamedRef]:
+        """Name or id starting with `prefix` (case-insensitive); name matches first, live
+        before deleted, then by name / id."""
+        p = str(prefix).lower()
+        hits: list[tuple[int, bool, str, NamedRef]] = []
+        for ref, deleted in self._refs(kinds):
+            by_name = bool(ref.name) and str(ref.name).lower().startswith(p)
+            if not by_name and not ref.id.lower().startswith(p):
+                continue
+            hits.append((0 if by_name else 1, deleted, (ref.name or ref.id).lower(), ref))
+        hits.sort(key=lambda h: (h[0], h[1], h[2], h[3].kind, h[3].id))
+        return [h[3] for h in hits[: max(0, int(limit))]]
+
+    async def by_name(self, kind: str, name: str) -> list[NamedRef]:
+        """Every resource of `kind` named `name` case-insensitively (live first)."""
+        want = str(name).lower()
+        hits = [
+            (deleted, ref.id, ref)
+            for ref, deleted in self._refs([kind])
+            if ref.name is not None and str(ref.name).lower() == want
+        ]
+        hits.sort(key=lambda h: (h[0], h[1]))
+        return [h[2] for h in hits]
+
+    async def enis_of(self, instance_ids: Iterable[str]) -> dict[str, list[str]]:
+        """Instance → its ENI ids (the instance row's `eni_ids` ∪ ENIs naming the instance).
+
+        Deleted ENIs (still kept within the inventory retention) are included ON PURPOSE: an
+        instance's old ENI still matches that instance's past flows in the flow search. Do not
+        filter them out."""
+        out: dict[str, list[str]] = {}
+        for i in {str(x) for x in instance_ids}:
+            enis = (
+                set(str(e) for e in (self._inst.get(i).data.get("eni_ids") or []))
+                if (i in self._inst)
+                else set()
+            )
+            enis |= {e.resource_id for e in self._eni.values() if e.data.get("instance_id") == i}
+            if enis:
+                out[i] = sorted(enis)
         return out
 
 
@@ -330,6 +480,111 @@ class DbLookup:
             ).all()
         mem = MemoryLookup([_res(r)[0] for r in rows], account_names=accts)
         return await mem.names(keys)
+
+    # ------------------------------------------------------------ [1.10.0 search]
+    _TYPES = ("instance", "eni", "subnet", "vpc")
+
+    async def _named_mem(self, session: Any, where: str, params: dict[str, Any]) -> MemoryLookup:
+        """The rows of `where` (+ their subnets / VPCs for the details) as a MemoryLookup;
+        `cidrs` is copied into `data` for the details."""
+        from sqlalchemy import text
+
+        cols = _RES_COLS + ", cidrs"
+        rows = (
+            await session.execute(
+                text(f"SELECT {cols} FROM aws_resources WHERE {where}"),  # noqa: S608
+                params,
+            )
+        ).all()
+        parsed = []
+        for row in rows:
+            r, d = _res(row)
+            cidrs = [str(c) for c in (row._mapping["cidrs"] or [])]
+            parsed.append((replace(r, data={**r.data, "cidrs": cidrs}), d))
+        parents = sorted(
+            {x for r, _ in parsed for x in (r.parent_id, r.vpc_id) if x}
+            - {r.resource_id for r, _ in parsed}
+        )
+        if parents:
+            for row in (
+                await session.execute(
+                    text(
+                        f"SELECT {cols} FROM aws_resources WHERE resource_id = ANY(:p) "
+                        "AND type IN ('subnet', 'vpc')"
+                    ),
+                    {"p": parents},
+                )
+            ).all():
+                parsed.append(_res(row))
+        deleted = {r.resource_id: d for r, d in parsed if d is not None}
+        accts = {
+            str(a).strip(): str(n)
+            for a, n in (
+                await session.execute(text("SELECT account_id, name FROM aws_accounts"))
+            ).all()
+        }
+        return MemoryLookup([r for r, _ in parsed], deleted=deleted, account_names=accts)
+
+    @staticmethod
+    def _like(prefix: str) -> str:
+        return (
+            str(prefix).lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        )
+
+    async def find(self, kinds: Iterable[str], prefix: str, limit: int) -> list[NamedRef]:
+        if not self.available():
+            return []
+        want = sorted({k for k in kinds if k in NAMED_KINDS})
+        types = [k for k in want if k in self._TYPES]
+        lim = max(0, int(limit))
+        async with self.rt.sessionmaker() as session:
+            mem = await self._named_mem(
+                session,
+                "type = ANY(:t) AND (lower(coalesce(name, '')) LIKE :p ESCAPE '\\' OR "
+                "lower(resource_id) LIKE :p ESCAPE '\\') ORDER BY deleted_at NULLS FIRST, "
+                "lower(coalesce(name, resource_id)) LIMIT :n",
+                {"t": types, "p": self._like(prefix), "n": lim * 4 + 10},
+            )
+        # accounts: every row of `aws_accounts` (MemoryLookup's account names)
+        return await mem.find(want, prefix, lim)
+
+    async def by_name(self, kind: str, name: str) -> list[NamedRef]:
+        if not self.available() or kind not in NAMED_KINDS:
+            return []
+        async with self.rt.sessionmaker() as session:
+            if kind == "account":
+                mem = await self._named_mem(session, "FALSE", {})
+            else:
+                mem = await self._named_mem(
+                    session,
+                    "type = :t AND lower(name) = lower(:n)",
+                    {"t": kind, "n": str(name)},
+                )
+        return await mem.by_name(kind, name)
+
+    async def enis_of(self, instance_ids: Iterable[str]) -> dict[str, list[str]]:
+        """MemoryLookup's rule over the stored rows. Deleted ENIs (`deleted_at` set, still kept)
+        are included ON PURPOSE: an instance's old ENI still matches that instance's past flows
+        in the flow search. Do not add a `deleted_at IS NULL` condition."""
+        if not self.available():
+            return {}
+        ids = sorted({str(i) for i in instance_ids})
+        if not ids:
+            return {}
+        from sqlalchemy import text
+
+        async with self.rt.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        f"SELECT {_RES_COLS} FROM aws_resources WHERE (type = 'instance' AND "
+                        "resource_id = ANY(:i)) OR (type = 'eni' AND data->>'instance_id' = "
+                        "ANY(:i))"
+                    ),
+                    {"i": ids},
+                )
+            ).all()
+        return await MemoryLookup([_res(r)[0] for r in rows]).enis_of(ids)
 
 
 def for_runtime(rt: Any) -> Lookup:

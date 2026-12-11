@@ -10,6 +10,7 @@ from netmon.api.errors import ApiError
 from netmon.aws.flowlogs import settings as flowlog_settings
 from netmon.db.timescale import reapply_retention
 from netmon.flows import settings as flow_settings
+from netmon.poller import guard as poll_guard
 from netmon.schemas import SettingsPut, SmtpTestIn, infra_settings
 from netmon.services import audit
 from netmon.services import security as security_svc
@@ -71,6 +72,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.OPERATIONS_KEYS,  # [ops]
         *settings_svc.CEILING_KEYS,  # [next] read by each run: no apply step
         *settings_svc.UPDATE_CHECK_KEYS,  # [1.10.0] owner item 8 (applied below)
+        *settings_svc.POLL_KEYS,  # [1.10.0] ש7: applied below (poller.guard.configure)
     ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
@@ -132,6 +134,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     rt.hub.configure(values)  # [ws-burst] open sockets follow at once
+    poll_guard.configure(values)  # [1.10.0] ש7: the next check / API read follows at once
     if rt.operations is not None:  # [ops] flush / frame intervals, export limits at once
         rt.operations.configure(values)
     if getattr(rt, "update_check", None) is not None:  # [1.10.0] owner item 8: start / stop
@@ -429,5 +432,11 @@ async def smtp_test(body: SmtpTestIn, _: Admin, session: DB) -> dict:
             templates.html_body(payload, lang),
         )
     except SmtpError as exc:
-        raise ApiError(502, "smtp_error", str(exc)) from exc
+        err = ApiError(502, "smtp_error", str(exc))
+        # [1.10.0] owner item 3: the plain cause + hints of a connection failure
+        from netmon.util import netcause
+
+        smtp = cfg["smtp"] or {}
+        err.extra.update(netcause.error_extra(exc, host=smtp.get("host"), port=smtp.get("port")))
+        raise err from exc
     return {"ok": True, "message": "sent"}

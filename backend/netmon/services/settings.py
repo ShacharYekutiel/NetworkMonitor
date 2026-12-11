@@ -13,6 +13,7 @@ from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
 from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
+from netmon.poller.guard import DEFAULTS as POLL_DEFAULTS
 from netmon.services import secretbox
 from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
 from netmon.services.ceilings import DEFAULTS as CEILING_DEFAULTS
@@ -698,6 +699,8 @@ DEFAULTS: dict[str, Any] = {
     **FLOWLOG_DEFAULTS,
     # [1.10.0] owner item 8: new-version check (netmon.services.update_check), OFF
     **UPDATE_CHECK_DEFAULTS,
+    # [1.10.0] ש7 poll robustness (netmon.poller.guard: ranges, reasons)
+    **POLL_DEFAULTS,
 }
 UPDATE_CHECK_KEYS = tuple(UPDATE_CHECK_DEFAULTS)  # [1.10.0] plain keys written by PUT
 
@@ -715,6 +718,7 @@ GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
 REALTIME_KEYS = ("ws_queue_max_frames", "ws_send_timeout_s")  # [ws-burst] plain keys
 CEILING_KEYS = tuple(CEILING_DEFAULTS)  # [next] plain keys written by PUT /api/settings
+POLL_KEYS = tuple(POLL_DEFAULTS)  # [1.10.0] ש7 plain keys written by PUT /api/settings
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -896,6 +900,7 @@ def settings_out(
         **{k: values[k] for k in CEILING_KEYS},  # [next]
         **{k: copy.deepcopy(values[k]) for k in FLOWLOG_DEFAULTS},  # [1.10.0] part 2
         **{k: values[k] for k in UPDATE_CHECK_KEYS},  # [1.10.0] owner item 8
+        **{k: values[k] for k in POLL_KEYS},  # [1.10.0] ש7
     }
 
 

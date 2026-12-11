@@ -9,8 +9,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import insert, select
+from sqlalchemy.exc import DBAPIError
 
 from netmon.models import Device, Event, Sensor
+from netmon.poller import guard
 from netmon.poller.checks import PLUGINS
 from netmon.poller.types import CheckContext, CheckResult, EvaluatedResult, evaluate
 from netmon.services import dependencies
@@ -72,13 +74,35 @@ async def execute_check(
 async def persist(
     rt: Runtime, sensor_id: int, raw: CheckResult, duration_ms: float, checked_at: datetime
 ) -> EvaluatedResult | None:
-    """Evaluate against the stored thresholds and persist in one short transaction."""
+    """Evaluate against the stored thresholds and persist in one short transaction.
+
+    [1.10.0] ש7: the transaction has a lock timeout and a statement timeout (settings,
+    `poller.guard`); a write that gives up is logged at WARNING, counted and raised as
+    `guard.WriteGaveUp` (nothing of the check is stored; the caller releases the sensor)."""
+    try:
+        ev = await _persist(rt, sensor_id, raw, duration_ms, checked_at)
+    except DBAPIError as exc:
+        kind = guard.timeout_kind(exc)
+        if kind is None:
+            raise
+        now = now_utc()
+        gave_up = guard.write_gave_up(sensor_id, kind, now)
+        guard.note_give_up(rt, sensor_id, kind, now)  # visible: event log, sensor page
+        raise gave_up from None
+    guard.write_ok(sensor_id)
+    return ev
+
+
+async def _persist(
+    rt: Runtime, sensor_id: int, raw: CheckResult, duration_ms: float, checked_at: datetime
+) -> EvaluatedResult | None:
     event: Event | None = None
     noise_decision = None
     confirmed: list[Event] = []
     recheck_parent: list[int] = []
     recheck_self = False
     async with rt.sessionmaker() as session:
+        await guard.apply_write_timeouts(session)  # [1.10.0] ש7: bounded waits (setting)
         # [next] group -> device -> sensor, the order of a device / group delete (no deadlock
         # with a delete running while this check is written; services.sensors.lock_roots).
         # [1.9] The sensor FOR NO KEY UPDATE (a check changes no key): it still excludes other

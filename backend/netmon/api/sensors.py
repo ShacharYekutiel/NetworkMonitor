@@ -54,7 +54,7 @@ from netmon.services.sensors import (
     set_sensor_status,
     sync_channel_units,
 )
-from netmon.services.serialize import check_result_out, page, sensor_out
+from netmon.services.serialize import check_result_out, page, sensor_out, status_cause_of
 from netmon.services.status import load_inventory
 
 router = APIRouter()
@@ -171,6 +171,7 @@ def _out(
         in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
         effective_noise=eff,
         grouping=grouping,
+        device_enabled=bool(d.enabled),  # [1.10.0] ש7
     )
 
 
@@ -460,7 +461,15 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
 @router.get("/api/sensors/{sensor_id}")
 async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     s, d = await _sensor_full(session, sensor_id)
-    return await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    out = await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    # [1.10.0] ש7: the last check result that could not be saved (detail only, additive)
+    from netmon.poller.guard import write_failed_fields
+
+    out.update(write_failed_fields(s))
+    # [1.10.0] owner item 3: `status_cause` / `status_hints` while the message is a connection
+    # failure (the detail endpoint only; absent otherwise)
+    out.update(status_cause_of(s, d.host))
+    return out
 
 
 @router.patch("/api/sensors/{sensor_id}")
@@ -987,7 +996,7 @@ async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict
     ctx = CheckContext(None, tdef.type, cfg, host, creds, {}, timeout_s=60.0, lang=lang)
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
     ev = evaluate(raw, default_thresholds(tdef.type, overrides, cfg), duration, checked_at)
-    return check_result_out(ev)
+    return check_result_out(ev, host)
 
 
 @router.post("/api/sensors/{sensor_id}/run")
@@ -1002,10 +1011,21 @@ async def run_sensor(sensor_id: int, _: Admin, rt: RT, session: DB) -> dict:
     ctx = await build_context(session, s, d)
     await session.close()
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
-    ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    from netmon.poller.guard import WriteGaveUp
+
+    try:
+        ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    except WriteGaveUp as exc:  # [1.10.0] ש7: logged and counted by persist
+        raise ApiError(
+            503,
+            "check_not_saved",
+            "The check ran but its result could not be saved: the sensor is locked by another "
+            "database change. Try again shortly",
+            [{"reason": f"{exc.kind}_timeout"}],
+        ) from None
     if ev is None:
         raise not_found("Sensor")
-    return check_result_out(ev)
+    return check_result_out(ev, ctx.host)
 
 
 def _parse_dt(value: str, loc: str) -> datetime:
