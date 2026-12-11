@@ -72,3 +72,62 @@ async def test_other_errors_are_not_retried() -> None:
     with pytest.raises(AssistantError) as ei:
         await caller.call("GET", URL, service="s3", region="eu-west-1", mapper=map_s3)
     assert ei.value.code == "aws_network" and len(seen) == 1 and caller.stale_retries == 0
+
+
+# ------------------------------------------------- the retry stays inside the read-only allowlist
+LIST = "http://127.0.0.1:9/b?list-type=2&prefix=AWSLogs%2F&delimiter=%2F"
+
+
+@pytest.fixture
+def through_allowlist() -> Any:
+    """The real flow-log client (`make_client` with FLOWLOG_OPERATIONS and the read-only hook);
+    the transport behind it fails once with a stale connection, then answers."""
+    from netmon.aws import transport as tp
+
+    reached: list[httpx.Request] = []
+    fail = [httpx.RemoteProtocolError("Server disconnected without sending a response.")]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        reached.append(req)
+        if fail:
+            raise fail.pop(0)
+        return httpx.Response(200, stream=httpx.ByteStream(b"<ListBucketResult/>"))
+
+    tp.set_transport_factory(lambda cfg: httpx.MockTransport(handler))
+    try:
+        yield tp, reached
+    finally:
+        tp.set_transport_factory(None)
+
+
+async def test_every_request_the_retry_sends_passed_the_allowlist(through_allowlist: Any) -> None:
+    tp, reached = through_allowlist
+    http = tp.make_client({"proxy_mode": "direct"}, operations=tp.FLOWLOG_OPERATIONS)
+    try:
+        caller = AwsCaller(http, _Creds(), {"proxy_mode": "direct"})
+        resp, _ = await caller.call(
+            "GET", LIST, service="s3", region="eu-west-1", mapper=map_s3,
+            extensions={tp.S3_ROOT_EXT: "/b"},
+        )  # fmt: skip
+    finally:
+        await http.aclose()
+    assert resp.status_code == 200 and caller.stale_retries == 1
+    # both sends went through the request hooks (class rule + exact allowlist) and reached the
+    # transport as the same allowlisted read
+    assert [(r.method, str(r.url)) for r in reached] == [("GET", LIST), ("GET", LIST)]
+
+
+async def test_a_write_is_refused_before_any_send_and_never_retried(through_allowlist: Any) -> None:
+    tp, reached = through_allowlist
+    http = tp.make_client({"proxy_mode": "direct"}, operations=tp.FLOWLOG_OPERATIONS)
+    try:
+        caller = AwsCaller(http, _Creds(), {"proxy_mode": "direct"})
+        with pytest.raises(AssistantError) as ei:
+            await caller.call(
+                "PUT", "http://127.0.0.1:9/b/AWSLogs/x.log.gz", service="s3", region="eu-west-1",
+                mapper=map_s3, body=b"x", extensions={tp.S3_ROOT_EXT: "/b"},
+            )  # fmt: skip
+    finally:
+        await http.aclose()
+    assert ei.value.code == "aws_write_refused"
+    assert reached == [] and caller.stale_retries == 0
