@@ -111,13 +111,12 @@ export async function refreshPorts(api: Api, id: number, timeout = 100_000): Pro
   // wait for THIS run's operation, not for any run that happens to finish (a run started before the request
   // and finishing after it would otherwise be taken for it)
   const opId = r.body.operation_id as number;
-  let state = '';
+  // any end state: a run may fail on purpose (spec 31: SNMP timeout -> ok:false); callers check the run itself
   await expect
-    .poll(async () => (state = (await api.get(`/api/operations/${opId}`)).state), {
+    .poll(async () => (await api.get(`/api/operations/${opId}`)).state, {
       timeout, intervals: [300, 500, 1000, 2000], message: `ports operation ${opId} of device ${id} ended`,
     })
     .toMatch(/^(succeeded|partial|failed|cancelled|interrupted)$/);
-  expect(state, `ports operation ${opId} of device ${id}`).toBe('succeeded');
   return waitRun(api, id, s0 ?? before.last_run_at, timeout);
 }
 export async function waitRun(api: Api, id: number, prevRunAt: string | null, timeout = 100_000): Promise<any> {
