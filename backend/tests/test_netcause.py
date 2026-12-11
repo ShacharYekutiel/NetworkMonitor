@@ -200,37 +200,6 @@ def test_scrub_urls() -> None:
     assert nc.scrub_urls(t) == "GET https://h.example and ldaps://dc1:636 failed"
 
 
-@pytest.mark.parametrize(
-    ("message", "exc", "out"),
-    [
-        ("Connection failed: [Errno -2] Name or service not known", None,
-         "Connection failed: [Errno -2] Name or service not known — the name does not resolve "
-         "(DNS)"),
-        ("Connection failed: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable "
-         "to get local issuer certificate (_ssl.c:1006)", None,
-         "Connection failed: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable "
-         "to get local issuer certificate (_ssl.c:1006) — the server's certificate is not "
-         "trusted"),
-        ("Connection to port 22 failed: No route to host", None,
-         "Connection to port 22 failed: No route to host — the server could not be reached"),
-        # already plain: unchanged
-        ("Connection failed: [Errno 111] Connection refused", None,
-         "Connection failed: [Errno 111] Connection refused"),
-        ("SNMP: No SNMP response received before timeout", None,
-         "SNMP: No SNMP response received before timeout"),
-        # not a connection failure, or a protocol error: unchanged
-        ("SNMP: noSuchName", None, "SNMP: noSuchName"),
-        ("Server disconnected without sending a response.",
-         httpx.RemoteProtocolError("Server disconnected without sending a response."),
-         "Server disconnected without sending a response."),
-    ],
-)  # fmt: skip
-def test_with_cause(message: str, exc: Any, out: str) -> None:
-    assert nc.with_cause(message, exc) == out
-    assert nc.with_cause(out, exc) == out  # idempotent
-    assert nc.strip_cause(out) == message
-
-
 def test_annotate_steps_first_failed_only() -> None:
     steps: list[dict[str, Any]] = [
         {"step": "resolve", "ok": True, "detail": "10.0.0.5"},

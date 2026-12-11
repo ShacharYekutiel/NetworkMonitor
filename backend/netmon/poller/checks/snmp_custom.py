@@ -8,7 +8,6 @@ from typing import Any
 
 from netmon.poller.snmp_client import MISSING_TYPES, SnmpError, snmp_get_typed
 from netmon.poller.types import CheckContext, CheckResult
-from netmon.util.netcause import with_cause
 
 NUMERIC_RE = re.compile(r"^[-+]?\d+(\.\d+)?")
 WRAP32 = 2**32
@@ -82,7 +81,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     try:
         vals = await snmp_get_typed(ctx.host, ctx.snmp, oids)
     except SnmpError as exc:
-        return CheckResult(False, with_cause(f"SNMP: {exc}", exc))
+        return CheckResult(False, f"SNMP: {exc}")
     for o in oids:
         v, t = vals.get(o, (None, "NoSuchObject"))
         if v is None and (t in MISSING_TYPES or t == "Null"):

@@ -349,38 +349,110 @@ def _ctx(type_: str, config: dict[str, Any], host: str = "127.0.0.1") -> CheckCo
     return CheckContext(1, type_, validate_config(type_, config), host, {}, {}, timeout_s=30)
 
 
-async def test_http_check_messages(untrusted_tls: int) -> None:
+# The stored status message is never changed by ש3 (it reaches alerts, notifications, webhook
+# payloads, events, exports and reports): the raw-exception texts are exactly the 1.9 ones, with
+# no " — <cause>" suffix; the cause is classified from that unchanged text at read time.
+CAUSE_SUFFIXES = tuple(f" — {t}" for t in netcause.CAUSE_TEXTS.values())
+
+
+def _unchanged_and_cause(message: str, cause: str) -> None:
+    assert not any(sfx in message for sfx in CAUSE_SUFFIXES), message
+    assert not any(t in message for t in netcause.CAUSE_TEXTS.values()), message
+    out = status_cause_of(_S("down", message), "h.example")
+    assert out["status_cause"] == cause, (message, out)
+    assert out["status_hints"][0]["code"] == netcause.CAUSE_HINTS[cause]
+
+
+async def test_http_check_messages_unchanged(untrusted_tls: int, silent: int) -> None:
     port = _closed_port()
-    r = await http_check.run(_ctx("http", {"url": f"http://127.0.0.1:{port}/"}))
-    # httpx says "All connection attempts failed": the cause comes from the exception chain
-    assert (
-        r.message
-        == "Connection failed: All connection attempts failed — the connection was refused"
-    ), r.message  # noqa: E501
+    r = await http_check.run(_ctx("http", {"url": f"http://127.0.0.1:{port}/"}))  # refused
+    assert r.message == "Connection failed: All connection attempts failed"
+    _unchanged_and_cause(r.message, "connect")  # httpx names no reason in its text
     r = await http_check.run(
         _ctx("http", {"url": f"http://monitor:{SECRET}@{BAD_HOST}/x?token={SECRET}"})
     )
-    assert not r.ok and r.message.endswith(" — the name does not resolve (DNS)"), r.message
-    assert SECRET not in r.message
+    assert r.message.startswith("Connection failed: ") and SECRET not in r.message
+    _unchanged_and_cause(r.message, "dns")
     r = await http_check.run(_ctx("http", {"url": f"https://127.0.0.1:{untrusted_tls}/"}))
-    assert not r.ok and r.message.endswith(" — the server's certificate is not trusted"), r.message
     assert r.message.startswith("Connection failed: ")
+    _unchanged_and_cause(r.message, "tls_untrusted")
+    r = await http_check.run(_ctx("http", {"url": f"http://127.0.0.1:{silent}/", "timeout_s": 1}))
+    assert r.message == "Request timed out after 1 s"
+    _unchanged_and_cause(r.message, "timeout")
 
 
-async def test_tcp_dns_snmp_check_messages() -> None:
-    r = await tcp_port.run(_ctx("tcp_port", {"port": _closed_port()}))
-    assert r.message.endswith("refused")  # the existing plain text, unchanged
+async def test_tcp_check_messages_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    port = _closed_port()
+    r = await tcp_port.run(_ctx("tcp_port", {"port": port}))
+    assert r.message == f"Connection to port {port} refused"
+    _unchanged_and_cause(r.message, "refused")
     r = await tcp_port.run(_ctx("tcp_port", {"port": 80, "timeout_s": 2}, host=BAD_HOST))
     assert r.message.startswith("Connection to port 80 failed: ")
-    assert r.message.endswith(" — the name does not resolve (DNS)"), r.message
+    _unchanged_and_cause(r.message, "dns")
+
+    async def never(*_a: Any, **_k: Any) -> Any:  # a target that does not answer the SYN
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(tcp_port.asyncio, "open_connection", never)
+    r = await tcp_port.run(_ctx("tcp_port", {"port": 80, "timeout_s": 1}, host="192.0.2.1"))
+    assert r.message == "Connection to port 80 timed out"
+    _unchanged_and_cause(r.message, "timeout")
+
+
+async def test_dns_check_messages_unchanged() -> None:
     r = await dns_check.run(_ctx("dns", {"query_name": "example.com", "server": BAD_HOST}))
     assert r.message.startswith(f"Cannot resolve DNS server {BAD_HOST}: ")
-    assert r.message.endswith(" — the name does not resolve (DNS)"), r.message
-    snmp_ctx = CheckContext(1, "snmp_system", {}, BAD_HOST, {"version": "v2c", "community":
-                            "public", "timeout_s": 1, "retries": 0}, {}, timeout_s=10)  # fmt: skip
-    r = await snmp_system.run(snmp_ctx)
+    _unchanged_and_cause(r.message, "dns")
+    r = await dns_check.run(
+        _ctx("dns", {"query_name": "example.com", "server": "127.0.0.1",
+                     "port": _closed_port(), "timeout_s": 1})
+    )  # fmt: skip
+    # UDP to a closed port: the ICMP answer (refused) or nothing (timeout), per OS
+    if r.message.startswith("DNS query failed: "):
+        _unchanged_and_cause(r.message, "refused")
+    else:
+        assert r.message == "DNS query timed out after 1 s"
+        _unchanged_and_cause(r.message, "timeout")
+
+
+async def test_ping_and_snmp_check_messages_unchanged() -> None:
+    from netmon.poller.checks import ping as ping_check
+
+    r = await ping_check.run(_ctx("ping", {"count": 1, "timeout_ms": 500}, host=BAD_HOST))
+    assert r.message.startswith("Cannot resolve host: ")
+    _unchanged_and_cause(r.message, "dns")
+    creds = {"version": "v2c", "community": "public", "timeout_s": 1, "retries": 0}
+    r = await snmp_system.run(CheckContext(1, "snmp_system", {}, BAD_HOST, creds, {},
+                                           timeout_s=10))  # fmt: skip
     assert r.message.startswith("SNMP: Cannot resolve ")
-    assert r.message.endswith(" — the name does not resolve (DNS)"), r.message
+    _unchanged_and_cause(r.message, "dns")
+    r = await snmp_system.run(CheckContext(1, "snmp_system", {}, "127.0.0.1", creds, {},
+                                           timeout_s=10))  # fmt: skip
+    assert r.message == "SNMP: No SNMP response received before timeout"
+    _unchanged_and_cause(r.message, "timeout")
+
+
+def test_netcause_only_in_api_fields_and_ui() -> None:
+    """No poller check, notification channel / template, event, export or report code uses the
+    classifier: the cause lives only in API response fields (and the UI)."""
+    root = Path(__file__).resolve().parents[1] / "netmon"
+    allowed = {
+        "util/netcause.py",  # the classifier
+        "aws/errors.py",  # its AWS re-exports (Test hints)
+        "api/errors.py", "api/conn_profiles.py", "api/alerting.py", "api/settings.py",
+        "api/ldap.py", "api/sensors.py",  # API response fields
+        "services/serialize.py",  # Sensor detail / CheckResult fields (read time)
+        "infra/texts.py",  # CollectionState fields (REST / UI frame)
+    }  # fmt: skip
+    users = {
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if "netcause" in p.read_text(encoding="utf-8") or "with_cause" in p.read_text("utf-8")
+    }
+    assert users <= allowed, users - allowed
+    for d in ("poller", "alerts", "reports", "operations", "chatack", "ingest", "templates"):
+        assert not any(u.startswith(f"{d}/") for u in users), d
+    assert not hasattr(netcause, "with_cause")
 
 
 @requires_db
@@ -415,8 +487,7 @@ class _S:
 
 
 def test_sensor_status_cause_keys() -> None:
-    out = status_cause_of(_S("down", "Connection failed: [Errno -2] Name or service not known"
-                                      " — the name does not resolve (DNS)"))  # fmt: skip
+    out = status_cause_of(_S("down", "Connection failed: [Errno -2] Name or service not known"))
     assert out["status_cause"] == "dns" and out["status_hints"][0]["code"] == "net_dns"
     # every other sensor's object is unchanged (no key)
     assert status_cause_of(_S("up", "")) == {}
@@ -511,7 +582,7 @@ async def test_sensor_detail_status_cause(admin: httpx.AsyncClient, rt: Runtime)
 
     d = await make_device(admin, name="nc-detail", host="10.9.9.9")
     s = await make_sensor(admin, d["id"], "tcp_port", {"port": 22})
-    msg = "Connection to port 22 failed: No route to host — the server could not be reached"
+    msg = "Connection to port 22 failed: No route to host"  # the unchanged 1.9 text
     async with rt.engine.begin() as conn:
         from sqlalchemy import text
 

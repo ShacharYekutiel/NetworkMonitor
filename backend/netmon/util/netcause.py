@@ -14,13 +14,14 @@ failure to a user: vCenter, WinRM / PSRP, ONTAP, SQL Server, LDAP, SMTP, the HTT
 * `hints(cause, host=, port=)`: the "What to check" hints, `{code, text, values}` (the shape of
   the AWS Test hints, so the client renders both the same way). `values` carry the host name and
   the port only — never a URL, a path, a query string or a credential.
-* `with_cause(message, ...)`: a raw exception text + " — " + the short plain cause (sensor
-  status messages; only where the text is a raw exception).
+* Sensor status messages are never changed (they reach alerts, notifications, webhooks, events,
+  exports and reports as they are): their cause is read from the stored message at read time
+  (`Sensor.status_cause` of `GET /api/sensors/{id}`, `CheckResult.cause`).
 
 The markers are the httpx / ssl / OS wordings on Linux, Windows (WinError / WSA, SChannel,
 ODBC) and macOS (truststore, errno numbers), and the infra collectors' own texts. The client has
-the en / he texts of every cause (`net.cause.<cause>`) and hint (`net.hint.<code>`); the English
-texts here are the fallback (and the server-side status messages).
+the en / he texts of every cause (`netcause.cause.<cause>`) and hint (`netcause.hint.<code>`);
+the English texts here are the fallback.
 """
 
 from __future__ import annotations
@@ -394,37 +395,6 @@ def fields(
     """The additive fields `cause` and `hints` (None and `[]` when it is no connection failure)."""
     d = describe(text, exc, **kw)
     return {"cause": d["cause"], "hints": d["hints"]} if d else {"cause": None, "hints": []}
-
-
-# a message that already says the cause plainly gets nothing appended
-_PLAIN = {"refused": ("refused",), "timeout": ("timed out", "timeout", "no answer")}
-
-
-def with_cause(message: str, exc: BaseException | None = None, *, text: str | None = None) -> str:
-    """A raw exception text + " — " + the short plain cause. Unchanged when no cause is known,
-    when the message already says it plainly ("refused", "timed out"), or for the generic
-    `connect` cause without an unreachable marker (a protocol error is no connection failure)."""
-    src = text if text is not None else message
-    cause = cause_of(src, exc)
-    if cause is None:
-        return message
-    low = message.lower()
-    if any(w in low for w in _PLAIN.get(cause, ())):
-        return message
-    if cause == "connect" and not any(m in _text_of(src, exc) for m in UNREACHABLE):
-        return message
-    suffix = CAUSE_TEXTS[cause]
-    if message.endswith(suffix):
-        return message
-    return f"{message} — {suffix}"
-
-
-def strip_cause(message: str) -> str:
-    """`message` without a cause `with_cause` appended."""
-    for s in CAUSE_TEXTS.values():
-        if message.endswith(f" — {s}"):
-            return message[: -len(s) - 3]
-    return message
 
 
 def annotate_step(step: dict[str, Any], *, host: Any = None, port: Any = None) -> str | None:

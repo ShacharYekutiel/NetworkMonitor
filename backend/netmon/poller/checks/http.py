@@ -15,7 +15,6 @@ from netmon import __version__
 from netmon.poller.types import CheckContext, CheckResult
 from netmon.tlsutil import httpx_verify
 from netmon.util.egress import EgressBlocked, guarded_client, open_checked_connection
-from netmon.util.netcause import with_cause
 from netmon.util.urlredact import redact_text
 
 
@@ -213,7 +212,6 @@ def _error_text(exc: BaseException) -> str:
     while cur is not None and cur.__cause__ is not None and not str(cur):
         cur = cur.__cause__
     text = str(cur or exc) or type(exc).__name__
-    # [1.10.0] owner item 3: + the plain cause of a raw exception text
     if isinstance(exc, httpx.ConnectError):
-        return with_cause(f"Connection failed: {text}"[:300], exc)
-    return with_cause(text[:300], exc)
+        return f"Connection failed: {text}"[:300]
+    return text[:300]

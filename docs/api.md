@@ -8252,12 +8252,11 @@ Where (all additive):
 | `CollectionState` (`GET /api/devices/{id}/infra/collection`, `infra.collection` frame) | `cause` (`null`), `hints` (`[]`) |
 | `POST /api/assistant/test` | the failed `endpoint` step's `hints` (was `[]`): the AWS cause hint (`tls_corporate_ca` / `dns_resolve` / `network_timeout`), else the `net_*` one |
 
-**Sensor status messages.** Only where the text is a raw exception (HTTP(S) `Connection failed: …` and
-other transport errors, TCP `Connection to port N failed: …`, DNS `Cannot resolve DNS server …` /
-`DNS query failed: …`, SNMP `SNMP: …`, ping `Cannot resolve host: …` / `Ping failed: …`) the short plain
-cause is appended: ` — the name does not resolve (DNS)`, ` — the server's certificate is not trusted`,
-… Not when the text already says it ("refused", "timed out"), nor for a protocol error. Every other
-status text is unchanged.
+**Sensor status messages are unchanged.** The stored `status_message` (and so every alert, notification,
+webhook payload, event, export and report that carries it) is byte-identical to 1.9: no cause is appended.
+The cause is classified from that unchanged text at read time and appears only in API fields —
+`status_cause` / `status_hints` of `GET /api/sensors/{id}` and `cause` / `hints` of `CheckResult` — and in
+the UI.
 
 ## [1.10.0 search] VPC Flow Logs: record store, search, requests vs replies
 <a id="aws-flow-search-1-10"></a>

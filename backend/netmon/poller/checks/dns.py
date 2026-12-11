@@ -14,7 +14,6 @@ import dns.rdatatype
 import dns.reversename
 
 from netmon.poller.types import CheckContext, CheckResult
-from netmon.util.netcause import with_cause
 
 
 async def _server_ip(server: str) -> str:
@@ -48,8 +47,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     try:
         server_ip = await asyncio.wait_for(_server_ip(server), timeout)
     except (OSError, TimeoutError) as exc:
-        msg = f"Cannot resolve DNS server {server}: {exc}"
-        return CheckResult(False, with_cause(msg, exc))  # [1.10.0] + the plain cause
+        return CheckResult(False, f"Cannot resolve DNS server {server}: {exc}")
     try:
         query = dns.message.make_query(name, rdtype)
     except dns.exception.DNSException as exc:
@@ -62,7 +60,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     except dns.exception.Timeout:
         return CheckResult(False, f"DNS query timed out after {timeout:g} s")
     except (OSError, dns.exception.DNSException) as exc:
-        return CheckResult(False, with_cause(f"DNS query failed: {exc}", exc))
+        return CheckResult(False, f"DNS query failed: {exc}")
     elapsed = (time.perf_counter() - start) * 1000.0
     rcode = resp.rcode()
     if rcode == dns.rcode.NXDOMAIN:

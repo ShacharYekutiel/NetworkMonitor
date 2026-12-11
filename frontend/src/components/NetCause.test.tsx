@@ -98,7 +98,7 @@ describe('where connection failures are shown', () => {
     const r: CheckResult = {
       ok: false,
       status: 'down',
-      message: 'Connection to port 22 failed: No route to host — the server could not be reached',
+      message: 'Connection to port 22 failed: No route to host',
       duration_ms: 3,
       checked_at: '2026-12-10T10:00:00Z',
       channels: [],

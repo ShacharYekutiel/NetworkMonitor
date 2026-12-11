@@ -4,7 +4,6 @@ import asyncio
 import time
 
 from netmon.poller.types import CheckContext, CheckResult
-from netmon.util.netcause import with_cause
 
 
 async def run(ctx: CheckContext) -> CheckResult:
@@ -18,8 +17,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     except ConnectionRefusedError:
         return CheckResult(False, f"Connection to port {port} refused")
     except OSError as exc:
-        msg = f"Connection to port {port} failed: {exc.strerror or exc}"
-        return CheckResult(False, with_cause(msg, exc))  # [1.10.0] + the plain cause
+        return CheckResult(False, f"Connection to port {port} failed: {exc.strerror or exc}")
     elapsed = (time.perf_counter() - start) * 1000.0
     writer.close()
     try:
