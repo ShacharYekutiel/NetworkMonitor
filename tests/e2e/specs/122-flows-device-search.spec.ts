@@ -221,8 +221,6 @@ test('the bar: autocomplete of exporters and interfaces, chips, the Conversation
   const nfItem = list.locator('[data-suggest^="exporter="]').filter({ has: page.getByTestId('suggest-label').getByText(NF_NAME, { exact: true }) });
   await expect(nfItem).toHaveCount(1);
   await shot3b(page, '122-autocomplete');
-  // (an interface name known only from an snmp_interface sensor resolves in a filter — below — but is not offered
-  // by the autocomplete, which reads switch_ports only: reported as a defect, not asserted here)
   await nfItem.dispatchEvent('mousedown');
   await expect.poll(() => urlQ(page)).toMatch(/^exporter = /);
   const q1 = urlQ(page) ?? '';
@@ -232,10 +230,24 @@ test('the bar: autocomplete of exporters and interfaces, chips, the Conversation
   await expect(page.getByTestId('device-records')).toContainText(e.conversations[0].src_ip);
   await page.getByTestId('device-records').scrollIntoViewIfNeeded();
   await shot3b(page, '122-conversations-table');
-  // an interface by name: ifIndex 4 carries only 10.0.0.7 → 10.0.0.11
-  await page.goto(devUrl(`interface = ${IF_NAME}`));
+  // an interface name known from the exporter's device (snmp_interface sensor if_name): suggested (API and bar),
+  // and picked it gives the ifIndex-4 conversation only (10.0.0.7 → 10.0.0.11)
+  const sug = await api.get(`/api/flows/device/suggest?${qs({ field: 'interface', q: 'qa122' })}`);
+  expect((sug.items as any[]).filter((x) => x.value === IF_NAME).map((x) => ({ field: x.field, value: x.value, label: x.label })))
+    .toEqual([{ field: 'interface', value: IF_NAME, label: IF_NAME }]);
+  await page.goto(devUrl(''));
+  await expect(bar(page)).toBeVisible();
+  const input2 = bar(page).getByTestId('filter-input');
+  await input2.click();
+  await input2.pressSequentially('qa122-up');
+  const ifItem = bar(page).getByTestId('filter-suggest').locator(`[data-suggest="interface=${IF_NAME}"]`);
+  await expect(ifItem.getByTestId('suggest-label')).toHaveText(IF_NAME);
+  await ifItem.dispatchEvent('mousedown');
+  await expect.poll(() => urlQ(page)).toBe(`interface = ${IF_NAME}`);
+  await expect(chip(page, `interface = ${IF_NAME}`)).toBeVisible();
   await expect(recRows(page)).toHaveCount(1, { timeout: 30_000 });
   await expect(recRows(page).first().getByTestId('rec-src')).toHaveText('10.0.0.7');
+  await expect(recRows(page).first().getByTestId('rec-dst')).toHaveText('10.0.0.11');
 });
 
 test('click adds, Alt-click excludes; a free expression; tcp_flags is marked field_unavailable', async ({ page }) => {
