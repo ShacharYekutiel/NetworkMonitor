@@ -618,6 +618,14 @@ jobs:
           echo "127.0.0.1 $FQDN" | sudo tee -a /etc/hosts
           export NETMON_ETC_DIR="$etc" NETMON_IMAGE=networkmonitor:local
           $PCOMPOSE config -q
+          # The registry images (not netmon: built above) are pulled first, with retries: a
+          # transient registry error (Docker Hub 502 on caddy, CI c864310a) is not a test result.
+          for attempt in 1 2 3; do
+            $PCOMPOSE pull --quiet init db proxy && break
+            [ "$attempt" = 3 ] && { echo "::error::pulling the registry images failed 3 times"; exit 1; }
+            echo "::warning::pull attempt $attempt failed; retrying in $((attempt * 15)) s"
+            sleep $((attempt * 15))
+          done
           $PCOMPOSE up -d --wait --wait-timeout 300
           B="https://$FQDN"
           curl -fsS --cacert ca.pem "$B/api/health" | tee health.json; echo
