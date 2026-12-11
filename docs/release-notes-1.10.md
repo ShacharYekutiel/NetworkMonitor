@@ -308,7 +308,8 @@ Detail: [api.md § [3b] Tools](api.md) (rows tagged idea-S6).
     (with any infrastructure area).
 - **How to turn it on:** no switch of its own. Each tool is offered only while the assistant and the tool's own
   feature are ON.
-- **Limits:** at most 100 rows per answer (changes: 200); removed VMs are never listed; names written by others (AWS
+- **Limits:** limits are settings (defaults: 100 resources, 200 changes over at most 31 days, 100 VMs/hosts); a
+  larger limit asked by the model is cut to the setting and marked truncated; removed VMs are never listed; names written by others (AWS
   tags, monitored systems) are treated as data, not instructions; no secret in any answer. The existing tools and
   their order are unchanged. No migration.
 
@@ -420,6 +421,10 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
 - **Rollback:** the `0046` downgrade is refused while AWS transit gateway attachment sensors exist (delete them, or
   set `NETMON_FORCE_DOWNGRADE=1` to delete them with the downgrade). The `0044` downgrade is refused while AWS
   accounts are configured (delete them in Settings → AWS, or set `NETMON_FORCE_DOWNGRADE=1` to drop them).
+- New settings (configurable ceilings) for the assistant's AWS inventory / infrastructure tools (admin,
+  `PUT /api/settings`, 1–10 000 000): `assistant_infra_cloud_max` (100), `assistant_infra_changes_max` (200),
+  `assistant_infra_changes_days` (31), `assistant_infra_objects_max` (100). The defaults are the values these tools
+  already used, so nothing changes until an admin changes them.
 
 ### Migrations
 
@@ -464,7 +469,8 @@ existing row, column or setting is changed.
 The other search limits (filter length, terms, nesting, autocomplete, chart points) and every limit of VPC Flow Logs
 and the AWS inventory are settings too; see [data-model.md](data-model.md#aws-flow-search-1-10). Find across the
 system, Connection health, the shared credential accounts and the assistant's inventory and infrastructure tools have
-no setting of their own: they follow the infrastructure areas and the AWS inventory (below).
+no switch of their own: they follow the infrastructure areas and the AWS inventory (below). The tools' limits are
+settings (*Upgrade notes*, above).
 
 ### What changes for you after the upgrade
 
@@ -730,7 +736,8 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   - **מצב התשתית של התקן:** התבניות שלו ומה השתנה מאז זמן מסוים, מצב האיסוף לכל מקור, מערכת ההפעלה של Windows ובדיקת
     ההרשאות; יחד עם ציר הזמן — „מה השתנה בשרת הזה מאתמול?” (עם תחום תשתית כלשהו).
 - **איך מפעילים:** אין מתג משלו. כל כלי מוצע רק כל עוד העוזר והתכונה של הכלי פעילים.
-- **מגבלות:** עד 100 שורות בתשובה (שינויים: 200); מכונות וירטואליות שהוסרו לא מוצגות לעולם; שמות שאחרים כתבו (תגיות
+- **מגבלות:** המגבלות הן הגדרות (ברירות מחדל: 100 משאבים, 200 שינויים בטווח של עד 31 יום, 100 מכונות וירטואליות או
+  שרתי ESXi); מגבלה גבוהה יותר שהמודל מבקש נחתכת להגדרה ומסומנת כחתוכה; מכונות וירטואליות שהוסרו לא מוצגות לעולם; שמות שאחרים כתבו (תגיות
   AWS, מערכות מנוטרות) נחשבים נתונים ולא הוראות; אין סוד באף תשובה. הכלים הקיימים והסדר שלהם לא השתנו. בלי מיגרציה.
 
 ## הניטור ממשיך לרוץ גם כשמסד הנתונים מחזיק נעילה (הגנה, פעילה)
@@ -808,6 +815,10 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
 - **הגדרות חדשות וברירות המחדל שלהן:** `flows_device_search_enabled` כבוי, `flows_exposure_enabled` כבוי,
   `update_check_enabled` כבוי, `raw_store` כבוי בכל מקור, סנכרון תבניות כבוי בכל התקן, `poll_write_timeouts_enabled`
   פעיל, `poll_stuck_watch_enabled` פעיל, `sensor_stuck_intervals` 3. הטבלה המלאה בחלק האנגלי.
+- הגדרות חדשות (תקרות שניתן לשנות) לכלי העוזר של מלאי AWS והתשתית (מנהל, `PUT /api/settings`, 1–10,000,000):
+  `assistant_infra_cloud_max` (100), `assistant_infra_changes_max` (200), `assistant_infra_changes_days` (31),
+  `assistant_infra_objects_max` (100). ברירות המחדל הן הערכים שהכלים כבר השתמשו בהם, ולכן שום דבר לא משתנה עד שמנהל
+  משנה אותן.
 - **חזרה לגרסה קודמת:** הורדת מיגרציה לעולם לא מוחקת הגדרות בשקט; היא נדחית כל עוד היא הייתה מוחקת משהו, אלא אם
   מגדירים `NETMON_FORCE_DOWNGRADE=1`. `0049` — נדחית כל עוד התקן מסונכרן לתבנית (חיישנים שהסנכרון השהה נשארים
   מושהים). `0048` — נדחית כל עוד מקור שומר רשומות או שיש רשומות שמורות: מכבים את השמירה ומחכים לזמן השמירה, או
