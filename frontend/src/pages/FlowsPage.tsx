@@ -10,10 +10,12 @@ import { BigStat, TopCard, TrafficBars } from '../components/flows/FlowParts';
 import {
   CLOUD_TABS,
   CloudFlowsView,
+  CloudRangeControl,
   FlowScopeSwitch,
   useFlowsCloudPref,
   type CloudTab,
 } from '../components/flows/CloudFlows';
+import { rangeOf, readFlowUrl, writeFlowUrl, type FlowUrl } from '../lib/flowFilter';
 import type { FlowsCloudPref } from '../api/types';
 import { effectiveScope } from '../lib/flowLogs';
 import { DevicePicker } from '../components/Dependency';
@@ -626,11 +628,22 @@ export function FlowsPage() {
   const cloudOn = features.aws_flow_logs;
   const [cloudPref, setCloudPrefValue] = useFlowsCloudPref();
   const setCloudPref = (p: Partial<FlowsCloudPref>) => setCloudPrefValue((x) => ({ ...x, ...p }));
-  const scope = effectiveScope(cloudPref.scope, on, cloudOn);
+  // [1.10.0 search] the cloud scope's state is in the URL (shareable); `scope=cloud` there wins
+  // over the stored preference without changing it
+  const url = readFlowUrl(params);
+  const scope = effectiveScope(url.scope ?? cloudPref.scope, on, cloudOn);
   const cloud = scope === 'cloud';
   const tabs: readonly string[] = cloud ? CLOUD_TABS : TABS;
   const p = params.get('tab');
   const tab = (p && tabs.includes(p) ? p : 'top') as FlowTab;
+  const setUrl = (patch: Partial<FlowUrl>) =>
+    setParams((cur) => writeFlowUrl(cur, patch), { replace: true });
+  const minute = Math.floor(Date.now() / 60_000);
+  const cloudRange = useMemo(
+    () => rangeOf(url, minute * 60_000),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by value
+    [url.range, url.since, url.until, minute],
+  );
   const exporters = useQuery({
     queryKey: qk3.flowExporters,
     queryFn: () => endpoints3.flowExporters(),
@@ -688,7 +701,11 @@ export function FlowsPage() {
               tabs={[...tabs]}
               value={tab}
               label={t('flows.title')}
-              onChange={(k) => setParams(k === 'top' ? {} : { tab: k }, { replace: true })}
+              onChange={(k) =>
+                cloud
+                  ? setUrl({ tab: k === 'top' ? null : k })
+                  : setParams(k === 'top' ? {} : { tab: k }, { replace: true })
+              }
               render={(k) => (
                 <>
                   {t(`flows.tab.${k}`)}
@@ -698,7 +715,10 @@ export function FlowsPage() {
                 </>
               )}
             />
-            {(tab === 'top' || tab === 'interfaces') && (
+            {cloud && (tab === 'top' || tab === 'interfaces') && (
+              <CloudRangeControl url={url} setUrl={setUrl} />
+            )}
+            {!cloud && (tab === 'top' || tab === 'interfaces') && (
               // the range (prototype: segmented שעה / 6 שעות / 24 שעות / 7 ימים)
               <SegmentedControl
                 label={t('flows.range')}
@@ -712,8 +732,10 @@ export function FlowsPage() {
           {cloud && (
             <CloudFlowsView
               tab={tab as CloudTab}
-              range={range}
-              preset={preset}
+              range={cloudRange}
+              url={url}
+              setUrl={setUrl}
+              search={params.toString()}
               pref={cloudPref}
               setPref={setCloudPref}
             />

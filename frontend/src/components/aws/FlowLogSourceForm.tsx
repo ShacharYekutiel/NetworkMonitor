@@ -7,7 +7,12 @@ import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
 import { endpoints4, qk4 } from '../../api/endpoints4';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
-import type { FlowLogSource, FlowLogSourceIn, FlowLogTestResult } from '../../api/types';
+import type {
+  FlowLogSource,
+  FlowLogSourceIn,
+  FlowLogTestResult,
+  FlowLogVolumeEstimate,
+} from '../../api/types';
 import { FLOWLOG_DESTINATIONS, FLOWLOG_LAYOUTS } from '../../api/types';
 import { awsTestFor, rememberAwsTest } from '../../lib/aws';
 import { formatDateTime } from '../../lib/format';
@@ -43,7 +48,13 @@ import {
   cx,
 } from '../ui';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
-import { FlowLogPoliciesPanel, FlowLogTestView, SourceCounters } from './FlowLogParts';
+import {
+  FlowLogPoliciesPanel,
+  FlowLogTestView,
+  RawUsage,
+  SourceCounters,
+  VolumeEstimate,
+} from './FlowLogParts';
 import { useHelpFieldId } from '../HelpTip';
 
 function Err({ k }: { k?: string }) {
@@ -131,6 +142,8 @@ export function FlowLogSourceForm({
     flowLogFormFrom(s ?? prefill ?? null, def?.region ?? ''),
   );
   const [result, setResult] = useState<FlowLogTestResult | null>(null);
+  // the estimate survives a later Test that stopped before `parse`
+  const [lastEstimate, setLastEstimate] = useState<FlowLogVolumeEstimate | null>(null);
   const [, force] = useState(0);
   const set = <K extends keyof FlowLogForm>(k: K, v: FlowLogForm[K]) =>
     setF((x) => ({ ...x, [k]: v }));
@@ -171,6 +184,7 @@ export function FlowLogSourceForm({
     onMutate: () => setResult(null),
     onSuccess: (r) => {
       setResult(r);
+      if (r.detected.estimate) setLastEstimate(r.detected.estimate);
       if (r.ok && r.test_id) {
         rememberAwsTest(key, r.test_id, r.expires_at);
         force((n) => n + 1);
@@ -217,6 +231,8 @@ export function FlowLogSourceForm({
       </Field>
     );
   };
+  // [1.10.0 search] the latest estimate of this form session (never blocks the toggle)
+  const estimate = result?.detected.estimate ?? lastEstimate;
   const rereads = Math.round(Number(f.cwl_overlap_s) / Math.max(1, Number(f.cwl_slice_s))) + 1;
 
   return (
@@ -479,6 +495,31 @@ export function FlowLogSourceForm({
             </Field>
           </div>
         )}
+
+        {/* [1.10.0 search] the record store of this source: OFF by default, the Test's estimate */}
+        <section
+          className="space-y-2 rounded-md border border-line p-3"
+          data-testid="flowlog-raw-store"
+          data-on={f.raw_store}
+        >
+          <Checkbox
+            label={t('awsFlow.raw.toggle')}
+            checked={f.raw_store}
+            onChange={(v) => set('raw_store', v)}
+            help="help.awsFlowSource.raw_store"
+          />
+          <p className="text-xs text-ink-muted">{t('awsFlow.raw.toggleHint')}</p>
+          <div className="text-xs">
+            {estimate ? (
+              <VolumeEstimate e={estimate} />
+            ) : (
+              <span className="text-ink-muted" data-testid="flowlog-estimate-none">
+                {t('awsFlow.raw.runTest')}
+              </span>
+            )}
+          </div>
+          {s?.raw && <RawUsage raw={s.raw} />}
+        </section>
 
         <details className="rounded-md border border-line" data-testid="flowlog-advanced">
           <summary className="cursor-pointer select-none px-3 py-2 text-sm font-semibold">

@@ -10,7 +10,7 @@ import i18n from './index';
 import en from './locales/en.json';
 import he from './locales/he.json';
 import { useReasonText } from '../components/aws/FlowLogParts';
-import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
+import { allFlowLogLimits, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
 
 const SERVICE = join(
   __dirname,
@@ -56,7 +56,9 @@ describe.skipIf(!existsSync(SERVICE))(
           expect(cat.awsFlow.reason[r], `${lang}: awsFlow.reason.${r}`).toBeTypeOf('string');
           expect(text(r)).not.toBe(r);
         }
-        const settings = [...new Set([...SOURCE_LIMIT_KEYS, ...FLOWLOG_LIMITS.map((l) => l.key)])];
+        const settings = [
+          ...new Set([...SOURCE_LIMIT_KEYS, ...allFlowLogLimits().map((l) => l.key)]),
+        ];
         expect(settings.length).toBeGreaterThan(0);
         for (const k of settings) {
           const t = text(`limit:${k}`);

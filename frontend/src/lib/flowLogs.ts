@@ -49,6 +49,8 @@ export type FlowLogForm = {
   cwl_safety_s: string;
   cwl_tail_s: string;
   cwl_slice_s: string;
+  /** [1.10.0 search] store every record for search (OFF by default) */
+  raw_store: boolean;
 };
 
 /** Per-source limits: data-model `aws_flowlog_sources` (range, default). */
@@ -108,6 +110,7 @@ export function flowLogFormFrom(
     cwl_safety_s: num('cwl_safety_s'),
     cwl_tail_s: num('cwl_tail_s'),
     cwl_slice_s: num('cwl_slice_s'),
+    raw_store: s?.raw_store ?? false,
   };
 }
 
@@ -188,6 +191,7 @@ export function flowLogInput(f: FlowLogForm): FlowLogSourceIn {
     stream_prefix: s3 ? null : f.stream_prefix.trim() || null,
     fields: !s3 && f.fields.trim() ? f.fields.trim() : null,
     kms_key_arn: f.kms_key_arn.trim() || null,
+    raw_store: f.raw_store,
   };
   for (const k of SOURCE_LIMIT_KEYS) out[k] = intOrDefault(f[k], k);
   return out;
@@ -362,6 +366,60 @@ export const FLOWLOG_LIMITS: FlowLogLimitDef[] = [
   { key: 'aws_flowlogs_group_prefix_v4', min: 8, max: 32, def: 16 },
   { key: 'aws_flowlogs_group_prefix_v6', min: 16, max: 128, def: 48 },
 ];
+
+/**
+ * [1.10.0 search] The record store's keys (data-model § [search] Settings keys), shown as their own
+ * group of the Limits section.
+ */
+export const FLOWLOG_STORE_LIMITS: FlowLogLimitDef[] = [
+  { key: 'aws_flowlogs_raw_retention_hours', min: 1, max: 87_600, def: 72 },
+  { key: 'aws_flowlogs_raw_max_records_day', min: 0, max: 10_000_000_000, def: 0 },
+  { key: 'aws_flowlogs_raw_compress_after_hours', min: 1, max: 87_600, def: 6 },
+  { key: 'aws_flowlogs_raw_chunk_minutes', min: 15, max: 1440, def: 60 },
+  { key: 'aws_flowlogs_raw_partitions_ahead_days', min: 1, max: 365, def: 2 },
+  { key: 'aws_flowlogs_test_estimate_pages', min: 1, max: 10_000, def: 5 },
+];
+
+/** [1.10.0 search] The search keys: query time and load, the filter language, autocomplete, CSV. */
+export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
+  { key: 'aws_flowlogs_search_timeout_ms', min: 100, max: 3_600_000, def: 15_000 },
+  { key: 'aws_flowlogs_search_concurrency', min: 1, max: 256, def: 4 },
+  { key: 'aws_flowlogs_search_page_max', min: 10, max: 1_000_000, def: 1000 },
+  { key: 'aws_flowlogs_filter_max_chars', min: 100, max: 1_000_000, def: 2000 },
+  { key: 'aws_flowlogs_filter_max_terms', min: 1, max: 100_000, def: 64 },
+  { key: 'aws_flowlogs_filter_max_depth', min: 1, max: 1000, def: 16 },
+  { key: 'aws_flowlogs_filter_max_in_values', min: 1, max: 1_000_000, def: 256 },
+  { key: 'aws_flowlogs_filter_max_expansion', min: 10, max: 10_000_000, def: 5000 },
+  { key: 'aws_flowlogs_suggest_window_min', min: 1, max: 10_080, def: 60 },
+  { key: 'aws_flowlogs_suggest_timeout_ms', min: 100, max: 60_000, def: 2000 },
+  { key: 'aws_flowlogs_export_direct_max_rows', min: 1000, max: 100_000_000, def: 100_000 },
+  { key: 'aws_flowlogs_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
+];
+
+/** The groups of the Limits section, in order (`awsFlow.limits.group.<id>` titles). */
+export const FLOWLOG_LIMIT_GROUPS: { id: string; defs: FlowLogLimitDef[] }[] = [
+  { id: 'ingest', defs: FLOWLOG_LIMITS },
+  { id: 'store', defs: FLOWLOG_STORE_LIMITS },
+  { id: 'search', defs: FLOWLOG_SEARCH_LIMITS },
+];
+
+/** Every numeric flow-log limit (all groups). */
+export function allFlowLogLimits(): FlowLogLimitDef[] {
+  return FLOWLOG_LIMIT_GROUPS.flatMap((g) => g.defs);
+}
+
+// --- [1.10.0 search] record store -----------------------------------------------------------
+
+/** True when the health reasons say the daily record budget was reached. */
+export const RAW_BUDGET_REASON = 'limit:aws_flowlogs_raw_max_records_day';
+
+/** The storage of an estimate in the running mode (TimescaleDB compressed, else plain). */
+export function estimateBytes(e: {
+  mode: 'hypertable' | 'partitioned' | 'table' | null;
+  storage_bytes: { plain: number; plain_max: number; timescale: number };
+}): number {
+  return e.mode === 'hypertable' ? e.storage_bytes.timescale : e.storage_bytes.plain;
+}
 
 // --- the Flows page: cloud scope ----------------------------------------------------------------
 

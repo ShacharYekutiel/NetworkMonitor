@@ -100,16 +100,20 @@ describe('[1.10.0] Flows page: cloud scope', () => {
     expect(deg.textContent).toContain(
       '12 objects older than the lookback were skipped (source central-logs).',
     );
-    // breakdown by VPC; clicking a row sets the VPC filter
-    const row = await screen.findByText(VPC, { selector: 'bdi' });
+    // [1.10.0 search] no filter: the requests are today's (no `filter` parameter)
+    expect(calls.some((c) => 'filter' in queryOf(c.url))).toBe(false);
+    // breakdown by VPC; clicking a row adds `vpc = <id>` to the search (the whole page)
+    const row = await screen.findByText(VPC, { selector: 'button' });
     fireEvent.click(row.closest('tr')!);
     await waitFor(() =>
       expect(
         calls.some(
-          (c) => pathOf(c.url) === '/api/flows/top/talkers' && queryOf(c.url).vpc_id === VPC,
+          (c) =>
+            pathOf(c.url) === '/api/flows/top/talkers' && queryOf(c.url).filter === `vpc = ${VPC}`,
         ),
       ).toBe(true),
     );
+    expect(calls.some((c) => queryOf(c.url).vpc_id !== undefined)).toBe(false);
   });
 
   it('both ON: the switch (preference restored), Action and Group by saved in the account', async () => {
@@ -203,9 +207,10 @@ describe('[1.10.0] Flows page: cloud scope', () => {
     expect(screen.queryByTestId('cloud-degraded')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Interfaces' }));
     expect(await screen.findByText('Choose an ENI')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('cloud-filter-eni'), {
-      target: { value: 'eni-0aaaaaaaaaaaaaaaa' },
-    });
+    // [1.10.0 search] the cascading selects stay on the Interfaces tab only (mounted with it)
+    const eniSel = screen.getByTestId('cloud-filter-eni');
+    await within(eniSel).findByRole('option', { name: 'eni-0aaaaaaaaaaaaaaaa' });
+    fireEvent.change(eniSel, { target: { value: 'eni-0aaaaaaaaaaaaaaaa' } });
     await waitFor(() =>
       expect(
         calls.some(

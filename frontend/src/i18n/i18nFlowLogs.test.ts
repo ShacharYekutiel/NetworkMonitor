@@ -3,8 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import en from './locales/en.json';
 import he from './locales/he.json';
-import { CLOUD_ACTIONS, CLOUD_BREAKDOWNS, CLOUD_GROUPS, FLOWLOG_COUNTERS } from '../api/types';
-import { FLOWLOG_LIMITS, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
+import {
+  CLOUD_ACTIONS,
+  CLOUD_BREAKDOWNS,
+  CLOUD_GROUPS,
+  FILTER_ERROR_CODES,
+  FILTER_FIELDS,
+  FLOWLOG_COUNTERS,
+} from '../api/types';
+import { allFlowLogLimits, SOURCE_LIMIT_KEYS } from '../lib/flowLogs';
 
 type Tree = { [k: string]: string | Tree };
 function lookup(obj: Tree, key: string): string | undefined {
@@ -78,7 +85,7 @@ describe('[1.10.0] awsFlow i18n', () => {
         (s) => `awsFlow.test.step.${s}`,
       ),
       ...ERRORS.map((e) => `errors.${e}`),
-      ...FLOWLOG_LIMITS.flatMap((l) => [
+      ...allFlowLogLimits().flatMap((l) => [
         `awsFlow.limit.${l.key}.label`,
         `awsFlow.limit.${l.key}.reason`,
       ]),
@@ -116,5 +123,120 @@ describe('[1.10.0] awsFlow i18n', () => {
     expect(both('awsFlow.action.reject')).toEqual(['Rejected', 'נדחה (REJECT)']);
     expect(both('awsFlow.eniDir.in')).toEqual(['sent by the ENI', 'נשלח מה-ENI']);
     expect(both('awsFlow.health.disabled')).toEqual(['Disabled', 'מושבת']);
+  });
+});
+
+/** [1.10.0 search] The labels of architecture § 15.2.29's table, exact in en and he. */
+const DESIGN_LABELS_A: [string, string, string][] = [
+  ['awsFlow.raw.toggle', 'Store records for search', 'שמירת רשומות לחיפוש'],
+  ['awsFlow.raw.storedToday', 'Stored today: {{n}} records', 'נשמרו היום: {{n}} רשומות'],
+  ['awsFlow.raw.size', 'Space: about {{size}}', 'נפח: כ-{{size}}'],
+  [
+    'awsFlow.raw.overBudget',
+    'Daily budget reached: {{n}} records were not stored for search today (the summaries are complete).',
+    'התקציב היומי נוצל: {{n}} רשומות לא נשמרו היום לחיפוש (הסיכומים מלאים).',
+  ],
+  [
+    'awsFlow.raw.estimate',
+    'Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention',
+    'נפח משוער: כ-{{n}} רשומות ביום ← כ-{{size}} בשמירה של {{h}} שעות',
+  ],
+];
+
+describe('[1.10.0 search] A: record store labels', () => {
+  it.each(DESIGN_LABELS_A)('%s', (k, e, h) => {
+    expect(lookup(en as Tree, k)).toBe(e);
+    expect(lookup(he as Tree, k)).toBe(h);
+  });
+});
+
+/** [1.10.0 search] B: the search labels of architecture § 15.2.29's table, exact in en and he. */
+const DESIGN_LABELS_B: [string, string, string][] = [
+  [
+    'awsFlow.search.placeholder',
+    'Filter, e.g. instance = web-1 AND port = 443',
+    'סינון, למשל instance = web-1 AND port = 443',
+  ],
+  ['awsFlow.search.add', 'Add filter', 'הוספת סינון'],
+  ['awsFlow.search.save', 'Save filter', 'שמירת סינון'],
+  ['awsFlow.search.saved', 'Saved filters', 'סינונים שמורים'],
+  ['awsFlow.search.copyLink', 'Copy link', 'העתקת קישור'],
+  ['awsFlow.search.exportCsv', 'Export CSV', 'ייצוא ל-CSV'],
+  ['awsFlow.search.addToFilter', 'Add to filter', 'הוספה לסינון'],
+  ['awsFlow.search.exclude', 'Exclude', 'החרגה'],
+  ['awsFlow.records.title', 'Records', 'רשומות'],
+  [
+    'awsFlow.records.cols',
+    'Time, Source, Destination, Ports, Protocol, Action, Packets, Bytes',
+    'זמן, מקור, יעד, פורטים, פרוטוקול, פעולה, מנות, בתים',
+  ],
+  // the design's `limits.*` keys live under `limitsPanel.*` (`limits.*` is Settings' Limits section)
+  [
+    'awsFlow.limitsPanel.title',
+    'What flow logs can and cannot tell',
+    'מה יומני הזרימה יכולים לספר ומה לא',
+  ],
+  [
+    'awsFlow.limitsPanel.content',
+    'No content: addresses, ports and counts only.',
+    'אין תוכן: כתובות, פורטים וספירות בלבד.',
+  ],
+  [
+    'awsFlow.limitsPanel.names',
+    'Instance names need the AWS inventory; without it, search by IP and ids.',
+    'שמות מכונות דורשים את מלאי AWS; בלעדיו מחפשים לפי IP ומזהים.',
+  ],
+  [
+    'awsFlow.limitsPanel.notSearched',
+    'Not searched (records not stored): {{names}}.',
+    'לא נכללים בחיפוש (רשומות לא נשמרות): {{names}}.',
+  ],
+];
+
+describe('[1.10.0 search] B: search labels, fields and error codes', () => {
+  it.each(DESIGN_LABELS_B)('%s', (k, e, h) => {
+    expect(lookup(en as Tree, k)).toBe(e);
+    expect(lookup(he as Tree, k)).toBe(h);
+  });
+
+  it('every field has a name and a description; every error code a text (he + en)', () => {
+    const keys = [
+      ...FILTER_FIELDS.flatMap((f) => [
+        `awsFlow.search.fields.${f}.name`,
+        `awsFlow.search.fields.${f}.desc`,
+      ]),
+      ...FILTER_ERROR_CODES.map((c) => `awsFlow.filter.err.${c}`),
+      'awsFlow.filter.warn.no_data',
+      'awsFlow.filter.warn.field_absent',
+      ...['windows', 'content', 'cloud', 'lag', 'missing', 'boundary', 'names'].map(
+        (k) => `awsFlow.limitsPanel.${k}`,
+      ),
+      ...['name', 'duplicate', 'expr', 'count', 'size'].map((k) => `awsFlow.saved.err.${k}`),
+    ];
+    for (const k of keys) {
+      expect(lookup(en as Tree, k), `en: ${k}`).toBeTypeOf('string');
+      expect(lookup(he as Tree, k), `he: ${k}`).toBeTypeOf('string');
+    }
+  });
+});
+
+describe('[1.10.0 search] C: requests-vs-replies labels of the design table', () => {
+  it.each([
+    ['awsFlow.rr.title', 'Requests vs replies', 'בקשות מול תשובות'],
+    [
+      'awsFlow.rr.red',
+      'Received {{req}} packets, sent {{rep}} replies ({{pct}}%)',
+      'התקבלו {{req}} מנות, נשלחו {{rep}} תשובות ({{pct}}%)',
+    ],
+    [
+      'awsFlow.rr.syn',
+      '{{n}} connection attempts (SYN) without SYN-ACK',
+      '{{n}} ניסיונות התחברות (SYN) ללא SYN-ACK',
+    ],
+    ['awsFlow.rr.missing', 'Missing data (AWS: {{status}})', 'חסרים נתונים (AWS: {{status}})'],
+    ['awsFlow.rr.pending', 'Not delivered by AWS yet', 'עדיין לא נמסר מ-AWS'],
+  ])('%s', (k, e, h) => {
+    expect(lookup(en as Tree, k)).toBe(e);
+    expect(lookup(he as Tree, k)).toBe(h);
   });
 });

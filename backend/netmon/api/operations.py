@@ -348,6 +348,7 @@ async def limits(request: Request, user: Viewer, rt: RT, session: DB) -> dict:
         "assistant_export_direct_max_rows",
         "config_export_direct_max_devices",
         "exports_retention_hours",
+        "aws_flowlogs_export_direct_max_rows",  # [1.10.0 search]
     )
     # `config_export_direct_max_devices` alone caps the direct ZIP ([1.9.0] fold), the same
     # value api.configbackup.config_zip_direct_limit reads
@@ -366,6 +367,7 @@ async def limits(request: Request, user: Viewer, rt: RT, session: DB) -> dict:
             "direct_max_rows": {
                 "export.audit_csv": v["audit_export_direct_max_rows"],
                 "export.assistant_table": v["assistant_export_direct_max_rows"],
+                "export.flow_records_csv": v["aws_flowlogs_export_direct_max_rows"],
             },
             "direct_max_devices": {"export.config_zip": v["config_export_direct_max_devices"]},
             "retention_hours": v["exports_retention_hours"],

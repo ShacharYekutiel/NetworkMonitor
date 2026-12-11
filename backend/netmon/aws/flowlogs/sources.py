@@ -106,6 +106,7 @@ EDITABLE = (
     "cwl_safety_s",
     "cwl_tail_s",
     "cwl_slice_s",
+    "raw_store",  # [1.10.0 search] not in HASH_FIELDS: toggling it needs no Test
 )
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
@@ -129,6 +130,7 @@ DEFAULTS: dict[str, Any] = {
     "cwl_safety_s": 60,
     "cwl_tail_s": 300,
     "cwl_slice_s": 300,
+    "raw_store": False,
 }
 INT_RANGES = {
     "lookback_h": (1, 168),
@@ -306,6 +308,8 @@ def errors(src: dict[str, Any], *, minute_retention_h: int) -> list[dict[str, An
         bad("region", "invalid AWS region")
     if not isinstance(src.get("enabled"), bool):
         bad("enabled", "must be true or false")
+    if not isinstance(src.get("raw_store", False), bool):
+        bad("raw_store", "must be true or false")
     if src.get("connection_id") is not None and not isinstance(src.get("connection_id"), int):
         bad("connection_id", "must be a connection id or null")
     for e in conns.access_errors(conns.normalize_access(src.get("access")), None):
@@ -470,8 +474,18 @@ def stats_out(stats: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- API shape
-def out(row: dict[str, Any], connection: dict[str, Any] | None) -> dict[str, Any]:
+def out(
+    row: dict[str, Any], connection: dict[str, Any] | None, raw: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """`FlowLogSource`; `raw` = its `FlowLogRawUsage` (the caller adds the size share and the
+    budget; without it the counters alone)."""
     from netmon.services.serialize import iso
+
+    if raw is None:
+        from netmon.aws.flowlogs import rawstore
+        from netmon.services.serialize import now_utc
+
+        raw = rawstore.usage_out(row.get("stats"), {}, now_utc())
 
     return {
         "id": row["id"],
@@ -508,6 +522,8 @@ def out(row: dict[str, Any], connection: dict[str, Any] | None) -> dict[str, Any
         "cwl_safety_s": row["cwl_safety_s"],
         "cwl_tail_s": row["cwl_tail_s"],
         "cwl_slice_s": row["cwl_slice_s"],
+        "raw_store": bool(row.get("raw_store")),  # [1.10.0 search]
+        "raw": raw,
         "detected": row.get("detected") or {},
         "health": row.get("health") or "disabled",
         "health_reasons": list(row.get("health_reasons") or []),
