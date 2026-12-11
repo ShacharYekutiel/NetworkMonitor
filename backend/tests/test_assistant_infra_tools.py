@@ -240,3 +240,58 @@ async def test_infra_status(rt: Any, admin: httpx.AsyncClient) -> None:
     assert "error" in res.envelope["untrusted_fields"]
     res = await call(rt, "get_infra_status", {"device_id": 999999}, g=gate(**ON))
     assert res.error == "not_found"
+
+
+async def test_limits_are_settings_defaults_unchanged_changed_value_applies(
+    rt: Any, clean: Any, admin: httpx.AsyncClient
+) -> None:
+    """[1.10.0] No fixed ceiling: the rows and the longest range are ceilings settings (the former
+    constants as defaults); a changed value applies; out of range is a 422; the model's `limit`
+    above the setting is cut to it and the answer marked truncated."""
+    from netmon.assistant import tools_infra
+    from netmon.services import ceilings
+
+    keys = {
+        "assistant_infra_cloud_max": 100,
+        "assistant_infra_changes_max": 200,
+        "assistant_infra_changes_days": 31,
+        "assistant_infra_objects_max": 100,
+    }
+    got = (await admin.get("/api/settings")).json()
+    assert {k: got[k] for k in keys} == keys == {k: ceilings.DEFAULTS[k] for k in keys}
+    for key in keys:
+        for bad in (0, 10_000_001):
+            r = await admin.put("/api/settings", json={key: bad})
+            assert r.status_code == 422, (key, bad)
+    # the argument's own bound is the settings' highest value (not a fixed 100 / 200)
+    assert tools_infra.CloudResourcesArgs(limit=1000).limit == 1000
+    await _aws(rt)
+    res = await call(rt, "list_cloud_resources", {"type": "instance"}, g=gate(**ON))
+    assert res.ok and len(res.envelope["data"]["items"]) == 3  # defaults: as before
+    try:
+        r = await admin.put(
+            "/api/settings",
+            json={
+                "assistant_infra_cloud_max": 2,
+                "assistant_infra_changes_max": 1,
+                "assistant_infra_changes_days": 90,
+            },
+        )
+        assert r.status_code == 200, r.text
+        res = await call(
+            rt, "list_cloud_resources", {"type": "instance", "limit": 50}, g=gate(**ON)
+        )
+        assert len(res.envelope["data"]["items"]) == 2 and res.truncated
+        two = (rt.clock.now() - timedelta(days=60)).isoformat()
+        res = await call(rt, "list_cloud_changes", {"since": two}, g=gate(**ON))
+        assert res.ok, res.envelope  # 60 days now allowed
+        assert len(res.envelope["data"]["items"]) == 1 and res.truncated
+        r = await admin.put("/api/settings", json={"assistant_infra_changes_days": 3})
+        assert r.status_code == 200
+        res = await call(rt, "list_cloud_changes", {}, g=gate(**ON))  # default 7 days → 3
+        assert res.ok, res.envelope
+        five = (rt.clock.now() - timedelta(days=5)).isoformat()
+        res = await call(rt, "list_cloud_changes", {"since": five}, g=gate(**ON))
+        assert res.error == "range_too_large"
+    finally:
+        await admin.put("/api/settings", json=keys)
