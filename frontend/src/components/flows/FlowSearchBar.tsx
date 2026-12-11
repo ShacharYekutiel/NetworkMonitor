@@ -4,13 +4,23 @@
 // on the exact characters, ambiguous names offered as buttons, and autocomplete over everything for
 // a typed word (`web` → web-1, web-2, Subnet web-a). The frontend never parses: every candidate
 // expression is checked by GET /api/flows/cloud/filter before it is applied.
+// [1.10.0 search, on-prem] `scope="device"`: the same bar for the on-prem flows (NetFlow / IPFIX /
+// sFlow), with the device scope's fields, checks and suggestions (GET /api/flows/device/filter,
+// /suggest) and its texts (`flows.search.*`, falling back to the shared `awsFlow.search.*`).
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
-import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
-import type { FilterError, FilterField, FilterInfo, FlowSuggestItem } from '../../api/types';
-import { FILTER_FIELDS } from '../../api/types';
+import { flowSearchApi, qkFlowSearch } from '../../api/endpointsFlowSearch';
+import type {
+  FilterError,
+  FilterField,
+  FilterInfo,
+  FlowSearchScope,
+  FlowSuggestItem,
+} from '../../api/types';
+import { DEVICE_FILTER_FIELDS, FILTER_FIELDS } from '../../api/types';
 import {
   addTerms,
   compose,
@@ -34,15 +44,53 @@ export function filterErrors(e: unknown): FilterError[] | null {
   return (e.details ?? []) as unknown as FilterError[];
 }
 
+/** The fields a scope's bar offers (Add filter). */
+export const fieldsOf = (scope: FlowSearchScope): readonly FilterField[] =>
+  scope === 'device' ? DEVICE_FILTER_FIELDS : FILTER_FIELDS;
+
+/**
+ * A text of the scope: the device scope's own key (`flows.search.…`) first, else the shared AWS
+ * scope key; the AWS scope reads its keys as before.
+ */
+export function scopeText(
+  t: TFunction,
+  scope: FlowSearchScope,
+  cloudKey: string,
+  deviceKey: string | null,
+  opts?: Record<string, unknown>,
+): string {
+  const keys = scope === 'device' && deviceKey ? [deviceKey, cloudKey] : [cloudKey];
+  return t(keys, opts ?? {});
+}
+
+/** A field's name or description in the scope's words. */
+export function fieldText(
+  t: TFunction,
+  scope: FlowSearchScope,
+  f: FilterField,
+  part: 'name' | 'desc',
+): string {
+  return scopeText(
+    t,
+    scope,
+    `awsFlow.search.fields.${f}.${part}`,
+    `flows.search.fields.${f}.${part}`,
+  );
+}
+
 /** The translated message of one filter error (by code; the server's English is the fallback). */
-export function useFilterErrorText() {
+export function useFilterErrorText(scope: FlowSearchScope = 'cloud') {
   const { t } = useTranslation();
   return (e: FilterError): string => {
-    const field = e.field ? t(`awsFlow.search.fields.${e.field}.name`) : '';
-    const base = t([`awsFlow.filter.err.${e.code}`], {
+    const field = e.field ? fieldText(t, scope, e.field, 'name') : '';
+    const keys =
+      scope === 'device'
+        ? [`flows.search.err.${e.code}`, `awsFlow.filter.err.${e.code}`]
+        : [`awsFlow.filter.err.${e.code}`];
+    const base = t(keys, {
       defaultValue: e.message,
       field,
-      rule: e.field ? t(`awsFlow.search.fields.${e.field}.desc`) : '',
+      rule: e.field ? fieldText(t, scope, e.field, 'desc') : '',
       expected: (e.expected ?? []).join(', ') || '—',
       setting: e.setting ?? '',
     });
@@ -63,12 +111,14 @@ const detailOf = (x: FlowSuggestItem) =>
 
 /** One combobox list of suggestions (shared by the bar's input and the Add filter value input). */
 function SuggestList({
+  scope,
   id,
   items,
   active,
   onPick,
   truncated,
 }: {
+  scope: FlowSearchScope;
   id: string;
   items: FlowSuggestItem[];
   active: number;
@@ -103,7 +153,7 @@ function SuggestList({
           }}
         >
           <span className="shrink-0 text-xs text-ink-muted">
-            {t(`awsFlow.search.fields.${x.field}.name`)}
+            {fieldText(t, scope, x.field, 'name')}
           </span>
           {/* the name keeps its width (only an absurdly long one is cut, at 70%); the id and
               detail take what is left and are the part that truncates (QA, 390 px RTL) */}
@@ -161,12 +211,17 @@ function useCombo(items: FlowSuggestItem[], open: boolean) {
   return { active, onKey };
 }
 
-function useSuggest(field: FilterField | 'any', word: string | null, enabled: boolean) {
+function useSuggest(
+  scope: FlowSearchScope,
+  field: FilterField | 'any',
+  word: string | null,
+  enabled: boolean,
+) {
   const q = useDebounced(word, SUGGEST_MS);
   const query = { field, q: q ?? '', limit: 20 };
   const s = useQuery({
-    queryKey: qkFlowLogs.suggest(query),
-    queryFn: () => endpointsFlowLogs.suggest(query),
+    queryKey: qkFlowSearch.suggest(scope, query),
+    queryFn: () => flowSearchApi(scope).suggest(query),
     enabled: enabled && q !== null && q === word,
     staleTime: 30_000,
   });
@@ -175,8 +230,10 @@ function useSuggest(field: FilterField | 'any', word: string | null, enabled: bo
 
 /** "Add filter": the field list, then the value with autocomplete for that field. */
 function AddFilter({
+  scope,
   onAdd,
 }: {
+  scope: FlowSearchScope;
   onAdd: (f: FilterField, v: string, not: boolean, label?: string) => void;
 }) {
   const { t } = useTranslation();
@@ -189,7 +246,7 @@ function AddFilter({
   const btn = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const listId = useId();
-  const sugg = useSuggest(field ?? 'any', value.trim(), open && !!field);
+  const sugg = useSuggest(scope, field ?? 'any', value.trim(), open && !!field);
   const items = sugg?.items ?? [];
   const combo = useCombo(items, listOpen && items.length > 0);
   const close = () => {
@@ -245,7 +302,7 @@ function AddFilter({
         >
           {!field ? (
             <ul className="max-h-80 overflow-auto" aria-label={t('awsFlow.search.pickField')}>
-              {FILTER_FIELDS.map((f) => (
+              {fieldsOf(scope).map((f) => (
                 <li key={f}>
                   <button
                     type="button"
@@ -263,13 +320,13 @@ function AddFilter({
                     }}
                   >
                     <span className="block text-sm font-medium">
-                      {t(`awsFlow.search.fields.${f}.name`)}{' '}
+                      {fieldText(t, scope, f, 'name')}{' '}
                       <bdi dir="ltr" className="font-mono text-xs text-ink-muted">
                         {f}
                       </bdi>
                     </span>
                     <span className="block text-xs text-ink-muted">
-                      {t(`awsFlow.search.fields.${f}.desc`)}
+                      {fieldText(t, scope, f, 'desc')}
                     </span>
                   </button>
                 </li>
@@ -285,7 +342,7 @@ function AddFilter({
             >
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-medium">
-                  {t(`awsFlow.search.fields.${field}.name`)}{' '}
+                  {fieldText(t, scope, field, 'name')}{' '}
                   <bdi dir="ltr" className="font-mono text-xs text-ink-muted">
                     {field}
                   </bdi>
@@ -309,9 +366,9 @@ function AddFilter({
                     combo.active >= 0 ? `${listId}-${combo.active}` : undefined
                   }
                   aria-label={t('awsFlow.search.valueOf', {
-                    field: t(`awsFlow.search.fields.${field}.name`),
+                    field: fieldText(t, scope, field, 'name'),
                   })}
-                  placeholder={t(`awsFlow.search.fields.${field}.desc`)}
+                  placeholder={fieldText(t, scope, field, 'desc')}
                   className="w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
                   dir="ltr"
                   value={value}
@@ -331,6 +388,7 @@ function AddFilter({
                 />
                 {listOpen && items.length > 0 && (
                   <SuggestList
+                    scope={scope}
                     id={listId}
                     items={items}
                     active={combo.active}
@@ -387,6 +445,7 @@ function Marked({ expr, e }: { expr: string; e: FilterError }) {
 }
 
 export function FlowSearchBar({
+  scope = 'cloud',
   q,
   info,
   infoError,
@@ -394,6 +453,8 @@ export function FlowSearchBar({
   actions,
   below,
 }: {
+  /** [1.10.0 search, on-prem] which flows: AWS (default) or the on-prem device scope */
+  scope?: FlowSearchScope;
   /** the applied expression (the URL's `q`) */
   q: string;
   /** the server's analysis of `q` */
@@ -407,7 +468,7 @@ export function FlowSearchBar({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const errText = useFilterErrorText();
+  const errText = useFilterErrorText(scope);
   const [draft, setDraft] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [failed, setFailed] = useState<Failed | null>(null);
@@ -419,7 +480,7 @@ export function FlowSearchBar({
   const parts = partsOf(q, info);
   const text = draft ?? parts.text;
   const word = draft !== null && editing === null ? typedWord(draft) : null;
-  const sugg = useSuggest('any', word, listOpen && word !== null);
+  const sugg = useSuggest(scope, 'any', word, listOpen && word !== null);
   const items = sugg?.items ?? [];
   const combo = useCombo(items, listOpen && items.length > 0);
 
@@ -455,8 +516,8 @@ export function FlowSearchBar({
     setBusy(true);
     try {
       await qc.fetchQuery({
-        queryKey: qkFlowLogs.filterCheck(e),
-        queryFn: () => endpointsFlowLogs.filterCheck(e),
+        queryKey: qkFlowSearch.filterCheck(scope, e),
+        queryFn: () => flowSearchApi(scope).filterCheck(e),
         staleTime: 30_000,
       });
       setFailed(null);
@@ -504,8 +565,9 @@ export function FlowSearchBar({
   return (
     <section
       className="rounded-xl bg-surface p-3 shadow-card"
-      aria-label={t('awsFlow.search.label')}
+      aria-label={scopeText(t, scope, 'awsFlow.search.label', 'flows.search.label')}
       data-testid="flow-search"
+      data-scope={scope}
     >
       <div className="flex flex-wrap items-center gap-2">
         <ul className="contents" aria-label={t('awsFlow.search.chips')}>
@@ -560,10 +622,15 @@ export function FlowSearchBar({
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={combo.active >= 0 ? `${listId}-${combo.active}` : undefined}
-            aria-label={t('awsFlow.search.label')}
+            aria-label={scopeText(t, scope, 'awsFlow.search.label', 'flows.search.label')}
             aria-invalid={!!shown}
             aria-describedby={shown ? `${listId}-err` : undefined}
-            placeholder={t('awsFlow.search.placeholder')}
+            placeholder={scopeText(
+              t,
+              scope,
+              'awsFlow.search.placeholder',
+              'flows.search.placeholder',
+            )}
             dir="ltr"
             spellCheck={false}
             autoComplete="off"
@@ -604,6 +671,7 @@ export function FlowSearchBar({
           />
           {listOpen && items.length > 0 && (
             <SuggestList
+              scope={scope}
               id={listId}
               items={items}
               active={combo.active}
@@ -614,6 +682,7 @@ export function FlowSearchBar({
         </div>
         {busy && <Spinner className="h-4 w-4" />}
         <AddFilter
+          scope={scope}
           onAdd={(f, v, not, label) => {
             if (label) setLabels((l) => ({ ...l, [v]: label }));
             void apply(addTerms(q, info, [[f, v]], not));
@@ -673,7 +742,7 @@ export function FlowSearchBar({
         <ul className="mt-2 text-xs text-status-warning" data-testid="filter-warnings">
           {info.warnings.map((w, i) => (
             <li key={i}>
-              {t(`awsFlow.filter.warn.${w.code}`, {
+              {scopeText(t, scope, `awsFlow.filter.warn.${w.code}`, `flows.search.warn.${w.code}`, {
                 term: cpSlice(q, w.start, w.end),
                 defaultValue: w.message,
               })}

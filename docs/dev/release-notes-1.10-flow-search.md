@@ -62,3 +62,54 @@ CloudWatch, בלי לחפש מזהי ENI ובלי עלות לכל סריקה. כ
   רק לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT / REJECT (מהסיכומים), והדף מסמן את הגבול; שמות דורשים את מלאי AWS.
 - **שדרוג:** ההגירה `0048` מוסיפה את טבלת הרשומות (ריקה) ואת המתג לכל מקור (כבוי). דבר אינו משתנה עד שמפעילים שמירה
   במקור.
+
+---
+
+## On-prem flows (NetFlow, IPFIX, sFlow) — search / זרימות מקומיות — חיפוש
+
+> Draft for the same release notes (owner item ש1). Design: architecture.md § 15.2.34; API: api.md § "[1.10.0
+> search] On-prem flows"; data model: data-model.md § "[1.10.0 search, on-prem]". No migration.
+
+### English — Search on-prem flows (feature `flows`)
+
+The Flows page's **On-prem** view (NetFlow v5 / v9, IPFIX, sFlow) gets the same search as the AWS view, over the data
+NetworkMonitor already keeps — nothing new is stored and nothing changes until you type a filter.
+
+- **One search bar** above the page: pick a field and type (autocomplete from your devices and interfaces), click any
+  value in a table (Alt-click excludes it), or type an expression with AND, OR, NOT and parentheses — an error is
+  marked exactly where it is. Fields: source / destination / either IP or CIDR, ports and ranges, protocol,
+  **exporter** (a device name or the exporter address) and **input / output interface** (ifName, ifAlias or ifIndex).
+  Examples: `exporter = core-sw AND port = 443`, `out_if = Gi0/3 AND NOT ip = 10.0.0.0/8`,
+  `dst_port IN (22, 3389)`.
+- **Conversations per minute** table for the matching traffic, with the exporter, the interfaces in → out, the
+  service port and the volume; CSV export (direct, or in the background for large results).
+- **Save and share:** saved filters by name (kept apart from the AWS view's), the filter and the time range in the
+  page URL, and a **Custom** time range next to the presets.
+- **Honest limits, on the page:** on-prem flows are kept as summaries — per exporter and minute the top conversations
+  (setting `flow_top_conversations`, 500); smaller flows are added to "other" and a filter cannot find them (the page
+  shows how much traffic that is). Only the service port is kept (not the client's), no TCP flags, direction or
+  accept / reject, and conversations are kept `flow_raw_retention_hours` (24 h): before that, the totals without a
+  filter still cover the whole range. With sampling, volumes are estimates.
+- **Without a filter the page shows the same numbers as before**; the exporter and side selectors and the Interfaces
+  tab are unchanged (new: the bar, the Custom range and clickable values).
+
+### עברית — חיפוש בזרימות מקומיות (התכונה `flows`)
+
+תצוגת **מקומי** בדף התעבורה (NetFlow v5 / v9, IPFIX, sFlow) מקבלת את אותו חיפוש כמו תצוגת AWS, על הנתונים ש-NetworkMonitor
+כבר שומר — דבר חדש אינו נשמר ודבר אינו משתנה עד שמקלידים סינון.
+
+- **שורת חיפוש אחת** מעל הדף: בוחרים שדה ומקלידים (השלמה אוטומטית מההתקנים והממשקים שלכם), לוחצים על ערך בטבלה
+  (Alt+לחיצה מחריגה אותו), או מקלידים ביטוי עם AND, OR, NOT וסוגריים — שגיאה מסומנת בדיוק במקומה. שדות: IP או CIDR
+  של מקור / יעד / כל צד, פורטים וטווחים, פרוטוקול, **מייצא** (שם התקן או כתובת המייצא) ו**ממשק כניסה / יציאה**
+  (ifName, ifAlias או ifIndex). דוגמאות: `exporter = core-sw AND port = 443`,
+  `out_if = Gi0/3 AND NOT ip = 10.0.0.0/8`, `dst_port IN (22, 3389)`.
+- טבלת **שיחות לפי דקה** לתעבורה המתאימה, עם המייצא, הממשקים (כניסה ← יציאה), פורט השירות והנפח; ייצוא ל-CSV
+  (ישיר, או ברקע לתוצאות גדולות).
+- **שמירה ושיתוף:** סינונים נשמרים בשם (בנפרד מאלה של תצוגת AWS), הסינון וטווח הזמן נמצאים בכתובת הדף, וטווח זמן
+  **מותאם** לצד הטווחים הקבועים.
+- **מגבלות גלויות בדף:** זרימות מקומיות נשמרות כסיכומים — לכל מייצא ובכל דקה השיחות המובילות (ההגדרה
+  `flow_top_conversations`, 500); זרימות קטנות יותר מצטרפות ל„אחר” וסינון לא ימצא אותן (הדף מציג כמה תעבורה זו). נשמר
+  רק פורט השירות (לא של הלקוח), אין דגלי TCP, כיוון או accept / reject, והשיחות נשמרות `flow_raw_retention_hours`
+  (24 שעות): לפני כן, הסיכומים בלי סינון עדיין מכסים את כל הטווח. בדגימה, הנפחים הם הערכה.
+- **בלי סינון הדף מציג את אותם מספרים כמו קודם**; בוררי המייצא והצד ולשונית הממשקים לא השתנו (חדש: שורת החיפוש,
+  טווח מותאם וערכים לחיצים).

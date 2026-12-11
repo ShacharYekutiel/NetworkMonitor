@@ -1,4 +1,5 @@
 // [3] Hand-written mirror of docs/api.md "Phase 3". Field names are exact.
+import type { FilterInfo } from './typesFlowLogs';
 import type {
   Acknowledgement,
   DeviceIncident,
@@ -227,6 +228,21 @@ export type FlowQuery = {
   since?: string;
   until?: string;
   limit?: number;
+  /** [1.10.0 search, on-prem] the device scope's expression (absent / blank: today's answer) */
+  filter?: string;
+};
+/**
+ * [1.10.0 search, on-prem] What a device-scope answer adds when its filter is served from the
+ * conversation summaries (`source: "conversations"`); a coarse filter adds `filter` only.
+ */
+export type DeviceSearchMeta = {
+  records_since?: string;
+  clipped?: boolean;
+  retention_h?: number;
+  top_conversations?: number;
+  /** bytes of the "other" rows of the window: no filter can reach them */
+  unsearched_bytes?: number;
+  filter?: FilterInfo;
 };
 export type FlowTopItem = {
   key: string;
@@ -248,19 +264,19 @@ export type FlowTopItem = {
   flows: number;
   share: number;
 };
-export type FlowTop = {
+export type FlowTop = DeviceSearchMeta & {
   since: string;
   until: string;
-  source: 'minute' | 'hour';
+  source: 'minute' | 'hour' | 'conversations';
   total_bytes: number;
   items: FlowTopItem[];
   other_bytes: number;
 };
-export type FlowSeries = {
+export type FlowSeries = DeviceSearchMeta & {
   since: string;
   until: string;
   bucket_s: number;
-  source: 'minute' | 'hour';
+  source: 'minute' | 'hour' | 'conversations';
   interface: {
     exporter_id: number;
     if_index: number;

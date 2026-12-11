@@ -5,6 +5,7 @@ import { fakeFilterInfo } from '../test/flowLogs';
 import {
   addTerms,
   compose,
+  normalizeSavedFilters,
   cpSlice,
   cpToUtf16,
   hasActionTerm,
@@ -196,5 +197,34 @@ describe('[1.10.0 search] flowFilter', () => {
     }
     // the list itself is untouched (nothing dropped to make room)
     expect(list).toEqual([{ name: 'existing', expr: 'port = 1' }]);
+  });
+});
+
+describe('[1.10.0 search, on-prem] saved filters of two scopes in one list', () => {
+  const cloud = { name: 'web', expr: 'port = 443' };
+  const device = { name: 'web', expr: 'exporter = core AND port = 443', scope: 'device' as const };
+
+  it('names are unique within a scope; the other scope is kept untouched', () => {
+    // the same name in the other scope is fine; the AWS entry keeps its shape (no marker)
+    const r = saveFilter([cloud], { name: 'WEB', expr: 'port = 443' }, {}, null, 'device');
+    expect(r).toEqual({ list: [cloud, { name: 'WEB', expr: 'port = 443', scope: 'device' }] });
+    expect(saveFilter([cloud, device], { name: 'Web', expr: 'x = 1' }, {}, null, 'device')).toEqual(
+      {
+        error: { code: 'duplicate' },
+      },
+    );
+    expect(saveFilter([cloud, device], { name: 'dns', expr: 'port = 53' }, {})).toEqual({
+      list: [cloud, device, { name: 'dns', expr: 'port = 53' }],
+    });
+    // rename in the device scope: in place, the AWS entry of the same name untouched
+    expect(
+      saveFilter([cloud, device], { name: 'core web', expr: device.expr }, {}, 'web', 'device'),
+    ).toEqual({ list: [cloud, { ...device, name: 'core web' }] });
+  });
+
+  it('the scope marker survives loading; anything else is dropped', () => {
+    expect(
+      normalizeSavedFilters([cloud, device, { name: 'x', expr: 'y', scope: 'onprem' }, 3]),
+    ).toEqual([cloud, device, { name: 'x', expr: 'y' }]);
   });
 });

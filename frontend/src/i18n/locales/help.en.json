@@ -462,5 +462,9 @@
     "missing": "AWS wrote NODATA or SKIPDATA for this window: nothing is known about it. It is never shown as zero traffic and never as red.",
     "pending": "AWS delivers flow logs with a few minutes' lag; the newest windows may hold only one direction yet, so they are never red.",
     "syn": "With TCP flags in the flow-log format: connection attempts (SYN) that saw no SYN-ACK back in the same window."
+  },
+  "flowsSearch": {
+    "conversations": "On-prem flows (NetFlow, IPFIX, sFlow) are stored as summaries: per exporter and minute, the top conversations by bytes (setting flow_top_conversations) and one “other” row for the rest. A filter searches those conversations: it finds the larger flows exactly and never sees the small ones in “other”. Without a filter the page shows the complete totals, as before.",
+    "servicePort": "A conversation keeps the service port (for example 443 or 53) and sets the client's temporary port to 0, so a port filter matches the service port and a client port matches nothing."
   }
 }

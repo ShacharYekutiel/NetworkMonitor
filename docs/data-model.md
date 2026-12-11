@@ -10169,7 +10169,8 @@ only feed estimates; the card shows measured numbers once rows exist.
 ## [search] Preference `flows_saved_filters`
 `users.preferences.flows_saved_filters` (whitelisted in `netmon.services.preferences`): a list of ≤ 25 objects
 `{"name": 1–64 characters, unique case-insensitively, "expr": 1–1000 characters}`; the whole preferences object keeps
-its 32 KiB bound. The URL, not a preference, carries the current filter (architecture § 15.2.27).
+its 32 KiB bound. **[1.10.0 search, on-prem]** an optional `"scope": "device" | "cloud"` (absent =
+`cloud`) marks which scope's language the expression is in; names are unique within a scope (§ 1.10.0 search, on-prem). The URL, not a preference, carries the current filter (architecture § 15.2.27).
 
 ## [search] Operation kind, audit
 - Operation kind `export.flow_records_csv` ([ops] registry; any role; feature `aws_flow_logs`; slot `exports`;
@@ -10278,6 +10279,50 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
 - Upgrade to 0048 with flow-log data being ingested: sources, register, cursors, aggregates and every flows answer
   unchanged (tested in both modes: `test_flowlogs_raw_migration.py`, the `test_flowlogs_query.py` goldens, the E2E
   upgrade job).
+
+# **[1.10.0 search, on-prem]** Search for on-prem flows (device scope)
+<a id="device-flow-search-1-10"></a>
+
+Design: [architecture § 15.2.34](architecture.md#device-flow-search-1-10); API:
+[api.md § 1.10.0 search, On-prem flows](api.md#device-flow-search-1-10). **No migration, no new table, no new
+setting.** The search reads the existing per-minute conversation summaries `flow_conv_1m` (§ [3] "1-minute tables":
+top `flow_top_conversations` per exporter and minute by bytes, then one `other = true` row with `0.0.0.0` addresses;
+the client port stored as 0; kept `flow_raw_retention_hours`), `flow_exporters` (`kind = 'device'`), `devices.name`,
+`switch_ports.name` / `alias`, `sensors.config` of `snmp_interface` sensors (`if_index`, `if_name`) and `dns_cache`.
+
+## [on-prem search] What a filter can reach (the evidence of decision (a))
+| Kept per exporter and minute | Not kept |
+|---|---|
+| top N conversations: `in_if`, `out_if`, `src_ip`, `dst_ip`, `protocol`, the service port (`src_port` or `dst_port`, the other 0), bytes, packets, flows (sampling-corrected) | conversations below the top N (summed into the `other` row), the client port, TCP flags, flow direction (`FlowRecord.egress` is used at decode time only), start / end of a flow, any accept / reject |
+
+So a filter answers exactly for the conversations the summaries kept and never for the "other" rows: every
+filtered answer reports `unsearched_bytes` = Σ `bytes` of the `other` rows of the window and exporters.
+
+## [on-prem search] Preference, operation kind, audit
+- `flows_saved_filters[]`: optional `scope` (above). The frontend writes `{"name", "expr", "scope": "device"}` for the
+  device scope and keeps writing `{"name", "expr"}` for the AWS scope.
+- Operation kind `export.flow_conversations_csv` ([ops] registry; any role; feature `flows`; slot `exports`; params
+  whitelist `filter`, `since`, `until`, `exporter_id`; unit rows; counters `rows`, `truncated`; cancel between pages;
+  no own screen). File name `flow-conversations-<since>-<until>.csv` (UTC, `YYYYMMDDTHHMMZ`).
+- Audit action `flow_conversations.export` (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+  `exporter_id`, `rows`, `mode` (`direct` | `background`), `truncated`. Never row content.
+
+## [on-prem search] Pure vectors (device grammar, `filterlang.DEVICE`; compile `filtersql.DEVICE`, alias `c`)
+- `exporter = core AND in_if = 3 AND port = 443` → `(and (= exporter "core") (= in_if "3") (= port 443))`.
+- `device = 10.0.0.1 OR input = Gi0/1 OR output = 2 OR if = te1` →
+  `(or (= exporter "10.0.0.1") (= in_if "Gi0/1") (= out_if "2") (= interface "te1"))`.
+- `tcp_flags = syn` → `field_unavailable` [0, 9); `vpc = x` → `field_unavailable`; `exportr = core` →
+  `unknown_field`, suggestion `exporter`. In the AWS grammar `exporter = core` / `in_if = 1` → `unknown_field`.
+- `mirror(in_if = 1 AND src_ip = 10.0.0.1 AND dst_port = 443)` → `(and (= out_if "1") (= dst_ip 10.0.0.1) (= src_port 443))`.
+- Compile: `dst_ip = 10.0.0.9 AND port = 443` → `(c.dst_ip = CAST(:p1 AS inet) AND (c.src_port = :p2 OR
+  c.dst_port = :p2))`, `{p1: "10.0.0.9", p2: 443}`; `exporter = core` (exporters 4, 5) → `(c.exporter_id =
+  ANY(:p1))`; `interface = te1` (pairs `([4], [1, 2])`, `([7], [9])`) → `((c.exporter_id = ANY(:p1) AND (c.in_if =
+  ANY(:p2) OR c.out_if = ANY(:p2))) OR (c.exporter_id = ANY(:p3) AND (c.in_if = ANY(:p4) OR c.out_if =
+  ANY(:p4))))`; a name with no data → `(FALSE)`; the empty filter → `TRUE`.
+- The full WHERE of a device query: `c.exporter_id = ANY(:ids) AND c.time >= :since AND c.time < :until AND NOT
+  c.other AND <compiled filter>`.
+- Coarse: `exporter = core` naming one exporter → `{"exporter_id": 4}`; naming a device with two exporters, any other
+  term, `NOT`, or an interface → `null`; the empty filter → `{}`.
 
 # **[1.10.0]** Poll robustness (owner item ש7)
 <a id="poll-robustness-settings"></a>

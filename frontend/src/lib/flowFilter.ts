@@ -8,6 +8,7 @@ import type {
   FilterField,
   FilterInfo,
   FilterTerm,
+  FlowSearchScope,
   SavedFlowFilter,
 } from '../api/types';
 import { CLOUD_ACTIONS, FILTER_FIELDS } from '../api/types';
@@ -314,8 +315,16 @@ export function normalizeSavedFilters(v: unknown): SavedFlowFilter[] | undefined
         typeof (x as SavedFlowFilter).name === 'string' &&
         typeof (x as SavedFlowFilter).expr === 'string',
     )
-    .map((x) => ({ name: x.name, expr: x.expr }));
+    .map((x) =>
+      // [1.10.0 search, on-prem] the scope marker is kept; an entry without one is the AWS scope's
+      x.scope === 'device' || x.scope === 'cloud'
+        ? { name: x.name, expr: x.expr, scope: x.scope }
+        : { name: x.name, expr: x.expr },
+    );
 }
+
+/** [1.10.0 search, on-prem] The scope a saved filter belongs to (none: the AWS scope). */
+export const savedScope = (x: SavedFlowFilter): FlowSearchScope => x.scope ?? 'cloud';
 
 /**
  * The size of `v` as the server counts it: `json.dumps(v, separators=(",", ":"))`, which writes
@@ -338,13 +347,15 @@ export type SaveFilterError =
 /**
  * The list after saving `{name, expr}` (in place of the entry named `replacing`: a rename or a
  * new expression), or why it cannot be saved (a name already used by another entry is refused). Nothing is ever dropped or cut to fit: a list that would not
- * fit the 32 KiB preferences is refused with the limit named.
+ * fit the 32 KiB preferences is refused with the limit named. [1.10.0 search, on-prem] One shared
+ * list: names are unique within a `scope`, and the entries of the other scope are kept as they are.
  */
 export function saveFilter(
   list: readonly SavedFlowFilter[],
   entry: SavedFlowFilter,
   prefs: Record<string, unknown> | undefined,
   replacing: string | null = null,
+  scope: FlowSearchScope = 'cloud',
 ): { list: SavedFlowFilter[] } | { error: SaveFilterError } {
   const name = entry.name.trim();
   const expr = entry.expr.trim();
@@ -352,11 +363,13 @@ export function saveFilter(
   if (!expr || cpLength(expr) > SAVED_EXPR_MAX) return { error: { code: 'expr' } };
   const lower = name.toLowerCase();
   const old = replacing?.toLowerCase() ?? null;
-  if (list.some((x) => x.name.toLowerCase() === lower && x.name.toLowerCase() !== old))
+  const mine = (x: SavedFlowFilter) => savedScope(x) === scope;
+  if (list.some((x) => mine(x) && x.name.toLowerCase() === lower && x.name.toLowerCase() !== old))
     return { error: { code: 'duplicate' } };
-  const next = list.filter((x) => x.name.toLowerCase() !== (old ?? lower));
-  const at = old === null ? -1 : list.findIndex((x) => x.name.toLowerCase() === old);
-  const item = { name, expr };
+  const next = list.filter((x) => !(mine(x) && x.name.toLowerCase() === (old ?? lower)));
+  const at = old === null ? -1 : list.findIndex((x) => mine(x) && x.name.toLowerCase() === old);
+  // the AWS scope's entries keep their shape ({name, expr}); the device scope's carry the marker
+  const item: SavedFlowFilter = scope === 'device' ? { name, expr, scope } : { name, expr };
   if (at >= 0) next.splice(Math.min(at, next.length), 0, item);
   else next.push(item);
   if (next.length > SAVED_FILTERS_MAX) return { error: { code: 'count', max: SAVED_FILTERS_MAX } };
