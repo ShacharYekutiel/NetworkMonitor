@@ -272,6 +272,7 @@ async def send_retrying_stale(
     *,
     on_retry: Callable[[], None] | None = None,
     stream: bool = True,
+    allow_retry: bool = True,
 ) -> httpx.Response:
     """Send the request `build()` returns; when a pooled keep-alive connection turns out to be
     closed by the server or a middlebox at the moment it is reused, so the request got NO
@@ -283,10 +284,13 @@ async def send_retrying_stale(
     hook and `operations` of `make_client` refuse anything else before it is sent), never by the
     HTTP method (EC2 / STS reads are POSTs). The request's own timeouts apply to each send. A 5 s
     idle close on the server side meets httpx's 5 s keep-alive expiry (QA 2026-12-11), and S3,
-    proxies, NAT and VPC endpoints close idle connections the same way."""
+    proxies, NAT and VPC endpoints close idle connections the same way. `allow_retry=False`
+    sends once (e.g. a caller that already retried, or a non-read action)."""
     try:
         return await http.send(await build(), stream=stream)
     except STALE_CONNECTION_ERRORS:
+        if not allow_retry:
+            raise
         if on_retry is not None:
             on_retry()
         return await http.send(await build(), stream=stream)

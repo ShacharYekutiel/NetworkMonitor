@@ -166,5 +166,9 @@ async def test_the_shared_helper_retries_only_stale_errors() -> None:
         with pytest.raises(httpx.ConnectTimeout):
             await tp.send_retrying_stale(http, build)
         assert builds == 3
+        fail.append(httpx.RemoteProtocolError("closed"))
+        with pytest.raises(httpx.RemoteProtocolError):
+            await tp.send_retrying_stale(http, build, allow_retry=False)
+        assert builds == 4
     finally:
         await http.aclose()
