@@ -106,3 +106,7 @@ Each slice = its own commits with tests in both DB modes, one SHA per slice when
 - Schema‑1 sensors without a stable identity → stay standalone (reported, not hidden).
 - Merged protections could hide a per‑area difference → exceptions are visible and audited.
 - Large sites: migration backfill batched (setting for batch size), runs under the migration lock; measured on a 10k‑sensor fixture before release.
+
+## 9. Not part of the slices (backlog for 1.11)
+
+- `/api/flows/top*` and the other older flow screens: `limit` is capped by a fixed `LimitQ` (`le=100`, `backend/netmon/api/flows.py`) — becomes a setting (default 100) under the no-hard-ceilings rule; pre-1.10, found in the 1.10 ceilings audit.
