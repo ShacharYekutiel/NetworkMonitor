@@ -1,7 +1,9 @@
 // [idea-S9] Settings › Connection profiles › Shared accounts: one login (username + write-only
 // password) that WinRM, LDAP, PowerShell (Exchange) and SQL Server profiles can sign in with. Changing
 // the password here changes it for every profile that uses the account (in the same save). Shown
-// while an infra area is ON, or while accounts exist (never hidden then); OFF with none = as before.
+// while an area whose profiles can use an account is ON (servers: WinRM; applications: LDAP,
+// PowerShell, SQL Server), or while accounts exist (never hidden then); otherwise = as before. The
+// intro names only the protocols of the areas that are ON (nothing of an OFF area shows).
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +15,7 @@ import {
   type CredentialAccount,
 } from '../../../api/credentialAccounts';
 import { qkp } from '../../../api/profiles';
-import { useInfraAreasOn } from '../../../hooks/infraFeatures';
+import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { EditIcon, PlusIcon, TrashIcon } from '../../icons';
 import { useToast } from '../../toast';
@@ -205,11 +207,27 @@ function AccountForm({
   );
 }
 
+/** The protocols whose profiles can use a shared account, for the areas that are ON, as one list
+ * ("WinRM, LDAP and SQL Server"; `and` is the UI language's last separator); empty when neither
+ * area is ON. */
+// protocol / product names: the same in every language (not in i18n)
+const SERVERS_KINDS = ['WinRM'];
+const APPS_KINDS = ['LDAP', 'PowerShell (Exchange)', 'SQL Server'];
+
+export function accountKinds(servers: boolean, apps: boolean, and: string): string {
+  const kinds = [...(servers ? SERVERS_KINDS : []), ...(apps ? APPS_KINDS : [])];
+  if (kinds.length < 2) return kinds.join('');
+  return `${kinds.slice(0, -1).join(', ')}${and}${kinds[kinds.length - 1]}`;
+}
+
 export function CredentialAccountsCard() {
   const ti = useInfraT();
   const qc = useQueryClient();
   const toast = useToast();
-  const on = useInfraAreasOn();
+  const servers = useInfraFeature('infra_servers').on;
+  const apps = useInfraFeature('infra_applications').on;
+  const on = servers || apps;
+  const kinds = accountKinds(servers, apps, ti('acct.and'));
   const list = useCredentialAccounts(true);
   const items = list.data?.items ?? [];
   const [editing, setEditing] = useState<CredentialAccount | 'new' | null>(null);
@@ -240,7 +258,9 @@ export function CredentialAccountsCard() {
       }
     >
       <div data-testid="credential-accounts">
-        <p className="m-0 mb-4 text-[13.5px] text-ink-muted">{ti('acct.intro')}</p>
+        <p data-testid="account-intro" className="m-0 mb-4 text-[13.5px] text-ink-muted">
+          {kinds ? ti('acct.intro', { kinds }) : ti('acct.introOff')}
+        </p>
         <ErrorBox error={list.error} />
         {list.isSuccess && !items.length && <Empty>{ti('acct.none')}</Empty>}
         {items.length > 0 && (

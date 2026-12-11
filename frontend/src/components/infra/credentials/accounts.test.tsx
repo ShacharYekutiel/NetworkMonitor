@@ -255,6 +255,47 @@ describe('[idea-S9] Settings › Shared accounts', () => {
     expect(v.container.textContent).toBe('');
   });
 
+  it('only virtualization / storage ON and no account: hidden (no profile of theirs can use one)', async () => {
+    const calls = mockFetch(
+      routes({ features: { infra_virtualization: true, infra_storage: true }, accounts: [] }),
+    );
+    const v = wrap(<CredentialAccountsCard />);
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/credential-accounts')).toBe(true));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
+    );
+    expect(screen.queryByTestId('credential-accounts')).toBeNull();
+    expect(v.container.textContent).toBe('');
+  });
+
+  it('the intro names only the protocols of the areas that are ON', async () => {
+    mockFetch(routes({ features: { infra_virtualization: true, infra_applications: true } }));
+    const a = wrap(<CredentialAccountsCard />);
+    await screen.findByTestId('account-row-4');
+    const text = screen.getByTestId('account-intro').textContent ?? '';
+    expect(text).toContain('that LDAP, PowerShell (Exchange) and SQL Server profiles can use');
+    expect(text).not.toContain('WinRM');
+    a.unmount();
+    mockFetch(routes({ features: { infra_servers: true } }));
+    wrap(<CredentialAccountsCard />);
+    await screen.findByTestId('account-row-4');
+    const s = screen.getByTestId('account-intro').textContent ?? '';
+    expect(s).toContain('that WinRM profiles can use');
+    expect(s).not.toMatch(/LDAP|SQL Server|PowerShell/);
+  });
+
+  it('OFF with an account: listed, the intro names no protocol', async () => {
+    mockFetch(routes({ features: {} }));
+    wrap(<CredentialAccountsCard />);
+    await screen.findByTestId('account-row-4');
+    expect(screen.getByTestId('account-intro').textContent).toContain(
+      'that connection profiles can use',
+    );
+    expect(screen.getByTestId('account-intro').textContent).not.toMatch(
+      /WinRM|LDAP|SQL Server|PowerShell/,
+    );
+  });
+
   it('OFF with an account: listed (never hidden), no add / edit', async () => {
     mockFetch(routes({ features: {} }));
     wrap(<CredentialAccountsCard />);
@@ -303,5 +344,9 @@ describe('[idea-S9] Settings › Shared accounts', () => {
     mockFetch(routes({ lang: 'he' }));
     wrap(<CredentialAccountsCard />);
     expect(await screen.findByText('חשבונות משותפים')).toBeInTheDocument();
+    await screen.findByTestId('account-row-4');
+    expect(screen.getByTestId('account-intro').textContent).toContain(
+      'שפרופילי WinRM, LDAP, PowerShell (Exchange) ו-SQL Server יכולים',
+    );
   });
 });
