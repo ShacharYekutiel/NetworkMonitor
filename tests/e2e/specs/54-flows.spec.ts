@@ -167,6 +167,8 @@ test('Flows page: exporters with device links and sampling, top talkers with the
   await expect(main.getByRole('cell', { name: '10.0.20.57' }).first()).toBeVisible({ timeout: 20_000 });
   const ipCell = main.getByRole('cell', { name: '10.0.20.57' }).first();
   expect(await ipCell.evaluate((el) => getComputedStyle(el).direction)).toBe('ltr');
+  // [1.10.0 search, on-prem] flows_device_search_enabled is OFF by default: the page is 1.9, no search bar
+  await expect(page.getByTestId('flow-search')).toHaveCount(0);
   await shot3(page, '54-flows-top');
   await main.getByRole('tab', { name: tx('flows.tab.exporters', /exporters/i) }).click();
   await expect(main.getByText('qa3-core-sflow').first()).toBeVisible({ timeout: 20_000 });
