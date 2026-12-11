@@ -50,7 +50,11 @@ def _days_left(not_after: str | None, now: datetime) -> float | None:
 async def _aws_connections(rt: Any, session: Any, now: datetime) -> list[dict[str, Any]]:
     from netmon.aws import certs
     from netmon.aws import connections as conns
+    from netmon.services import settings as settings_svc
 
+    # [1.10.0] the setting, read for this answer (the warning of cert_status_view follows the
+    # process's configured value of the same setting)
+    exp_days = certs.bounded_days(await settings_svc.get(session, certs.EXPIRING_KEY))
     out = []
     for row in await conns.list_rows(session):
         last = row.get("last_test") or None
@@ -63,8 +67,7 @@ async def _aws_connections(rt: Any, session: Any, now: datetime) -> list[dict[st
                     "subject": info.get("subject"),
                     "not_after": info.get("not_after"),
                     "days_left": days,
-                    "expiring": "cert_expiring" in warns
-                    or (days is not None and days < certs.EXPIRING_DAYS),
+                    "expiring": "cert_expiring" in warns or (days is not None and days < exp_days),
                 }
         health = "unknown" if not last else ("ok" if last.get("ok") else "failing")
         if cert is not None and cert["days_left"] is not None and cert["days_left"] <= 0:

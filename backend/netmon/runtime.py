@@ -211,6 +211,10 @@ class Runtime:
             poll_guard.configure(
                 {k: await settings_svc.get(session, k) for k in settings_svc.POLL_KEYS}
             )
+            # [1.10.0] former constants kept in the process (cert days, AWS timeouts)
+            settings_svc.apply_limits_110(
+                {k: await settings_svc.get(session, k) for k in settings_svc.LIMIT_110_KEYS}
+            )
         await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
 

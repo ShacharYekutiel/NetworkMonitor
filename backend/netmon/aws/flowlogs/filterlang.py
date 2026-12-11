@@ -231,9 +231,11 @@ class FilterError:
     candidates: list[dict[str, Any]] | None = None
     hint: str | None = None
     setting: str | None = None
+    # [1.10.0] how many matched when `candidates` lists fewer (`aws_flowlogs_filter_candidates_max`)
+    candidates_total: int | None = None
 
     def out(self) -> dict[str, Any]:
-        return {
+        out = {
             "code": self.code,
             "message": self.message,
             "start": self.start,
@@ -245,12 +247,18 @@ class FilterError:
             "hint": self.hint,
             "setting": self.setting,
         }
+        if self.candidates_total is not None:  # only when the list was cut (additive)
+            out["candidates_total"] = self.candidates_total
+        return out
 
 
 class FilterInvalid(Exception):
+    """Every error found; the answer lists at most `aws_flowlogs_filter_errors_max` of them
+    and gives the total when it lists fewer (`search.filter_invalid`)."""
+
     def __init__(self, errors: list[FilterError]) -> None:
         super().__init__(errors[0].message if errors else "invalid filter")
-        self.errors = errors[:20]
+        self.errors = list(errors)
 
 
 # ---------------------------------------------------------------- tokens

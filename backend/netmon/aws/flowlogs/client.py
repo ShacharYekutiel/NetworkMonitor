@@ -265,6 +265,7 @@ class AwsCaller:
         status raises (its body capped)."""
 
         async def build() -> httpx.Request:  # signed afresh for every send (a retry too)
+            t = tp.timeouts()  # [1.10.0] settings
             h = await self._signed("GET", url, dict(headers), b"", service="s3", region=region)
             return self.http.build_request(
                 "GET",
@@ -273,10 +274,10 @@ class AwsCaller:
                 extensions={
                     **extensions,
                     "timeout": {
-                        "connect": tp.CONNECT_TIMEOUT_S,
-                        "read": tp.IDLE_TIMEOUT_S,
-                        "write": tp.IDLE_TIMEOUT_S,
-                        "pool": tp.CONNECT_TIMEOUT_S,
+                        "connect": t["aws_http_connect_timeout_s"],
+                        "read": t["aws_stream_idle_timeout_s"],
+                        "write": t["aws_stream_idle_timeout_s"],
+                        "pool": t["aws_http_connect_timeout_s"],
                     },
                 },
             )

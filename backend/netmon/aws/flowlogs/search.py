@@ -86,9 +86,18 @@ EXPORT_PAGE = 2000
 
 
 # ================================================================ errors / filter checks
-def filter_invalid(e: fl.FilterInvalid) -> ApiError:
+ERRORS_KEY = "aws_flowlogs_filter_errors_max"  # [1.10.0] was FilterInvalid's own cut (20)
+
+
+def filter_invalid(e: fl.FilterInvalid, cfg: dict[str, Any] | None = None) -> ApiError:
+    """422 `filter_invalid`: at most `aws_flowlogs_filter_errors_max` errors in `details`; when
+    there were more, the error object says how many (`details_total`, additive)."""
     first = e.errors[0].message.split(" (did you mean")[0] if e.errors else "Invalid filter"
-    return ApiError(422, "filter_invalid", first, [x.out() for x in e.errors])
+    mx = fls.num(cfg or {}, ERRORS_KEY)
+    err = ApiError(422, "filter_invalid", first, [x.out() for x in e.errors[:mx]])
+    if len(e.errors) > mx:
+        err.extra["details_total"] = len(e.errors)
+    return err
 
 
 async def check(rt: Any, session: Any, text_: str | None, cfg: dict[str, Any]) -> fr.Resolved:
@@ -98,7 +107,7 @@ async def check(rt: Any, session: Any, text_: str | None, cfg: dict[str, Any]) -
         parsed = fl.parse(text_ or "", lim)
         return await fr.resolve(rt, session, parsed, cfg)
     except fl.FilterInvalid as e:
-        raise filter_invalid(e) from None
+        raise filter_invalid(e, cfg) from None
 
 
 def is_empty(text_: str | None) -> bool:
@@ -931,7 +940,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_records.export` audit details: the request and the row count, never content."""
     return {
-        "filter": [None, (filter_ or "")[:1000]],
+        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "action": [None, action or "all"],

@@ -613,7 +613,7 @@ def test_cert_upload_variants() -> None:
     with pytest.raises(certs.CertError) as e:
         certs.parse_upload(_pem(_issue(key, ca, ca_key, digsig=False)), key_pem)
     assert "Digital Signature" in e.value.reason
-    assert certs.expiring(_issue(key, ca, ca_key, days=10), datetime.now(UTC))
+    assert certs.expiring(_issue(key, ca, ca_key, days=10), datetime.now(UTC), 30)
 
 
 @pytest.mark.parametrize(("kt", "size"), [("rsa", 2048), ("ec", 256), ("ec", 384)])

@@ -40,11 +40,65 @@ import httpx
 from netmon import tlsutil
 from netmon.util import egress
 
-CONNECT_TIMEOUT_S = 10.0
-NONSTREAM_TIMEOUT_S = 90.0
-FIRST_EVENT_TIMEOUT_S = 60.0
-IDLE_TIMEOUT_S = 30.0
-METADATA_TIMEOUT_S = 2.0
+# [1.10.0] The timeouts toward AWS are settings (owner rule: no hard-coded ceilings); the
+# defaults are the former constants. The process keeps the current values (`configure`: at
+# startup and after `PUT /api/settings`), read where a client / request is built
+# (`timeouts()`), so no restart is needed.
+SETTINGS_DEFAULTS: dict[str, Any] = {
+    "aws_http_connect_timeout_s": 10,  # was CONNECT_TIMEOUT_S
+    "aws_http_timeout_s": 90,  # was NONSTREAM_TIMEOUT_S
+    "aws_stream_first_event_timeout_s": 60,  # was FIRST_EVENT_TIMEOUT_S
+    "aws_stream_idle_timeout_s": 30,  # was IDLE_TIMEOUT_S
+    "aws_metadata_timeout_s": 2,  # was METADATA_TIMEOUT_S
+}
+SETTINGS_KEYS = tuple(SETTINGS_DEFAULTS)
+LIMITS: dict[str, tuple[int, int]] = {
+    "aws_http_connect_timeout_s": (1, 120),
+    "aws_http_timeout_s": (5, 900),
+    "aws_stream_first_event_timeout_s": (5, 900),
+    "aws_stream_idle_timeout_s": (5, 900),
+    "aws_metadata_timeout_s": (1, 30),
+}
+_SLOW = "; a server behind a slow proxy or VPC endpoint needs longer"
+REASONS: dict[str, str] = {
+    "aws_http_connect_timeout_s": "longest wait to open a connection to an AWS endpoint (and "
+    "for a free connection of the pool)" + _SLOW,
+    "aws_http_timeout_s": "longest one AWS request (not streamed) may take, the answer "
+    "included" + _SLOW,
+    "aws_stream_first_event_timeout_s": "longest wait for the first part of a streamed "
+    "assistant answer (the model thinks before it writes)" + _SLOW,
+    "aws_stream_idle_timeout_s": "longest silence inside a streamed answer or an S3 flow-log "
+    "download before it is given up" + _SLOW,
+    "aws_metadata_timeout_s": "longest wait for the instance / container credential endpoint "
+    "(it answers in milliseconds on AWS; elsewhere it is absent, so a short wait keeps the "
+    "default credential chain quick)",
+}
+_cfg: dict[str, float] = {k: float(v) for k, v in SETTINGS_DEFAULTS.items()}
+
+
+def configure(values: dict[str, Any]) -> dict[str, float]:
+    """Take the settings (a `settings.get_all` dict); an unreadable / out-of-range value reads
+    as its default. Returns the values now in force."""
+    for k, d in SETTINGS_DEFAULTS.items():
+        lo, hi = LIMITS[k]
+        try:
+            v = int(values.get(k, d))
+        except (TypeError, ValueError):
+            v = d
+        _cfg[k] = float(v if lo <= v <= hi else d)
+    return dict(_cfg)
+
+
+def timeouts() -> dict[str, float]:
+    """The timeouts now in force (seconds)."""
+    return dict(_cfg)
+
+
+def reset() -> None:
+    """Defaults (tests)."""
+    configure({})
+
+
 USER_AGENT = "NetworkMonitor-assistant"
 
 _transport_factory: Callable[[dict[str, Any]], Any] | None = None
@@ -198,7 +252,9 @@ def make_client(cfg: dict[str, Any], operations: frozenset[str] | None = None) -
     kwargs: dict[str, Any] = {
         "verify": tlsutil.httpx_verify(True),
         "trust_env": mode == "env",
-        "timeout": httpx.Timeout(NONSTREAM_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+        "timeout": httpx.Timeout(
+            _cfg["aws_http_timeout_s"], connect=_cfg["aws_http_connect_timeout_s"]
+        ),
         "headers": {"User-Agent": USER_AGENT},
         "follow_redirects": False,
         "event_hooks": {"request": hooks},
@@ -213,7 +269,7 @@ def make_client(cfg: dict[str, Any], operations: frozenset[str] | None = None) -
 def metadata_client() -> httpx.AsyncClient:
     kwargs: dict[str, Any] = {
         "trust_env": False,
-        "timeout": httpx.Timeout(METADATA_TIMEOUT_S),
+        "timeout": httpx.Timeout(_cfg["aws_metadata_timeout_s"]),
         "headers": {"User-Agent": USER_AGENT},
     }
     if _transport_factory is not None:

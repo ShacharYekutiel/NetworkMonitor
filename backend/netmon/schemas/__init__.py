@@ -786,6 +786,20 @@ class SettingsPut(
     poll_stuck_watch_enabled: bool | None = None
     poll_stuck_margin_s: int | None = Field(default=None, ge=0, le=86_400)
     sensor_stuck_intervals: int | None = Field(default=None, ge=0, le=1000)
+    poll_write_failure_event_every_s: int | None = Field(default=None, ge=60, le=86_400)
+    # [1.10.0] former constants (ranges: netmon.assistant.flowlimits.LIMITS, aws.certs.LIMITS,
+    # aws.transport.LIMITS; reasons there)
+    assistant_flow_rows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_windows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_filter_errors_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_candidates_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_resolved_items_max: int | None = Field(default=None, ge=1, le=1000)
+    aws_cert_expiring_days: int | None = Field(default=None, ge=1, le=365)
+    aws_http_connect_timeout_s: int | None = Field(default=None, ge=1, le=120)
+    aws_http_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_first_event_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_idle_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_metadata_timeout_s: int | None = Field(default=None, ge=1, le=30)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

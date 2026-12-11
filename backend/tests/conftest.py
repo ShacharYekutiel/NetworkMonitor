@@ -333,6 +333,12 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     from netmon.services import security as security_svc
 
     security_svc.apply(rt, {})
+    # [1.10.0] former constants kept in the process (cert days, AWS / update-check timeouts)
+    from netmon.services import settings as _settings_svc
+    from netmon.services import update_check as _update_check
+
+    _settings_svc.apply_limits_110({})
+    _update_check.apply_limits({})
     rt.revoked_sessions.clear()
     rt.session_touch.clear()  # [premium]
     # [2b-3] API tokens and Active Directory throttles / memory

@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer, current_user
 from netmon.api.errors import ApiError, not_found, validation_error
+from netmon.aws.flowlogs.settings import LIMITS as _FLS_LIMITS
 from netmon.flows import query
 from netmon.flows import storage as flow_storage
 from netmon.services import audit
@@ -825,6 +826,20 @@ async def cloud_exposure_csv(
     )
 
 
+# [1.10.0] the suggestion lists' `limit`: the setting `aws_flowlogs_lookup_max` (checked at the
+# call, 422 naming it); the query bound is the setting's code maximum
+SUGGEST_KEY = "aws_flowlogs_lookup_max"
+SUGGEST_LIMIT_MAX = _FLS_LIMITS[SUGGEST_KEY][2]
+
+
+async def _suggest_limit(session: Any, limit: int) -> None:
+    from netmon.aws.flowlogs import settings as fls
+
+    mx = fls.num(await fls.load(session), SUGGEST_KEY)
+    if limit > mx:
+        raise validation_error(["query", "limit"], f"must be 1-{mx} ({SUGGEST_KEY})")
+
+
 @router.get("/api/flows/cloud/suggest")
 async def cloud_suggest(
     _: Viewer,
@@ -836,10 +851,11 @@ async def cloud_suggest(
         "account", "region", "source",
     ] = "any",
     q: str = Query(default="", max_length=128),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(default=20, ge=1, le=SUGGEST_LIMIT_MAX),
 ) -> dict:  # fmt: skip
     from netmon.aws.flowlogs import search
 
+    await _suggest_limit(session, limit)
     return await search.suggest(rt, session, field=field, q=q, limit=limit, services=_services(rt))
 
 
@@ -999,10 +1015,11 @@ async def device_suggest(
         "exporter", "in_if", "out_if", "interface",
     ] = "any",
     q: str = Query(default="", max_length=128),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(default=20, ge=1, le=SUGGEST_LIMIT_MAX),
 ) -> dict:  # fmt: skip
     from netmon.flows import search as dsearch
 
+    await _suggest_limit(session, limit)
     return await dsearch.suggest(rt, session, field=field, q=q, limit=limit, services=_services(rt))
 
 

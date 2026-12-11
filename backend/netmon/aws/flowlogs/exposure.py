@@ -590,7 +590,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_exposure.export` audit details: the request and the row count, never content."""
     return {
-        "filter": [None, (filter_ or "")[:1000]],
+        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "action": [None, action or "all"],

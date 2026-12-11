@@ -128,10 +128,17 @@ NEW_SETTINGS: dict[str, Any] = {
         27017,
     ],
     "aws_flowlogs_exposure_top_sources": 5,
+    # [1.10.0] former constants of the filter language / suggestions (the old values)
+    "aws_flowlogs_filter_errors_max": 20,
+    "aws_flowlogs_filter_candidates_max": 10,
+    "aws_flowlogs_lookup_max": 100,
     # [1.10.0] owner item 8: the new-version check, OFF (no request of any kind while OFF)
     "update_check_enabled": False,
     "update_check_interval_h": 24,
     "update_check_url": "https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest",
+    "update_check_notes_max_chars": 4000,  # [1.10.0] former constants
+    "update_check_timeout_s": 20,
+    "update_check_connect_timeout_s": 10,
     # [teams-T]
     "teams_ldap_max_groups_per_login": 50,
     # [dash-D1] Limits
@@ -337,6 +344,19 @@ NEW_SETTINGS: dict[str, Any] = {
     "poll_stuck_watch_enabled": True,
     "poll_stuck_margin_s": 60,
     "sensor_stuck_intervals": 3,
+    # [1.10.0] former constants made settings (the defaults are the old values)
+    "poll_write_failure_event_every_s": 3600,
+    "assistant_flow_rows_max": 25,
+    "assistant_flow_windows_max": 25,
+    "assistant_flow_filter_errors_max": 10,
+    "assistant_flow_candidates_max": 10,
+    "assistant_flow_resolved_items_max": 20,
+    "aws_cert_expiring_days": 30,
+    "aws_http_connect_timeout_s": 10,
+    "aws_http_timeout_s": 90,
+    "aws_stream_first_event_timeout_s": 60,
+    "aws_stream_idle_timeout_s": 30,
+    "aws_metadata_timeout_s": 2,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],

@@ -234,7 +234,7 @@ class AssistantService:
             uploaded_at=None if files else v.get("ra_cert_uploaded_at"),
             key_unreadable=mat.key is None,
         )
-        if certs.expiring(mat.cert, datetime.now(UTC)):
+        if certs.expiring(mat.cert, datetime.now(UTC), certs.expiring_days()):
             warnings.append("cert_expiring")
         if files and os.name == "posix":
             hf = conns.host_files() or {}

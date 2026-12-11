@@ -54,8 +54,19 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "update_check_enabled": False,
     "update_check_interval_h": 24,
     "update_check_url": DEFAULT_URL,
+    # [1.10.0] former constants (NOTES_MAX, TIMEOUT_S, CONNECT_TIMEOUT_S): the defaults are their
+    # values; applied by `apply_limits` (start, every check, PUT /api/settings)
+    "update_check_notes_max_chars": 4000,
+    "update_check_timeout_s": 20,
+    "update_check_connect_timeout_s": 10,
 }
 KEYS: tuple[str, ...] = tuple(SETTINGS_DEFAULTS)
+# integer key -> (minimum, maximum) (and the schema, UpdateCheckSettingsMixin)
+LIMITS: dict[str, tuple[int, int]] = {
+    "update_check_notes_max_chars": (500, 100_000),
+    "update_check_timeout_s": (5, 300),
+    "update_check_connect_timeout_s": (1, 120),
+}
 REASONS: dict[str, str] = {
     "update_check_enabled": "OFF by default: while it is off the server makes no request of any "
     "kind to learn about new versions",
@@ -63,6 +74,13 @@ REASONS: dict[str, str] = {
     "polite to the release server and enough for releases that come weeks apart",
     "update_check_url": "where the latest release is read; the project's public release page by "
     "default, or an internal mirror for a network without Internet access",
+    "update_check_notes_max_chars": "characters of the release notes kept for the banner; "
+    "longer notes are cut and marked as cut (`notes_truncated`), the full notes are one click "
+    "away on the release page",
+    "update_check_timeout_s": "longest one check may take, the answer included; a server behind "
+    "a slow proxy needs longer",
+    "update_check_connect_timeout_s": "longest wait to open the connection to the release "
+    "server; a server behind a slow proxy needs longer",
 }
 
 STATE_KEY = "update_check_state"  # settings row written by the checker (not a setting)
@@ -72,10 +90,7 @@ REQUEST_HEADERS: dict[str, str] = {
     "Accept-Encoding": "gzip, deflate",
     "User-Agent": USER_AGENT,
 }
-TIMEOUT_S = 20.0
-CONNECT_TIMEOUT_S = 10.0
 MAX_RESPONSE_BYTES = 1_048_576  # a release document is a few KB; anything this big is not one
-NOTES_MAX = 4000  # characters of the release notes kept for the banner
 NAME_MAX = 200
 MAX_SLEEP_S = 3600.0  # the schedule is re-read at least hourly (clock changes, settings)
 DB_RETRY_S = 300.0
@@ -103,6 +118,24 @@ _transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None
 # `serialize.me_out`, so an admin's shell learns it from the user object it already loads and asks
 # for `GET /api/update-check` only while ON (nothing extra in any response while OFF).
 _ACTIVE: dict[str, bool] = {"on": False}
+# [1.10.0] the limit settings now in force in this process (`apply_limits`)
+_LIMITS: dict[str, int] = {k: int(SETTINGS_DEFAULTS[k]) for k in LIMITS}
+
+
+def apply_limits(values: dict[str, Any]) -> dict[str, int]:
+    """Take the limit settings (an unreadable / out-of-range value reads as its default)."""
+    for k, (lo, hi) in LIMITS.items():
+        d = int(SETTINGS_DEFAULTS[k])
+        try:
+            v = int(values.get(k, d))
+        except (TypeError, ValueError):
+            v = d
+        _LIMITS[k] = v if lo <= v <= hi else d
+    return dict(_LIMITS)
+
+
+def limits() -> dict[str, int]:
+    return dict(_LIMITS)
 
 
 def is_on() -> bool:
@@ -115,6 +148,9 @@ class UpdateCheckSettingsMixin(BaseModel):
     update_check_enabled: bool | None = None
     update_check_interval_h: int | None = Field(default=None, ge=24, le=720)
     update_check_url: str | None = Field(default=None, max_length=URL_MAX)
+    update_check_notes_max_chars: int | None = Field(default=None, ge=500, le=100_000)
+    update_check_timeout_s: int | None = Field(default=None, ge=5, le=300)
+    update_check_connect_timeout_s: int | None = Field(default=None, ge=1, le=120)
 
     @field_validator("update_check_url")
     @classmethod
@@ -227,7 +263,7 @@ def parse_release(doc: Any) -> dict[str, Any]:
     if version is None and not pre:
         raise ValueError("the tag is not a version")
     name, _ = _clean_text(doc.get("name"), NAME_MAX)
-    notes, cut = _clean_text(doc.get("body"), NOTES_MAX)
+    notes, cut = _clean_text(doc.get("body"), _LIMITS["update_check_notes_max_chars"])
     published, _ = _clean_text(doc.get("published_at"), 40)
     return {
         "version": version_text(version) if version else None,
@@ -257,7 +293,10 @@ def make_client() -> httpx.AsyncClient:
     kwargs: dict[str, Any] = {
         "verify": tlsutil.httpx_verify(True),
         "trust_env": True,
-        "timeout": httpx.Timeout(TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+        "timeout": httpx.Timeout(
+            float(_LIMITS["update_check_timeout_s"]),
+            connect=float(_LIMITS["update_check_connect_timeout_s"]),
+        ),
         "headers": dict(REQUEST_HEADERS),
         "follow_redirects": False,
     }
@@ -425,6 +464,7 @@ class UpdateChecker:
 
     def configure(self, values: dict[str, Any]) -> None:
         """At start and after `PUT /api/settings`: start or cancel the loop."""
+        apply_limits(values)  # [1.10.0]
         on = bool(values.get("update_check_enabled"))
         _ACTIVE["on"] = on
         if on and not self.scheduled:
@@ -497,6 +537,7 @@ class UpdateChecker:
             async with self.rt.sessionmaker() as session:
                 values = await load_values(session)
                 state = await load_state(session)
+                apply_limits(values)  # [1.10.0] the limits of this check
                 if not values.get("update_check_enabled"):
                     return None
                 nxt = next_check_at(values, state)

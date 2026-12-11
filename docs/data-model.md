@@ -311,6 +311,7 @@ missing row means the default applies.
 | `default_language` | `"en"` \| `"he"` | `"en"` (used for notifications and the login page) |
 | `public_base_url` | str \| null | `null` (used for links in notifications, e.g. `http://netmon.local:8080`) |
 | **[1.10.0]** `poll_write_timeouts_enabled`, `poll_write_lock_timeout_ms`, `poll_write_statement_timeout_s`, `poll_stuck_watch_enabled`, `poll_stuck_margin_s`, `sensor_stuck_intervals` | see [§ Poll robustness settings](#poll-robustness-settings) | ON (`true`, 5000, 30, `true`, 60, 3) |
+| **[1.10.0]** former constants: `poll_write_failure_event_every_s`, `assistant_flow_rows_max`, `assistant_flow_windows_max`, `assistant_flow_filter_errors_max`, `assistant_flow_candidates_max`, `assistant_flow_resolved_items_max`, `aws_cert_expiring_days`, `aws_http_connect_timeout_s`, `aws_http_timeout_s`, `aws_stream_first_event_timeout_s`, `aws_stream_idle_timeout_s`, `aws_metadata_timeout_s` | see [§ Former constants made settings](#settings-110-former-constants) | the old constants (3600, 25, 25, 10, 10, 20, 30, 10, 90, 60, 30, 2) |
 
 ## SNMP credentials (jsonb in `groups.snmp_credentials` / `devices.snmp_credentials`)
 
@@ -10077,9 +10078,12 @@ statement on `arn:aws:s3:::example-flow-logs` with `"s3:prefix": ["central/AWSLo
 | `update_check_enabled` | `false` | — | OFF by default: while it is off the server makes no request of any kind to learn about new versions (no name lookup, nothing scheduled) |
 | `update_check_interval_h` | `24` | 24–720 | hours between two checks; at least 24 (once a day) is polite to the release server and enough for releases that come weeks apart; at most 30 days so a security release is not missed for long |
 | `update_check_url` | `https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest` | https only, ≤ 512, no user name / password / fragment | where the latest release is read: the project's public release (the same GitHub release the native installers download from, `.github/workflows/release.yml`), or an internal mirror that serves the same JSON document for a network without Internet access |
+| `update_check_notes_max_chars` | `4000` | 500–100 000 | **[1.10.0]** (was a constant) characters of the release notes kept for the banner; longer notes are cut and marked (`notes_truncated`), the full notes are one click away on the release page |
+| `update_check_timeout_s` | `20` | 5–300 | **[1.10.0]** (was a constant) longest one check may take, the answer included; a server behind a slow proxy needs longer |
+| `update_check_connect_timeout_s` | `10` | 1–120 | **[1.10.0]** (was a constant) longest wait to open the connection to the release server; a server behind a slow proxy needs longer |
 
 Source of truth: `backend/netmon/services/update_check.py` (`SETTINGS_DEFAULTS`, `REASONS`,
-`UpdateCheckSettingsMixin`). The three rows are written by `ensure_defaults` like every other key.
+`UpdateCheckSettingsMixin`, `LIMITS`). The rows are written by `ensure_defaults` like every other key.
 
 ## [update-check] Stored state (settings row `update_check_state`, not a setting)
 
@@ -10184,6 +10188,9 @@ only feed estimates; the card shows measured numbers once rows exist.
 | `aws_flowlogs_export_direct_max_rows` | int | 100 000 | 1000–100 000 000 | rows of a direct CSV download (built while the browser waits); more: the background export |
 | `aws_flowlogs_export_max_rows` | int | 10 000 000 | 1000–10 000 000 000 | rows of one background CSV (disk; the [ops] space limits also apply) |
 | `aws_flowlogs_test_estimate_pages` | int | 5 | 1–10 000 | CloudWatch Logs pages the Test reads for the volume estimate (FilterLogEvents requests) |
+| `aws_flowlogs_filter_errors_max` | int | 20 | 1–1000 | **[1.10.0]** (was a constant) errors one invalid filter reports at once; when there are more, the `filter_invalid` error object carries `details_total` (never a silent cut) |
+| `aws_flowlogs_filter_candidates_max` | int | 10 | 1–1000 | **[1.10.0]** (was a constant) candidates listed for an ambiguous name (`FilterError.candidates`); when there are more, `candidates_total` says how many |
+| `aws_flowlogs_lookup_max` | int | 100 | 1–10 000 | **[1.10.0]** (was the query bound 100) the highest `limit` of `GET /api/flows/cloud/suggest` and `GET /api/flows/device/suggest`; above it `422` naming the key |
 
 ## [search] Preference `flows_saved_filters`
 `users.preferences.flows_saved_filters` (whitelisted in `netmon.services.preferences`): a list of ≤ 25 objects
@@ -10220,7 +10227,8 @@ stays one child), values typed):
   `tcp_flags = 18` → exact 18; `srcAddr = 10.0.0.1` → `(= src_ip 10.0.0.1)` (alias).
 - Empty string or only spaces → no filter. `direction = in` → `(= direction in)` (`in` is a value in a value
   position).
-- Audit `flow_records.export` details (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+- Audit `flow_records.export` details (as `[old, new]` pairs): `filter` (whole; **[1.10.0]** no longer cut at
+  1000 characters: it is already bounded by `aws_flowlogs_filter_max_chars`), `since`, `until`,
   `action`, `symmetric`, `rows`, `mode` (`direct` | `background`), `truncated`.
 
 **Errors** (`start`, `end` in code points):
@@ -10328,7 +10336,8 @@ filtered answer reports `unsearched_bytes` = Σ `bytes` of the `other` rows of t
 - Operation kind `export.flow_conversations_csv` ([ops] registry; any role; feature `flows`; slot `exports`; params
   whitelist `filter`, `since`, `until`, `exporter_id`; unit rows; counters `rows`, `truncated`; cancel between pages;
   no own screen). File name `flow-conversations-<since>-<until>.csv` (UTC, `YYYYMMDDTHHMMZ`).
-- Audit action `flow_conversations.export` (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+- Audit action `flow_conversations.export` (as `[old, new]` pairs): `filter` (whole, bounded by
+  `aws_flowlogs_filter_max_chars`; **[1.10.0]** no longer cut at 1000 characters), `since`, `until`,
   `exporter_id`, `rows`, `mode` (`direct` | `background`), `truncated`. Never row content.
 
 ## [on-prem search] Pure vectors (device grammar, `filterlang.DEVICE`; compile `filtersql.DEVICE`, alias `c`)
@@ -10392,7 +10401,8 @@ timeout and concurrency are the search guard's (`aws_flowlogs_search_timeout_ms`
   `YYYYMMDDTHHMMZ`). Columns: `eni, name, instance_id, subnet_id, vpc_id, protocol, port, sensitive, public_sources,
   records, packets, bytes, accept_packets, accept_bytes, reject_packets, reject_bytes, first_seen, last_seen,
   top_sources, more_sources, search_q` (`top_sources` as `ip packets=N bytes=N mix; …`).
-- Audit action `flow_exposure.export` (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+- Audit action `flow_exposure.export` (as `[old, new]` pairs): `filter` (whole, bounded by
+  `aws_flowlogs_filter_max_chars`; **[1.10.0]** no longer cut at 1000 characters), `since`, `until`,
   `action`, `rows`, `mode` (`direct` | `background`), `truncated`. Never row content.
 
 # **[1.10.0]** Poll robustness (owner item ש7)
@@ -10415,6 +10425,35 @@ The protections are ON by default; with every key at its default a healthy syste
 | `poll_stuck_watch_enabled` | bool | `true` | Log a warning once when a check runs much longer than its timeout, and list such checks in the monitoring load (`InfraLoad.stuck_runs`). OFF = DEBUG lines only, as before. |
 | `poll_stuck_margin_s` | int 0–86 400 | `60` | Time beyond a check's own timeout (`min(interval_s, 120)`) before its run counts as not finishing; covers the result write (bounded by the two timeouts above) and a busy server. |
 | `sensor_stuck_intervals` | int 0 or 2–1000 | `3` | A sensor not checked for this many of its intervals shows as stuck (`Sensor.stuck`); its status is kept. 0 = never shown. 1 is refused (`422`): every check a moment late would show. 3 = the deferred stale pass's three intervals. |
+| `poll_write_failure_event_every_s` | int 60–86 400 | `3600` | **[1.10.0]** (was a constant) At most one "could not be saved" event per sensor per this many seconds, so a lock that comes and goes does not flood the event log; every give-up is still counted and shown. |
+
+## [1.10.0] Former constants made settings (`GET/PUT /api/settings`, admin)
+<a id="settings-110-former-constants"></a>
+
+Owner rule: no hard-coded ceilings. Each was a constant in the 1.10.0 code; its default **is** that constant, so
+nothing changes until an admin changes it. `422` outside the range. No migration (code defaults, like every key).
+Applied without a restart: the assistant keys are read at the start of each tool call; the certificate days and
+the AWS timeouts are kept in the process and re-applied after every `PUT` (`settings.apply_limits_110`); the
+poll key `poll_write_failure_event_every_s` (in the poll table above) with the poll keys; the update-check keys at every check and after every `PUT`. A list cut by one of
+them says so (a `*_total` count / `truncated`), never silently.
+
+| key | value | default | reason |
+|---|---|---|---|
+| `assistant_flow_rows_max` | int 1–1000 | `25` | Rows of one assistant flow answer (`flow_search` items; the terms, names, sources, warnings listed). A tool `limit` above it is cut to it and the answer marked `truncated`. Each row is sent to the model: more rows cost more tokens. |
+| `assistant_flow_windows_max` | int 1–1000 | `25` | Red / missing / SYN windows listed per list by `flow_requests_replies` (the `*_total` counts stay complete). |
+| `assistant_flow_filter_errors_max` | int 1–100 | `10` | Errors of an invalid filter explained by `flow_filter_check` (`errors_total` always given). |
+| `assistant_flow_candidates_max` | int 1–100 | `10` | Candidates listed per ambiguous name by `flow_filter_check` (`candidates_total` always given). |
+| `assistant_flow_resolved_items_max` | int 1–1000 | `20` | Values, labels and ids listed per term / name by `flow_filter_check` (`values_total`, `labels_total`, `ids_total` always given). |
+| `aws_cert_expiring_days` | int 1–365 | `30` | How many days before a Roles Anywhere certificate's end it is shown as expiring (the `cert_expiring` warning, the connection health page, the daily system event), so there is time to have a new one issued (was `certs.EXPIRING_DAYS`). |
+| `aws_http_connect_timeout_s` | int 1–120 | `10` | Longest wait to open a connection to an AWS endpoint (and for a free pooled connection); a server behind a slow proxy or VPC endpoint needs longer. |
+| `aws_http_timeout_s` | int 5–900 | `90` | Longest one AWS request that is not streamed may take (STS, EC2, S3 lists, Bedrock Converse); a server behind a slow proxy or VPC endpoint needs longer. |
+| `aws_stream_first_event_timeout_s` | int 5–900 | `60` | Longest wait for the first part of a streamed assistant answer; a server behind a slow proxy or VPC endpoint needs longer. |
+| `aws_stream_idle_timeout_s` | int 5–900 | `30` | Longest silence inside a streamed answer or an S3 flow-log download before it is given up; a server behind a slow proxy or VPC endpoint needs longer. |
+| `aws_metadata_timeout_s` | int 1–30 | `2` | Longest wait for the instance / container credential endpoint (the default credential chain); it answers in milliseconds on AWS and is absent elsewhere. |
+
+The flow-log keys `aws_flowlogs_filter_errors_max`, `aws_flowlogs_filter_candidates_max`, `aws_flowlogs_lookup_max`
+are in § [search] Settings keys; `update_check_notes_max_chars`, `update_check_timeout_s`,
+`update_check_connect_timeout_s` in § [update-check] Settings keys.
 
 ### "Stuck" (computed, not stored)
 

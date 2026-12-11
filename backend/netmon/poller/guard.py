@@ -43,6 +43,8 @@ DEFAULTS: dict[str, Any] = {
     "poll_stuck_watch_enabled": True,
     "poll_stuck_margin_s": 60,
     "sensor_stuck_intervals": 3,
+    # [1.10.0] was the constant WRITE_FAILURE_EVENT_EVERY_S
+    "poll_write_failure_event_every_s": 3600,
 }
 KEYS = tuple(DEFAULTS)
 FLAGS = ("poll_write_timeouts_enabled", "poll_stuck_watch_enabled")
@@ -52,6 +54,7 @@ LIMITS: dict[str, tuple[int, int]] = {
     "poll_write_statement_timeout_s": (1, 3600),
     "poll_stuck_margin_s": (0, 86_400),
     "sensor_stuck_intervals": (0, 1000),
+    "poll_write_failure_event_every_s": (60, 86_400),
 }
 STUCK_INTERVALS_MIN_ON = 2  # 1 interval would mark every sensor whose check is a moment late
 REASONS: dict[str, str] = {
@@ -68,6 +71,9 @@ REASONS: dict[str, str] = {
     "finishing; covers the database write and a busy server",
     "sensor_stuck_intervals": "a sensor not checked for this many of its intervals shows as "
     "stuck (its status is kept); 0 = never shown",
+    "poll_write_failure_event_every_s": 'at most one "could not be saved" event per sensor '
+    "per this many seconds, so a lock that comes and goes does not flood the event log; every "
+    "give-up is still counted and shown",
 }
 
 # SQLSTATEs of the two give-ups (PostgreSQL appendix A)
@@ -89,6 +95,7 @@ class Config:
     stuck_watch: bool = DEFAULTS["poll_stuck_watch_enabled"]
     stuck_margin_s: int = DEFAULTS["poll_stuck_margin_s"]
     stuck_intervals: int = DEFAULTS["sensor_stuck_intervals"]
+    write_failure_event_every_s: int = DEFAULTS["poll_write_failure_event_every_s"]
 
 
 @dataclass
@@ -111,11 +118,10 @@ _poller: dict[str, datetime | None] = {"since": None}
 _write_failed: dict[int, datetime] = {}
 # sensor -> when its last "could not be saved" system event was written (rate limit)
 _event_at: dict[int, datetime] = {}
-# At most one such event per sensor per hour: a lock that comes and goes (a long maintenance
-# job) starts many short episodes, and the event log must stay readable. An internal constant,
-# not a limit on data: every give-up is still logged and counted (`InfraLoad`), and the sensor
-# page shows the last one.
-WRITE_FAILURE_EVENT_EVERY_S = 3600
+# At most one such event per sensor per `poll_write_failure_event_every_s` (default an hour): a
+# lock that comes and goes (a long maintenance job) starts many short episodes, and the event log
+# must stay readable. Not a limit on data: every give-up is still logged and counted
+# (`InfraLoad`), and the sensor page shows the last one.
 
 
 def _int(values: dict[str, Any], key: str) -> int:
@@ -142,6 +148,7 @@ def configure(values: dict[str, Any]) -> Config:
         stuck_watch=bool(values.get("poll_stuck_watch_enabled", True)),
         stuck_margin_s=_int(values, "poll_stuck_margin_s"),
         stuck_intervals=_int(values, "sensor_stuck_intervals"),
+        write_failure_event_every_s=_int(values, "poll_write_failure_event_every_s"),
     )
     return _cfg
 
@@ -249,14 +256,14 @@ def failure_message(sensor: str, kind: str) -> str:
 def note_give_up(rt: Any, sensor_id: int, kind: str, now: datetime) -> bool:
     """Record the give-up for `last_write_failed_at`; at the start of an episode (no give-up
     since the sensor's last successful write) and at most once per sensor per
-    WRITE_FAILURE_EVENT_EVERY_S, write one `system` event in the background (never an alert or
-    a notification: system events reach only the event log). Returns True when one was
-    started."""
+    `poll_write_failure_event_every_s`, write one `system` event in the background (never an
+    alert or a notification: system events reach only the event log). Returns True when one
+    was started."""
     new_episode = sensor_id not in _write_failed
     _write_failed[sensor_id] = now
     if not new_episode:
         return False
-    cutoff = now - timedelta(seconds=WRITE_FAILURE_EVENT_EVERY_S)
+    cutoff = now - timedelta(seconds=_cfg.write_failure_event_every_s)
     for sid in [k for k, at in _event_at.items() if at <= cutoff]:
         del _event_at[sid]
     if sensor_id in _event_at:

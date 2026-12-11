@@ -29,7 +29,8 @@ ID_RE = {
     "vpc": re.compile(r"^(vpc-[0-9a-f]{8,17}|unresolved:[0-9]+)$"),
     "account": re.compile(r"^[0-9]{12}$"),
 }
-MAX_CANDIDATES = 10
+# [1.10.0] the candidates of an ambiguous name: setting `aws_flowlogs_filter_candidates_max`
+CANDIDATES_KEY = "aws_flowlogs_filter_candidates_max"
 ABSENT_FIELDS = {"tcp_flags": "tcp-flags", "flow_direction": "flow-direction"}
 
 
@@ -79,6 +80,7 @@ class _Ctx:
             self.available = False
         self.timeout = fls.num(cfg, "aws_flowlogs_lookup_timeout_ms") / 1000
         self.max_exp = fls.num(cfg, "aws_flowlogs_filter_max_expansion")
+        self.max_cands = fls.num(cfg, CANDIDATES_KEY)
         self.errors: list[fl.FilterError] = []
 
     async def call(self, name: str, *args: Any) -> Any:
@@ -95,6 +97,11 @@ def _ref(r: Any) -> dict[str, Any]:
         k: getattr(r, k, None)
         for k in ("kind", "id", "name", "account_id", "region", "vpc_id", "subnet_id", "detail")
     }
+
+
+def cut_total(items: list[Any], mx: int) -> int | None:
+    """The total of a list cut at `mx` (None: not cut)."""
+    return len(items) if len(items) > mx else None
 
 
 async def _ids_of(ctx: _Ctx, f: str, v: fl.Value) -> tuple[list[str], str | None] | None:
@@ -135,8 +142,9 @@ async def _ids_of(ctx: _Ctx, f: str, v: fl.Value) -> tuple[list[str], str | None
                             "subnet_id": None,
                             "detail": None,
                         }  # fmt: skip
-                        for r in hits[:MAX_CANDIDATES]
+                        for r in hits[: ctx.max_cands]
                     ],
+                    candidates_total=cut_total(hits, ctx.max_cands),
                 )
             )
             return None
@@ -191,7 +199,8 @@ async def _ids_of(ctx: _Ctx, f: str, v: fl.Value) -> tuple[list[str], str | None
                 v.start,
                 v.end,
                 field=f,
-                candidates=[_ref(r) for r in hits[:MAX_CANDIDATES]],
+                candidates=[_ref(r) for r in hits[: ctx.max_cands]],
+                candidates_total=cut_total(hits, ctx.max_cands),
             )
         )
         return None
@@ -273,7 +282,7 @@ async def _expand(ctx: _Ctx, f: str, ids: list[str]) -> Expansion:
 
 async def resolve(rt: Any, session: Any, parsed: fl.Parsed, cfg: dict[str, Any]) -> Resolved:
     """Fill `Cmp.resolved` (one Expansion per value) of the named comparisons. Raises
-    FilterInvalid with every name error (up to 20)."""
+    FilterInvalid with every name error."""
     ctx = _Ctx(rt, session, cfg)
     out = Resolved(parsed, lookup_state="inventory" if ctx.available else "ids")
     for c in fl.comparisons(parsed.ast):

@@ -68,6 +68,9 @@ function Err({ k }: { k?: string }) {
 }
 
 /** A list typed as text (commas / spaces), echoed as chips; empty = all. */
+/** chips shown under a list field (display only; the field keeps every item) */
+const CHIPS_SHOWN = 50;
+
 function ListField({
   label,
   hint,
@@ -88,8 +91,11 @@ function ListField({
   placeholder: string;
   testId: string;
 }) {
+  const { t } = useTranslation();
   const items = splitList(value);
   const fieldId = useHelpFieldId();
+  // display only: at most CHIPS_SHOWN chips, the rest counted (every item is still saved)
+  const more = items.length - CHIPS_SHOWN;
   return (
     <Field
       label={label}
@@ -107,11 +113,19 @@ function ListField({
       />
       {items.length > 0 && (
         <span className="mt-1 flex flex-wrap gap-1" dir="ltr">
-          {items.slice(0, 50).map((x) => (
+          {items.slice(0, CHIPS_SHOWN).map((x) => (
             <span key={x} className={cx(CHIP, CHIP_TONE.neutral, '!h-6 font-mono !text-[11px]')}>
               {x}
             </span>
           ))}
+          {more > 0 && (
+            <span
+              className={cx(CHIP, CHIP_TONE.neutral, '!h-6 !text-[11px]')}
+              data-testid={`${testId}-more`}
+            >
+              {t('awsFlow.form.chipsMore', { count: more })}
+            </span>
+          )}
         </span>
       )}
     </Field>

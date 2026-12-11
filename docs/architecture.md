@@ -7259,7 +7259,7 @@ tooltip; a `sensor.update` frame (a fresh check) removes it from the cache.
 **5. Lost results are visible** (follow-up, owner rule "visible degradation"). A give-up loses that check's
 result, so it must show without logs and without an infrastructure area: `guard.note_give_up` records the
 sensor's last give-up (cleared by its next successful write, `guard.write_ok`) and, at the start of an episode and
-at most once per sensor per hour (`WRITE_FAILURE_EVENT_EVERY_S`), writes one `system` event in the background
+at most once per sensor per `poll_write_failure_event_every_s` (default an hour; [1.10.0] a setting), writes one `system` event in the background
 (`rt.spawn`; event log only, never an alert). The event's foreign-key check would wait for the very lock that made
 the write give up (an `INSERT` takes `FOR KEY SHARE` on the referenced sensor / device / group rows), so it runs
 under the same timeouts and, when they fire, is written with the names only. `GET /api/sensors/{id}` adds
