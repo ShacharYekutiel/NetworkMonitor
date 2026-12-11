@@ -49,6 +49,20 @@ Turn it on in *Settings → Features*; sources are added in *Settings → AWS �
 - Migration `0045_aws_flow_logs` (after `0044_aws_inventory`; both database modes). A rollback with sources
   configured is refused unless `NETMON_FORCE_DOWNGRADE=1`, which deletes the cloud flow data.
 
+## Connection failures in plain words
+
+- Every connection failure the product shows — the connection-profile Tests (vCenter / ESXi, NetApp ONTAP,
+  WinRM / PSRP, SQL Server, LDAP / Exchange, HTTP API, SSH, SNMP), the infra collection status, the sensor check
+  results and the sensor page, the LDAP test, the SMTP test, the notification channel Tests (webhook, Teams,
+  Telegram, email) and the assistant's Bedrock endpoint step — now names the **cause** (certificate not trusted /
+  expired / for another name, TLS, proxy, DNS, refused, timeout, unreachable) and **what to check**, in English and
+  Hebrew. For a certificate that is not trusted (a corporate or self-signed CA), the hint names `deploy/certs`
+  (read from `/etc/netmon/certs`) or `NETMON_EXTRA_CA_FILE`, then a restart.
+- Additive API fields only (`cause` / `hints`; see api.md "[1.10.0] Connection-failure causes"). **Sensor status
+  messages are unchanged**, so alerts, notifications, webhooks, events, exports and reports read exactly as before.
+- The `http_api` and `storage_api` connection Tests now fail the connect step for a name that does not resolve
+  (it was an internal error, 500).
+
 ## Config backup
 
 - **New driver, Lenovo ENOS** (unverified; ThinkSystem / RackSwitch NE- and G-series): `enable`, the session-only `terminal-length 0`, `show running-config` (show only), matched by the template `lenovo_enos` or the exact sysObjectID `1.3.6.1.4.1.19046.1.18.27`; needs an account that can enter Privileged EXEC.

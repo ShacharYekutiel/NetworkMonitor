@@ -22,7 +22,7 @@ from netmon.assistant import config, profiles
 from netmon.aws import testconn as awstest
 from netmon.aws import transport as tp
 from netmon.aws.credentials import CachingProvider
-from netmon.aws.errors import AssistantError, hints_for, make, map_exception
+from netmon.aws.errors import AssistantError, cause_hints, hints_for, make, map_exception
 from netmon.services.testids import RATE_LIMIT, RATE_WINDOW_S, TEST_TTL, TestRegistry
 
 __all__ = ["RATE_LIMIT", "RATE_WINDOW_S", "TEST_TTL", "TestRegistry", "run_kb_test", "run_test"]
@@ -178,7 +178,9 @@ async def _steps(
             if err.code == "assistant_timeout":
                 err = make("aws_network", host=tp.host_of(endpoint), aws="connection timed out")
                 err.details = [{"host": tp.host_of(endpoint), "via": result["via"]}]
-            _fail(result, _step("endpoint", False, "", t0), err)
+            st = _step("endpoint", False, "", t0)
+            st["hints"] = cause_hints(err, tp.host_of(endpoint))  # [1.10.0] owner item 3
+            _fail(result, st, err)
             return
         detail = f"{tp.host_of(endpoint)} via {result['via']}"
         if result["address_class"]:

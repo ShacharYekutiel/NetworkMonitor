@@ -128,7 +128,10 @@ async def test_run_now_and_test_endpoints(rt, admin: httpx.AsyncClient) -> None:
     r = await admin.post(f"/api/sensors/{s['id']}/run")
     assert r.status_code == 200, r.text
     res = r.json()
-    assert set(res) == {"ok", "status", "message", "duration_ms", "checked_at", "channels"}
+    # [1.10.0] owner item 3: + `cause` / `hints` (additive; None / [] for a check that is up)
+    assert set(res) == {"ok", "status", "message", "duration_ms", "checked_at", "channels",
+                        "cause", "hints"}  # fmt: skip
+    assert (res["cause"], res["hints"]) == (None, [])
     assert res["ok"] is True and res["status"] == "up"
     assert res["channels"][0]["key"] == "connect_time_ms" and res["channels"][0]["value"] > 0
     assert (await admin.get(f"/api/sensors/{s['id']}")).json()["status"] == "up"

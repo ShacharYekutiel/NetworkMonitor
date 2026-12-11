@@ -438,7 +438,10 @@ async def _run_test(
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
-        return out
+        return with_causes(out, host, body.port)
+    except ApiError as exc:
+        error_causes(exc, host, body.port)
+        raise
     finally:
         await audit.record_now(
             rt,
@@ -447,6 +450,38 @@ async def _run_test(
             audit.entity("connection_profile", entity_id, profile_name),
             {"target": [None, target], "ok": [None, ok]},
         )
+
+
+def with_causes(out: dict[str, Any], host: Any, port: Any) -> dict[str, Any]:
+    """[1.10.0] owner item 3: each failed step of a Test answer whose detail is a connection
+    failure gains `cause` and `hints` (`netmon.util.netcause`); nothing else changes."""
+    from netmon.util import netcause
+
+    netcause.annotate_steps(out.get("steps"), host=host, port=port)
+    return out
+
+
+def error_causes(exc: ApiError, host: Any, port: Any) -> None:
+    """[1.10.0] owner item 3: a failed Test (`502`): the failed steps in `details[0].steps`
+    gain `cause` / `hints`, and the error object gains `cause` / `hints` (the first failed
+    step's, else the message's) when it is a connection failure. Existing members unchanged."""
+    from netmon.util import netcause
+
+    if exc.status != 502:
+        return
+    d0 = exc.details[0] if exc.details and isinstance(exc.details[0], dict) else {}
+    first = netcause.annotate_steps(d0.get("steps"), host=host, port=port)
+    if first is not None:
+        exc.extra.update(cause=first["cause"], hints=first["hints"])
+        return
+    step = d0.get("step") if isinstance(d0.get("step"), str) else None
+    if d0.get("steps"):  # a failed step that is no connection failure (auth, query, …)
+        return
+    d = netcause.describe(
+        exc.message, host=host, port=port, step=step, cls=d0.get("reason") or d0.get("error")
+    )
+    if d is not None:
+        exc.extra.update(cause=d["cause"], hints=d["hints"])
 
 
 async def _vsphere_test(

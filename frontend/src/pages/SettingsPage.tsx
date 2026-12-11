@@ -57,6 +57,7 @@ import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
 import { OperationsSettingsTab } from '../components/settings/OperationsSettings';
 import { rangeProps } from '../lib/settingsRanges';
+import { ApiNetCause } from '../components/NetCause';
 
 export function SmtpCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -197,6 +198,8 @@ export function SmtpCard({ settings }: { settings: Settings }) {
           </div>
         )}
         {test.error && <ErrorBox className="mt-2" error={new Error(errorMessage(t, test.error))} />}
+        {/* [1.10.0] owner item 3: the plain cause + what to check */}
+        <ApiNetCause error={test.error} className="mt-2" />
       </div>
     </Card>
   );
