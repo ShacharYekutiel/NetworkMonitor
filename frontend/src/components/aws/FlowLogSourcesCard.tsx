@@ -6,9 +6,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
-import type { FlowLogSource, FlowLogSourceIn, FlowLogTestResult, Settings } from '../../api/types';
+import type {
+  FlowLogSource,
+  FlowLogSourceIn,
+  FlowLogTestResult,
+  FlowRecordsStatus,
+  Settings,
+} from '../../api/types';
 import { formatDateTime } from '../../lib/format';
-import { formatCount } from '../../lib/flows';
+import { formatBytes, formatCount } from '../../lib/flows';
 import { formatLag, sourceLocation } from '../../lib/flowLogs';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { PlusIcon } from '../icons';
@@ -30,7 +36,7 @@ import {
 } from '../ui';
 import { FlowLogDiscoverDialog } from './FlowLogDiscoverDialog';
 import { FlowLogLimits } from './FlowLogLimits';
-import { FlowLogTestView, HealthChip } from './FlowLogParts';
+import { FlowLogTestView, HealthChip, RawStoreCell } from './FlowLogParts';
 import { FlowLogSourceForm } from './FlowLogSourceForm';
 
 type Editing = { id: number } | { prefill: FlowLogSourceIn | null } | null;
@@ -117,6 +123,37 @@ function RunDialog({
   );
 }
 
+/** [1.10.0 search] The record store in one line: mode, total size, compression, oldest record. */
+function RecordStoreLine() {
+  const { t } = useTranslation();
+  const q = useQuery({
+    queryKey: qkFlowLogs.recordsStatus,
+    queryFn: endpointsFlowLogs.recordsStatus,
+    refetchInterval: 60_000,
+  });
+  const st: FlowRecordsStatus | undefined = q.data;
+  if (!st) return null;
+  const parts = [
+    t(`awsFlow.raw.mode.${st.mode ?? 'none'}`),
+    t('awsFlow.raw.retention', { h: st.retention_h }),
+    st.table_bytes !== null ? t('awsFlow.raw.total', { size: formatBytes(st.table_bytes) }) : null,
+    st.compression === null
+      ? null
+      : st.compression
+        ? t('awsFlow.raw.compressionOn', { h: st.compress_after_h ?? '—' })
+        : t('awsFlow.raw.compressionOff'),
+    st.oldest_record_at
+      ? t('awsFlow.raw.oldest', { time: formatDateTime(st.oldest_record_at) })
+      : null,
+  ].filter(Boolean);
+  return (
+    <p className="border-t border-line px-[22px] py-3 text-xs" data-testid="record-store-line">
+      <span className="font-semibold">{t('awsFlow.raw.storeLine')}</span>{' '}
+      <span className="text-ink-muted">{parts.join(' · ')}</span>
+    </p>
+  );
+}
+
 export function FlowLogSourcesCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -195,6 +232,7 @@ export function FlowLogSourcesCard({ settings }: { settings: Settings }) {
                 <th className={cx(th, 'text-end')}>{t('awsFlow.col.lag')}</th>
                 <th className={cx(th, 'text-end')}>{t('awsFlow.col.records')}</th>
                 <th className={th}>{t('awsFlow.col.lastPoll')}</th>
+                <th className={cx(th, 'text-end')}>{t('awsFlow.col.stored')}</th>
                 <th className={th} />
               </tr>
             </thead>
@@ -238,6 +276,9 @@ export function FlowLogSourcesCard({ settings }: { settings: Settings }) {
                   </td>
                   <td className={cx(td, 'text-xs')}>
                     {s.stats.last_poll ? formatDateTime(s.stats.last_poll.at) : '—'}
+                  </td>
+                  <td className={cx(td, 'text-end')}>
+                    <RawStoreCell s={s} />
                   </td>
                   <td className={cx(td, 'text-end')}>
                     <div className="flex flex-wrap justify-end gap-1">
@@ -297,6 +338,7 @@ export function FlowLogSourcesCard({ settings }: { settings: Settings }) {
             </tbody>
           </Table>
         )}
+        {list.some((s) => s.raw_store) && <RecordStoreLine />}
         <details className="border-t border-line" data-anchor="flowlog-limits">
           <summary
             className="cursor-pointer select-none px-[22px] py-3 text-sm font-semibold"

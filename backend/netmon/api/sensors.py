@@ -54,7 +54,7 @@ from netmon.services.sensors import (
     set_sensor_status,
     sync_channel_units,
 )
-from netmon.services.serialize import check_result_out, page, sensor_out
+from netmon.services.serialize import check_result_out, page, sensor_out, status_cause_of
 from netmon.services.status import load_inventory
 
 router = APIRouter()
@@ -466,6 +466,9 @@ async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     from netmon.poller.guard import write_failed_fields
 
     out.update(write_failed_fields(s))
+    # [1.10.0] owner item 3: `status_cause` / `status_hints` while the message is a connection
+    # failure (the detail endpoint only; absent otherwise)
+    out.update(status_cause_of(s, d.host))
     return out
 
 
@@ -993,7 +996,7 @@ async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict
     ctx = CheckContext(None, tdef.type, cfg, host, creds, {}, timeout_s=60.0, lang=lang)
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
     ev = evaluate(raw, default_thresholds(tdef.type, overrides, cfg), duration, checked_at)
-    return check_result_out(ev)
+    return check_result_out(ev, host)
 
 
 @router.post("/api/sensors/{sensor_id}/run")
@@ -1022,7 +1025,7 @@ async def run_sensor(sensor_id: int, _: Admin, rt: RT, session: DB) -> dict:
         ) from None
     if ev is None:
         raise not_found("Sensor")
-    return check_result_out(ev)
+    return check_result_out(ev, ctx.host)
 
 
 def _parse_dt(value: str, loc: str) -> datetime:

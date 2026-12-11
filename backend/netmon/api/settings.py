@@ -429,5 +429,11 @@ async def smtp_test(body: SmtpTestIn, _: Admin, session: DB) -> dict:
             templates.html_body(payload, lang),
         )
     except SmtpError as exc:
-        raise ApiError(502, "smtp_error", str(exc)) from exc
+        err = ApiError(502, "smtp_error", str(exc))
+        # [1.10.0] owner item 3: the plain cause + hints of a connection failure
+        from netmon.util import netcause
+
+        smtp = cfg["smtp"] or {}
+        err.extra.update(netcause.error_extra(exc, host=smtp.get("host"), port=smtp.get("port")))
+        raise err from exc
     return {"ok": True, "message": "sent"}

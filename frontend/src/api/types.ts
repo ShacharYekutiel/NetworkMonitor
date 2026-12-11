@@ -539,6 +539,10 @@ export type Sensor = {
   status_message: string;
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
+  /** [1.10.0] owner item 3: GET /api/sensors/{id} only, while the message is a connection
+   * failure (absent otherwise) */
+  status_cause?: string;
+  status_hints?: NetHint[];
   last_check_at: string | null;
   /**
    * [1.10.0] ש7: present (true) only while the sensor has not been checked within
@@ -681,6 +685,14 @@ export const IMPORTANT_CRITERIA: ImportantCriterion[] = [
   'critical_sensor',
 ];
 
+/**
+ * [1.10.0] owner item 3: the plain cause of a connection failure (backend `util.netcause`) and
+ * its "What to check" hints (the AWS hint shape: `{code, text, values}`; texts `net.cause.*` /
+ * `net.hint.*`). Additive: absent on an older server.
+ */
+export type NetHint = { code: string; text: string; values: Record<string, string> };
+export type NetCauseFields = { cause?: string | null; hints?: NetHint[] };
+
 export type CheckResult = {
   ok: boolean;
   status: Status;
@@ -688,7 +700,7 @@ export type CheckResult = {
   duration_ms: number;
   checked_at: string;
   channels: { key: string; unit: string; value: number | null; status: ChannelStatus }[];
-};
+} & NetCauseFields;
 
 /** GET /api/health/details (signed-in users / API tokens only). */
 export type Health = {
@@ -2917,7 +2929,7 @@ export type LdapServerResult = {
   tls: { subject: string; issuer: string; not_after: string; verified: boolean } | null;
   active_directory: boolean;
   error: string | null;
-};
+} & NetCauseFields;
 export type LdapTestResult = {
   ok: boolean;
   discovered_via_dns: boolean;
@@ -2927,7 +2939,7 @@ export type LdapTestResult = {
   admin_group: { dn: string; found: boolean } | null;
   viewer_group: { dn: string; found: boolean } | null;
   message: string;
-};
+} & NetCauseFields;
 export type LdapStep =
   'connect' | 'service_bind' | 'search_user' | 'account_state' | 'user_bind' | 'groups';
 export const LDAP_STEPS: LdapStep[] = [
@@ -2940,7 +2952,12 @@ export const LDAP_STEPS: LdapStep[] = [
 ];
 export type LdapUserTestResult = {
   ok: boolean;
-  steps: { step: LdapStep; ok: boolean; detail: string; server: string | null }[];
+  steps: ({
+    step: LdapStep;
+    ok: boolean;
+    detail: string;
+    server: string | null;
+  } & NetCauseFields)[];
   user: {
     dn: string;
     sam_account_name: string;
@@ -2952,7 +2969,7 @@ export type LdapUserTestResult = {
   } | null;
   role: Role | null;
   reason: string | null;
-};
+} & NetCauseFields;
 export const LOGIN_FAILURE_REASONS = [
   'bad_password',
   'unknown_user',

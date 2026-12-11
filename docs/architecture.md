@@ -5506,6 +5506,7 @@ is new code. The AWS **inventory** (feature `aws_inventory`, cloud map level 1) 
 `netmon.cloud.lookup` (§ 15.2.10) and work fully without it.
 
 API: [api.md § 1.10.0 part 2](api.md#aws-flowlogs-1-10). Data model: [data-model.md § 1.10.0 part 2](data-model.md#aws-flowlogs-1-10).
+**[1.10.0 search]** Record store, search and requests vs replies (owner scope rev 8): § 15.2.21–15.2.33.
 
 #### 15.2.1 Scope and decisions
 - **Read-only toward AWS.** Only `s3:ListBucket` (ListObjectsV2), `s3:GetObject`, `logs:FilterLogEvents`,
@@ -5525,7 +5526,7 @@ API: [api.md § 1.10.0 part 2](api.md#aws-flowlogs-1-10). Data model: [data-mode
   `flow_app_1m`, `flow_host_1m`, `flow_conv_1m` tables (and their hourly objects, § 13.3.6) with a **cloud exporter
   per (VPC, action)** and an **ENI as the interface**; the existing query layer and Flows page serve them. New
   tables hold only configuration, cursors and the ENI ↔ interface map (§ 15.2.9 justifies each). No new time-series
-  table.
+  table. (**[1.10.0 search]** the opt-in record store `aws_flow_records` is the one exception, § 15.2.21.)
 - **Exactly once** per record across restarts: S3 by an object register written in the same transaction as the
   aggregates; CloudWatch Logs by an ingestion-time cursor with an overlap window and an event-id tail (§ 15.2.7).
 - **Flow-only mode** (phase-4 § 15.2.5 level 3) is the normal mode when `aws_inventory` is OFF or the role has no
@@ -5767,7 +5768,7 @@ contributes exactly once, whatever the restarts, crashes and retries.
   `srcaddr`, `dstaddr`, `srcport`, `dstport`, `protocol`, `packets`, `bytes`, `start`, `end`, `action`, `log-status`;
   v3 `vpc-id`, `subnet-id`, `instance-id`, `pkt-srcaddr`, `pkt-dstaddr`; v4 `region`; v5 `flow-direction`. (`type`,
   `tcp-flags`, `az-id`, `sublocation-*`, `pkt-src-aws-service`, `pkt-dst-aws-service`, `traffic-path` are accepted and
-  not stored in 1.10.0.)
+  not stored in 1.10.0.) **[1.10.0 search]** `tcp-flags` is parsed and kept in the record store (§ 15.2.23).
 - **Required:** `srcaddr`, `dstaddr`, `bytes`, `packets`, and `start` or `end`. A format without them is
   `format_unusable` (Test step `parse` fails; a poll registers the object `failed` without retry, reason
   `format_unusable`).
@@ -6155,6 +6156,9 @@ layouts); S3 event notifications / SQS; manual backfill of ranges older than the
 AWS changes (`aws_change`); the assistant's cloud tools; the cloud map levels 1 (structure) and 2 (traffic overlay)
 and the level-3 map **drawing** (flow-only grouping is offered as table groupings in the Flows page); cross-scope
 (device + cloud) totals.
+**[1.10.0 search]** the owner's later scope brought `tcp-flags` (record store, search field and SYN without
+SYN-ACK) into 1.10.0 (§ 15.2.21); still out: internet exposure, NAT egress, assistant tools, the SG / NACL evaluator,
+automatic alerting.
 
 #### 15.2.19 Open questions (owner) and the recommendation built into this design
 1. **Migration number.** The infra plan (`docs/dev/aws-inventory-1.10.md`, M5) names *its* migration `0045`; this
@@ -6209,6 +6213,657 @@ examples until the backend lands.
   Settings, Features and Flows identical to the 1.10.0 part-1 build except the new OFF toggle row).
 - Q4 Real-AWS acceptance (owner): one S3 source (central bucket, Hive, hourly) and one CWL source, with a role hop and
   ExternalId; compare a day's bytes per VPC against CloudWatch / Athena totals (± 1 %).
+
+#### 15.2.21 [1.10.0 search] Record store, search and requests vs replies: scope and decisions
+<a id="aws-flow-search-1-10"></a>
+
+Owner-approved scope "Flow Logs search in 1.10.0" (scope doc rev 8, 2026-12-10; binding). Two parts on the Flows
+page, AWS scope: **search** ("search the way you talk") and **requests vs replies** (the 3343 case), both served by a
+new local **record store** that keeps every flow-log record as AWS wrote it. API: [api.md § 1.10.0 search](api.md#aws-flow-search-1-10).
+Data model: [data-model.md § 1.10.0 search](data-model.md#aws-flow-search-1-10).
+
+Decisions (each detailed below):
+- **One new time-series table `aws_flow_records`**, one row per AWS record, **both directions kept** (the
+  aggregates' twin skip does not apply; a `counted` flag remembers what the aggregates counted). TimescaleDB:
+  hypertable with compression and retention policies from settings. Plain PostgreSQL: daily range partitions
+  created ahead, retention by dropping a partition (§ 15.2.22). This lifts § 15.2.1's "no new time-series table":
+  the owner asked for records the top-N summaries cannot hold (a heartbeat is always in "other").
+- **Per-source opt-in**: column `aws_flowlog_sources.raw_store`, **OFF by default**. With it OFF for every source,
+  ingest, storage and every view are exactly as before.
+- **Same transaction as the progress marker** (S3 register rows / CWL cursor + tail): § 15.2.7's exactly-once
+  argument covers the records unchanged (§ 15.2.23).
+- **Budget, never silent**: a per-source daily record budget (setting, 0 = unlimited); records over it are not
+  stored raw, are counted, and the source shows `limit:aws_flowlogs_raw_max_records_day`. Aggregates are never
+  affected by the record store (neither by its budget nor by its errors).
+- **A small filter language** (AND / OR / NOT / parentheses, `=`, `!=`, `IN`, port ranges, CIDR), parsed by a pure
+  module into an AST, names resolved through the inventory lookup, compiled to **parameterised SQL over a fixed
+  column allowlist**: no user text ever becomes SQL. Every search runs in a read-only transaction with a statement
+  timeout (setting) and a concurrency limit (setting) (§ 15.2.25, 15.2.26).
+- **Basis rule** (one rule for the whole page): an empty filter, or a filter that only pins account / region / VPC
+  / subnet / ENI / source / action with single values, is served **from the summaries** exactly as today (any range);
+  any other filter is served **from the records**, inside the record retention only, with the boundary shown
+  (§ 15.2.26). So "store OFF everywhere" and "no filter" give today's numbers byte for byte.
+- **Requests vs replies** pairs, per ENI and per time bucket, the inbound and outbound records of the same
+  conversation (same ENI, protocol, addresses and ports reversed); a bucket is **red** when the answered share of
+  request packets is below a ratio (setting, default 80 %) with at least a minimum of request packets (setting)
+  (§ 15.2.28).
+- **Read-only toward AWS** stays absolute: search, autocomplete, export and the requests-vs-replies series read the
+  local database only. The only new AWS calls are the source Test's volume estimate (`GetObject` with `Range`, as the
+  Test already does; for CloudWatch Logs a bounded `FilterLogEvents` window), both in the existing operation
+  allowlist (§ 15.2.24).
+- **No secrets** anywhere: records hold addresses, ports, counts and AWS ids only; responses and CSV carry the source
+  **name** (never bucket, prefix, log group, connection or access).
+- Not in this release (scope doc): internet exposure, NAT egress, assistant tools, the SG / NACL "what blocked"
+  evaluator, automatic alerting. Nothing here prepares them beyond the shared search layer.
+
+#### 15.2.22 Record store: layout, modes, retention, size
+**Table** `aws_flow_records` (DDL: data-model § `aws_flow_records`): `id` (bigint from the sequence
+`aws_flow_records_id_seq`, no primary key: an append-only log, and neither a hypertable nor a partitioned table could
+enforce one without the time column), `start_ts`, `end_ts`, `source_id`, `exporter_id` + `if_index` (the ENI where
+AWS captured the record, through the existing cloud exporter and `aws_flow_interfaces` dimension: account, region,
+VPC, subnet, instance come from there, no per-row text), `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`,
+`packets`, `bytes`, `action`, `direction` (derived, § 15.2.23), `counted`, `log_status`, and the optional
+`tcp_flags`, `pkt_src_ip`, `pkt_dst_ip`, `flow_direction` (NULL when the format lacks them).
+
+**Modes** (decided at run time by `flowlogs/rawstore.bootstrap(engine, timescale_enabled, cfg)`, called at every
+start right after the flows storage bootstrap, whatever the features; idempotent; reported as `rt.flow_records_mode`):
+
+| Mode | When | Retention | Compression |
+|---|---|---|---|
+| `hypertable` | TimescaleDB enabled | Timescale retention policy `aws_flowlogs_raw_retention_hours`; builds without the policy API: `drop_chunks` from the hourly retention loop | `timescaledb.compress`, `segmentby = 'exporter_id, if_index'`, `orderby = 'start_ts DESC, id DESC'`, policy after `aws_flowlogs_raw_compress_after_hours`; unavailable → none, `compression: false` in the status |
+| `partitioned` | plain PostgreSQL (`NETMON_DISABLE_TIMESCALE=1` or no extension) | daily UTC range partitions `aws_flow_records_pYYYYMMDD`; a partition whose upper bound is older than `now − retention` is detached and dropped | none |
+| `table` | degenerate: a plain non-empty table that could not be converted (see below) | batched `DELETE … WHERE start_ts < cutoff` (10 000 rows per statement) from the retention loop; WARNING log once per start | none |
+
+The migration creates `aws_flow_records` as a **plain empty table** with its indexes (it runs before the TimescaleDB
+bootstrap, so it cannot know the mode). The bootstrap converts it **only while it is empty** (checked under `LOCK
+TABLE … IN ACCESS EXCLUSIVE MODE` in the converting transaction): TimescaleDB → `create_hypertable('aws_flow_records',
+'start_ts', chunk_time_interval => <aws_flowlogs_raw_chunk_minutes>, create_default_indexes => FALSE)`; plain
+PostgreSQL → drop and re-create it as `PARTITION BY RANGE (start_ts)` with the same columns and indexes (the DDL is a
+frozen constant in `rawstore.py`; a test compares `information_schema.columns` and `pg_indexes` of both modes with the
+migration's). An existing hypertable or partitioned parent is kept as it is (relkind `p`, or listed in
+`timescaledb_information.hypertables`), so switching `NETMON_DISABLE_TIMESCALE` later never rewrites stored records.
+
+**Partitions ahead (plain PostgreSQL).** The hourly retention loop (the one that runs `flows.storage.run_retention`,
+whatever the features) creates partitions for today and the next `aws_flowlogs_raw_partitions_ahead_days` days while
+`aws_flow_logs` is ON; the ingest path also ensures the partitions of a batch's days before the batch transaction
+(below). Each DDL statement runs in its own short transaction with `SET LOCAL lock_timeout = '5s'`; a timeout is
+retried at the next run (counted per process in `StoreState.partition_retries`, WARNING). Dropping runs whatever the features (records must
+not outlive their retention because the feature was turned OFF).
+
+**The visible window is exactly the setting.** Physical deletion is coarse (a chunk, or a day partition: rows can
+stay up to `chunk` or 24 h + the loop interval longer), so every records query clips its range to
+`[now − aws_flowlogs_raw_retention_hours, now]` (§ 15.2.26). Lowering the retention deletes at the next run; raising
+it keeps only what was not yet deleted (the setting's help text says so).
+
+**Dimension retention** (§ 15.2.9 changed): cloud exporters and `aws_flow_interfaces` / `aws_flow_addresses` rows are
+retired only when unseen for `max(flow_rollup_retention_days + 1 days, aws_flowlogs_raw_retention_hours + 24 h)`, so a
+stored record always resolves its account / VPC / subnet / ENI. `retire_exporters` additionally skips an exporter
+that a record inside the retention references (`EXISTS (SELECT 1 FROM aws_flow_records WHERE exporter_id = … AND
+start_ts >= cutoff)`).
+
+**Size** (per **1 million records per day**, IPv4, default format; measured shape of the row, data-model has the
+arithmetic): heap ≈ 137 B/row, six B-tree indexes ≈ 190–220 B/row → **≈ 0.33–0.36 GB per day kept**. At the 72 h
+default: **≈ 1.0–1.1 GB** on plain PostgreSQL (up to ≈ 1.4 GB just before the oldest day partition is dropped);
+TimescaleDB with compression after 6 h: ≈ 0.1–0.2 GB (compressed rows ≈ 15–30 B; the newest 6 h uncompressed). 10M/day
+and 100M/day scale linearly (≈ 10 / 1–2 GB and ≈ 100 / 10–20 GB). The scope doc's examples (0.8 / 0.1 GB) are the same
+order; the UI and the Test show this design's numbers, and once the table holds data the card uses the **measured**
+bytes per row (table size / rows) instead of the constants.
+
+**Usage counters.** Per source, in `aws_flowlog_sources.stats.raw` (written by the commit transaction, § 15.2.23):
+`day` (UTC date), `stored_today`, `dropped_today` (over budget), `stored_total`, `dropped_total`, `too_old_total`,
+`errors_total`, `first_stored_at`, `last_stored_at`, `last_error_at` (the last failed raw write: drives
+`raw_store_error`), `days` (`{"2026-12-10": n, …}`, rows stored per UTC day **of the write**, the days inside the
+retention + 1 only). Globally, the bootstrap at start, the collector's maintenance (every 5 min), the retention loop when the feature is
+OFF and — so the first stored records show their size and oldest record at once — a batch that stored rows when
+the last measurement is older than 60 s (internal pacing, `rawstore.USAGE_STALE_S`) refresh
+`rawstore.usage(rt)`: `table_bytes` (`hypertable_size` / sum of `pg_total_relation_size` of the partitions),
+`uncompressed_bytes` (Timescale `hypertable_compression_stats`, else null), `oldest_record_at`, `rows_estimate`
+(`pg_class.reltuples` of the partitions / chunks); a source's `approx_bytes` = `table_bytes × its rows in the
+retention (Σ days) / Σ over sources` (shown as "about").
+
+#### 15.2.23 Ingest: raw rows in the batch transaction
+- **Parser** (`flowlogs/parse.py`, additive): `Parser(fields, keep_status=False)`. With `keep_status=True` a
+  `NODATA` / `SKIPDATA` line returns a `RawRecord` with `status = "nodata" | "skipdata"` (account, ENI, start, end
+  parsed; no addresses) instead of the string; the reader counts it exactly as today (`nodata` / `skipdata`) and puts
+  it on the batch's separate `status_records` list, **never** on the aggregation list. New slots: `status`
+  (None = OK), `tcp_flags` (`tcp-flags`, int 0–255; `-`, non-numeric or out of range → None, **not** a parse error, so
+  the aggregate counters stay identical). `pkt_src`, `pkt_dst`, `flow_dir` already exist. Readers build the parser with
+  `keep_status = source.raw_store` read at poll start.
+- **Rows** (pure `flowlogs/rawrows.py`): `rows(items, *, source_id, exporter_ids, if_index, addresses, counted_ids)
+  -> Iterator[tuple]` over the batch's classified items (`normalize.classify` of the records **and** the status
+  records; status items are excluded from `learn_addresses`, `to_flow_records` and everything else of today's path).
+  Per item: `exporter_id` = the exporter its aggregate went to (status items: that exporter when the batch already has
+  it, else the source's unresolved exporter, which always exists — a VPC seen only in NODATA lines creates no exporter);
+  status items' exporter is looked up read-only (an exporter of that VPC created by this or an earlier batch), never
+  created; their `if_index` likewise from an existing `aws_flow_interfaces` row, else 0;
+  `if_index` = the captured ENI's index (0 = none / cap); `direction` = `normalize.direction(rec, addresses(X))`
+  (1 = in = ingress at the ENI, 2 = out = egress, 0 = unknown; **unlike** the aggregates, unknown is kept as unknown);
+  `counted` = the aggregates counted it (false for `twin_skipped`, `too_old`, status rows); `action` 1 accept /
+  2 reject / 0 none (`-`, status rows). `to_flow_records` exposes the per-item counted decision it already makes
+  (`counted_ids`: indices into `items`), so the two can never disagree.
+- **Where:** `commit.commit_s3` / `commit.commit_cwl`, inside the existing transaction, after the register rows /
+  tail rows and before `_write_common`'s aggregates: `rawstore.write(session, source_row, rows, budget, now)`. It
+  re-reads `raw_store` from the **locked** source row (turned OFF mid-poll → nothing stored); takes
+  `allowed = budget − stored_today` (budget 0 = unlimited; a new UTC day resets `stored_today` / `dropped_today`);
+  writes the first `allowed` rows in batch order (objects oldest key time first, lines in order; a batch's
+  NODATA / SKIPDATA rows after its data records) with
+  `copy_records_to_table` on the session's asyncpg connection (same transaction; columns listed explicitly; `id` from
+  the sequence default), generated from the batch's `RawRecord` list in chunks of 10 000 so the batch is not copied
+  in memory; counts the rest `dropped_today` / `dropped_total`. Rows whose `start_ts` is older than
+  `now − aws_flowlogs_raw_retention_hours` are not written (`too_old_total`).
+- **Savepoint.** The raw write runs inside `session.begin_nested()`. Any database error in it (a missing partition, a
+  lock timeout, disk full) rolls back to the savepoint only: the batch's aggregates and progress marker commit as
+  usual, the batch's raw rows are counted `errors_total` and the source gets the health reason `raw_store_error`
+  (WARNING log with the PostgreSQL error code only; one `system` event per process and source). The record store can
+  therefore never stall or alter the aggregates.
+- **Partitions before the transaction** (plain PostgreSQL): `rawstore.ensure_partitions(rt, days)` for the UTC days
+  the batch's raw rows touch, in short separate transactions, like the dimension rows of § 15.2.7 point 5 (DDL carries
+  no count; creating twice is a no-op).
+- **Exactly once, extended (§ 15.2.7 point 1).** The raw rows are written in the same transaction as the progress
+  marker; before the commit nothing is visible, after it the marker excludes the input forever. So every accepted
+  record is stored **at most once**, and **exactly once** unless it was counted `dropped` (budget), `too_old` or
+  `errors` in that same transaction. A `Conflict` (§ 15.2.7 point 2) rolls the raw rows back with everything else;
+  the retried batch rebuilds them from the remaining objects. No new marker is needed.
+- **Budget counters are race-free**: `stats.raw` is updated in the same transaction under the source row's
+  `FOR UPDATE` lock that already serialises the writers of a source.
+- **Health / visibility** (§ 15.2.11, additive): reasons `limit:aws_flowlogs_raw_max_records_day` while
+  `dropped_today > 0` (cleared at the next UTC day), `raw_store_error` while an error happened in the last hour; the
+  existing per-process `system` event pattern, e.g. *"Flow-log source 'central-logs' reached its daily record budget
+  (20 000 000): 1 204 113 records were not stored for search today; the summaries are complete. Raise
+  aws_flowlogs_raw_max_records_day or set 0 for no limit."*
+- **Unchanged:** the aggregate path, its counters, its batch sizes and back-pressure (the existing record budget and
+  batch settings also bound the raw rows of one transaction); with `raw_store` OFF the reader never builds status
+  records or raw rows.
+
+#### 15.2.24 Source Test: volume estimate
+The Test's `read` and `parse` steps (§ 15.2.12) add `detected.estimate` (pure `rawstore.estimate(...)` over what the
+Test already read, plus one bounded call for CloudWatch Logs):
+- **S3:** records per object = sample records × (object size / compressed bytes consumed by the 1 MiB `Range`
+  read); objects per hour = objects of the newest listed partition page whose key time is within the hour before the
+  newest key time; `records_per_day = records_per_object × objects_per_hour × 24`. `approximate: true` always;
+  `partial: true` when the Test listed more than one (account, region) pair (the estimate then names the
+  partition it measured). The sample counts every data line of the read (records, NODATA / SKIPDATA, unparseable),
+  not only the first 5000 the `sample` summary parses.
+- **CloudWatch Logs:** one extra `FilterLogEvents` window `[now − 15 min, now − 10 min)` (delivery lag), paged up to
+  `aws_flowlogs_test_estimate_pages`; `records_per_day = events × 288`; cap reached → `lower_bound: true` ("at
+  least").
+- **Bytes:** `storage_bytes = {plain, timescale}` at the current retention from `records_per_day`, the format (pure
+  `rawstore.row_bytes(fields)`: optional columns present or not) and the IPv6 share of the sample; `mode` = the
+  running mode (the card highlights it). The budget setting is shown next to it ("at this volume the daily budget
+  of N would drop about M records a day").
+- The Test still writes nothing and never touches the register, cursor or store. The form's "Store records for
+  search" toggle shows the latest estimate of this form session; without one it says "Run Test to see the estimated
+  volume" (the toggle is not blocked).
+
+#### 15.2.25 Filter language
+Pure module `flowlogs/filterlang.py` (lexer, parser, AST, analysis; no I/O), `flowlogs/filterresolve.py` (async name
+resolution), `flowlogs/filtersql.py` (pure compile of a resolved AST). The frontend never parses: it asks
+`GET /api/flows/cloud/filter` for validation, error positions, chips and analysis.
+
+**Grammar** (EBNF; keywords and field names case-insensitive; whitespace between tokens is free):
+```
+filter      = [ or_expr ] ;                           (* empty = no filter *)
+or_expr     = and_expr { "OR" and_expr } ;
+and_expr    = not_expr { "AND" not_expr } ;           (* AND binds tighter than OR; no implicit AND *)
+not_expr    = "NOT" not_expr | primary ;
+primary     = "(" or_expr ")" | comparison ;
+comparison  = field ( "=" | "!=" ) value
+            | field [ "NOT" ] "IN" "(" value { "," value } ")" ;
+field       = WORD ;                                  (* one of the field table below, or an alias *)
+value       = WORD | QUOTED ;
+```
+Tokens: `(` `)` `,` `=` `!=`; keywords `AND` `OR` `NOT` `IN` (a WORD equal to a keyword, any case; to use a keyword as
+a value, quote it — except `in`, which is a value wherever a value is expected, so the scope doc's `direction = in`
+works unquoted); `QUOTED` = `"…"` or `'…'` with `\"`, `\'`, `\\` escapes, no newline; `WORD` = a maximal run of
+characters other than whitespace and `( ) , = ! " '`. So `10.0.0.0/8`, `2001:db8::/32`, `1024-65535`, `web-1`,
+`i-0abc…`, `syn-ack` are single words. A lone `!` is an error. Meaning: `a != v` ≡ `NOT a = v`; `a NOT IN (…)` ≡ `NOT a
+IN (…)`; `a IN (v1, v2)` ≡ `a = v1 OR a = v2`.
+
+**Fields** (the allowlist; the only identifiers that can reach SQL are the column names in the right column, written
+in `filtersql.py`):
+
+| Field (aliases) | Values | SQL over `aws_flow_records` r (sketch; exact text: data-model compile vectors) |
+|---|---|---|
+| `src_ip` (`srcaddr`, `srcAddr`) | IPv4 / IPv6 address or CIDR | `r.src_ip = $a::inet` / `r.src_ip <<= $c::cidr` |
+| `dst_ip` (`dstaddr`, `dstAddr`) | same | same on `dst_ip` |
+| `ip` | same | `(src_ip … OR dst_ip …)` |
+| `src_port` (`srcport`, `srcPort`) | 0–65535 or range `a-b` (a ≤ b) | `= $n` / `BETWEEN $a AND $b` |
+| `dst_port` (`dstport`, `dstPort`) | same | same |
+| `port` | same | `(src_port … OR dst_port …)` |
+| `protocol` | number 0–255 or a name of the fixed table `tcp 6, udp 17, icmp 1, icmpv6 58, gre 47, esp 50, ah 51, sctp 132, ipv6 41` | `protocol = $n` |
+| `action` | `ACCEPT` · `REJECT` | `action = 1` / `2` |
+| `direction` | `in` (into the ENI, ingress) · `out` (out of the ENI, egress) | `direction = 1` / `2` (unknown direction matches neither) |
+| `flow_direction` (`flow-direction`, `flowDirection`) | `ingress` · `egress` (the AWS v5 field) | `flow_direction = 1` / `2` (NULL matches nothing) |
+| `tcp_flags` (`tcp-flags`, `tcpFlags`) | a number 0–255 = **exact** OR-ed mask as AWS wrote it; a name = **contains**: `fin` 1, `syn` 2, `rst` 4, `syn-ack` 18 | `tcp_flags = $n` / `(tcp_flags & $m) = $m` |
+| `instance` (`instance-id`, `instanceId`) | `i-…` id or a name | `(exporter_id, if_index)` pairs of the instance's ENIs |
+| `eni` (`interface-id`, `interfaceId`) | `eni-…` id or a name | its `(exporter_id, if_index)` pairs |
+| `subnet` (`subnet-id`, `subnetId`) | `subnet-…` id or a name | the pairs of the subnet's ENIs (`aws_flow_interfaces.subnet_id`) |
+| `vpc` (`vpc-id`, `vpcId`) | `vpc-…` id, a name, or `unresolved:<source id>` | `exporter_id = ANY($ids)` (the VPC's accept + reject exporters) |
+| `account` (`account-id`, `accountId`) | 12 digits or an account name | exporters of the account ∪ the pairs of unresolved-exporter interfaces with that account |
+| `region` | a region code (`endpoints.REGION_RE`) | as `account` with `region` |
+| `source` | a Flow Logs source name (exact) or its numeric id | `source_id = $n` |
+
+Pairs compile to `((exporter_id = ANY($e1) AND if_index = ANY($i1)) OR …)`, one group per cloud key (the exporter pair
+of one VPC shares its if-indexes), so the `(exporter_id, if_index, start_ts)` index serves them. Every value is a bind
+parameter with an explicit cast; nothing is interpolated. Every records query adds the time range (`start_ts >= $since
+AND start_ts < $until`), `log_status = 0` (except the missing-data query of § 15.2.28) and the `action` request
+parameter (§ 15.2.26).
+
+**Name resolution** (`filterresolve.resolve(ast, ctx)`, one batch per field kind, each under
+`aws_flowlogs_lookup_timeout_ms`): an id-shaped value (`i-`, `eni-`, `subnet-`, `vpc-` + 8–17 hex, 12 digits,
+`unresolved:<n>`) is used as is (an id with no data is not an error: it matches nothing, and the answer carries the
+warning `no_data`). Any other value is a **name**: `instance`, `eni`, `subnet`, `vpc`, `account` through the
+inventory lookup (`Lookup.by_name(kind, name)`, additive, § 15.2.27), `source` through `aws_flowlog_sources.name`.
+Exact case-sensitive match first, else case-insensitive; **none** → error `unknown_name` (with the hint "names need
+the AWS inventory; use the id" while the lookup is unavailable); **more than one** → error `ambiguous_name` with up to
+10 candidates (`id`, `name`, account, region, VPC) "use the id". Instance → ENIs: `aws_flow_interfaces.instance_id`
+(from v3 records) ∪ `Lookup.enis_of([instance ids])`. All ids → `(exporter_id, if_index)` pairs from
+`aws_flow_interfaces` (any cloud key). Expansions over `aws_flowlogs_filter_max_expansion` pairs / ids for one
+comparison → error `too_many_matches` (names the setting). A lookup timeout is an error `lookup_timeout` on that value
+(never a silent "no match").
+
+**Errors** (`422 filter_invalid`, api.md): every error has `code`, `message` (en; the UI translates by code),
+`start`, `end` — offsets in **Unicode code points** of the submitted text (the frontend converts to UTF-16 for
+marking) — and, by code, `expected`, `field`, `suggestion` (the closest field name within edit distance 2 for
+`unknown_field`), `candidates`. Codes: `syntax` (with `expected`: e.g. `["AND", "OR", ")"]`), `unknown_field`,
+`bad_value` (with the field's rule: "port: 0–65535 or a range a-b"), `unknown_name`, `ambiguous_name`,
+`too_many_matches`, `lookup_timeout`, `too_long`, `too_many_terms`, `too_deep`, `too_many_values`. Parsing stops at
+the first syntax error; value and name errors are all reported (up to 20).
+
+**Limits** (settings, data-model): `aws_flowlogs_filter_max_chars` (2000), `…_max_terms` (64 comparisons),
+`…_max_depth` (16 nested parentheses / NOT), `…_max_in_values` (256 per `IN`), `…_max_expansion` (5000).
+
+**Analysis** (pure `filterlang.analyze(ast)`, returned by every filter-taking endpoint as `FilterInfo`):
+- `conjuncts`: the top-level AND list with positions; each is `simple` (one comparison, or `NOT` of one) with `field`,
+  `op`, `values`, else not simple. The bar renders simple conjuncts as chips and keeps the rest as text.
+- `coarse`: the summary parameters (`account_id`, `region`, `vpc_id`, `subnet_id`, `eni_id`, `source_id`, `action`)
+  when the filter is empty or a conjunction of `=` comparisons on `account`, `region`, `vpc`, `subnet`, `eni`, `source`,
+  `action`, each field at most once, each a single value (names resolved to one id); otherwise `null`.
+- `rr`: § 15.2.28 eligibility.
+- `mirror(ast)`: the same filter with `src_ip↔dst_ip`, `src_port↔dst_port`, `direction in↔out`, `flow_direction
+  ingress↔egress` swapped (every other field unchanged); used by "symmetric" queries (§ 15.2.28).
+
+#### 15.2.26 Query execution, safety and the basis rule
+- **Guard** (`flowlogs/search.py`, one helper used by every records query, the suggestions and the export pages):
+  a process-wide semaphore of `aws_flowlogs_search_concurrency`; waiting longer than the timeout → `503 search_busy`.
+  Each query runs in its own transaction: `SET TRANSACTION READ ONLY`, `SET LOCAL statement_timeout =
+  <aws_flowlogs_search_timeout_ms>` (`…_suggest_timeout_ms` for suggestions); a cancelled statement →
+  `503 search_timeout` (`details: [{"timeout_ms", "setting"}]`, message "narrow the time range or the filter, or raise
+  aws_flowlogs_search_timeout_ms"). `SET LOCAL` ends with the transaction, so no pooled connection keeps it.
+- **SQL construction**: fixed text fragments from `filtersql.py` and `search.py` only (column names, operators,
+  `ORDER BY` choices from enums); values as bind parameters. A test walks the compiled SQL of a fuzzed corpus and
+  asserts every identifier is in the allowlist and no request text appears in the SQL string.
+- **Basis rule** (every filter-taking endpoint; answer field `source`):
+  - `FilterInfo.coarse` not null (incl. the empty filter) → **summaries**: the existing cloud handlers with those
+    parameters (names already resolved to ids), any range their own rules allow; answer unchanged plus `filter`
+    (`source: "minute" | "hour"` as today). The records table and requests vs replies are always records.
+  - otherwise → **records**: the range is clipped to `[now − retention, now]`; the answer says `records_since` (the
+    clipped start) and `clipped: true` when the request started earlier; `source: "records"`.
+  - The legacy cloud parameters (`account_id`, `region`, `vpc_id`, `subnet_id`, `eni_id`, `source_id`) together with
+    `filter` → `422 validation_error` (one way to say a filter). `action` stays a parameter (the Action control); it
+    is ANDed with the expression (the UI sets it to `all` while the expression has an `action` term).
+- **Which sources are searched**: records exist only for sources with `raw_store` ON (and since their
+  `first_stored_at`). Every records answer lists `sources: [{id, name, raw_store, records_from}]` for the sources the
+  scope can reach, so the page says which sources are not searched and since when the others are.
+- **Records-basis summaries** use the same response shapes as today: talkers / applications / conversations /
+  breakdown sum the `counted` rows only (each flow once per VPC, as the summaries; talker addresses
+  `COALESCE(pkt_src_ip, src_ip)` / `COALESCE(pkt_dst_ip, dst_ip)` as § 15.2.9); `other_bytes` = the filtered total
+  minus the top items (exact: no per-minute top-N here); breakdown `by=source` is exact per source (records know their
+  source). The series: per ENI direction from **all** rows (`in` series = "sent by the ENI" = egress rows plus
+  unknown-direction rows, `out` = "received by the ENI" = ingress rows, the labels of today's cloud series), each
+  record placed in the bucket of its `start_ts`; `bucket_s = max(today's bucket for the range, 600 when any matched
+  record spans more than 90 s (10-minute windows), else 60)`.
+- **Beyond retention** (the scope doc's boundary): a coarse filter keeps working for any range (summaries); a records
+  filter answers inside the retention only. The page draws the boundary on the time axis and says what is possible
+  before it (§ 15.2.29). The scope doc lists account, VPC, subnet, ENI and ACCEPT / REJECT; `region` and `source` are
+  also coarse because today's summaries already filter by them (recommendation recorded in § 15.2.32).
+- **Names** in answers: one batch per answer, as § 15.2.10 (`names` = `inventory` | `ids` | `partial`); "ip (name)" via
+  `resolve_ips([(ip, vpc_id)])` scoped to the record's VPC; ENI, instance, subnet, VPC names via `resolve_enis` /
+  `names`. Never a wait beyond `aws_flowlogs_lookup_timeout_ms`.
+
+#### 15.2.27 Search APIs: records, summaries, suggestions, saved filters, URL, export
+(Exact shapes: api.md § 1.10.0 search.)
+- **Records** `GET /api/flows/cloud/records`: `filter`, `since` and `until` **required**, `action`, `symmetric`,
+  `order` (`desc` default / `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor`. Keyset paging on
+  `(start_ts, id)`: the cursor is opaque (base64url JSON `{t, i, o, h}`, `h` = SHA-256 prefix of the canonical
+  filter, range, action, symmetric, order); a cursor of another query → `422 validation_error` (`loc
+  ["query","cursor"]`). No total count (a filter over millions of rows must stay cheap); `has_more`.
+- **Summaries with `filter=`**: `GET /api/flows/top/talkers|applications|conversations`, `/api/flows/series`
+  (`scope=cloud`) and `/api/flows/cloud/breakdown` accept `filter` (basis rule above). `/api/flows/interfaces` and the
+  Interfaces tab are unchanged.
+- **Filter check** `GET /api/flows/cloud/filter?filter=` → `FilterInfo` or `422 filter_invalid` (no query on the
+  records; name resolution yes). Debounced by the bar (300 ms).
+- **Suggestions** `GET /api/flows/cloud/suggest?field=&q=&limit=`: `field` omitted / `any` → names of instances,
+  subnets, VPCs, ENIs, accounts (inventory) and sources matching the prefix, each item carrying its field (the scope
+  doc's "type `web` → web-1, web-2 and Subnet web-a"); `instance|eni|subnet|vpc|account` → names and ids (inventory;
+  flow-only: the ids in `aws_flow_interfaces` / `flow_exporters`); `region`, `source` → from `flow_exporters` /
+  sources; `src_ip|dst_ip|ip` → ENI addresses from `aws_flow_addresses` (with names) then distinct addresses of the
+  records in the last `aws_flowlogs_suggest_window_min` (prefix match on `host(ip)`), busiest first;
+  `src_port|dst_port|port` → distinct ports of that window, busiest first, with the service name of the flows service
+  map; `protocol`, `action`, `direction`, `flow_direction`, `tcp_flags` → the fixed values; `field=fields` → the field
+  list with en / he descriptions. Under the suggest timeout; a timeout returns what the inventory gave and
+  `truncated: true`. New lookup methods (additive to `netmon.cloud.lookup.Lookup`, `NullLookup` returns `[]`,
+  infrastructure line's module, agreed interface): `find(kinds, prefix, limit) -> list[NamedRef]` (case-insensitive
+  prefix of the name or the id; LIKE wildcards escaped), `by_name(kind, name) -> list[NamedRef]`, `enis_of(instance_ids)
+  -> dict[str, list[str]]`; `NamedRef = {kind, id, name, account_id, region, vpc_id, subnet_id, detail}`.
+- **Saved filters**: account preference `flows_saved_filters = [{"name", "expr"}]` (≤ 25, name 1–64 unique
+  case-insensitively, expr 1–1000 characters; the whole preferences object keeps its 32 KiB rule). Stored as text,
+  validated when loaded (an invalid one is listed with its error and can be edited or deleted).
+- **URL** (shareable; the page reads it before the preferences): `scope=cloud`, `q=<expression>`, `range=15m|1h|6h|24h|7d|31d|custom`,
+  `since`, `until` (ISO, with `custom`), `action=accept|reject|all`, `sym=1` (symmetric records, set by "open the
+  records of a window"), `rr=in|out` (orientation override), `tab`. A colleague opening the link sees the same filter,
+  range and view; `scope=cloud` in the URL does not change their stored preference. "Copy link" copies it.
+- **CSV export**: direct `GET /api/flows/cloud/records.csv` (same parameters as records, no `cursor` / `limit`;
+  ≤ `aws_flowlogs_export_direct_max_rows`, beyond → the first N rows and `X-Netmon-Truncated: true`) and the
+  background operation kind **`export.flow_records_csv`** (any role, feature `aws_flow_logs`; params whitelist
+  `filter`, `since`, `until`, `action`, `symmetric`; ≤ `aws_flowlogs_export_max_rows`; built page by page through the
+  guard, each page under the statement timeout; cancel between pages) through the existing [ops] exports mechanism
+  (estimate, space limits, retention, download). Columns: `start, end, source, account, region, vpc, subnet, eni,
+  instance, src_ip, src_name, src_port, dst_ip, dst_name, dst_port, protocol, action, direction, flow_direction,
+  tcp_flags, packets, bytes, log_status, pkt_src_ip, pkt_dst_ip`; BOM, formula guard and quoting of the existing CSV
+  exports; the source **name** only. Audited `flow_records.export` (filter text, range, action, rows, direct /
+  background); never record content in the audit row.
+
+**Implementation notes (milestone B; recorded where the text above leaves a choice):**
+- *Conjuncts*: chains `a AND b AND c` are one n-ary `and`; a parenthesised group stays one conjunct (not flattened
+  into its parent), so the bar's chips never split a parenthesised text segment. `too_many_terms` marks the field
+  word of the first comparison over the limit; `too_deep` the `(` / `NOT` that passes it.
+- *Basis rule details*: the summary endpoints keep today's default action (`accept`) on the records basis too; the
+  records endpoint and the breakdown default to `all`. A coarse filter whose `action` disagrees with the `action`
+  parameter is served from the records (the AND of both). `exporter_id` / `if_index` together with a records filter
+  → `422` (`loc ["query","filter"]`); `/api/flows/interfaces` refuses `filter` (`422`); a records-basis series
+  supports `split=none` only (`422` otherwise).
+- *Records-basis conversations*: a record has one interface (the capturing ENI), so `in_if` = that ENI for egress /
+  unknown direction and `out_if` = it for ingress; the other side is 0.
+- *`field_absent`*: when no source storing records has `tcp-flags` / `flow-direction` in its detected format.
+- *Suggestions*: `field=fields` items carry the en description in `detail` (the UI translates by field);
+  `instance|eni|subnet|vpc|account` add the flow-only ids of `aws_flow_interfaces` / `flow_exporters` after the
+  inventory's; `protocol|action|direction|flow_direction|tcp_flags` answer the fixed values.
+- *CSV*: the `protocol` column holds the protocol name when known (`tcp`), else the number; the background file's
+  last line, when cut, is `# truncated: more than N records (aws_flowlogs_export_max_rows)`; `counters.truncated`
+  is 0 / 1; the estimate's `rows` is null when the count did not finish under the search timeout.
+
+#### 15.2.28 Requests vs replies
+`GET /api/flows/cloud/rr` (`filter`, `since`, `until`, optional `bucket_s`, `orientation=auto|in|out`). Records only,
+inside the retention, through the guard.
+
+**Eligibility** (`FilterInfo.rr`; the chart appears only when `eligible`): the top-level conjunction holds (a) **one
+port**: a comparison `port|src_port|dst_port = n` (or `IN` with one value, not a range) — `kind: "port"`,
+`port: n`; or (b) **one conversation**: two single-host endpoint constraints on different sides — two `ip|src_ip|dst_ip`
+single addresses (/32, /128), or one such address and one `instance` / `eni` with a single value — `kind:
+"conversation"`. `protocol` is taken when the conjunction pins it. Anything else → `eligible: false` with the reason
+(`not_narrow`). The scope doc's `port = 3343 AND instance = sql-node-2` is (a).
+
+**Symmetric scope.** The chart uses `F OR mirror(F)` (§ 15.2.25), so `dst_ip = 10.0.3.15 AND dst_port = 5432` also
+brings the replies `10.0.3.15:5432 → client`.
+
+**Pairing rule.** For each record r with `log_status = 0` and a known direction, captured at ENI X = `(exporter's cloud
+key, if_index)`: `local = dst` for an inbound (ingress) record, `src` for an outbound one; `remote` the other side.
+Conversation key **K = (X, protocol, local ip, local port, remote ip, remote port)** — an inbound record and the
+outbound record with addresses and ports reversed at the same ENI share K ("same instance, same IPs / ports
+reversed"). **Orientation** of K (which direction is the request): `orientation=in|out` forces it; `auto`: the
+service port is the filter's port when there is one, else the lower of the two ports (equal → inbound); requests are
+**inbound** when `local port = service port`, **outbound** when `remote port = service port` (both → inbound, the
+heartbeat case 3343 ↔ 3343). Per bucket b (`start_ts` floored to `bucket_s`) and K: `req_K` = request-direction
+packets, `rep_K` = reply-direction packets, ACCEPT only; REJECT packets are summed separately per direction
+(`req_rejected`, `rep_rejected`: a rejected request was never delivered, so it expects no reply). Per bucket:
+`req = Σ req_K`, `rep = Σ rep_K`, `answered = Σ min(req_K, rep_K)` (one conversation's surplus never hides another's
+deficit), `ratio = answered / req` (null when `req = 0`), `conversations = |{K}|`. Computed in one SQL statement
+(GROUP BY bucket, K; then GROUP BY bucket), no per-conversation state in Python.
+
+**Bucket**: `bucket_s` = the request's value rounded up to a multiple of 60, at least `window_s`, else auto:
+`max(60, window_s, ⌈range / aws_flowlogs_rr_max_points / 60⌉ × 60)`. `window_s` = 600 when any matched record spans
+more than 90 s (10-minute aggregation), else 60. With 10-minute windows and 1-minute buckets the in / out records of one
+exchange would fall in different buckets, hence the floor.
+
+**States** (per bucket, first match wins): `pending` — the bucket ends after `now − max(lag_s of the sources with
+matched records) − window_s` (AWS has not delivered both directions yet; never red); `missing` — a `NODATA` or
+`SKIPDATA` record (`log_status` 1 / 2) of an ENI of the scope (the ENIs with matched records in the range, plus the
+filter's `instance` / `eni` ENIs) overlaps the bucket (`missing: "nodata" | "skipdata"`); `idle` — `req <
+aws_flowlogs_rr_min_requests`; **`red`** — `ratio < aws_flowlogs_rr_red_ratio_pct / 100`; `ok` otherwise.
+When a bucket overlaps both a NODATA and a SKIPDATA record it reads `missing: "nodata"`. The lag of `pending` is the
+largest `lag_s` of the sources with matched records (with none: of the sources storing records); `pending_from` is
+the first pending bucket. Consecutive red buckets merge into `spans` with their sums ("received 900 packets, sent 560 replies (62%)": the
+percentage is `answered / req` of the span, rounded down).
+
+**TCP** (only when the matched rows carry `tcp_flags`; else the fields are null and the UI hides the line): per
+bucket `syn` = request-direction records with `tcp_flags & 2 = 2 AND tcp_flags & 16 = 0` (SYN without SYN-ACK; AWS
+reports FIN 1, SYN 2, RST 4, SYN-ACK 18, OR-ed over the window), `syn_ack` = reply-direction records with `tcp_flags &
+18 = 18`, `syn_unanswered = Σ_K max(0, syn_K − syn_ack_K)`. A bucket with `syn_unanswered > 0` is marked in the chart
+("N connection attempts without SYN-ACK"); it does not change the packet state.
+
+**Open the records of a window**: clicking a bucket or a span sets the page to a custom range `[start, end)`, keeps
+the filter, sets `sym=1` (records `symmetric=true`: requests and replies), and scrolls to the records table; the
+range is in the URL, so the link of that view can be shared.
+
+**The 3343 walkthrough** (the E2E's numbers, § 15.2.31): requests 60 packets / min in, replies 60 / min out except a
+15-minute window with replies 37 / 37 / … / 38 (560 in total) → 15 red buckets (each ≈ 62 %), one span "received 900,
+sent 560 replies (62%)"; its records: all ACCEPT.
+
+#### 15.2.29 Frontend (Flows page, AWS scope; Settings → AWS)
+**Search bar** (`components/flows/FlowSearchBar.tsx`, pure model `lib/flowFilter.ts`), above the page in cloud scope
+(Top tab), replacing the cascading account / region / VPC / subnet / ENI selects (the Action control stays):
+- **Chips**: one chip per simple top-level conjunct (`instance = web-1`, `NOT port = 53`; label with the name and the
+  id in a tooltip); ✕ removes, click edits in place. **Add filter** (he "הוספת סינון") opens the field list (en / he
+  names and a one-line description), then a value input with autocomplete (`/suggest`, 200 ms debounce; items show
+  "name · id · detail"). With no field picked, typing searches everything (`field=any`): `web` → web-1, web-2,
+  Subnet web-a.
+- **Free text**: the same input accepts an expression; on blur / Enter the text is checked (`/filter`); an error
+  underlines exactly `[start, end)` (code points → UTF-16) with the translated message (`awsFlow.filter.err.<code>`),
+  ambiguous names list their candidates as buttons ("use i-0abc…"). Non-simple parts stay as a text segment after the
+  chips. The applied expression is `chips AND (text)`; quoting by `flowFilter.quote` (values with spaces, keywords or
+  special characters).
+- **From any table** (records, talkers, applications, conversations, breakdown, the requests-vs-replies tooltip):
+  click a value → `field = value` chip; **Alt-click** → `NOT field = value`; keyboard: Enter on a focused value opens a
+  small menu "Add to filter" / "Exclude" (he "הוספה לסינון" / "החרגה"). Field by column: a source address → `src_ip`,
+  destination → `dst_ip`, a talker → `src_ip` / `dst_ip` / `ip` by the side shown, ports → `src_port` / `dst_port` /
+  `port`, an application row → `port` (and `protocol`), ENI / instance / subnet / VPC → the **id** (the chip shows the
+  name), action, protocol, direction → their values.
+- **Range**: today's presets (15 min, 1 h, 6 h, 24 h, 7 days, 31 days) plus **Custom** (since / until pickers). In
+  records basis the chart draws the retention boundary; the range text says "records from <time>".
+- **Saved filters** (menu next to the bar): Save (name), list, apply, rename, delete; invalid ones marked.
+  **Copy link**; **Export CSV** (the [ops] export choice: direct when the estimate allows, else background; the
+  `exports.mode` preference preselects).
+- **Records table** (`FlowRecordsTable.tsx`, shown when at least one source stores records): Time, Source, Destination,
+  Ports, Protocol, Action, Packets, Bytes (scope doc columns); addresses as `10.0.1.10 (web-1)` (name from the answer;
+  `dir="ltr"`); a row expands to ENI, instance, subnet, VPC, account, region, flow-log source, direction, flow-direction,
+  TCP flags decoded, packet-level addresses, window end, log status. Newest first (toggle oldest first), "Load more"
+  (cursor). Empty state names the reason (no source stores records / outside the retention / no match).
+- **Requests vs replies** card (`FlowRequestsReplies.tsx`): shown when `FilterInfo.rr.eligible`, above the records
+  table. Two lines (requests / replies, labels with the direction: "Requests (in)" / "Replies (out)"), red bands for
+  red buckets and spans, grey hatched bands for missing data, a lighter band for pending, optional SYN-without-SYN-ACK
+  markers; tooltip / span label "Received {{req}} packets, replied {{rep}} ({{pct}}%)"; a switch to swap the orientation
+  (`rr=in|out` in the URL); click → records of the window. The card says which side it treats as requests and the
+  service port.
+- **Page order** in cloud scope, Top tab: search bar → notices (banner, limits link, boundary) → series chart →
+  requests vs replies (when eligible) → records table → talkers / applications / conversations → breakdown. With no
+  source storing records the records table is absent and the page is today's order.
+- **Limits panel** ("What flow logs can and cannot tell", collapsed, opened from a link under the bar and from the
+  requests-vs-replies card): the seven texts of the scope doc (below), plus "sources not searched".
+- **Source card / form** (`FlowLogSourcesCard`, `FlowLogSourceForm`): a column "Records" (stored today, size, a
+  warning chip when over budget or `raw_store_error`); in the form a toggle **Store records for search** (OFF by
+  default) with the Test's estimate and the budget / retention values; the card's Limits section gains the new
+  `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_rr_*`, `…_export_*` settings with their reasons, and a
+  **Record store** line (mode, total size, compression, oldest record).
+- **Test**: the Detected panel shows the estimate ("about N records per day → about X at 72 h", "partial" /
+  "at least" notes).
+- **i18n** (namespace `awsFlow`, Hebrew primary, every key in both; RTL with `dir="ltr"` on expressions, ids,
+  addresses):
+
+| Key | en | he |
+|---|---|---|
+| `search.placeholder` | Filter, e.g. instance = web-1 AND port = 443 | סינון, למשל instance = web-1 AND port = 443 |
+| `search.add` | Add filter | הוספת סינון |
+| `search.save` / `search.saved` | Save filter / Saved filters | שמירת סינון / סינונים שמורים |
+| `search.copyLink` / `search.exportCsv` | Copy link / Export CSV | העתקת קישור / ייצוא ל-CSV |
+| `search.addToFilter` / `search.exclude` | Add to filter / Exclude | הוספה לסינון / החרגה |
+| `records.title` | Records | רשומות |
+| `records.cols` | Time, Source, Destination, Ports, Protocol, Action, Packets, Bytes | זמן, מקור, יעד, פורטים, פרוטוקול, פעולה, מנות, בתים |
+| `rr.title` | Requests vs replies | בקשות מול תשובות |
+| `rr.red` | Received {{req}} packets, sent {{rep}} replies ({{pct}}%) | התקבלו {{req}} מנות, נשלחו {{rep}} תשובות ({{pct}}%) |
+| `rr.syn` | {{n}} connection attempts (SYN) without SYN-ACK | {{n}} ניסיונות התחברות (SYN) ללא SYN-ACK |
+| `rr.missing` | Missing data (AWS: {{status}}) | חסרים נתונים (AWS: {{status}}) |
+| `rr.pending` | Not delivered by AWS yet | עדיין לא נמסר מ-AWS |
+| `raw.toggle` | Store records for search | שמירת רשומות לחיפוש |
+| `raw.storedToday` | Stored today: {{n}} records | נשמרו היום: {{n}} רשומות |
+| `raw.size` | Space: about {{size}} | נפח: כ-{{size}} |
+| `raw.overBudget` | Daily budget reached: {{n}} records were not stored for search today (the summaries are complete). | התקציב היומי נוצל: {{n}} רשומות לא נשמרו היום לחיפוש (הסיכומים מלאים). |
+| `raw.estimate` | Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention | נפח משוער: כ-{{n}} רשומות ביום ← כ-{{size}} בשמירה של {{h}} שעות |
+| `limits.title` | What flow logs can and cannot tell | מה יומני הזרימה יכולים לספר ומה לא |
+| `limits.windows` | AWS counts packets per conversation in 1- or 10-minute windows: "900 requests and 560 replies in this window", not which packet. 1-minute windows are recommended. | AWS סופר מנות לכל שיחה בחלונות של דקה או 10 דקות: „900 בקשות ו-560 תשובות בחלון הזה”, לא איזו מנה. מומלץ להגדיר חלונות של דקה. |
+| `limits.content` | No content: addresses, ports and counts only. | אין תוכן: כתובות, פורטים וספירות בלבד. |
+| `limits.cloud` | Cloud side only: what happens in the office or on the way is not here. | צד הענן בלבד: מה שקורה במשרד או בדרך אינו כאן. |
+| `limits.lag` | AWS delivers with a few minutes' lag, sometimes 10–15. Lag now: {{lag}}. | AWS מוסר את הנתונים באיחור של כמה דקות, לפעמים 10–15. האיחור כעת: {{lag}}. |
+| `limits.missing` | Windows AWS marked NODATA or SKIPDATA are shown as missing data, not as zero traffic. | חלונות ש-AWS סימן NODATA או SKIPDATA מוצגים כנתונים חסרים, לא כאפס תעבורה. |
+| `limits.boundary` | Records are kept {{h}} hours. Before {{time}} only the summaries exist: filter there by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT. | רשומות נשמרות {{h}} שעות. לפני {{time}} קיימים רק הסיכומים: שם אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT. |
+| `limits.names` | Instance names need the AWS inventory; without it, search by IP and ids. | שמות מכונות דורשים את מלאי AWS; בלעדיו מחפשים לפי IP ומזהים. |
+| `limits.notSearched` | Not searched (records not stored): {{names}}. | לא נכללים בחיפוש (רשומות לא נשמרות): {{names}}. |
+
+#### 15.2.30 Settings added (reasons in data-model)
+`aws_flowlogs_raw_retention_hours` (72), `aws_flowlogs_raw_max_records_day` (0 = unlimited, per source and UTC day),
+`aws_flowlogs_raw_compress_after_hours` (6, TimescaleDB only), `aws_flowlogs_raw_chunk_minutes` (60, TimescaleDB),
+`aws_flowlogs_raw_partitions_ahead_days` (2, plain PostgreSQL), `aws_flowlogs_search_timeout_ms` (15 000),
+`aws_flowlogs_search_concurrency` (4), `aws_flowlogs_search_page_max` (1000), `aws_flowlogs_filter_max_chars` (2000),
+`aws_flowlogs_filter_max_terms` (64), `aws_flowlogs_filter_max_depth` (16), `aws_flowlogs_filter_max_in_values`
+(256), `aws_flowlogs_filter_max_expansion` (5000), `aws_flowlogs_suggest_window_min` (60),
+`aws_flowlogs_suggest_timeout_ms` (2000), `aws_flowlogs_rr_red_ratio_pct` (80), `aws_flowlogs_rr_min_requests` (10),
+`aws_flowlogs_rr_max_points` (1500), `aws_flowlogs_export_direct_max_rows` (100 000), `aws_flowlogs_export_max_rows`
+(10 000 000), `aws_flowlogs_test_estimate_pages` (5). Changing a `raw_*` key re-applies the Timescale policies at once
+(`settings.after_put`). Hitting a limit follows § 15.2.11 (WARNING, one `system` event per process / setting / value,
+visible on the page or the card).
+
+#### 15.2.31 Tests
+- **Simulator** (`tests/sim/aws/flowlogs/build.py`, `mock_flowlogs_control.py`, additive): `heartbeat(eni, local,
+  remote, port, proto, t0, minutes, req_per_min, rep_per_min: list[int], fmt="v5")` emits per minute one ingress record
+  `remote:port → local:port` and one egress record `local:port → remote:port` (v5 with `flow-direction`, `tcp-flags`
+  for TCP) — the **one-direction 3343 case**: UDP 3343 ↔ 3343, 60 / min both ways for 24 h except minutes 40–54 of the
+  scenario window with replies `[37]*10 + [38]*5` (560); `tcp_handshake(...)` with a window of SYN-only records (flags
+  2) and no SYN-ACK; a NODATA and a SKIPDATA minute on the same ENI; control key `"scenario": "heartbeat_3343"`
+  (objects with key times inside the lookback). The inventory stub names the ENI's instance `sql-node-2`.
+  **As built (milestone C):** `build.v5x(...)` (a CUSTOM_V5 record with protocol, packets, bytes, tcp-flags and
+  instance chosen), `build.status_v5(...)` (a v5 NODATA / SKIPDATA line), `build.heartbeat(...)` (as above; a 0 in
+  `rep_per_min` = no reply record; `nodata_at` / `skipdata_at` minutes carry the status line instead),
+  `build.tcp_handshake(eni, local, client, port, t0, minutes, unanswered=(…))` (one SYN (2) per minute from
+  `client:50000+m`, a SYN-ACK (18) reply except in `unanswered`), and `build.scenario(name, …)` with the defaults of
+  `build.SCENARIO_DEFAULTS` (`heartbeat_3343`: local 10.0.2.40, remote 10.20.0.5, UDP 3343, 120 minutes, 60 / min,
+  replies `[37]*10 + [38]*5` from minute 40, NODATA minute 100, SKIPDATA minute 101; `tcp_syn`: local 10.0.2.40:1433,
+  client 10.20.0.9, 30 minutes, minutes 10–14 unanswered). Over HTTP (E2E): `POST $BEDROCK_URL/_flowlogs` with
+  `{"scenarios": [{"name": "heartbeat_3343" | "tcp_syn", "bucket", "prefix", "account", "region", "fl", "vpc",
+  "subnet", "eni", "instance"?, "end"? (epoch s, default now), …any SCENARIO_DEFAULTS override}]}` writes one v5
+  object per scenario (key time = `end`, so it is inside the lookback); the answer adds `"scenarios": [{"name", "key",
+  "expect"}]` with what the chart must show (epoch s: `t0`; heartbeat: `red` {start, end, req_packets, rep_packets,
+  pct}, `nodata`, `skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket}). The inventory name
+  `sql-node-2` is the E2E's inventory stub to configure (the records carry `instance-id`, so `instance = <id>`
+  works without it).
+- **Backend** (`backend/tests/`): `test_flowlogs_filterlang.py` (grammar: precedence, NOT / IN / ranges / CIDR /
+  quoting / keywords as quoted values, every scope-doc example parses to the expected AST; error codes and exact
+  positions incl. Hebrew names and non-BMP characters; limits; `analyze`: conjuncts, coarse, rr, mirror),
+  `test_flowlogs_filtersql.py` (golden SQL + params per field; **allowlist property test**: a fuzzed corpus of token
+  sequences and injection strings either fails with `filter_invalid` or compiles to SQL whose identifiers are all in
+  the allowlist and contains no request text), `test_flowlogs_filterresolve.py` (ids, names exact / case-insensitive,
+  ambiguous, unknown, flow-only hint, lookup timeout → error, expansion cap), `test_flowlogs_rawrows.py` (direction,
+  counted vs twin_skipped, status rows, exporter of status rows, tcp flags parsing without new parse errors),
+  `test_flowlogs_rawstore.py` (both modes: bootstrap converts an empty table, keeps a non-empty one (`table` mode),
+  same columns / indexes as the migration; partitions ahead and drop by retention; Timescale policies re-applied on a
+  setting change; usage numbers), `test_flowlogs_raw_ingest.py` (S3 and CWL: raw rows committed with the marker; crash
+  between write and commit → no raw row, re-read → once; `Conflict` → no duplicate; store OFF → no row and aggregates
+  byte-identical to a run without the feature code path; budget → dropped counted, `limit:` reason, aggregates
+  identical; savepoint: a forced raw error → aggregates and marker committed, `errors_total`, `raw_store_error`;
+  NODATA / SKIPDATA stored with status, not aggregated; too_old), `test_flowlogs_search.py` (records paging and cursor
+  mismatch; time range required; retention clipping; basis rule incl. "no filter = today's golden answers";
+  records-basis summaries vs hand-computed sums; **timeout**: `aws_flowlogs_search_timeout_ms = 1` on a large fixture
+  → `503 search_timeout`, the next query on the pool has the default timeout; read-only transaction refuses a write;
+  concurrency → `503 search_busy`; viewers see no bucket / prefix / log group), `test_flowlogs_suggest.py`,
+  `test_flowlogs_rr.py` (pairing, orientation auto / forced, answered = Σ min, states order, spans, 10-minute windows,
+  SYN, missing, pending at the right edge, the 3343 numbers exactly), `test_flowlogs_records_export.py` (direct
+  truncation header, background kind, columns, formula guard, no secret column, audit row), `test_flowlogs_estimate.py`
+  (S3 / CWL estimate, partial, lower bound), `test_flowlogs_raw_migration.py` (upgrade from the parent revision with existing flow-log
+  data in both modes: sources, aggregates and `test_flowlogs_query.py` goldens unchanged; idempotent; downgrade refused
+  with rows; forced downgrade; lineage marker), `test_flowlogs_feature_off.py` extended (OFF: no partition created, no
+  raw row, new endpoints 409, retention still drops).
+- **Frontend unit**: `flowFilter.test.ts` (chips ↔ expression, quoting, click / Alt-click, URL round trip, code point
+  ↔ UTF-16), `FlowSearchBar.test.tsx` (error marking, ambiguous candidates, suggestions), `FlowRecordsTable.test.tsx`,
+  `FlowRequestsReplies.test.tsx` (red / missing / pending rendering, span label text in he and en, click → range),
+  `FlowLogSourceForm` (toggle, estimate), i18n parity.
+- **E2E**: `102-aws-flow-records-store.spec.ts` (A: toggle OFF by default; Test shows the estimate; turn on; poll;
+  card shows stored today and size; budget 1 → warning chip and banner; the summaries' numbers unchanged),
+  `103-aws-flow-search.spec.ts` (B: every scope-doc example typed as text gives the expected records; chips via field
+  list + autocomplete (`web` → web-1, web-2, Subnet web-a); click and Alt-click from the records table; an error marks
+  the exact characters; saved filter; copy link opened in a second context shows the same; CSV export direct and
+  background; 7-day range shows the boundary; Hebrew run), `104-aws-flow-rr-3343.spec.ts` (C: the walkthrough: `port =
+  3343 AND instance = sql-node-2`, last 24 h, the chart appears, exactly one red span with "received 900 packets, sent
+  560 replies (62%)", click → records of those minutes, all ACCEPT; missing-data band; TCP SYN markers; screenshots for
+  the delivery page). **Unchanged and required green**: the OFF-is-today comparisons (feature OFF), `100-aws-flow-logs`
+  (its filter steps rewritten to the bar, expected numbers unchanged), `101`, `54-flows`; an **upgrade** job: a
+  database at the parent revision (1.9.x + 0046 / 0047) with ingested flow-log data → upgrade → charts and summaries equal before / after.
+- CodeQL clean (the SQL builder is the area to watch: constant fragments only).
+
+#### 15.2.32 Contract points that needed a decision (recommendations built into this design)
+1. **NODATA**: AWS documents it as "no traffic on the ENI in the window"; the scope doc says to show NODATA and
+   SKIPDATA as missing data. Built: both are grey "missing data" bands (never zero, never red) with the AWS status named
+   in the tooltip, so the user sees which one it was.
+2. **Beyond-retention fields**: the scope doc lists account, VPC, subnet, ENI and ACCEPT / REJECT; today's summaries
+   also filter by region and source, so both stay available (removing them would take away today's filters).
+3. **Storage numbers**: this design's honest estimate for plain PostgreSQL at 72 h is ≈ 1.0–1.1 GB per 1M records/day
+   (six indexes; day partitions add up to one day before the drop) vs the scope doc's ≈ 0.8 GB example; Timescale
+   0.1–0.2 GB vs ≈ 0.1. The UI shows measured numbers once data exists.
+4. **Daily budget**: a global setting applied to each source (the scope doc's table), counted per UTC day; no per-source
+   override (not asked).
+5. **"Requests" side**: the scope doc fixes IN as requests for the heartbeat; for one conversation without a port the
+   lower port is the service (a toggle swaps it).
+6. **Red threshold** 80 % and minimum 10 request packets per bucket (settings): the walkthrough's 62 % is red, normal
+   timing noise between the two directions' windows (≈ ±2–5 %) is not; a single lost heartbeat of 60 (98 %) is not.
+7. **Saved filters** live in the account preferences (≤ 25, 1000 characters each) under the existing 32 KiB bound of
+   the preferences object; more would need a table (not in this release).
+8. **CloudWatch-style aliases** (`srcAddr`, `dstPort`, …) are accepted so "free text for CloudWatch users" works; the
+   chips show the canonical names.
+9. **Migration number** `0048` on the infrastructure line's `0047_credential_accounts` (renumbered from `0047` on
+   `0046`; the chain is confirmed at landing; nothing depends on the number).
+
+#### 15.2.33 Task breakdown (milestones A, B, C)
+Interfaces between the tracks: api.md § 1.10.0 search (frozen by this document), data-model DDL and settings, the
+pure-module signatures named above. Frontend starts in parallel on MSW handlers built from the api.md examples. Each
+milestone lands on `aws` only when green in full CI (both DB modes); the coordinator receives the SHA.
+
+**A — record store** (migration, ingest, settings, usage, Test estimate)
+- BACKEND A1: migration `0048_aws_flow_records` (data-model), `LINEAGE_MARKERS` entry, `raw_store` column in
+  models / `sources.py` / API (`FlowLogSourceIn.raw_store`, audit `raw_store_on|raw_store_off`).
+- BACKEND A2: `rawstore.py` (bootstrap / modes, partitions, policies, retention in the hourly loop, usage, `write`,
+  `ensure_partitions`, `estimate`, `row_bytes`), runtime wiring after the flows bootstrap, `rt.flow_records_mode`.
+- BACKEND A3: parser `keep_status` + `tcp_flags`; `rawrows.py`; `to_flow_records` exposing `counted_ids`; readers
+  collecting status records; commit integration with the savepoint and budget; stats `raw`; health reasons; dimension
+  retention change.
+- BACKEND A4: settings keys `aws_flowlogs_raw_*`, `…_test_estimate_pages` (+ `after_put` policies); Test estimate in
+  `testsrc.py`; `GET /api/flows/cloud/records/status`.
+- FRONTEND A5: types / endpoints (`FlowLogSource.raw_store`, `raw`, `estimate`, records status); source form toggle +
+  estimate; card "Records" column, warning chip, Record store line; Limits section keys; i18n `raw.*`.
+- QA A6: backend tests of the store / ingest / estimate / migration (§ 15.2.31); `102` E2E; upgrade job; OFF-is-today
+  unchanged.
+
+**B — search** (language, APIs, UI, saved filters, URL, CSV)
+- BACKEND B1: `filterlang.py`, `filtersql.py`, `filterresolve.py` with vectors (data-model); lookup methods `find`,
+  `by_name`, `enis_of` (infrastructure line's module: additive, reviewed by its owner; `NullLookup` → `[]`).
+- BACKEND B2: `search.py` guard; `GET /api/flows/cloud/filter`, `/records`, `/suggest`; `filter=` on talkers /
+  applications / conversations / series / breakdown with the basis rule; settings `…_search_*`, `…_filter_*`,
+  `…_suggest_*`.
+- BACKEND B3: `records.csv` and the `export.flow_records_csv` kind (+ estimate), audit `flow_records.export`,
+  settings `…_export_*`; preference `flows_saved_filters` in `services/preferences.py`.
+- FRONTEND B4: `lib/flowFilter.ts`, `FlowSearchBar` (chips, field list, autocomplete, text with error marking),
+  click / Alt-click / keyboard menu on every table value, Custom range, URL state (`q`, `range`, `since`, `until`,
+  `action`, `sym`, `scope`), Copy link, Saved filters menu, Export CSV choice, `FlowRecordsTable`, boundary and
+  "not searched" notices, Limits panel, i18n `search.*`, `records.*`, `limits.*`.
+- QA B5: filter / SQL / resolve / search / suggest / export tests incl. the allowlist property test and the timeout
+  test; `103` E2E; `100` rewritten to the bar with unchanged numbers.
+
+**C — requests vs replies** (series API, UI, 3343)
+- BACKEND C1: `rr.py` (SQL + pure post-processing: states, spans, SYN), `GET /api/flows/cloud/rr`, `FilterInfo.rr`,
+  settings `…_rr_*`.
+- FRONTEND C2: `FlowRequestsReplies` card (lines, red / missing / pending bands, SYN markers, orientation switch,
+  click → records with `sym=1`), i18n `rr.*`.
+- QA C3: the 3343 simulator scenario and `tcp_handshake`; `test_flowlogs_rr.py`; `104` E2E with screenshots; the
+  delivery screenshots page from the simulator (search + 3343, like the previous one); the owner's own-test
+  instructions in `docs/setup/aws-flow-logs.md` (en + he: turn storage on for one real source, search traffic you
+  know); release notes (`docs/dev/release-notes-1.10-flow-search.md` → `docs/release-notes-1.10.md`).
 
 ## 20. Release 1.10.0: poll robustness (owner item ש7)
 <a id="poll-robustness-1-10"></a>

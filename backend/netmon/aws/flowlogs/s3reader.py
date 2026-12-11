@@ -49,7 +49,13 @@ class ObjectDecoder:
     never the whole object in memory, the decompressed output capped)."""
 
     def __init__(
-        self, max_out: int, *, gzip: bool = True, source_id: int = 0, key: str = ""
+        self,
+        max_out: int,
+        *,
+        gzip: bool = True,
+        source_id: int = 0,
+        key: str = "",
+        keep_status: bool = False,
     ) -> None:
         self.max_out = max_out
         self.gzip = gzip
@@ -59,6 +65,8 @@ class ObjectDecoder:
         self.header: list[str] | None = None
         self.parser: Parser | None = None
         self.records: list[RawRecord] = []
+        self.status_records: list[RawRecord] = []  # [1.10.0 search] NODATA / SKIPDATA lines
+        self.keep_status = keep_status
         self.counts: Counter[str] = Counter()
         self.lines = 0
         self.unusable = False
@@ -107,7 +115,7 @@ class ObjectDecoder:
             self.header = parse_header(line)
             if flf.unusable(self.header):
                 self.unusable = True
-            self.parser = Parser(self.header)
+            self.parser = Parser(self.header, keep_status=self.keep_status)
             return
         if self.unusable:
             return
@@ -124,6 +132,10 @@ class ObjectDecoder:
                     self.lines + 1,
                     self.key,
                 )
+            return
+        if r.status is not None:  # counted exactly as before; kept for the record store only
+            self.counts[r.status] += 1
+            self.status_records.append(r)
             return
         self.records.append(r)
 
@@ -146,6 +158,7 @@ class ReadResult:
     obj: S3Object
     info: lay.KeyInfo
     records: list[RawRecord] = field(default_factory=list)
+    status_records: list[RawRecord] = field(default_factory=list)
     counts: Counter[str] = field(default_factory=Counter)
     header: list[str] | None = None
     error: str | None = None  # flowlog_object_reason of a failed read
@@ -154,10 +167,16 @@ class ReadResult:
 
 
 async def read_object(
-    api: S3Api, obj: S3Object, info: lay.KeyInfo, *, max_out: int, source_id: int
+    api: S3Api,
+    obj: S3Object,
+    info: lay.KeyInfo,
+    *,
+    max_out: int,
+    source_id: int,
+    keep_status: bool = False,
 ) -> ReadResult:
     res = ReadResult(obj, info)
-    dec = ObjectDecoder(max_out, source_id=source_id, key=obj.key)
+    dec = ObjectDecoder(max_out, source_id=source_id, key=obj.key, keep_status=keep_status)
     try:
         resp = await api.get_object(obj.key)
     except AssistantError as err:
@@ -185,11 +204,12 @@ async def read_object(
     if dec.unusable:
         res.error = "format_unusable"
         return res
-    for r in dec.records:
+    for r in (*dec.records, *dec.status_records):
         r.account = r.account or info.account
         r.region = r.region or info.region
         r.flow_log = info.flow_log_id
     res.records = dec.records
+    res.status_records = dec.status_records
     res.counts = dec.counts
     return res
 
@@ -302,11 +322,18 @@ class S3Poll:
                 pairs += [(a, r) for r in lay.regions_from_prefixes(base, pg.prefixes, hive)]
             if src.get("hourly") is None and pairs and layout:
                 a, r = pairs[0]
-                day = lay.partition_prefix(prefix, a, r, self.now, hive=hive, hourly=False)
-                pg = await self._page(day, delimiter="/")
-                if pg is not None:
+                # today's UTC day partition first, then yesterday's: right after midnight UTC
+                # today's is still empty while the newest objects sit in yesterday's
+                for back in (0, 1):
+                    t = self.now - timedelta(days=back)
+                    day = lay.partition_prefix(prefix, a, r, t, hive=hive, hourly=False)
+                    pg = await self._page(day, delimiter="/")
+                    if pg is None:
+                        break
                     h = lay.hourly_from_listing(day, pg.prefixes, [o.key for o in pg.objects])
-                    hourly = h if h is not None else hourly
+                    if h is not None:
+                        hourly = h
+                        break
             det.update(
                 layout=layout,
                 accounts=accounts,
@@ -527,10 +554,18 @@ class S3Poll:
             max(1, fls.num(cfg, "aws_flowlogs_max_concurrent_reads") // 2)
         )
         budget = int(src["max_records_per_poll"])
+        keep_status = bool(src.get("raw_store"))  # [1.10.0 search] read at poll start
 
         async def one(o: S3Object, info: lay.KeyInfo, prev: int | None) -> ReadResult:
             async with per_source, self.svc.read_slots():
-                r = await read_object(self.api, o, info, max_out=max_out, source_id=src["id"])
+                r = await read_object(
+                    self.api,
+                    o,
+                    info,
+                    max_out=max_out,
+                    source_id=src["id"],
+                    keep_status=keep_status,
+                )
                 r.prev_attempts = prev
                 return r
 
@@ -558,7 +593,7 @@ class S3Poll:
 
     async def _commit_reads(self, batch: list[ReadResult]) -> None:
         st, src, cfg = self.st, self.src, self.cfg
-        marks, records = [], []
+        marks, records, status_records = [], [], []
         delta: Counter[str] = Counter()
         retry_max = fls.num(cfg, "aws_flowlogs_retry_failed")
         for r in batch:
@@ -610,6 +645,7 @@ class S3Poll:
             delta["records"] += len(r.records)
             delta["bytes"] += sum(x.nbytes for x in r.records)
             records += r.records
+            status_records += r.status_records
             marks.append(
                 {
                     **base,
@@ -630,6 +666,7 @@ class S3Poll:
             flow_logs=flow_logs,
             single=None,
             now=self.now,
+            status_records=status_records,
         )
         delta.update(prep.counters)
         await self.svc.report_prep(self.src, prep.counters)
@@ -659,6 +696,7 @@ class S3Poll:
             return
         st.objects += delta["objects"]
         st.committed.update(delta)
+        await self.svc.report_raw(src, prep.raw_outcome)
 
     async def _commit(self, prep_records: list[RawRecord], marks: list[dict[str, Any]]) -> None:
         """Register rows without aggregates (`skipped`, `failed` before reading)."""

@@ -2,7 +2,7 @@
 // (docs/api.md § [infra-F0]). Paths and fields as the contract; nothing invented.
 import { api, buildUrl } from './client';
 import type { L10n } from './dashboards';
-import type { CredentialKind, CredentialMode, CredentialOrigin, Status } from './types';
+import type { CredentialKind, CredentialMode, CredentialOrigin, NetHint, Status } from './types';
 import type { VspherePreview, VsphereBindBody } from './infraVsphere';
 import type { StorageBindBody, StoragePreview } from './infraStorage';
 import type { WinrmBindBody, WinrmPreview } from './infraServers';
@@ -309,6 +309,9 @@ export type CollectionState = {
   error_l10n?: L10n | null;
   /** IT-X25 (additive): {en, he}; null / absent (older server) → `credential` */
   credential_l10n?: L10n | null;
+  /** [1.10.0] owner item 3 (additive): the plain cause of a connection failure + hints */
+  cause?: string | null;
+  hints?: NetHint[];
 };
 
 /** IT-X20: one item of `GET /api/bindings` (bindings by template, every visible device). */
@@ -563,6 +566,9 @@ export type HttpTestStep = {
   ok: boolean;
   detail: string;
   ms: number;
+  /** [1.10.0] owner item 3 (additive): the first failed step's connection-failure cause */
+  cause?: string | null;
+  hints?: NetHint[];
 };
 export type HttpApiTestTarget = { device_id: number } | { host: string };
 /** `port` (IT-X16) is optional; a server before IT-X16 neither takes nor echoes it. */

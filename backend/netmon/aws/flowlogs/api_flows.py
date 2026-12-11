@@ -40,6 +40,70 @@ async def _cfg(session: Any) -> dict[str, Any]:
     return await fls.load(session)
 
 
+# ---------------------------------------------------------------- [1.10.0 search] basis rule
+class Basis:
+    """A filter request: `records` → served from the record store; else the summaries with
+    `f` (the coarse parameters merged in). `res` / `info` describe the filter."""
+
+    def __init__(self, res: Any, cfg: dict[str, Any], f: dict[str, Any] | None) -> None:
+        self.res = res
+        self.cfg = cfg
+        self.f = f
+        self.records = f is None
+
+    def info(self) -> dict[str, Any]:
+        from netmon.aws.flowlogs import filterresolve as fr
+
+        return fr.info(self.res)
+
+
+async def _basis(
+    rt: Any,
+    session: Any,
+    f: dict[str, Any],
+    filter_: str | None,
+    exporter_id: int | None = None,
+    if_index: int | None = None,
+) -> Basis | None:
+    """None: no (or an empty) filter: today's answer, byte for byte."""
+    from netmon.aws.flowlogs import filterresolve as fr
+    from netmon.aws.flowlogs import search
+
+    if search.is_empty(filter_):
+        return None
+    search.refuse_legacy(f)
+    cfg = await _cfg(session)
+    res = await search.check(rt, session, filter_, cfg)
+    co = fr.coarse(res.ast)
+    if co is not None and "action" in co and f.get("action") not in (None, "all", co["action"]):
+        co = None  # the Action control and the expression disagree: the records answer
+    if co is not None:
+        return Basis(res, cfg, {**f, **co})
+    if exporter_id is not None or if_index is not None:
+        raise validation_error(
+            ["query", "filter"], "exporter_id / if_index cannot be combined with a records filter"
+        )
+    return Basis(res, cfg, None)
+
+
+def _window(rt: Any, b: Basis, since: str | None, until: str | None) -> Any:
+    from netmon.aws.flowlogs import search
+
+    rng = _range(rt, since, until)
+    return search.window(rt, b.cfg, rng.since, rng.until)
+
+
+def _act(f: dict[str, Any], default: str) -> str | None:
+    a = f.get("action") or default
+    return None if a == "all" else a
+
+
+def _with_info(out: dict[str, Any], b: Basis | None) -> dict[str, Any]:
+    if b is not None:
+        out["filter"] = b.info()
+    return out
+
+
 async def talkers(
     rt: Any,
     session: Any,
@@ -52,7 +116,25 @@ async def talkers(
     limit: int,
     side: str,
     group: str,
+    filter_: str | None = None,
 ) -> dict[str, Any]:
+    from netmon.aws.flowlogs import search
+
+    b = await _basis(rt, session, f, filter_, exporter_id, if_index)
+    if b is not None and b.records:
+        return await search.talkers(
+            rt,
+            session,
+            b.cfg,
+            b.res,
+            _window(rt, b, since, until),
+            action=_act(f, "accept"),
+            side=side,
+            limit=limit,
+            group=group,
+            direction=direction,
+        )
+    f = b.f if b is not None and b.f is not None else f
     sc = await _scope(session, f, exporter_id, if_index)
     rng = _range(rt, since, until, conv=sc.codes is not None)
     cfg = await _cfg(session)
@@ -71,7 +153,7 @@ async def talkers(
         cfg=cfg,
         names=names,
     )
-    return await flq.decorate(rt, session, out, sc, rng, names.state)
+    return _with_info(await flq.decorate(rt, session, out, sc, rng, names.state), b)
 
 
 async def applications(
@@ -85,7 +167,24 @@ async def applications(
     until: str | None,
     limit: int,
     services: Any,
+    filter_: str | None = None,
 ) -> dict[str, Any]:
+    from netmon.aws.flowlogs import search
+
+    b = await _basis(rt, session, f, filter_, exporter_id, if_index)
+    if b is not None and b.records:
+        return await search.applications(
+            rt,
+            session,
+            b.cfg,
+            b.res,
+            _window(rt, b, since, until),
+            action=_act(f, "accept"),
+            limit=limit,
+            services=services,
+            direction=direction,
+        )
+    f = b.f if b is not None and b.f is not None else f
     sc = await _scope(session, f, exporter_id, if_index)
     rng = _range(rt, since, until, conv=sc.codes is not None)
     out = await flq.top_applications(
@@ -98,8 +197,9 @@ async def applications(
         services=services,
         direction=direction,
     )
-    return await flq.decorate(
-        rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state
+    return _with_info(
+        await flq.decorate(rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state),
+        b,
     )
 
 
@@ -114,14 +214,32 @@ async def conversations(
     until: str | None,
     limit: int,
     services: Any,
+    filter_: str | None = None,
 ) -> dict[str, Any]:
+    from netmon.aws.flowlogs import search
+
+    b = await _basis(rt, session, f, filter_, exporter_id, if_index)
+    if b is not None and b.records:
+        return await search.conversations(
+            rt,
+            session,
+            b.cfg,
+            b.res,
+            _window(rt, b, since, until),
+            action=_act(f, "accept"),
+            limit=limit,
+            services=services,
+            direction=direction,
+        )
+    f = b.f if b is not None and b.f is not None else f
     sc = await _scope(session, f, exporter_id, if_index)
     rng = _range(rt, since, until, conv=True)
     out = await flq.top_conversations(
         session, rng, sc, limit=limit, services=services, direction=direction
     )
-    return await flq.decorate(
-        rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state
+    return _with_info(
+        await flq.decorate(rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state),
+        b,
     )
 
 
@@ -152,7 +270,24 @@ async def series(
     until: str | None,
     split: str,
     services: Any,
+    filter_: str | None = None,
 ) -> dict[str, Any]:
+    from netmon.aws.flowlogs import search
+
+    b = await _basis(rt, session, f, filter_, exporter_id, if_index)
+    if b is not None and b.records:
+        if split != "none":
+            raise validation_error(["query", "split"], "a records filter supports split=none only")
+        return await search.series(
+            rt,
+            session,
+            b.cfg,
+            b.res,
+            _window(rt, b, since, until),
+            action=_act(f, "accept"),
+            direction=direction,
+        )
+    f = b.f if b is not None and b.f is not None else f
     sc = await _scope(session, f, exporter_id, if_index)
     rng = _range(rt, since, until)
     out = await flq.series(
@@ -165,8 +300,9 @@ async def series(
         services=services,
         direction=direction,
     )
-    return await flq.decorate(
-        rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state
+    return _with_info(
+        await flq.decorate(rt, session, out, sc, rng, nm.names_for(rt, await _cfg(session)).state),
+        b,
     )
 
 
@@ -178,7 +314,23 @@ async def breakdown(
     since: str | None,
     until: str | None,
     limit: int,
+    filter_: str | None = None,
 ) -> dict[str, Any]:
+    from netmon.aws.flowlogs import search
+
+    b = await _basis(rt, session, f, filter_)
+    if b is not None and b.records:
+        return await search.breakdown(
+            rt,
+            session,
+            b.cfg,
+            b.res,
+            _window(rt, b, since, until),
+            action=_act(f, "all"),
+            by=by,
+            limit=limit,
+        )
+    f = b.f if b is not None and b.f is not None else f
     f = {**f, "action": f.get("action") or "all"}  # each row has accepted and rejected bytes
     sc = await _scope(session, f, None, None)
     rng = _range(rt, since, until)
@@ -186,7 +338,7 @@ async def breakdown(
     out = await flq.breakdown(
         session, rng, sc, by=by, limit=limit, mode=_mode(rt), now=rt.clock.now(), names=names
     )
-    return await flq.decorate(rt, session, out, sc, rng, names.state)
+    return _with_info(await flq.decorate(rt, session, out, sc, rng, names.state), b)
 
 
 async def status(rt: Any, session: Any, since: str | None, until: str | None) -> dict[str, Any]:
@@ -203,6 +355,54 @@ async def status(rt: Any, session: Any, since: str | None, until: str | None) ->
         else {"records_per_s": 0.0, "budget_per_s": 0, "sources": [], "degraded": []}
     )
     return {"names": names.state, **out}
+
+
+async def records_status(rt: Any, session: Any) -> dict[str, Any]:
+    """[1.10.0 search] `FlowRecordsStatus` (viewer): the store's mode, size and boundary, and
+    per source whether it stores records and its usage (no bucket / prefix / log group)."""
+    from datetime import timedelta
+
+    from netmon.aws.flowlogs import rawstore
+    from netmon.aws.flowlogs import sources as srcs
+
+    cfg = await _cfg(session)
+    now = rt.clock.now()
+    st = rawstore.state_of(rt)
+    u = st.usage or {}
+    ret_h = rawstore.retention_h(cfg)
+    boundary = now - timedelta(hours=ret_h)
+    rows = await srcs.list_rows(session)
+    share = rawstore.approx_bytes(rows, u.get("table_bytes"), cfg, now)
+    out = []
+    for r in rows:
+        usage = rawstore.usage_out(r.get("stats"), cfg, now, approx_bytes=share[r["id"]])
+        first = rawstore.parse_time(usage["first_stored_at"])
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "raw_store": bool(r.get("raw_store")),
+                "records_from": iso(max(first, boundary)) if first is not None else None,
+                "deleted": False,
+                "usage": usage,
+            }
+        )
+    hyper = st.mode == "hypertable"
+    oldest = u.get("oldest_record_at")
+    return {
+        "mode": st.mode,
+        "retention_h": ret_h,
+        "compress_after_h": (
+            fls.num(cfg, "aws_flowlogs_raw_compress_after_hours") if hyper else None
+        ),
+        "compression": st.compression if hyper else None,
+        "table_bytes": u.get("table_bytes"),
+        "uncompressed_bytes": u.get("uncompressed_bytes"),
+        "measured_row_bytes": rawstore.measured_row_bytes(u),
+        "oldest_record_at": iso(oldest) if oldest is not None else None,
+        "boundary": iso(boundary),
+        "sources": out,
+    }
 
 
 async def entities(

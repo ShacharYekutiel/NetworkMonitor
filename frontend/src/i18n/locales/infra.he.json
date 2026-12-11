@@ -3146,5 +3146,81 @@
       "username": "יש להזין שם משתמש (עד 256 תווים).",
       "password": "יש להזין סיסמה (עד 1024 תווים)."
     }
+  },
+  "find2": {
+    "title": "בכל המערכת",
+    "help": "מוצא גם התקנים, מכונות וירטואליות, שרתי Windows ומשאבי AWS לפי כתובת IP או לפי שם.",
+    "devices": "התקנים",
+    "vsphere": "מכונות וירטואליות ושרתי ESXi",
+    "cloud": "AWS",
+    "windowsServer": "שרת Windows",
+    "type": {
+      "vm": "VM",
+      "host": "שרת ESXi"
+    },
+    "via": "דרך {{name}}",
+    "aws": "AWS",
+    "deleted": "נמחק",
+    "openCloud": "פתיחה במפת הענן",
+    "none": "שום דבר נוסף במערכת לא מתאים.",
+    "truncated": "(רק התוצאות הראשונות: כדאי לצמצם את החיפוש)"
+  },
+  "connHealth": {
+    "menu": "בריאות החיבורים",
+    "title": "בריאות החיבורים",
+    "subtitle": "מצב כל חיבור ש-NetworkMonitor מחזיק החוצה. קריאה בלבד: שום דבר לא נבדק מכאן.",
+    "summary": {
+      "ok": "תקין",
+      "failing": "נכשל",
+      "paused": "מושהה",
+      "disabled": "כבוי",
+      "unknown": "לא נבדק"
+    },
+    "health": {
+      "ok": "תקין",
+      "failing": "נכשל",
+      "paused": "מושהה",
+      "disabled": "כבוי",
+      "unknown": "עדיין לא נבדק"
+    },
+    "aws": "חיבורי AWS",
+    "accounts": "חשבונות מלאי AWS",
+    "infra": "איסוף תשתית",
+    "paused": "פרטי התחברות מושהים",
+    "col": {
+      "name": "שם",
+      "state": "מצב",
+      "lastTest": "Test אחרון",
+      "lastSuccess": "הצלחה אחרונה",
+      "lastAttempt": "ניסיון אחרון",
+      "error": "שגיאה",
+      "credential": "פרטי התחברות",
+      "certificate": "תעודה",
+      "source": "מקור",
+      "device": "התקן",
+      "until": "מושהה עד",
+      "targets": "יעדים שנכשלו",
+      "lastRefresh": "רענון אחרון",
+      "passwordExpiry": "תוקף הסיסמה"
+    },
+    "certDays_one": "פג בעוד יום",
+    "certDays_other": "פג בעוד {{count}} ימים",
+    "certExpired": "פג",
+    "noCert": "—",
+    "manual": "ידני",
+    "authFailures_one": "התחברות אחת נכשלה",
+    "authFailures_other": "{{count}} התחברויות נכשלו",
+    "none": "עדיין אין מה להציג.",
+    "passwordUnknown": "תוקף הסיסמה אינו ידוע ל-NetworkMonitor.",
+    "source": {
+      "http": "ממשק HTTP",
+      "vsphere": "שרתי vCenter / ESXi",
+      "storage_api": "אחסון (NetApp)",
+      "winrm": "שרתי Windows (WinRM)",
+      "db": "מסד נתונים SQL Server",
+      "ldap": "ספריית LDAP",
+      "psrp": "PowerShell של Exchange"
+    },
+    "unknown": "לא ידוע"
   }
 }

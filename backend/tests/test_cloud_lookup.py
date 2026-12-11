@@ -134,3 +134,87 @@ def test_ip_entries_and_norm():
         "ipv6",
     ) in kinds
     assert norm_ip(" 10.0.0.1 ") == "10.0.0.1" and norm_ip("x") is None
+
+
+# ---------------------------------------------------------------- [1.10.0 search] named refs
+SEARCH_ROWS = [
+    *ROWS,
+    Res(
+        None,
+        A,
+        "eu-west-1",
+        "instance",
+        "i-2",
+        "subnet-1",
+        "vpc-1",
+        "web-2",
+        "running",
+        {"private_ips": ["10.0.1.12"], "eni_ids": ["eni-w2"]},
+    ),  # fmt: skip
+    Res(None, A, "eu-west-1", "instance", "i-3", "subnet-1", "vpc-1", "WEB-1", "running", {}),
+    Res(
+        None,
+        A,
+        "eu-west-1",
+        "subnet",
+        "subnet-1",
+        "vpc-1",
+        "vpc-1",
+        "web-a",
+        "available",
+        {"cidr": "10.0.1.0/24"},
+    ),  # fmt: skip
+    Res(None, A, "eu-west-1", "instance", "i-9", "subnet-1", "vpc-1", "w%b_1", "running", {}),
+]
+
+
+async def test_null_lookup_search_methods_are_empty():
+    n = NullLookup()
+    assert await n.find(["instance"], "web", 10) == []
+    assert await n.by_name("instance", "web-1") == []
+    assert await n.enis_of(["i-1"]) == {}
+
+
+async def test_find_prefix_names_ids_kinds_and_limit():
+    lk = MemoryLookup(SEARCH_ROWS, account_names={A: "Prod account"})
+    got = await lk.find(["instance", "subnet"], "web", 10)
+    assert [(r.kind, r.id, r.name) for r in got] == [
+        ("instance", "i-1", "web-1"),
+        ("instance", "i-3", "WEB-1"),
+        ("instance", "i-2", "web-2"),
+        ("subnet", "subnet-1", "web-a"),
+    ]
+    web2 = next(r for r in got if r.id == "i-2")
+    assert web2.detail == "10.0.1.12 · subnet web-a · eu-west-1"
+    assert (web2.account_id, web2.region, web2.vpc_id, web2.subnet_id) == (
+        A,
+        "eu-west-1",
+        "vpc-1",
+        "subnet-1",
+    )
+    sub = next(r for r in got if r.kind == "subnet")
+    assert sub.detail == "10.0.1.0/24 · vpc prod · eu-west-1" and sub.subnet_id == "subnet-1"
+    assert len(await lk.find(["instance"], "web", 1)) == 1
+    assert [r.id for r in await lk.find(["instance"], "I-", 10)] == ["i-9", "i-1", "i-3", "i-2"]
+    assert await lk.find(["vpc"], "web", 10) == []
+    acct = await lk.find(["account"], "prod", 5)
+    assert [(r.kind, r.id, r.name) for r in acct] == [("account", A, "Prod account")]
+    # wildcard characters are plain text
+    assert [r.id for r in await lk.find(["instance"], "w%", 5)] == ["i-9"]
+    assert await lk.find(["instance"], "w_b", 5) == []
+    assert (await lk.find(["instance"], "web-2", 1))[0].as_dict()["detail"].startswith("10.0.1.12")
+
+
+async def test_by_name_case_insensitive_all_matches():
+    lk = MemoryLookup(SEARCH_ROWS, deleted={"i-3": datetime(2026, 12, 1, tzinfo=UTC)})
+    got = await lk.by_name("instance", "web-1")
+    assert [(r.id, r.name) for r in got] == [("i-1", "web-1"), ("i-3", "WEB-1")]  # live first
+    assert await lk.by_name("instance", "nope") == []
+    assert [r.id for r in await lk.by_name("subnet", "WEB-A")] == ["subnet-1"]
+    lk = MemoryLookup(SEARCH_ROWS, account_names={A: "Prod account"})
+    assert [r.id for r in await lk.by_name("account", "prod account")] == [A]
+
+
+async def test_enis_of():
+    lk = MemoryLookup(SEARCH_ROWS)
+    assert await lk.enis_of(["i-1", "i-2", "i-none"]) == {"i-1": ["eni-web"], "i-2": ["eni-w2"]}

@@ -348,6 +348,23 @@ async def top_talkers(
         )
     ).all()
     cks = sorted({e["cloud_key"] for e in sc.exporters.values()})
+    items = await talker_items(session, rows, cks, group=group, cfg=cfg, names=names, limit=limit)
+    return fq._top_out(rng, total, items)
+
+
+async def talker_items(
+    session: Any,
+    rows: Any,
+    cks: list[str],
+    *,
+    group: str,
+    cfg: dict[str, Any],
+    names: Any,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """The talker items of `(ip, b, p, f)` rows: grouped (`ip` / `cidr` / `eni` / `subnet` /
+    `vpc`), the top `limit`, with host names and inventory names ([1.10.0 search]: shared by
+    the summaries and the records basis)."""
     ips = [r.ip for r in rows]
     ainfo = await _addr_info(session, cks, ips)
     groups: dict[str, dict[str, Any]] = {}
@@ -418,7 +435,7 @@ async def top_talkers(
                 "flows": g["flows"],
             }
         )
-    return fq._top_out(rng, total, items)
+    return items
 
 
 # ---------------------------------------------------------------- applications / conversations
@@ -542,9 +559,20 @@ async def top_conversations(
         )
         items.append(
             {
+                # unique per row: the exporter is part of the GROUP BY (two VPCs can share an
+                # if_index and a 5-tuple); opaque to the client
                 "key": "|".join(
                     str(x)
-                    for x in (r.in_if, r.out_if, r.src, r.dst, r.protocol, r.src_port, r.dst_port)
+                    for x in (
+                        r.exporter_id,
+                        r.in_if,
+                        r.out_if,
+                        r.src,
+                        r.dst,
+                        r.protocol,
+                        r.src_port,
+                        r.dst_port,
+                    )
                 ),
                 "label": f"{r.src} → {r.dst} {svc}",
                 "src_ip": r.src,
@@ -786,6 +814,14 @@ async def breakdown(
         if by == "source":
             for k, a in acc.items():
                 a["_label"] = srcnames.get(int(k)) or "(deleted source)"
+    return await breakdown_out(session, rng, by=by, acc=acc, limit=limit, names=names)
+
+
+async def breakdown_out(
+    session: Any, rng: fq.Range, *, by: str, acc: dict[str, dict[str, Any]], limit: int, names: Any
+) -> dict[str, Any]:
+    """The breakdown answer of per-key sums ([1.10.0 search]: shared by the summaries and the
+    records basis)."""
     total = sum(a["accept_bytes"] + a["reject_bytes"] for a in acc.values())
     ordered = sorted(
         acc.items(), key=lambda kv: (-(kv[1]["accept_bytes"] + kv[1]["reject_bytes"]), kv[0])
