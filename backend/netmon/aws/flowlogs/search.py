@@ -17,8 +17,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import contextvars
 import hashlib
 import json
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -113,6 +115,17 @@ def refuse_legacy(f: dict[str, Any]) -> None:
 
 
 # ================================================================ the guard
+# [ש6 flows] a deadline (time.monotonic()) for the guards opened in this context: each guard's
+# statement timeout and slot wait are at most the time left until it. The assistant's tools set
+# it to their own deadline minus a margin, so the database ends a long query first
+# (`search_timeout`, slot and connection released) before the tool's timeout would cancel it.
+# None (the default: every page / API request) = the setting alone, unchanged.
+DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "flow_search_deadline", default=None
+)
+MIN_TIMEOUT_MS = 100  # a guard opened at (or past) the deadline still gets a short try
+
+
 def _slots(rt: Any, n: int) -> asyncio.Semaphore:
     cur = getattr(rt, "flow_search_slots", None)
     if cur is None or cur[0] != n:
@@ -135,6 +148,10 @@ async def guard(rt: Any, cfg: dict[str, Any], *, suggest: bool = False) -> Async
     """A read-only session with a local statement timeout, under the concurrency limit."""
     setting = "aws_flowlogs_suggest_timeout_ms" if suggest else "aws_flowlogs_search_timeout_ms"
     ms = fls.num(cfg, setting)
+    deadline = DEADLINE.get()
+    if deadline is not None:
+        left = int((deadline - time.monotonic()) * 1000)
+        ms = min(ms, max(MIN_TIMEOUT_MS, left))
     sem = _slots(rt, fls.num(cfg, "aws_flowlogs_search_concurrency"))
     try:
         await asyncio.wait_for(sem.acquire(), ms / 1000)

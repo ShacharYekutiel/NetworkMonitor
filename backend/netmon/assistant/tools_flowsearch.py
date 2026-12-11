@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import functools
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -44,6 +45,9 @@ WINDOWS_MAX = 25
 # the argument's own bound; the parser applies `aws_flowlogs_filter_max_chars` (default 2000)
 FILTER_ARG_MAX = 10_000
 RESOLVED_IDS_MAX = 20
+# the search guard's statement timeout ends this long before the tool's own timeout, so the
+# database ends a long query (`search_timeout` naming the setting, slot released) first
+GUARD_MARGIN_S = 1.0
 LEGACY = ("account_id", "region", "vpc_id", "subnet_id", "eni_id", "source_id")
 UNTRUSTED = ("name", "hostname", "label", "labels", "detail", "source_name", "src_name", "dst_name")
 NO_RR_DEVICE = (
@@ -94,6 +98,27 @@ async def _require_scope(ctx: ToolCtx, scope: str) -> None:
         )
 
 
+# ---------------------------------------------------------------- the time budget
+def budgeted(handler: Any) -> Any:
+    """Run `handler` with the search guard's deadline at the tool's deadline minus
+    `GUARD_MARGIN_S` (each guard: statement timeout = min(aws_flowlogs_search_timeout_ms, the time
+    left)). The page path never sets it."""
+
+    @functools.wraps(handler)
+    async def run(ctx: ToolCtx, a: Any) -> ToolOutput:
+        from netmon.aws.flowlogs import search
+
+        if ctx.deadline is None:
+            return await handler(ctx, a)
+        token = search.DEADLINE.set(ctx.deadline - GUARD_MARGIN_S)
+        try:
+            return await handler(ctx, a)
+        finally:
+            search.DEADLINE.reset(token)
+
+    return run
+
+
 # ---------------------------------------------------------------- errors
 def _tool_error(exc: Any) -> ToolError:
     """An ApiError of the search functions -> the tool's error (codes of tools.ERRORS)."""
@@ -101,8 +126,11 @@ def _tool_error(exc: Any) -> ToolError:
     msg = str(getattr(exc, "message", "") or exc)
     details = getattr(exc, "details", None) or []
     if code in ("search_timeout", "search_busy"):
-        # the guard: a cancelled statement or no free slot; the detail names the setting
-        return ToolError("timeout", f"{code}: {msg}")
+        # the guard: a cancelled statement or no free slot; the detail names the setting (and
+        # the assistant's limit when that was the shorter one)
+        ms = details[0].get("timeout_ms") if details and isinstance(details[0], dict) else None
+        extra = f" (timeout_ms {ms}, at most the assistant tool's time left)" if ms else ""
+        return ToolError("timeout", f"{code}: {msg}{extra}")
     if code == "filter_invalid":
         first = details[0] if details and isinstance(details[0], dict) else {}
         where = f" at [{first.get('start')}, {first.get('end')})" if first else ""
@@ -766,7 +794,7 @@ register(
         "`dst_port IN (22, 3389) AND action = reject`, `exporter = core-sw AND out_if = Gi0/3`. "
         "On an invalid filter use flow_filter_check.",
         FlowSearchArgs,
-        flow_search,
+        budgeted(flow_search),
         gate=_gate_search,
         untrusted=UNTRUSTED + ("src_hostname", "dst_hostname"),
         source_key="flows",
@@ -781,7 +809,7 @@ register(
         "SYN-ACK when the records carry TCP flags. Cloud scope only; on-prem flows have none. "
         "Default range the last hour.",
         FlowRrArgs,
-        flow_requests_replies,
+        budgeted(flow_requests_replies),
         gate=_gate_rr,
         untrusted=UNTRUSTED,
         source_key="flows",
@@ -795,7 +823,7 @@ register(
         "ambiguous names with their candidates, the resolved names, whether the summaries or the "
         "records answer it, and whether requests vs replies are available for it.",
         FlowFilterArgs,
-        flow_filter_check,
+        budgeted(flow_filter_check),
         gate=_gate_search,
         untrusted=UNTRUSTED,
         source_key="flows",

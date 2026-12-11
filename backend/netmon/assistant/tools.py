@@ -102,6 +102,8 @@ class ToolCtx:
     purpose: str
     gate: GateInfo
     kb_sources: dict[str, str] = field(default_factory=dict)  # kb/<n> -> url (per message)
+    # [ש6 flows] time.monotonic() at which run_tool cancels this call (None: no limit known)
+    deadline: float | None = None
 
 
 Handler = Callable[[ToolCtx, Any], Awaitable[ToolOutput]]
@@ -588,6 +590,7 @@ async def run_tool(
                     purpose=gate.purpose,
                     gate=gate,
                     kb_sources=kb_sources if kb_sources is not None else {},
+                    deadline=t0 + timeout_s,
                 )
                 return await tool.handler(ctx, real)
             finally:

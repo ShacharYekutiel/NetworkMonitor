@@ -7066,7 +7066,12 @@ the order of every earlier tool is unchanged). They call the Flows page's own fu
   answers (no or a coarse filter), which the page serves outside the guard, run **inside** the guard here, so an
   assistant question never adds unguarded database load. A cancelled statement → `timeout` with detail
   `search_timeout: …` (names the setting), no free slot → `timeout` with detail `search_busy: …` (the tool error codes
-  of § 14.4 are unchanged). Filter limits are the `aws_flowlogs_filter_*` settings (the argument itself is bounded at
+  of § 14.4 are unchanged). **The tool's time budget:** a tool runs with `search.DEADLINE` (a context variable) set to
+  its own deadline (run_tool's 10 s) minus `GUARD_MARGIN_S` (1 s); each guard it opens takes statement timeout and slot
+  wait = min(`aws_flowlogs_search_timeout_ms`, the time left, at least 100 ms). So the database ends a long statement
+  before the tool would cancel it: the answer is `search_timeout` naming the setting, and the slot and the connection
+  are released at once (a statement cancelled only on the client could run on to the setting's 15 s while holding
+  both). The page path never sets the deadline (unchanged). Filter limits are the `aws_flowlogs_filter_*` settings (the argument itself is bounded at
   10,000 characters; the parser applies `aws_flowlogs_filter_max_chars`). Ranges: as the page — conversations ≤ 24 h
   (summaries), otherwise ≤ 31 days, records only inside the retention; requests vs replies ≤ 31 days, buckets per
   `aws_flowlogs_rr_max_points`. Row caps (no new setting): ≤ 25 items (`flow_top`'s cap, the assistant's existing flow

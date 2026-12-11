@@ -431,3 +431,59 @@ def test_labels_he_en() -> None:
     assert tables.tool_label("flow_search", "en") == "Flow search"
     assert tables.header_label("received", "he") == "בקשות (מנות)"
     assert tables.header_label("syn_unanswered", "en") == "SYN without SYN-ACK"
+
+
+@requires_db
+async def test_the_database_ends_the_query_before_the_tool_budget(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting (60 s) above the tool's budget (3 s): the guard's statement timeout is the
+    time left minus the margin, so the database ends the statement (`search_timeout` naming the
+    setting), the slot and the connection are released, and the page path is unchanged."""
+    import time
+
+    from sqlalchemy import text
+
+    sid = await _source(rt, admin)
+    _scenario(rt, fl_env["mock"], "heartbeat_3343", minutes=5, red_at=1, red_replies=[0])
+    assert (await poll(rt, sid))["ok"]
+    r = await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 60_000,
+                                               "aws_flowlogs_search_concurrency": 1})  # fmt: skip
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr(rr, "EPOCH", "(SELECT TIMESTAMPTZ '2000-01-01' FROM pg_sleep(30))")
+    args = {"filter": "port = 3343"}
+    t0 = time.monotonic()
+    res = await call(rt, "flow_requests_replies", args, g=g(**CLOUD), timeout_s=3.0)
+    took = time.monotonic() - t0
+    assert res.error == "timeout", res.envelope
+    detail = res.envelope["detail"]
+    assert detail.startswith("search_timeout:") and "aws_flowlogs_search_timeout_ms" in detail
+    assert took < 3.0  # the database answered first, not the tool's own timeout
+    # the statement is gone from the server and the one slot is free again
+    async with rt.sessionmaker() as s:
+        running = (
+            await s.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
+                    "AND query LIKE '%pg_sleep(30)%' AND pid <> pg_backend_pid()"
+                )
+            )
+        ).scalar()
+    assert running == 0
+    assert search.DEADLINE.get() is None  # reset after the call
+    res = await call(rt, "flow_search", {"scope": "cloud", "filter": "port = 3343"},
+                     g=g(**CLOUD), timeout_s=3.0)  # fmt: skip
+    assert res.ok, res.envelope  # not search_busy
+    # the page path: no deadline, the setting alone (60 s)
+    async with rt.sessionmaker() as s:
+        cfg = await fls.load(s)
+    async with search.guard(rt, cfg) as s:
+        assert (await s.execute(text("SHOW statement_timeout"))).scalar() == "1min"
+    # a tool's guard: the time left minus the margin
+    search_deadline = search.DEADLINE.set(time.monotonic() + 2.0)
+    try:
+        async with search.guard(rt, cfg) as s:
+            got = (await s.execute(text("SHOW statement_timeout"))).scalar()
+    finally:
+        search.DEADLINE.reset(search_deadline)
+    assert got.endswith("ms") and 1000 < int(got[:-2]) <= 2000
