@@ -105,7 +105,7 @@ TABLES = (
     "connection_profile_assignments, connection_profiles, "
     "credential_accounts, "  # [idea-S9] shared credential accounts
     "aws_connections, "  # [4] PR 4-0a (1.10.0)
-    "infra_credential_backoff, "  # [1.10] credential pauses (connection-health tests write it)
+    "infra_credential_backoff, "  # a test leaving a backoff row broke a later one in another order
     # [1.10] the AWS inventory (a test leaving rows broke the next one in another order)
     "aws_ip_index, aws_resource_changes, aws_resources, aws_accounts, "
     # [1.10.0] part 2: VPC flow logs
