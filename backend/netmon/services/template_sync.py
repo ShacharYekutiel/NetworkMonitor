@@ -1,0 +1,461 @@
+"""[idea-S5] Keep a device template in sync after it was applied.
+
+A device template's `snmp_table` entries (disks, power supplies, fans, temperatures, ...) create one
+sensor per row when the template is applied; a row that appears later was never monitored and a
+row that disappeared stayed a sensor stuck in `down`. With "keep in sync" ON for a (device,
+template), a periodic read-only plan (`templates.apply.plan_table_rows`: SNMP gets / walks only)
+is compared with the device's sensors:
+
+- **new**: a row present now, never seen by this sync, without a sensor and not ignored by the
+  user -> a sensor is created exactly as the template would create it (`origin = template:<id>`)
+  and marked "new" (`state.template_sync_new`) until the user acknowledges it. At most
+  `template_sync_max_new` per sync (a setting; 0 = no limit); the rest are listed as capped.
+- **missing**: a template sensor whose row is gone -> paused with the message "No longer present
+  on the device" (`state.template_sync_missing`), never deleted; the user removes it or it comes
+  back by itself when the row reappears (only a sensor this sync paused is resumed).
+- A sensor the user deleted is never re-added (its key stays in `known`); a row the user excluded
+  (`ignored`) is never added.
+- Flood protection: a sensor is "gone" only when its table was walked in full and the walk did
+  not answer its row at all. A row the walk answered but the template does not select now (value
+  0 with `skip_zero`, dropped by `filters`, past `max`) is "present, not selected": never created
+  by the sync, never paused. A table that fails, times out, is skipped by a `when`, is cut at the
+  row ceiling or answers no rows at all is a collection failure, not "every row missing".
+- One `infra_sync` event per sync when it changed at least `template_sync_event_min` sensors,
+  never one event per sensor (the pause / resume write no status-change event of their own);
+  every automatic change is audited with actor `system`.
+
+With sync OFF (the default; no row) the device is exactly as before: nothing is read or written.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select, text
+
+from netmon.models import Device, DeviceTemplateSync, Sensor
+
+log = logging.getLogger("netmon.template_sync")
+
+NEW_FLAG = "template_sync_new"
+MISSING_FLAG = "template_sync_missing"
+MISSING_MESSAGE = "No longer present on the device"
+BACK_MESSAGE = "Present on the device again"
+TICK_S = 60.0
+
+
+def key_json(key: Sequence[Any]) -> list[Any]:
+    return [x for x in key]
+
+
+def key_of(value: Any) -> tuple[Any, ...]:
+    return tuple(value) if isinstance(value, list | tuple) else (value,)
+
+
+def origin(template_id: str) -> str:
+    return f"template:{template_id}"
+
+
+@dataclass
+class Diff:
+    present: int = 0
+    new: list[Any] = field(default_factory=list)  # TableRow, to create
+    capped: list[Any] = field(default_factory=list)  # TableRow past the cap
+    missing: list[Sensor] = field(default_factory=list)  # to pause
+    back: list[Sensor] = field(default_factory=list)  # paused by the sync, present again
+    failed: list[str] = field(default_factory=list)  # columns not evaluated (or no rows)
+    partial: list[str] = field(default_factory=list)  # columns read in part
+    truncated: list[str] = field(default_factory=list)
+    known_now: set[tuple[Any, ...]] = field(default_factory=set)
+
+    def changes(self) -> int:
+        return len(self.new) + len(self.missing) + len(self.back)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "present": self.present,
+            "new": [{"name": r.name, "key": key_json(r.key)} for r in self.new],
+            "capped": [{"name": r.name, "key": key_json(r.key)} for r in self.capped],
+            "missing": [{"sensor_id": s.id, "name": s.name} for s in self.missing],
+            "back": [{"sensor_id": s.id, "name": s.name} for s in self.back],
+            "failed_entries": list(self.failed),
+            "partial_entries": list(self.partial),
+            "truncated_tables": list(self.truncated),
+        }
+
+
+def row_of(oid: str, columns: Iterable[str]) -> tuple[str, str] | None:
+    """(column, row suffix) of a sensor's oid under the longest of `columns`, else None."""
+    oid = oid.strip(".")
+    best = max((c for c in columns if oid.startswith(c + ".")), key=len, default=None)
+    return None if best is None else (best, oid[len(best) + 1 :])
+
+
+def diff(
+    plan: Any,
+    sensors: Iterable[Sensor],
+    template_id: str,
+    known: set[tuple[Any, ...]],
+    ignored: set[tuple[Any, ...]],
+    max_new: int,
+) -> Diff:
+    """Pure: the plan (`TablePlan`) against the device's sensors."""
+    from netmon.templates.apply import identity
+
+    out = Diff(present=len(plan.rows), truncated=list(plan.truncated))
+    out.failed = sorted(i for i, st in plan.entries.items() if st in ("failed", "empty"))
+    out.partial = sorted(i for i, st in plan.entries.items() if st == "partial")
+    by_key: dict[tuple[Any, ...], Sensor] = {}
+    for s in sensors:
+        k = identity(s.type, s.config or {})
+        if k is not None:
+            by_key.setdefault(k, s)
+    for r in plan.rows:
+        out.known_now.add(r.key)
+        if r.key in by_key or r.key in known or r.key in ignored:
+            continue
+        if max_new and len(out.new) >= max_new:
+            out.capped.append(r)
+        else:
+            out.new.append(r)
+    mine = origin(template_id)
+    for s in by_key.values():
+        if s.origin != mine or s.type != "snmp_custom":
+            continue
+        at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
+        if at is None:
+            continue  # its table was not read in full: never called missing, never resumed
+        flagged = bool((s.state or {}).get(MISSING_FLAG))
+        if at[1] in plan.present[at[0]]:  # the walk answered its row (selected or not)
+            if flagged:
+                out.back.append(s)
+        elif not flagged and s.enabled:
+            out.missing.append(s)
+    return out
+
+
+async def _plan(rt: Any, device_id: int, template_id: str) -> Any:
+    from netmon.api.errors import ApiError
+    from netmon.templates import registry
+    from netmon.templates.apply import plan_table_rows
+
+    template = registry.current().by_id.get(template_id)
+    if template is None:
+        raise ApiError(404, "not_found", "Template not found")
+    if not any(e["kind"] == "snmp_table" for e in template["entries"]):
+        raise ApiError(
+            422,
+            "nothing_to_sync",
+            "This template has no table to keep in sync",
+            [{"loc": ["path", "template_id"], "msg": "no snmp_table entry"}],
+        )
+    return template, await plan_table_rows(rt, device_id, template)
+
+
+async def _sensors(session: Any, device_id: int) -> list[Sensor]:
+    return list(
+        (await session.execute(select(Sensor).where(Sensor.device_id == device_id))).scalars().all()
+    )
+
+
+async def _setting(session: Any, key: str) -> int:
+    from netmon.services import settings as settings_svc
+
+    return int(await settings_svc.get(session, key))
+
+
+async def preview(rt: Any, device_id: int, template_id: str) -> dict[str, Any]:
+    """What the next sync would do now (nothing is written)."""
+    _template, plan = await _plan(rt, device_id, template_id)
+    async with rt.sessionmaker() as session:
+        row = await session.get(DeviceTemplateSync, (device_id, template_id))
+        known = {key_of(k) for k in (row.known if row else [])}
+        ignored = {key_of(k) for k in (row.ignored if row else [])}
+        max_new = await _setting(session, "template_sync_max_new")
+        d = diff(plan, await _sensors(session, device_id), template_id, known, ignored, max_new)
+    return {"device_id": device_id, "template_id": template_id, **d.summary()}
+
+
+def _new_sensor(device: Device, r: Any, template_id: str, sort: int, interval: int) -> Sensor:
+    from netmon.services.sensors import build_channels
+
+    return Sensor(
+        device_id=device.id,
+        impact="critical",
+        name=r.name,
+        type=r.type,
+        config=r.config,
+        interval_s=int(r.interval_s or interval),
+        enabled=True,
+        status="unknown" if device.enabled else "paused",
+        status_message="",
+        state={NEW_FLAG: True},
+        sort_order=sort,
+        channels=build_channels(r.type, r.overrides, r.config),
+        origin=origin(template_id),
+    )
+
+
+async def run(rt: Any, device_id: int, template_id: str, *, first: bool = False) -> dict[str, Any]:
+    """One sync of (device, template). `first`: the sync that turns it on (the preview the user
+    accepted): it adds the rows shown there and records every row as known. Serialized with
+    apply-template / discovery import on the device (`device_lock`) only for the
+    compare-and-write: the SNMP plan (up to the walk budget) is read before the lock, and the
+    sensors are re-read under it, so an apply or import never waits for a walk."""
+    from netmon.templates.apply import device_lock
+
+    _template, plan = await _plan(rt, device_id, template_id)
+    async with device_lock(device_id):
+        return await _write(rt, device_id, template_id, plan, first=first)
+
+
+async def _write(
+    rt: Any, device_id: int, template_id: str, plan: Any, *, first: bool
+) -> dict[str, Any]:
+    from netmon.services import audit
+    from netmon.services import events as events_svc
+
+    now = datetime.now(UTC)
+    created: list[Sensor] = []
+    paused: list[int] = []
+    resumed: list[int] = []
+    events: list[Any] = []
+    async with rt.sessionmaker() as session:
+        from netmon.services.sensors import lock_device_roots
+
+        device = await session.get(Device, device_id)
+        if device is None:
+            from netmon.api.errors import not_found
+
+            raise not_found("Device")
+        await lock_device_roots(session, [device_id])
+        row = await session.get(DeviceTemplateSync, (device_id, template_id), with_for_update=True)
+        if row is None:
+            row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
+                                     ignored=[], enabled=False)  # fmt: skip
+            session.add(row)
+        known = {key_of(k) for k in row.known or []}
+        ignored = {key_of(k) for k in row.ignored or []}
+        max_new = await _setting(session, "template_sync_max_new")
+        sensors = await _sensors(session, device_id)
+        d = diff(plan, sensors, template_id, known, ignored, max_new)
+        sort = max((s.sort_order for s in sensors), default=-1) + 1
+        interval = await _setting(session, "default_interval_s")
+        for r in d.new:
+            s = _new_sensor(device, r, template_id, sort, interval)
+            sort += 1
+            session.add(s)
+            created.append(s)
+        for s in d.missing:
+            s.enabled = False
+            s.status = "paused"
+            s.status_message = MISSING_MESSAGE
+            s.state = {**(s.state or {}), MISSING_FLAG: now.isoformat()}
+            paused.append(s.id)
+        for s in d.back:
+            state = dict(s.state or {})
+            state.pop(MISSING_FLAG, None)
+            s.state = state
+            s.enabled = True
+            s.status = "unknown" if device.enabled else "paused"
+            s.status_message = BACK_MESSAGE
+            resumed.append(s.id)
+        # known: every row seen now and every sensor created (a sensor the user deletes later
+        # is never re-added); capped rows stay unknown so a later sync (or a raised cap) adds them
+        added_keys = {r.key for r in d.new}
+        capped_keys = {r.key for r in d.capped}
+        known |= (d.known_now - capped_keys) | added_keys
+        row.known = [key_json(k) for k in sorted(known, key=repr)]
+        row.last_sync_at = now
+        summary = d.summary()
+        row.last_result = {
+            "at": now.isoformat(),
+            "added": len(created),
+            "missing": len(paused),
+            "back": len(resumed),
+            "capped": len(d.capped),
+            "present": d.present,
+            "failed_entries": summary["failed_entries"],
+            "truncated_tables": summary["truncated_tables"],
+        }
+        await session.flush()
+        changes = d.changes()
+        event_min = await _setting(session, "template_sync_event_min")
+        if changes and changes >= event_min and not first:
+            parts = []
+            if created:
+                parts.append(f"{len(created)} added")
+            if paused:
+                parts.append(f"{len(paused)} no longer present (paused)")
+            if resumed:
+                parts.append(f"{len(resumed)} present again")
+            events.append(
+                await events_svc.add_event(
+                    session,
+                    "infra_sync",
+                    f"Template {template_id} on {device.name}: {', '.join(parts)}"[:4000],
+                    device_id=device.id,
+                    device_name=device.name,
+                    group_id=device.group_id,
+                )
+            )
+        if changes:
+            ctx = audit.AuditCtx.system(rt)
+            await audit.record(
+                session,
+                ctx,
+                "device.template_sync",
+                audit.entity("device", device.id, device.name, device_id=device.id),
+                {
+                    "template_id": [None, template_id],
+                    "added": [None, [f"{s.name} (#{s.id})" for s in created]],
+                    "paused": [None, paused],
+                    "resumed": [None, resumed],
+                    "capped": [None, len(d.capped)],
+                },
+            )
+        await session.commit()
+        result = {
+            "device_id": device_id,
+            "template_id": template_id,
+            "added": [{"sensor_id": s.id, "name": s.name} for s in created],
+            "missing": [{"sensor_id": i} for i in paused],
+            "back": [{"sensor_id": i} for i in resumed],
+            "capped": summary["capped"],
+            "failed_entries": summary["failed_entries"],
+        }
+    if rt.scheduler:
+        for s in created:
+            await rt.scheduler.upsert(s.id)
+        for i in resumed:
+            await rt.scheduler.upsert(i)
+        for i in paused:
+            rt.scheduler.remove(i)
+    if created or paused or resumed:
+        rt.config_changed("device", device_id, "updated")
+    if events:
+        events_svc.published(rt, events)
+    return result
+
+
+async def set_enabled(
+    rt: Any, device_id: int, template_id: str, enabled: bool, ignored: list[Any] | None
+) -> None:
+    async with rt.sessionmaker() as session:
+        row = await session.get(DeviceTemplateSync, (device_id, template_id), with_for_update=True)
+        if row is None:
+            row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
+                                     ignored=[], enabled=enabled)  # fmt: skip
+            session.add(row)
+        row.enabled = enabled
+        if ignored is not None:
+            row.ignored = [key_json(key_of(k)) for k in ignored]
+        await session.commit()
+
+
+async def acknowledge(rt: Any, device_id: int, template_id: str) -> int:
+    """Clear the "new" marks of the template's sensors on the device."""
+    n = 0
+    async with rt.sessionmaker() as session:
+        for s in await _sensors(session, device_id):
+            if s.origin == origin(template_id) and (s.state or {}).get(NEW_FLAG):
+                state = dict(s.state)
+                state.pop(NEW_FLAG, None)
+                s.state = state
+                n += 1
+        await session.commit()
+    if n:
+        rt.config_changed("device", device_id, "updated")
+    return n
+
+
+async def applied_templates(session: Any, device_id: int) -> list[str]:
+    """Templates the device's sensors came from (`origin = template:<id>`)."""
+    rows = (
+        await session.execute(
+            text(
+                "SELECT DISTINCT substr(origin, 10) FROM sensors WHERE device_id = :d "
+                "AND origin LIKE 'template:%' ORDER BY 1"
+            ),
+            {"d": device_id},
+        )
+    ).scalars()
+    return [str(r) for r in rows]
+
+
+async def due(session: Any, now: datetime, interval_min: int) -> list[tuple[int, str]]:
+    rows = (
+        await session.execute(
+            text(
+                "SELECT s.device_id, s.template_id FROM device_template_sync s "
+                "JOIN devices d ON d.id = s.device_id WHERE s.enabled AND d.enabled "
+                "AND (s.last_sync_at IS NULL OR s.last_sync_at <= :t) "
+                "ORDER BY s.last_sync_at NULLS FIRST LIMIT 50"
+            ),
+            {"t": now - timedelta(minutes=interval_min)},
+        )
+    ).all()
+    return [(int(r[0]), str(r[1])) for r in rows]
+
+
+class TemplateSyncRunner:
+    """Runtime component: every TICK_S, the (device, template) pairs due by
+    `template_sync_interval_min`, one at a time. No feature of its own (a pair syncs only once a
+    user turned it on)."""
+
+    features: tuple[str, ...] = ()
+
+    def __init__(self, rt: Any) -> None:
+        self.rt = rt
+        self._task: Any = None
+
+    async def start(self, snapshot: dict[str, bool]) -> None:
+        import asyncio
+
+        self._task = asyncio.create_task(self._loop())
+
+    async def feature_changed(self, name: str, on: bool) -> None:
+        return None
+
+    async def stop(self) -> None:
+        import asyncio
+        import contextlib
+
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+            self._task = None
+
+    async def tick(self) -> int:
+        async with self.rt.sessionmaker() as session:
+            interval = await _setting(session, "template_sync_interval_min")
+            pairs = await due(session, datetime.now(UTC), interval)
+        for device_id, template_id in pairs:
+            try:
+                await run(self.rt, device_id, template_id)
+            except Exception as exc:  # noqa: BLE001 - one pair never stops the others
+                log.warning("template sync %s on device %s failed: %s", template_id, device_id,
+                            type(exc).__name__)  # fmt: skip
+                async with self.rt.sessionmaker() as session:
+                    row = await session.get(DeviceTemplateSync, (device_id, template_id))
+                    if row is not None:
+                        row.last_sync_at = datetime.now(UTC)
+                        row.last_result = {"at": row.last_sync_at.isoformat(),
+                                           "error": type(exc).__name__}  # fmt: skip
+                        await session.commit()
+        return len(pairs)
+
+    async def _loop(self) -> None:
+        import asyncio
+
+        while True:
+            await asyncio.sleep(TICK_S)
+            try:
+                await self.tick()
+            except Exception:  # noqa: BLE001
+                log.exception("template sync tick failed")

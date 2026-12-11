@@ -4818,6 +4818,25 @@ profile save). A manual copy to a group / device (`copy-from-profile`) copies th
 `netmon secrets rekey` re-encrypts `credential_accounts.data`. Downgrade: refused while accounts exist unless
 `NETMON_FORCE_DOWNGRADE=1`; profiles keep their last login.
 
+## [idea-S5] `device_template_sync`
+
+A device template kept in sync (migration `TEMPLATE-SYNC`, `0049_template_sync`; nothing else touched).
+
+| Column | Type | Notes |
+|---|---|---|
+| device_id | integer | PK part; FK devices ON DELETE CASCADE |
+| template_id | varchar(64) | PK part; the device template's id |
+| enabled | boolean | NOT NULL DEFAULT false |
+| known | jsonb | NOT NULL DEFAULT '[]': identity keys the sync has seen (a sensor the user deleted is never re-added) |
+| ignored | jsonb | NOT NULL DEFAULT '[]': identity keys the user excluded |
+| last_sync_at, last_result | timestamptz / jsonb | NULL until the first sync |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+Index `ix_device_template_sync_due (last_sync_at) WHERE enabled`. The sensors a sync adds are ordinary template
+sensors (`origin = template:<id>`); its marks are flags in `sensors.state` (`template_sync_new`,
+`template_sync_missing`). For 1.11 (linked templates) the table maps one-to-one to a device's link to a template.
+Downgrade: refused while rows exist unless `NETMON_FORCE_DOWNGRADE=1`.
+
 ## [profiles] `connection_profile_assignments`
 One row per (node, kind) in mode `profile`.
 

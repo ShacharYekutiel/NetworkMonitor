@@ -100,6 +100,8 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     # [1.10.0 search] `0048_aws_flow_records`: the column, not the table (the plain-PostgreSQL
     # bootstrap re-creates the table, so only the column is created by the migration alone)
     ("aws_flow_records", "aws_flowlog_sources", "raw_store"),
+    # [idea-S5] device templates kept in sync
+    ("template_sync", "device_template_sync", None),
 )
 
 

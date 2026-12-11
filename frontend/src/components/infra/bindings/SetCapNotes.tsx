@@ -10,7 +10,7 @@ import { infraApi, qkInfra, type InstanceSet } from '../../../api/infra';
 import { useAuth } from '../../../hooks/auth';
 import { l10n } from '../../../lib/templates';
 import { useInfraT } from '../../../i18n/infra';
-import { formatNumber } from '../../../lib/format';
+import { formatDateTime, formatNumber, formatRelative } from '../../../lib/format';
 import { StatusGlyph } from '../../Status';
 import { limitAnchor } from '../settings/InfraLimits';
 
@@ -28,6 +28,11 @@ export function useSeen<T extends Element>(): [React.RefObject<T | null>, boolea
   }, [seen]);
   return [ref, seen];
 }
+
+/** [ש5] The sync line of a set: its "new" / "missing" marks and when the next sync runs. Shown
+ * for a set that has synced, or that has a mark. */
+export const syncedSets = (items: InstanceSet[]) =>
+  items.filter((s) => s.last_sync_at || (s.counts.new ?? 0) > 0 || s.counts.missing > 0);
 
 /** The capped sets of a sync answer: capped > 0. */
 export const cappedSets = (items: InstanceSet[]) =>
@@ -84,6 +89,36 @@ export function SetCapNotes({ bindingId, enabled }: { bindingId: number; enabled
               ) : (
                 ti('s5.cap.byList', { max: formatNumber(s.max_instances, 0) })
               )}
+            </span>
+          </p>
+        );
+      })}
+      {syncedSets(q.data?.items ?? []).map((s) => {
+        const n = s.counts.new ?? 0;
+        const next = s.next_sync_at ?? null;
+        const due = !next || new Date(next).getTime() <= Date.now();
+        return (
+          <p
+            key={`sync-${s.id}`}
+            className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] text-ink-muted"
+            data-testid="set-sync"
+            data-set={s.set_key}
+          >
+            <b dir="auto" className="font-medium text-ink">
+              {l10n(s.name, i18n.language) || s.set_key}
+            </b>
+            {n > 0 && (
+              <span className="rounded bg-accent-soft px-1.5 text-accent-ink" data-testid="set-new">
+                {ti('s5.sync.new', { n: formatNumber(n, 0) })}
+              </span>
+            )}
+            {s.counts.missing > 0 && (
+              <span className="text-status-warning" data-testid="set-missing">
+                {ti('s5.sync.missing', { n: formatNumber(s.counts.missing, 0) })}
+              </span>
+            )}
+            <span data-testid="set-next" title={next ? formatDateTime(next) : undefined}>
+              {due ? ti('s5.sync.nextSoon') : ti('s5.sync.next', { when: formatRelative(next) })}
             </span>
           </p>
         );

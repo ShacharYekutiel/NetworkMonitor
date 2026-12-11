@@ -441,7 +441,11 @@ async def test_sync_through_the_writer(
     sets = await _sets(admin, b)
     svc, inv = sets["svc"], sets["inv"]
     # rule 1: 3 sensors (max), 5 capped rows, 1 row only (no match), 1 excluded
-    assert svc["counts"] == {"present": 9, "missing": 0, "monitored": 3, "ignored": 0}
+    assert svc["counts"] == {"present": 9, "missing": 0, "monitored": 3, "ignored": 0, "new": 9}
+    # [ש5] the next sync is due one sync interval after this one
+    last = datetime.fromisoformat(svc["last_sync_at"])
+    nxt = datetime.fromisoformat(svc["next_sync_at"])
+    assert nxt - last == timedelta(seconds=svc["sync_interval_s"])
     assert svc["capped"] and svc["last_sync_result"]["capped"] == 5
     assert svc["last_sync_result"]["added"] == 9 and svc["name"]["he"] == "שירותים"
     assert inv["counts"]["present"] == 10 and inv["counts"]["monitored"] == 0  # attributes only
@@ -482,6 +486,7 @@ async def test_sync_through_the_writer(
     assert s["Svc Item i0001"]["status_message"] == "Instance no longer present"
     sets = await _sets(admin, b)
     assert sets["svc"]["counts"]["missing"] == 1 and sets["svc"]["last_sync_result"]["removed"] == 1
+    assert sets["svc"]["counts"]["new"] == 0  # [ש5] a sync that adds nothing clears "new"
     # whole set gone: a collection failure, nothing marked missing
     await _feed(rt, coll, b, [], later + timedelta(hours=1, seconds=60))
     sets = await _sets(admin, b)
@@ -672,8 +677,9 @@ async def test_api_instances_monitor_and_patch(
     assert item["key"] == "i6" and item["sensor_id"] is None and item["status"] is None
     assert set(item) == {
         "id", "key", "label", "attributes", "present", "first_seen", "last_seen",
-        "missing_since", "monitor", "sensor_id", "status",
+        "missing_since", "new", "monitor", "sensor_id", "status",
     }  # fmt: skip
+    assert item["new"] is True  # [ש5] first seen by the latest sync
     # monitor on: a sensor now, even above max
     url = f"/api/infra/sets/{sid}/instances/{item['id']}/monitor"
     assert (await viewer.post(url, json={"monitor": "on"})).status_code == 403
@@ -835,7 +841,9 @@ async def test_attributes_only_set_through_the_collector(
         assert c.jobs_run == 2
         assert await _q(rt, "SELECT last_sync_at FROM infra_instance_sets") == first
         sets = (await admin.get(f"/api/bindings/{r.json()['id']}/sets")).json()["items"]
-        assert sets[0]["counts"] == {"present": 4, "missing": 0, "monitored": 0, "ignored": 0}
+        assert sets[0]["counts"] == {
+            "present": 4, "missing": 0, "monitored": 0, "ignored": 0, "new": 4,
+        }  # fmt: skip
     finally:
         rt.infra_collector = old
         await c.end()
