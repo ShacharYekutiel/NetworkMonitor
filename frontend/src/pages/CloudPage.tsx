@@ -21,7 +21,11 @@ export function CloudPage() {
   const tab: CloudTab = (CLOUD_TABS as readonly string[]).includes(raw ?? '')
     ? (raw as CloudTab)
     : 'map';
-  const [openId, setOpenId] = useState<number | null>(null);
+  // [idea-S2] `?resource=<id>` (a link from Find) opens that resource's panel
+  const [openId, setOpenId] = useState<number | null>(() => {
+    const id = Number(params.get('resource'));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  });
 
   return (
     <div className="min-w-0" data-testid="cloud-page">
