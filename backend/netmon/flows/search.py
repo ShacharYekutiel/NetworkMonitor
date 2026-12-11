@@ -211,6 +211,56 @@ async def _exporter_candidates(session: Any, device_ids: list[int]) -> list[dict
     ]
 
 
+# The interface names of the flow exporters' devices: ONE source for name resolution and for the
+# suggestions (they cannot drift apart). One row per name: the ifName and the ifAlias of
+# `switch_ports`, and the `if_name` of the `snmp_interface` sensors (with a numeric if_index).
+# Constant SQL; the caller adds one condition from `IF_NAME_MATCH` with bind parameters only.
+IF_NAMES_SQL = (
+    "SELECT e.id AS eid, d.name AS device, p.if_index, p.name AS name FROM flow_exporters e "
+    "JOIN devices d ON d.id = e.device_id JOIN switch_ports p ON p.device_id = e.device_id "
+    "WHERE e.kind = 'device' AND p.name <> '' "
+    "UNION ALL SELECT e.id, d.name, p.if_index, p.alias FROM flow_exporters e "
+    "JOIN devices d ON d.id = e.device_id JOIN switch_ports p ON p.device_id = e.device_id "
+    "WHERE e.kind = 'device' AND p.alias <> '' "
+    "UNION ALL SELECT e.id, d.name, CAST(s.config->>'if_index' AS integer), "
+    "s.config->>'if_name' FROM flow_exporters e JOIN devices d ON d.id = e.device_id "
+    "JOIN sensors s ON s.device_id = e.device_id AND s.type = 'snmp_interface' "
+    "WHERE e.kind = 'device' AND coalesce(s.config->>'if_name', '') <> '' "
+    "AND s.config->>'if_index' ~ '^[0-9]{1,9}$'"
+)
+IF_NAME_MATCH = {
+    "exact": "lower(n.name) = lower(:n)",  # resolution (then exact case first)
+    "prefix": "lower(n.name) LIKE :p ESCAPE '\\'",  # suggestions (LIKE wildcards escaped)
+}
+
+
+async def interface_name_rows(session: Any, match: str, params: dict[str, Any]) -> list[Any]:
+    """`(eid, device, if_index, name)` rows of the interface names matching `params` (`n`: a
+    name, case-insensitive; `p`: an escaped lower-case LIKE prefix)."""
+    rows = await session.execute(
+        text(
+            f"SELECT n.eid, n.device, n.if_index, n.name FROM ({IF_NAMES_SQL}) n "  # noqa: S608
+            f"WHERE {IF_NAME_MATCH[match]} ORDER BY n.name, n.device, n.eid, n.if_index"
+        ),
+        params,
+    )
+    return list(rows.all())
+
+
+async def interface_name_list(session: Any, prefix_like: str, limit: int) -> list[Any]:
+    """The distinct names (with the first device in name order) of `interface_name_rows`'s
+    source matching an escaped LIKE prefix: at most `limit` + 1 rows (the extra one says
+    `truncated`)."""
+    rows = await session.execute(
+        text(
+            f"SELECT n.name, min(n.device) AS device FROM ({IF_NAMES_SQL}) n "  # noqa: S608
+            f"WHERE {IF_NAME_MATCH['prefix']} GROUP BY n.name ORDER BY n.name LIMIT :lim"
+        ),
+        {"p": prefix_like, "lim": int(limit) + 1},
+    )
+    return list(rows.all())
+
+
 async def _interface_pairs(
     session: Any, value: fl.Value, errors: list[fl.FilterError], field: str
 ) -> list[tuple[list[int], list[int]]] | None:
@@ -227,22 +277,8 @@ async def _interface_pairs(
             )
         ]
         return [(ids, [int(raw)])] if ids else []
-    rows = (
-        await session.execute(
-            text(
-                "SELECT e.id AS eid, p.if_index, p.name, p.alias FROM flow_exporters e "
-                "JOIN switch_ports p ON p.device_id = e.device_id WHERE e.kind = 'device' "
-                "AND (lower(p.name) = lower(:n) OR lower(p.alias) = lower(:n)) "
-                "UNION ALL SELECT e.id AS eid, CAST(s.config->>'if_index' AS integer), "
-                "s.config->>'if_name', '' FROM flow_exporters e JOIN sensors s "
-                "ON s.device_id = e.device_id AND s.type = 'snmp_interface' "
-                "WHERE e.kind = 'device' AND lower(s.config->>'if_name') = lower(:n) "
-                "AND s.config->>'if_index' ~ '^[0-9]{1,9}$'"
-            ),
-            {"n": raw},
-        )
-    ).all()
-    exact = [r for r in rows if raw in (r.name, r.alias)]
+    rows = await interface_name_rows(session, "exact", {"n": raw})
+    exact = [r for r in rows if r.name == raw]
     hits = exact or rows
     if not hits:
         errors.append(
@@ -952,21 +988,11 @@ async def suggest(
                 )  # fmt: skip
             )
     if field in ("any", "interface", "in_if", "out_if"):
+        # the same names as resolution (`IF_NAMES_SQL`): ifName, ifAlias, sensor if_name; one
+        # item per name (the first device in name order as its detail)
         f = "interface" if field == "any" else field
-        seen: set[str] = set()
-        for r in await session.execute(
-            text(
-                "SELECT DISTINCT p.name, p.alias, d.name AS device FROM flow_exporters e "
-                "JOIN switch_ports p ON p.device_id = e.device_id JOIN devices d "
-                "ON d.id = e.device_id WHERE e.kind = 'device' AND (lower(p.name) LIKE :p "
-                "ESCAPE '\\' OR lower(p.alias) LIKE :p ESCAPE '\\') ORDER BY 1, 3 LIMIT :n"
-            ),
-            {"p": like, "n": limit},
-        ):
-            name = str(r.name) if str(r.name).lower().startswith(ql) else str(r.alias)
-            if not name or name in seen:
-                continue
-            seen.add(name)
+        for r in await interface_name_list(session, like, limit):
+            name = str(r.name)
             items.append(_item(f, name, name, "interface", None, str(r.device), "name"))
     if field in fl.IP_FIELDS:
         cols = {"src_ip": ["src_ip"], "dst_ip": ["dst_ip"], "ip": ["src_ip", "dst_ip"]}[field]

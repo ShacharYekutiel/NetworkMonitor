@@ -505,3 +505,67 @@ async def test_toggle_off_is_today(
     r = await viewer.get("/api/flows/top/talkers", params={**d["rng"], "filter": "port = 443"})
     assert r.status_code == 422
     assert (await viewer.get("/api/settings/public")).content == pub_off
+
+
+async def test_interface_names_one_source_for_suggest_and_resolve(
+    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+) -> None:
+    """QA spec 122: the suggestions offer exactly the names resolution accepts — the ifName and
+    ifAlias of `switch_ports` and the `if_name` of `snmp_interface` sensors — once each."""
+    import json as _json
+
+    d = await _data(rt, admin)
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO sensors (device_id, name, type, config) VALUES "
+                "(:d, 'uplink', 'snmp_interface', CAST(:c AS jsonb)), "
+                "(:d, 'dup of Gi0/1', 'snmp_interface', CAST(:c2 AS jsonb)), "
+                "(:d, 'no index', 'snmp_interface', CAST(:c3 AS jsonb))"
+            ),
+            {
+                "d": d["dev"],
+                "c": _json.dumps({"if_index": 4, "if_name": "qa122-uplink"}),
+                "c2": _json.dumps({"if_index": 1, "if_name": "Gi0/1"}),
+                "c3": _json.dumps({"if_name": "qa122-noindex"}),
+            },
+        )
+        await s.commit()
+
+    async def sug(field: str, q: str, limit: int = 20) -> dict[str, Any]:
+        r = await viewer.get(
+            "/api/flows/device/suggest", params={"field": field, "q": q, "limit": limit}
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    # a sensor's if_name (the QA repro), for each interface field and for `any`
+    for field in ("interface", "in_if", "out_if"):
+        got = await sug(field, "qa122")
+        assert [(i["field"], i["value"], i["detail"]) for i in got["items"]] == [
+            (field, "qa122-uplink", "core")
+        ], field
+    got = await sug("any", "QA122")
+    assert [(i["field"], i["value"]) for i in got["items"]] == [("interface", "qa122-uplink")]
+    # switch_ports ifName and ifAlias; a name both in switch_ports and a sensor is offered once
+    got = await sug("interface", "gi0")
+    assert [i["value"] for i in got["items"]] == ["Gi0/1", "Gi0/3"]
+    got = await sug("any", "lan")
+    assert [(i["field"], i["value"]) for i in got["items"]] == [("interface", "lan")]
+    got = await sug("out_if", "internet")
+    assert [i["value"] for i in got["items"]] == ["internet uplink"]
+    # the limit: one item, `truncated`
+    got = await sug("interface", "", limit=1)
+    assert len(got["items"]) == 1 and got["truncated"] is True
+    # LIKE wildcards are values, not patterns
+    assert (await sug("interface", "%"))["items"] == []
+    assert (await sug("interface", "qa122_"))["items"] == []
+    # every suggested name resolves (the same source)
+    for v in ("qa122-uplink", "Gi0/1", "lan", "internet uplink"):
+        r = await viewer.get("/api/flows/device/filter", params={"filter": f"interface = '{v}'"})
+        assert r.status_code == 200, (v, r.text)
+        assert r.json()["resolved"][0]["ids"], v
+    r = await viewer.get("/api/flows/device/filter", params={"filter": "in_if = qa122-uplink"})
+    assert r.json()["resolved"][0]["ids"] == ["4"]
+    r = await viewer.get("/api/flows/device/filter", params={"filter": "interface = qa122-noindex"})
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["code"] == "unknown_name"
