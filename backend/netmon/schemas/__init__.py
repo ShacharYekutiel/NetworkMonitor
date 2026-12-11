@@ -779,6 +779,11 @@ class SettingsPut(
     snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    # [1.10.0] [idea-S6] assistant tool ceilings (ceilings.DEFAULTS)
+    assistant_infra_cloud_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_days: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_objects_max: int | None = Field(default=None, ge=1, le=10_000_000)
     # [1.10.0] ש7 poll robustness (netmon.poller.guard: LIMITS, REASONS)
     poll_write_timeouts_enabled: bool | None = None
     poll_write_lock_timeout_ms: int | None = Field(default=None, ge=100, le=600_000)

@@ -335,6 +335,11 @@ NEW_SETTINGS: dict[str, Any] = {
     "snmp_template_table_max_rows": 1000,
     "snmp_topology_max_rows": 5000,
     "snmp_port_table_max_rows": 5000,
+    # [1.10.0] [idea-S6] the assistant tools' ceilings (the former constants)
+    "assistant_infra_cloud_max": 100,
+    "assistant_infra_changes_max": 200,
+    "assistant_infra_changes_days": 31,
+    "assistant_infra_objects_max": 100,
     # [1.9.0] no `config_export_max_devices`: folded into config_export_direct_max_devices
     # [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; netmon.poller.guard):
     # protections ON by default; nothing visible changes for a healthy system

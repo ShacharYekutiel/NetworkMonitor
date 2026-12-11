@@ -55,6 +55,10 @@ unchanged unless a ceiling is reached.
 | `snmp_topology_max_rows` (5000) | `MAX_ROWS` | `topology/collect.py:27` | LLDP local/remote/management-address, CDP cache, ifName, ifDescr walks silently cut at 5000 rows: links of a big chassis / many-neighbour device were missing | WARNING + `system` event per device and table |
 | `snmp_port_table_max_rows` (5000) | `TABLE_CAP` | `ports/collect.py:60` (ifTable/ifXTable/dot1d/dot1q/PoE/LAG/ifStack columns) | ports past row 5000 of a column were silently missing from the port inventory (big chassis / many VLAN interfaces) | WARNING + `system` event per device and column |
 | `config_export_direct_max_devices` (2000; [1.9.0] folded: was `config_export_max_devices` on this line, see below) *(2nd pass)* | `EXPORT_MAX_DEVICES` | `api/configbackup.py`, `export_zip` | `GET /api/config-backups/export.zip` silently left out every device after the 2000th by name: an "export all" backup was incomplete with no sign (not even in api.md) | header `X-Netmon-Truncated: true`, `NETMON-EXPORT-INCOMPLETE.txt` in the archive ("contains N of M devices"), `devices_total` in the `config.export` audit entry, WARNING + `system` event |
+| `assistant_infra_cloud_max` (100) *([1.10.0] [idea-S6])* | `CLOUD_MAX` | `assistant/tools_infra.py`, `list_cloud_resources` | the model's `limit` was refused above 100 | a larger `limit` is cut to the setting; the answer is marked truncated |
+| `assistant_infra_changes_max` (200) *([1.10.0] [idea-S6])* | `CHANGES_MAX` | `assistant/tools_infra.py`, `list_cloud_changes` | the model's `limit` was refused above 200 | as above |
+| `assistant_infra_changes_days` (31) *([1.10.0] [idea-S6])* | `CHANGES_DAYS` | `assistant/tools_infra.py`, `list_cloud_changes` | a range over 31 days was refused (`range_too_large`) | the same error, at the setting |
+| `assistant_infra_objects_max` (100) *([1.10.0] [idea-S6])* | `OBJECTS_MAX` | `assistant/tools_infra.py`, `list_infra_objects` | the model's `limit` was refused above 100 | a larger `limit` is cut; the answer is marked truncated |
 
 Tests: `backend/tests/test_next_ceilings.py`.
 
