@@ -159,7 +159,67 @@ SCENARIO_DEFAULTS: dict[str, dict] = {
         "unanswered_at": 10, "unanswered_n": 5, "syn_packets": 3, "nodata_at": [],
         "skipdata_at": [],
     },
+    # [1.10.0 search, exposure] public inbound: TCP 3389 (sensitive) from 3 public sources (one
+    # accepted, one rejected, one both) plus a private and a CGNAT source that are not public, the
+    # accepted attempts answered (egress: not inbound); TCP 443 (not sensitive) from 4 public
+    # sources, so the sensitive row comes first although it has fewer sources
+    "public_inbound": {
+        "local": "10.0.2.40", "port": 3389, "minutes": 10, "packets": 2, "packet_bytes": 60,
+        "public": ["203.0.113.10", "198.51.100.20", "192.0.2.30"],
+        "rejected": ["198.51.100.20"], "mixed": ["192.0.2.30"],
+        "not_public": ["10.20.0.9", "100.64.1.5"],
+        "other_port": 443,
+        "other_public": ["203.0.113.40", "203.0.113.41", "203.0.113.42", "203.0.113.43"],
+    },
 }
+
+
+def public_inbound(eni: str, cfg: dict, t0: int, *, vpc: str, subnet: str,
+                   instance: str = "i-0123456789abcdef0",
+                   account: str = "123456789010") -> tuple[list[str], list[dict]]:
+    """(lines, expected rows) of the `public_inbound` scenario: per minute one ingress TCP SYN
+    record from each source to `local:port` (ACCEPT; REJECT for `rejected`; for `mixed`, REJECT in
+    odd minutes), an egress SYN-ACK reply to each accepted public one; the `other_port` sources
+    ACCEPT. The expected rows are the exposure answer's (sensitive first)."""
+    minutes, pk = int(cfg["minutes"]), int(cfg["packets"])
+    nb = pk * int(cfg["packet_bytes"])
+    local, port, other = cfg["local"], int(cfg["port"]), int(cfg["other_port"])
+    out: list[str] = []
+    acc = {"packets": 0, "bytes": 0}
+    rej = {"packets": 0, "bytes": 0}
+    oth = {"packets": 0, "bytes": 0}
+    for m in range(minutes):
+        t = t0 + 60 * m
+        common = dict(start=t, end=t + 59, proto=6, instance=instance, account=account,
+                      packets=pk, nbytes=nb)
+        for i, src in enumerate([*cfg["public"], *cfg["not_public"]]):
+            sport = 40000 + 100 * i + m
+            reject = src in cfg["rejected"] or (src in cfg["mixed"] and m % 2 == 1)
+            action = "REJECT" if reject else "ACCEPT"
+            out.append(v5x(vpc, subnet, eni, src, local, sport, port, direction="ingress",
+                           action=action, tcp_flags=2, **common))
+            if src in cfg["public"]:
+                (rej if reject else acc)["packets"] += pk
+                (rej if reject else acc)["bytes"] += nb
+            if not reject:
+                out.append(v5x(vpc, subnet, eni, local, src, port, sport, direction="egress",
+                               tcp_flags=18, **common))
+        for i, src in enumerate(cfg["other_public"]):
+            out.append(v5x(vpc, subnet, eni, src, local, 41000 + 100 * i + m, other,
+                           direction="ingress", tcp_flags=2, **common))
+            oth["packets"] += pk
+            oth["bytes"] += nb
+    n_pub = len(cfg["public"])
+    rows = [
+        {"eni": eni, "protocol": 6, "port": port, "sensitive": True, "public_sources": n_pub,
+         "records": minutes * n_pub, "accept": acc, "reject": rej,
+         "not_public": list(cfg["not_public"])},
+        {"eni": eni, "protocol": 6, "port": other, "sensitive": False,
+         "public_sources": len(cfg["other_public"]),
+         "records": minutes * len(cfg["other_public"]), "accept": oth,
+         "reject": {"packets": 0, "bytes": 0}, "not_public": []},
+    ]
+    return out, rows
 
 
 def scenario(name: str, *, vpc: str, subnet: str, eni: str, end: int,
@@ -201,4 +261,8 @@ def scenario(name: str, *, vpc: str, subnet: str, eni: str, end: int,
         expect = {"t0": t0, "unanswered": {"start": t0 + 60 * at, "end": t0 + 60 * (at + n),
                                            "syn_unanswered_per_bucket": 1}}
         return lines, expect
+    if name == "public_inbound":
+        lines, rows = public_inbound(eni, cfg, t0, vpc=vpc, subnet=subnet, instance=instance,
+                                     account=account)
+        return lines, {"t0": t0, "end": t0 + 60 * minutes, "rows": rows}
     raise ValueError(f"unknown scenario {name}")

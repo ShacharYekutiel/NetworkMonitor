@@ -104,6 +104,30 @@ NEW_SETTINGS: dict[str, Any] = {
     **FLOWLOG_DEFAULTS,
     # [1.10.0 search, on-prem] owner item 1: the search for on-prem flows, OFF by default
     "flows_device_search_enabled": False,
+    # [1.10.0 search, exposure] the Internet exposure view of Flows > AWS, OFF by default, and its
+    # two limits at their code defaults (also in FLOWLOG_DEFAULTS above: listed as the contract)
+    "flows_exposure_enabled": False,
+    "aws_flowlogs_exposure_sensitive_ports": [
+        22,
+        23,
+        135,
+        139,
+        445,
+        1433,
+        1521,
+        2375,
+        3306,
+        3389,
+        5432,
+        5900,
+        5985,
+        5986,
+        6379,
+        9200,
+        11211,
+        27017,
+    ],
+    "aws_flowlogs_exposure_top_sources": 5,
     # [1.10.0] owner item 8: the new-version check, OFF (no request of any kind while OFF)
     "update_check_enabled": False,
     "update_check_interval_h": 24,

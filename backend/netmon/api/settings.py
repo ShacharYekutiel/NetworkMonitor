@@ -42,6 +42,11 @@ async def public_settings(rt: RT, session: DB) -> dict:
     # answer is exactly as before)
     if feature_on(rt, "flows") and await settings_svc.get(session, "flows_device_search_enabled"):
         out["flows_device_search"] = True
+    # [1.10.0 search, exposure] likewise present only while the Internet exposure view is ON
+    if feature_on(rt, "aws_flow_logs") and await settings_svc.get(
+        session, "flows_exposure_enabled"
+    ):
+        out["flows_exposure"] = True
     return out
 
 
