@@ -4000,7 +4000,10 @@
       "config_diff": "Comparing configurations…",
       "config_search": "Searching configurations…",
       "list_notification_channels": "Reading notification channels…",
-      "search_knowledge": "Searching the Knowledge Base…"
+      "search_knowledge": "Searching the Knowledge Base…",
+      "flow_search": "Searching flows…",
+      "flow_requests_replies": "Comparing requests and replies…",
+      "flow_filter_check": "Checking the flow filter…"
     },
     "settings": {
       "section": {

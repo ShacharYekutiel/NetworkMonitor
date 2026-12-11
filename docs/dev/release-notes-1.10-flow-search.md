@@ -118,3 +118,47 @@ on.
   (24 שעות): לפני כן, הסיכומים בלי סינון עדיין מכסים את כל הטווח. בדגימה, הנפחים הם הערכה.
 - **כשהחיפוש פעיל ואין סינון, הדף מציג את אותם מספרים כמו קודם**; בוררי המייצא והצד ולשונית הממשקים לא השתנו (חדש:
   שורת החיפוש, טווח מותאם וערכים לחיצים).
+
+---
+
+## The assistant and the flow search / העוזר וחיפוש התעבורה
+
+> Draft for the same release notes (owner item ש6, the flows part). Design: architecture.md § 15.2.35; tools:
+> api.md § [3b] Tools. No migration, no new setting.
+
+### English — Ask the assistant about flows
+
+**Nothing changes while the flow search is off.** When the assistant is on and **VPC Flow Logs** (`aws_flow_logs`) or
+the **search for on-prem flows** (`flows_device_search_enabled`) is on, the assistant can read the flow search too —
+read-only, with the same filter language, limits and permissions as the Flows page:
+
+- **Search flows:** "who talked to port 3343 in the last hour?", "top conversations of `exporter = core-sw AND
+  out_if = Gi0/3` today" — a short summary (top talkers, applications or conversations and the totals), never a dump
+  of records. It says how far back records reach and, on-prem, how much traffic is too small to search.
+- **Requests vs replies** (AWS only): "are the requests on port 3343 being answered?" — the red windows as "received
+  900, replied 560 (62%)", the minutes AWS did not deliver as **missing data** (never as zero traffic), and SYN
+  without SYN-ACK when the records carry TCP flags. On-prem flows have no requests-vs-replies view, and the assistant
+  says so.
+- **Explain a filter:** where an expression is wrong (the exact position), which names are ambiguous and their
+  candidates, and whether requests vs replies are available for it.
+- The assistant never sees a bucket, prefix, log group, connection or key — the flow-log source by name only — and it
+  treats names from AWS tags and device names as data, not instructions. Its searches share the page's time limit
+  and "searches at once" limit (Settings › Flows / AWS).
+
+### עברית — שאלו את העוזר על התעבורה
+
+**דבר אינו משתנה כל עוד חיפוש התעבורה כבוי.** כשהעוזר פעיל ו**יומני הזרימה של VPC** (`aws_flow_logs`) או **החיפוש
+בזרימות מקומיות** (`flows_device_search_enabled`) פעילים, העוזר יכול לקרוא גם את חיפוש התעבורה — לקריאה בלבד, באותה
+שפת סינון, אותן מגבלות ואותן הרשאות כמו בדף התעבורה:
+
+- **חיפוש בתעבורה:** „מי דיבר עם פורט 3343 בשעה האחרונה?”, „השיחות המובילות של
+  `exporter = core-sw AND out_if = Gi0/3` היום” — סיכום קצר (המדברים, היישומים או השיחות המובילים והסכומים), אף פעם
+  לא שפיכה של רשומות. העוזר מציין עד כמה אחורה יש רשומות, ובזרימות מקומיות — כמה תעבורה קטנה מכדי שיהיה אפשר לחפש בה.
+- **בקשות מול תשובות** (AWS בלבד): „האם הבקשות לפורט 3343 נענות?” — החלונות האדומים בנוסח „התקבלו 900, נענו 560
+  (62%)”, הדקות ש-AWS לא מסר כ**נתונים חסרים** (אף פעם לא כאפס תעבורה), ו-SYN ללא SYN-ACK כשהרשומות כוללות דגלי TCP.
+  לזרימות מקומיות אין תצוגת בקשות מול תשובות, והעוזר אומר זאת.
+- **הסבר סינון:** איפה ביטוי שגוי (המיקום המדויק), אילו שמות אינם חד-משמעיים ומה המועמדים, והאם בקשות מול תשובות
+  זמינות עבורו.
+- העוזר אינו רואה אף פעם bucket, prefix, log group, חיבור או מפתח — את מקור יומני הזרימה רק לפי שמו — ומתייחס לשמות
+  מתגיות AWS ולשמות התקנים כנתונים ולא כהוראות. החיפושים שלו חולקים עם הדף את מגבלת הזמן ואת מגבלת „חיפושים בו-זמניים”
+  (הגדרות › תעבורה / AWS).

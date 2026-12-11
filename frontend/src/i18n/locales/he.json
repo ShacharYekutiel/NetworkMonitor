@@ -4060,7 +4060,10 @@
       "config_diff": "משווה תצורות…",
       "config_search": "מחפש בתצורות…",
       "list_notification_channels": "קורא ערוצי התראה…",
-      "search_knowledge": "מחפש במאגר הידע…"
+      "search_knowledge": "מחפש במאגר הידע…",
+      "flow_search": "מחפש בתעבורה…",
+      "flow_requests_replies": "משווה בקשות ותשובות…",
+      "flow_filter_check": "בודק את סינון התעבורה…"
     },
     "settings": {
       "section": {
