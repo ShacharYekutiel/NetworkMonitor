@@ -254,9 +254,10 @@ Detail: [api.md "[idea-S5] Keep a device template in sync"](api.md#idea-s5-keep-
   has tables. **Preview and turn on** shows what the first sync would add and pause; nothing is written until you turn
   it on, and a row you untick is never added. While it is on: **Sync now**, **Turn off**, the last result, and the
   new sensors with **Mark as seen**.
-- **When it runs:** every 60 minutes (`template_sync_interval_min`); at most 32 new sensors per sync
-  (`template_sync_max_new`; the rest wait for the next sync); one event per sync that changed something
-  (`template_sync_event_min`, 1), never one per sensor. Every automatic change is audited.
+- **When it runs:** every 60 minutes (`template_sync_interval_min`, 10–10 080); at most 32 new sensors per sync
+  (`template_sync_max_new`, 0 = no limit; the rest wait for the next sync); one event per sync that changed at least
+  `template_sync_event_min` sensors (default 1); none for the first sync, which you previewed; never one per sensor.
+  Every automatic change is audited.
 - **Safe by design:** a sensor you deleted is never added again; a table that fails, times out, answers no rows or is
   read only in part marks nothing as gone; a row that is still there but that the template does not select now
   (zero, filtered, past its maximum) is never paused and never added. The device is only read (SNMP).
@@ -683,10 +684,11 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   ב-Down: החיישנים שלהן מושהים עם „No longer present on the device”, לעולם לא נמחקים, וחוזרים לפעול כשהשורה חוזרת.
 - **איך מפעילים:** *התקן › חיישנים › סנכרון תבניות* (מנהלים), שורה לכל תבנית של ההתקן שיש בה טבלאות. **תצוגה מקדימה
   והפעלה** מציגה מה הסנכרון הראשון יוסיף וישהה; שום דבר לא נכתב עד שמפעילים, ושורה שמבטלים את הסימון שלה לא תתווסף
-  לעולם. כשהוא פעיל: **סנכרון עכשיו**, **כיבוי**, התוצאה האחרונה, והחיישנים החדשים עם **סימון כנראה**.
-- **מתי הוא רץ:** כל 60 דקות (`template_sync_interval_min`); עד 32 חיישנים חדשים בכל סנכרון (`template_sync_max_new`;
-  השאר ממתינים לסנכרון הבא); אירוע אחד לכל סנכרון ששינה משהו (`template_sync_event_min`, 1), לעולם לא אירוע לכל
-  חיישן. כל שינוי אוטומטי נרשם ביומן הביקורת.
+  לעולם. כשהוא פעיל: **סנכרון עכשיו**, **כיבוי**, התוצאה האחרונה, והחיישנים החדשים עם **סימון כנצפה**.
+- **מתי הוא רץ:** כל 60 דקות (`template_sync_interval_min`, 10–10 080); עד 32 חיישנים חדשים בכל סנכרון
+  (`template_sync_max_new`, 0 = בלי הגבלה; השאר ממתינים לסנכרון הבא); אירוע אחד לכל סנכרון ששינה לפחות
+  `template_sync_event_min` חיישנים (ברירת מחדל 1); בלי אירוע לסנכרון הראשון, שאותו ראיתם בתצוגה המקדימה; לעולם לא
+  אירוע לכל חיישן. כל שינוי אוטומטי נרשם ביומן הביקורת.
 - **בטוח מעצם התכנון:** חיישן שמחקתם לא יתווסף שוב לעולם; טבלה שנכשלה, שעבר הזמן הקצוב שלה, שלא החזירה שורות או
   שנקראה רק בחלקה לא מסמנת שום דבר כנעלם; שורה שעדיין קיימת אבל התבנית לא בוחרת אותה עכשיו (אפס, מסוננת, מעבר
   למקסימום) לעולם לא מושהית ולא מתווספת. מההתקן רק קוראים (SNMP).
