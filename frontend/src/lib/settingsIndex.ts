@@ -285,6 +285,32 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       },
     ],
   },
+  // [1.10.0] owner item 8: new-version check (OFF by default)
+  {
+    id: 'updateCheck',
+    tab: 'general',
+    titleKey: 'settings.updateCheck.title',
+    hintKey: 'settings.updateCheck.intro',
+    terms: ['update', 'upgrade', 'version', 'release', 'new version', 'עדכון', 'גרסה'],
+    fields: [
+      {
+        labelKey: 'settings.updateCheck.enabled',
+        hintKey: 'settings.updateCheck.enabledHint',
+        anchor: 'update-check-enabled',
+      },
+      {
+        labelKey: 'settings.updateCheck.interval',
+        hintKey: 'settings.updateCheck.intervalHint',
+        anchor: 'update-check-interval',
+      },
+      {
+        labelKey: 'settings.updateCheck.url',
+        hintKey: 'settings.updateCheck.urlHint',
+        terms: ['mirror', 'air-gapped', 'proxy'],
+        anchor: 'update-check-url',
+      },
+    ],
+  },
   // --- Traps & syslog
   {
     id: 'ingest',

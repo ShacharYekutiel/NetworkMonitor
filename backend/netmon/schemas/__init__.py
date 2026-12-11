@@ -31,6 +31,7 @@ from netmon.schemas.phase3 import (
 from netmon.schemas.phase3c import Phase3CSettingsMixin
 from netmon.schemas.realtime import RealtimeSettingsMixin
 from netmon.schemas.security import SecuritySettingsMixin
+from netmon.services.update_check import UpdateCheckSettingsMixin  # [1.10.0] owner item 8
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -752,6 +753,7 @@ class SettingsPut(
     RealtimeSettingsMixin,  # [ws-burst] WebSocket outbox bound and stuck-sender timeout
     OperationsSettingsMixin,  # [ops] operations, large-action ceilings, exports
     InfraSettingsPut,  # [dash-D1] / [teams-T] toggles and dashboard limits (D1-B9)
+    UpdateCheckSettingsMixin,  # [1.10.0] owner item 8: new-version check
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)

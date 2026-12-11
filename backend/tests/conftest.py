@@ -294,6 +294,8 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
 async def reset_between_tests(rt: Runtime, app: Any) -> None:
     """The `clean` fixture: the shared runtime back to a fresh install between two tests."""
     await rt.drain()
+    if getattr(rt, "update_check", None) is not None:  # [1.10.0] owner item 8: OFF again
+        await rt.update_check.stop()
     if getattr(rt, "operations", None) is not None:
         # [ops] the throttled summaries / frames an earlier test scheduled go out NOW: after the
         # TRUNCATE below the user ids restart at 1, and a late summary of that test's user 2..n

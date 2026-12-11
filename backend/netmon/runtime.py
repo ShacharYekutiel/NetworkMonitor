@@ -113,6 +113,9 @@ class Runtime:
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
+        # [1.10.0] owner item 8: new-version check (netmon.services.update_check); its task
+        # exists only while `update_check_enabled` is ON
+        self.update_check: Any = None
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -363,6 +366,13 @@ class Runtime:
             self._tasks.append(
                 asyncio.create_task(self._stale_watch(poller_since), name="netmon-stale")
             )
+        from netmon.services.update_check import UpdateChecker
+
+        self.update_check = UpdateChecker(self)  # [1.10.0] owner item 8: nothing runs while OFF
+        try:
+            await self.update_check.start()
+        except Exception:  # noqa: BLE001 - the server always starts
+            log.exception("Starting the update check failed")
         await events_svc.write_system_event(self, "NetworkMonitor started")
         # [1.4.1] existing targets the egress filter now refuses: one WARNING (off the start path)
         self.spawn(self._report_blocked_targets())
@@ -489,6 +499,9 @@ class Runtime:
                 await asyncio.wait_for(self.operations.stop(), OPERATIONS_STOP_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 - the next start's sweep marks the rest
                 log.warning("Stopping the operations service failed: %s", type(exc).__name__)
+        if self.update_check is not None:  # [1.10.0] owner item 8
+            with contextlib.suppress(Exception):
+                await self.update_check.stop()
         with contextlib.suppress(Exception):
             await self.aws.aclose()  # [4] credential chains and their HTTP clients
         for t in self._tasks:

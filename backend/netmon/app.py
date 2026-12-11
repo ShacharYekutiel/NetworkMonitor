@@ -104,6 +104,7 @@ from netmon.api import settings as settings_api
 from netmon.api import (
     teams as teams_api,  # [teams-T] T-B2
 )
+from netmon.api import update_check as update_check_api  # [1.10.0] owner item 8
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
 from netmon.config import Settings, load_settings
@@ -180,6 +181,7 @@ ROUTERS = (
     alerting.router,
     notification_log_api.router,  # [notif-log]
     settings_api.router,
+    update_check_api.router,  # [1.10.0] owner item 8 (admin; reads stored state only)
     discovery.router,
     conn_profiles.router,  # [profiles] admin only
     credential_accounts.router,  # [idea-S9] admin only

@@ -8218,3 +8218,59 @@ destination, region, bucket, prefix, log group, connection id, `access.mode`, `a
 `access.external_id_set`, changed field names, Test result (ok, failing step, error code). Never an ExternalId
 value, a credential, an AWS error message or record content. Settings changes are audited by the existing
 `settings.update` action (key names).
+
+## [update-check] New-version check (1.10.0, owner item 8)
+<a id="update-check"></a>
+
+Architecture: [§ 20](architecture.md#update-check); keys and stored state:
+[data-model § [update-check]](data-model.md#update-check). OFF by default: while OFF the server makes **no outbound
+request of any kind** for it (no name lookup, nothing scheduled), and every existing response is unchanged except the
+three additive settings keys below.
+
+### Settings (`GET/PUT /api/settings`, admin)
+Additive keys: `update_check_enabled` (boolean, default `false`), `update_check_interval_h` (integer 24–720, default
+24), `update_check_url` (string ≤ 512, default
+`https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest`). `422` for an interval outside the
+range, or a URL that is not `https://`, has no host, carries a user name / password or a `#fragment`, or holds spaces /
+control characters. Saving starts (ON) or cancels (OFF) the check at once; no restart. Audited by the existing
+`settings.update` action (key names). `GET /api/settings/public` is unchanged.
+
+### `GET /api/update-check` (admin; `403` for viewers)
+Reads only what is stored; it never makes the server reach out.
+
+```json
+{"enabled": true, "interval_h": 24, "url": "https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest",
+ "current_version": "1.10.0", "status": "ok",
+ "last_check_at": "2026-12-10T10:00:00+00:00", "last_success_at": "2026-12-10T10:00:01+00:00",
+ "next_check_at": "2026-12-11T10:00:00+00:00",
+ "cause": null, "http_status": null, "detail": null,
+ "latest": {"version": "1.11.0", "tag": "v1.11.0", "name": "NetworkMonitor 1.11.0",
+            "url": "https://github.com/shacharyekutiel/networkmonitor/releases/tag/v1.11.0",
+            "published_at": "2026-12-01T10:00:00Z", "notes": "## Changes\n- ...", "notes_truncated": false,
+            "security": false, "prerelease": false},
+ "update_available": true, "dismissed_version": null, "show_banner": true}
+```
+
+- `status`: `off` (the toggle is OFF; `latest`, `cause`, `next_check_at` are null and `show_banner` is false),
+  `never` (ON, no attempt yet: due now), `checking` (an attempt started less than 2 minutes ago), `ok`, `failed`.
+- `cause` (when `failed`): `blocked` (egress filter), `dns`, `tls_untrusted`, `tls`, `proxy`, `refused`, `timeout`,
+  `connect`, `http` (`http_status` holds the status; redirects are not followed, so a 3xx is `http` too),
+  `invalid_response` (not JSON, not an object, no version `tag_name`, larger than 1 MiB), `interrupted` (the server
+  stopped during an attempt). `detail`: the technical text (host names only, never a full URL), ≤ 300 characters.
+- `latest`: the last successful answer. `notes` is plain text (≤ 4000 characters, `notes_truncated`); the UI shows it
+  as text, never as HTML. `url` is the release-notes page when the answer names an `https://` one, else null.
+  `security`: the release metadata says it includes a security fix (the title names "security", a heading of the notes
+  does — "Security" / "אבטחה" — or the notes name a CVE id).
+- `update_available`: ON, and `latest.version` is newer than `current_version` (compared on the server; a pre-release
+  or draft never counts). `dismissed_version`: the caller's account preference `update.dismissed`.
+  `show_banner` = `update_available` and `latest.version` ≠ `dismissed_version`.
+
+### Account preference `update.dismissed`
+A release version (`^\d{1,6}\.\d{1,6}\.\d{1,6}$`), set through `PATCH /api/auth/me/preferences` when an admin
+dismisses the banner; the banner shows again for any other (later) version. Other values: `422`.
+
+### What a check sends
+Exactly one `GET <update_check_url>` with the headers `Accept: application/json`, `Accept-Encoding: gzip, deflate`,
+`User-Agent: netmon-update-check` (plus the transport's `Host` and `Connection`). No query string is added, no body, no
+cookie, no `Authorization`, no instance id, installed version or host name. Redirects are not followed. No event,
+alert, notification or audit row is written for a check or its failure.

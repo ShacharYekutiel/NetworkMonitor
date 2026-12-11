@@ -23,6 +23,7 @@ from netmon.services.settings_ops import OPERATIONS_KEYS
 from netmon.services.settings_ops import SETTINGS_DEFAULTS as OPERATIONS_DEFAULTS
 from netmon.services.settings_p3c import DEFAULTS as P3C_DEFAULTS
 from netmon.services.severity import DEFAULT_MAPPING as SEVERITY_DEFAULT_MAPPING
+from netmon.services.update_check import SETTINGS_DEFAULTS as UPDATE_CHECK_DEFAULTS
 
 # [dash-D1] dashboard builder limits (data-model § [dash-D1] Limits; owner rule (a): no
 # hard-coded ceilings, every limit is a setting whose reason the UI shows): key -> (default,
@@ -695,7 +696,10 @@ DEFAULTS: dict[str, Any] = {
     **CEILING_DEFAULTS,
     # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
     **FLOWLOG_DEFAULTS,
+    # [1.10.0] owner item 8: new-version check (netmon.services.update_check), OFF
+    **UPDATE_CHECK_DEFAULTS,
 }
+UPDATE_CHECK_KEYS = tuple(UPDATE_CHECK_DEFAULTS)  # [1.10.0] plain keys written by PUT
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
 NOISE_KEYS = (
@@ -891,6 +895,7 @@ def settings_out(
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]
         **{k: copy.deepcopy(values[k]) for k in FLOWLOG_DEFAULTS},  # [1.10.0] part 2
+        **{k: values[k] for k in UPDATE_CHECK_KEYS},  # [1.10.0] owner item 8
     }
 
 
