@@ -95,10 +95,29 @@ export async function refreshPorts(api: Api, id: number, timeout = 100_000): Pro
   const s0 = (await devicePorts(api, id)).status.last_run_at;
   const wait = s0 ? Date.parse(s0) + 1100 - Date.now() : 0;
   if (wait > 0) await new Promise((res) => setTimeout(res, Math.min(wait, 1100)));
-  const r = await raw(api, 'POST', `/api/devices/${id}/ports/refresh`);
+  // A run the server starts on its own (e.g. right after a device is identified as a switch) can begin
+  // between the idle check above and this request: 409 ports_refresh_running (CI release-1.10 eeead4ca,
+  // specs 80/82/83). Wait for that run and ask again, so THIS request's own run is the one awaited.
+  let r = await raw(api, 'POST', `/api/devices/${id}/ports/refresh`);
+  for (let i = 0; i < 5 && r.status === 409 && r.body?.error?.code === 'ports_refresh_running'; i++) {
+    await expect
+      .poll(async () => (await devicePorts(api, id)).status.running, { timeout: 100_000, message: `device ${id} idle (retry ${i + 1})` })
+      .toBe(false);
+    r = await raw(api, 'POST', `/api/devices/${id}/ports/refresh`);
+  }
   expect(r.status, `refresh ${id}: ${r.text}`).toBe(202);
   // [ops] PortsRefreshResponse gained `operation_id` (docs/api.md § [ops] Kinds; null only when the record failed)
   expect(r.body).toEqual({ device_id: id, queued: true, operation_id: expect.any(Number) });
+  // wait for THIS run's operation, not for any run that happens to finish (a run started before the request
+  // and finishing after it would otherwise be taken for it)
+  const opId = r.body.operation_id as number;
+  let state = '';
+  await expect
+    .poll(async () => (state = (await api.get(`/api/operations/${opId}`)).state), {
+      timeout, intervals: [300, 500, 1000, 2000], message: `ports operation ${opId} of device ${id} ended`,
+    })
+    .toMatch(/^(succeeded|partial|failed|cancelled|interrupted)$/);
+  expect(state, `ports operation ${opId} of device ${id}`).toBe('succeeded');
   return waitRun(api, id, s0 ?? before.last_run_at, timeout);
 }
 export async function waitRun(api: Api, id: number, prevRunAt: string | null, timeout = 100_000): Promise<any> {
