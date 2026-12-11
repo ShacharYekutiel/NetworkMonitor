@@ -289,7 +289,8 @@ describe('[help] VPC Flow Logs card: limits and Discover have their (i) help', (
     const limits = await screen.findByTestId('flowlog-limits');
     fireEvent.click(within(limits).getByTestId('cidr-add'));
     // require test + 23 limits + 6 record store + 12 search limits + the two inputs of a CIDR row
-    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 44, covered: 44 });
+    // + [exposure] the toggle, the sensitive ports and the top-sources number
+    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 47, covered: 47 });
     fireEvent.click(await screen.findByTestId('flowlog-discover-open'));
     const run = await screen.findByTestId('discover-run');
     const dialog = run.closest('[role="dialog"]') as HTMLElement;

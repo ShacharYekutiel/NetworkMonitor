@@ -738,6 +738,73 @@ export type RrQuery = {
   orientation?: 'auto' | 'in' | 'out';
 };
 
+// --- [1.10.0 search, exposure] Internet exposure (docs/api.md "[1.10.0 search] Internet exposure")
+
+export type ExposureAction = 'all' | 'accept' | 'reject';
+export type ExposureQuery = {
+  since: string;
+  until: string;
+  action?: ExposureAction;
+  /** an optional extra narrowing in the search language */
+  filter?: string;
+};
+export type ExposureCounts = { packets: number; bytes: number };
+export type ExposureSource = {
+  ip: string;
+  packets: number;
+  bytes: number;
+  action_mix: 'accept' | 'reject' | 'mixed' | 'none';
+};
+/** One row: an ENI, a protocol and a destination port reached from public addresses. */
+export type ExposureItem = {
+  target: {
+    eni: string;
+    instance_id: string | null;
+    /** from the AWS inventory (Name tag): untrusted text */
+    name: string | null;
+    subnet_id: string | null;
+    vpc_id: string | null;
+  };
+  protocol: number;
+  protocol_name: string | null;
+  port: number;
+  sensitive: boolean;
+  /** distinct public source addresses */
+  public_sources: number;
+  records: number;
+  packets: number;
+  bytes: number;
+  accept: ExposureCounts;
+  reject: ExposureCounts;
+  first_seen: string;
+  last_seen: string;
+  /** ≤ aws_flowlogs_exposure_top_sources, most packets first */
+  top_sources: ExposureSource[];
+  /** the public sources beyond top_sources (never cut silently) */
+  more_sources: number;
+  /** the row as a search filter: opened with the same range it returns exactly these records */
+  search_q: string | null;
+  /** why there is no search_q: an ENI id that is not id-shaped, or a filter limit code */
+  search_q_reason: string | null;
+};
+export type Exposure = FlowRecordsMeta & {
+  since: string;
+  until: string;
+  action: ExposureAction;
+  /** "no_records_stored": no source stores records (turn on "Store records for search") */
+  reason: 'no_records_stored' | null;
+  items: ExposureItem[];
+  truncated: boolean;
+  row_cap: number;
+  row_cap_setting: string;
+  top_sources_n: number;
+  sensitive_ports: number[];
+  filter: FilterInfo;
+  names: FlowNames;
+  untrusted_fields: string[];
+  degraded: FlowDegraded[];
+};
+
 // --- [1.10.0 search, on-prem] device scope (docs/api.md "[1.10.0 search] On-prem flows") ---------
 
 /** One conversation row: one exporter, one minute, one conversation of the summaries. */

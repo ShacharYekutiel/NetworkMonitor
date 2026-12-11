@@ -12,6 +12,8 @@ import type {
   CloudGroup,
   CloudSeries,
   CloudTop,
+  Exposure,
+  ExposureQuery,
   FlowInterface,
   FlowLogDiscoverRequest,
   FlowLogDiscoverResult,
@@ -45,6 +47,8 @@ export const qkFlowLogs = {
   records: (q: object) => ['flows-cloud-records', q] as const,
   suggest: (q: object) => ['flows-cloud-suggest', q] as const,
   rr: (q: object) => ['flows-cloud-rr', q] as const,
+  /** [1.10.0 search, exposure] */
+  exposure: (q: object) => ['flows-cloud-exposure', q] as const,
 };
 
 const src = (id: number) => `/aws/flowlogs/sources/${id}`;
@@ -101,4 +105,9 @@ export const endpointsFlowLogs = {
   /** the direct CSV download (same parameters as records, no order / limit / cursor) */
   recordsCsvUrl: (q: Omit<FlowRecordsQuery, 'order' | 'limit' | 'cursor'>) =>
     buildUrl('/flows/cloud/records.csv', q as Query),
+
+  // --- [1.10.0 search, exposure] Internet exposure (viewer; setting flows_exposure_enabled)
+  exposure: (q: ExposureQuery) => api.get<Exposure>('/flows/cloud/exposure', q as Query),
+  /** the direct CSV download (same parameters) */
+  exposureCsvUrl: (q: ExposureQuery) => buildUrl('/flows/cloud/exposure.csv', q as Query),
 };

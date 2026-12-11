@@ -43,6 +43,20 @@ export function useFlowsDeviceSearch(): boolean {
   return q.data?.flows_device_search === true;
 }
 
+/**
+ * [1.10.0 search, exposure] The Internet exposure view of Flows › AWS (setting
+ * `flows_exposure_enabled`, OFF by default): `/api/settings/public` carries `flows_exposure: true`
+ * only while it is ON (and `aws_flow_logs` is ON).
+ */
+export function useFlowsExposure(): boolean {
+  const q = useQuery({
+    queryKey: qk.publicSettings,
+    queryFn: endpoints.publicSettings,
+    staleTime: 60_000,
+  });
+  return q.data?.flows_exposure === true;
+}
+
 export function useFeature(name: FeatureName): boolean {
   return useFeatures().features[name];
 }

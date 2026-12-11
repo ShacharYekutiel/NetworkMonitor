@@ -9,10 +9,24 @@ import type { Settings, SettingsInput } from '../../api/types';
 import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 import { Button, Checkbox, ErrorBox, Field, FieldGroup, Input, cx } from '../ui';
-import { allFlowLogLimits, FLOWLOG_LIMIT_GROUPS, type FlowLogLimitDef } from '../../lib/flowLogs';
+import {
+  allFlowLogLimits,
+  EXPOSURE_PORTS_MAX,
+  EXPOSURE_SENSITIVE_PORTS,
+  FLOWLOG_LIMIT_GROUPS,
+  parsePortList,
+  type FlowLogLimitDef,
+} from '../../lib/flowLogs';
 
 type Block = { name: string; cidr: string };
-type LimitsForm = { nums: Record<string, string>; requireTest: boolean; blocks: Block[] };
+type LimitsForm = {
+  nums: Record<string, string>;
+  requireTest: boolean;
+  blocks: Block[];
+  /** [1.10.0 search, exposure] the view's toggle and its sensitive ports (as typed) */
+  exposureOn: boolean;
+  ports: string;
+};
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
 const V6 = /^[0-9a-fA-F:]+\/(\d{1,3})$/;
@@ -38,9 +52,12 @@ function toForm(s: Settings, defs: FlowLogLimitDef[]): LimitsForm {
   }
   const rt = settingValue(s, 'aws_flowlogs_require_test');
   const blocks = settingValue(s, 'aws_flowlogs_cidr_blocks');
+  const ports = settingValue(s, 'aws_flowlogs_exposure_sensitive_ports');
   return {
     nums,
     requireTest: rt === undefined ? true : rt === true,
+    exposureOn: settingValue(s, 'flows_exposure_enabled') === true,
+    ports: (Array.isArray(ports) ? (ports as number[]) : EXPOSURE_SENSITIVE_PORTS).join(', '),
     blocks: Array.isArray(blocks)
       ? (blocks as Block[]).map((b) => ({ name: b.name ?? '', cidr: b.cidr ?? '' }))
       : [],
@@ -80,7 +97,12 @@ export function FlowLogLimits({
       !cidrValid(b.cidr) ||
       cidrs.indexOf(b.cidr.trim()) !== i,
   );
-  const invalid = Object.values(bad).some(Boolean) || (aws && blockBad.some(Boolean));
+  const withExposure = aws && shown.some((g) => g.id === 'exposure');
+  const portList = parsePortList(v.ports);
+  const invalid =
+    Object.values(bad).some(Boolean) ||
+    (aws && blockBad.some(Boolean)) ||
+    (withExposure && portList === null);
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
@@ -95,6 +117,12 @@ export function FlowLogLimits({
                   name: b.name.trim(),
                   cidr: b.cidr.trim(),
                 })),
+              }
+            : {}),
+          ...(withExposure
+            ? {
+                flows_exposure_enabled: x.exposureOn,
+                aws_flowlogs_exposure_sensitive_ports: parsePortList(x.ports) ?? [],
               }
             : {}),
         }) as unknown as SettingsInput,
@@ -130,6 +158,40 @@ export function FlowLogLimits({
               <h4 className="text-sm font-semibold">{t(`awsFlow.limits.group.${g.id}`)}</h4>
               <p className="text-xs text-ink-muted">{t(`awsFlow.limits.groupIntro.${g.id}`)}</p>
             </>
+          )}
+          {g.id === 'exposure' && aws && (
+            <div className="space-y-3" data-testid="exposure-settings">
+              <div data-testid="exposure-enabled">
+                <Checkbox
+                  label={t('awsFlow.limits.exposureOn')}
+                  checked={v.exposureOn}
+                  onChange={(c) => set((x) => ({ ...x, exposureOn: c }))}
+                  help="help.awsFlowLimits.flows_exposure_enabled"
+                />
+              </div>
+              <p className="text-xs text-ink-muted">{t('awsFlow.limits.exposureOnHint')}</p>
+              <Field
+                label={t('awsFlow.limits.exposurePorts')}
+                help="help.awsFlowLimits.aws_flowlogs_exposure_sensitive_ports"
+                hint={
+                  <span className={cx('block', portList === null && 'text-status-down')}>
+                    {portList === null
+                      ? t('awsFlow.limits.exposurePortsInvalid', {
+                          max: fmt(EXPOSURE_PORTS_MAX),
+                        })
+                      : t('awsFlow.limits.exposurePortsHint')}
+                  </span>
+                }
+              >
+                <Input
+                  value={v.ports}
+                  onChange={(e) => set((x) => ({ ...x, ports: e.target.value }))}
+                  dir="ltr"
+                  aria-invalid={portList === null}
+                  data-testid="exposure-ports"
+                />
+              </Field>
+            </div>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {g.defs.map((d) => (
