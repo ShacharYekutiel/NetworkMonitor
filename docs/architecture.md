@@ -5619,6 +5619,13 @@ Gateway flow logs, Parquet files, delivery to Amazon Data Firehose, a Firehose-t
   an `s3` endpoint override is configured → **path style** (`https://<host>/<bucket>/<key>`, as interface VPC
   endpoints accept). Bucket, prefix and keys come from validated tokens / the listing (keys are URL-encoded per
   segment, never parsed as URLs); no URL is ever taken from AWS data.
+- **A stale keep-alive connection is retried once.** When a pooled connection was closed by the server or a
+  middlebox at the moment it is reused, so the request got no response at all (`RemoteProtocolError` "Server
+  disconnected without sending a response", or a `ReadError` before the headers), `AwsCaller` sends the same
+  request once more on a new connection; any other error, or a second failure, is the poll's error as before.
+  Every flow-log operation below is a read, so a repeat is harmless. [1.10.0] Found by an e2e loop: a 5 s idle
+  close on the server side met httpx's 5 s keep-alive expiry, and a poll ended as `aws_network` without reaching
+  the server (S3, proxies, NAT and VPC endpoints close idle connections the same way).
 - **Exact operation allowlist.** Every flow-log client is built with
   `transport.make_client(cfg, operations=FLOWLOG_OPERATIONS)`; its request hook first applies the § 15.1.18 class
   check, then identifies the operation and refuses anything not listed with `aws_write_refused` (nothing sent):

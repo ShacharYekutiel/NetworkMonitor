@@ -162,6 +162,7 @@ class AwsCaller:
         self.max_page_bytes = max_page_bytes
         self.now = now or (lambda: datetime.now(UTC))
         self.requests = 0
+        self.stale_retries = 0  # stale keep-alive connections retried once (`_send`)
 
     async def _signed(
         self,
@@ -213,7 +214,7 @@ class AwsCaller:
         )
         self.requests += 1
         try:
-            resp = await self.http.send(req, stream=True)
+            resp = await self._send(req)
         except httpx.HTTPError as exc:
             raise map_exc(exc, url, self.cfg) from None
         try:
@@ -225,6 +226,21 @@ class AwsCaller:
         if resp.status_code >= 300:
             raise mapper(resp.status_code, resp.headers, data)
         return resp, data
+
+    async def _send(self, req: httpx.Request) -> httpx.Response:
+        """Send, retrying ONCE on a new connection when a pooled keep-alive connection turns out
+        to be closed by the server or a middlebox at the moment it is reused: the request got no
+        response at all (`RemoteProtocolError` "Server disconnected without sending a response",
+        or a `ReadError` before the headers). Idle-close races of that kind are common (S3,
+        proxies, NAT, VPC endpoints close idle connections; a 5 s idle close meets httpx's 5 s
+        keep-alive expiry). Every call made here is a read (List / Get / Describe /
+        FilterLogEvents, STS AssumeRole), so sending it again is safe. Anything else is not
+        retried, and a second failure is the caller's error as before."""
+        try:
+            return await self.http.send(req, stream=True)
+        except (httpx.RemoteProtocolError, httpx.ReadError):
+            self.stale_retries += 1
+            return await self.http.send(req, stream=True)
 
     async def _read_capped(self, resp: httpx.Response) -> bytes:
         buf = bytearray()
@@ -261,7 +277,7 @@ class AwsCaller:
         )
         self.requests += 1
         try:
-            resp = await self.http.send(req, stream=True)
+            resp = await self._send(req)
         except httpx.HTTPError as exc:
             raise map_exc(exc, url, self.cfg) from None
         if resp.status_code >= 300:
