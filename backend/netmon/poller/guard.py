@@ -106,6 +106,16 @@ class Counters:
 _cfg = Config()
 counters = Counters()
 _poller: dict[str, datetime | None] = {"since": None}
+# [1.10.0] ש7 follow-up (visible data loss): sensor -> its most recent give-up in this process,
+# kept until the sensor's next successful write (`Sensor.last_write_failed_at`, detail only)
+_write_failed: dict[int, datetime] = {}
+# sensor -> when its last "could not be saved" system event was written (rate limit)
+_event_at: dict[int, datetime] = {}
+# At most one such event per sensor per hour: a lock that comes and goes (a long maintenance
+# job) starts many short episodes, and the event log must stay readable. An internal constant,
+# not a limit on data: every give-up is still logged and counted (`InfraLoad`), and the sensor
+# page shows the last one.
+WRITE_FAILURE_EVENT_EVERY_S = 3600
 
 
 def _int(values: dict[str, Any], key: str) -> int:
@@ -145,6 +155,8 @@ def reset() -> None:
     global _cfg
     _cfg = Config()
     counters.__init__()  # type: ignore[misc]
+    _write_failed.clear()
+    _event_at.clear()
 
 
 # ---------------------------------------------------------------- 1. bounded result write
@@ -215,6 +227,113 @@ def write_gave_up(sensor_id: int, kind: str, now: datetime) -> WriteGaveUp:
             cfg.statement_timeout_s,
         )
     return WriteGaveUp(sensor_id, kind)
+
+
+def write_ok(sensor_id: int) -> None:
+    """A successful result write ends the sensor's give-up episode."""
+    _write_failed.pop(sensor_id, None)
+
+
+def failure_message(sensor: str, kind: str) -> str:
+    """The system event's plain-words text (no SQL, no values)."""
+    if kind == "lock":
+        why = f"the database was busy (lock wait over {_cfg.lock_timeout_ms} ms)"
+    else:
+        why = f"the database was busy (a write took over {_cfg.statement_timeout_s} s)"
+    return (
+        f"The result of a check of {sensor} could not be saved: {why}. The sensor will run "
+        "again at its next time."
+    )
+
+
+def note_give_up(rt: Any, sensor_id: int, kind: str, now: datetime) -> bool:
+    """Record the give-up for `last_write_failed_at`; at the start of an episode (no give-up
+    since the sensor's last successful write) and at most once per sensor per
+    WRITE_FAILURE_EVENT_EVERY_S, write one `system` event in the background (never an alert or
+    a notification: system events reach only the event log). Returns True when one was
+    started."""
+    new_episode = sensor_id not in _write_failed
+    _write_failed[sensor_id] = now
+    if not new_episode:
+        return False
+    cutoff = now - timedelta(seconds=WRITE_FAILURE_EVENT_EVERY_S)
+    for sid in [k for k, at in _event_at.items() if at <= cutoff]:
+        del _event_at[sid]
+    if sensor_id in _event_at:
+        return False
+    _event_at[sensor_id] = now
+    spawn = getattr(rt, "spawn", None)
+    if spawn is None:
+        return False
+    spawn(_write_failure_event(rt, sensor_id, kind))
+    return True
+
+
+async def _write_failure_event(rt: Any, sensor_id: int, kind: str) -> None:
+    """The event names the sensor and its device. Its row's foreign keys would wait for the
+    very lock that made the write give up (an INSERT checks them with FOR KEY SHARE), so the
+    write is bounded by the same timeouts and, when it gives up, the event is written without
+    the links (names only)."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
+
+    from netmon.models import Device, Sensor
+    from netmon.services import events as events_svc
+
+    try:
+        async with rt.sessionmaker() as session:
+            await apply_write_timeouts(session)
+            row = (
+                await session.execute(
+                    select(Sensor.name, Device.name, Device.id, Device.group_id)
+                    .join(Device, Device.id == Sensor.device_id)
+                    .where(Sensor.id == sensor_id)
+                )
+            ).first()
+        if row is None:
+            return  # deleted meanwhile
+        sname, dname, did, gid = row
+        message = failure_message(f"{sname} on {dname}", kind)
+        names = {"sensor_name": sname, "device_name": dname}
+        try:
+            async with rt.sessionmaker() as session:
+                await apply_write_timeouts(session)
+                ev = await events_svc.add_event(
+                    session,
+                    "system",
+                    message,
+                    sensor_id=sensor_id,
+                    device_id=did,
+                    group_id=gid,
+                    **names,
+                )
+                await session.commit()
+        except DBAPIError as exc:
+            if timeout_kind(exc) is None:
+                raise
+            async with rt.sessionmaker() as session:
+                ev = await events_svc.add_event(session, "system", message, **names)
+                await session.commit()
+        events_svc.published(rt, [ev])
+    except Exception:  # noqa: BLE001 - the event is best effort; the WARNING line was written
+        log.warning("Cannot write the system event about sensor %s", sensor_id, exc_info=True)
+
+
+def write_failed_fields(s: Any) -> dict[str, Any]:
+    """`Sensor.last_write_failed_at` (GET /api/sensors/{id} only): the most recent give-up of
+    the sensor's result write in this process, while it is newer than its last successful
+    check; absent otherwise and while the protection is OFF."""
+    if not _cfg.write_timeouts:
+        return {}
+    at = _write_failed.get(int(getattr(s, "id", 0) or 0))
+    if at is None:
+        return {}
+    last = getattr(s, "last_check_at", None)
+    if last is not None and last >= at:
+        return {}
+    from netmon.services.serialize import iso
+
+    return {"last_write_failed_at": iso(at)}
 
 
 def counters_out(now: datetime | None = None) -> dict[str, Any]:

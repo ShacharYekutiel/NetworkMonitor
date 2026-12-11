@@ -461,7 +461,12 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
 @router.get("/api/sensors/{sensor_id}")
 async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     s, d = await _sensor_full(session, sensor_id)
-    return await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    out = await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    # [1.10.0] ש7: the last check result that could not be saved (detail only, additive)
+    from netmon.poller.guard import write_failed_fields
+
+    out.update(write_failed_fields(s))
+    return out
 
 
 @router.patch("/api/sensors/{sensor_id}")

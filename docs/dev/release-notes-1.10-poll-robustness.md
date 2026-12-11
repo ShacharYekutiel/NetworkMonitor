@@ -26,6 +26,11 @@ and the only sign was an old *Last check* time.
   Its status itself does not change, and it is not an alert. Paused sensors, sensors of disabled devices and sensors
   that have not run yet are never shown as stuck. The API adds `stuck: true` and `stuck_since` to such a sensor only.
 
+- **A lost result is shown.** When a check's result could not be saved, the event log gets one entry, for example
+  "The result of a check of Ping on core-sw could not be saved: the database was busy (lock wait over 5000 ms). The
+  sensor will run again at its next time." (at most one per sensor per hour; it is not an alert), and the sensor's
+  page shows **Last result not saved** until the next result is saved.
+
 With the defaults, nothing changes on a healthy system.
 
 ### UI texts (en)
@@ -35,6 +40,9 @@ With the defaults, nothing changes on a healthy system.
 | Status marker (sensor list, sensor page) | **Stuck** (clock symbol) |
 | Its explanation (tooltip / screen reader) | Stuck: not checked as scheduled since {time}. The status shown may be out of date. |
 | Explanation without a time | This sensor has not been checked as scheduled for several of its intervals. The status shown may be out of date. |
+| Sensor page marker | **Last result not saved** (warning symbol) |
+| Its explanation | Last result not saved: the check at {time} ran, but its result could not be saved because the database was busy. The sensor runs again at its next time. |
+| Event log entry | The result of a check of {sensor} on {device} could not be saved: the database was busy (lock wait over {n} ms). The sensor will run again at its next time. |
 | *Run check now* error | The check ran, but its result could not be saved because the sensor is locked by another database change. Try again shortly. |
 | Load banner title (only stuck checks) | Some checks are not finishing |
 | Load banner | 1 check has been running much longer than its timeout / {n} checks have been running much longer than their timeout |
@@ -62,6 +70,10 @@ With the defaults, nothing changes on a healthy system.
   חיישן של מכשיר מושבת וחיישן שעוד לא רץ לעולם אינם מוצגים כתקועים. ה-API מוסיף `stuck: true` ו-`stuck_since` רק
   לחיישן כזה.
 
+- **תוצאה שאבדה מוצגת.** כשלא ניתן היה לשמור תוצאה של בדיקה, נרשמת רשומה אחת ביומן האירועים (לכל היותר אחת לחיישן
+  בשעה; זו אינה התראה; טקסט הרשומה באנגלית, כמו שאר אירועי המערכת), ודף החיישן מציג **התוצאה האחרונה לא נשמרה** עד
+  שהתוצאה הבאה נשמרת.
+
 בברירות המחדל, דבר אינו משתנה במערכת תקינה.
 
 ### טקסטי ממשק (he)
@@ -71,6 +83,8 @@ With the defaults, nothing changes on a healthy system.
 | סימון סטטוס (רשימת חיישנים, דף חיישן) | **תקוע** (סמל שעון) |
 | ההסבר (חלונית / קורא מסך) | תקוע: לא נבדק כמתוכנן מאז {time}. ייתכן שהסטטוס המוצג אינו עדכני. |
 | הסבר בלי זמן | החיישן לא נבדק כמתוכנן במשך כמה מרווחי בדיקה. ייתכן שהסטטוס המוצג אינו עדכני. |
+| סימון בדף החיישן | **התוצאה האחרונה לא נשמרה** (סמל אזהרה) |
+| ההסבר | התוצאה האחרונה לא נשמרה: הבדיקה ב-{time} רצה, אבל לא ניתן היה לשמור את התוצאה כי מסד הנתונים היה עסוק. החיישן ירוץ שוב בזמן הבא שלו. |
 | שגיאת *הרצת בדיקה עכשיו* | הבדיקה רצה, אבל לא ניתן היה לשמור את התוצאה כי החיישן נעול על ידי שינוי אחר במסד הנתונים. נסו שוב בעוד רגע. |
 | כותרת פס העומס (רק בדיקות תקועות) | חלק מהבדיקות אינן מסתיימות |
 | פס העומס | בדיקה אחת רצה הרבה יותר מהזמן הקצוב שלה / שתי בדיקות רצות הרבה יותר מהזמן הקצוב שלהן / {n} בדיקות רצות הרבה יותר מהזמן הקצוב שלהן |

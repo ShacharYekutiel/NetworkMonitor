@@ -8212,6 +8212,26 @@ type InfraLoad = InfraLoad & {
 The monitoring-load banner (admins, while an infrastructure area is ON) also shows while `stuck_runs` is non-empty or
 `poll_write_timeouts.recent` > 0, with the stuck checks on request.
 
+### Lost check results are visible (follow-up)
+
+A result write that gave up loses that check's result. Besides the WARNING log line and the counters:
+
+- **Event log** (every feature set, no toggle): one `system` event at the start of a give-up episode (no give-up
+  since the sensor's last saved result), at most one per sensor per hour (`WRITE_FAILURE_EVENT_EVERY_S`, internal:
+  a lock that comes and goes would otherwise flood the log; every give-up is still logged and counted):
+  *"The result of a check of Ping on core-sw could not be saved: the database was busy (lock wait over 5000 ms). The
+  sensor will run again at its next time."* (statement timeout: *"… busy (a write took over 30 s) …"*).
+  `sensor_name` / `device_name` are set; `sensor_id` / `device_id` / `group_id` are set when the row's foreign keys
+  can be checked within the same timeouts, and are null when the lock that blocked the check also blocks them. A
+  `system` event is never an alert or a notification.
+- **`GET /api/sensors/{id}` only** (additive, like `stuck`): `last_write_failed_at?: string` — the sensor's most
+  recent give-up in this server process, present while it is newer than `last_check_at` and the protection is ON;
+  absent otherwise (lists, the dashboard and every other `Sensor` response never carry it). A `sensor.update` frame
+  means a result was saved: clients drop the key. The sensor page shows *"Last result not saved"* / *"התוצאה
+  האחרונה לא נשמרה"* with a glyph, next to the stuck marker.
+
+With `poll_write_timeouts_enabled` false no write gives up: no event and no field.
+
 ### `POST /api/sensors/{id}/run` — **changed**
 
 `503 check_not_saved` when the result write gave up (`details: [{"reason": "lock_timeout" | "statement_timeout"}]`);

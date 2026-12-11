@@ -324,7 +324,9 @@
     "channels": "Channels",
     "stuck": "Stuck",
     "stuckExplain": "This sensor has not been checked as scheduled for several of its intervals. The status shown may be out of date.",
-    "stuckExplainSince": "not checked as scheduled since {{time}}. The status shown may be out of date."
+    "stuckExplainSince": "not checked as scheduled since {{time}}. The status shown may be out of date.",
+    "writeFailed": "Last result not saved",
+    "writeFailedExplain": "the check at {{time}} ran, but its result could not be saved because the database was busy. The sensor runs again at its next time."
   },
   "iface": {
     "name": "Interface",

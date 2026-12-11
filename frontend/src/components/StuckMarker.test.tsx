@@ -14,7 +14,7 @@ import { applyLiveMessage, InvalidationBatcher, withoutStuck } from '../lib/live
 import { adminUser, mkSensor, mockFetch, Wrap } from '../test/v13';
 import { LoadBanner, loadBannerShown } from './infra/LoadBanner';
 import { SensorTable } from './SensorTable';
-import { isStuck, StuckMarker } from './StuckMarker';
+import { isStuck, StuckMarker, WriteFailedMarker } from './StuckMarker';
 import { ToastProvider } from './toast';
 
 const SINCE = '2026-12-10T09:03:00Z';
@@ -201,5 +201,29 @@ describe('[1.10.0] load banner: checks that do not finish, results not saved', (
     expect(within(list).getByRole('link').getAttribute('href')).toBe('/sensors/5');
     expect(list.textContent).toContain('Core ping');
     expect(list.textContent).toContain('running 312 s (timeout and margin 180 s)');
+  });
+});
+
+describe('[1.10.0] last result not saved (sensor page)', () => {
+  it('en and he: glyph plus words; nothing without the key; a saved check drops it', async () => {
+    const at = '2026-12-10T09:05:00Z';
+    const { unmount } = render(<WriteFailedMarker sensor={{ last_write_failed_at: at }} />);
+    const el = screen.getByTestId('sensor-write-failed');
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.textContent).toContain('Last result not saved');
+    expect(el.getAttribute('title')).toMatch(
+      /^Last result not saved: the check at .+ ran, but its result could not be saved because the database was busy\. The sensor runs again at its next time\.$/,
+    );
+    unmount();
+    await i18n.changeLanguage('he');
+    const r = render(<WriteFailedMarker sensor={{ last_write_failed_at: at }} />);
+    expect(screen.getByTestId('sensor-write-failed').textContent).toContain(
+      'התוצאה האחרונה לא נשמרה',
+    );
+    r.unmount();
+    render(<WriteFailedMarker sensor={{}} />);
+    expect(screen.queryByTestId('sensor-write-failed')).toBeNull();
+    const s = mkSensor(5, 'Ping', { last_write_failed_at: at });
+    expect('last_write_failed_at' in withoutStuck(s)).toBe(false);
   });
 });

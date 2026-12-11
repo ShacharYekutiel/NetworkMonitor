@@ -5,7 +5,7 @@
 // sensor without the key (not stuck, paused, pending, older server).
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../lib/format';
-import { ClockIcon } from './icons';
+import { AlertIcon, ClockIcon } from './icons';
 import { cx } from './ui';
 
 /** Whether the server marks the sensor stuck. */
@@ -42,6 +42,38 @@ export function StuckMarker({
       )}
     >
       <ClockIcon size={compact ? 13 : 12} strokeWidth={2.5} />
+      <span className="text-ink">{word}</span>
+      <span className="sr-only">{explain}</span>
+    </span>
+  );
+}
+
+/**
+ * [1.10.0] ש7: the sensor page's "Last result not saved" (`Sensor.last_write_failed_at`, detail
+ * only): a check ran but the database was busy, so its result was lost. Glyph plus words.
+ */
+export function WriteFailedMarker({
+  sensor,
+  className,
+}: {
+  sensor: { last_write_failed_at?: unknown };
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const at = sensor.last_write_failed_at;
+  if (typeof at !== 'string') return null;
+  const word = t('sensors.writeFailed');
+  const explain = t('sensors.writeFailedExplain', { time: formatDateTime(at) });
+  return (
+    <span
+      data-testid="sensor-write-failed"
+      title={`${word}: ${explain}`}
+      className={cx(
+        'inline-flex h-[22px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-status-warning-soft pe-2 ps-1.5 text-xs font-semibold text-status-warning',
+        className,
+      )}
+    >
+      <AlertIcon size={12} strokeWidth={2.5} />
       <span className="text-ink">{word}</span>
       <span className="sr-only">{explain}</span>
     </span>

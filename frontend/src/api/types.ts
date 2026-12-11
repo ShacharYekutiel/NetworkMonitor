@@ -547,6 +547,11 @@ export type Sensor = {
   stuck?: true;
   /** [1.10.0] ש7: when it became stuck (present with `stuck`) */
   stuck_since?: string;
+  /**
+   * [1.10.0] ש7: GET /api/sensors/{id} only — the most recent check result that could not be
+   * saved (the database was busy), present while newer than the last successful check
+   */
+  last_write_failed_at?: string;
   last_status_change_at: string | null;
   primary_channel: string;
   channels: Channel[];

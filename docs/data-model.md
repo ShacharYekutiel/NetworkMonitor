@@ -10073,3 +10073,11 @@ device are enabled and the sensor's status is not `paused`; its type is schedule
 binding-only); `last_check_at` is set (a sensor never checked is *pending*, never stuck); and now ≥
 `stuck_since` = max(`last_check_at`, the poller's start) + N × `interval_s`. Not an alert type, no event, no status
 change.
+
+### Lost check results (in memory, not stored)
+
+`Sensor.last_write_failed_at` (`GET /api/sensors/{id}` only) is the sensor's last result-write give-up in this
+process, kept until its next successful write (a restart forgets it). The `system` event of a give-up episode is an
+ordinary `events` row (`kind = 'system'`), at most one per sensor per hour; its `sensor_id` / `device_id` /
+`group_id` are null when the blocking lock also blocks their foreign-key check (`sensor_name` / `device_name` are
+always set).

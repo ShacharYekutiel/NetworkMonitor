@@ -80,12 +80,17 @@ async def persist(
     `poller.guard`); a write that gives up is logged at WARNING, counted and raised as
     `guard.WriteGaveUp` (nothing of the check is stored; the caller releases the sensor)."""
     try:
-        return await _persist(rt, sensor_id, raw, duration_ms, checked_at)
+        ev = await _persist(rt, sensor_id, raw, duration_ms, checked_at)
     except DBAPIError as exc:
         kind = guard.timeout_kind(exc)
         if kind is None:
             raise
-        raise guard.write_gave_up(sensor_id, kind, now_utc()) from None
+        now = now_utc()
+        gave_up = guard.write_gave_up(sensor_id, kind, now)
+        guard.note_give_up(rt, sensor_id, kind, now)  # visible: event log, sensor page
+        raise gave_up from None
+    guard.write_ok(sensor_id)
+    return ev
 
 
 async def _persist(

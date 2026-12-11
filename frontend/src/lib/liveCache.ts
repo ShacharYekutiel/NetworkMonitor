@@ -128,12 +128,16 @@ export function liveSetQueriesData<T>(
   });
 }
 
-/** [1.10.0] ש7: the sensor without the additive `stuck` / `stuck_since` keys. */
+/**
+ * [1.10.0] ש7: the sensor without the additive `stuck` / `stuck_since` / `last_write_failed_at`
+ * keys (a `sensor.update` follows a saved check: none of them applies any more).
+ */
 export function withoutStuck(s: Sensor): Sensor {
-  if (!('stuck' in s) && !('stuck_since' in s)) return s;
+  if (!('stuck' in s) && !('stuck_since' in s) && !('last_write_failed_at' in s)) return s;
   const out = { ...s };
   delete out.stuck;
   delete out.stuck_since;
+  delete out.last_write_failed_at;
   return out;
 }
 

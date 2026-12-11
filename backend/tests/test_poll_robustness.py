@@ -223,6 +223,8 @@ async def test_off_waits_for_the_lock_as_before(
     ev = await asyncio.wait_for(task, 10)
     assert ev is not None and ev.status == "up"
     assert guard.counters.write_timeouts == 0
+    assert await _system_events(rt) == []  # OFF: no event, no field
+    assert "last_write_failed_at" not in (await admin.get(f"/api/sensors/{s['id']}")).json()
 
 
 @requires_db
@@ -491,3 +493,104 @@ async def test_settings_validation_and_apply(rt: Runtime, admin: httpx.AsyncClie
     assert (cfg.stuck_watch, cfg.stuck_margin_s, cfg.stuck_intervals) == (False, 0, 5)
     s = (await admin.get("/api/settings")).json()
     assert {k: s[k] for k in guard.KEYS} == new
+
+
+# ---------------------------------------------------------------- visible data loss (follow-up)
+async def _system_events(rt: Runtime) -> list[Any]:
+    await rt.drain()
+    conn = await asyncpg.connect(_plain(rt.settings.database_url))
+    try:
+        return await conn.fetch(
+            "SELECT kind, message, sensor_id, device_id, sensor_name, device_name FROM events "
+            "WHERE kind = 'system' AND message LIKE 'The result of a check of %' ORDER BY id"
+        )
+    finally:
+        await conn.close()
+
+
+async def _give_up(rt: Runtime, sid: int) -> None:
+    with pytest.raises(guard.WriteGaveUp):
+        await asyncio.wait_for(persist(rt, sid, _ok(), 1.0, datetime.now(UTC)), 10)
+
+
+@requires_db
+async def test_give_up_writes_one_system_event_per_episode(
+    rt: Runtime, admin: httpx.AsyncClient, row_lock: _RowLock
+) -> None:
+    guard.configure({"poll_write_lock_timeout_ms": 300})
+    dev = await make_device(admin, name="busy-sw")
+    s = await make_sensor(admin, dev["id"], "ping", name="Ping")
+    sid = s["id"]
+    want = (
+        "The result of a check of Ping on busy-sw could not be saved: the database was busy "
+        "(lock wait over 300 ms). The sensor will run again at its next time."
+    )
+    # FOR UPDATE: the event row's foreign-key check would wait for the same lock, so the event
+    # is written with the names only
+    await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR UPDATE", sid)
+    await _give_up(rt, sid)
+    await _give_up(rt, sid)  # same episode: no second event
+    evs = await _system_events(rt)
+    assert [dict(e) for e in evs] == [
+        {
+            "kind": "system",
+            "message": want,
+            "sensor_id": None,
+            "device_id": None,
+            "sensor_name": "Ping",
+            "device_name": "busy-sw",
+        }
+    ]
+    assert guard.counters.write_timeouts == 2  # every give-up is still counted
+    await row_lock.release()
+    # a successful write ends the episode; a new one within the hour: rate-limited
+    assert await persist(rt, sid, _ok(), 1.0, datetime.now(UTC)) is not None
+    # FOR NO KEY UPDATE blocks the check's write but not the event's foreign keys: linked
+    await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR NO KEY UPDATE", sid)
+    await _give_up(rt, sid)
+    assert len(await _system_events(rt)) == 1
+    guard._event_at[sid] -= timedelta(seconds=guard.WRITE_FAILURE_EVENT_EVERY_S + 1)  # noqa: SLF001
+    await row_lock.release()
+    assert await persist(rt, sid, _ok(), 1.0, datetime.now(UTC)) is not None
+    await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR NO KEY UPDATE", sid)
+    await _give_up(rt, sid)
+    evs = await _system_events(rt)
+    assert len(evs) == 2
+    assert evs[1]["message"] == want and evs[1]["sensor_id"] == sid
+    assert evs[1]["device_id"] == dev["id"]
+    # the event log shows it; it is not an alert (no notification rows, no status change)
+    r = await admin.get("/api/events", params={"kind": "system"})
+    assert r.status_code == 200 and want in [e["message"] for e in r.json()["items"]]
+
+
+@requires_db
+async def test_last_write_failed_at_on_the_detail_only(
+    rt: Runtime, admin: httpx.AsyncClient, row_lock: _RowLock
+) -> None:
+    guard.configure({"poll_write_lock_timeout_ms": 200})
+    dev = await make_device(admin, name="detail-sw")
+    s = await make_sensor(admin, dev["id"], "ping", name="Ping")
+    sid = s["id"]
+    before = (await admin.get(f"/api/sensors/{sid}")).json()
+    listed = (await admin.get(f"/api/sensors?device_id={dev['id']}")).json()
+    assert "last_write_failed_at" not in before
+    await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR NO KEY UPDATE", sid)
+    await _give_up(rt, sid)
+    await row_lock.release()
+    got = (await admin.get(f"/api/sensors/{sid}")).json()
+    at = got.pop("last_write_failed_at")
+    assert at == iso(guard._write_failed[sid])  # noqa: SLF001
+    assert got == before  # additive only
+    # the list endpoint is unchanged
+    assert (await admin.get(f"/api/sensors?device_id={dev['id']}")).json() == listed
+    # protection OFF: no field
+    guard.configure({"poll_write_timeouts_enabled": False})
+    assert "last_write_failed_at" not in (await admin.get(f"/api/sensors/{sid}")).json()
+    guard.configure({"poll_write_lock_timeout_ms": 200})
+    assert "last_write_failed_at" in (await admin.get(f"/api/sensors/{sid}")).json()
+    # the next successful write clears it
+    assert await persist(rt, sid, _ok(), 1.0, datetime.now(UTC)) is not None
+    assert "last_write_failed_at" not in (await admin.get(f"/api/sensors/{sid}")).json()
+    # a successful check stamped after the give-up also hides it (whatever wrote it)
+    guard._write_failed[sid] = datetime.now(UTC) - timedelta(hours=1)  # noqa: SLF001
+    assert "last_write_failed_at" not in (await admin.get(f"/api/sensors/{sid}")).json()
