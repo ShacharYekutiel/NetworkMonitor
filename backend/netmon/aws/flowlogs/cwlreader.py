@@ -127,7 +127,7 @@ class CwlPoll:
         st.detected.update(fields=fields, field_source=how)
         if flf.unusable(fields):
             raise make("flowlog_format_unusable")
-        parser = Parser(fields)
+        parser = Parser(fields, keep_status=bool(src.get("raw_store")))  # [1.10.0 search]
         await self.check_clock()
         now_ms = int(self.now.timestamp() * 1000)
         stored = dict(src.get("cursor") or {})
@@ -180,6 +180,7 @@ class CwlPoll:
         st = self.st
         tail_ms = self.p.tail_s * 1000
         records: list[RawRecord] = []
+        status_records: list[RawRecord] = []
         delta: Counter[str] = Counter()
         tail_rows: list[tuple[int, int]] = []
         for e in evs:
@@ -199,6 +200,10 @@ class CwlPoll:
                 continue
             if single is not None:
                 r.flow_log = single.id
+            if r.status is not None:  # counted as before; kept for the record store only
+                delta[r.status] += 1
+                status_records.append(r)
+                continue
             records.append(r)
         if records:
             await self.svc.take_records(len(records))
@@ -213,6 +218,7 @@ class CwlPoll:
             flow_logs={},
             single=single,
             now=self.now,
+            status_records=status_records,
         )
         delta.update(prep.counters)
         await self.svc.report_prep(self.src, prep.counters)
@@ -246,5 +252,6 @@ class CwlPoll:
         st.events += delta["events"]
         st.records += len(records)
         st.committed.update(delta)
+        await self.svc.report_raw(self.src, prep.raw_outcome)
         await asyncio.sleep(0)
         return new

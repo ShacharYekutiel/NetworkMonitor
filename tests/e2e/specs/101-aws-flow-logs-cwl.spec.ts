@@ -18,7 +18,8 @@ import { PHASE3B, ensureAdminUser, shot3b } from '../lib/lab3b';
 import {
   CONN_NAME, CWL_FIELDS, ENI_D, ENI_E, FL_CWL, LOG_GROUP, OWNER, REGION, SUBNET_D1, SUBNET_E1, VPC_D, VPC_E,
   canRestart, cloudTotals, cwlMessage, deleteSources, ensureFlowConnection, expectReadOnlyTraffic, flowFeatures,
-  flowMock, flowRequests, lastMockSeq, pollAndWait, rangeQ, restartBackend, setFlowFeatures, sourceByName, type V5,
+  flowMock, flowRequests, lastMockSeq, pollAndWait, rangeQ, restartBackend,
+  setFlowFeatures, sourceByName, type V5,
 } from '../lib/flowlogs';
 
 test.describe.configure({ mode: 'serial' });
@@ -163,7 +164,7 @@ test('every variable of a flow-log hint text is in the hint values (logs_permiss
   expect(missing, `hint values ${JSON.stringify(Object.keys(h.values))}`).toEqual([]);
 });
 
-test('poll → AWS scope data from the log group (talkers, Rejected, Breakdown by ENI)', async ({ page }) => {
+test('poll → AWS scope data from the log group; the Flows page shows the search bar', async ({ page }) => {
   test.setTimeout(150_000);
   const s = await sourceByName(api, SRC);
   await pollAndWait(api, s.id);
@@ -176,13 +177,39 @@ test('poll → AWS scope data from the log group (talkers, Rejected, Breakdown b
   expect(src.health_reasons).toContain('describe_denied'); // informational: not a warning
   await loginViaApi(page, ADMIN_CWL, '/flows');
   await expect(page.getByTestId('flows-cloud')).toBeVisible();
-  await page.getByTestId('cloud-filter-source').selectOption(String(s.id));
+  // [1.10.0 search] the source select is gone from the Top tab; the source is a term of the ONE search bar
+  await expect(page.getByTestId('flow-search')).toBeVisible();
+  await expect(page.getByTestId('cloud-filter-source')).toHaveCount(0);
+  // no filter: the whole cloud scope, this source's talker among them
+  await expect(page.getByTestId('chart-talkers')).toContainText('10.4.1.10', { timeout: 30_000 });
+});
+
+// [1.10.0 search] `source = <name>` typed in the bar (a pin field: served from the summaries, architecture
+// § 15.2.26 basis rule); the bar checks every expression with GET /api/flows/cloud/filter before it applies it.
+test('the search bar: `source = <name>` + Enter → q in the URL, this source\'s talkers, Rejected, Breakdown by ENI', async ({ page }) => {
+  test.setTimeout(150_000);
+  const s = await sourceByName(api, SRC);
+  await loginViaApi(page, ADMIN_CWL, '/flows');
+  await expect(page.getByTestId('flows-cloud')).toBeVisible();
+  const input = page.getByTestId('flow-search').getByTestId('filter-input');
+  await input.fill(`source = ${SRC}`);
+  await input.press('Enter');
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(`source = ${SRC}`);
+  await expect(page.getByTestId('filter-error')).toHaveCount(0);
   const talkers = page.getByTestId('chart-talkers');
   await expect(talkers).toContainText('10.4.1.10', { timeout: 30_000 });
   await page.getByTestId('cloud-action').getByRole('tab', { name: tr('awsFlow.action.reject'), exact: true }).click();
   await expect(talkers).toContainText('203.0.113.9');
   await page.getByTestId('breakdown-by').selectOption('eni');
   await expect(page.getByTestId('cloud-breakdown').locator(`tr[data-breakdown="${ENI_D}"]`)).toBeVisible();
+  // the same filter opened as a link (URL-encoded `q`) shows the same page
+  await page.goto(`/flows?q=${encodeURIComponent(`source = ${SRC}`)}`);
+  await expect(page.getByTestId('chart-talkers')).toContainText('10.4.1.10', { timeout: 30_000 });
+  // a pin filter is served from the summaries: the numbers equal the legacy source_id parameter's
+  const viaFilter = await api.get(`/api/flows/cloud/breakdown?by=action&${rangeQ()}&filter=${encodeURIComponent(`source = ${SRC}`)}`);
+  const legacy = await api.get(`/api/flows/cloud/breakdown?by=action&${rangeQ()}&source_id=${s.id}`);
+  expect(viaFilter.filter?.coarse, JSON.stringify(viaFilter.filter)).toMatchObject({ source_id: s.id });
+  expect(viaFilter.items).toEqual(legacy.items);
   await shot3b(page, '101-flows');
 });
 

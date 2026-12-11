@@ -64,6 +64,8 @@ class RawRecord:
         "flow_dir",
         "invalid_ids",
         "flow_log",
+        "status",
+        "tcp_flags",
     )
 
     def __init__(self) -> None:
@@ -88,6 +90,10 @@ class RawRecord:
         self.flow_dir: str | None = None
         self.invalid_ids = 0
         self.flow_log: str | None = None  # the flow-log id (S3 key / the log group's one)
+        # [1.10.0 search] None = an OK record; "nodata" / "skipdata" = a status line kept for the
+        # record store (`Parser(keep_status=True)`), never aggregated
+        self.status: str | None = None
+        self.tcp_flags: int | None = None  # `tcp-flags` 0-255 (None: absent, `-` or invalid)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return (
@@ -118,7 +124,11 @@ def _num(v: str, hi: int) -> int | None:
 
 
 class Parser:
-    def __init__(self, fields: Sequence[str]) -> None:
+    def __init__(self, fields: Sequence[str], keep_status: bool = False) -> None:
+        """`keep_status` ([1.10.0 search], the source stores records): a NODATA / SKIPDATA line
+        returns a `RawRecord` with `status` set (account, ENI, VPC, start, end parsed; no
+        addresses) instead of the issue string."""
+        self.keep_status = keep_status
         self.fields = [normalize_field_name(f) for f in fields]
         self.n = len(self.fields)
         pos = {name: i for i, name in enumerate(self.fields)}
@@ -146,6 +156,7 @@ class Parser:
         self.i_pkt_dst = at("pkt-dstaddr")
         self.i_region = at("region")
         self.i_dir = at("flow-direction")
+        self.i_flags = at("tcp-flags")
 
     def parse(self, line: str) -> RawRecord | str:
         p = line.split()
@@ -154,9 +165,9 @@ class Parser:
         if self.i_status >= 0:
             st = p[self.i_status]
             if st == "NODATA":
-                return NODATA
+                return self._status(p, NODATA) if self.keep_status else NODATA
             if st == "SKIPDATA":
-                return SKIPDATA
+                return self._status(p, SKIPDATA) if self.keep_status else SKIPDATA
         r = RawRecord()
         src = _ip(p[self.i_src]) if self.i_src >= 0 else None
         dst = _ip(p[self.i_dst]) if self.i_dst >= 0 else None
@@ -224,7 +235,38 @@ class Parser:
         if self.i_dir >= 0:
             d = p[self.i_dir]
             r.flow_dir = d if d in ("egress", "ingress") else None
+        if self.i_flags >= 0:  # never a parse error: the aggregate counters stay identical
+            r.tcp_flags = _num(p[self.i_flags], 255)
         r.invalid_ids = bad
+        return r
+
+    def _status(self, p: list[str], status: str) -> RawRecord | str:
+        """A NODATA / SKIPDATA line as a status record (the store's missing-data rows). Without
+        a usable time window it stays the issue string (counted exactly the same)."""
+        start = _num(p[self.i_start], INT64_MAX) if self.i_start >= 0 else None
+        end = _num(p[self.i_end], INT64_MAX) if self.i_end >= 0 else None
+        if start is None and end is None:
+            return status
+        start = end if start is None else start
+        end = start if end is None else end
+        assert start is not None and end is not None
+        if start > end:
+            return status
+        r = RawRecord()
+        r.status = status
+        r.start, r.end = start, end
+        if self.i_account >= 0 and valid_account(p[self.i_account]):
+            r.account = p[self.i_account]
+        for idx, prefix, attr in (
+            (self.i_eni, "eni-", "eni"),
+            (self.i_vpc, "vpc-", "vpc"),
+            (self.i_subnet, "subnet-", "subnet"),
+            (self.i_instance, "i-", "instance"),
+        ):
+            if idx >= 0 and valid_id(p[idx], prefix):
+                setattr(r, attr, p[idx])
+        if self.i_region >= 0 and valid_region(p[self.i_region]):
+            r.region = p[self.i_region]
         return r
 
 

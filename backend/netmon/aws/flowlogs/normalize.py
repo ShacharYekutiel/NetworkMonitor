@@ -244,6 +244,9 @@ class Result:
     counters: Counter[str] = field(default_factory=Counter)
     newest_end: int | None = None
     minutes: set[int] = field(default_factory=set)
+    # [1.10.0 search] indices into `items` the aggregates counted (only with `want_counted`):
+    # the record store's `counted` flag, so the two can never disagree
+    counted_ids: set[int] = field(default_factory=set)
 
 
 def to_flow_records(
@@ -252,9 +255,11 @@ def to_flow_records(
     if_index: dict[tuple[str, str], int],
     addresses: dict[str, dict[str, str]],
     min_minute: int | None = None,
+    want_counted: bool = False,
 ) -> Result:
     """`if_index[(cloud_key, eni)]` (0 / missing = no interface), `addresses[cloud_key]` =
-    `{ip: eni}` of the VPC. Minutes before `min_minute` are not stored (`too_old`)."""
+    `{ip: eni}` of the VPC. Minutes before `min_minute` are not stored (`too_old`).
+    `want_counted`: fill `Result.counted_ids` (not twin-skipped and not `too_old`)."""
     res = Result()
     own: dict[tuple[str, str], set[str]] = {}
     for ck, amap in addresses.items():
@@ -262,7 +267,7 @@ def to_flow_records(
             own.setdefault((ck, eni), set()).add(ip)
     empty: frozenset[str] = frozenset()
     c = res.counters
-    for it in items:
+    for idx, it in enumerate(items):
         r = it.rec
         ck = it.ck.cloud_key
         if res.newest_end is None or r.end > res.newest_end:
@@ -302,4 +307,6 @@ def to_flow_records(
             res.minutes.add(minute)
         if dropped:
             c["too_old"] += 1
+        elif want_counted:
+            res.counted_ids.add(idx)
     return res

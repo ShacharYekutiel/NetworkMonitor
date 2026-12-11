@@ -22,6 +22,11 @@ counts; flow logs; modes).
                   "parquet": true,     # build.PARQUET instead
                   "bomb_mb": n,        # build.bomb(n) instead
                   "kms_denied": false, "etag": null}],
+     # [1.10.0 search] requests vs replies: one object of generated v5 records (key time = "end")
+     "scenarios": [{"name": "heartbeat_3343" | "tcp_syn", "bucket", "prefix", "account",
+                    "region", "fl", "vpc", "subnet", "eni", "instance"?, "end"?: epoch s (now),
+                    **overrides of build.SCENARIO_DEFAULTS (minutes, local, remote, port,
+                    red_at, red_replies, nodata_at, skipdata_at, unanswered_at, …)}],
      "delete_objects": [{"bucket", "key"}],
      # SSE-KMS: the key policy denies / allows the reader (GetObject → AccessDenied
      # "… kms:Decrypt" while denied); without "key": every object of the bucket
@@ -34,13 +39,17 @@ counts; flow logs; modes).
      "modes": {"s3": {...}, "logs": {...}, "ec2": {...}},  # merged into each stub's modes
      "page_size": {"s3": n, "logs": n, "ec2": n}}
 
-The answer is `GET`'s, plus `"keys": [...]` — the generated keys of `objects`, in order, so a test
-knows the names the stub chose (`build.key` appends a random hash)."""
+The answer is `GET`'s, plus `"keys": [...]` — the generated keys of `objects` then `scenarios`, in
+order, so a test knows the names the stub chose (`build.key` appends a random hash) — and
+`"scenarios": [{"name", "key", "expect"}]`: what the requests-vs-replies chart must show (epoch s:
+`t0` the first minute; heartbeat_3343: `red` {start, end, req_packets, rep_packets, pct}, `nodata`,
+`skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket})."""
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -126,8 +135,11 @@ def summary(state: Any) -> dict[str, Any]:
         }
 
 
-def apply(state: Any, b: dict[str, Any]) -> list[str]:
+def apply(
+    state: Any, b: dict[str, Any], scenarios: list[dict[str, Any]] | None = None
+) -> list[str]:
     keys: list[str] = []
+    scenarios = scenarios if scenarios is not None else []
     with state.lock:
         if b.get("reset"):
             state.s3 = mock_s3.default_config()
@@ -147,6 +159,19 @@ def apply(state: Any, b: dict[str, Any]) -> list[str]:
                 state, o["bucket"], k, _body(o), etag=o.get("etag"), kms_denied=o.get("kms_denied")
             )
             keys.append(k)
+        for sc in b.get("scenarios") or []:
+            sc = dict(sc)
+            end = int(sc.pop("end", None) or time.time())
+            name, bucket = sc.pop("name"), sc.pop("bucket")
+            loc = {k: sc.pop(k) for k in ("prefix", "account", "region", "fl")}
+            lines, expect = build.scenario(
+                name, vpc=sc.pop("vpc"), subnet=sc.pop("subnet"), eni=sc.pop("eni"), end=end,
+                account=loc["account"], **sc,
+            )
+            k = _key({**loc, "t": end})
+            mock_s3.put_object(state, bucket, k, build.obj(lines, build.CUSTOM_V5))
+            keys.append(k)
+            scenarios.append({"name": name, "key": k, "expect": expect})
         for o in b.get("delete_objects") or []:
             state.s3["buckets"][o["bucket"]]["objects"].pop(o["key"], None)
         for o in b.get("kms") or []:
@@ -182,12 +207,13 @@ def apply(state: Any, b: dict[str, Any]) -> list[str]:
 def make_handler(state: Any) -> Any:
     async def control(request: Request) -> Response:
         keys: list[str] = []
+        scenarios: list[dict[str, Any]] = []
         if request.method == "POST":
             raw = await request.body()
             try:
-                keys = apply(state, json.loads(raw) if raw else {})
+                keys = apply(state, json.loads(raw) if raw else {}, scenarios)
             except (KeyError, TypeError, ValueError) as e:
                 return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=400)
-        return JSONResponse({**summary(state), "keys": keys})
+        return JSONResponse({**summary(state), "keys": keys, "scenarios": scenarios})
 
     return control
