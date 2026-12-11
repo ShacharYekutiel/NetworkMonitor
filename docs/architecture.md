@@ -3332,6 +3332,9 @@ answer.
 | `config_search` | same | literal search in latest configs (no regex), ≤ 20 devices × 5 lines |
 | `list_notification_channels` | only for purpose `rule_draft` | id, name, type, enabled — no config |
 | `search_knowledge` | `ai_knowledge` | Bedrock Knowledge Base `Retrieve` (§ 14.8.8); ≤ 5 passages × 1500 chars |
+| `flow_search` [ש6 flows] | `assistant` **and** (`aws_flow_logs` **or** `flows` + `flows_device_search_enabled`) | the flow search's bounded summary (top talkers / applications / conversations + totals) for a filter in a scope; ≤ 25 items (§ 15.2.35) |
+| `flow_requests_replies` [ש6 flows] | `assistant` **and** `aws_flow_logs` | requests vs replies of one port / conversation: red windows, missing windows, SYN without SYN-ACK; ≤ 25 windows per list (§ 15.2.35) |
+| `flow_filter_check` [ש6 flows] | as `flow_search` | validate / explain a filter: error position, ambiguous names with candidates, basis, rr eligibility (§ 15.2.35) |
 
 Config tools are **never** offered while `config_backup_mask_secrets` is false (stored configs then contain secrets),
 and their text passes the generic secret redaction again (§ 14.6.1). The tool-step labels shown in the UI
@@ -7033,6 +7036,64 @@ qa3-fw-netflow` → `filter.coarse.exporter_id` = the exporter and the totals of
 address; click an address in Top talkers → the chip `ip = …` and `q=` in the URL; Alt-click a port in the table → a red
 `NOT port = …` chip; type `tcp_flags = syn` + Enter → the error marks `tcp_flags`; Export CSV (direct) downloads
 `flow-conversations-*.csv` with the header of api.md; screenshots he / en at 1440 and 390 px (RTL: addresses `ltr`).
+
+#### 15.2.35 [1.10.0, ש6 flows] Assistant tools over the flow search
+<a id="assistant-flow-tools-1-10"></a>
+
+Three read-only tools (`netmon.assistant.tools_flowsearch`, appended to `tools.ORDER` after the infra lead's ש6 tools;
+the order of every earlier tool is unchanged). They call the Flows page's own functions — no new query, no new SQL:
+
+| Tool | Gate (all also need `assistant`) | Calls | Answer |
+|---|---|---|---|
+| `flow_search` | `aws_flow_logs` (scope `cloud`) or `flows` + `flows_device_search_enabled` (scope `device`) | the basis rule of `/api/flows/top/*?filter=`: `api_flows._basis` → `search.talkers / applications / conversations` (records) or `api_flows.*` (summaries); device: `flows.search.check` + `coarse` → `flows.search.*` (conversations) or `flows.query.top_*` | `basis` (`records` / `conversations` / `summaries`), totals (`total_bytes`, `shown_bytes`, `other_bytes`), ≤ 25 projected items, `coverage` (`records_since`, `clipped`, `retention_h`; device: `unsearched_bytes`, `top_conversations`), cloud: `sources [{id, name, records_from}]`, `names`, `degraded [{source_name, code, count, since}]` |
+| `flow_requests_replies` | `aws_flow_logs` | `rr.series` (`/api/flows/cloud/rr`) | not the chart: `totals {received, replied, answered, pct}` (pending buckets excluded), `buckets` (count per state), `red_windows` (the spans: `received, replied, answered, pct, text_en "received N, replied M (x%)", text_he`), `missing_windows` (consecutive NODATA / SKIPDATA buckets: `start, end, kind`), `syn` totals and `syn_unanswered_windows` when the records carry TCP flags, `pending_from`, orientation, service, threshold, min requests; each list ≤ 25 with its `*_total` |
+| `flow_filter_check` | as `flow_search` | `search.check` / `flows.search.check` (`/api/flows/{cloud,device}/filter`) | valid: `normalized`, `basis`, `coarse`, `terms`, `resolved`, `warnings`, `requests_replies {eligible, kind, port, protocol, reason, explain}`; invalid: `errors [{code, message, start, end, at, field, expected, suggestion, candidates ≤ 10, hint, setting}]` (≤ 10) and `pointer` (the expression with a caret line under the first error) |
+
+- **Gates.** A tool is offered while `assistant` is ON and at least one scope is ON; a call for a scope that is OFF
+  answers `feature_disabled`. The device switch is a setting, not a feature: the agent reads
+  `flows_device_search_enabled` into `GateInfo.settings` at question time (`agent._settings`) and the handler reads it
+  again at call time (`flows.search.enabled`), so turning it OFF mid-question refuses the next call. With every scope
+  OFF the offered tools, their order and the system prompt are exactly as before (the prompt's "Available data" line
+  is not changed by these tools); `/api/assistant/status` lists the three with their reason
+  (`feature_off:aws_flow_logs`, `setting_off:flows_device_search_enabled`, `feature_off:assistant`).
+- **Requests vs replies on-prem:** none. `flow_requests_replies` with `scope: "device"` answers `invalid_arguments`
+  with the plain reason (the conversation summaries keep no client port, TCP flags, direction or accept / reject, so
+  requests and replies cannot be paired); `flow_filter_check` (device) says the same in `requests_replies.explain`,
+  and `flow_search` (device) in its `note`. A filter that is not narrow (one port or one conversation) answers
+  `invalid_arguments` naming what qualifies.
+- **The guard and the limits.** Records / conversation queries run inside `search.guard` as on the page (READ ONLY,
+  local `aws_flowlogs_search_timeout_ms`, the process-wide `aws_flowlogs_search_concurrency` semaphore); the summary
+  answers (no or a coarse filter), which the page serves outside the guard, run **inside** the guard here, so an
+  assistant question never adds unguarded database load. A cancelled statement → `timeout` with detail
+  `search_timeout: …` (names the setting), no free slot → `timeout` with detail `search_busy: …` (the tool error codes
+  of § 14.4 are unchanged). **The tool's time budget:** a tool runs with `search.DEADLINE` (a context variable) set to
+  its own deadline (run_tool's 10 s) minus `GUARD_MARGIN_S` (1 s); each guard it opens takes statement timeout and slot
+  wait = min(`aws_flowlogs_search_timeout_ms`, the time left, at least 100 ms). So the database ends a long statement
+  before the tool would cancel it: the answer is `search_timeout` naming the setting, and the slot and the connection
+  are released at once (a statement cancelled only on the client could run on to the setting's 15 s while holding
+  both). The page path never sets the deadline (unchanged). Filter limits are the `aws_flowlogs_filter_*` settings (the argument itself is bounded at
+  10,000 characters; the parser applies `aws_flowlogs_filter_max_chars`). Ranges: as the page — conversations ≤ 24 h
+  (summaries), otherwise ≤ 31 days, records only inside the retention; requests vs replies ≤ 31 days, buckets per
+  `aws_flowlogs_rr_max_points`. Row caps (no new setting): ≤ 25 items (`flow_top`'s cap, the assistant's existing flow
+  row cap), ≤ 25 windows per list, ≤ 10 errors / candidates, then the 16 KiB result cap of every tool. The rest of the
+  tool envelope (tool timeout 10 s, the assistant's per-question tool-call cap) applies unchanged.
+- **No secrets, viewer-level data.** Explicit projections: never a bucket, prefix, log group, connection, access,
+  ARN, key or credential field — the flow-log source by `id` and NAME only. `degraded` carries the source name, code,
+  count and first hour. The test scans every output for the bucket, prefix, log group, flow-log id, key id, secret,
+  ARN and those field names.
+- **Untrusted text.** `name`, `hostname`, `label`, `labels`, `detail`, `source_name`, `src_name`, `dst_name` (and
+  `src_hostname` / `dst_hostname` for `flow_search`) are listed in `untrusted_fields`: AWS Name tags (instances, ENIs,
+  subnets, VPCs; `NamedRef.name` / `detail` of the candidates), device and interface names, reverse DNS names and
+  source names are written by others (§ 14.5).
+- **he / en.** The data is language-neutral (the model answers in the question's language); each red window carries
+  its sentence in both languages (`text_en`, `text_he`); the table export labels (`tables.TOOL_LABELS`, the
+  requests-vs-replies headers) and the UI step labels (`assistant.tool.flow_search` …) exist in Hebrew and English.
+- **Known limit:** with internal-IP redaction ON, `expr` / `pointer` show placeholders while `start` / `end` count the
+  real expression (an address and its placeholder can differ in length).
+- Tests: `backend/tests/test_assistant_flow_tools.py` (gates ON / OFF and the unchanged tool list, the cloud 3343
+  walkthrough through the rr tool, SYN without SYN-ACK, the device scope, the filter check's error positions and
+  candidates, the guard's timeout and busy, the no-secret scan, untrusted fields, labels); `test_3b_tools`' broad
+  no-secret test runs the three; the agent tests count 34 tools.
 
 ## 20. Release 1.10.0: poll robustness (owner item ש7)
 <a id="poll-robustness-1-10"></a>

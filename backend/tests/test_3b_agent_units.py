@@ -322,8 +322,9 @@ def test_converse_request_shape() -> None:
 # --------------------------------------------------------------------------- tool registry
 def test_the_26_tools_and_schemas() -> None:
     names = [t.name for t in tools.all_tools()]
-    # [1.8.0] export_table, [1.10.0] aws, [idea-S6] the AWS inventory / infra tools (4)
-    assert names == list(tools.ORDER) and len(names) == 31
+    # [1.8.0] export_table, [1.10.0] aws, [idea-S6] the AWS inventory / infra tools (4),
+    # [ש6 flows] the flow-search tools (3)
+    assert names == list(tools.ORDER) and len(names) == 34
     write_words = ("update", "delete", "create", "set_", "ack", "send", "run_", "exec", "sql")
     for t in tools.all_tools():
         assert not any(w in t.name for w in write_words), t.name

@@ -15,7 +15,8 @@ runs), invalid arguments or an unknown IP placeholder → ``invalid_arguments``,
 ``timeout``; the result is redacted (secrets always, internal IPs per policy) and capped to
 16 KiB (rows dropped from the end, ``truncated: true``).
 
-Handlers live in ``tools_core``, ``tools_logs``, ``tools_flows`` and ``tools_misc``; each module
+Handlers live in ``tools_core``, ``tools_logs``, ``tools_flows``, ``tools_misc`` (and the
+later ``tools_aws``, ``tools_export``, ``tools_infra``, ``tools_flowsearch``); each module
 calls `register()` at import. `ensure_loaded()` imports them.
 """
 
@@ -101,6 +102,8 @@ class ToolCtx:
     purpose: str
     gate: GateInfo
     kb_sources: dict[str, str] = field(default_factory=dict)  # kb/<n> -> url (per message)
+    # [ש6 flows] time.monotonic() at which run_tool cancels this call (None: no limit known)
+    deadline: float | None = None
 
 
 Handler = Callable[[ToolCtx, Any], Awaitable[ToolOutput]]
@@ -211,6 +214,10 @@ ORDER = (
     "list_cloud_changes",
     "list_infra_objects",
     "get_infra_status",
+    # [ש6 flows] the flow search (tools_flowsearch), each under its scope's feature / setting
+    "flow_search",
+    "flow_requests_replies",
+    "flow_filter_check",
 )
 
 
@@ -233,6 +240,7 @@ def ensure_loaded() -> None:
         tools_core,
         tools_export,
         tools_flows,
+        tools_flowsearch,  # [ש6 flows]
         tools_infra,  # [idea-S6]
         tools_logs,
         tools_misc,
@@ -582,6 +590,7 @@ async def run_tool(
                     purpose=gate.purpose,
                     gate=gate,
                     kb_sources=kb_sources if kb_sources is not None else {},
+                    deadline=t0 + timeout_s,
                 )
                 return await tool.handler(ctx, real)
             finally:
