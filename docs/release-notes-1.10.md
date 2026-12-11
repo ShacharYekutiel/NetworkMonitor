@@ -1,6 +1,6 @@
 # NetworkMonitor 1.10.0: release notes
 
-> Released 10 December 2026. New: shared AWS connections, VPC Flow Logs with search and the AWS inventory with a cloud
+> Not released yet (the date is set when the owner tags). New: shared AWS connections, VPC Flow Logs with search and the AWS inventory with a cloud
 > map, search for on-prem flows, the Internet exposure view and a new-version check (all OFF by default); connection
 > failures in plain words; monitoring that keeps running when the database holds a lock; Find across the system,
 > Connection health, keeping a device template in sync and shared credential accounts for the infrastructure areas;
@@ -526,6 +526,8 @@ never deletes configuration silently: each step below is refused while it would 
 ---
 
 ## בקצרה (עברית)
+
+> עוד לא שוחררה (התאריך ייקבע כשהבעלים יוצר את התגית).
 
 **חדש:** חיבורי AWS משותפים בהגדרות › AWS (העוזר עובר אליהם אוטומטית, בלי שום פעולה); VPC Flow Logs מ-S3 או
 CloudWatch, עם **חיפוש** ברשומות, בקשות מול תשובות ותצוגת **חשיפה לאינטרנט**; **מלאי AWS ומפת ענן**: חשבונות, VPC,
