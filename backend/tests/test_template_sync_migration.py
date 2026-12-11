@@ -1,5 +1,5 @@
 """[idea-S5] Migration of the device templates kept in sync (`PLACEHOLDER = "TEMPLATE-SYNC"`): up /
-down / up on TimescaleDB and plain PostgreSQL; the downgrade is refused while accounts exist
+down / up on TimescaleDB and plain PostgreSQL; the downgrade is refused while sync rows exist
 unless NETMON_FORCE_DOWNGRADE=1; nothing else is touched."""
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ async def test_up_down_up(mode: str, rt: Runtime, monkeypatch: pytest.MonkeyPatc
             )
         finally:
             await c.close()
-        # refused while an account exists
+        # refused while a sync row exists
         monkeypatch.delenv("NETMON_FORCE_DOWNGRADE", raising=False)
         with pytest.raises(RuntimeError, match="downgrade refused"):
             async with engine.connect() as ac:
