@@ -236,7 +236,7 @@ Detail: [api.md "[idea-S4] Connection health"](api.md#idea-s4-connection-health)
   the AWS inventory is ON. Inventory accounts are listed with the AWS inventory; infrastructure rows and paused
   credentials with an infrastructure area.
 - **Limits:** NetworkMonitor does not know when a password expires: the page shows "Unknown". A certificate is
-  marked as expiring 30 days before it expires.
+  marked as expiring 30 days before it expires (`aws_cert_expiring_days`, default 30).
 - With every infrastructure area and the AWS inventory OFF, the page and its menu entry do not exist; the menu,
   routes and API are exactly as before. No migration.
 
@@ -425,6 +425,18 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   `PUT /api/settings`, 1–10 000 000): `assistant_infra_cloud_max` (100), `assistant_infra_changes_max` (200),
   `assistant_infra_changes_days` (31), `assistant_infra_objects_max` (100). The defaults are the values these tools
   already used, so nothing changes until an admin changes them.
+- **Former fixed limits are now settings** (admin, `PUT /api/settings`; the default is the old value, so nothing
+  changes): `aws_cert_expiring_days` (30, 1–365); the assistant's flow tools `assistant_flow_rows_max` (25),
+  `assistant_flow_windows_max` (25), `assistant_flow_filter_errors_max` (10), `assistant_flow_candidates_max` (10),
+  `assistant_flow_resolved_items_max` (20); the search `aws_flowlogs_filter_errors_max` (20),
+  `aws_flowlogs_filter_candidates_max` (10), `aws_flowlogs_lookup_max` (100); `poll_write_failure_event_every_s`
+  (3600); `update_check_notes_max_chars` (4000); the network timeouts `aws_http_connect_timeout_s` (10),
+  `aws_http_timeout_s` (90), `aws_stream_first_event_timeout_s` (60), `aws_stream_idle_timeout_s` (30),
+  `aws_metadata_timeout_s` (2), `update_check_timeout_s` (20), `update_check_connect_timeout_s` (10), for a server
+  behind a slow proxy or VPC endpoint. Ranges and reasons: [data-model.md](data-model.md). A `limit` the assistant
+  asks above its setting is cut to it and the answer is marked truncated (it used to be refused). Two silent cuts are
+  gone: the filter in the export / exposure audit entries is stored whole (it was cut at 1000 characters), and the
+  flow-log source form shows "+N more" past 50 chips.
 
 ### Migrations
 
@@ -678,7 +690,7 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
 - **איך מפעילים:** אין מתג משלו. הדף והכניסה שלו בתפריט קיימים כל עוד תחום תשתית כלשהו או מלאי AWS פעילים. חשבונות
   המלאי מוצגים עם מלאי AWS; שורות התשתית ופרטי ההתחברות המושהים — עם תחום תשתית.
 - **מגבלות:** NetworkMonitor אינו יודע מתי פג תוקף של סיסמה: הדף מציג „לא ידוע”. תעודה מסומנת כעומדת לפוג 30 יום
-  לפני שתוקפה פג.
+  לפני שתוקפה פג (`aws_cert_expiring_days`, ברירת מחדל 30).
 - כשכל תחומי התשתית ומלאי AWS כבויים, הדף והכניסה שלו בתפריט אינם קיימים; התפריט, הנתיבים וה-API בדיוק כמו קודם.
   בלי מיגרציה.
 
@@ -819,6 +831,17 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   `assistant_infra_cloud_max` (100), `assistant_infra_changes_max` (200), `assistant_infra_changes_days` (31),
   `assistant_infra_objects_max` (100). ברירות המחדל הן הערכים שהכלים כבר השתמשו בהם, ולכן שום דבר לא משתנה עד שמנהל
   משנה אותן.
+- **מגבלות קבועות שהפכו להגדרות** (מנהל, `PUT /api/settings`; ברירת המחדל היא הערך הקודם, ולכן שום דבר לא משתנה):
+  `aws_cert_expiring_days` (30, 1–365); כלי התעבורה של העוזר `assistant_flow_rows_max` (25),
+  `assistant_flow_windows_max` (25), `assistant_flow_filter_errors_max` (10), `assistant_flow_candidates_max` (10),
+  `assistant_flow_resolved_items_max` (20); החיפוש `aws_flowlogs_filter_errors_max` (20),
+  `aws_flowlogs_filter_candidates_max` (10), `aws_flowlogs_lookup_max` (100); `poll_write_failure_event_every_s`
+  (3600); `update_check_notes_max_chars` (4000); וזמני ההמתנה לרשת `aws_http_connect_timeout_s` (10),
+  `aws_http_timeout_s` (90), `aws_stream_first_event_timeout_s` (60), `aws_stream_idle_timeout_s` (30),
+  `aws_metadata_timeout_s` (2), `update_check_timeout_s` (20), `update_check_connect_timeout_s` (10), לשרת שעובד דרך
+  פרוקסי איטי או VPC endpoint. הטווחים והסיבות ב-[data-model.md](data-model.md). מגבלה שהעוזר מבקש מעל ההגדרה נחתכת
+  אליה והתשובה מסומנת כחתוכה (קודם היא נדחתה). שני חיתוכים שקטים תוקנו: ביטוי הסינון ברשומות הביקורת של ייצוא וחשיפה
+  נשמר במלואו (קודם נחתך ב-1,000 תווים), וטופס מקור Flow Logs מציג „+N נוספים” מעבר ל-50 ערכים.
 - **חזרה לגרסה קודמת:** הורדת מיגרציה לעולם לא מוחקת הגדרות בשקט; היא נדחית כל עוד היא הייתה מוחקת משהו, אלא אם
   מגדירים `NETMON_FORCE_DOWNGRADE=1`. `0049` — נדחית כל עוד התקן מסונכרן לתבנית (חיישנים שהסנכרון השהה נשארים
   מושהים). `0048` — נדחית כל עוד מקור שומר רשומות או שיש רשומות שמורות: מכבים את השמירה ומחכים לזמן השמירה, או
