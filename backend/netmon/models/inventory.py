@@ -228,3 +228,27 @@ class Event(Base):
     hold_reason: Mapped[str | None] = mapped_column(Text)
     hold_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cause_event_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class DeviceTemplateSync(Base):
+    """[idea-S5] A device template kept in sync (netmon.services.template_sync). `known`: the
+    identity keys the sync has seen (so a sensor the user deleted is never re-added); `ignored`:
+    keys the user excluded."""
+
+    __tablename__ = "device_template_sync"
+
+    device_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    template_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    known: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    ignored: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

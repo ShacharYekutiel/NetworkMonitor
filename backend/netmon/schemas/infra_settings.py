@@ -37,6 +37,7 @@ from netmon.services.settings import (
     SQL_SKIP_DATABASES_MAX,
     STORAGE_FLAGS,
     STORAGE_LIMITS,
+    SYNC_LIMITS,
     TEAMS_SETTINGS,
     VSPHERE_FLAGS,
     VSPHERE_LIMITS,
@@ -61,6 +62,7 @@ def _limit(key: str) -> Any:
         **EXCH_LIMITS,  # [infra-S6]
         **SP_LIMITS,  # [infra-S7]
         **AWS_LIMITS,  # [1.10]
+        **SYNC_LIMITS,  # [idea-S5]
     }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
@@ -234,6 +236,10 @@ class InfraSettingsPut(BaseModel):
     aws_inventory_max_page_mb: int | None = _limit("aws_inventory_max_page_mb")
     aws_deleted_keep_days: int | None = _limit("aws_deleted_keep_days")
     aws_inventory_tag_keys: list[str] | None = Field(default=None, max_length=AWS_TAG_KEYS_MAX)
+    # [idea-S5] template sync (SYNC_LIMITS)
+    template_sync_interval_min: int | None = _limit("template_sync_interval_min")
+    template_sync_max_new: int | None = _limit("template_sync_max_new")
+    template_sync_event_min: int | None = _limit("template_sync_event_min")
     infra_each_member_requests_max: int | None = _limit("infra_each_member_requests_max")
     infra_sharepoint_app_pool_sensor_max: int | None = _limit(
         "infra_sharepoint_app_pool_sensor_max"
@@ -337,6 +343,7 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         *EXCH_LIMITS,  # [infra-S6]
         *SP_LIMITS,  # [infra-S7]
         *AWS_LIMITS,  # [1.10]
+        *SYNC_LIMITS,  # [idea-S5]
     ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))

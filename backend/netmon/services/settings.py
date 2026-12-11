@@ -440,6 +440,20 @@ AWS_LIMITS: dict[str, tuple[int, int, int]] = {
     "aws_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
     "aws_deleted_keep_days": (30, 1, 3650),  # deleted resources stay resolvable (old flows)
 }
+# [idea-S5] keep a device template in sync (netmon.services.template_sync): no fixed ceiling,
+# every bound is a setting
+SYNC_LIMITS: dict[str, tuple[int, int, int]] = {
+    "template_sync_interval_min": (60, 10, 10_080),
+    "template_sync_max_new": (32, 0, 100_000),  # 0 = no limit
+    "template_sync_event_min": (1, 1, 100_000),
+}
+SYNC_REASONS: dict[str, str] = {
+    "template_sync_interval_min": "minutes between two syncs of a device template kept in sync",
+    "template_sync_max_new": "sensors one sync may add to a device for one template; more are "
+    "listed, not added; 0 = no limit",
+    "template_sync_event_min": "changes (added, missing, back) in one sync before it writes its "
+    "one event; never one event per sensor",
+}
 # ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
 # the listed keys are ever stored, never all tags)
 AWS_OTHER: dict[str, Any] = {
@@ -693,6 +707,7 @@ DEFAULTS: dict[str, Any] = {
     **SP_OTHER,  # [infra-S7]
     **{k: v[0] for k, v in AWS_LIMITS.items()},  # [1.10] AWS inventory
     **AWS_OTHER,  # [1.10] AWS inventory
+    **{k: v[0] for k, v in SYNC_LIMITS.items()},  # [idea-S5] template sync
     # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
     **CEILING_DEFAULTS,
     # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
@@ -895,6 +910,7 @@ def settings_out(
         **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
         **{k: values[k] for k in AWS_LIMITS},  # [1.10] AWS inventory
         **{k: copy.deepcopy(values[k]) for k in AWS_OTHER},  # [1.10] AWS inventory
+        **{k: values[k] for k in SYNC_LIMITS},  # [idea-S5] template sync
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]

@@ -41,7 +41,14 @@ from netmon.models.infra_vmware import (  # [infra-S1]
     InfraVsphereSource,
 )
 from netmon.models.infra_windows import InfraVendorEventFields, InfraWinrmHost  # noqa: F401 [infra-S3]
-from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
+from netmon.models.inventory import (
+    Device,
+    DeviceTemplateSync,  # [idea-S5]
+    Event,
+    Group,
+    Sensor,
+    SensorChannel,
+)
 from netmon.models.operations import Operation, OperationFailure, OperationResult  # [ops]
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import (
@@ -67,6 +74,7 @@ __all__ = [
     "Dashboard",
     "DashboardRevision",
     "Device",
+    "DeviceTemplateSync",
     "DeviceIncident",
     "DeviceIncidentMember",
     "DiscoveryKnownHost",

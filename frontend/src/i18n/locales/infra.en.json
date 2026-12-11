@@ -2577,6 +2577,12 @@
       "byList": "capped by the list's limit of {{max}}",
       "raise": "Raise:",
       "follows": "The list’s limit follows the setting"
+    },
+    "sync": {
+      "new": "{{n}} new",
+      "missing": "{{n}} missing",
+      "next": "next sync {{when}}",
+      "nextSoon": "next sync at the next collection"
     }
   },
   "s6": {
@@ -3164,5 +3170,36 @@
       "psrp": "Exchange PowerShell"
     },
     "unknown": "Unknown"
+  },
+  "tsync": {
+    "title": "Keep templates in sync",
+    "intro": "Disks, power supplies, fans and other table rows that appear after a template was applied get their sensors; rows that are gone are paused, never deleted. Off until you turn it on from a preview.",
+    "on": "In sync",
+    "off": "Off",
+    "previewBtn": "Preview and turn on",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "runNow": "Sync now",
+    "cancel": "Cancel",
+    "previewTitle": "Keep “{{name}}” in sync",
+    "previewIntro": "What the first sync would do now. Nothing is changed until you turn it on; then it runs again on its own.",
+    "present_one": "{{count}} row is on the device now.",
+    "present_other": "{{count}} rows are on the device now.",
+    "willAdd_one": "Adds {{count}} sensor:",
+    "willAdd_other": "Adds {{count}} sensors:",
+    "skipHint": "An unticked row is never added.",
+    "nothingNew": "Nothing new to add.",
+    "capped_one": "{{count}} more row waits for a later sync (the limit per sync).",
+    "capped_other": "{{count}} more rows wait for a later sync (the limit per sync).",
+    "willPause_one": "Pauses {{count}} sensor whose row is gone (never deleted):",
+    "willPause_other": "Pauses {{count}} sensors whose rows are gone (never deleted):",
+    "partial": "A table could not be read in full now: nothing of it is called gone.",
+    "turnedOn": "Keep in sync is on",
+    "last": "Last sync {{when}}: {{added}} added, {{missing}} gone",
+    "lastError": "Last sync {{when}} failed; it runs again later",
+    "newTag": "New",
+    "acknowledge": "Mark as seen",
+    "missingTag": "No longer present",
+    "missingHint": "Paused, not deleted: delete them on the sensor page, or they resume when they are back."
   }
 }

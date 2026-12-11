@@ -3949,6 +3949,41 @@ of a monitored system here (each card keeps its own Test).
   field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
   device's collection status).
 
+## [idea-S5] Keep a device template in sync
+
+Admin only. No toggle: nothing changes until an admin turns "keep in sync" on for a (device, template), from a
+preview; with it OFF (the default; no row) the device is exactly as before. Covers the template's `snmp_table`
+entries (disks, power supplies, fans, temperatures, ...): a row that appears later gets its sensor, a row that is
+gone stops being a sensor stuck in `down`.
+
+| Method | Path | Body / answer |
+|---|---|---|
+| GET | `/api/devices/{id}/template-sync` | `{items: [{template_id, name, syncable, enabled, last_sync_at, last_result, ignored, new: [{sensor_id, name}], missing: [{sensor_id, name}]}]}`: the templates the device's sensors came from (`origin = template:<id>`) and those kept in sync |
+| POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables}`; read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
+| PUT | `/api/devices/{id}/template-sync/{template_id}` | `{enabled: bool, ignored?: [key, ...]}` → `{template_id, enabled, result}`: ON runs the first sync at once (the preview's changes, no event); OFF stops syncing (nothing deleted or resumed). `ignored`: rows (preview keys) never added |
+| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries}` |
+| POST | `/api/devices/{id}/template-sync/{template_id}/acknowledge` | clears the "new" marks → `{acknowledged: n}` |
+
+Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
+- **New** row (never seen by this sync, no sensor, not ignored) → a sensor exactly as the template creates it,
+  marked "new" (`sensors.state.template_sync_new`) until acknowledged; at most `template_sync_max_new` per sync
+  (default 32, 0 = no limit), the rest listed as `capped` for a later sync.
+- **Gone** row → its template sensor is paused with the message "No longer present on the device"
+  (`state.template_sync_missing`), never deleted; resumed by the sync when the row is back (only a sensor the
+  sync paused). A sensor the user deleted is never re-added.
+- A sensor is gone only when its table was walked in full and the walk no longer answers its row at all. A row
+  the walk answers but the template does not select now (value 0 with `skip_zero`, dropped by `filters`, past
+  `max`) is "present, not selected": never added by the sync, never paused. A table that fails, times out, is
+  skipped by a `when` or answers no rows (`failed_entries`), or is cut at `snmp_template_table_max_rows`, marks
+  nothing missing. `failed_entries` / `partial_entries` name the table by its walked column (`walk_oid`), so an
+  edit of the template's entry list never points them at another table.
+- One `infra_sync` event per sync that changed at least `template_sync_event_min` sensors (default 1), never one
+  per sensor (pause / resume write no status-change event of their own); every automatic change is audited
+  (`device.template_sync`, actor `system`); turning sync on / off is audited (`device.template_sync_set`).
+- Serialized with apply-template and the discovery import on the device (the same per-device lock), for the
+  compare-and-write only: the SNMP read runs before the lock and the sensors are re-read under it, so an apply or
+  import never waits for a walk.
+
 ## [if-noise] Interface sensor event noise
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:
@@ -6489,9 +6524,12 @@ type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n
   rules: unknown | null; exclude: unknown | null; template_rules: unknown; template_exclude: unknown;
   max_instances: number; missing_policy: "alert" | "warning" | "pause_after_days"; missing_days: number;
   sync_interval_s: number; last_sync_at: string | null; last_sync_result: Record<string, unknown> | null;
-  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number } };
+  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number;
+  new: number };                             // [ש5] additive: new = present and first seen by the latest sync
+  next_sync_at: string | null };             // [ש5] additive: last_sync_at + sync_interval_s; null = next collection
 type Instance = { id: number; key: string; label: string; attributes: Record<string, string | number | boolean>;
   present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
+  new: boolean;                              // [ש5] additive: present and first seen by the set's latest sync
   monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
 type ViewColumn = { field: string; title: L10n; address: boolean;
   unit: string | null;                       // ratified d0cbf51, additive (below)
