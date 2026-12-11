@@ -104,6 +104,10 @@ async def test_settings_defaults_and_bounds(admin: httpx.AsyncClient) -> None:
         "snmp_template_table_max_rows": 1000,
         "snmp_topology_max_rows": 5000,
         "snmp_port_table_max_rows": 5000,
+        "assistant_infra_cloud_max": 100,
+        "assistant_infra_changes_max": 200,
+        "assistant_infra_changes_days": 31,
+        "assistant_infra_objects_max": 100,
     }
     assert "config_export_max_devices" not in got  # [1.9.0] folded into the ops key
     r = await admin.put("/api/settings", json={"snmp_port_table_max_rows": 50000})

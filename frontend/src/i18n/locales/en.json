@@ -6938,6 +6938,7 @@
       "logRegions": "Log regions",
       "flowLogIds": "Flow-log ids",
       "emptyAll": "Comma or space separated; empty = all found.",
+      "chipsMore": "+{{count}} more",
       "logGroup": "Log group",
       "logGroupHint": "Name (/aws/vpc/flowlogs) or ARN.",
       "streamPrefix": "Stream prefix",
@@ -7336,6 +7337,18 @@
       "aws_flowlogs_export_max_rows": {
         "label": "Background CSV rows (max)",
         "reason": "Rows of one background CSV (disk; the export space limits also apply)."
+      },
+      "aws_flowlogs_filter_errors_max": {
+        "label": "Filter errors shown (max)",
+        "reason": "Errors one invalid filter reports at once; the answer gives the total when it lists fewer."
+      },
+      "aws_flowlogs_filter_candidates_max": {
+        "label": "Candidates per ambiguous name (max)",
+        "reason": "Matches listed for an ambiguous name in a filter; the answer gives the total when it lists fewer."
+      },
+      "aws_flowlogs_lookup_max": {
+        "label": "Suggestions per list (max)",
+        "reason": "The most names or values one autocomplete list may ask for; each list is one query."
       },
       "aws_flowlogs_exposure_top_sources": {
         "label": "Top sources per exposure row",

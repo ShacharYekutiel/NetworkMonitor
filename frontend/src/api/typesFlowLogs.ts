@@ -513,8 +513,10 @@ export type FilterError = {
   field: FilterField | null;
   expected: string[] | null;
   suggestion: string | null;
-  /** ambiguous_name (≤ 10) */
+  /** ambiguous_name (≤ aws_flowlogs_filter_candidates_max, default 10) */
   candidates: NamedRef[] | null;
+  /** [1.10.0] how many matched, present only when `candidates` lists fewer */
+  candidates_total?: number;
   /** unknown_name while the inventory lookup is unavailable */
   hint: 'inventory' | null;
   /** the limit to raise (too_* codes, too_many_matches) */

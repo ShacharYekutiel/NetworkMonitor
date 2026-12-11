@@ -123,7 +123,9 @@ def _limits(cfg: dict[str, Any]) -> dict[str, int]:
     return {k: fls.num(cfg, k) for k in fl.DEFAULT_LIMITS}
 
 
-async def _exporter_ids(session: Any, value: fl.Value, errors: list[fl.FilterError]) -> Any:
+async def _exporter_ids(
+    session: Any, value: fl.Value, errors: list[fl.FilterError], max_cands: int
+) -> Any:
     """(exporter ids, label) of an `exporter` value: an address (exact) or a device name (exact
     case first, else case-insensitive). None after recording an error."""
     raw = str(value.v).strip()
@@ -163,6 +165,7 @@ async def _exporter_ids(session: Any, value: fl.Value, errors: list[fl.FilterErr
         )
         return None
     if len(hits) > 1:
+        cands, total = await _exporter_candidates(session, [int(d.id) for d in hits], max_cands)
         errors.append(
             fl.FilterError(
                 "ambiguous_name",
@@ -170,7 +173,8 @@ async def _exporter_ids(session: Any, value: fl.Value, errors: list[fl.FilterErr
                 value.start,
                 value.end,
                 field="exporter",
-                candidates=await _exporter_candidates(session, [int(d.id) for d in hits]),
+                candidates=cands,
+                candidates_total=total if total > len(cands) else None,
             )
         )
         return None
@@ -185,17 +189,22 @@ async def _exporter_ids(session: Any, value: fl.Value, errors: list[fl.FilterErr
     return [int(r.id) for r in rows], str(hits[0].name)
 
 
-async def _exporter_candidates(session: Any, device_ids: list[int]) -> list[dict[str, Any]]:
+async def _exporter_candidates(
+    session: Any, device_ids: list[int], mx: int
+) -> tuple[list[dict[str, Any]], int]:
+    """The first `mx` exporters of the devices and how many there are."""
     rows = (
         await session.execute(
             text(
-                "SELECT host(e.address) AS address, d.name FROM flow_exporters e JOIN devices d "
+                "SELECT host(e.address) AS address, d.name, count(*) OVER () AS total "
+                "FROM flow_exporters e JOIN devices d "
                 "ON d.id = e.device_id WHERE e.kind = 'device' AND e.device_id = ANY(:d) "
                 "ORDER BY d.name, e.address LIMIT :n"
             ),
-            {"d": device_ids, "n": fr.MAX_CANDIDATES},
+            {"d": device_ids, "n": mx},
         )
     ).all()
+    total = int(rows[0].total) if rows else 0
     return [
         {
             "kind": "exporter",
@@ -208,7 +217,7 @@ async def _exporter_candidates(session: Any, device_ids: list[int]) -> list[dict
             "detail": None,
         }
         for r in rows
-    ]
+    ], total
 
 
 # The interface names of the flow exporters' devices: ONE source for name resolution and for the
@@ -303,6 +312,7 @@ async def resolve(session: Any, parsed: fl.Parsed, cfg: dict[str, Any]) -> fr.Re
     out = fr.Resolved(parsed, lookup_state="inventory", grammar=G)
     errors: list[fl.FilterError] = []
     max_exp = fls.num(cfg, "aws_flowlogs_filter_max_expansion")
+    max_cands = fls.num(cfg, fr.CANDIDATES_KEY)
     for c in fl.comparisons(parsed.ast):
         if c.field not in G.named:
             continue
@@ -311,7 +321,7 @@ async def resolve(session: Any, parsed: fl.Parsed, cfg: dict[str, Any]) -> fr.Re
             exp = fr.Expansion(if_cols=IF_COLS.get(c.field or "", ("in_if",)))
             ids: list[str] = []
             if c.field == "exporter":
-                got = await _exporter_ids(session, v, errors)
+                got = await _exporter_ids(session, v, errors, max_cands)
                 if got is None:
                     c.resolved.append(exp)
                     continue
@@ -369,7 +379,7 @@ async def check(session: Any, text_: str | None, cfg: dict[str, Any]) -> fr.Reso
         parsed = fl.parse(text_ or "", _limits(cfg), G)
         return await resolve(session, parsed, cfg)
     except fl.FilterInvalid as e:
-        raise aws_search.filter_invalid(e) from None
+        raise aws_search.filter_invalid(e, cfg) from None
 
 
 def info(res: fr.Resolved) -> dict[str, Any]:
@@ -915,7 +925,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_conversations.export` audit details: the request and the row count only."""
     return {
-        "filter": [None, (filter_ or "")[:1000]],
+        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "exporter_id": [None, exporter_id],

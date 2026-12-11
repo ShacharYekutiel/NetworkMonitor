@@ -2587,13 +2587,27 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
 | `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
 | `list_aws_connections` [1.10.0] | `{}` | 50 | `id, name (untrusted), is_default, auth_mode, region, proxy_mode, endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code, account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]` — admins only (others `feature_disabled`), offered while `assistant` is ON; never a secret, key id, ExternalId or full URL (architecture § 15.1.19) |
-| `list_cloud_resources` [idea-S6] | `{type?: AWS resource type, vpc?: id or Name ≤256, name?: string≤100, account_id?: 12 digits, region?: string≤32, added_since?: ISO time, include_deleted?: bool (false), limit?: 1–100}` | 100 | `id, type, resource_id, name (untrusted), vpc_id, vpc_name (untrusted), account_id, region, state, first_seen, last_seen, deleted_at` — newest first; offered while `assistant` and `aws_inventory` are ON; the stored inventory only (nothing asked of AWS); unknown VPC → `not_found` |
-| `list_cloud_changes` [idea-S6] | `{since?, until?, vpc?, type?, kind?: "created"\|"updated"\|"deleted", resource_id?, limit?: 1–200}` | range ≤ 31 d (default 7 d), 200 | `time, kind, type, resource_id, name (untrusted), vpc_id, account_id, region, fields` (the changed fields' **names** only, never their values) — `assistant` and `aws_inventory` ON |
-| `list_infra_objects` [idea-S6] | `{type?: "vm"\|"host" ("vm"), name?: string≤100, power?: "poweredOn"\|"poweredOff"\|"suspended", with_condition?: bool, limit?: 1–100}` | 100 | `id, type, name (untrusted), power, ip, guest_os (untrusted), host (untrusted), conditions [names], device_id, source (untrusted), first_seen, last_seen` — removed objects never; `assistant` and `infra_virtualization` ON |
+| `list_cloud_resources` [idea-S6] | `{type?: AWS resource type, vpc?: id or Name ≤256, name?: string≤100, account_id?: 12 digits, region?: string≤32, added_since?: ISO time, include_deleted?: bool (false), limit?: ≥1 (50), cut to the setting}` | `assistant_infra_cloud_max` (100) | `id, type, resource_id, name (untrusted), vpc_id, vpc_name (untrusted), account_id, region, state, first_seen, last_seen, deleted_at` — newest first; offered while `assistant` and `aws_inventory` are ON; the stored inventory only (nothing asked of AWS); unknown VPC → `not_found` |
+| `list_cloud_changes` [idea-S6] | `{since?, until?, vpc?, type?, kind?: "created"\|"updated"\|"deleted", resource_id?, limit?: ≥1 (100), cut to the setting}` | range ≤ `assistant_infra_changes_days` (31 d; default 7 d or less), `assistant_infra_changes_max` (200) | `time, kind, type, resource_id, name (untrusted), vpc_id, account_id, region, fields` (the changed fields' **names** only, never their values) — `assistant` and `aws_inventory` ON |
+| `list_infra_objects` [idea-S6] | `{type?: "vm"\|"host" ("vm"), name?: string≤100, power?: "poweredOn"\|"poweredOff"\|"suspended", with_condition?: bool, limit?: ≥1 (50), cut to the setting}` | `assistant_infra_objects_max` (100) | `id, type, name (untrusted), power, ip, guest_os (untrusted), host (untrusted), conditions [names], device_id, source (untrusted), first_seen, last_seen` — removed objects never; `assistant` and `infra_virtualization` ON |
 | `get_infra_status` [idea-S6] | `{device_id: int, since?: ISO time (24 h ago)}` | — | `device {id, name}, bindings [{template, version, paused, applied_at, updated_at, changed_since}], collection [{source, state, last_success_at, last_attempt_at, error_class, error (≤200, untrusted), auth_failures, backoff_until}], windows {os (untrusted), version, privileges} \| null` — `assistant` and any infra area ON; status changes and alerts in the period come from `get_timeline` / `list_events` |
-| `flow_search` [ש6 flows] | `{scope: "cloud"\|"device", filter?: string≤10000 (""), view?: "talkers"\|"applications"\|"conversations" ("talkers"), since?, until?, side?: "src"\|"dst"\|"both", group?: "ip"\|"cidr"\|"eni"\|"subnet"\|"vpc" (cloud talkers), action?: "accept"\|"reject"\|"all" (cloud), device_id?: int (device), limit?: 1–25 (10)}` | 25; ranges as the Flows page (default the last hour) | `scope, view, since, until, basis ("records"\|"conversations"\|"summaries"), total_bytes, shown_bytes, other_bytes, filter {normalized, empty, coarse, requests_replies}, items` (talkers `ip, label, hostname, name, group_kind, eni_id, subnet_id, vpc_id, bytes, packets, flows, share, device_ref`; applications `key, label, app, protocol, port, …`; conversations `label, src_ip, src_hostname, src_port, dst_ip, dst_hostname, dst_port, protocol, in_if, out_if, in_eni, out_eni, …`), `coverage {records_since, clipped, retention_h, unsearched_bytes?, top_conversations?}`, cloud `sources [{id, name, records_from}], names, degraded [{source_name, code, count, since}]` — names untrusted; offered while `assistant` and (`aws_flow_logs` or `flows` + `flows_device_search_enabled`) are ON; a scope that is OFF → `feature_disabled`; the search guard's `search_timeout` / `search_busy` → `timeout` (detail names the setting); an invalid filter → `invalid_arguments` with its position (architecture § 15.2.35) |
-| `flow_requests_replies` [ש6 flows] | `{filter: string 1–10000 (one port or one conversation), scope?: "cloud" ("cloud"; "device" → invalid_arguments: on-prem flows have no requests vs replies), since?, until?, bucket_s?: 60–86400, orientation?: "auto"\|"in"\|"out"}` | ≤ 31 d (default the last hour), 25 windows per list | `since, until, coverage, filter {normalized, kind}, bucket_s, window_s, unit ("packets"), orientation, orientation_source, service, threshold_pct, min_requests, totals {received, replied, answered, pct}, buckets {state: count}, red_windows [{start, end, received, replied, answered, pct, text_en, text_he}], red_windows_total, missing_windows [{start, end, kind: "nodata"\|"skipdata"}], missing_windows_total, tcp_flags, syn {syn, syn_ack, syn_unanswered} \| null, syn_unanswered_windows [{start, end, syn, syn_ack, syn_unanswered}], pending_from, sources, names, degraded` — `assistant` and `aws_flow_logs` ON; the same answer as `GET /api/flows/cloud/rr` |
-| `flow_filter_check` [ש6 flows] | `{scope: "cloud"\|"device", filter: string≤10000}` | 10 errors, 10 candidates, 25 terms | valid: `scope, valid: true, expr, normalized, empty, basis, coarse, terms [{field, op, negated, values, labels (untrusted), start, end}], resolved [{field, value, ids ≤20, label (untrusted)}], warnings, requests_replies {eligible, kind, port, protocol, reason, explain}`; invalid: `scope, valid: false, expr, pointer, errors [{code, message, start, end, at, field, expected, suggestion, candidates [{kind, id, name (untrusted), detail (untrusted), account_id, region, vpc_id, subnet_id}], hint, setting}]` — gates as `flow_search`; no flow query |
+| `flow_search` [ש6 flows] | `{scope: "cloud"\|"device", filter?: string≤1000000 (""; the parser applies `aws_flowlogs_filter_max_chars`), view?: "talkers"\|"applications"\|"conversations" ("talkers"), since?, until?, side?: "src"\|"dst"\|"both", group?: "ip"\|"cidr"\|"eni"\|"subnet"\|"vpc" (cloud talkers), action?: "accept"\|"reject"\|"all" (cloud), device_id?: int (device), limit?: 1–1000 (10)}` | `assistant_flow_rows_max` (25; a larger `limit` is cut to it, `truncated`, `limit {asked, used, setting}`); ranges as the Flows page (default the last hour) | `scope, view, since, until, basis ("records"\|"conversations"\|"summaries"), total_bytes, shown_bytes, other_bytes, filter {normalized, empty, coarse, requests_replies}, items` (talkers `ip, label, hostname, name, group_kind, eni_id, subnet_id, vpc_id, bytes, packets, flows, share, device_ref`; applications `key, label, app, protocol, port, …`; conversations `label, src_ip, src_hostname, src_port, dst_ip, dst_hostname, dst_port, protocol, in_if, out_if, in_eni, out_eni, …`), `coverage {records_since, clipped, retention_h, unsearched_bytes?, top_conversations?}`, cloud `sources [{id, name, records_from}], sources_total, names, degraded [{source_name, code, count, since}], degraded_total` — names untrusted; offered while `assistant` and (`aws_flow_logs` or `flows` + `flows_device_search_enabled`) are ON; a scope that is OFF → `feature_disabled`; the search guard's `search_timeout` / `search_busy` → `timeout` (detail names the setting); an invalid filter → `invalid_arguments` with its position (architecture § 15.2.35) |
+| `flow_requests_replies` [ש6 flows] | `{filter: string 1–1000000 (one port or one conversation; the parser applies `aws_flowlogs_filter_max_chars`), scope?: "cloud" ("cloud"; "device" → invalid_arguments: on-prem flows have no requests vs replies), since?, until?, bucket_s?: 60–86400, orientation?: "auto"\|"in"\|"out"}` | ≤ 31 d (default the last hour), `assistant_flow_windows_max` (25) windows per list | `since, until, coverage, filter {normalized, kind}, bucket_s, window_s, unit ("packets"), orientation, orientation_source, service, threshold_pct, min_requests, totals {received, replied, answered, pct}, buckets {state: count}, red_windows [{start, end, received, replied, answered, pct, text_en, text_he}], red_windows_total, missing_windows [{start, end, kind: "nodata"\|"skipdata"}], missing_windows_total, tcp_flags, syn {syn, syn_ack, syn_unanswered} \| null, syn_unanswered_windows [{start, end, syn, syn_ack, syn_unanswered}], syn_unanswered_windows_total, pending_from, sources, sources_total, names, degraded, degraded_total` (`truncated` when a list was cut) — `assistant` and `aws_flow_logs` ON; the same answer as `GET /api/flows/cloud/rr` |
+| `flow_filter_check` [ש6 flows] | `{scope: "cloud"\|"device", filter: string≤1000000}` (the parser applies `aws_flowlogs_filter_max_chars`) | `assistant_flow_filter_errors_max` (10) errors, `assistant_flow_candidates_max` (10) candidates, `assistant_flow_rows_max` (25) terms / names / warnings, `assistant_flow_resolved_items_max` (20) values / labels / ids; each list with its total, `truncated` when one was cut | valid: `scope, valid: true, expr, normalized, empty, basis, coarse, terms [{field, op, negated, values, values_total, labels (untrusted), labels_total, start, end}], terms_total, resolved [{field, value, ids, ids_total, label (untrusted)}], resolved_total, warnings, warnings_total, requests_replies {eligible, kind, port, protocol, reason, explain}`; invalid: `scope, valid: false, expr, pointer, errors [{code, message, start, end, at, field, expected, suggestion, candidates [{kind, id, name (untrusted), detail (untrusted), account_id, region, vpc_id, subnet_id}], candidates_total, hint, setting}], errors_total` — gates as `flow_search`; no flow query |
+
+
+[1.10.0] **Settings of the [idea-S6] tools** — configurable ceilings (`netmon.services.ceilings`,
+docs/dev/ceilings-inventory.md; `PUT /api/settings`, admin; `GET /api/settings` returns them; outside
+1–10 000 000 → 422). No fixed ceiling: the defaults are the values these tools had before, so nothing
+changes unless an admin changes them. A `limit` the model asks for above the setting is cut to it and the
+answer is marked truncated.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `assistant_infra_cloud_max` | 100 | AWS resources one `list_cloud_resources` answer may list |
+| `assistant_infra_changes_max` | 200 | AWS changes one `list_cloud_changes` answer may list |
+| `assistant_infra_changes_days` | 31 | the longest `since`–`until` range of `list_cloud_changes` (`range_too_large` beyond) |
+| `assistant_infra_objects_max` | 100 | VMs or ESXi hosts one `list_infra_objects` answer may list |
 
 ### [1.8.0] Assistant table export (Excel / CSV)
 Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
@@ -3943,7 +3957,8 @@ of a monitored system here (each card keeps its own Test).
   last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
   failing, `backoff` → paused, `disabled` / `blocked` → disabled).
 - `aws_accounts` only while `aws_inventory` is ON; `infra` and `paused_credentials` only while an infra area
-  is ON. `certificate.expiring` below `EXPIRING_DAYS` (30) or the connection's own `cert_expiring` warning.
+  is ON. `certificate.expiring` below `aws_cert_expiring_days` (default 30; **[1.10.0]** a setting, was a constant) or
+  the connection's own `cert_expiring` warning.
 - A password's expiry is not known to NetworkMonitor (`password_expires_at` is always null; the page shows
   "Unknown", never a blank). No secret in any
   field: AWS keeps error codes only; `error` is the collector's stored message (≤ 300 characters, as on the
@@ -8277,7 +8292,10 @@ three additive settings keys below.
 ### Settings (`GET/PUT /api/settings`, admin)
 Additive keys: `update_check_enabled` (boolean, default `false`), `update_check_interval_h` (integer 24–720, default
 24), `update_check_url` (string ≤ 512, default
-`https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest`). `422` for an interval outside the
+`https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest`); **[1.10.0]** former constants:
+`update_check_notes_max_chars` (500–100 000, default 4000: release-notes characters kept for the banner, cut notes
+are marked `notes_truncated`), `update_check_timeout_s` (5–300, default 20) and `update_check_connect_timeout_s`
+(1–120, default 10) (a server behind a slow proxy needs longer). `422` for a number or an interval outside the
 range, or a URL that is not `https://`, has no host, carries a user name / password or a `#fragment`, or holds spaces /
 control characters. Saving starts (ON) or cancels (OFF) the check at once; no restart. Audited by the existing
 `settings.update` action (key names). `GET /api/settings/public` is unchanged.
@@ -8378,7 +8396,7 @@ the flow-log **source name** only.
 ### [search] Errors
 | HTTP | code | When |
 |---|---|---|
-| 422 | `filter_invalid` | the `filter` expression does not parse, names a field outside the list, has a bad value, an unknown / ambiguous name, or passes a filter limit; `details: FilterError[]` (positions in Unicode code points) |
+| 422 | `filter_invalid` | the `filter` expression does not parse, names a field outside the list, has a bad value, an unknown / ambiguous name, or passes a filter limit; `details: FilterError[]` (positions in Unicode code points; at most `aws_flowlogs_filter_errors_max`, default 20 — **[1.10.0]** when there were more, the error object carries the additive `details_total: number`, the count of all errors; absent otherwise) |
 | 422 | `validation_error` | `since` / `until` missing where required, `since >= until`, `limit` out of range, a cursor of another query (`loc ["query","cursor"]`), `filter` together with `account_id` / `region` / `vpc_id` / `subnet_id` / `eni_id` / `source_id` (`loc ["query","filter"]`), `bucket_s` not a positive multiple of 60 |
 | 503 | `search_timeout` | a records query ran longer than `aws_flowlogs_search_timeout_ms`; `details: [{"timeout_ms": 15000, "setting": "aws_flowlogs_search_timeout_ms"}]`; message "Narrow the time range or the filter, or raise aws_flowlogs_search_timeout_ms." |
 | 503 | `search_busy` | `aws_flowlogs_search_concurrency` queries already running and none finished within the timeout; `details: [{"setting": "aws_flowlogs_search_concurrency"}]` |
@@ -8398,7 +8416,8 @@ type FilterError = {
   message: string;                 // English; the UI shows awsFlow.filter.err.<code> with the fields below
   start: number; end: number;      // [start, end) in Unicode code points of `filter`
   field: FilterField | null; expected: string[] | null; suggestion: string | null;
-  candidates: NamedRef[] | null;   // ambiguous_name (≤ 10)
+  candidates: NamedRef[] | null;   // ambiguous_name (≤ aws_flowlogs_filter_candidates_max, default 10)
+  candidates_total?: number;       // [1.10.0] additive: how many matched, present only when `candidates` lists fewer
   hint: "inventory" | null;        // unknown_name while the inventory lookup is unavailable
   setting: string | null };        // the limit to raise (too_* codes, too_many_matches)
 type FilterTerm = { start: number; end: number; simple: boolean; negated: boolean;
@@ -8490,7 +8509,7 @@ type FlowLogVolumeEstimate = {                // FlowLogTestResult.detected.esti
 | `GET /api/flows/cloud/records` | `filter` (may be empty), `since`, `until` (**both required**), `action` (`all` default here · `accept` · `reject`), `symmetric` (`false` default: `true` = the filter or its mirror, requests and replies), `order` (`desc` · `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor` | `FlowRecordPage`; `422`, `503` |
 | `GET /api/flows/cloud/records.csv` | as records without `order` (always `asc`), `limit`, `cursor` | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-records-<since>-<until>.csv"`; ≤ `aws_flowlogs_export_direct_max_rows` rows, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_records.export` (`direct`) |
 | `GET /api/flows/cloud/rr` | `filter` (must be `rr.eligible`, else `422 validation_error` `loc ["query","filter"]` "narrow the filter to one port or one conversation"), `since`, `until` (required), `bucket_s` (optional), `orientation` (`auto` default · `in` · `out`) | `RrSeries`; `503` |
-| `GET /api/flows/cloud/suggest` | `field` (`any` default, `fields`, or a `FilterField`), `q` (≤ 128, prefix; may be empty), `limit` (1–100, default 20) | `FlowSuggest` (under `aws_flowlogs_suggest_timeout_ms`; a timeout → what the inventory gave, `truncated: true`) |
+| `GET /api/flows/cloud/suggest` | `field` (`any` default, `fields`, or a `FilterField`), `q` (≤ 128, prefix; may be empty), `limit` (1–`aws_flowlogs_lookup_max`, default 20; the key defaults to 100; above it `422` naming the key) | `FlowSuggest` (under `aws_flowlogs_suggest_timeout_ms`; a timeout → what the inventory gave, `truncated: true`) |
 | `GET /api/flows/cloud/records/status` | — | `FlowRecordsStatus` |
 
 **Existing endpoints, additive parameter `filter`** (`scope=cloud`): `GET /api/flows/top/talkers`,
@@ -8518,7 +8537,8 @@ and `raw_store_error`. `FlowLogTestResult.detected.estimate: FlowLogVolumeEstima
 reach `parse`). `GET /api/flows/cloud/status` `sources[]` gains `raw_store` (viewer).
 
 **Settings:** the `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_suggest_*`, `…_rr_*`, `…_export_*`,
-`…_test_estimate_pages` keys of data-model § [search] Settings keys (admin, `422` outside the range).
+`…_test_estimate_pages` keys and **[1.10.0]** `aws_flowlogs_filter_errors_max` (1–1000, default 20),
+`aws_flowlogs_filter_candidates_max` (1–1000, default 10), `aws_flowlogs_lookup_max` (1–10 000, default 100) of data-model § [search] Settings keys (admin, `422` outside the range).
 **Preferences:** `flows_saved_filters: {name, expr, scope?}[]` (≤ 25; data-model; `scope` added by the on-prem
 search below). **Audit:** `aws_flowlog_source.raw_store_on|
 raw_store_off`, `flow_records.export`.
@@ -8658,7 +8678,7 @@ accept **`filter`** while the toggle is ON (OFF, and before: `422 validation_err
 | `GET /api/flows/device/filter` | `filter` | `FilterInfo` or `422 filter_invalid` (no flow query) |
 | `GET /api/flows/device/records` | `filter`, `since`, `until` **required**, `exporter_id`, `device_id`, `order` (`desc` / `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor` (≤ 512) | `DeviceFlowRecordPage` |
 | `GET /api/flows/device/records.csv` | as records without `order` / `limit` / `cursor` (oldest first) | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-conversations-<since>-<until>.csv"` (UTC `YYYYMMDDTHHMMZ`); ≤ `aws_flowlogs_export_direct_max_rows` rows, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_conversations.export` (`direct`) |
-| `GET /api/flows/device/suggest` | `field` = `any` (default) \| `fields` \| `src_ip` \| `dst_ip` \| `ip` \| `src_port` \| `dst_port` \| `port` \| `protocol` \| `exporter` \| `in_if` \| `out_if` \| `interface`; `q` (≤ 128); `limit` 1–100 | `FlowSuggest` (`names: "inventory"`): `any` → exporters (device names / addresses) and interface names; `interface` / `in_if` / `out_if` / `any` offer exactly the names a filter accepts (ifName and ifAlias of `switch_ports`, and the `snmp_interface` sensors' `if_name`; one source shared with name resolution), each name once; addresses / ports → the busiest of the conversations in the last `aws_flowlogs_suggest_window_min` (under the suggest timeout; `truncated: true` on a timeout) |
+| `GET /api/flows/device/suggest` | `field` = `any` (default) \| `fields` \| `src_ip` \| `dst_ip` \| `ip` \| `src_port` \| `dst_port` \| `port` \| `protocol` \| `exporter` \| `in_if` \| `out_if` \| `interface`; `q` (≤ 128); `limit` 1–`aws_flowlogs_lookup_max` (default 100; above it `422` naming the key) | `FlowSuggest` (`names: "inventory"`): `any` → exporters (device names / addresses) and interface names; `interface` / `in_if` / `out_if` / `any` offer exactly the names a filter accepts (ifName and ifAlias of `switch_ports`, and the `snmp_interface` sensors' `if_name`; one source shared with name resolution), each name once; addresses / ports → the busiest of the conversations in the last `aws_flowlogs_suggest_window_min` (under the suggest timeout; `truncated: true` on a timeout) |
 | `GET /api/flows/device/records/status` | — | `{retention_h, boundary, top_conversations, rollup}` |
 
 ```ts
@@ -8828,6 +8848,30 @@ Applied at once after a `PUT` (no restart). `422 validation_error` outside the r
 | `poll_stuck_watch_enabled` | bool | `true` | Log a warning once when a check runs much longer than its timeout, and list it in `InfraLoad.stuck_runs` (protection, ON). |
 | `poll_stuck_margin_s` | int 0–86 400 | 60 | Time beyond a check's own timeout before its run counts as not finishing. |
 | `sensor_stuck_intervals` | int 0 or 2–1000 | 3 | A sensor not checked for this many of its intervals shows as stuck (`Sensor.stuck`); 0 = never; 1 → `422`. |
+| `poll_write_failure_event_every_s` | int 60–86 400 | 3600 | **[1.10.0]** (was a constant) At most one "could not be saved" event per sensor per this many seconds, so a lock that comes and goes does not flood the event log; every give-up is still counted and shown. |
+
+### [1.10.0] Former constants made settings (`GET/PUT /api/settings`, admin)
+
+Each was a constant in the 1.10.0 code; the default **is** that constant (no behaviour change until an admin changes
+it). `422 validation_error` outside the range. Applied without a restart (data-model
+[§ Former constants made settings](data-model.md#settings-110-former-constants)). A list cut by one of them says so.
+
+| Key | Type / range | Default | Meaning and why it exists |
+|---|---|---|---|
+| `assistant_flow_rows_max` | int 1–1000 | 25 | Rows of one assistant flow answer; a tool `limit` above it is **cut** to it (not refused) and the answer is `truncated` with `data.limit {asked, used, setting}`; each row is sent to the model (tokens). |
+| `assistant_flow_windows_max` | int 1–1000 | 25 | Windows per list of `flow_requests_replies` (`*_total` complete). |
+| `assistant_flow_filter_errors_max` | int 1–100 | 10 | Errors listed by `flow_filter_check` (`errors_total` always given). |
+| `assistant_flow_candidates_max` | int 1–100 | 10 | Candidates per ambiguous name in `flow_filter_check` (`candidates_total`). |
+| `assistant_flow_resolved_items_max` | int 1–1000 | 20 | Values / labels / ids per term or name in `flow_filter_check` (`values_total`, `labels_total`, `ids_total`). |
+| `aws_cert_expiring_days` | int 1–365 | 30 | Days before a Roles Anywhere certificate's end it is shown as expiring (`cert_expiring`, connection health, daily system event). |
+| `aws_http_connect_timeout_s` | int 1–120 | 10 | Connect (and pool) timeout toward AWS endpoints; a server behind a slow proxy or VPC endpoint needs longer. |
+| `aws_http_timeout_s` | int 5–900 | 90 | One non-streamed AWS request (STS, EC2, S3 lists, Bedrock Converse); same reason. |
+| `aws_stream_first_event_timeout_s` | int 5–900 | 60 | First part of a streamed assistant answer; same reason. |
+| `aws_stream_idle_timeout_s` | int 5–900 | 30 | Silence inside a stream or an S3 flow-log download; same reason. |
+| `aws_metadata_timeout_s` | int 1–30 | 2 | Instance / container credential endpoint (default chain). |
+
+Flow-log keys of the same batch (`aws_flowlogs_filter_errors_max`, `aws_flowlogs_filter_candidates_max`,
+`aws_flowlogs_lookup_max`): § [search]; update-check keys: § [update-check] Settings.
 
 ### `Sensor` — **changed** (additive)
 
@@ -8869,7 +8913,7 @@ The monitoring-load banner (admins, while an infrastructure area is ON) also sho
 A result write that gave up loses that check's result. Besides the WARNING log line and the counters:
 
 - **Event log** (every feature set, no toggle): one `system` event at the start of a give-up episode (no give-up
-  since the sensor's last saved result), at most one per sensor per hour (`WRITE_FAILURE_EVENT_EVERY_S`, internal:
+  since the sensor's last saved result), at most one per sensor per `poll_write_failure_event_every_s` (default an hour; **[1.10.0]** a setting:
   a lock that comes and goes would otherwise flood the log; every give-up is still logged and counted):
   *"The result of a check of Ping on core-sw could not be saved: the database was busy (lock wait over 5000 ms). The
   sensor will run again at its next time."* (statement timeout: *"… busy (a write took over 30 s) …"*).

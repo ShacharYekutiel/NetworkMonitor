@@ -100,7 +100,7 @@ def static_warnings(v: dict[str, Any], secret_key: str) -> list[str]:
             from netmon.aws import certs
 
             out += certs.cn_warnings(certs.subject_cn(mat.cert))
-            if certs.expiring(mat.cert, datetime.now(UTC)):
+            if certs.expiring(mat.cert, datetime.now(UTC), certs.expiring_days()):
                 out.append("cert_expiring")
     if v.get("auth_mode") == "access_key" and v.get("session_token_enc"):
         out.append("temporary_credentials")

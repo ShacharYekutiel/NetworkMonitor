@@ -9,10 +9,10 @@ import asyncio
 from typing import Any
 
 import httpx
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from netmon.runtime import Runtime
-from tests.conftest import make_device, requires_db
+from tests.conftest import make_device, own_statements, requires_db
 
 pytestmark = requires_db
 
@@ -55,21 +55,10 @@ def _devices(tree: dict[str, Any]) -> dict[int, dict[str, Any]]:
 
 
 async def _measured(rt: Runtime, admin: httpx.AsyncClient) -> tuple[bytes, int]:
-    stmts: list[str] = []
-    background = ("netmon-rollup", "netmon-infra-load")
-
-    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        task = asyncio.current_task()
-        if task is None or task.get_name() not in background:
-            stmts.append(statement)
-
-    eng = rt.engine.sync_engine
-    event.listen(eng, "before_cursor_execute", count)
-    try:
+    with own_statements(rt) as stmts:
         r = await admin.get("/api/tree")
-    finally:
-        event.remove(eng, "before_cursor_execute", count)
     assert r.status_code == 200
+    assert stmts, "the listener must see the request's own statements"
     return r.content, len(stmts)
 
 

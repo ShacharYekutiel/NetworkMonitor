@@ -159,6 +159,9 @@ def test_defaults_and_ranges() -> None:
         "update_check_enabled": False,
         "update_check_interval_h": 24,
         "update_check_url": DEFAULT_URL,
+        "update_check_notes_max_chars": 4000,
+        "update_check_timeout_s": 20,
+        "update_check_connect_timeout_s": 10,
     }
     assert settings_svc.DEFAULTS["update_check_enabled"] is False
     assert set(svc.REASONS) == set(svc.SETTINGS_DEFAULTS)
@@ -223,7 +226,7 @@ def test_parse_release_and_security() -> None:
     # a link that is not https is never offered
     assert svc.parse_release(release("v1.11.0", html_url="javascript:alert(1)"))["url"] is None
     long = svc.parse_release(release("v1.11.0", body="x" * 5000))
-    assert len(long["notes"]) == svc.NOTES_MAX and long["notes_truncated"] is True
+    assert len(long["notes"]) == 4000 and long["notes_truncated"] is True
     for bad in ([], {"name": "x"}, {"tag_name": "nightly"}):
         with pytest.raises(ValueError):
             svc.parse_release(bad)

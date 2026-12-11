@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# `apt-get update` that survives a third-party apt source going away on a hosted runner.
+#
+# Seen 2026-12-11: packages.microsoft.com answered 403 for the runner image's
+# microsoft-prod list ("... is no longer signed", exit 100), failing a backend shard before any
+# test ran. The default mode is for steps that install only Ubuntu-archive packages (krb5), so a
+# failing third-party list is not needed there. Steps: up to 3 tries with backoff (a passing
+# blip changes nothing); if it still fails, every list under /etc/apt/sources.list.d that is
+# not the Ubuntu archive is renamed to *.disabled (each one named in a ::warning::) and apt
+# updates once more. A failure of the Ubuntu archive itself still fails the step.
+#
+# --strict: for a job that installs (or may install) from a third-party list, e.g. Microsoft
+# packages: never disable a list; after the 3 tries fail with an explicit ::error:: instead of a
+# later, misleading "Unable to locate package".
+#
+# usage: apt-update.sh [--strict]
+set -uo pipefail
+
+strict=0
+case "${1:-}" in
+  --strict) strict=1 ;;
+  "") ;;
+  *) echo "usage: $0 [--strict]" >&2; exit 2 ;;
+esac
+
+for i in 1 2 3; do
+  if sudo apt-get update -q; then exit 0; fi
+  [ "$i" -lt 3 ] && sleep $((i * 10))
+done
+
+if [ "$strict" -eq 1 ]; then
+  echo "::error::apt-get update failed 3 times (--strict: third-party apt sources are needed here, none disabled)"
+  exit 1
+fi
+
+shopt -s nullglob
+disabled=()
+for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+  if ! grep -qE '\.ubuntu\.com|apt-mirrors|ubuntu-archive-keyring' "$f"; then
+    sudo mv "$f" "$f.disabled"
+    disabled+=("$f")
+    echo "::warning::apt-get update kept failing; disabled the third-party apt source $f"
+  fi
+done
+[ "${#disabled[@]}" -gt 0 ] || { echo "::error::apt-get update failed and no third-party source to disable"; exit 1; }
+sudo apt-get update -q

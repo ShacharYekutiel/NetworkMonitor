@@ -10,7 +10,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
+from netmon.assistant.flowlimits import DEFAULTS as ASSISTANT_FLOW_DEFAULTS
+from netmon.aws.certs import SETTINGS_DEFAULTS as AWS_CERT_DEFAULTS
 from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
+from netmon.aws.transport import SETTINGS_DEFAULTS as AWS_HTTP_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.poller.guard import DEFAULTS as POLL_DEFAULTS
@@ -716,6 +719,10 @@ DEFAULTS: dict[str, Any] = {
     **UPDATE_CHECK_DEFAULTS,
     # [1.10.0] ש7 poll robustness (netmon.poller.guard: ranges, reasons)
     **POLL_DEFAULTS,
+    # [1.10.0] former constants made settings (ranges / reasons in each module)
+    **ASSISTANT_FLOW_DEFAULTS,  # netmon.assistant.flowlimits
+    **AWS_CERT_DEFAULTS,  # netmon.aws.certs
+    **AWS_HTTP_DEFAULTS,  # netmon.aws.transport
 }
 UPDATE_CHECK_KEYS = tuple(UPDATE_CHECK_DEFAULTS)  # [1.10.0] plain keys written by PUT
 
@@ -734,6 +741,9 @@ NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched
 REALTIME_KEYS = ("ws_queue_max_frames", "ws_send_timeout_s")  # [ws-burst] plain keys
 CEILING_KEYS = tuple(CEILING_DEFAULTS)  # [next] plain keys written by PUT /api/settings
 POLL_KEYS = tuple(POLL_DEFAULTS)  # [1.10.0] ש7 plain keys written by PUT /api/settings
+# [1.10.0] former constants: plain keys written by PUT /api/settings (assistant flow tools: read
+# per call; certificate days and AWS timeouts: applied after PUT, `apply_limits_110`)
+LIMIT_110_KEYS = (*ASSISTANT_FLOW_DEFAULTS, *AWS_CERT_DEFAULTS, *AWS_HTTP_DEFAULTS)
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -917,6 +927,7 @@ def settings_out(
         **{k: copy.deepcopy(values[k]) for k in FLOWLOG_DEFAULTS},  # [1.10.0] part 2
         **{k: values[k] for k in UPDATE_CHECK_KEYS},  # [1.10.0] owner item 8
         **{k: values[k] for k in POLL_KEYS},  # [1.10.0] ש7
+        **{k: values[k] for k in LIMIT_110_KEYS},  # [1.10.0] former constants
     }
 
 
@@ -968,3 +979,13 @@ def ingest_settings_out(values: dict[str, Any]) -> dict[str, Any]:
         }
     )
     return out
+
+
+def apply_limits_110(values: dict[str, Any]) -> None:
+    """[1.10.0] The former constants kept in the process (certificate "expiring" days, AWS
+    timeouts): at startup and after `PUT /api/settings`, so no restart is needed."""
+    from netmon.aws import certs
+    from netmon.aws import transport as tp
+
+    certs.configure(values)
+    tp.configure(values)

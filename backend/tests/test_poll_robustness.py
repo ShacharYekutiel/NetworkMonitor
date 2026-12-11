@@ -96,6 +96,7 @@ def test_defaults_reasons_and_ranges() -> None:
         "poll_stuck_watch_enabled": True,
         "poll_stuck_margin_s": 60,
         "sensor_stuck_intervals": 3,
+        "poll_write_failure_event_every_s": 3600,  # [1.10.0] was WRITE_FAILURE_EVENT_EVERY_S
     }
     assert set(guard.REASONS) == set(guard.DEFAULTS)  # every setting has its reason
     assert all(len(r) > 20 for r in guard.REASONS.values())
@@ -484,6 +485,7 @@ async def test_settings_validation_and_apply(rt: Runtime, admin: httpx.AsyncClie
         "poll_stuck_watch_enabled": False,
         "poll_stuck_margin_s": 0,
         "sensor_stuck_intervals": 5,
+        "poll_write_failure_event_every_s": 3600,
     }
     r = await admin.put("/api/settings", json=new)
     assert r.status_code == 200, r.text
@@ -549,7 +551,7 @@ async def test_give_up_writes_one_system_event_per_episode(
     await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR NO KEY UPDATE", sid)
     await _give_up(rt, sid)
     assert len(await _system_events(rt)) == 1
-    guard._event_at[sid] -= timedelta(seconds=guard.WRITE_FAILURE_EVENT_EVERY_S + 1)  # noqa: SLF001
+    guard._event_at[sid] -= timedelta(seconds=guard.config().write_failure_event_every_s + 1)  # noqa: SLF001
     await row_lock.release()
     assert await persist(rt, sid, _ok(), 1.0, datetime.now(UTC)) is not None
     await row_lock.hold("SELECT id FROM sensors WHERE id = $1 FOR NO KEY UPDATE", sid)

@@ -779,6 +779,11 @@ class SettingsPut(
     snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    # [1.10.0] [idea-S6] assistant tool ceilings (ceilings.DEFAULTS)
+    assistant_infra_cloud_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_days: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_objects_max: int | None = Field(default=None, ge=1, le=10_000_000)
     # [1.10.0] ש7 poll robustness (netmon.poller.guard: LIMITS, REASONS)
     poll_write_timeouts_enabled: bool | None = None
     poll_write_lock_timeout_ms: int | None = Field(default=None, ge=100, le=600_000)
@@ -786,6 +791,20 @@ class SettingsPut(
     poll_stuck_watch_enabled: bool | None = None
     poll_stuck_margin_s: int | None = Field(default=None, ge=0, le=86_400)
     sensor_stuck_intervals: int | None = Field(default=None, ge=0, le=1000)
+    poll_write_failure_event_every_s: int | None = Field(default=None, ge=60, le=86_400)
+    # [1.10.0] former constants (ranges: netmon.assistant.flowlimits.LIMITS, aws.certs.LIMITS,
+    # aws.transport.LIMITS; reasons there)
+    assistant_flow_rows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_windows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_filter_errors_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_candidates_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_resolved_items_max: int | None = Field(default=None, ge=1, le=1000)
+    aws_cert_expiring_days: int | None = Field(default=None, ge=1, le=365)
+    aws_http_connect_timeout_s: int | None = Field(default=None, ge=1, le=120)
+    aws_http_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_first_event_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_idle_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_metadata_timeout_s: int | None = Field(default=None, ge=1, le=30)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

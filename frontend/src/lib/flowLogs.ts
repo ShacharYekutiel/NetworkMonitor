@@ -394,6 +394,10 @@ export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
   { key: 'aws_flowlogs_suggest_timeout_ms', min: 100, max: 60_000, def: 2000 },
   { key: 'aws_flowlogs_export_direct_max_rows', min: 1000, max: 100_000_000, def: 100_000 },
   { key: 'aws_flowlogs_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
+  // [1.10.0] former constants (the defaults are their values)
+  { key: 'aws_flowlogs_filter_errors_max', min: 1, max: 1000, def: 20 },
+  { key: 'aws_flowlogs_filter_candidates_max', min: 1, max: 1000, def: 10 },
+  { key: 'aws_flowlogs_lookup_max', min: 1, max: 10_000, def: 100 },
 ];
 
 /** [1.10.0 search, exposure] The Internet exposure view's numeric key (the toggle and the

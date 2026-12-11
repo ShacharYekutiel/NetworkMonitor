@@ -7,7 +7,13 @@ Each is offered only while the assistant and its own feature are ON (the AWS inv
 infra area). They read the stored inventory and the collector's stored state only: nothing is asked
 of AWS or of a monitored system. Explicit projections: never a secret, a credential, a tag other
 than the stored ones, or an AWS error message (codes only). Names written by others (AWS Name tags,
-VM names, the collector's error text) are marked untrusted."""
+VM names, the collector's error text) are marked untrusted.
+
+[1.10.0] No fixed ceiling: the rows of each answer and the longest range of AWS changes are
+settings (`netmon.services.ceilings`: assistant_infra_cloud_max 100, assistant_infra_changes_max
+200, assistant_infra_changes_days 31, assistant_infra_objects_max 100 - the former constants). A
+`limit` the model asks for above the setting is cut to it and the answer marked truncated; the
+argument's own bound is the settings' highest allowed value."""
 
 from __future__ import annotations
 
@@ -30,11 +36,25 @@ from netmon.assistant.tools import (
     require_device,
     time_range,
 )
+from netmon.services import ceilings
 
-CLOUD_MAX = 100
-CHANGES_MAX = 200
-CHANGES_DAYS = 31
-OBJECTS_MAX = 100
+CLOUD_KEY = "assistant_infra_cloud_max"
+CHANGES_KEY = "assistant_infra_changes_max"
+CHANGES_DAYS_KEY = "assistant_infra_changes_days"
+OBJECTS_KEY = "assistant_infra_objects_max"
+ARG_MAX = ceilings.MAX_VALUE  # a `limit` argument's own bound: the settings' highest value
+
+
+async def _setting(ctx: ToolCtx, key: str) -> int:
+    return await ceilings.value(ctx.rt, key)
+
+
+async def _capped(ctx: ToolCtx, a: Any, key: str) -> Any:
+    """`a` with its `limit` cut to the setting `key` (the answer is then marked truncated)."""
+    most = await _setting(ctx, key)
+    return a if a.limit <= most else a.model_copy(update={"limit": most})
+
+
 INFRA_AREAS = (
     "infra_servers",
     "infra_virtualization",
@@ -93,7 +113,7 @@ class CloudResourcesArgs(Args):
     region: str | None = Field(default=None, max_length=32)
     added_since: str | None = Field(default=None, max_length=40)
     include_deleted: bool = False
-    limit: int = Field(default=50, ge=1, le=CLOUD_MAX)
+    limit: int = Field(default=50, ge=1, le=ARG_MAX)
 
 
 async def list_cloud_resources(ctx: ToolCtx, a: CloudResourcesArgs) -> ToolOutput:
@@ -102,6 +122,7 @@ async def list_cloud_resources(ctx: ToolCtx, a: CloudResourcesArgs) -> ToolOutpu
 
     if a.type is not None and a.type not in RESOURCE_TYPES:
         raise ToolError("invalid_arguments", f"type: one of {', '.join(RESOURCE_TYPES)}")
+    a = await _capped(ctx, a, CLOUD_KEY)
     where = ["TRUE"]
     params: dict[str, Any] = {"n": a.limit + 1}
     vpcs = await _vpc_ids(ctx, a.vpc)
@@ -163,11 +184,15 @@ class CloudChangesArgs(Args):
     type: str | None = Field(default=None, max_length=32)
     kind: Literal["created", "updated", "deleted"] | None = None
     resource_id: str | None = Field(default=None, max_length=255)
-    limit: int = Field(default=100, ge=1, le=CHANGES_MAX)
+    limit: int = Field(default=100, ge=1, le=ARG_MAX)
 
 
 async def list_cloud_changes(ctx: ToolCtx, a: CloudChangesArgs) -> ToolOutput:
-    s, u = time_range(a.since, a.until, ctx.now, max_days=CHANGES_DAYS, default=timedelta(days=7))
+    a = await _capped(ctx, a, CHANGES_KEY)
+    days = await _setting(ctx, CHANGES_DAYS_KEY)
+    s, u = time_range(
+        a.since, a.until, ctx.now, max_days=days, default=timedelta(days=min(7, days))
+    )
     where = ["c.time >= :s", "c.time <= :u"]
     params: dict[str, Any] = {"s": s, "u": u, "n": a.limit + 1}
     vpcs = await _vpc_ids(ctx, a.vpc)
@@ -218,10 +243,11 @@ class InfraObjectsArgs(Args):
     name: str | None = Field(default=None, max_length=100)
     power: Literal["poweredOn", "poweredOff", "suspended"] | None = None
     with_condition: bool = False
-    limit: int = Field(default=50, ge=1, le=OBJECTS_MAX)
+    limit: int = Field(default=50, ge=1, le=ARG_MAX)
 
 
 async def list_infra_objects(ctx: ToolCtx, a: InfraObjectsArgs) -> ToolOutput:
+    a = await _capped(ctx, a, OBJECTS_KEY)
     where = ["o.deleted_at IS NULL", "o.type = :t"]
     params: dict[str, Any] = {"t": a.type, "n": a.limit + 1}
     if a.name:

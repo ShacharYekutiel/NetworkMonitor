@@ -306,4 +306,19 @@ describe('[1.10.0 search] A: Store records for search in the source form', () =>
       'Daily budget reached: 5k records were not stored for search today (the summaries are complete).',
     );
   });
+
+  it('[1.10.0] a long list shows 50 chips and counts the rest (+N more), never drops them silently', async () => {
+    mockAwsFetch(routes());
+    renderForm();
+    await screen.findByTestId('flowlog-source-form');
+    const ids = Array.from({ length: 53 }, (_, i) => `fl-${String(i).padStart(17, '0')}`);
+    type('flowlog-ids', ids.join(', '));
+    const more = screen.getByTestId('flowlog-ids-more');
+    expect(more.textContent).toBe('+3 more');
+    const chips = more.parentElement!.querySelectorAll('span');
+    expect(chips.length).toBe(51); // 50 chips + the count
+    expect(screen.getByTestId('flowlog-ids')).toHaveValue(ids.join(', ')); // all kept
+    type('flowlog-ids', ids.slice(0, 50).join(', '));
+    expect(screen.queryByTestId('flowlog-ids-more')).toBeNull();
+  });
 });

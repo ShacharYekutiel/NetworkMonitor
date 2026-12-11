@@ -1206,6 +1206,30 @@ export type Settings = {
   poll_stuck_margin_s?: number;
   /** a sensor not checked for this many intervals shows as stuck; 0 = off (0, 2–1000) */
   sensor_stuck_intervals?: number;
+  /** [1.10.0] at most one "could not be saved" event per sensor per this many s (60–86 400) */
+  poll_write_failure_event_every_s?: number;
+  /** [1.10.0] assistant flow tools: rows per answer; a larger `limit` is cut (1–1000, 25) */
+  assistant_flow_rows_max?: number;
+  /** [1.10.0] flow_requests_replies windows per list (1–1000, 25) */
+  assistant_flow_windows_max?: number;
+  /** [1.10.0] flow_filter_check errors listed (1–100, 10) */
+  assistant_flow_filter_errors_max?: number;
+  /** [1.10.0] flow_filter_check candidates per ambiguous name (1–100, 10) */
+  assistant_flow_candidates_max?: number;
+  /** [1.10.0] flow_filter_check values / labels / ids per term or name (1–1000, 20) */
+  assistant_flow_resolved_items_max?: number;
+  /** [1.10.0] a Roles Anywhere certificate is "expiring" this many days before its end (1–365, 30) */
+  aws_cert_expiring_days?: number;
+  /** [1.10.0] AWS: connect timeout, s (1–120, 10) */
+  aws_http_connect_timeout_s?: number;
+  /** [1.10.0] AWS: one non-streamed request, s (5–900, 90) */
+  aws_http_timeout_s?: number;
+  /** [1.10.0] AWS: first part of a streamed answer, s (5–900, 60) */
+  aws_stream_first_event_timeout_s?: number;
+  /** [1.10.0] AWS: silence inside a stream / S3 download, s (5–900, 30) */
+  aws_stream_idle_timeout_s?: number;
+  /** [1.10.0] instance / container credential endpoint, s (1–30, 2) */
+  aws_metadata_timeout_s?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */
@@ -1236,6 +1260,12 @@ export type Settings = {
   update_check_interval_h?: number;
   /** [1.10.0] where the latest release is read (https; default the public repository) */
   update_check_url?: string;
+  /** [1.10.0] characters of the release notes kept for the banner (500–100 000, 4000) */
+  update_check_notes_max_chars?: number;
+  /** [1.10.0] one check, s (5–300, 20) */
+  update_check_timeout_s?: number;
+  /** [1.10.0] connecting to the release server, s (1–120, 10) */
+  update_check_connect_timeout_s?: number;
 } & Partial<Settings2b3> &
   Partial<Settings3> &
   Partial<Settings3b>;

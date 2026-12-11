@@ -26,7 +26,18 @@ from cryptography.hazmat.primitives.serialization import pkcs7, pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 MAX_UPLOAD = 64 * 1024
-EXPIRING_DAYS = 30
+# [1.10.0] "expiring" is a setting (was the constant EXPIRING_DAYS = 30): the default is the old
+# value. The process keeps the current value (`configure`: at startup and after
+# `PUT /api/settings`), so the synchronous certificate views read it without a session.
+EXPIRING_KEY = "aws_cert_expiring_days"
+SETTINGS_DEFAULTS: dict[str, Any] = {EXPIRING_KEY: 30}
+LIMITS: dict[str, tuple[int, int]] = {EXPIRING_KEY: (1, 365)}
+REASONS: dict[str, str] = {
+    EXPIRING_KEY: "how many days before a Roles Anywhere certificate's end it is shown as "
+    "expiring (warning on the connection, the health page and a daily system event), so there "
+    "is time to have a new one issued",
+}
+_cfg: dict[str, int] = {"days": SETTINGS_DEFAULTS[EXPIRING_KEY]}
 CN_RE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_ ")
 # [4] characters a source identity may carry (IAM: letters, digits and _ . , + = @ -)
 SOURCE_IDENTITY_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.,+=@-")
@@ -373,8 +384,31 @@ def cn_warnings(cn: str | None) -> list[str]:
     return []
 
 
-def expiring(cert: x509.Certificate, now: datetime, days: int = EXPIRING_DAYS) -> bool:
+def expiring(cert: x509.Certificate, now: datetime, days: int) -> bool:
+    """Pure: fewer than `days` days left (the caller passes `expiring_days()` or the setting)."""
     return (cert.not_valid_after_utc - now).total_seconds() < days * 86400
+
+
+def bounded_days(value: Any) -> int:
+    """The setting's value within its range (the default when unreadable / out of range)."""
+    lo, hi = LIMITS[EXPIRING_KEY]
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return int(SETTINGS_DEFAULTS[EXPIRING_KEY])
+    return v if lo <= v <= hi else int(SETTINGS_DEFAULTS[EXPIRING_KEY])
+
+
+def configure(values: dict[str, Any]) -> int:
+    """Take the settings (a `settings.get_all` dict, or just this key); returns the value now in
+    force."""
+    _cfg["days"] = bounded_days(values.get(EXPIRING_KEY, SETTINGS_DEFAULTS[EXPIRING_KEY]))
+    return _cfg["days"]
+
+
+def expiring_days() -> int:
+    """`aws_cert_expiring_days` as last configured (the default before startup)."""
+    return _cfg["days"]
 
 
 def der(cert: x509.Certificate) -> bytes:

@@ -21,10 +21,11 @@ from typing import Any
 import httpx
 import pytest
 
-from netmon.assistant import tools, tools_flowsearch
+from netmon.assistant import flowlimits, tools, tools_flowsearch
 from netmon.aws.flowlogs import rr, search
 from netmon.aws.flowlogs import settings as fls
 from netmon.runtime import Runtime
+from netmon.services import settings as settings_svc
 from tests.conftest import requires_db
 from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, feats, poll
 from tests.test_3b_tools import ALL_ON, call
@@ -95,10 +96,12 @@ def test_gates_and_the_unchanged_tool_list() -> None:
         assert {"name", "label", "detail"} <= set(t.untrusted)
         blob = json.dumps(t.schema())
         assert t.schema()["additionalProperties"] is False and "$ref" not in blob
-    # the row cap is flow_top's
-    assert tools_flowsearch.ROWS_MAX == 25
+    # [1.10.0] the row cap is the setting assistant_flow_rows_max (default flow_top's 25); the
+    # argument's own bound is the setting's code maximum (a larger limit is cut at the call)
+    assert flowlimits.DEFAULTS["assistant_flow_rows_max"] == 25
+    tools_flowsearch.FlowSearchArgs.model_validate({"scope": "cloud", "limit": 26})
     with pytest.raises(ValueError):
-        tools_flowsearch.FlowSearchArgs.model_validate({"scope": "cloud", "limit": 26})
+        tools_flowsearch.FlowSearchArgs.model_validate({"scope": "cloud", "limit": 1001})
 
 
 def test_pointer() -> None:
@@ -164,14 +167,18 @@ async def test_cloud_3343_through_the_rr_tool(
     res = await call(rt, "flow_requests_replies", {**args, "orientation": "out"}, g=g(**CLOUD))
     assert res.envelope["data"]["orientation"] == "out"
     # the window lists are capped (the counts stay complete)
-    tools_flowsearch.WINDOWS_MAX = 1
+    async with rt.sessionmaker() as session:
+        await settings_svc.put(session, "assistant_flow_windows_max", 1)
+        await session.commit()
     try:
         res = await call(rt, "flow_requests_replies", args, g=g(**CLOUD))
         d = res.envelope["data"]
         assert len(d["missing_windows"]) == 1 and d["missing_windows_total"] == 2
         assert res.truncated is True
     finally:
-        tools_flowsearch.WINDOWS_MAX = 25
+        async with rt.sessionmaker() as session:
+            await settings_svc.put(session, "assistant_flow_windows_max", 25)
+            await session.commit()
     # the search over the same records: a records-basis summary, bounded
     since2 = (until - timedelta(hours=2)).isoformat()
     s_args = {"scope": "cloud", "filter": "port = 3343", "view": "conversations",

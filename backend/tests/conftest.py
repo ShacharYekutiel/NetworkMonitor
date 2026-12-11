@@ -9,9 +9,11 @@ Timescale used when available unless NETMON_DISABLE_TIMESCALE=1) and `netmon_tes
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -19,6 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 import asyncpg
 import httpx
 import pytest
+from sqlalchemy import event
 
 from netmon.app import create_app
 from netmon.config import load_settings
@@ -333,6 +336,12 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     from netmon.services import security as security_svc
 
     security_svc.apply(rt, {})
+    # [1.10.0] former constants kept in the process (cert days, AWS / update-check timeouts)
+    from netmon.services import settings as _settings_svc
+    from netmon.services import update_check as _update_check
+
+    _settings_svc.apply_limits_110({})
+    _update_check.apply_limits({})
     rt.revoked_sessions.clear()
     rt.session_touch.clear()  # [premium]
     # [2b-3] API tokens and Active Directory throttles / memory
@@ -447,3 +456,33 @@ async def fresh_db() -> AsyncIterator[tuple[str, Any]]:
         await engine.dispose()
         await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await admin.close()
+
+
+# ---------------------------------------------------------------- own statements
+# The statement-count tests used one listener on the whole engine and skipped two named
+# background tasks; any other background work (a status inventory reload, a sync loop) still
+# landed in the count, a flake (CI aws 7a43a2d2, test_tree_marks: 11 == 13). A statement counts
+# only when it runs in the measuring context: this task, the request it awaits in-process
+# and the greenlets SQLAlchemy runs it in (they carry the context), never a task started before.
+_OWN_STATEMENTS: ContextVar[list[str] | None] = ContextVar(
+    "netmon_test_own_statements", default=None
+)
+
+
+@contextlib.contextmanager
+def own_statements(rt: Runtime) -> Iterator[list[str]]:
+    """Collect the SQL statements run inside the `with` block by this context only."""
+    stmts: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
+        if _OWN_STATEMENTS.get() is stmts:
+            stmts.append(statement)
+
+    token = _OWN_STATEMENTS.set(stmts)
+    eng = rt.engine.sync_engine
+    event.listen(eng, "before_cursor_execute", count)
+    try:
+        yield stmts
+    finally:
+        event.remove(eng, "before_cursor_execute", count)
+        _OWN_STATEMENTS.reset(token)

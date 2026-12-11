@@ -45,7 +45,34 @@ print_env() {
 case "$cmd" in
 start)
   need krb5kdc; need kdb5_util; need kadmin.local
-  PORT=${3:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}
+  # A port given by the caller is used as is (a restart keeps it). Otherwise a port BELOW the
+  # ephemeral range, free for TCP AND UDP right now (krb5kdc listens on both; a TCP-only bind(0)
+  # pick was free for TCP while its UDP twin could be taken: "Address already in use ... Failed
+  # setting up a UDP socket"), and on a bind failure up to 3 tries with a new port.
+  pick_port() {
+    python3 - <<'PY'
+import random, socket
+for _ in range(500):
+    p = random.randrange(20000, 32000)
+    socks = []
+    try:
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            s = socket.socket(socket.AF_INET, kind)
+            socks.append(s)
+            s.bind(("127.0.0.1", p))
+    except OSError:
+        continue
+    finally:
+        for s in socks:
+            s.close()
+    print(p)
+    break
+else:
+    raise SystemExit("setup_kdc: no free TCP+UDP port")
+PY
+  }
+  write_conf() {
+  PORT=$1
   echo "$PORT" >"$DIR/port"
   cat >"$DIR/krb5.conf" <<CONF
 [libdefaults]
@@ -91,6 +118,8 @@ CONF
 [logging]
   kdc = FILE:$DIR/kdc.log
 CONF
+  }
+  write_conf "${3:-$(pick_port)}"
   : >"$DIR/kadm5.acl"
   if [ ! -f "$DIR/principal" ]; then
     "$(bin kdb5_util)" create -r "$REALM" -s -P "master-$PASS" >/dev/null
@@ -102,15 +131,27 @@ CONF
     k "ktadd -k $DIR/rc4.keytab -e rc4-hmac:normal HTTP/rc4.test"
     printf 'jdoe %s\nasmith %s\nnogroup %s\nolduser %s\n' "$PASS" "$PASS" "$PASS" "$PASS" >"$DIR/passwords"
   fi
-  if [ -f "$DIR/kdc.pid" ] && kill -0 "$(cat "$DIR/kdc.pid")" 2>/dev/null; then :; else
-    "$(bin krb5kdc)" -n -r "$REALM" -P "$DIR/kdc.pid" >>"$DIR/kdc.log" 2>&1 &
-    echo $! >"$DIR/kdc.pid"
-  fi
-  for _ in $(seq 1 50); do
-    if echo "$PASS" | kinit -c "FILE:$DIR/ccache_probe" jdoe >/dev/null 2>&1; then
-      rm -f "$DIR/ccache_probe"; print_env; exit 0
+  tries=1; [ -n "${3:-}" ] || tries=3
+  for try in $(seq 1 "$tries"); do
+    mark=0; [ -f "$DIR/kdc.log" ] && mark=$(wc -c <"$DIR/kdc.log")
+    if [ -f "$DIR/kdc.pid" ] && kill -0 "$(cat "$DIR/kdc.pid")" 2>/dev/null; then :; else
+      "$(bin krb5kdc)" -n -r "$REALM" -P "$DIR/kdc.pid" >>"$DIR/kdc.log" 2>&1 &
+      echo $! >"$DIR/kdc.pid"
     fi
-    sleep 0.2
+    for _ in $(seq 1 50); do
+      if echo "$PASS" | kinit -c "FILE:$DIR/ccache_probe" jdoe >/dev/null 2>&1; then
+        rm -f "$DIR/ccache_probe"; print_env; exit 0
+      fi
+      kill -0 "$(cat "$DIR/kdc.pid")" 2>/dev/null || break  # the KDC exited: no use waiting
+      sleep 0.2
+    done
+    # a KDC that exited because its port was taken between the pick and the bind: a new port
+    if [ "$try" -lt "$tries" ] && ! kill -0 "$(cat "$DIR/kdc.pid")" 2>/dev/null \
+        && tail -c +"$((mark + 1))" "$DIR/kdc.log" | grep -q "Address already in use"; then
+      echo "setup_kdc: port $PORT was taken, trying another" >&2
+      rm -f "$DIR/kdc.pid"; write_conf "$(pick_port)"; continue
+    fi
+    break
   done
   echo "setup_kdc: KDC did not answer; log:" >&2; tail -n 20 "$DIR/kdc.log" >&2; exit 1 ;;
 stop)

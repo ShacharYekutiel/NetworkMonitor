@@ -10,8 +10,10 @@
   rule, the search limits (`aws_flowlogs_*`) and the search guard (READ ONLY, local
   `aws_flowlogs_search_timeout_ms`, the shared `aws_flowlogs_search_concurrency` semaphore).
   Summary answers (no / a coarse filter) run inside the same guard here.
-- Bounded summaries, never raw records: ≤ `ROWS_MAX` items (the cap of `flow_top`), ≤
-  `WINDOWS_MAX` windows per list, then the 16 KiB result cap.
+- Bounded summaries, never raw records: ≤ `assistant_flow_rows_max` items, ≤
+  `assistant_flow_windows_max` windows per list, then the 16 KiB result cap ([1.10.0] the
+  limits are settings: `netmon.assistant.flowlimits`, read at the start of each call; a list
+  that was cut says so with its `*_total` and `truncated`).
 - Explicit projections: never a bucket, prefix, log group, connection, access or credential
   field (the source NAME only). Names that come from AWS Name tags, device names, DNS and
   interface names are marked untrusted."""
@@ -24,6 +26,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from netmon.assistant import flowlimits
 from netmon.assistant.tools import (
     Args,
     GateInfo,
@@ -36,15 +39,16 @@ from netmon.assistant.tools import (
     register,
     require_device,
 )
+from netmon.aws.flowlogs.settings import LIMITS as _FLS_LIMITS
 
 DEVICE_SETTING = "flows_device_search_enabled"
-# the assistant row cap of the flow tools (the same as `flow_top`'s `limit`): a bounded summary
-ROWS_MAX = 25
-# red / missing / SYN windows listed by `flow_requests_replies` (each list; counts are complete)
-WINDOWS_MAX = 25
-# the argument's own bound; the parser applies `aws_flowlogs_filter_max_chars` (default 2000)
-FILTER_ARG_MAX = 10_000
-RESOLVED_IDS_MAX = 20
+# [1.10.0] the row / window / list caps are settings (`flowlimits`); the `limit` argument's
+# schema bound is the setting's code maximum; a larger `limit` than the setting is cut to it
+ROWS_KEY = "assistant_flow_rows_max"
+LIMIT_ARG_MAX = flowlimits.LIMITS[ROWS_KEY][1]
+# the argument's own bound is the code maximum of `aws_flowlogs_filter_max_chars`; the parser
+# applies the setting itself (default 2000)
+FILTER_ARG_MAX = _FLS_LIMITS["aws_flowlogs_filter_max_chars"][2]
 # the search guard's statement timeout ends this long before the tool's own timeout, so the
 # database ends a long query (`search_timeout` naming the setting, slot released) first
 GUARD_MARGIN_S = 1.0
@@ -251,7 +255,8 @@ PROJECT = {"talkers": _talker, "applications": _application, "conversations": _c
 
 
 def _sources(raw: Any) -> list[dict[str, Any]]:
-    """The searched sources: id and NAME only (never bucket, prefix, log group, connection)."""
+    """The searched sources: id and NAME only (never bucket, prefix, log group, connection).
+    All of them (the caller cuts the list with `_cut`)."""
     out = []
     for s in raw or []:
         if isinstance(s, dict):
@@ -262,7 +267,7 @@ def _sources(raw: Any) -> list[dict[str, Any]]:
                     "records_from": s.get("records_from"),
                 }
             )
-    return out[:ROWS_MAX]
+    return out
 
 
 def _degraded(raw: Any) -> list[dict[str, Any]]:
@@ -277,7 +282,20 @@ def _degraded(raw: Any) -> list[dict[str, Any]]:
                     "since": d.get("since"),
                 }
             )
-    return out[:ROWS_MAX]
+    return out
+
+
+def _cut(data: dict[str, Any], key: str, items: list[Any], mx: int) -> bool:
+    """`data[key]` = the first `mx` items and `data[key + "_total"]` = how many there were;
+    True when the list was cut (never silently: the total says it)."""
+    data[key] = items[:mx]
+    data[f"{key}_total"] = len(items)
+    return len(items) > mx
+
+
+async def _limits(ctx: ToolCtx) -> dict[str, int]:
+    """[1.10.0] The tool limits (settings, read at the start of each call)."""
+    return await flowlimits.load(ctx.session)
 
 
 def _filter_brief(info: Any) -> dict[str, Any] | None:
@@ -303,7 +321,9 @@ class FlowSearchArgs(Args):
     group: Literal["ip", "cidr", "eni", "subnet", "vpc"] = "ip"
     action: Literal["accept", "reject", "all"] | None = None
     device_id: int | None = Field(default=None, ge=1)
-    limit: int = Field(default=10, ge=1, le=ROWS_MAX)
+    # 1..the code maximum here; above the setting `assistant_flow_rows_max` the call cuts it to
+    # the setting and marks the answer `truncated`
+    limit: int = Field(default=10, ge=1, le=LIMIT_ARG_MAX)
 
 
 async def _cloud_search(ctx: ToolCtx, a: FlowSearchArgs) -> tuple[dict[str, Any], str]:
@@ -422,6 +442,12 @@ async def _device_search(ctx: ToolCtx, a: FlowSearchArgs) -> tuple[dict[str, Any
 async def flow_search(ctx: ToolCtx, a: FlowSearchArgs) -> ToolOutput:
     from netmon.api.errors import ApiError
 
+    lim = await _limits(ctx)
+    # a `limit` above the setting is cut to it and the answer is marked `truncated`
+    asked = a.limit
+    capped = asked > lim[ROWS_KEY]
+    if capped:
+        a = a.model_copy(update={"limit": lim[ROWS_KEY]})
     await _require_scope(ctx, a.scope)
     try:
         if a.scope == "cloud":
@@ -454,14 +480,19 @@ async def flow_search(ctx: ToolCtx, a: FlowSearchArgs) -> ToolOutput:
         if "unsearched_bytes" in out:  # device scope: the "other" rows no filter can reach
             data["coverage"]["unsearched_bytes"] = _num(out.get("unsearched_bytes"))
             data["coverage"]["top_conversations"] = out.get("top_conversations")
+    cut = capped
     if a.scope == "cloud":
-        data["sources"] = _sources(out.get("sources"))
+        mx = lim[ROWS_KEY]
+        cut |= _cut(data, "sources", _sources(out.get("sources")), mx)
         data["names"] = out.get("names")
-        data["degraded"] = _degraded(out.get("degraded"))
-    note = None
+        cut |= _cut(data, "degraded", _degraded(out.get("degraded")), mx)
+    notes = []
+    if capped:
+        data["limit"] = {"asked": asked, "used": a.limit, "setting": ROWS_KEY}
+        notes.append(f"At most {a.limit} rows (setting {ROWS_KEY}); {asked} were asked.")
     if a.scope == "device":
-        note = "On-prem flows have no requests-vs-replies view and no accept / reject."
-    return ToolOutput(data, len(items), note=note)
+        notes.append("On-prem flows have no requests-vs-replies view and no accept / reject.")
+    return ToolOutput(data, len(items), truncated=cut, note=" ".join(notes) or None)
 
 
 # ---------------------------------------------------------------- flow_requests_replies
@@ -515,6 +546,7 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
 
     if a.scope == "device":
         raise ToolError("invalid_arguments", NO_RR_DEVICE)
+    lim = await _limits(ctx)
     await _require_scope(ctx, "cloud")
     since, until = _exact_range(ctx, a.since, a.until)
     try:
@@ -607,19 +639,17 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
         "min_requests": out.get("min_requests"),
         "totals": {"received": req, "replied": rep, "answered": ans, "pct": pct},
         "buckets": states,
-        "red_windows": reds[:WINDOWS_MAX],
-        "red_windows_total": len(reds),
-        "missing_windows": missing[:WINDOWS_MAX],
-        "missing_windows_total": len(missing),
         "tcp_flags": bool(out.get("tcp_flags")),
         "syn": syn_total,
-        "syn_unanswered_windows": syn_windows[:WINDOWS_MAX],
         "pending_from": out.get("pending_from"),
-        "sources": _sources(out.get("sources")),
         "names": out.get("names"),
-        "degraded": _degraded(out.get("degraded")),
     }
-    truncated = max(len(reds), len(missing), len(syn_windows)) > WINDOWS_MAX
+    wmx, rmx = lim["assistant_flow_windows_max"], lim[ROWS_KEY]
+    truncated = _cut(data, "red_windows", reds, wmx)
+    truncated |= _cut(data, "missing_windows", missing, wmx)
+    truncated |= _cut(data, "syn_unanswered_windows", syn_windows, wmx)
+    truncated |= _cut(data, "sources", _sources(out.get("sources")), rmx)
+    truncated |= _cut(data, "degraded", _degraded(out.get("degraded")), rmx)
     note = (
         "Missing windows (NODATA / SKIPDATA) are missing data, not zero traffic and never red; "
         "pending buckets wait for AWS to deliver both directions."
@@ -673,6 +703,9 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
     from netmon.aws.flowlogs import settings as fls
     from netmon.flows import search as dsearch
 
+    lim = await _limits(ctx)
+    emx, cmx = lim["assistant_flow_filter_errors_max"], lim["assistant_flow_candidates_max"]
+    imx, rmx = lim["assistant_flow_resolved_items_max"], lim[ROWS_KEY]
     await _require_scope(ctx, a.scope)
     cfg = await fls.load(ctx.session)
     try:
@@ -684,11 +717,17 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
         if exc.code != "filter_invalid":
             raise _tool_error(exc) from None
         errors = []
-        for e in (exc.details or [])[:10]:
-            if not isinstance(e, dict):
-                continue
+        details = [e for e in (exc.details or []) if isinstance(e, dict)]
+        # the filter search may have cut its own list (`aws_flowlogs_filter_errors_max`): its
+        # `details_total` is the real count
+        errors_total = max(len(details), _num(getattr(exc, "extra", {}).get("details_total")))
+        cut = errors_total > emx
+        for e in details[:emx]:
             start, end = _num(e.get("start")), _num(e.get("end"))
             cands = e.get("candidates") or None
+            # the search may have cut the candidates already (`candidates_total` then)
+            ctotal = max(len(cands or []), _num(e.get("candidates_total")))
+            cut |= ctotal > min(len(cands or []), cmx)
             errors.append(
                 {
                     "code": e.get("code"),
@@ -699,7 +738,8 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
                     "field": e.get("field"),
                     "expected": (e.get("expected") or None),
                     "suggestion": cap(e.get("suggestion")),
-                    "candidates": [_candidate(c) for c in cands[:10]] if cands else None,
+                    "candidates": [_candidate(c) for c in cands[:cmx]] if cands else None,
+                    "candidates_total": ctotal,
                     "hint": e.get("hint"),
                     "setting": e.get("setting"),
                 }
@@ -711,32 +751,56 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
             "expr": cap(a.filter, 2000),
             "pointer": _pointer(cap(a.filter, 2000), first["start"], first["end"]),
             "errors": errors,
+            "errors_total": errors_total,
         }
-        return ToolOutput(data, len(errors))
+        return ToolOutput(data, len(errors), truncated=cut)
     coarse = info.get("coarse")
     rr = dict(info.get("rr") or {})
-    terms = [
+    cut = False
+    terms = []
+    for t in info.get("conjuncts") or []:
+        if not isinstance(t, dict):
+            continue
+        values, labels = list(t.get("values") or []), list(t.get("labels") or [])
+        cut |= max(len(values), len(labels)) > imx
+        terms.append(
+            {
+                "field": t.get("field"),
+                "op": t.get("op"),
+                "negated": bool(t.get("negated")),
+                "values": [cap(v, 100) for v in values[:imx]],
+                "values_total": len(values),
+                "labels": [cap(v, 100) for v in labels[:imx]],
+                "labels_total": len(labels),
+                "start": t.get("start"),
+                "end": t.get("end"),
+            }
+        )
+    resolved = []
+    for r in info.get("resolved") or []:
+        if not isinstance(r, dict):
+            continue
+        ids = list(r.get("ids") or [])
+        cut |= len(ids) > imx
+        resolved.append(
+            {
+                "field": r.get("field"),
+                "value": cap(r.get("value"), 100),
+                "ids": ids[:imx],
+                "ids_total": len(ids),
+                "label": cap(r.get("label")),
+            }
+        )
+    warnings = [
         {
-            "field": t.get("field"),
-            "op": t.get("op"),
-            "negated": bool(t.get("negated")),
-            "values": [cap(v, 100) for v in (t.get("values") or [])][:20],
-            "labels": [cap(v, 100) for v in (t.get("labels") or [])][:20],
-            "start": t.get("start"),
-            "end": t.get("end"),
+            "code": w.get("code"),
+            "field": w.get("field"),
+            "start": w.get("start"),
+            "end": w.get("end"),
+            "message": cap(w.get("message"), 300),
         }
-        for t in (info.get("conjuncts") or [])[:ROWS_MAX]
-        if isinstance(t, dict)
-    ]
-    resolved = [
-        {
-            "field": r.get("field"),
-            "value": cap(r.get("value"), 100),
-            "ids": list(r.get("ids") or [])[:RESOLVED_IDS_MAX],
-            "label": cap(r.get("label")),
-        }
-        for r in (info.get("resolved") or [])[:ROWS_MAX]
-        if isinstance(r, dict)
+        for w in (info.get("warnings") or [])
+        if isinstance(w, dict)
     ]
     if info.get("empty") or coarse is not None:
         basis = "summaries"
@@ -750,19 +814,6 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
         "empty": bool(info.get("empty")),
         "basis": basis,
         "coarse": coarse,
-        "terms": terms,
-        "resolved": resolved,
-        "warnings": [
-            {
-                "code": w.get("code"),
-                "field": w.get("field"),
-                "start": w.get("start"),
-                "end": w.get("end"),
-                "message": cap(w.get("message"), 300),
-            }
-            for w in (info.get("warnings") or [])[:ROWS_MAX]
-            if isinstance(w, dict)
-        ],
         "requests_replies": {
             "eligible": bool(rr.get("eligible")) and a.scope == "cloud",
             "kind": rr.get("kind"),
@@ -772,7 +823,10 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
             "explain": _rr_explain(rr, a.scope),
         },
     }
-    return ToolOutput(data, len(terms))
+    cut |= _cut(data, "terms", terms, rmx)
+    cut |= _cut(data, "resolved", resolved, rmx)
+    cut |= _cut(data, "warnings", warnings, rmx)
+    return ToolOutput(data, len(data["terms"]), truncated=cut)
 
 
 async def _cloud_info(ctx: ToolCtx, text_: str, cfg: dict[str, Any]) -> dict[str, Any]:

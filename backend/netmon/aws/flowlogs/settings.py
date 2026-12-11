@@ -256,6 +256,28 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         'public source addresses listed per exposure row (the rest are counted as "and K '
         'more", never dropped silently); each is a row of the answer and the CSV',
     ),
+    # [1.10.0] former constants of the filter language and the name lookup (no hidden ceilings)
+    "aws_flowlogs_filter_errors_max": (
+        20,
+        1,
+        1000,
+        "errors one invalid filter reports at once (the answer gives the total when it lists "
+        "fewer); one fix at a time is the usual way, a long list only fills the screen",
+    ),
+    "aws_flowlogs_filter_candidates_max": (
+        10,
+        1,
+        1000,
+        "candidates listed for an ambiguous name in a filter (the answer gives the total when "
+        "it lists fewer); the id or a narrower name picks one",
+    ),
+    "aws_flowlogs_lookup_max": (
+        100,
+        1,
+        10_000,
+        "the highest `limit` of one suggestion list of the filter box (GET /api/flows/*/suggest: "
+        "names and values); each answer is one inventory / records query",
+    ),
 }
 RAW_KEYS = tuple(k for k in LIMITS if k.startswith("aws_flowlogs_raw_"))
 MAX_CIDR_BLOCKS = 1000
@@ -387,6 +409,10 @@ class FlowLogSettingsMixin(BaseModel):
         default=None, max_length=MAX_SENSITIVE_PORTS
     )
     aws_flowlogs_exposure_top_sources: int | None = _bounded("aws_flowlogs_exposure_top_sources")
+    # [1.10.0] former constants
+    aws_flowlogs_filter_errors_max: int | None = _bounded("aws_flowlogs_filter_errors_max")
+    aws_flowlogs_filter_candidates_max: int | None = _bounded("aws_flowlogs_filter_candidates_max")
+    aws_flowlogs_lookup_max: int | None = _bounded("aws_flowlogs_lookup_max")
 
     @field_validator("aws_flowlogs_exposure_sensitive_ports")
     @classmethod
