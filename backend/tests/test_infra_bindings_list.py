@@ -5,17 +5,16 @@ a fixed number of statements per page, kiosk screens refused."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from netmon.templates import registry
-from tests.conftest import default_group_id, make_device, requires_db
+from tests.conftest import default_group_id, make_device, own_statements, requires_db
 from tests.test_infra_off import make_screen
 from tests.test_infra_views import VIEWS_TEMPLATE
 
@@ -227,22 +226,11 @@ async def test_fixed_statements_per_page(
     rt: Any, admin: httpx.AsyncClient, list_template: None, on: None
 ) -> None:
     b = await _bind(admin, "many", "10.3.0.1")
-    stmts: list[str] = []
-    background = ("netmon-rollup", "netmon-infra-load")
-
-    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        task = asyncio.current_task()
-        if task is None or task.get_name() not in background:
-            stmts.append(statement)
 
     async def measured(**params: Any) -> int:
-        stmts.clear()
-        eng = rt.engine.sync_engine
-        event.listen(eng, "before_cursor_execute", count)
-        try:
+        with own_statements(rt) as stmts:
             body = await _list(admin, **params)
-        finally:
-            event.remove(eng, "before_cursor_execute", count)
+        assert stmts, "the listener must see the request's own statements"
         assert body["items"]
         return len([s for s in stmts if "template_bindings" in s])
 
