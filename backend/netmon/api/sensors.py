@@ -171,6 +171,7 @@ def _out(
         in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
         effective_noise=eff,
         grouping=grouping,
+        device_enabled=bool(d.enabled),  # [1.10.0] ש7
     )
 
 
@@ -461,6 +462,10 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
 async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     s, d = await _sensor_full(session, sensor_id)
     out = await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    # [1.10.0] ש7: the last check result that could not be saved (detail only, additive)
+    from netmon.poller.guard import write_failed_fields
+
+    out.update(write_failed_fields(s))
     # [1.10.0] owner item 3: `status_cause` / `status_hints` while the message is a connection
     # failure (the detail endpoint only; absent otherwise)
     out.update(status_cause_of(s, d.host))
@@ -1006,7 +1011,18 @@ async def run_sensor(sensor_id: int, _: Admin, rt: RT, session: DB) -> dict:
     ctx = await build_context(session, s, d)
     await session.close()
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
-    ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    from netmon.poller.guard import WriteGaveUp
+
+    try:
+        ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    except WriteGaveUp as exc:  # [1.10.0] ש7: logged and counted by persist
+        raise ApiError(
+            503,
+            "check_not_saved",
+            "The check ran but its result could not be saved: the sensor is locked by another "
+            "database change. Try again shortly",
+            [{"reason": f"{exc.kind}_timeout"}],
+        ) from None
     if ev is None:
         raise not_found("Sensor")
     return check_result_out(ev, ctx.host)

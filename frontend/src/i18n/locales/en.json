@@ -321,7 +321,12 @@
     "everyN_one": "every second",
     "everyN_other": "every {{count}} seconds",
     "range": "Time range",
-    "channels": "Channels"
+    "channels": "Channels",
+    "stuck": "Stuck",
+    "stuckExplain": "This sensor has not been checked as scheduled for several of its intervals. The status shown may be out of date.",
+    "stuckExplainSince": "not checked as scheduled since {{time}}. The status shown may be out of date.",
+    "writeFailed": "Last result not saved",
+    "writeFailedExplain": "the check at {{time}} ran, but its result could not be saved because the database was busy. The sensor runs again at its next time."
   },
   "iface": {
     "name": "Interface",
@@ -796,7 +801,8 @@
     "flowlog_format_unusable": "The flow-log format lacks required fields.",
     "flowlog_no_data": "No flow-log data was found.",
     "cwl_slice_too_large": "A CloudWatch Logs time slice has too many pages even at 10 seconds.",
-    "aws_throttled": "AWS throttled the request; it is retried later."
+    "aws_throttled": "AWS throttled the request; it is retried later.",
+    "check_not_saved": "The check ran, but its result could not be saved because the sensor is locked by another database change. Try again shortly."
   },
   "sensorType": {
     "ping": "Ping",

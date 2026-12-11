@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 from sqlalchemy import select
 
 from netmon.models import Device, Sensor
+from netmon.poller import guard
 from netmon.poller.processor import execute_check, persist
 from netmon.poller.sensor_types import BINDING_ONLY_SOURCES, PASSIVE_TYPES
 from netmon.services.sensors import build_context, effective_paused
@@ -26,6 +27,11 @@ log = logging.getLogger("netmon.poller.scheduler")
 # Types this scheduler never runs: passive event sensors ([2b-3]) and [infra-F0] binding-only
 # sensors (collected by the infrastructure collector from their binding's snapshot)
 UNSCHEDULED_TYPES: tuple[str, ...] = (*PASSIVE_TYPES, *BINDING_ONLY_SOURCES)
+# [1.10.0] ש7: the loop looks at the running checks at least this often (a cadence of the
+# observation, not a limit: a check is never stopped by it)
+STUCK_SWEEP_S = 10.0
+# the check timeout of build_context (min(interval_s, 120)) before the context is built
+DEFAULT_CHECK_TIMEOUT_S = 120.0
 
 
 @dataclass
@@ -57,6 +63,11 @@ class Scheduler:
         self._heap: list[tuple[float, int, int]] = []  # (when, sensor_id, gen)
         self._entries: dict[int, _Entry] = {}
         self._running: set[int] = set()
+        # [1.10.0] ש7: running sensor -> (loop time its run started, its check timeout), and the
+        # sensors in a "not finishing" episode -> scheduled runs skipped during it
+        self._run_info: dict[int, tuple[float, float]] = {}
+        self._episodes: dict[int, int] = {}
+        self._last_sweep = float("-inf")
         self._followup: set[int] = set()  # [2b-1] run once more after the current run
         # [infra-F0] IT-X28 (observation only): sensors whose run was started by the loop and
         # has not got its concurrency slot yet -> scheduled loop time
@@ -95,11 +106,13 @@ class Scheduler:
             for sid, interval in rows:
                 self._push(sid, interval, now + random.uniform(0, min(interval, 30)))
         self.running = True
+        guard.poller_started(datetime.now(UTC))  # [1.10.0] ש7: the stuck marker's reference
         self._task = asyncio.create_task(self._loop(), name="netmon-scheduler")
         log.info("Scheduler started with %d sensors", len(self._entries))
 
     async def stop(self, grace_s: float = 5.0) -> None:
         self.running = False
+        guard.poller_stopped()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -165,6 +178,7 @@ class Scheduler:
             self._followup.add(sensor_id)
             return
         self._running.add(sensor_id)
+        self._mark_started(sensor_id)
         await self._run_one(sensor_id, remove_on_pause=False)
 
     async def idle(self) -> None:
@@ -187,18 +201,22 @@ class Scheduler:
                 entry.scheduled = nxt
                 heapq.heappush(self._heap, (nxt, sid, gen))
                 if sid in self._running:
-                    log.debug("Sensor %s still running; skipping this run", sid)
+                    self._skip(sid)
                     continue
                 self._running.add(sid)
+                self._mark_started(sid, entry.interval_s, now)
                 self._slot_wait[sid] = when
                 # [infra-F0] F0-09: the scheduled start as a wall-clock time (lag observation)
                 scheduled_at = datetime.now(UTC) - timedelta(seconds=self._loop_time() - when)
                 task = asyncio.create_task(self._run_one(sid, scheduled_at=scheduled_at))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
+            self._watch_running()
             timeout = None
             if self._heap:
                 timeout = max(0.0, self._heap[0][0] - self._loop_time())
+            if self._running:  # [1.10.0] ש7: look at the running checks again soon
+                timeout = STUCK_SWEEP_S if timeout is None else min(timeout, STUCK_SWEEP_S)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
 
@@ -211,6 +229,107 @@ class Scheduler:
         except RuntimeError:
             return []
         return [(sid, now - when) for sid, when in list(self._slot_wait.items()) if when < now]
+
+    # ---------------------------------------------------------------- [1.10.0] ש7
+    def _mark_started(
+        self, sensor_id: int, interval_s: int | None = None, now: float | None = None
+    ) -> None:
+        timeout = (
+            float(min(interval_s, DEFAULT_CHECK_TIMEOUT_S))
+            if interval_s
+            else DEFAULT_CHECK_TIMEOUT_S
+        )
+        self._run_info[sensor_id] = (self._loop_time() if now is None else now, timeout)
+
+    def _limit(self, sensor_id: int) -> tuple[float, float] | None:
+        """(age s, limit s) of a running sensor: limit = its check timeout + the margin."""
+        info = self._run_info.get(sensor_id)
+        if info is None:
+            return None
+        started, timeout = info
+        return self._loop_time() - started, timeout + guard.config().stuck_margin_s
+
+    def _overdue(self, sensor_id: int) -> tuple[float, float] | None:
+        al = self._limit(sensor_id)
+        return al if al is not None and al[0] > al[1] else None
+
+    def _warn_episode(self, sensor_id: int, age: float, limit: float) -> None:
+        if sensor_id in self._episodes:
+            return
+        self._episodes[sensor_id] = 0
+        log.warning(
+            "Sensor %s has been running for %.0f s, longer than its check timeout plus "
+            "poll_stuck_margin_s (%.0f s); its scheduled runs are skipped until it finishes",
+            sensor_id,
+            age,
+            limit,
+        )
+
+    def _watch_running(self) -> None:
+        """One WARNING per episode for a run past its limit (observation only); at most once
+        per second however often the loop wakes."""
+        if not guard.config().stuck_watch or not self._running:
+            return
+        now = self._loop_time()
+        if now - self._last_sweep < 1.0:
+            return
+        self._last_sweep = now
+        for sid in list(self._running):
+            over = self._overdue(sid)
+            if over is not None:
+                self._warn_episode(sid, *over)
+
+    def _skip(self, sensor_id: int) -> None:
+        """A scheduled run of a sensor that is still running is skipped (as before). In an
+        episode (the run is past its limit) the first skip is a WARNING, later ones DEBUG."""
+        over = self._overdue(sensor_id) if guard.config().stuck_watch else None
+        if over is None:
+            log.debug("Sensor %s still running; skipping this run", sensor_id)
+            return
+        self._warn_episode(sensor_id, *over)
+        skipped = self._episodes[sensor_id]
+        self._episodes[sensor_id] = skipped + 1
+        if skipped == 0:
+            log.warning(
+                "Sensor %s still running after %.0f s; skipping this run (further skips are "
+                "logged at DEBUG until it finishes)",
+                sensor_id,
+                over[0],
+            )
+        else:
+            log.debug("Sensor %s still running; skipping this run", sensor_id)
+
+    def _finished(self, sensor_id: int) -> None:
+        info = self._run_info.pop(sensor_id, None)
+        skipped = self._episodes.pop(sensor_id, None)
+        if skipped is None:
+            return
+        age = self._loop_time() - info[0] if info is not None else 0.0
+        log.info(
+            "Sensor %s finished its run after %.0f s; %d scheduled run(s) were skipped. Its "
+            "runs resume",
+            sensor_id,
+            age,
+            skipped,
+        )
+
+    def stuck(self) -> list[tuple[int, float, float]]:
+        """[1.10.0] ש7: sensors running longer than their check timeout plus
+        `poll_stuck_margin_s`, as (sensor id, age s, limit s), oldest first. Observation only
+        (next to `waiting()`); empty while `poll_stuck_watch_enabled` is OFF."""
+        if not guard.config().stuck_watch:
+            return []
+        try:
+            self._loop_time()
+        except RuntimeError:
+            return []
+        out = []
+        for sid in list(self._running):
+            over = self._overdue(sid)
+            if over is not None:
+                out.append((sid, over[0], over[1]))
+        out.sort(key=lambda x: (-x[1], x[0]))
+        return out
 
     def _observe_lag(
         self, sensor_id: int, scheduled_at: datetime, started_at: datetime, values: dict
@@ -244,6 +363,9 @@ class Scheduler:
                         self.remove(sensor_id)
                     return
                 ctx = await build_context(session, sensor, device)
+            info = self._run_info.get(sensor_id)
+            if info is not None:  # [1.10.0] ש7: the check's own timeout
+                self._run_info[sensor_id] = (info[0], float(ctx.timeout_s))
             sem = self.rt.semaphore
             if sem is None:
                 self._slot_wait.pop(sensor_id, None)
@@ -261,11 +383,14 @@ class Scheduler:
             await persist(self.rt, sensor_id, raw, duration, checked_at)
         except asyncio.CancelledError:
             raise
+        except guard.WriteGaveUp:
+            pass  # [1.10.0] ש7: logged and counted by persist; released below
         except Exception:  # noqa: BLE001
             log.exception("Check of sensor %s failed", sensor_id)
         finally:
             self._slot_wait.pop(sensor_id, None)
             self._running.discard(sensor_id)
+            self._finished(sensor_id)
             if sensor_id in self._followup:
                 self._followup.discard(sensor_id)
                 task = asyncio.create_task(self._soon(sensor_id, 0.0))

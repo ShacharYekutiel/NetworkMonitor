@@ -310,6 +310,7 @@ missing row means the default applies.
 | `default_interval_s` | int, 10–86400 | `60` |
 | `default_language` | `"en"` \| `"he"` | `"en"` (used for notifications and the login page) |
 | `public_base_url` | str \| null | `null` (used for links in notifications, e.g. `http://netmon.local:8080`) |
+| **[1.10.0]** `poll_write_timeouts_enabled`, `poll_write_lock_timeout_ms`, `poll_write_statement_timeout_s`, `poll_stuck_watch_enabled`, `poll_stuck_margin_s`, `sensor_stuck_intervals` | see [§ Poll robustness settings](#poll-robustness-settings) | ON (`true`, 5000, 30, `true`, 60, 3) |
 
 ## SNMP credentials (jsonb in `groups.snmp_credentials` / `devices.snmp_credentials`)
 
@@ -10249,3 +10250,40 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
 - Upgrade to 0048 with flow-log data being ingested: sources, register, cursors, aggregates and every flows answer
   unchanged (tested in both modes: `test_flowlogs_raw_migration.py`, the `test_flowlogs_query.py` goldens, the E2E
   upgrade job).
+
+# **[1.10.0]** Poll robustness (owner item ש7)
+<a id="poll-robustness-settings"></a>
+
+Implementation: architecture § 20; API: api.md § [1.10.0] Poll robustness. **No migration**: no table or column
+changes; the settings below are code defaults (`netmon.poller.guard.DEFAULTS`), so a missing `settings` row means the
+default, as for every key. The "stuck" marker is computed at read time from `sensors.last_check_at`.
+
+## [1.10.0] Poll robustness settings (`GET/PUT /api/settings`, admin)
+
+Cached in memory and applied at once after a `PUT` (no restart); an out-of-range stored value reads as its default.
+The protections are ON by default; with every key at its default a healthy system shows nothing new.
+
+| key | value | default | reason |
+|---|---|---|---|
+| `poll_write_timeouts_enabled` | bool | `true` | A check's database write gives up instead of waiting without end on a lock another transaction holds (left idle in transaction, a stuck bulk delete); the sensor is released and the give-up counted. OFF = the write waits as before 1.10.0. |
+| `poll_write_lock_timeout_ms` | int 100–600 000 | `5000` | Longest a check's write waits for a row lock. A write normally takes milliseconds; a lock held for seconds belongs to a stuck or very long transaction, and the sensor runs again at its next time. |
+| `poll_write_statement_timeout_s` | int 1–3600 | `30` | Longest one statement of a check's write may run, the lock wait included; 30 s is the database pool's own wait for a connection. |
+| `poll_stuck_watch_enabled` | bool | `true` | Log a warning once when a check runs much longer than its timeout, and list such checks in the monitoring load (`InfraLoad.stuck_runs`). OFF = DEBUG lines only, as before. |
+| `poll_stuck_margin_s` | int 0–86 400 | `60` | Time beyond a check's own timeout (`min(interval_s, 120)`) before its run counts as not finishing; covers the result write (bounded by the two timeouts above) and a busy server. |
+| `sensor_stuck_intervals` | int 0 or 2–1000 | `3` | A sensor not checked for this many of its intervals shows as stuck (`Sensor.stuck`); its status is kept. 0 = never shown. 1 is refused (`422`): every check a moment late would show. 3 = the deferred stale pass's three intervals. |
+
+### "Stuck" (computed, not stored)
+
+A sensor is stuck when all hold: `sensor_stuck_intervals` > 0; this process runs the poller; the sensor and its
+device are enabled and the sensor's status is not `paused`; its type is scheduled by the poller (not passive, not
+binding-only); `last_check_at` is set (a sensor never checked is *pending*, never stuck); and now ≥
+`stuck_since` = max(`last_check_at`, the poller's start) + N × `interval_s`. Not an alert type, no event, no status
+change.
+
+### Lost check results (in memory, not stored)
+
+`Sensor.last_write_failed_at` (`GET /api/sensors/{id}` only) is the sensor's last result-write give-up in this
+process, kept until its next successful write (a restart forgets it). The `system` event of a give-up episode is an
+ordinary `events` row (`kind = 'system'`), at most one per sensor per hour; its `sensor_id` / `device_id` /
+`group_id` are null when the blocking lock also blocks their foreign-key check (`sensor_name` / `device_name` are
+always set).

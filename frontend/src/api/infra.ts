@@ -603,6 +603,22 @@ export type InfraLoad = {
   stretched_sensors: number;
   slowest: { sensor_id: number; name: string; device_name: string; lag_s: number }[];
   since: string;
+  /** [1.10.0] ש7: network checks running longer than their timeout plus the margin (absent: older server) */
+  stuck_runs?: {
+    sensor_id: number;
+    name: string;
+    device_name: string;
+    running_s: number;
+    limit_s: number;
+  }[];
+  /** [1.10.0] ש7: check results not saved because a database lock / statement timed out */
+  poll_write_timeouts?: {
+    recent: number;
+    total: number;
+    lock: number;
+    statement: number;
+    last_at: string | null;
+  };
 };
 
 export const qkF0 = {
