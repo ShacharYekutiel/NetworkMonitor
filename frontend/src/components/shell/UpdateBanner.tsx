@@ -1,7 +1,8 @@
 // [1.10.0] Owner item 8: "Version X is available" for admins (api.md § [update-check]). Shown only
 // while the check is ON and found a newer release this admin has not dismissed; the dismissal is per
 // version and lives in the account preferences (`update.dismissed`), so a later release shows again.
-// No update and no download: a link to the release notes only. Nothing for viewers, nothing while OFF.
+// No update and no download: a link to the release notes only. Nothing for viewers, nothing while OFF
+// (no request either: the admin's user object carries `update_check: true` only while ON).
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +22,10 @@ export function updateBannerShown(s: UpdateCheckStatus | undefined, dismissed: s
 }
 
 export function UpdateBanner() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
+  // asked only while the check is ON (the hint on the admin's own user object): while OFF the shell
+  // makes no request for it at all
+  const on = isAdmin && user?.update_check === true;
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useAccountPref<string>('update.dismissed', '', {
@@ -30,13 +34,13 @@ export function UpdateBanner() {
   const q = useQuery({
     queryKey: qkUpdateCheck,
     queryFn: updateCheckApi.get,
-    enabled: isAdmin,
+    enabled: on,
     retry: false,
     refetchInterval: 6 * 3600_000,
     refetchOnWindowFocus: false,
   });
   const s = q.data;
-  if (!isAdmin || !updateBannerShown(s, dismissed) || !s?.latest?.version) return null;
+  if (!on || !updateBannerShown(s, dismissed) || !s?.latest?.version) return null;
   const latest = s.latest;
   const version = latest.version ?? '';
   return (

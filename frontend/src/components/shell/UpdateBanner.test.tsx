@@ -44,7 +44,9 @@ function status(over: Partial<UpdateCheckStatus> = {}): UpdateCheckStatus {
   };
 }
 
-function mount(s: UpdateCheckStatus, user: Record<string, unknown> = adminUser) {
+const adminOn = { ...adminUser, update_check: true };
+
+function mount(s: UpdateCheckStatus, user: Record<string, unknown> = adminOn) {
   const calls = mockFetch((method, url) => {
     if (method === 'GET' && url.startsWith('/api/auth/me')) return { status: 200, body: { user } };
     const a = authRoutes(method, url);
@@ -84,10 +86,19 @@ describe('[1.10.0] update banner', () => {
   });
 
   it('never asks the server for a viewer', async () => {
-    const calls = mount(status(), { ...adminUser, role: 'viewer' });
+    const calls = mount(status(), { ...adminUser, role: 'viewer', update_check: true });
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/auth/me'))).toBe(true));
     await new Promise((r) => setTimeout(r, 20));
     expect(calls.some((c) => c.url === '/api/update-check')).toBe(false);
+    expect(screen.queryByTestId('update-banner')).toBeNull();
+  });
+
+  it('OFF: an admin shell makes no /api/update-check request at all', async () => {
+    // the server's user object carries no `update_check` hint while the check is OFF
+    const calls = mount(status({ enabled: false, update_available: false }), adminUser);
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/auth/me'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.filter((c) => c.url.startsWith('/api/update-check'))).toEqual([]);
     expect(screen.queryByTestId('update-banner')).toBeNull();
   });
 
@@ -103,7 +114,7 @@ describe('[1.10.0] update banner', () => {
   });
 
   it('stays hidden for a dismissed version, shows again for a later one', async () => {
-    const dismissed = { ...adminUser, preferences: { 'update.dismissed': '1.11.0' } };
+    const dismissed = { ...adminOn, preferences: { 'update.dismissed': '1.11.0' } };
     mount(status(), dismissed);
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId('update-banner')).toBeNull();

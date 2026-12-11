@@ -104,6 +104,15 @@ IN_PROGRESS_MAX_S = 120  # a check older than this that never finished was inter
 # Tests only: a transport for the update client (None: the real one).
 _transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None
 
+# Whether the check is ON in this process (set by `UpdateChecker.configure` / `stop`). Read by
+# `serialize.me_out`, so an admin's shell learns it from the user object it already loads and asks
+# for `GET /api/update-check` only while ON (nothing extra in any response while OFF).
+_ACTIVE: dict[str, bool] = {"on": False}
+
+
+def is_on() -> bool:
+    return _ACTIVE["on"]
+
 
 class UpdateCheckSettingsMixin(BaseModel):
     """Fields of `PUT /api/settings` (all optional; null / omitted keeps the stored value)."""
@@ -419,6 +428,7 @@ class UpdateChecker:
     def configure(self, values: dict[str, Any]) -> None:
         """At start and after `PUT /api/settings`: start or cancel the loop."""
         on = bool(values.get("update_check_enabled"))
+        _ACTIVE["on"] = on
         if on and not self.scheduled:
             self._wake = asyncio.Event()
             self.task = asyncio.create_task(self._loop(), name="netmon-update-check")
@@ -434,6 +444,7 @@ class UpdateChecker:
         self.configure(values)
 
     async def stop(self) -> None:
+        _ACTIVE["on"] = False
         task, self.task = self.task, None
         if task is not None:
             task.cancel()

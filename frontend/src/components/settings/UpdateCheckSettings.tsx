@@ -9,6 +9,7 @@ import { qkUpdateCheck, updateCheckApi, type UpdateCheckStatus } from '../../api
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { rangeProps, SETTING_RANGES } from '../../lib/settingsRanges';
+import { useAuthOptional } from '../../hooks/auth';
 import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 import { Button, Card, ErrorBox, Field, Input, Switch } from '../ui';
@@ -81,6 +82,7 @@ export function UpdateCheckStatusLine({ s }: { s: UpdateCheckStatus }) {
 export function UpdateCheckCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const auth = useAuthOptional();
   const sf = useSettingsForm(
     settings,
     (s) => ({
@@ -89,7 +91,19 @@ export function UpdateCheckCard({ settings }: { settings: Settings }) {
       url: s.update_check_url ?? UPDATE_CHECK_DEFAULT_URL,
     }),
     // the banner and the status line follow at once (OFF: the banner goes)
-    { onSaved: () => void qc.invalidateQueries({ queryKey: qkUpdateCheck }) },
+    {
+      onSaved: (s) => {
+        // the shell's banner follows at once: it asks the server only while the check is ON
+        const u = auth?.user;
+        if (u && auth.isAdmin) {
+          const next = { ...u };
+          if (s.update_check_enabled) next.update_check = true;
+          else delete next.update_check;
+          auth.setUser(next);
+        }
+        void qc.invalidateQueries({ queryKey: qkUpdateCheck });
+      },
+    },
   );
   const { save } = sf;
   const form = sf.form.values;

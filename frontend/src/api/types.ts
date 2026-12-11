@@ -103,6 +103,11 @@ export type User = {
   ldap_synced_at?: string | null;
   /** [prefs] UI preferences of the account (keys: lib/prefs.ts; absent on older servers) */
   preferences?: Preferences;
+  /**
+   * [1.10.0] owner item 8: present (true) only on the signed-in admin's own user while the
+   * new-version check is ON; the shell asks for GET /api/update-check only then
+   */
+  update_check?: boolean;
 };
 /** [prefs] partial object; a key set to null in a PATCH removes it */
 export type Preferences = Record<string, unknown>;

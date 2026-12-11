@@ -57,7 +57,14 @@ def me_out(u: Any) -> dict[str, Any]:
     """[prefs] The caller's own `User`: with `preferences`. Only for responses about the
     signed-in user (login, setup, SSO, GET/PATCH /api/auth/me, the WebSocket hello); the users API
     and anything else about another user use `user_out`, which never carries them."""
-    return {**user_out(u), "preferences": _prefs_clean(getattr(u, "preferences", None))}
+    out = {**user_out(u), "preferences": _prefs_clean(getattr(u, "preferences", None))}
+    # [1.10.0] owner item 8: an admin's shell asks for the new-version banner only while the check
+    # is ON; the key is absent while OFF (every response stays as it was)
+    from netmon.services import update_check
+
+    if u.role == "admin" and update_check.is_on():
+        out["update_check"] = True
+    return out
 
 
 def snmp_out(

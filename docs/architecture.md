@@ -6243,7 +6243,9 @@ UI: Settings → General → "New versions" (`UpdateCheckCard`) and the admin ba
   settings card. No event, alert, notification or audit row; one INFO log line. The transport causes come from
   `netmon.aws.errors.network_cause` until the shared classifier of owner item 3 (`netmon.util.netcause`) is merged
   (TODO in the code).
-- **Banner.** Admins only (`GET /api/update-check` is admin-only; the UI does not ask for viewers). "Version X is
+- **Banner.** Admins only (`GET /api/update-check` is admin-only). The shell asks for it only when the admin's own
+  user object carries `update_check: true` (set by `me_out` while the check is ON, absent while OFF; the settings card
+  updates it in the browser after a save), so with the check OFF no screen sends anything new. "Version X is
   available", "Includes a security fix" when the metadata says so, "What changed" (the notes as plain text) and a link
   to the release notes. Never an update or a download. Dismissed per version into the account preferences
   (`update.dismissed`); a later version shows again.

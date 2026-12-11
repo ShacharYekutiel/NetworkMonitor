@@ -327,6 +327,8 @@ async def test_off_makes_no_request_and_schedules_nothing(
     assert body["enabled"] is False and body["status"] == "off"
     assert body["show_banner"] is False and body["latest"] is None
     assert body["next_check_at"] is None
+    # the admin's own user object carries no hint while OFF (the shell asks nothing)
+    assert "update_check" not in (await admin.get("/api/auth/me")).json()["user"]
     # an explicit run while OFF does nothing
     assert await rt.update_check.run_once() is None
     # a fresh checker started from the stored (OFF) settings schedules nothing
@@ -356,8 +358,10 @@ async def test_on_newer_version_banner_admin_only(
     assert body["latest"]["url"].startswith("https://github.com/")
     assert body["current_version"] == __version__
     assert len(mock.requests) == 1
-    # viewers never see it (admin-only endpoint)
+    # viewers never see it (admin-only endpoint, no hint on their user object)
     assert (await viewer.get("/api/update-check")).status_code == 403
+    assert "update_check" not in (await viewer.get("/api/auth/me")).json()["user"]
+    assert (await admin.get("/api/auth/me")).json()["user"]["update_check"] is True
     # a settings save (wake) inside the interval does not check again
     r = await admin.put("/api/settings", json={"update_check_interval_h": 25})
     assert r.status_code == 200
@@ -371,6 +375,7 @@ async def test_on_newer_version_banner_admin_only(
     assert _update_tasks() == []
     body = (await admin.get("/api/update-check")).json()
     assert body["show_banner"] is False and body["latest"] is None
+    assert "update_check" not in (await admin.get("/api/auth/me")).json()["user"]
     after = await _counts(rt)
     assert {k: after[k] for k in ("events", "alert_state", "notification_log")} == {
         k: before[k] for k in ("events", "alert_state", "notification_log")

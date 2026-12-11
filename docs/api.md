@@ -8265,6 +8265,12 @@ Reads only what is stored; it never makes the server reach out.
   or draft never counts). `dismissed_version`: the caller's account preference `update.dismissed`.
   `show_banner` = `update_available` and `latest.version` ≠ `dismissed_version`.
 
+### Hint on the caller's own user: `user.update_check`
+The caller's own `User` (`me_out`: login, setup, SSO, `GET` / `PATCH /api/auth/me`, the WebSocket `hello`) carries
+`"update_check": true` **only** when the caller is an admin and the check is ON in the server. While OFF the key is
+absent, so every response is exactly as before. The shell requests `GET /api/update-check` only when it is true; with
+the check OFF the browser makes no request for it at all. The users API (`user_out`) never carries it.
+
 ### Account preference `update.dismissed`
 A release version (`^\d{1,6}\.\d{1,6}\.\d{1,6}$`), set through `PATCH /api/auth/me/preferences` when an admin
 dismisses the banner; the banner shows again for any other (later) version. Other values: `422`.
