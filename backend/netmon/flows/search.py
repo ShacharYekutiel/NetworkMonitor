@@ -45,6 +45,32 @@ from netmon.flows.services import PROTO_NAMES, ServiceMap, proto_name
 from netmon.services.serialize import iso
 
 G = fl.DEVICE
+SETTING = "flows_device_search_enabled"
+
+
+async def enabled(session: Any) -> bool:
+    """The on-prem search toggle (setting `flows_device_search_enabled`, OFF by default)."""
+    from netmon.services import settings as settings_svc
+
+    return bool(await settings_svc.get(session, SETTING))
+
+
+def disabled_error() -> ApiError:
+    """`409 feature_disabled`, the project's code for a feature that is turned off; the details
+    name the switch (the `flows` feature itself is ON when this is raised)."""
+    return ApiError(
+        409,
+        "feature_disabled",
+        f"The search for on-prem flows is turned off ({SETTING})",
+        [{"feature": "flows", "setting": SETTING}],
+    )
+
+
+async def require(session: Any) -> None:
+    if not await enabled(session):
+        raise disabled_error()
+
+
 KEY_COLS = (
     "c.time",
     "c.exporter_id",

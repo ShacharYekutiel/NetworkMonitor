@@ -10284,8 +10284,13 @@ the NODATA line at A → `log_status 1`, `action 0`, `counted false`, addresses 
 <a id="device-flow-search-1-10"></a>
 
 Design: [architecture § 15.2.34](architecture.md#device-flow-search-1-10); API:
-[api.md § 1.10.0 search, On-prem flows](api.md#device-flow-search-1-10). **No migration, no new table, no new
-setting.** The search reads the existing per-minute conversation summaries `flow_conv_1m` (§ [3] "1-minute tables":
+[api.md § 1.10.0 search, On-prem flows](api.md#device-flow-search-1-10). **No migration, no new table.** One
+settings key:
+
+| Key | Type | Default | Reason |
+|---|---|---|---|
+| `flows_device_search_enabled` | bool | `false` | the on-prem flow search (filter on the device-scope endpoints, `/api/flows/device/*`, the kind `export.flow_conversations_csv`, the page's bar). OFF by default: `flows` exists since 1.9, and with this OFF its screens and APIs stay exactly as they were. A flow setting (`netmon.flows.settings`, Settings › Flows); `/api/settings/public` carries `flows_device_search: true` only while it is ON. |
+ The search reads the existing per-minute conversation summaries `flow_conv_1m` (§ [3] "1-minute tables":
 top `flow_top_conversations` per exporter and minute by bytes, then one `other = true` row with `0.0.0.0` addresses;
 the client port stored as 0; kept `flow_raw_retention_hours`), `flow_exporters` (`kind = 'device'`), `devices.name`,
 `switch_ports.name` / `alias`, `sensors.config` of `snmp_interface` sensors (`if_index`, `if_name`) and `dns_cache`.

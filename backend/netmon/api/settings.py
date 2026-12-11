@@ -38,6 +38,10 @@ async def public_settings(rt: RT, session: DB) -> dict:
     from netmon.api.sso import sso_public
 
     out["sso"] = await sso_public(rt, session)  # [3]
+    # [1.10.0 search, on-prem] present only while the on-prem flow search is ON (with it OFF the
+    # answer is exactly as before)
+    if feature_on(rt, "flows") and await settings_svc.get(session, "flows_device_search_enabled"):
+        out["flows_device_search"] = True
     return out
 
 

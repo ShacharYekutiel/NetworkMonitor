@@ -63,7 +63,7 @@ function deviceInfo(expr: string): FilterInfo {
   };
 }
 
-function setup(prefs: Record<string, unknown> = {}): Call[] {
+function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
   return mockAwsFetch((m, url, body) => {
     const p = pathOf(url);
     const qy = queryOf(url);
@@ -82,7 +82,14 @@ function setup(prefs: Record<string, unknown> = {}): Call[] {
         },
       };
     if (m === 'GET' && p === '/api/settings/public')
-      return { status: 200, body: { default_language: 'en', features: { flows: true } } };
+      return {
+        status: 200,
+        body: {
+          default_language: 'en',
+          features: { flows: true },
+          ...(searchOn ? { flows_device_search: true } : {}),
+        },
+      };
     if (m === 'GET' && p === '/api/flows/exporters') return { status: 200, body: { items: [] } };
     if (m === 'GET' && p === '/api/flows/device/filter') {
       const f = qy.filter ?? '';
@@ -330,5 +337,32 @@ describe('[1.10.0 search, on-prem] the Flows search bar in the device scope', ()
     // the saved filters are checked with the device grammar
     expect(calls.some((c) => c.url.includes('/flows/device/filter?filter=port+%3D+53'))).toBe(true);
     expect(calls.some((c) => c.url.includes('/flows/cloud/filter'))).toBe(false);
+  });
+
+  it('the toggle OFF (default): the device page is 1.9 — no bar, no clickable values, no /device/ request', async () => {
+    const calls = setup({}, false);
+    page('/flows?q=port%20%3D%20443&range=24h');
+    const talkers = await screen.findByTestId('chart-talkers');
+    await within(talkers).findByText('10.0.0.1');
+    expect(screen.queryByTestId('flow-search')).toBeNull();
+    expect(screen.queryByTestId('filter-input')).toBeNull();
+    expect(screen.queryByTestId('limits-link')).toBeNull();
+    expect(screen.queryByTestId('device-records')).toBeNull();
+    // values are plain text, not buttons (no underline, nothing to click)
+    expect(document.querySelector('[data-filter-value]')).toBeNull();
+    expect(within(talkers).queryByText('10.0.0.1', { selector: 'button' })).toBeNull();
+    // today's range control: the presets, no Custom, not in the URL (the URL's range is ignored)
+    expect(screen.queryByTestId('cloud-range')).toBeNull();
+    expect(screen.queryByText('Custom')).toBeNull();
+    expect(screen.getByRole('tab', { name: '1 hour' }).getAttribute('aria-selected')).toBe('true');
+    // no search request and no `filter` parameter, whatever the URL says; today's 1-hour range
+    expect(calls.some((c) => c.url.includes('/flows/device/'))).toBe(false);
+    expect(calls.some((c) => 'filter' in queryOf(c.url))).toBe(false);
+    const tq = queryOf(calls.find((c) => pathOf(c.url) === '/api/flows/top/talkers')!.url);
+    expect(Object.keys(tq).sort()).toEqual(['limit', 'side', 'since', 'until']);
+    expect(Date.parse(tq.until!) - Date.parse(tq.since!)).toBe(3_600_000);
+    // today's tab switch: the URL is replaced by `tab` alone
+    fireEvent.click(screen.getByRole('tab', { name: 'Interfaces' }));
+    await waitFor(() => expect(where).toBe('/flows?tab=interfaces'));
   });
 });

@@ -264,10 +264,8 @@ async def test_basis_rule_and_byte_identity(
             "filter",
         ]
     await feats(admin, flows=True)
-    # [1.10.0 search, on-prem] the device scope has its own grammar: an AWS field is refused there
-    r = await admin.get("/api/flows/top/talkers", params={**_rng(d), "filter": f"vpc = {VPC}"})
+    r = await admin.get("/api/flows/top/talkers", params={**_rng(d), "filter": "port = 22"})
     assert r.status_code == 422  # device scope
-    assert r.json()["error"]["details"][0]["code"] == "field_unavailable"
 
 
 async def test_records_basis_sums(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:

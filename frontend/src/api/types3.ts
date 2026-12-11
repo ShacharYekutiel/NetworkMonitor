@@ -702,6 +702,8 @@ export type Settings3 = {
   flow_minute_retention_hours: number;
   flow_rollup_retention_days: number;
   flow_app_overrides: { protocol: number; port: number; name: string }[];
+  /** [1.10.0 search, on-prem] the search for on-prem flows (OFF by default) */
+  flows_device_search_enabled: boolean;
   newdev_learning_days: number;
   newdev_learning_until: string | null;
   newdev_scope_group_ids: number[];

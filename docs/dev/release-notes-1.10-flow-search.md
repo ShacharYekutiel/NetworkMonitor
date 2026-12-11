@@ -70,10 +70,13 @@ CloudWatch, בלי לחפש מזהי ENI ובלי עלות לכל סריקה. כ
 > Draft for the same release notes (owner item ש1). Design: architecture.md § 15.2.34; API: api.md § "[1.10.0
 > search] On-prem flows"; data model: data-model.md § "[1.10.0 search, on-prem]". No migration.
 
-### English — Search on-prem flows (feature `flows`)
+### English — Search for on-prem flows: off by default
 
-The Flows page's **On-prem** view (NetFlow v5 / v9, IPFIX, sFlow) gets the same search as the AWS view, over the data
-NetworkMonitor already keeps — nothing new is stored and nothing changes until you type a filter.
+**Search for on-prem flows is off by default; turn it on in Settings › Flows › "Search for on-prem flows".** While it
+is off, the Flows page and its API are exactly as in 1.9. Once on, the Flows page's **On-prem** view (NetFlow v5 /
+v9, IPFIX, sFlow) gets the same search as the AWS view, over the data NetworkMonitor already keeps — nothing new is
+stored. The search limits (time limit, searches at once, CSV size) are on the same Settings › Flows tab while it is
+on.
 
 - **One search bar** above the page: pick a field and type (autocomplete from your devices and interfaces), click any
   value in a table (Alt-click excludes it), or type an expression with AND, OR, NOT and parentheses — an error is
@@ -90,13 +93,15 @@ NetworkMonitor already keeps — nothing new is stored and nothing changes until
   shows how much traffic that is). Only the service port is kept (not the client's), no TCP flags, direction or
   accept / reject, and conversations are kept `flow_raw_retention_hours` (24 h): before that, the totals without a
   filter still cover the whole range. With sampling, volumes are estimates.
-- **Without a filter the page shows the same numbers as before**; the exporter and side selectors and the Interfaces
-  tab are unchanged (new: the bar, the Custom range and clickable values).
+- **With the search on and no filter, the page shows the same numbers as before**; the exporter and side selectors and
+  the Interfaces tab are unchanged (new: the bar, the Custom range and clickable values).
 
-### עברית — חיפוש בזרימות מקומיות (התכונה `flows`)
+### עברית — חיפוש בזרימות מקומיות: כבוי כברירת מחדל
 
-תצוגת **מקומי** בדף התעבורה (NetFlow v5 / v9, IPFIX, sFlow) מקבלת את אותו חיפוש כמו תצוגת AWS, על הנתונים ש-NetworkMonitor
-כבר שומר — דבר חדש אינו נשמר ודבר אינו משתנה עד שמקלידים סינון.
+**החיפוש בזרימות מקומיות כבוי כברירת מחדל; מפעילים אותו בהגדרות › תעבורה › „חיפוש בזרימות מקומיות”.** כל עוד הוא כבוי,
+דף התעבורה וה-API שלו בדיוק כמו בגרסה 1.9. אחרי ההפעלה, תצוגת **מקומי** בדף התעבורה (NetFlow v5 / v9, IPFIX, sFlow)
+מקבלת את אותו חיפוש כמו תצוגת AWS, על הנתונים ש-NetworkMonitor כבר שומר — דבר חדש אינו נשמר. מגבלות החיפוש (מגבלת זמן,
+חיפושים בו-זמניים, גודל CSV) מופיעות באותה לשונית הגדרות › תעבורה כל עוד החיפוש פעיל.
 
 - **שורת חיפוש אחת** מעל הדף: בוחרים שדה ומקלידים (השלמה אוטומטית מההתקנים והממשקים שלכם), לוחצים על ערך בטבלה
   (Alt+לחיצה מחריגה אותו), או מקלידים ביטוי עם AND, OR, NOT וסוגריים — שגיאה מסומנת בדיוק במקומה. שדות: IP או CIDR
@@ -111,5 +116,5 @@ NetworkMonitor already keeps — nothing new is stored and nothing changes until
   `flow_top_conversations`, 500); זרימות קטנות יותר מצטרפות ל„אחר” וסינון לא ימצא אותן (הדף מציג כמה תעבורה זו). נשמר
   רק פורט השירות (לא של הלקוח), אין דגלי TCP, כיוון או accept / reject, והשיחות נשמרות `flow_raw_retention_hours`
   (24 שעות): לפני כן, הסיכומים בלי סינון עדיין מכסים את כל הטווח. בדגימה, הנפחים הם הערכה.
-- **בלי סינון הדף מציג את אותם מספרים כמו קודם**; בוררי המייצא והצד ולשונית הממשקים לא השתנו (חדש: שורת החיפוש,
-  טווח מותאם וערכים לחיצים).
+- **כשהחיפוש פעיל ואין סינון, הדף מציג את אותם מספרים כמו קודם**; בוררי המייצא והצד ולשונית הממשקים לא השתנו (חדש:
+  שורת החיפוש, טווח מותאם וערכים לחיצים).

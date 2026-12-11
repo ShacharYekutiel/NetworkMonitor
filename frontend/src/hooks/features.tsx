@@ -30,6 +30,19 @@ export function useFeatures(): {
   };
 }
 
+/**
+ * [1.10.0 search, on-prem] The search for on-prem flows (setting `flows_device_search_enabled`,
+ * OFF by default): `/api/settings/public` carries `flows_device_search: true` only while it is ON.
+ */
+export function useFlowsDeviceSearch(): boolean {
+  const q = useQuery({
+    queryKey: qk.publicSettings,
+    queryFn: endpoints.publicSettings,
+    staleTime: 60_000,
+  });
+  return q.data?.flows_device_search === true;
+}
+
 export function useFeature(name: FeatureName): boolean {
   return useFeatures().features[name];
 }

@@ -2952,7 +2952,11 @@
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
     "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
     "config_backup_run_report": "One report per backup run",
-    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once.",
+    "flows_device_search_enabled": "Search for on-prem flows",
+    "flows_device_search_enabledHint": "Adds the search bar, saved filters, the conversation rows and CSV export to the Flows page (on-prem view). Off by default: it searches the per-minute top conversations the collector already keeps; without it the page is as before.",
+    "flowSearchLimitsTitle": "Flow search limits",
+    "flowSearchLimitsIntro": "Every flow search runs on the local database with a time limit and a cap on searches at once; the filter language and the CSV exports have their own limits. The same settings apply to the AWS view."
   },
   "configBackup": {
     "title": "Configuration backups",

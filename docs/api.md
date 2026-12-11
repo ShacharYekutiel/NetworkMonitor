@@ -8556,12 +8556,21 @@ A chosen item becomes the chip `instance = i-0aaaaaaaaaaaaaaa1` shown as "web-1"
 
 Design: [architecture § 15.2.34](architecture.md#device-flow-search-1-10). Data model:
 [data-model.md § 1.10.0 search, on-prem](data-model.md#device-flow-search-1-10). The device scope (NetFlow v5 / v9,
-IPFIX, sFlow; feature **`flows`**, else `409 feature_disabled`) gets the search of § 1.10.0 search: the same language,
+IPFIX, sFlow; feature **`flows`**, else `409 feature_disabled`) gets — **only while the setting
+`flows_device_search_enabled` is ON (default OFF)** — the search of § 1.10.0 search: the same language,
 `FilterError` / `FilterInfo` shapes, guard (`503 search_timeout` / `search_busy`, the `aws_flowlogs_search_*` settings)
 and URL, over the data the collector already keeps — the per-minute conversation summaries `flow_conv_1m` (top
 `flow_top_conversations` per exporter and minute plus one "other" row; the client port stored as 0; kept
 `flow_raw_retention_hours`). Reads are **viewer** (API tokens allowed). Everything is **additive**: with no `filter`,
 or an empty / blank one, every device-scope answer is byte for byte the answer without it.
+
+**While `flows_device_search_enabled` is OFF (the default) the device scope is exactly 1.9:** `filter` (an empty one
+too) on `/api/flows/top/*`, `/series` and `/interfaces` → `422 validation_error` `loc ["query","filter"]` "cloud filters
+need scope=cloud"; every `/api/flows/device/*` endpoint and the kind `export.flow_conversations_csv` →
+`409 feature_disabled` with `details: [{"feature": "flows", "setting": "flows_device_search_enabled"}]` (message "The
+search for on-prem flows is turned off (flows_device_search_enabled)"); `GET /api/settings/public` unchanged — it
+gains `"flows_device_search": true` only while the toggle is ON (and `flows` is ON). Everything below describes the
+toggle ON.
 
 **Device fields** (aliases in parentheses; keywords, operators, quoting, ranges, CIDR and limits as the AWS scope):
 
@@ -8584,7 +8593,7 @@ not kept by the summaries / an AWS field). Name errors: `unknown_name` (no devic
 
 ### [on-prem search] Existing endpoints, changed (additive)
 `GET /api/flows/top/talkers`, `/top/applications`, `/top/conversations`, `/series` with `scope=device` (the default)
-accept **`filter`** (before: `422 validation_error` "cloud filters need scope=cloud"):
+accept **`filter`** while the toggle is ON (OFF, and before: `422 validation_error` "cloud filters need scope=cloud"):
 - missing, `""` or blank → today's answer, byte for byte;
 - coarse (`exporter = X`, one exporter, and no `exporter_id` / `device_id` parameter) → today's answer with
   `exporter_id` = that exporter, plus `filter: FilterInfo` (all of today's ranges and rollups);
@@ -8637,7 +8646,8 @@ the same bytes and name as the direct file; estimate `{rows, direct_max, direct}
 **Audit:** `flow_conversations.export` (filter text, since, until, exporter_id, rows, `direct` | `background`,
 truncated; never content).
 
-**Settings:** none new. The device search uses the search settings of § 1.10.0 search (`aws_flowlogs_search_timeout_ms`,
+**Settings:** one new key, `flows_device_search_enabled` (bool, default `false`; `GET/PUT /api/settings`, admin;
+read per request). No new limit: the device search uses the search settings of § 1.10.0 search (`aws_flowlogs_search_timeout_ms`,
 `…_suggest_timeout_ms`, `…_search_concurrency` — one shared limit for both scopes —, `…_search_page_max`,
 `…_filter_max_*`, `…_suggest_window_min`, `…_export_direct_max_rows`, `…_export_max_rows`) and the flow settings
 `flow_raw_retention_hours` (how far back a filter answers) and `flow_top_conversations` (what it can find).

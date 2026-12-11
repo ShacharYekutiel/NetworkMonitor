@@ -47,6 +47,8 @@ class FlowConversationsCsv:
         from netmon.flows import query
         from netmon.flows import search as dsearch
 
+        if not await dsearch.enabled(ctx.session):  # [on-prem] the toggle, as the endpoints
+            raise dsearch.disabled_error()
         cfg = await fls.load(ctx.session)
         try:
             s, u = search.parse_range(data.since, data.until)

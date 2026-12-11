@@ -6914,6 +6914,20 @@ position, click to add a value, Alt-click to exclude), the filter in the URL, sa
 API: [api.md § On-prem flows](api.md#device-flow-search-1-10); data model:
 [data-model.md § 1.10.0 search, on-prem](data-model.md#device-flow-search-1-10).
 
+**Toggle: `flows_device_search_enabled`, OFF by default** (a flow setting, `netmon.flows.settings`; Settings ›
+Flows, with its (i) help). Reason: `flows` exists since 1.9, so without a switch the change would reach every
+existing flows user; owner rules "new features are OFF by default" and "with toggles OFF, existing screens, APIs and
+behaviour stay unchanged". While it is OFF the device scope is exactly 1.9:
+- `filter` on `/api/flows/top/*`, `/series`, `/interfaces` (`scope=device`) → `422 validation_error` "cloud filters need
+  scope=cloud", an empty `filter=` too (the toggle is read only for a device request that carries `filter`);
+- every `/api/flows/device/*` endpoint and the kind `export.flow_conversations_csv` → `409 feature_disabled`
+  (`details: [{"feature": "flows", "setting": "flows_device_search_enabled"}]`);
+- `/api/settings/public` is unchanged (it carries `flows_device_search: true` only while the toggle is ON);
+- the page: no search bar, no clickable values, today's preset range control (no Custom, not in the URL), today's tab
+  switch (the URL replaced by `tab`), no search request. `GET /api/settings` (admin) lists the new key.
+While it is ON, everything below applies. The flow search limits (§ 15.2.30's `aws_flowlogs_search_*` group) are also
+shown on Settings › Flows while the toggle is ON, so an on-prem-only install (`aws_flow_logs` OFF) can reach them.
+
 **Data decision: (a), over the existing summaries; no migration.** Evidence (code of `netmon/flows`): the collector
 keeps no per-flow record. `aggregate.MinuteAggregator` reduces each exporter-minute to `flow_if_1m` (exact per
 interface), `flow_app_1m` / `flow_host_1m` (top-N + other) and `flow_conv_1m` (top `flow_top_conversations`, default
@@ -6962,8 +6976,9 @@ rollup of today). Anything else → `flow_conv_1m` inside `[now − flow_raw_ret
 `aws_flowlogs_search_concurrency` (shared by both scopes: they hit the same database). SQL text is constant
 (`flows/search.py` and `filtersql`), every value a bind parameter.
 
-**Settings:** none new (reasons: the search limits protect the same database whichever scope asks; the retention and
-top-N that bound what can be found are the collector's own `flow_raw_retention_hours` / `flow_top_conversations`). The
+**Settings:** one new, the toggle `flows_device_search_enabled` (above). No new limit (reasons: the search limits
+protect the same database whichever scope asks; the retention and top-N that bound what can be found are the
+collector's own `flow_raw_retention_hours` / `flow_top_conversations`). The
 search settings keep their `aws_flowlogs_` names; the device scope's limits panel and errors name them as they are.
 
 **Rows view and export:** `GET /api/flows/device/records` lists the matching conversation rows (one per exporter,
@@ -6980,8 +6995,9 @@ minute and conversation; keyset on the row key), `records.csv` and the backgroun
   interface, the side select is a view choice). Actions: saved filters (device), Copy link, Export CSV.
 - The range of the device scope moves into the URL (`range`, `since`, `until`) with the AWS scope's control (today's
   presets plus **Custom**); without parameters it is today's 1 hour. Tab switches keep the URL's range.
-- Without `q` every request is today's (no `filter` parameter, no search request) and the page shows what it showed,
-  plus the bar, the Custom range option and clickable values (click adds, Alt-click excludes; Enter opens the menu).
+- The toggle OFF: the page is 1.9 (above). ON and without `q`: every request is today's (no `filter` parameter, no
+  search request); the page adds the bar, the Custom range option and clickable values (click adds, Alt-click
+  excludes; Enter opens the menu).
 - With `q`: the chart, talkers, applications and conversations are asked with `filter`; a line "Filtered from the top
   conversations per minute (summaries)" with a HelpTip and the unsearchable "other" bytes; a warning when the range
   starts before the kept conversations (and the boundary on the chart); the **Conversations per minute** table
@@ -6998,11 +7014,16 @@ allowlist property, the WHERE text), `test_flows_search_device.py` (byte identit
 empty / blank filter, coarse = today's answer + `filter`, hand-computed sums, `unsearched_bytes`, the retention clip,
 names / errors, rows paging and cursor refusal, CSV + audit, suggestions, status, `503 search_timeout` /
 `search_busy`, the read-only transaction, the saved-filter scope marker, the background kind = the direct bytes);
-`test_flowlogs_search.py` keeps its assertions except that the device scope now answers `field_unavailable` for an AWS
-field (before: "cloud filters need scope=cloud"). Frontend `FlowsPage.device-search.test.tsx`, `flowFilter.test.ts`
-(scoped saved filters), `i18nFlowSearchDevice.test.ts`.
+`test_toggle_off_is_today` (OFF: `filter` → today's 422 on every device endpoint, `/device/*` and the export kind →
+409, `/api/settings/public` unchanged; ON then OFF again). `test_flowlogs_search.py` is unchanged; `test_infra_off`'s
+contract list names the new key (OFF). Frontend `FlowsPage.device-search.test.tsx` (incl. the toggle OFF: no bar, no
+clickable values, no Custom, no `/device/` request, today's tab switch), `FlowSettings.search.test.tsx`,
+`flowFilter.test.ts` (scoped saved filters), `i18nFlowSearchDevice.test.ts`.
 
-**E2E (for QA; `tests/e2e/specs/122-flows-device-search.spec.ts`, phase-3 simulators):** reuse `54-flows`' setup
+**E2E (for QA; `tests/e2e/specs/122-flows-device-search.spec.ts`, phase-3 simulators):** the spec must turn the
+search on first — `PUT /api/settings {"feature_flows_enabled": true, "flows_device_search_enabled": true}` (admin) —
+and turn it OFF in `afterAll`; spec `54-flows` needs nothing (it runs with the toggle at its default OFF and must stay
+green unchanged; add one check there that `/flows` shows no `flow-search` bar). Reuse `54-flows`' setup
 (`sendFlows('v9', 's1.yaml', 127.0.0.92, NETFLOW_PORT)` to `qa3-fw-netflow`, wait for the minute to be stored with
 `waitStored`). Then (1) `GET /api/flows/top/talkers?exporter_id=…&filter=` equals the answer without `filter` (bytes);
 (2) take the top conversation of `expectedFlows('v9','s1.yaml')` and query `filter=dst_ip = <its dst> AND port = <its

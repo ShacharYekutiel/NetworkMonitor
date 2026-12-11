@@ -12,7 +12,10 @@ end-to-end data of `test_3_flows` (A 10.0.0.1:51000→10.0.0.9:443 tcp 600 B if 
 - `/device/records` paging (keyset cursor, a cursor of another query refused), the CSV (header,
   BOM, audit without content), `/device/suggest`, `/device/records/status`;
 - the guard: the statement timeout → `503 search_timeout`, no slot → `503 search_busy`;
-- saved filters with a scope marker."""
+- saved filters with a scope marker;
+- with `flows_device_search_enabled` OFF (the default): every device endpoint answers exactly as in
+  1.9 (`filter` → 422, an empty one too), `/device/*` and the export kind → `409
+  feature_disabled`, `/api/settings/public` unchanged."""
 
 from __future__ import annotations
 
@@ -42,9 +45,12 @@ PATHS = (
 )
 
 
-async def _data(rt: Runtime, admin: httpx.AsyncClient) -> dict[str, Any]:
+async def _data(rt: Runtime, admin: httpx.AsyncClient, search: bool = True) -> dict[str, Any]:
     dev = await make_device(admin, name="core", host="127.0.0.1")
     await features(admin, flows=True)
+    if search:
+        r = await admin.put("/api/settings", json={"flows_device_search_enabled": True})
+        assert r.status_code == 200, r.text
     tmpl, data = v9_packets()
     p = port(rt, "netflow")
     send_udp(p, tmpl, "127.0.0.1")
@@ -431,3 +437,71 @@ async def test_background_csv_kind(rt: Runtime, admin: httpx.AsyncClient) -> Non
               "params": q},
     )  # fmt: skip
     assert r.status_code == 409
+
+
+async def test_toggle_off_is_today(
+    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+) -> None:
+    import uuid
+
+    d = await _data(rt, admin, search=False)
+    pub_off = (await viewer.get("/api/settings/public")).content
+    assert b"flows_device_search" not in pub_off
+    assert (await admin.get("/api/settings")).json()["flows_device_search_enabled"] is False
+    # `filter` on the existing device endpoints: exactly 1.9 — 422 "cloud filters need
+    # scope=cloud", for an empty `filter=` too
+    old = {
+        "error": {
+            "code": "validation_error",
+            "message": "Invalid request",
+            "details": [{"loc": ["query", "filter"], "msg": "cloud filters need scope=cloud"}],
+        }
+    }
+    for path in (*PATHS, "/api/flows/interfaces"):
+        for flt in ("", "   ", "port = 443", "exporter = core"):
+            r = await viewer.get(path, params={**d["rng"], "filter": flt})
+            assert r.status_code == 422, (path, flt)
+            body = r.json()
+            assert body["error"]["code"] == "validation_error"
+            assert body["error"]["details"] == old["error"]["details"], (path, flt)
+        # no filter: today's answer (the toggle is not even read)
+        a = await viewer.get(path, params=d["rng"])
+        assert a.status_code == 200
+    # every /api/flows/device/* endpoint: 409 feature_disabled
+    want = {
+        "code": "feature_disabled",
+        "message": "The search for on-prem flows is turned off (flows_device_search_enabled)",
+        "details": [{"feature": "flows", "setting": "flows_device_search_enabled"}],
+    }
+    for path, q in (
+        ("/api/flows/device/filter", {"filter": "port = 443"}),
+        ("/api/flows/device/records", d["rng"]),
+        ("/api/flows/device/records.csv", d["rng"]),
+        ("/api/flows/device/suggest", {"q": "co"}),
+        ("/api/flows/device/records/status", {}),
+    ):
+        r = await viewer.get(path, params=q)
+        assert r.status_code == 409, path
+        assert r.json()["error"] == want, path
+    kind = "export.flow_conversations_csv"
+    for ep, body in (
+        ("/api/operations/estimate", {"kind": kind, "params": d["rng"]}),
+        ("/api/operations", {"kind": kind, "request_id": str(uuid.uuid4()), "params": d["rng"]}),
+    ):
+        r = await admin.post(ep, json=body)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled", ep
+    # turned ON: the same answers as without the toggle for no filter, and the search works
+    before = {p: (await viewer.get(p, params=d["rng"])).content for p in PATHS}
+    r = await admin.put("/api/settings", json={"flows_device_search_enabled": True})
+    assert r.status_code == 200 and r.json()["flows_device_search_enabled"] is True
+    assert (await viewer.get("/api/settings/public")).json()["flows_device_search"] is True
+    for p in PATHS:
+        assert (await viewer.get(p, params=d["rng"])).content == before[p]
+        assert (await viewer.get(p, params={**d["rng"], "filter": ""})).content == before[p]
+    r = await viewer.get("/api/flows/top/talkers", params={**d["rng"], "filter": "port = 443"})
+    assert r.status_code == 200 and r.json()["source"] == "conversations"
+    # OFF again: back to 1.9 at once
+    await admin.put("/api/settings", json={"flows_device_search_enabled": False})
+    r = await viewer.get("/api/flows/top/talkers", params={**d["rng"], "filter": "port = 443"})
+    assert r.status_code == 422
+    assert (await viewer.get("/api/settings/public")).content == pub_off

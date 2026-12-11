@@ -558,6 +558,10 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       { labelKey: 'settings3.flow_minute_retention_hours' },
       { labelKey: 'settings3.flow_rollup_retention_days' },
       { labelKey: 'settings3.flow_app_overrides', hintKey: 'settings3.overridesHint' },
+      {
+        labelKey: 'settings3.flows_device_search_enabled',
+        hintKey: 'settings3.flows_device_search_enabledHint',
+      },
     ],
   },
   // --- New devices

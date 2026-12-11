@@ -66,6 +66,9 @@ class Cloud:
     ) -> None:
         self.scope = scope
         self.filter = filter
+        # [1.10.0 search, on-prem] set by `_cloud_q` from `flows_device_search_enabled` (only read
+        # when a device-scope request carries `filter`)
+        self.device_search = False
         self.f = {
             "action": action,
             "account_id": account_id,
@@ -87,18 +90,47 @@ class Cloud:
                     raise validation_error(["query", k], "cloud filters need scope=cloud")
             if group is not None:
                 raise validation_error(["query", "group"], "cloud filters need scope=cloud")
-            # [1.10.0 search, on-prem] `filter` is accepted in the device scope too (its own
-            # grammar: netmon.flows.search); a missing or blank one changes nothing
+            # [1.10.0 search, on-prem] with the on-prem search ON, `filter` is accepted in the
+            # device scope too (its own grammar: netmon.flows.search; a blank one changes
+            # nothing); OFF, it is refused exactly as before
+            if self.filter is not None and not self.device_search:
+                raise validation_error(["query", "filter"], "cloud filters need scope=cloud")
 
     @property
     def device_filter(self) -> str | None:
         """The device scope's non-empty expression (None: today's answers, byte for byte)."""
-        if self.scope != "device" or self.filter is None or not self.filter.strip():
+        if (
+            not self.device_search
+            or self.scope != "device"
+            or self.filter is None
+            or not self.filter.strip()
+        ):
             return None
         return self.filter
 
 
-CloudQ = Depends(Cloud)
+async def _cloud_q(session: DB, cloud: Cloud = Depends(Cloud)) -> Cloud:
+    """[1.10.0 search, on-prem] reads the on-prem search toggle only for a device-scope request
+    with `filter` (every other request: no extra query, today's path)."""
+    if cloud.scope == "device" and cloud.filter is not None:
+        from netmon.flows import search as dsearch
+
+        cloud.device_search = await dsearch.enabled(session)
+    return cloud
+
+
+CloudQ = Depends(_cloud_q)
+
+
+async def _device_search_on(session: DB) -> None:
+    """[1.10.0 search, on-prem] `/api/flows/device/*`: `409 feature_disabled` while
+    `flows_device_search_enabled` is OFF (after the `flows` gate of the router)."""
+    from netmon.flows import search as dsearch
+
+    await dsearch.require(session)
+
+
+DeviceSearchOn = Depends(_device_search_on)
 
 
 class ExporterPatch(BaseModel):
@@ -791,7 +823,7 @@ async def cloud_breakdown(
 # ================================================================ [1.10.0 search, on-prem]
 # The device scope's search (architecture § 15.2.34): feature `flows` (the gate above), the same
 # language, guard and FilterInfo as the AWS scope, over the conversation summaries.
-@router.get("/api/flows/device/filter")
+@router.get("/api/flows/device/filter", dependencies=[DeviceSearchOn])
 async def device_filter(_: Viewer, session: DB, filter: str | None = None) -> dict:  # noqa: A002
     """Parse (device grammar) and resolve names (no flow query); `422 filter_invalid`."""
     from netmon.aws.flowlogs import settings as fls
@@ -801,7 +833,7 @@ async def device_filter(_: Viewer, session: DB, filter: str | None = None) -> di
     return dsearch.info(await dsearch.check(session, filter, cfg))
 
 
-@router.get("/api/flows/device/records")
+@router.get("/api/flows/device/records", dependencies=[DeviceSearchOn])
 async def device_records(
     _: Viewer,
     rt: RT,
@@ -833,7 +865,7 @@ async def device_records(
     )
 
 
-@router.get("/api/flows/device/records.csv")
+@router.get("/api/flows/device/records.csv", dependencies=[DeviceSearchOn])
 async def device_records_csv(
     _: Viewer,
     rt: RT,
@@ -882,7 +914,7 @@ async def device_records_csv(
     )
 
 
-@router.get("/api/flows/device/suggest")
+@router.get("/api/flows/device/suggest", dependencies=[DeviceSearchOn])
 async def device_suggest(
     _: Viewer,
     rt: RT,
@@ -899,7 +931,7 @@ async def device_suggest(
     return await dsearch.suggest(rt, session, field=field, q=q, limit=limit, services=_services(rt))
 
 
-@router.get("/api/flows/device/records/status")
+@router.get("/api/flows/device/records/status", dependencies=[DeviceSearchOn])
 async def device_records_status(_: Viewer, rt: RT, session: DB) -> dict:
     """What the device-scope search covers (retention, boundary, top-N per minute)."""
     from netmon.flows import search as dsearch

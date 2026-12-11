@@ -1,6 +1,8 @@
 // [1.10.0] *Limits* of the VPC Flow Logs card (architecture § 15.2.11 / 15.2.15): every global
 // `aws_flowlogs_*` setting with its range, default and reason (data-model "Flow-log settings
 // keys"), the require-test protection and the named CIDR blocks of flow-only grouping.
+// [1.10.0 search, on-prem] `groups` / `aws={false}`: only some groups (the search limits on the
+// Flows settings tab, for the on-prem search), without the AWS-only protection and CIDR blocks.
 import { type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Settings, SettingsInput } from '../../api/types';
@@ -28,9 +30,9 @@ function settingValue(s: Settings, k: string): unknown {
   return (s as unknown as Record<string, unknown>)[k];
 }
 
-function toForm(s: Settings): LimitsForm {
+function toForm(s: Settings, defs: FlowLogLimitDef[]): LimitsForm {
   const nums: Record<string, string> = {};
-  for (const d of allFlowLogLimits()) {
+  for (const d of defs) {
     const v = settingValue(s, d.key);
     nums[d.key] = String(typeof v === 'number' ? v : d.def);
   }
@@ -51,15 +53,25 @@ function numOk(raw: string, d: FlowLogLimitDef): boolean {
   return n >= d.min && n <= d.max;
 }
 
-export function FlowLogLimits({ settings }: { settings: Settings }) {
+export function FlowLogLimits({
+  settings,
+  groups,
+  aws = true,
+}: {
+  settings: Settings;
+  /** the groups shown (default: all) */
+  groups?: string[];
+  /** the AWS-only parts: the require-test protection and the CIDR blocks */
+  aws?: boolean;
+}) {
   const { t, i18n } = useTranslation();
-  const { form, save, submit } = useSettingsForm(settings, toForm);
+  const shown = FLOWLOG_LIMIT_GROUPS.filter((g) => !groups || groups.includes(g.id));
+  const defs = groups ? shown.flatMap((g) => g.defs) : allFlowLogLimits();
+  const { form, save, submit } = useSettingsForm(settings, (s) => toForm(s, defs));
   const v = form.values;
   const set = form.setValues;
   const fmt = (n: number) => n.toLocaleString(i18n.language);
-  const bad = Object.fromEntries(
-    allFlowLogLimits().map((d) => [d.key, !numOk(v.nums[d.key] ?? '', d)]),
-  );
+  const bad = Object.fromEntries(defs.map((d) => [d.key, !numOk(v.nums[d.key] ?? '', d)]));
   const cidrs = v.blocks.map((b) => b.cidr.trim());
   const blockBad = v.blocks.map(
     (b, i) =>
@@ -68,37 +80,52 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
       !cidrValid(b.cidr) ||
       cidrs.indexOf(b.cidr.trim()) !== i,
   );
-  const invalid = Object.values(bad).some(Boolean) || blockBad.some(Boolean);
+  const invalid = Object.values(bad).some(Boolean) || (aws && blockBad.some(Boolean));
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
     submit(
       (x) =>
         ({
-          ...Object.fromEntries(allFlowLogLimits().map((d) => [d.key, Number(x.nums[d.key])])),
-          aws_flowlogs_require_test: x.requireTest,
-          aws_flowlogs_cidr_blocks: x.blocks.map((b) => ({
-            name: b.name.trim(),
-            cidr: b.cidr.trim(),
-          })),
+          ...Object.fromEntries(defs.map((d) => [d.key, Number(x.nums[d.key])])),
+          ...(aws
+            ? {
+                aws_flowlogs_require_test: x.requireTest,
+                aws_flowlogs_cidr_blocks: x.blocks.map((b) => ({
+                  name: b.name.trim(),
+                  cidr: b.cidr.trim(),
+                })),
+              }
+            : {}),
         }) as unknown as SettingsInput,
     );
   };
   return (
-    <form onSubmit={onSubmit} className="space-y-4" data-testid="flowlog-limits">
+    <form
+      onSubmit={onSubmit}
+      className="space-y-4"
+      data-testid={aws ? 'flowlog-limits' : 'flow-search-limits'}
+    >
       <ServerChangeNotice form={form} />
-      <p className="text-xs text-ink-muted">{t('awsFlow.limits.intro')}</p>
-      <FieldGroup label={t('awsFlow.limits.protection')} hint={t('awsFlow.limits.requireTestHint')}>
-        <Checkbox
-          label={t('awsFlow.limits.requireTest')}
-          checked={v.requireTest}
-          onChange={(c) => set((x) => ({ ...x, requireTest: c }))}
-          help="help.awsFlowLimits.aws_flowlogs_require_test"
-        />
-      </FieldGroup>
-      {FLOWLOG_LIMIT_GROUPS.map((g) => (
+      <p className="text-xs text-ink-muted">
+        {t(aws ? 'awsFlow.limits.intro' : 'settings3.flowSearchLimitsIntro')}
+      </p>
+      {aws && (
+        <FieldGroup
+          label={t('awsFlow.limits.protection')}
+          hint={t('awsFlow.limits.requireTestHint')}
+        >
+          <Checkbox
+            label={t('awsFlow.limits.requireTest')}
+            checked={v.requireTest}
+            onChange={(c) => set((x) => ({ ...x, requireTest: c }))}
+            help="help.awsFlowLimits.aws_flowlogs_require_test"
+          />
+        </FieldGroup>
+      )}
+      {shown.map((g) => (
         <section key={g.id} className="space-y-2" data-limit-group={g.id}>
-          {g.id !== 'ingest' && (
+          {g.id !== 'ingest' && aws && (
             <>
               <h4 className="text-sm font-semibold">{t(`awsFlow.limits.group.${g.id}`)}</h4>
               <p className="text-xs text-ink-muted">{t(`awsFlow.limits.groupIntro.${g.id}`)}</p>
@@ -141,63 +168,67 @@ export function FlowLogLimits({ settings }: { settings: Settings }) {
           </div>
         </section>
       ))}
-      <FieldGroup
-        label={t('awsFlow.limits.cidrBlocks')}
-        hint={t('awsFlow.limits.cidrBlocksHint')}
-        help="help.awsFlowLimits.aws_flowlogs_cidr_blocks"
-      >
-        <div className="space-y-2" data-testid="cidr-blocks">
-          {v.blocks.map((b, i) => {
-            const upd = (patch: Partial<Block>) =>
-              set((x) => ({
-                ...x,
-                blocks: x.blocks.map((y, j) => (j === i ? { ...y, ...patch } : y)),
-              }));
-            return (
-              <div
-                key={i}
-                className="grid grid-cols-[1fr_1fr_auto] items-center gap-2"
-                data-cidr-row={i}
-              >
-                <Input
-                  value={b.name}
-                  maxLength={64}
-                  aria-label={t('awsFlow.limits.cidrName')}
-                  placeholder={t('awsFlow.limits.cidrName')}
-                  onChange={(e) => upd({ name: e.target.value })}
-                  aria-invalid={blockBad[i]}
-                />
-                <Input
-                  value={b.cidr}
-                  aria-label="CIDR"
-                  placeholder="10.20.0.0/16"
-                  dir="ltr"
-                  onChange={(e) => upd({ cidr: e.target.value })}
-                  aria-invalid={blockBad[i]}
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => set((x) => ({ ...x, blocks: x.blocks.filter((_, j) => j !== i) }))}
+      {aws && (
+        <FieldGroup
+          label={t('awsFlow.limits.cidrBlocks')}
+          hint={t('awsFlow.limits.cidrBlocksHint')}
+          help="help.awsFlowLimits.aws_flowlogs_cidr_blocks"
+        >
+          <div className="space-y-2" data-testid="cidr-blocks">
+            {v.blocks.map((b, i) => {
+              const upd = (patch: Partial<Block>) =>
+                set((x) => ({
+                  ...x,
+                  blocks: x.blocks.map((y, j) => (j === i ? { ...y, ...patch } : y)),
+                }));
+              return (
+                <div
+                  key={i}
+                  className="grid grid-cols-[1fr_1fr_auto] items-center gap-2"
+                  data-cidr-row={i}
                 >
-                  {t('aws.form.removeOverride')}
-                </Button>
-              </div>
-            );
-          })}
-          {blockBad.some(Boolean) && (
-            <p className="text-xs text-status-down">{t('awsFlow.limits.cidrInvalid')}</p>
-          )}
-          <Button
-            size="sm"
-            disabled={v.blocks.length >= 1000}
-            onClick={() => set((x) => ({ ...x, blocks: [...x.blocks, { name: '', cidr: '' }] }))}
-            data-testid="cidr-add"
-          >
-            {t('awsFlow.limits.cidrAdd')}
-          </Button>
-        </div>
-      </FieldGroup>
+                  <Input
+                    value={b.name}
+                    maxLength={64}
+                    aria-label={t('awsFlow.limits.cidrName')}
+                    placeholder={t('awsFlow.limits.cidrName')}
+                    onChange={(e) => upd({ name: e.target.value })}
+                    aria-invalid={blockBad[i]}
+                  />
+                  <Input
+                    value={b.cidr}
+                    aria-label="CIDR"
+                    placeholder="10.20.0.0/16"
+                    dir="ltr"
+                    onChange={(e) => upd({ cidr: e.target.value })}
+                    aria-invalid={blockBad[i]}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      set((x) => ({ ...x, blocks: x.blocks.filter((_, j) => j !== i) }))
+                    }
+                  >
+                    {t('aws.form.removeOverride')}
+                  </Button>
+                </div>
+              );
+            })}
+            {blockBad.some(Boolean) && (
+              <p className="text-xs text-status-down">{t('awsFlow.limits.cidrInvalid')}</p>
+            )}
+            <Button
+              size="sm"
+              disabled={v.blocks.length >= 1000}
+              onClick={() => set((x) => ({ ...x, blocks: [...x.blocks, { name: '', cidr: '' }] }))}
+              data-testid="cidr-add"
+            >
+              {t('awsFlow.limits.cidrAdd')}
+            </Button>
+          </div>
+        </FieldGroup>
+      )}
       <ErrorBox error={save.error} />
       <div className="flex justify-end">
         <Button type="submit" variant="primary" busy={save.isPending} disabled={invalid}>
