@@ -322,11 +322,18 @@ class S3Poll:
                 pairs += [(a, r) for r in lay.regions_from_prefixes(base, pg.prefixes, hive)]
             if src.get("hourly") is None and pairs and layout:
                 a, r = pairs[0]
-                day = lay.partition_prefix(prefix, a, r, self.now, hive=hive, hourly=False)
-                pg = await self._page(day, delimiter="/")
-                if pg is not None:
+                # today's UTC day partition first, then yesterday's: right after midnight UTC
+                # today's is still empty while the newest objects sit in yesterday's
+                for back in (0, 1):
+                    t = self.now - timedelta(days=back)
+                    day = lay.partition_prefix(prefix, a, r, t, hive=hive, hourly=False)
+                    pg = await self._page(day, delimiter="/")
+                    if pg is None:
+                        break
                     h = lay.hourly_from_listing(day, pg.prefixes, [o.key for o in pg.objects])
-                    hourly = h if h is not None else hourly
+                    if h is not None:
+                        hourly = h
+                        break
             det.update(
                 layout=layout,
                 accounts=accounts,
