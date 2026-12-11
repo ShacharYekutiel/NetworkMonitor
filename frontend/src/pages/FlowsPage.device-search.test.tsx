@@ -14,6 +14,10 @@ import { fakeFilterInfo, pathOf, queryOf } from '../test/flowLogs';
 import type { DeviceFlowRecord, FilterInfo } from '../api/types';
 import { FlowsPage } from './FlowsPage';
 
+// inside the 24 h range the tests open, whatever the date they run on (a fixed date fell outside it
+// one day later: CI af0169e1)
+const BOUNDARY = new Date(Date.now() - 12 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
 vi.mock('../components/flows/EChart', () => ({
   EChart: ({ testId }: { testId?: string }) => <div data-testid={testId} />,
 }));
@@ -124,7 +128,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
         status: 200,
         body: {
           retention_h: 24,
-          boundary: '2026-12-10T10:00:00Z',
+          boundary: BOUNDARY,
           top_conversations: 500,
           rollup: 'table',
         },
@@ -183,7 +187,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
           series: [],
           ...(filtered
             ? {
-                records_since: '2026-12-10T10:00:00Z',
+                records_since: BOUNDARY,
                 clipped: true,
                 retention_h: 24,
                 top_conversations: 500,
