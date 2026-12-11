@@ -2458,6 +2458,8 @@ export type PublicSettings = {
   };
   /** [1.10.0 search, on-prem] present (true) only while the on-prem flow search is ON */
   flows_device_search?: boolean;
+  /** [1.10.0 search, exposure] present (true) only while the Internet exposure view is ON */
+  flows_exposure?: boolean;
 };
 
 export type ReceiverState = 'listening' | 'disabled' | 'error';

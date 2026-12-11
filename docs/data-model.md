@@ -10348,6 +10348,53 @@ filtered answer reports `unsearched_bytes` = Σ `bytes` of the `other` rows of t
 - Coarse: `exporter = core` naming one exporter → `{"exporter_id": 4}`; naming a device with two exporters, any other
   term, `NOT`, or an interface → `null`; the empty filter → `{}`.
 
+# **[1.10.0 search, exposure]** Internet exposure (Flows › AWS)
+<a id="aws-flow-exposure-1-10"></a>
+
+Design: [architecture § 15.2.36](architecture.md#aws-flow-exposure-1-10); API:
+[api.md § 1.10.0 search, Internet exposure](api.md#aws-flow-exposure-1-10). **No migration, no new table.** The view
+reads the record store `aws_flow_records` (§ [search]) joined to `flow_exporters` and `aws_flow_interfaces`
+(`flow_exporters.cloud_key` + `if_index` → the ENI; `UNIQUE (cloud_key, if_index)`), and the existing setting
+`aws_flowlogs_cidr_blocks` (the customer's named internal ranges). Settings are code defaults
+(`netmon.aws.flowlogs.settings`), so a missing `settings` row means the default.
+
+## [exposure] Settings keys (`GET/PUT /api/settings`, admin; read per request)
+| Key | Type | Default | Range | Reason |
+|---|---|---|---|---|
+| `flows_exposure_enabled` | bool | `false` | — | the Internet exposure view of Flows › AWS (`GET /api/flows/cloud/exposure`, `exposure.csv`, the kind `export.flow_exposure_csv`, the page's tab). OFF by default: new features are opt-in, and with it OFF every screen and API stays as before. Shown on Settings › AWS › VPC Flow Logs › Limits ("Internet exposure"); `/api/settings/public` carries `flows_exposure: true` only while it is ON and `aws_flow_logs` is ON. |
+| `aws_flowlogs_exposure_sensitive_ports` | int[] | `[22, 23, 135, 139, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 5985, 5986, 6379, 9200, 11211, 27017]` | 0–1024 ports, each 1–65535, no repeats (`422` otherwise) | rows on these ports (TCP / UDP / SCTP) are marked sensitive and listed first: remote administration (SSH, Telnet, RDP, VNC, WinRM), Windows file sharing / RPC, databases (SQL Server, Oracle, MySQL, PostgreSQL, MongoDB), caches (Redis, Memcached), Elasticsearch and the Docker API should not be reachable from the Internet. An empty list marks nothing sensitive. |
+| `aws_flowlogs_exposure_top_sources` | int | 5 | 1–50 | public source addresses listed per exposure row (the rest are counted as `more_sources`, "and K more", never dropped silently); each is part of the answer and of the CSV row. |
+
+The row cap of an answer is the existing `aws_flowlogs_search_page_max`; the CSV caps are the existing
+`aws_flowlogs_export_direct_max_rows` (direct) and `aws_flowlogs_export_max_rows` (background); the statement
+timeout and concurrency are the search guard's (`aws_flowlogs_search_timeout_ms`, `aws_flowlogs_search_concurrency`).
+
+## [exposure] What counts
+- **Rows**: `aws_flow_records` with `log_status = 0`, `start_ts` in `[max(since, now − aws_flowlogs_raw_retention_hours),
+  until)`, `direction = 1` (ingress at the capturing ENI: `flow-direction = ingress` when the format has it, else the
+  destination is one of the ENI's addresses — the rule applied at ingest, § [search]), and a public `src_ip`.
+  Each flow is counted once: a record's twin (when both ends are ENIs of one VPC) is the egress record at the other
+  ENI, which is not inbound. The `counted` flag is not used (it would also drop `too_old` records, which are real
+  attempts, and the search language has no such field, so `search_q` could not reproduce it).
+- **Public**: not in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`
+  (`flowlogs.query.PRIVATE_NETS`), `169.254.0.0/16`, `127.0.0.0/8`, `224.0.0.0/4`, `0.0.0.0/32`, `fe80::/10`, `::1/128`,
+  `ff00::/8`, `::/128`, nor in a block of `aws_flowlogs_cidr_blocks` (blocks inside the ranges above are left out of
+  the expression: same meaning, shorter filter).
+- **Group**: `(ENI id, protocol, dst_port)`; sums of `packets` / `bytes` by `action` (1 accept, 2 reject),
+  `count(DISTINCT src_ip)`, `min(start_ts)`, `max(end_ts)`.
+- **Order**: `sensitive` (protocol 6 / 17 / 132 and `dst_port` in the setting) first, then distinct public sources
+  desc, bytes desc, then ENI, protocol, port (stable; the CSV pages on this key).
+
+## [exposure] Operation kind, audit
+- Operation kind `export.flow_exposure_csv` ([ops] registry; any role; feature `aws_flow_logs`, and the setting
+  checked at start; slot `exports`; params whitelist `filter`, `since`, `until`, `action`; unit rows; counters `rows`,
+  `truncated`; cancel between pages; no own screen). File name `flow-exposure-<since>-<until>.csv` (UTC,
+  `YYYYMMDDTHHMMZ`). Columns: `eni, name, instance_id, subnet_id, vpc_id, protocol, port, sensitive, public_sources,
+  records, packets, bytes, accept_packets, accept_bytes, reject_packets, reject_bytes, first_seen, last_seen,
+  top_sources, more_sources, search_q` (`top_sources` as `ip packets=N bytes=N mix; …`).
+- Audit action `flow_exposure.export` (as `[old, new]` pairs): `filter` (≤ 1000 characters), `since`, `until`,
+  `action`, `rows`, `mode` (`direct` | `background`), `truncated`. Never row content.
+
 # **[1.10.0]** Poll robustness (owner item ש7)
 <a id="poll-robustness-settings"></a>
 

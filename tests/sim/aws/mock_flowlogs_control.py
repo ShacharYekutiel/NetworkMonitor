@@ -23,7 +23,8 @@ counts; flow logs; modes).
                   "bomb_mb": n,        # build.bomb(n) instead
                   "kms_denied": false, "etag": null}],
      # [1.10.0 search] requests vs replies: one object of generated v5 records (key time = "end")
-     "scenarios": [{"name": "heartbeat_3343" | "tcp_syn", "bucket", "prefix", "account",
+     "scenarios": [{"name": "heartbeat_3343" | "tcp_syn" | "public_inbound", "bucket", "prefix",
+                    "account",
                     "region", "fl", "vpc", "subnet", "eni", "instance"?, "end"?: epoch s (now),
                     **overrides of build.SCENARIO_DEFAULTS (minutes, local, remote, port,
                     red_at, red_replies, nodata_at, skipdata_at, unanswered_at, …)}],
@@ -43,7 +44,10 @@ The answer is `GET`'s, plus `"keys": [...]` — the generated keys of `objects` 
 order, so a test knows the names the stub chose (`build.key` appends a random hash) — and
 `"scenarios": [{"name", "key", "expect"}]`: what the requests-vs-replies chart must show (epoch s:
 `t0` the first minute; heartbeat_3343: `red` {start, end, req_packets, rep_packets, pct}, `nodata`,
-`skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket})."""
+`skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket}; [exposure]
+public_inbound: `end` (the end of the last minute) and `rows` — the Internet exposure rows the
+view must show, sensitive first: [{eni, protocol, port, sensitive, public_sources, records,
+accept {packets, bytes}, reject {packets, bytes}, not_public: the sources that must not count}])."""
 
 from __future__ import annotations
 

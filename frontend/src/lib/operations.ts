@@ -143,6 +143,13 @@ export const KINDS: Record<OperationKind, KindMeta> = {
     export: true,
     confirmCancel: true,
   },
+  // [1.10.0 search, exposure] the Internet exposure rows (as above)
+  'export.flow_exposure_csv': {
+    counters: ['rows'],
+    own: 'none',
+    export: true,
+    confirmCancel: true,
+  },
 };
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -239,6 +246,8 @@ export function operationTitle(t: TFunction, op: Operation): string {
       return k('exportFlowRecords');
     case 'export.flow_conversations_csv':
       return k('exportFlowConversations');
+    case 'export.flow_exposure_csv':
+      return k('exportFlowExposure');
     default:
       return k('unknown');
   }

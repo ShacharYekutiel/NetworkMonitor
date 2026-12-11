@@ -9,6 +9,7 @@ import { EChart } from '../components/flows/EChart';
 import { BigStat, TopCard, TrafficBars } from '../components/flows/FlowParts';
 import {
   CLOUD_TABS,
+  CLOUD_TABS_EXPOSURE,
   CloudFlowsView,
   CloudRangeControl,
   FlowScopeSwitch,
@@ -27,7 +28,7 @@ import {
   useDeviceFilter,
 } from '../components/flows/DeviceFlowSearch';
 import { FilterPickProvider } from '../components/flows/FilterValue';
-import { useFlowsDeviceSearch } from '../hooks/features';
+import { useFlowsDeviceSearch, useFlowsExposure } from '../hooks/features';
 import type { FlowsCloudPref } from '../api/types';
 import { effectiveScope } from '../lib/flowLogs';
 import { DevicePicker } from '../components/Dependency';
@@ -77,7 +78,7 @@ import {
 } from '../lib/flows';
 
 const TABS = ['top', 'interfaces', 'exporters', 'status'] as const;
-type FlowTab = (typeof TABS)[number];
+type FlowTab = (typeof TABS)[number] | 'exposure'; // [exposure] cloud only
 
 function useRange(preset: FlowPreset) {
   // re-anchored once a minute so queries stay cached between renders
@@ -687,7 +688,9 @@ export function FlowsPage() {
   const url = readFlowUrl(params);
   const scope = effectiveScope(url.scope ?? cloudPref.scope, on, cloudOn);
   const cloud = scope === 'cloud';
-  const tabs: readonly string[] = cloud ? CLOUD_TABS : TABS;
+  // [1.10.0 search, exposure] the Internet exposure tab only while its setting is ON
+  const exposureOn = useFlowsExposure() && cloudOn;
+  const tabs: readonly string[] = cloud ? (exposureOn ? CLOUD_TABS_EXPOSURE : CLOUD_TABS) : TABS;
   const p = params.get('tab');
   const tab = (p && tabs.includes(p) ? p : 'top') as FlowTab;
   const setUrl = (patch: Partial<FlowUrl>) =>
@@ -778,10 +781,11 @@ export function FlowsPage() {
                 </>
               )}
             />
-            {(cloud || search) && (tab === 'top' || tab === 'interfaces') && (
-              // [1.10.0 search] presets plus Custom, in the page URL
-              <CloudRangeControl url={url} setUrl={setUrl} />
-            )}
+            {(cloud || search) &&
+              (tab === 'top' || tab === 'interfaces' || (cloud && tab === 'exposure')) && (
+                // [1.10.0 search] presets plus Custom, in the page URL
+                <CloudRangeControl url={url} setUrl={setUrl} />
+              )}
             {!cloud && !search && (tab === 'top' || tab === 'interfaces') && (
               // the range (prototype: segmented שעה / 6 שעות / 24 שעות / 7 ימים)
               <SegmentedControl

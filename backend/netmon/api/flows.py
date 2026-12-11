@@ -133,6 +133,17 @@ async def _device_search_on(session: DB) -> None:
 DeviceSearchOn = Depends(_device_search_on)
 
 
+async def _exposure_on(session: DB) -> None:
+    """[1.10.0 search, exposure] `/api/flows/cloud/exposure*`: `409 feature_disabled` while
+    `flows_exposure_enabled` is OFF (after the `aws_flow_logs` gate of the router)."""
+    from netmon.aws.flowlogs import exposure
+
+    await exposure.require(session)
+
+
+ExposureOn = Depends(_exposure_on)
+
+
 class ExporterPatch(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -747,6 +758,70 @@ async def cloud_rr(
         until=until,
         bucket_s=bucket_s,
         orientation=orientation,
+    )
+
+
+@router.get("/api/flows/cloud/exposure", dependencies=[ExposureOn])
+async def cloud_exposure(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    since: str | None = None,
+    until: str | None = None,
+    action: Literal["all", "accept", "reject"] = "all",
+    filter: str | None = None,  # noqa: A002 - an optional extra narrowing
+) -> dict:
+    """[1.10.0 search, exposure] Internet exposure (architecture § 15.2.36): per ENI, protocol
+    and destination port, the inbound records from public sources, over the record store
+    inside its retention, through the search guard; no AWS call."""
+    from netmon.aws.flowlogs import exposure
+
+    return await exposure.answer(
+        rt, session, since=since, until=until, action=action, filter_=filter
+    )
+
+
+@router.get("/api/flows/cloud/exposure.csv", dependencies=[ExposureOn])
+async def cloud_exposure_csv(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    since: str | None = None,
+    until: str | None = None,
+    action: Literal["all", "accept", "reject"] = "all",
+    filter: str | None = None,  # noqa: A002
+) -> Response:
+    """The direct CSV of the exposure rows (the answer's order, ≤
+    aws_flowlogs_export_direct_max_rows; more: the first N and `X-Netmon-Truncated: true`);
+    audited `flow_exposure.export` (direct)."""
+    from netmon.aws.flowlogs import exposure
+    from netmon.aws.flowlogs import settings as fls
+
+    cfg = await fls.load(session)
+    s, u = exposure.parse_range(rt, since, until)
+    q = await exposure.prepare(rt, session, cfg, since=s, until=u, action=action, filter_=filter)
+    mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
+    parts: list[str] = []
+    rows = 0
+    truncated = False
+    async for chunk, n, trunc in exposure.csv_chunks(rt, q, max_rows=mx):
+        parts.append(chunk)
+        rows += n
+        truncated = truncated or trunc
+    await audit.record(
+        session,
+        ctx,
+        "flow_exposure.export",
+        None,
+        exposure.export_audit(filter, s, u, action, rows, "direct", truncated),
+    )
+    await session.commit()
+    headers = {"Content-Disposition": f'attachment; filename="{exposure.csv_name(s, u)}"'}
+    if truncated:
+        headers["X-Netmon-Truncated"] = "true"
+    return Response(
+        "".join(parts).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers
     )
 
 

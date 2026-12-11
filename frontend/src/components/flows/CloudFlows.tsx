@@ -49,6 +49,7 @@ import {
 } from '../../lib/flowFilter';
 import { ExportButton } from '../operations/ExportButton';
 import { FilterPickProvider, FilterValue } from './FilterValue';
+import { FlowExposure } from './FlowExposure';
 import { FlowLimitsPanel } from './FlowLimitsPanel';
 import { FlowRecordsTable } from './FlowRecordsTable';
 import { FlowRequestsReplies, RrHint } from './FlowRequestsReplies';
@@ -119,7 +120,9 @@ export function FlowScopeSwitch({
 }
 
 export const CLOUD_TABS = ['top', 'interfaces', 'status'] as const;
-export type CloudTab = (typeof CLOUD_TABS)[number];
+/** [1.10.0 search, exposure] the tabs while the Internet exposure view is ON */
+export const CLOUD_TABS_EXPOSURE = ['top', 'exposure', 'interfaces', 'status'] as const;
+export type CloudTab = (typeof CLOUD_TABS_EXPOSURE)[number];
 
 type Range = { since: string; until: string };
 
@@ -1236,6 +1239,7 @@ export function CloudFlowsView({
         <CloudInterfacesView base={base} filters={filters} setFilters={setFilters} />
       )}
       {tab === 'status' && <CloudStatusView range={range} />}
+      {tab === 'exposure' && <FlowExposure range={range} setUrl={setUrl} />}
     </div>
   );
 }

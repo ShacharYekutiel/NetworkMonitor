@@ -56,11 +56,18 @@ export function SavedFiltersButton({
   q,
   onApply,
   scope = 'cloud',
+  label,
+  testId = 'saved-open',
+  disabled,
 }: {
   q: string;
   onApply: (expr: string) => void;
   /** [1.10.0 search, on-prem] the scope whose saved filters are listed and saved */
   scope?: FlowSearchScope;
+  /** [exposure] the button's text (default "Saved filters") and test id */
+  label?: string;
+  testId?: string;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -70,9 +77,10 @@ export function SavedFiltersButton({
         size="sm"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        data-testid="saved-open"
+        data-testid={testId}
+        disabled={disabled}
       >
-        {t('awsFlow.search.saved')}
+        {label ?? t('awsFlow.search.saved')}
       </Button>
       {open && (
         <SavedFiltersDialog

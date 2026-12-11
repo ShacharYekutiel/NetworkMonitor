@@ -162,3 +162,53 @@ read-only, with the same filter language, limits and permissions as the Flows pa
 - העוזר אינו רואה אף פעם bucket, prefix, log group, חיבור או מפתח — את מקור יומני הזרימה רק לפי שמו — ומתייחס לשמות
   מתגיות AWS ולשמות התקנים כנתונים ולא כהוראות. החיפושים שלו חולקים עם הדף את מגבלת הזמן ואת מגבלת „חיפושים בו-זמניים”
   (הגדרות › תעבורה / AWS).
+
+## Internet exposure (Flows › AWS) — off by default
+
+### English
+
+**Nothing changes until you turn it on.** A new setting, **Show the Internet exposure view**
+(`flows_exposure_enabled`, Settings › AWS › VPC Flow Logs › Limits, group "Internet exposure"), adds an **Internet
+exposure** tab to Flows › AWS. It needs VPC Flow Logs on and at least one flow-log source with **Store records for
+search** on; it reads only the stored records (nothing is asked of AWS).
+
+- **Which of my ENIs do public addresses reach, and on which port?** One row per ENI, protocol and destination port
+  for the page's time range: the target (instance name and ENI), the port, how many distinct public addresses tried,
+  the ACCEPT / REJECT split (packets and bytes), the bytes and the first and last time seen.
+- **Sensitive ports first** — remote access (SSH, RDP, VNC, WinRM, Telnet), Windows file sharing, databases, caches,
+  search engines and the Docker API — marked with a sign and the word. The list is a setting (Sensitive ports).
+- **Who knocked:** each row expands to its top public sources ("and 12 more"; how many is a setting).
+- **Open in search** puts the row's exact filter in the search bar with the same time range, so the records table shows
+  exactly the records counted in the row; **Save filter** keeps it among your saved filters. **Export CSV** as
+  everywhere (direct or as a background export).
+- "Public" means: not a private range (10/8, 172.16/12, 192.168/16, CGNAT 100.64/10, IPv6 unique-local), not
+  link-local, loopback, multicast or unspecified, and not inside your **Named CIDR blocks** (same settings card).
+- **What it cannot tell:** it is the cloud side only; a flow log shows connection attempts, not whether a service was
+  exploited; names need the AWS inventory. Traffic through a load balancer may show the balancer's address.
+- Records AWS delivered late are counted too: they are real connection attempts.
+- When no source stores records, the tab says so and how to turn storage on. While the setting is off, the tab is not
+  shown and the page and its API are exactly as before.
+
+### עברית
+
+**דבר אינו משתנה עד שמפעילים.** הגדרה חדשה, **הצגת תצוגת החשיפה לאינטרנט** (`flows_exposure_enabled`, הגדרות › AWS ›
+VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), מוסיפה ל-Flows › AWS לשונית **חשיפה לאינטרנט**. היא דורשת שיומני
+הזרימה של VPC יהיו פעילים ושלפחות למקור יומני זרימה אחד תהיה מופעלת **שמירת רשומות לחיפוש**; היא קוראת רק את
+הרשומות השמורות (שום דבר לא נשאל מ-AWS).
+
+- **לאילו ENI שלי מגיעות כתובות ציבוריות, ובאיזה פורט?** שורה לכל ENI, פרוטוקול ופורט יעד בטווח הזמן של הדף: היעד (שם
+  המכונה וה-ENI), הפורט, כמה כתובות ציבוריות שונות ניסו, החלוקה בין ACCEPT ל-REJECT (מנות ובתים), הבתים, ומתי נראה
+  לראשונה ולאחרונה.
+- **פורטים רגישים תחילה** — גישה מרחוק (SSH,‏ RDP,‏ VNC,‏ WinRM,‏ Telnet), שיתוף קבצים של Windows, מסדי נתונים,
+  מטמונים, מנועי חיפוש וממשק Docker — מסומנים בסימן ובמילה. הרשימה היא הגדרה (פורטים רגישים).
+- **מי דפק בדלת:** כל שורה נפתחת למקורות הציבוריים המובילים שלה („ועוד 12”; כמה מוצגים — הגדרה).
+- **פתיחה בחיפוש** מכניסה את הסינון המדויק של השורה לסרגל החיפוש עם אותו טווח זמן, כך שטבלת הרשומות מציגה בדיוק את
+  הרשומות שנספרו בשורה; **שמירת סינון** שומרת אותו בסינונים השמורים שלך. **ייצוא ל-CSV** כמו בכל מקום (ישיר או
+  ייצוא ברקע).
+- „ציבורי” פירושו: לא טווח פרטי (10/8,‏ 172.16/12,‏ 192.168/16,‏ CGNAT 100.64/10, כתובות IPv6 מקומיות ייחודיות), לא
+  link-local,‏ loopback,‏ multicast או כתובת לא מוגדרת, ולא בתוך **גושי ה-CIDR בעלי השם** שלך (באותו כרטיס הגדרות).
+- **מה היא לא יכולה לספר:** צד הענן בלבד; יומן זרימה מראה ניסיונות התחברות, לא אם שירות נוצל; שמות דורשים את מלאי
+  AWS. תעבורה דרך מאזן עומסים עשויה להציג את כתובת המאזן.
+- גם רשומות ש-AWS מסר באיחור נספרות: אלה ניסיונות התחברות אמיתיים.
+- כשאף מקור אינו שומר רשומות, הלשונית אומרת זאת ומסבירה איך להפעיל את השמירה. כל עוד ההגדרה כבויה, הלשונית אינה
+  מוצגת והדף וה-API שלו בדיוק כמו קודם.

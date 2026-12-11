@@ -6170,7 +6170,8 @@ and the level-3 map **drawing** (flow-only grouping is offered as table grouping
 (device + cloud) totals.
 **[1.10.0 search]** the owner's later scope brought `tcp-flags` (record store, search field and SYN without
 SYN-ACK) into 1.10.0 (§ 15.2.21); still out: internet exposure, NAT egress, assistant tools, the SG / NACL evaluator,
-automatic alerting.
+automatic alerting. (Later owner items brought the assistant tools, § 15.2.35, and internet exposure, § 15.2.36,
+into 1.10.0.)
 
 #### 15.2.19 Open questions (owner) and the recommendation built into this design
 1. **Migration number.** The infra plan (`docs/dev/aws-inventory-1.10.md`, M5) names *its* migration `0045`; this
@@ -6306,7 +6307,8 @@ Decisions (each detailed below):
 - **No secrets** anywhere: records hold addresses, ports, counts and AWS ids only; responses and CSV carry the source
   **name** (never bucket, prefix, log group, connection or access).
 - Not in this release (scope doc): internet exposure, NAT egress, assistant tools, the SG / NACL "what blocked"
-  evaluator, automatic alerting. Nothing here prepares them beyond the shared search layer.
+  evaluator, automatic alerting. Nothing here prepares them beyond the shared search layer. (Later owner items:
+  assistant tools § 15.2.35, internet exposure § 15.2.36.)
 
 #### 15.2.22 Record store: layout, modes, retention, size
 **Table** `aws_flow_records` (DDL: data-model § `aws_flow_records`): `id` (bigint from the sequence
@@ -7103,6 +7105,102 @@ the order of every earlier tool is unchanged). They call the Flows page's own fu
   walkthrough through the rr tool, SYN without SYN-ACK, the device scope, the filter check's error positions and
   candidates, the guard's timeout and busy, the no-secret scan, untrusted fields, labels); `test_3b_tools`' broad
   no-secret test runs the three; the agent tests count 34 tools.
+
+#### 15.2.36 [1.10.0 search, exposure] Internet exposure (owner's last 1.10.0 item)
+<a id="aws-flow-exposure-1-10"></a>
+
+An **Internet exposure** tab in Flows › AWS: which ENIs public addresses reached, on which protocol and port, over the
+page's range — from the record store (§ 15.2.22), never from AWS. API: [api.md § Internet exposure](api.md#aws-flow-exposure-1-10);
+data model: [data-model.md § Internet exposure](data-model.md#aws-flow-exposure-1-10). **No migration.**
+
+**Toggle `flows_exposure_enabled`, OFF by default** (an AWS flow-log setting, `netmon.aws.flowlogs.settings`;
+Settings › AWS › VPC Flow Logs › Limits, group "Internet exposure", with its (i) help and reason), the pattern of
+`flows_device_search_enabled` (§ 15.2.34): while it is OFF `GET /api/flows/cloud/exposure`, `exposure.csv` and the kind
+`export.flow_exposure_csv` answer `409 feature_disabled` with `details: [{"feature": "aws_flow_logs", "setting":
+"flows_exposure_enabled"}]` (after the router's `aws_flow_logs` gate), `/api/settings/public` is byte-identical (it
+carries `flows_exposure: true` only while the setting **and** `aws_flow_logs` are ON), and the page renders no tab and
+makes no `/exposure` request (`tab=exposure` in a URL falls back to the Top tab).
+
+**Basis** (module `flowlogs/exposure.py`):
+- **Records**: data records (`log_status = 0`) inside `[max(since, now − retention), until)` by `start_ts` (the
+  search's clip, `records_since` / `clipped` reported as there), through `search.guard` (READ ONLY, local statement
+  timeout, the shared semaphore; `503 search_timeout` / `search_busy`). The row cap is `aws_flowlogs_search_page_max`
+  (`truncated: true` beyond it).
+- **Inbound** = `direction = in`: the record's local side is the ENI's address — AWS's `flow-direction = ingress` when
+  the format has it, else the destination is one of the ENI's learned addresses; this is the rule the record store
+  applied at ingest (`normalize.direction`) and requests vs replies pairs by (§ 15.2.28). Each flow counts once: every
+  row is the ingress copy at its target ENI, and a twin (both ends ENIs of one VPC) is the egress copy at the other
+  ENI, which is not inbound. **Contract note:** the approved text says "counted rows (twins excluded)"; filtering on
+  `counted` as well would also drop `too_old` rows (late but real attempts) and cannot be expressed in the search
+  language, which would break the exact `search_q` round trip below. The direction rule already excludes twins, so
+  `counted` is not used. (Coordinator: accepted, on condition that the page says so: the limits line states
+  that records AWS delivered late are counted too, as real connection attempts.)
+- **Public source** = not in `query.PRIVATE_NETS` (RFC 1918, CGNAT `100.64.0.0/10`, ULA `fc00::/7`: the ranges the
+  AWS flow-log views already treat as private), not link-local (`169.254.0.0/16`, `fe80::/10`), loopback
+  (`127.0.0.0/8`, `::1`), multicast (`224.0.0.0/4`, `ff00::/8`) or unspecified (`0.0.0.0`, `::`), and not inside the
+  customer's named blocks `aws_flowlogs_cidr_blocks` (the internal ranges of the AWS flow-log views; blocks already
+  covered by the ranges above are left out: same meaning, shorter filter). The source is the record's `src_ip`;
+  traffic through a load balancer shows the balancer's private address (not public) unless the client address is the
+  record's source — a known limit, stated in the help.
+- **One expression.** The query is compiled by `filtersql` from the search language: the base
+  `direction = in AND NOT src_ip IN (<non-public ranges>)` (chunks of `aws_flowlogs_filter_max_in_values`), `AND action
+  = ACCEPT|REJECT` for the `action` parameter, `AND (<filter>)` for the optional extra narrowing (parsed and resolved
+  as the search does, so its errors carry positions in the caller's text). Records join their ENI through
+  `flow_exporters.cloud_key` + `if_index` (`aws_flow_interfaces`, `UNIQUE (cloud_key, if_index)`), the same pairs
+  `eni = <id>` resolves to. Grouped per (ENI, protocol, destination port) in SQL: distinct public sources, records,
+  packets, bytes, ACCEPT / REJECT packets and bytes, first / last seen; a second statement in the same guard ranks the
+  sources of the page's rows (`row_number()` by packets, bytes, address) and keeps the top
+  `aws_flowlogs_exposure_top_sources` (`more_sources` = the rest, never cut silently; `action_mix` accept / reject /
+  mixed per source).
+- **Order**: sensitive first (TCP / UDP / SCTP and a port of `aws_flowlogs_exposure_sensitive_ports`), then distinct
+  public sources desc, then bytes desc, then ENI, protocol, port (a total order: the CSV pages on it with a keyset).
+- **`search_q`** per row = `eni = <id> AND protocol = <name> AND dst_port = <port> AND <base>[ AND (<filter>)]` — the
+  row's group of the very expression the answer was computed from, so the records search with it and the same
+  `since` / `until` returns exactly the row's records (count, packets, bytes; tested). `null` with
+  `search_q_reason` when the ENI id is not id-shaped or the text passes a filter limit of the search (it is parsed
+  with the user limits before it is offered).
+- **Names**: the target's instance / subnet / VPC from `aws_flow_interfaces` (newest row of the ENI) and the
+  inventory (`resolve_enis`), the name from `netmon.cloud.lookup` (`names`: the instance's, else the ENI's) under
+  `aws_flowlogs_lookup_timeout_ms`; listed in `untrusted_fields` (AWS Name tags are written by others; the UI renders
+  them as text, the CSV applies the formula guard).
+- **No stored records**: `reason: "no_records_stored"` when no source stores records now nor stored any inside the
+  retention (no query runs); the page says to turn on "Store records for search" for a source.
+- **No secrets**: ENI / instance / subnet / VPC ids, addresses, ports and counts; the source by name (`sources`); never
+  a bucket, prefix, log group, ARN or connection field.
+
+**CSV**: direct `GET /api/flows/cloud/exposure.csv` (≤ `aws_flowlogs_export_direct_max_rows`, `X-Netmon-Truncated`)
+and the operation kind `export.flow_exposure_csv` (≤ `aws_flowlogs_export_max_rows`): one generator
+(`exposure.csv_chunks`) pages of 1000 rows in the answer's order (keyset on the order key, each page under the guard;
+cancel between pages), so the background file is the direct download's bytes. Audited `flow_exposure.export`
+(request and row count only).
+
+**Frontend** (`components/flows/FlowExposure.tsx`; `CLOUD_TABS_EXPOSURE` in `CloudFlows.tsx`; `useFlowsExposure()` in
+`hooks/features.tsx`): the tab after "Top lists" with the page's range control; the limits line ("cloud side only; a
+flow log shows connection attempts, not whether a service was exploited; names need the inventory", then "records AWS
+delivered late are counted too: they are real connection attempts"), HelpTips
+(`help.flowsExposure.{title,public,sensitive,search}`); the Action switch; Export CSV (direct / background by the
+estimate). Each row: the sensitive mark (alert glyph + the word, never colour alone), target (name + ENI, `bdi`),
+`port/protocol`, distinct public sources, ACCEPT / REJECT packets and bytes, bytes, first – last seen, and an
+expandable list of the top sources with "and K more". **Open in search** sets `q = search_q`, `action = all`,
+`range = custom` with the answer's exact `since` / `until` (the same window, so the records table shows exactly the
+row's records) and switches to the Top tab; **Save filter** opens the saved-filters dialog with that expression (cloud
+scope; its name / 1000-character / 32 KiB rules). Empty states: no stored records (with the link to Settings › AWS and
+how to turn storage on) and nothing public in the range; the clipped range and a truncated answer are stated.
+Settings › AWS › VPC Flow Logs › Limits gains the group "Internet exposure": the toggle, the sensitive ports (comma
+separated, validated) and the top-sources number. i18n `awsFlow.exposure.*`, `flows.tab.exposure` (he / en).
+
+**Simulator**: `build.SCENARIO_DEFAULTS["public_inbound"]` / `build.public_inbound(...)` (control: `"scenarios":
+[{"name": "public_inbound", …}]`): per minute, TCP 3389 SYNs from 3 public sources (one accepted, one rejected, one
+alternating), from a private and a CGNAT source, SYN-ACK replies to the accepted ones; TCP 443 from 4 public sources.
+The `expect` block lists the two rows (3389 sensitive first although it has fewer sources).
+
+**Tests**: `backend/tests/test_flowlogs_exposure.py` (public rule incl. the customer's blocks, CGNAT and IPv6; base
+expression and chunks; direction; order; top sources and `more_sources`; action and extra filter; the `search_q`
+round trip; reason / clipping; guard timeout and busy; read-only; OFF = `409` and byte-identical public settings;
+settings validation; no secret; CSV direct = background, truncation, cancel); the ops registry pins
+(`test_ops_service`, `test_ops_api`, the api.md Kinds row); `test_infra_off` lists the keys at their OFF values.
+Frontend `pages/FlowsPage.exposure.test.tsx` (OFF: no tab and no `/exposure` request; rows, the sensitive mark,
+top sources, Open in search, Save filter, empty states, truncation, Hebrew).
 
 ## 20. Release 1.10.0: poll robustness (owner item ש7)
 <a id="poll-robustness-1-10"></a>

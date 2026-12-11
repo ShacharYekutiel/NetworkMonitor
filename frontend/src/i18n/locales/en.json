@@ -3176,7 +3176,8 @@
       "top": "Top lists",
       "interfaces": "Interfaces",
       "exporters": "Exporters",
-      "status": "Status"
+      "status": "Status",
+      "exposure": "Internet exposure"
     },
     "receiver": {
       "netflow": "NetFlow",
@@ -6197,7 +6198,8 @@
       "exportAssistant": "Assistant table export",
       "unknown": "Operation",
       "exportFlowRecords": "Flow records export",
-      "exportFlowConversations": "Flow conversations export"
+      "exportFlowConversations": "Flow conversations export",
+      "exportFlowExposure": "Internet exposure export"
     },
     "target": {
       "moveTo": "To {{name}}",
@@ -6371,7 +6373,8 @@
       "export-ports-csv": "Ports export",
       "export-assistant-table": "Assistant table export",
       "export-flow-records-csv": "Flow records export",
-      "export-flow-conversations-csv": "Flow conversations export"
+      "export-flow-conversations-csv": "Flow conversations export",
+      "export-flow-exposure-csv": "Internet exposure export"
     },
     "walkDraft": "Draft a template from this walk",
     "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept).",
@@ -7155,12 +7158,19 @@
       "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates.",
       "group": {
         "store": "Record store for search",
-        "search": "Search"
+        "search": "Search",
+        "exposure": "Internet exposure"
       },
       "groupIntro": {
         "store": "Applies to the sources with \"Store records for search\" on. How long records are kept, how many a source may store a day, and how the database keeps them; the summaries keep their own retention.",
-        "search": "Every search runs on the local record store with a time limit and a cap on queries at once; the filter language and the CSV exports have their own limits."
-      }
+        "search": "Every search runs on the local record store with a time limit and a cap on queries at once; the filter language and the CSV exports have their own limits.",
+        "exposure": "Flows › AWS can list the ENIs that public addresses reached and on which port, from the stored records. Off by default."
+      },
+      "exposureOn": "Show the Internet exposure view",
+      "exposureOnHint": "Adds the Internet exposure tab to Flows › AWS. It reads only the stored records; nothing is asked of AWS.",
+      "exposurePorts": "Sensitive ports",
+      "exposurePortsHint": "Rows on these ports (TCP, UDP, SCTP) are marked sensitive and listed first. Separate them with commas.",
+      "exposurePortsInvalid": "Each value must be a port 1–65535, without repeats, at most {{max}} ports."
     },
     "limit": {
       "aws_flowlogs_poll_s": {
@@ -7326,6 +7336,10 @@
       "aws_flowlogs_export_max_rows": {
         "label": "Background CSV rows (max)",
         "reason": "Rows of one background CSV (disk; the export space limits also apply)."
+      },
+      "aws_flowlogs_exposure_top_sources": {
+        "label": "Top sources per exposure row",
+        "reason": "Public source addresses listed per row; the rest are counted as \"and K more\", never dropped silently."
       }
     },
     "page": {
@@ -7679,6 +7693,38 @@
       "allOk": "Every window with requests was answered (at least {{pct}}%).",
       "chartLabel": "{{req}} and {{rep}} per time window; red: unanswered, hatched: missing data",
       "hint": "Requests vs replies: narrow the filter to one port (e.g. port = 3343) or one conversation (two addresses, or an address and an instance) to see them."
+    },
+    "exposure": {
+      "title": "Internet exposure",
+      "limits": "Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory. Records AWS delivered late are counted too: they are real connection attempts.",
+      "legendPublic": "Public sources",
+      "legendSensitive": "Sensitive ports first",
+      "legendSearch": "Exact search filter",
+      "sensitive": "Sensitive",
+      "col": {
+        "sources": "Public sources",
+        "bytes": "Bytes",
+        "seen": "First – last seen"
+      },
+      "packets": "{{n}} packets",
+      "topSources": "Top sources ({{n}})",
+      "more": "and {{n}} more",
+      "mix": {
+        "accept": "ACCEPT",
+        "reject": "REJECT",
+        "mixed": "ACCEPT and REJECT",
+        "none": "No action"
+      },
+      "openInSearch": "Open in search",
+      "noSearchQ": "This row cannot be opened as a search ({{reason}}).",
+      "clipped": "Records are kept {{h}} hours: the range is counted from {{time}}.",
+      "noStoreTitle": "No flow-log records are stored",
+      "noStore": "Internet exposure is counted from stored flow-log records. Turn on \"Store records for search\" for a flow-log source in Settings › AWS › VPC Flow Logs, then wait for its next poll.",
+      "noStoreLink": "Open Settings › AWS",
+      "noneTitle": "Nothing public in this range",
+      "none": "No stored inbound record from a public address in the selected range.",
+      "truncatedTitle": "Not every row is shown",
+      "truncated": "Showing the first {{n}} rows ({{setting}}). Narrow the range or the action, or raise the setting."
     }
   },
   "awsInventory": {

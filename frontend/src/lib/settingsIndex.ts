@@ -813,6 +813,19 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         terms: ['cidr', 'prefix'],
         anchor: 'flowlog-limits',
       },
+      // [1.10.0 search, exposure] the Internet exposure view's toggle and sensitive ports
+      {
+        labelKey: 'awsFlow.limits.exposureOn',
+        hintKey: 'awsFlow.limits.exposureOnHint',
+        terms: ['exposure', 'internet', 'public', 'flows_exposure_enabled'],
+        anchor: 'flowlog-limits',
+      },
+      {
+        labelKey: 'awsFlow.limits.exposurePorts',
+        hintKey: 'awsFlow.limits.exposurePortsHint',
+        terms: ['sensitive', 'ports', 'aws_flowlogs_exposure_sensitive_ports'],
+        anchor: 'flowlog-limits',
+      },
       ...allFlowLogLimits().map(({ key: k }) => ({
         labelKey: `awsFlow.limit.${k}.label`,
         hintKey: `awsFlow.limit.${k}.reason`,

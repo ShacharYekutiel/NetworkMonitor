@@ -369,6 +369,7 @@ async def limits(request: Request, user: Viewer, rt: RT, session: DB) -> dict:
                 "export.assistant_table": v["assistant_export_direct_max_rows"],
                 "export.flow_records_csv": v["aws_flowlogs_export_direct_max_rows"],
                 "export.flow_conversations_csv": v["aws_flowlogs_export_direct_max_rows"],
+                "export.flow_exposure_csv": v["aws_flowlogs_export_direct_max_rows"],
             },
             "direct_max_devices": {"export.config_zip": v["config_export_direct_max_devices"]},
             "retention_hours": v["exports_retention_hours"],

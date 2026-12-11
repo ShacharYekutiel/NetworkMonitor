@@ -52,7 +52,8 @@ export type OperationKind =
   | 'export.ports_csv'
   | 'export.assistant_table'
   | 'export.flow_records_csv'
-  | 'export.flow_conversations_csv';
+  | 'export.flow_conversations_csv'
+  | 'export.flow_exposure_csv';
 
 export const OPERATION_KINDS: readonly OperationKind[] = [
   'discovery.scan',
@@ -82,6 +83,7 @@ export const OPERATION_KINDS: readonly OperationKind[] = [
   'export.assistant_table',
   'export.flow_records_csv',
   'export.flow_conversations_csv',
+  'export.flow_exposure_csv',
 ];
 
 /** The kinds started with `POST /api/operations` (api.md § Starting). */
@@ -101,7 +103,8 @@ export type StartableKind =
   | 'export.ports_csv'
   | 'export.assistant_table'
   | 'export.flow_records_csv'
-  | 'export.flow_conversations_csv';
+  | 'export.flow_conversations_csv'
+  | 'export.flow_exposure_csv';
 
 export type ExportKind =
   | 'export.audit_csv'
@@ -109,7 +112,8 @@ export type ExportKind =
   | 'export.ports_csv'
   | 'export.assistant_table'
   | 'export.flow_records_csv'
-  | 'export.flow_conversations_csv';
+  | 'export.flow_conversations_csv'
+  | 'export.flow_exposure_csv';
 
 export type OperationUnit =
   'hosts' | 'devices' | 'sensors' | 'items' | 'rules' | 'rows' | 'subtrees';

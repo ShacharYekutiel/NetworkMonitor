@@ -396,11 +396,38 @@ export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
   { key: 'aws_flowlogs_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
 ];
 
+/** [1.10.0 search, exposure] The Internet exposure view's numeric key (the toggle and the
+ * sensitive ports are in the same group of the form). */
+export const FLOWLOG_EXPOSURE_LIMITS: FlowLogLimitDef[] = [
+  { key: 'aws_flowlogs_exposure_top_sources', min: 1, max: 50, def: 5 },
+];
+/** data-model "[exposure] Settings keys": the default sensitive ports */
+export const EXPOSURE_SENSITIVE_PORTS = [
+  22, 23, 135, 139, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 5985, 5986, 6379, 9200, 11211,
+  27017,
+];
+export const EXPOSURE_PORTS_MAX = 1024;
+
+/** The sensitive ports typed as text ("22, 3389 …"): the list, or null when one is not a port
+ * (1–65535), repeats, or there are too many. */
+export function parsePortList(text: string): number[] | null {
+  const parts = text.split(/[\s,]+/).filter(Boolean);
+  const out: number[] = [];
+  for (const p of parts) {
+    if (!/^\d{1,5}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 1 || n > 65535 || out.includes(n)) return null;
+    out.push(n);
+  }
+  return out.length <= EXPOSURE_PORTS_MAX ? out : null;
+}
+
 /** The groups of the Limits section, in order (`awsFlow.limits.group.<id>` titles). */
 export const FLOWLOG_LIMIT_GROUPS: { id: string; defs: FlowLogLimitDef[] }[] = [
   { id: 'ingest', defs: FLOWLOG_LIMITS },
   { id: 'store', defs: FLOWLOG_STORE_LIMITS },
   { id: 'search', defs: FLOWLOG_SEARCH_LIMITS },
+  { id: 'exposure', defs: FLOWLOG_EXPOSURE_LIMITS },
 ];
 
 /** Every numeric flow-log limit (all groups). */

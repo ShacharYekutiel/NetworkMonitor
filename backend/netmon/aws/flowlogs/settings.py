@@ -248,20 +248,51 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         100_000,
         "buckets of one requests-vs-replies chart (the bucket grows with the range)",
     ),
+    # [1.10.0 search, exposure] Internet exposure (architecture § 15.2.36)
+    "aws_flowlogs_exposure_top_sources": (
+        5,
+        1,
+        50,
+        'public source addresses listed per exposure row (the rest are counted as "and K '
+        'more", never dropped silently); each is a row of the answer and the CSV',
+    ),
 }
 RAW_KEYS = tuple(k for k in LIMITS if k.startswith("aws_flowlogs_raw_"))
 MAX_CIDR_BLOCKS = 1000
+# [1.10.0 search, exposure] the ports whose public exposure is listed first (remote shells and
+# desktops, file sharing, databases, caches, search engines, container APIs: services that
+# should not answer the Internet)
+EXPOSURE_SENSITIVE_PORTS = [
+    22, 23, 135, 139, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 5985, 5986, 6379, 9200,
+    11211, 27017,
+]  # fmt: skip
+MAX_SENSITIVE_PORTS = 1024
+# the reasons of the keys outside LIMITS (data-model "[exposure] Settings keys")
+EXTRA_REASONS = {
+    "flows_exposure_enabled": (
+        "the Internet exposure view of Flows > AWS (which ENIs public addresses reach, on which "
+        "port); OFF by default: new features are opt-in, and with it OFF every screen and API "
+        "stays as before"
+    ),
+    "aws_flowlogs_exposure_sensitive_ports": (
+        "rows on these ports (TCP / UDP / SCTP) are marked sensitive and listed first: remote "
+        "administration, file sharing and databases should not be reachable from the Internet"
+    ),
+}
 
 DEFAULTS: dict[str, Any] = {
     "aws_flowlogs_require_test": True,
     **{k: v[0] for k, v in LIMITS.items()},
     "aws_flowlogs_cidr_blocks": [],
+    # [1.10.0 search, exposure] the view's toggle (OFF by default) and its sensitive ports
+    "flows_exposure_enabled": False,
+    "aws_flowlogs_exposure_sensitive_ports": list(EXPOSURE_SENSITIVE_PORTS),
 }
 KEYS = tuple(DEFAULTS)
 
 
 def reason(key: str) -> str:
-    return LIMITS[key][3] if key in LIMITS else ""
+    return LIMITS[key][3] if key in LIMITS else EXTRA_REASONS.get(key, "")
 
 
 class CidrBlock(BaseModel):
@@ -350,6 +381,26 @@ class FlowLogSettingsMixin(BaseModel):
     aws_flowlogs_cidr_blocks: list[CidrBlock] | None = Field(
         default=None, max_length=MAX_CIDR_BLOCKS
     )
+    # [1.10.0 search, exposure]
+    flows_exposure_enabled: bool | None = None
+    aws_flowlogs_exposure_sensitive_ports: list[int] | None = Field(
+        default=None, max_length=MAX_SENSITIVE_PORTS
+    )
+    aws_flowlogs_exposure_top_sources: int | None = _bounded("aws_flowlogs_exposure_top_sources")
+
+    @field_validator("aws_flowlogs_exposure_sensitive_ports")
+    @classmethod
+    def _ports(cls, v: list[int] | None) -> list[int] | None:
+        if v is None:
+            return v
+        seen: set[int] = set()
+        for p in v:
+            if not 1 <= p <= 65535:
+                raise ValueError(f"port {p} is not 1-65535")
+            if p in seen:
+                raise ValueError(f"duplicate port {p}")
+            seen.add(p)
+        return v
 
     @model_validator(mode="after")
     def _unique_cidrs(self) -> FlowLogSettingsMixin:
