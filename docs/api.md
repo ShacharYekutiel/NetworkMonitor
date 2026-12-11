@@ -5538,6 +5538,7 @@ dialog that started it, while it is open).
 | `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
 | `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
 | `export.flow_records_csv` | `POST /api/operations` | `filter`, `since`, `until`, `action`, `symmetric` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `aws_flow_logs` | none (like `export.audit_csv`: the finish toast with Download also shows on `/flows`) |
+| `export.flow_conversations_csv` | `POST /api/operations` | `filter`, `since`, `until`, `exporter_id` | null | rows / none | `rows`, `truncated` (0/1) | file | yes (between pages) | no | **any role**, `flows` + setting `flows_device_search_enabled` | none (the finish toast with Download also shows on `/flows`) |
 
 The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
 `operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
@@ -8350,7 +8351,8 @@ type NamedRef = { kind: "instance" | "eni" | "subnet" | "vpc" | "account" | "reg
   subnet_id: string | null; detail: string | null };          // detail e.g. "10.0.1.10 · subnet web-a · eu-west-1"
 type FilterError = {
   code: "syntax" | "unknown_field" | "bad_value" | "unknown_name" | "ambiguous_name" | "too_many_matches"
-      | "lookup_timeout" | "too_long" | "too_many_terms" | "too_deep" | "too_many_values";
+      | "lookup_timeout" | "too_long" | "too_many_terms" | "too_deep" | "too_many_values"
+      | "field_unavailable";       // [1.10.0 search, on-prem] a field the scope does not keep (device scope)
   message: string;                 // English; the UI shows awsFlow.filter.err.<code> with the fields below
   start: number; end: number;      // [start, end) in Unicode code points of `filter`
   field: FilterField | null; expected: string[] | null; suggestion: string | null;
@@ -8366,7 +8368,7 @@ type FilterInfo = {
   coarse: { account_id?: string; region?: string; vpc_id?: string; subnet_id?: string; eni_id?: string;
             source_id?: number; action?: "accept" | "reject" } | null;   // non-null → served from the summaries
   rr: { eligible: boolean; kind: "port" | "conversation" | null; port: number | null; protocol: number | null;
-        reason: "not_narrow" | null };
+        reason: "not_narrow" | "scope" | null };   // "scope": the device scope (no requests vs replies)
   warnings: { code: "no_data" | "field_absent"; field: FilterField; start: number; end: number; message: string }[];
   resolved: { start: number; end: number; field: FilterField; value: string; ids: string[]; label: string | null }[] };
 type FlowRecordsSource = { id: number; name: string; raw_store: boolean;
@@ -8475,7 +8477,8 @@ reach `parse`). `GET /api/flows/cloud/status` `sources[]` gains `raw_store` (vie
 
 **Settings:** the `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_suggest_*`, `…_rr_*`, `…_export_*`,
 `…_test_estimate_pages` keys of data-model § [search] Settings keys (admin, `422` outside the range).
-**Preferences:** `flows_saved_filters: {name, expr}[]` (≤ 25; data-model). **Audit:** `aws_flowlog_source.raw_store_on|
+**Preferences:** `flows_saved_filters: {name, expr, scope?}[]` (≤ 25; data-model; `scope` added by the on-prem
+search below). **Audit:** `aws_flowlog_source.raw_store_on|
 raw_store_off`, `flow_records.export`.
 
 **URL of the Flows page** (frontend contract, shareable): `/flows?scope=cloud&q=<filter>&range=15m|1h|6h|24h|7d|31d|custom&since=<ISO>&until=<ISO>&action=accept|reject|all&sym=1&rr=in|out&tab=top`
@@ -8548,6 +8551,114 @@ Example `GET /api/flows/cloud/suggest?q=web` →
 ```
 A chosen item becomes the chip `instance = i-0aaaaaaaaaaaaaaa1` shown as "web-1" (ids are unambiguous; the typed text
 `instance = web-1` works as well).
+
+## [1.10.0 search] On-prem flows (device scope): search over the conversation summaries
+<a id="device-flow-search-1-10"></a>
+
+Design: [architecture § 15.2.34](architecture.md#device-flow-search-1-10). Data model:
+[data-model.md § 1.10.0 search, on-prem](data-model.md#device-flow-search-1-10). The device scope (NetFlow v5 / v9,
+IPFIX, sFlow; feature **`flows`**, else `409 feature_disabled`) gets — **only while the setting
+`flows_device_search_enabled` is ON (default OFF)** — the search of § 1.10.0 search: the same language,
+`FilterError` / `FilterInfo` shapes, guard (`503 search_timeout` / `search_busy`, the `aws_flowlogs_search_*` settings)
+and URL, over the data the collector already keeps — the per-minute conversation summaries `flow_conv_1m` (top
+`flow_top_conversations` per exporter and minute plus one "other" row; the client port stored as 0; kept
+`flow_raw_retention_hours`). Reads are **viewer** (API tokens allowed). Everything is **additive**: with no `filter`,
+or an empty / blank one, every device-scope answer is byte for byte the answer without it.
+
+**While `flows_device_search_enabled` is OFF (the default) the device scope is exactly 1.9:** `filter` (an empty one
+too) on `/api/flows/top/*`, `/series` and `/interfaces` → `422 validation_error` `loc ["query","filter"]` "cloud filters
+need scope=cloud"; every `/api/flows/device/*` endpoint and the kind `export.flow_conversations_csv` →
+`409 feature_disabled` with `details: [{"feature": "flows", "setting": "flows_device_search_enabled"}]` (message "The
+search for on-prem flows is turned off (flows_device_search_enabled)"); `GET /api/settings/public` unchanged — it
+gains `"flows_device_search": true` only while the toggle is ON (and `flows` is ON). Everything below describes the
+toggle ON.
+
+**Device fields** (aliases in parentheses; keywords, operators, quoting, ranges, CIDR and limits as the AWS scope):
+
+| Field | Values | Matches |
+|---|---|---|
+| `src_ip` (`srcaddr`), `dst_ip` (`dstaddr`), `ip` | IPv4 / IPv6 address or CIDR | the conversation's addresses |
+| `src_port` (`srcport`), `dst_port` (`dstport`), `port` | 0–65535 or `a-b` | the kept port: the service port (the client side is 0) |
+| `protocol` | number or `tcp`, `udp`, `icmp`, … (the AWS table) | the IP protocol |
+| `exporter` (`device`) | an exporter address (exact) or a device name (exact case first, else case-insensitive) | the exporters of that address / device |
+| `in_if` (`input`, `ingress_if`), `out_if` (`output`, `egress_if`), `interface` (`if`: either) | an ifIndex number, or an ifName / ifAlias of an exporter's device (`switch_ports.name` / `alias`, else the `snmp_interface` sensor's `if_name`; exact case first) | `(exporter, ifIndex)` pairs; a name on several devices matches each (add `exporter = …`) |
+
+`tcp_flags`, `direction`, `flow_direction`, `action` and the AWS fields (`instance`, `eni`, `subnet`, `vpc`, `account`,
+`region`, `source` and their aliases) → `422 filter_invalid` with `code: "field_unavailable"` (the message says why:
+not kept by the summaries / an AWS field). Name errors: `unknown_name` (no device / address / interface),
+`ambiguous_name` (device names differing only in case; `candidates[]` = `{kind: "exporter", id: <address>, name}`),
+`too_many_matches` (`aws_flowlogs_filter_max_expansion`). A device without exporter / an address without data →
+`warnings[]` `no_data` (matches nothing). `FilterInfo.coarse` = `{"exporter_id": n}` when the filter is exactly one
+`exporter = …` naming one exporter, else `null` (`{}` for the empty filter); `FilterInfo.rr` =
+`{"eligible": false, …, "reason": "scope"}`.
+
+### [on-prem search] Existing endpoints, changed (additive)
+`GET /api/flows/top/talkers`, `/top/applications`, `/top/conversations`, `/series` with `scope=device` (the default)
+accept **`filter`** while the toggle is ON (OFF, and before: `422 validation_error` "cloud filters need scope=cloud"):
+- missing, `""` or blank → today's answer, byte for byte;
+- coarse (`exporter = X`, one exporter, and no `exporter_id` / `device_id` parameter) → today's answer with
+  `exporter_id` = that exporter, plus `filter: FilterInfo` (all of today's ranges and rollups);
+- otherwise → from the conversation summaries: the range rules of the endpoint as today (31 days; conversations 24 h),
+  then clipped to `[now − flow_raw_retention_hours, until)`; the request's `exporter_id` / `device_id` are ANDed with
+  the expression; the answer keeps today's shape with `source: "conversations"` plus
+  `records_since` (ISO, the clipped start), `clipped` (bool), `retention_h`, `top_conversations` (the setting),
+  `unsearched_bytes` (the "other" rows' bytes of the window: no filter can reach them) and `filter: FilterInfo`.
+  Sums: talkers / applications / conversations as today's interface-level answers (`src_port + dst_port` is the
+  application port; `side=both` counts each conversation as source and destination); `other_bytes` = filtered
+  total − shown items. Series: `split=none` only (else `422`, `loc ["query","split"]`), one series
+  `{"key": "total", "label": "total", "direction": <direction or "in">}` on today's buckets of the requested range.
+- `if_index` together with a non-empty `filter` → `422 validation_error` `loc ["query","filter"]` (use
+  `in_if` / `out_if` / `interface`). `/api/flows/interfaces` still refuses `filter` (`422`).
+
+### [on-prem search] New endpoints (viewer; feature `flows`)
+| Endpoint | Parameters | Answer |
+|---|---|---|
+| `GET /api/flows/device/filter` | `filter` | `FilterInfo` or `422 filter_invalid` (no flow query) |
+| `GET /api/flows/device/records` | `filter`, `since`, `until` **required**, `exporter_id`, `device_id`, `order` (`desc` / `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor` (≤ 512) | `DeviceFlowRecordPage` |
+| `GET /api/flows/device/records.csv` | as records without `order` / `limit` / `cursor` (oldest first) | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="flow-conversations-<since>-<until>.csv"` (UTC `YYYYMMDDTHHMMZ`); ≤ `aws_flowlogs_export_direct_max_rows` rows, beyond → the first N and `X-Netmon-Truncated: true`; audited `flow_conversations.export` (`direct`) |
+| `GET /api/flows/device/suggest` | `field` = `any` (default) \| `fields` \| `src_ip` \| `dst_ip` \| `ip` \| `src_port` \| `dst_port` \| `port` \| `protocol` \| `exporter` \| `in_if` \| `out_if` \| `interface`; `q` (≤ 128); `limit` 1–100 | `FlowSuggest` (`names: "inventory"`): `any` → exporters (device names / addresses) and interface names; `interface` / `in_if` / `out_if` / `any` offer exactly the names a filter accepts (ifName and ifAlias of `switch_ports`, and the `snmp_interface` sensors' `if_name`; one source shared with name resolution), each name once; addresses / ports → the busiest of the conversations in the last `aws_flowlogs_suggest_window_min` (under the suggest timeout; `truncated: true` on a timeout) |
+| `GET /api/flows/device/records/status` | — | `{retention_h, boundary, top_conversations, rollup}` |
+
+```ts
+type DeviceFlowRecord = {            // one exporter, one minute, one conversation of the summaries
+  id: string; time: string;          // the minute (UTC)
+  exporter_id: number; exporter_address: string | null; device_id: number | null; device_name: string | null;
+  in_if: number; in_if_name: string; out_if: number; out_if_name: string;   // names: inventory, else "ifIndex N"
+  src_ip: string; src_name: string | null; src_port: number;                // *_name: reverse-DNS cache only
+  dst_ip: string; dst_name: string | null; dst_port: number;                // the non-service port is 0
+  protocol: number; protocol_name: string | null; service: string | null;   // service: the flows service map
+  packets: number; bytes: number; flows: number };
+type DeviceFlowRecordPage = { since: string; until: string; records_since: string; clipped: boolean;
+  retention_h: number; top_conversations: number; unsearched_bytes: number; source: "conversations";
+  order: "desc" | "asc"; items: DeviceFlowRecord[]; next_cursor: string | null; has_more: boolean;
+  filter: FilterInfo };
+```
+Keyset paging on the row key `(time, exporter_id, in_if, out_if, src_ip, dst_ip, protocol, src_port, dst_port)`; the
+cursor is opaque (base64url JSON `{k, o, h}`, `h` = SHA-256 prefix of the canonical filter, range, exporters, order); a
+cursor of another query → `422 validation_error` `loc ["query","cursor"]`. No total count. CSV columns: `time,
+exporter, device, in_if, in_if_name, out_if, out_if_name, src_ip, src_name, src_port, dst_ip, dst_name, dst_port,
+protocol, service, packets, bytes, flows` (BOM, formula guard and quoting of the existing exports).
+
+**Background export:** operation kind **`export.flow_conversations_csv`** (any role, feature `flows`, slot `exports`;
+params whitelist `filter`, `since`, `until`, `exporter_id`; counters `rows`, `truncated`; ≤
+`aws_flowlogs_export_max_rows`, the last line `# truncated: more than N rows (aws_flowlogs_export_max_rows)` when cut;
+the same bytes and name as the direct file; estimate `{rows, direct_max, direct}`). `GET /api/operations/limits`
+`exports.direct_max_rows` gains `"export.flow_conversations_csv"` (= `aws_flowlogs_export_direct_max_rows`).
+**Audit:** `flow_conversations.export` (filter text, since, until, exporter_id, rows, `direct` | `background`,
+truncated; never content).
+
+**Settings:** one new key, `flows_device_search_enabled` (bool, default `false`; `GET/PUT /api/settings`, admin;
+read per request). No new limit: the device search uses the search settings of § 1.10.0 search (`aws_flowlogs_search_timeout_ms`,
+`…_suggest_timeout_ms`, `…_search_concurrency` — one shared limit for both scopes —, `…_search_page_max`,
+`…_filter_max_*`, `…_suggest_window_min`, `…_export_direct_max_rows`, `…_export_max_rows`) and the flow settings
+`flow_raw_retention_hours` (how far back a filter answers) and `flow_top_conversations` (what it can find).
+
+**Preferences:** `flows_saved_filters[]` entries take an optional `"scope": "device" | "cloud"` (absent = `cloud`, so
+every list saved before stays valid); names are unique case-insensitively **within a scope**; one list of ≤ 25.
+
+**URL of the Flows page:** the device scope uses the same parameters (`q`, `range`, `since`, `until`, `tab`; no
+`scope` or `scope=device`): `/flows?q=exporter%20%3D%20core-sw%20AND%20port%20%3D%20443&range=6h`. The range of the
+device scope is in the URL too (presets + Custom), in both tabs.
 
 ## [1.10.0] Poll robustness
 <a id="poll-robustness-1-10"></a>

@@ -20,6 +20,10 @@ DEFAULTS: dict[str, Any] = {
     "flow_minute_retention_hours": 48,
     "flow_rollup_retention_days": 30,
     "flow_app_overrides": [],
+    # [1.10.0 search, on-prem] the search for on-prem flows (filter, rows, CSV, saved filters on the
+    # Flows page's device scope). OFF by default: new features are opt-in, and with it OFF the
+    # device scope's screens and APIs stay exactly as in 1.9 (architecture § 15.2.34).
+    "flows_device_search_enabled": False,
 }
 KEYS = tuple(DEFAULTS)
 RETENTION_KEYS = (
@@ -61,6 +65,7 @@ class FlowSettingsMixin(BaseModel):
     flow_minute_retention_hours: int | None = Field(default=None, ge=24, le=336)
     flow_rollup_retention_days: int | None = Field(default=None, ge=7, le=400)
     flow_app_overrides: list[AppOverride] | None = Field(default=None, max_length=200)
+    flows_device_search_enabled: bool | None = None
 
 
 def values_of(stored: dict[str, Any]) -> dict[str, Any]:

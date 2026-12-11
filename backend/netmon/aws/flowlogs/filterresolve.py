@@ -43,6 +43,9 @@ class Expansion:
     sources: list[int] = field(default_factory=list)
     ids: list[str] = field(default_factory=list)
     label: str | None = None
+    # [1.10.0 search, on-prem] the interface column(s) a pair group tests: `if_index` (AWS: the
+    # capturing ENI); the device scope `in_if`, `out_if` or both (`interface`)
+    if_cols: tuple[str, ...] = ("if_index",)
 
     def empty(self) -> bool:
         return not (self.exporters or self.pairs or self.sources)
@@ -57,6 +60,7 @@ class Resolved:
     warnings: list[dict[str, Any]] = field(default_factory=list)
     resolved: list[dict[str, Any]] = field(default_factory=list)
     lookup_state: str = "ids"
+    grammar: fl.Grammar = fl.CLOUD
 
     @property
     def ast(self) -> fl.Node | None:
@@ -340,20 +344,30 @@ async def resolve(rt: Any, session: Any, parsed: fl.Parsed, cfg: dict[str, Any])
 
 
 # ---------------------------------------------------------------- FilterInfo
-def coarse(node: fl.Node | None) -> dict[str, Any] | None:
+# [1.10.0 search, on-prem] requests vs replies needs per-record directions: AWS scope only
+DEVICE_RR = {"eligible": False, "kind": None, "port": None, "protocol": None, "reason": "scope"}
+
+
+def coarse(node: fl.Node | None, grammar: fl.Grammar = fl.CLOUD) -> dict[str, Any] | None:
     """The summary parameters when the filter is empty or a conjunction of single-value `=` on
-    account / region / VPC / subnet / ENI / source / action, each field once."""
+    account / region / VPC / subnet / ENI / source / action, each field once. Device scope:
+    `exporter` naming exactly one exporter (`{"exporter_id": n}`)."""
     out: dict[str, Any] = {}
     for c in fl.conjuncts(node):
-        if not isinstance(c, fl.Cmp) or c.op != "=" or c.field not in fl.COARSE_FIELDS:
+        if not isinstance(c, fl.Cmp) or c.op != "=" or c.field not in grammar.coarse:
             return None
-        key = fl.COARSE_FIELDS[c.field]
+        key = grammar.coarse[c.field]
         if key in out:
             return None
         if c.field == "action":
             out[key] = c.values[0].v
             continue
         exp = c.resolved[0] if c.resolved else None
+        if grammar.scope == "device":
+            if exp is None or len(exp.exporters) != 1 or exp.pairs:
+                return None
+            out[key] = int(exp.exporters[0])
+            continue
         if exp is None or len(exp.ids) != 1:
             return None
         out[key] = int(exp.ids[0]) if c.field == "source" else exp.ids[0]
@@ -389,8 +403,8 @@ def info(res: Resolved) -> dict[str, Any]:
         "normalized": fl.normalized(ast),
         "empty": ast is None,
         "conjuncts": terms,
-        "coarse": coarse(ast),
-        "rr": fl.rr_info(ast),
+        "coarse": coarse(ast, res.grammar),
+        "rr": fl.rr_info(ast) if res.grammar.scope == "cloud" else DEVICE_RR,
         "warnings": res.warnings,
         "resolved": res.resolved,
     }

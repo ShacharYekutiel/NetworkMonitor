@@ -6586,7 +6586,7 @@ the first syntax error; value and name errors are all reported (up to 20).
   infrastructure line's module, agreed interface): `find(kinds, prefix, limit) -> list[NamedRef]` (case-insensitive
   prefix of the name or the id; LIKE wildcards escaped), `by_name(kind, name) -> list[NamedRef]`, `enis_of(instance_ids)
   -> dict[str, list[str]]`; `NamedRef = {kind, id, name, account_id, region, vpc_id, subnet_id, detail}`.
-- **Saved filters**: account preference `flows_saved_filters = [{"name", "expr"}]` (≤ 25, name 1–64 unique
+- **Saved filters** (**[on-prem]** an optional `"scope"` marker, § 15.2.34): account preference `flows_saved_filters = [{"name", "expr"}]` (≤ 25, name 1–64 unique
   case-insensitively, expr 1–1000 characters; the whole preferences object keeps its 32 KiB rule). Stored as text,
   validated when loaded (an invalid one is listed with its error and can be edited or deleted).
 - **URL** (shareable; the page reads it before the preferences): `scope=cloud`, `q=<expression>`, `range=15m|1h|6h|24h|7d|31d|custom`,
@@ -6904,6 +6904,135 @@ milestone lands on `aws` only when green in full CI (both DB modes); the coordin
   delivery screenshots page from the simulator (search + 3343, like the previous one); the owner's own-test
   instructions in `docs/setup/aws-flow-logs.md` (en + he: turn storage on for one real source, search traffic you
   know); release notes (`docs/dev/release-notes-1.10-flow-search.md` → `docs/release-notes-1.10.md`).
+
+#### 15.2.34 [1.10.0 search, on-prem] Search for on-prem flows (device scope; owner item ש1)
+<a id="device-flow-search-1-10"></a>
+
+The Flows page's device scope (NetFlow v5 / v9, IPFIX, sFlow; feature `flows`) gets the search experience of
+§ 15.2.25–15.2.29: one search bar (chips, autocomplete, free expression with AND / OR / NOT / parentheses and the error
+position, click to add a value, Alt-click to exclude), the filter in the URL, saved filters, time ranges and CSV export.
+API: [api.md § On-prem flows](api.md#device-flow-search-1-10); data model:
+[data-model.md § 1.10.0 search, on-prem](data-model.md#device-flow-search-1-10).
+
+**Toggle: `flows_device_search_enabled`, OFF by default** (a flow setting, `netmon.flows.settings`; Settings ›
+Flows, with its (i) help). Reason: `flows` exists since 1.9, so without a switch the change would reach every
+existing flows user; owner rules "new features are OFF by default" and "with toggles OFF, existing screens, APIs and
+behaviour stay unchanged". While it is OFF the device scope is exactly 1.9:
+- `filter` on `/api/flows/top/*`, `/series`, `/interfaces` (`scope=device`) → `422 validation_error` "cloud filters need
+  scope=cloud", an empty `filter=` too (the toggle is read only for a device request that carries `filter`);
+- every `/api/flows/device/*` endpoint and the kind `export.flow_conversations_csv` → `409 feature_disabled`
+  (`details: [{"feature": "flows", "setting": "flows_device_search_enabled"}]`);
+- `/api/settings/public` is unchanged (it carries `flows_device_search: true` only while the toggle is ON);
+- the page: no search bar, no clickable values, today's preset range control (no Custom, not in the URL), today's tab
+  switch (the URL replaced by `tab`), no search request. `GET /api/settings` (admin) lists the new key.
+While it is ON, everything below applies. The flow search limits (§ 15.2.30's `aws_flowlogs_search_*` group) are also
+shown on Settings › Flows while the toggle is ON, so an on-prem-only install (`aws_flow_logs` OFF) can reach them.
+
+**Data decision: (a), over the existing summaries; no migration.** Evidence (code of `netmon/flows`): the collector
+keeps no per-flow record. `aggregate.MinuteAggregator` reduces each exporter-minute to `flow_if_1m` (exact per
+interface), `flow_app_1m` / `flow_host_1m` (top-N + other) and `flow_conv_1m` (top `flow_top_conversations`, default
+500, conversations by bytes + one "other" row; the client port collapsed to 0 by `service_port`), and `storage` keeps
+`flow_conv_1m` for `flow_raw_retention_hours` (default 24, at most 168). `FlowRecord` has no TCP flags; its `egress`
+bit is used only to pick the interface at decode time. So the searchable unit is a **conversation per exporter and
+minute**: a filter finds the larger conversations exactly (addresses, service port, protocol, interfaces, exporter)
+and never the small flows summed into "other", whose bytes every answer reports (`unsearched_bytes`). This answers the
+on-prem questions the scope names (who talks to whom through which interface on which service) without a new table,
+and keeps every existing answer byte for byte. Option (b) — a per-exporter raw record store like milestone A (opt-in
+per exporter, OFF by default, retention and daily budget settings, partitions / hypertable as `aws_flow_records`) —
+would be needed only for: small flows (heartbeats below the top N), client ports, TCP flags, per-flow start / end, or
+requests vs replies on-prem. It needs a migration (number from the coordinator; 0050+) and is **not** implemented here.
+
+**One language, two grammars** (`filterlang.Grammar`; the lexer, parser, limits, errors, rendering and analysis are
+shared): `CLOUD` (the AWS fields, unchanged) and `DEVICE`: `src_ip` / `dst_ip` / `ip`, `src_port` / `dst_port` /
+`port` (the kept service port), `protocol`, `exporter` (alias `device`: an exporter address or a device name), `in_if`
+/ `out_if` / `interface` (an ifIndex or an ifName / ifAlias). Fields a scope does not keep answer the new error code
+`field_unavailable` (device: `tcp_flags`, `direction`, `flow_direction`, `action` and the AWS fields) instead of
+`unknown_field`. `mirror` swaps `in_if↔out_if` too in the device grammar.
+
+**One compiler, two schemas** (`filtersql.Schema`: grammar, table alias, column allowlist): `CLOUD` = `aws_flow_records
+r` (unchanged, including the parameter order of its vectors), `DEVICE` = `flow_conv_1m c` with the columns `src_ip,
+dst_ip, src_port, dst_port, protocol, exporter_id, in_if, out_if`. An `Expansion` carries the interface column(s) its
+pair groups test (`if_index` for AWS; `in_if`, `out_if` or both on-prem). The allowlist property test runs on a fuzzed
+corpus for each schema; the AWS alias cannot compile a device field and vice versa.
+
+**Names** (`netmon.flows.search.resolve`, local inventory only, no lookup service): `exporter` → `flow_exporters`
+(`kind = 'device'`) by address, or by `devices.name` (exact case first, else case-insensitive; two devices whose names
+differ only in case → `ambiguous_name` with the exporter addresses as candidates); a device without exporter → warning
+`no_data`. Interfaces → `(exporter, ifIndex)` pairs from `switch_ports.name` / `alias` and the `snmp_interface`
+sensors' `if_name` of the exporters' devices; an ifIndex number → that index on every device exporter; a name shared by
+several devices matches each (narrow with `exporter = …`).
+
+**Basis rule (device scope):** no / an empty filter → the existing handlers, byte for byte (the device search module
+is not even called). `FilterInfo.coarse = {"exporter_id": n}` (only `exporter = X` naming one exporter, and no
+`exporter_id` / `device_id` parameter) → the existing handlers with that exporter, plus `filter` (every range and
+rollup of today). Anything else → `flow_conv_1m` inside `[now − flow_raw_retention_hours, until)` (`records_since`,
+`clipped`), `other` rows excluded (`NOT c.other`), the request's exporter / device ANDed (`c.exporter_id = ANY(:ids)`),
+`source: "conversations"`. `if_index` with a filter → 422 (the expression says interfaces); a filtered series is
+`split=none` only.
+
+**Safety:** every device query (summaries, rows, CSV pages, suggestions' scans, the estimate) runs through the same
+`flowlogs.search.guard` as the AWS scope: READ ONLY transaction, `statement_timeout` set locally
+(`aws_flowlogs_search_timeout_ms` / `…_suggest_timeout_ms`), the one process-wide semaphore of
+`aws_flowlogs_search_concurrency` (shared by both scopes: they hit the same database). SQL text is constant
+(`flows/search.py` and `filtersql`), every value a bind parameter.
+
+**Settings:** one new, the toggle `flows_device_search_enabled` (above). No new limit (reasons: the search limits
+protect the same database whichever scope asks; the retention and top-N that bound what can be found are the
+collector's own `flow_raw_retention_hours` / `flow_top_conversations`). The
+search settings keep their `aws_flowlogs_` names; the device scope's limits panel and errors name them as they are.
+
+**Rows view and export:** `GET /api/flows/device/records` lists the matching conversation rows (one per exporter,
+minute and conversation; keyset on the row key), `records.csv` and the background kind
+`export.flow_conversations_csv` (feature `flows`) export them; audit `flow_conversations.export`.
+
+**Saved filters:** the shared `flows_saved_filters` list; device entries carry `"scope": "device"`, AWS entries stay
+`{name, expr}` (absent = cloud); names unique within a scope; each scope's dialog lists and checks only its own.
+
+**Frontend** (`components/flows/DeviceFlowSearch.tsx`; `FlowSearchBar`, `FlowSavedFilters`, `FlowLimitsPanel` take a
+`scope`; `api/endpointsFlowSearch.ts` picks the endpoints by scope, the AWS query keys unchanged):
+- Top tab, device scope: the bar is **added** above the page (the exporter select, the talkers' side select and the
+  Interfaces tab stay: they are not fully covered by the expression — the Interfaces tab needs one exporter and
+  interface, the side select is a view choice). Actions: saved filters (device), Copy link, Export CSV.
+- The range of the device scope moves into the URL (`range`, `since`, `until`) with the AWS scope's control (today's
+  presets plus **Custom**); without parameters it is today's 1 hour. Tab switches keep the URL's range.
+- The toggle OFF: the page is 1.9 (above). ON and without `q`: every request is today's (no `filter` parameter, no
+  search request); the page adds the bar, the Custom range option and clickable values (click adds, Alt-click
+  excludes; Enter opens the menu).
+- With `q`: the chart, talkers, applications and conversations are asked with `filter`; a line "Filtered from the top
+  conversations per minute (summaries)" with a HelpTip and the unsearchable "other" bytes; a warning when the range
+  starts before the kept conversations (and the boundary on the chart); the **Conversations per minute** table
+  (minute, exporter, source, destination, service port, protocol, interfaces in → out, packets, bytes; every value
+  adds itself).
+- Limits panel "What the on-prem flow summaries can and cannot tell": top N per exporter and minute (others in
+  "other"), the service port only, the retention boundary, sampling estimates, no TCP flags / direction / accept-reject,
+  no content, where names come from.
+- i18n: `flows.search.*` (he / en; the shared texts stay `awsFlow.search.*`), help `help.flowsSearch.*`, error
+  `awsFlow.filter.err.field_unavailable` / `flows.search.err.*`, operations kind names.
+
+**Tests:** backend `test_flows_search_lang.py` (grammar, `field_unavailable`, mirror, golden SQL, coarse, the fuzz
+allowlist property, the WHERE text), `test_flows_search_device.py` (byte identity of every device endpoint with no /
+empty / blank filter, coarse = today's answer + `filter`, hand-computed sums, `unsearched_bytes`, the retention clip,
+names / errors, rows paging and cursor refusal, CSV + audit, suggestions, status, `503 search_timeout` /
+`search_busy`, the read-only transaction, the saved-filter scope marker, the background kind = the direct bytes);
+`test_toggle_off_is_today` (OFF: `filter` → today's 422 on every device endpoint, `/device/*` and the export kind →
+409, `/api/settings/public` unchanged; ON then OFF again). `test_flowlogs_search.py` is unchanged; `test_infra_off`'s
+contract list names the new key (OFF). Frontend `FlowsPage.device-search.test.tsx` (incl. the toggle OFF: no bar, no
+clickable values, no Custom, no `/device/` request, today's tab switch), `FlowSettings.search.test.tsx`,
+`flowFilter.test.ts` (scoped saved filters), `i18nFlowSearchDevice.test.ts`.
+
+**E2E (for QA; `tests/e2e/specs/122-flows-device-search.spec.ts`, phase-3 simulators):** the spec must turn the
+search on first — `PUT /api/settings {"feature_flows_enabled": true, "flows_device_search_enabled": true}` (admin) —
+and turn it OFF in `afterAll`; spec `54-flows` needs nothing (it runs with the toggle at its default OFF and must stay
+green unchanged; add one check there that `/flows` shows no `flow-search` bar). Reuse `54-flows`' setup
+(`sendFlows('v9', 's1.yaml', 127.0.0.92, NETFLOW_PORT)` to `qa3-fw-netflow`, wait for the minute to be stored with
+`waitStored`). Then (1) `GET /api/flows/top/talkers?exporter_id=…&filter=` equals the answer without `filter` (bytes);
+(2) take the top conversation of `expectedFlows('v9','s1.yaml')` and query `filter=dst_ip = <its dst> AND port = <its
+service port>`: `source == "conversations"`, the conversation's bytes equal the expected; (3) `filter=exporter =
+qa3-fw-netflow` → `filter.coarse.exporter_id` = the exporter and the totals of (1); (4) UI: open
+`/flows?q=exporter%20%3D%20qa3-fw-netflow` → the chip, the **Conversations per minute** table with the scenario's top
+address; click an address in Top talkers → the chip `ip = …` and `q=` in the URL; Alt-click a port in the table → a red
+`NOT port = …` chip; type `tcp_flags = syn` + Enter → the error marks `tcp_flags`; Export CSV (direct) downloads
+`flow-conversations-*.csv` with the header of api.md; screenshots he / en at 1440 and 390 px (RTL: addresses `ltr`).
 
 ## 20. Release 1.10.0: poll robustness (owner item ש7)
 <a id="poll-robustness-1-10"></a>

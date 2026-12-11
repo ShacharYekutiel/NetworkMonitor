@@ -59,7 +59,8 @@
     "config_change_alert": "Raises an alert whenever a device's configuration differs from its previous version, so unplanned changes are noticed. Off by default.",
     "update_check_enabled": "Off by default: while it is off, the server makes no request of any kind (not even a name lookup) to learn about versions. On: one request per interval reads the latest release, carries nothing about this installation (no version, server name or identifier), and the comparison is made on this server. Administrators then see a notice when a newer version exists; nothing is installed or downloaded.",
     "update_check_interval_h": "Hours between two checks. Default {{default}}, {{min}}–{{max}}. At most once a day keeps the check polite to the release server; releases come weeks apart.",
-    "update_check_url": "Where the latest release is read: the project's public release page by default, or an internal https mirror that serves the same document for a network without Internet access. The request uses this server's proxy settings and trusted certificates (deploy/certs, NETMON_EXTRA_CA_FILE)."
+    "update_check_url": "Where the latest release is read: the project's public release page by default, or an internal https mirror that serves the same document for a network without Internet access. The request uses this server's proxy settings and trusted certificates (deploy/certs, NETMON_EXTRA_CA_FILE).",
+    "flows_device_search_enabled": "Turns on the search for on-prem flows (NetFlow, IPFIX, sFlow) on the Flows page: a filter bar, saved filters, the matching conversation rows and their CSV export. It needs nothing new to be stored: it searches the per-minute top conversations the collector already keeps (setting flow_top_conversations), for flow_raw_retention_hours; small flows in “other” cannot be found. While it is off, the Flows page and its API are exactly as before."
   },
   "smtp": {
     "host": "Host name or IP address of the mail server that NetworkMonitor sends its email through.",
@@ -462,5 +463,9 @@
     "missing": "AWS wrote NODATA or SKIPDATA for this window: nothing is known about it. It is never shown as zero traffic and never as red.",
     "pending": "AWS delivers flow logs with a few minutes' lag; the newest windows may hold only one direction yet, so they are never red.",
     "syn": "With TCP flags in the flow-log format: connection attempts (SYN) that saw no SYN-ACK back in the same window."
+  },
+  "flowsSearch": {
+    "conversations": "On-prem flows (NetFlow, IPFIX, sFlow) are stored as summaries: per exporter and minute, the top conversations by bytes (setting flow_top_conversations) and one “other” row for the rest. A filter searches those conversations: it finds the larger flows exactly and never sees the small ones in “other”. Without a filter the page shows the complete totals, as before.",
+    "servicePort": "A conversation keeps the service port (for example 443 or 53) and sets the client's temporary port to 0, so a port filter matches the service port and a client port matches nothing."
   }
 }

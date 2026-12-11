@@ -136,6 +136,13 @@ export const KINDS: Record<OperationKind, KindMeta> = {
     export: true,
     confirmCancel: true,
   },
+  // [1.10.0 search, on-prem] the conversation rows of a device-scope flow filter (as above)
+  'export.flow_conversations_csv': {
+    counters: ['rows'],
+    own: 'none',
+    export: true,
+    confirmCancel: true,
+  },
 };
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -230,6 +237,8 @@ export function operationTitle(t: TFunction, op: Operation): string {
       return k('exportAssistant');
     case 'export.flow_records_csv':
       return k('exportFlowRecords');
+    case 'export.flow_conversations_csv':
+      return k('exportFlowConversations');
     default:
       return k('unknown');
   }

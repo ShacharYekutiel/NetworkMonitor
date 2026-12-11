@@ -8,6 +8,7 @@ becomes SQL (a test walks the SQL of a fuzzed corpus against this allowlist)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from netmon.aws.flowlogs import filterlang as fl
@@ -27,6 +28,25 @@ COLUMNS = (
     "source_id",
 )
 ALIASES = ("r",)  # the only table alias a caller may pass
+
+
+@dataclass(frozen=True)
+class Schema:
+    """[1.10.0 search, on-prem] What one scope may compile to: its grammar, its table alias(es)
+    and its column allowlist (the only identifiers that ever reach SQL)."""
+
+    grammar: fl.Grammar
+    aliases: tuple[str, ...]
+    columns: tuple[str, ...]
+
+
+CLOUD = Schema(fl.CLOUD, ALIASES, COLUMNS)
+# the device scope: the conversation summaries `flow_conv_1m` (architecture § 15.2.34)
+DEVICE = Schema(
+    fl.DEVICE,
+    ("c",),
+    ("src_ip", "dst_ip", "src_port", "dst_port", "protocol", "exporter_id", "in_if", "out_if"),
+)
 ACTION = {"accept": 1, "reject": 2}
 DIRECTION = {"in": 1, "out": 2}
 FLOW_DIRECTION = {"ingress": 1, "egress": 2}
@@ -46,8 +66,11 @@ class Params:
         return f":{name}"
 
 
+_ALLOWED: dict[str, tuple[str, ...]] = {a: sc.columns for sc in (CLOUD, DEVICE) for a in sc.aliases}
+
+
 def _col(a: str, c: str) -> str:
-    assert a in ALIASES and c in COLUMNS, (a, c)  # never request text
+    assert a in _ALLOWED and c in _ALLOWED[a], (a, c)  # never request text
     return f"{a}.{c}"
 
 
@@ -102,16 +125,24 @@ def _value(a: str, f: str, val: fl.Value, exp: Any, p: Params) -> tuple[str, boo
     if exp is not None:
         if exp.exporters:
             parts.append(f"{_col(a, 'exporter_id')} = ANY({p.add(list(exp.exporters))})")
+        cols = getattr(exp, "if_cols", ("if_index",))
         for eids, ifs in exp.pairs:
-            parts.append(
-                f"({_col(a, 'exporter_id')} = ANY({p.add(list(eids))}) AND "
-                f"{_col(a, 'if_index')} = ANY({p.add(list(ifs))}))"
-            )
+            pe = p.add(list(eids))  # the exporters first: the AWS vectors' parameter order
+            ph = p.add(list(ifs))
+            alts = " OR ".join(f"{_col(a, c)} = ANY({ph})" for c in cols)
+            if len(cols) > 1:
+                alts = f"({alts})"
+            parts.append(f"({_col(a, 'exporter_id')} = ANY({pe}) AND {alts})")
         if exp.sources:
             parts.append(f"{_col(a, 'source_id')} = ANY({p.add(list(exp.sources))})")
     if not parts:
         return "(FALSE)", True  # an id with no data: matches nothing
     return "(" + " OR ".join(parts) + ")", True
+
+
+_FIELDS: dict[str, tuple[str, ...]] = {
+    a: sc.grammar.fields for sc in (CLOUD, DEVICE) for a in sc.aliases
+}
 
 
 def _wrap(e: tuple[str, bool]) -> str:
@@ -120,7 +151,7 @@ def _wrap(e: tuple[str, bool]) -> str:
 
 def _node(n: fl.Node, a: str, p: Params) -> tuple[str, bool]:
     if isinstance(n, fl.Cmp):
-        assert n.field in fl.FIELDS, n.field
+        assert n.field in _FIELDS[a], n.field
         exps = n.resolved or [None] * len(n.values)
         vals = [_value(a, n.field, v, e, p) for v, e in zip(n.values, exps, strict=True)]
         if len(vals) == 1:
@@ -133,10 +164,14 @@ def _node(n: fl.Node, a: str, p: Params) -> tuple[str, bool]:
 
 
 def compile(
-    node: fl.Node | None, alias: str = "r", params: Params | None = None
+    node: fl.Node | None,
+    alias: str = "r",
+    params: Params | None = None,
+    schema: Schema = CLOUD,
 ) -> tuple[str, dict[str, Any]]:
-    """(SQL condition, params); an empty filter is `TRUE`."""
-    assert alias in ALIASES
+    """(SQL condition, params); an empty filter is `TRUE`. `schema` names the scope (the AWS
+    record store by default; `DEVICE` for the on-prem conversation summaries)."""
+    assert alias in schema.aliases
     p = params or Params()
     if node is None:
         return "TRUE", p.values

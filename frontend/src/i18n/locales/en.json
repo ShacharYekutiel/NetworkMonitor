@@ -2952,7 +2952,11 @@
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
     "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
     "config_backup_run_report": "One report per backup run",
-    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once.",
+    "flows_device_search_enabled": "Search for on-prem flows",
+    "flows_device_search_enabledHint": "Adds the search bar, saved filters, the conversation rows and CSV export to the Flows page (on-prem view). Off by default: it searches the per-minute top conversations the collector already keeps; without it the page is as before.",
+    "flowSearchLimitsTitle": "Flow search limits",
+    "flowSearchLimitsIntro": "Every flow search runs on the local database with a time limit and a cap on searches at once; the filter language and the CSV exports have their own limits. The same settings apply to the AWS view."
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -3215,7 +3219,83 @@
     "volume": "Volume in the range",
     "overTime": "Traffic over time",
     "now": "now",
-    "subline_other": "NetFlow · IPFIX · sFlow from {{count}} exporters"
+    "subline_other": "NetFlow · IPFIX · sFlow from {{count}} exporters",
+    "search": {
+      "label": "Search flows",
+      "placeholder": "Filter, e.g. exporter = core-sw AND port = 443",
+      "fields": {
+        "exporter": {
+          "name": "Exporter",
+          "desc": "device name or exporter address"
+        },
+        "interface": {
+          "name": "Interface (in or out)",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "in_if": {
+          "name": "Input interface",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "out_if": {
+          "name": "Output interface",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "port": {
+          "name": "Port (either side)",
+          "desc": "the service port or a range a-b (client ports are not kept)"
+        },
+        "src_port": {
+          "name": "Source port",
+          "desc": "the service port or a range a-b"
+        },
+        "dst_port": {
+          "name": "Destination port",
+          "desc": "the service port or a range a-b"
+        }
+      },
+      "err": {
+        "unknown_name": "No device, exporter address or interface has this name.",
+        "ambiguous_name": "Several devices have this name; choose the exporter address:",
+        "field_unavailable": "{{field}} cannot be searched for on-prem flows: the summaries do not keep it, or it belongs to the AWS view.",
+        "too_many_matches": "This name matches too many interfaces (limit: {{setting}})."
+      },
+      "warn": {
+        "no_data": "{{term}}: no flow data for this name yet."
+      },
+      "conversations": "Filtered from the top conversations per minute (summaries)",
+      "unsearched": "Not searchable in this range: {{bytes}} in “other” (small flows).",
+      "from": "conversations from {{time}}",
+      "beyondTitle": "Part of the range is older than the kept conversations",
+      "beyond": "Conversations are kept {{h}} hours, so the filter answers from {{time}}. Without a filter the totals cover the whole range.",
+      "useAddress": "Use {{id}}",
+      "limits": {
+        "title": "What the on-prem flow summaries can and cannot tell",
+        "topN": "Flows are kept as summaries: per exporter and minute the top {{n}} conversations by bytes; smaller flows are added to “other” and a filter cannot find them.",
+        "servicePort": "Each conversation keeps the service port (for example 443 or 53); the client's port is not kept, so port filters match the service port.",
+        "retention": "Conversations are kept {{h}} hours. Before {{time}} only the totals per interface, application and host exist (no filter there).",
+        "sampling": "With sampling, bytes and packets are estimates (multiplied by the sampling rate), and small flows may not be seen at all.",
+        "notKept": "TCP flags, a flow direction and accept / reject are not kept; filter by interface (in_if / out_if) instead.",
+        "names": "Device and interface names come from NetworkMonitor's inventory; host names from the reverse-DNS cache.",
+        "content": "No content: addresses, ports, interfaces and counts only."
+      },
+      "records": {
+        "title": "Conversations per minute",
+        "cols": {
+          "time": "Minute",
+          "exporter": "Exporter",
+          "source": "Source",
+          "destination": "Destination",
+          "port": "Service port",
+          "protocol": "Protocol",
+          "interfaces": "Interfaces (in → out)",
+          "packets": "Packets",
+          "bytes": "Bytes"
+        },
+        "emptyNoMatch": "No conversation in this range matches the filter.",
+        "emptyOutside": "The range is older than the kept conversations ({{h}} hours).",
+        "clientPort": "client port not kept"
+      }
+    }
   },
   "exporter": {
     "address": "Address",
@@ -6113,7 +6193,8 @@
       "exportPortsNamed": "Ports export: {{name}}",
       "exportAssistant": "Assistant table export",
       "unknown": "Operation",
-      "exportFlowRecords": "Flow records export"
+      "exportFlowRecords": "Flow records export",
+      "exportFlowConversations": "Flow conversations export"
     },
     "target": {
       "moveTo": "To {{name}}",
@@ -6286,7 +6367,8 @@
       "export-config-zip": "Configuration export",
       "export-ports-csv": "Ports export",
       "export-assistant-table": "Assistant table export",
-      "export-flow-records-csv": "Flow records export"
+      "export-flow-records-csv": "Flow records export",
+      "export-flow-conversations-csv": "Flow conversations export"
     },
     "walkDraft": "Draft a template from this walk",
     "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept).",
@@ -7287,7 +7369,8 @@
         "too_long": "The expression is too long (limit: {{setting}}).",
         "too_many_terms": "The expression has too many comparisons (limit: {{setting}}).",
         "too_deep": "Too many nested parentheses or NOT (limit: {{setting}}).",
-        "too_many_values": "Too many values in IN (…) (limit: {{setting}})."
+        "too_many_values": "Too many values in IN (…) (limit: {{setting}}).",
+        "field_unavailable": "{{field}} cannot be searched in this view."
       },
       "warn": {
         "no_data": "{{term}}: no record has this id yet.",

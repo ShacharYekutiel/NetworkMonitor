@@ -132,6 +132,92 @@ DEFAULT_LIMITS = {
 }
 
 
+# ---------------------------------------------------------------- grammars (scopes)
+# [1.10.0 search, on-prem] One language, two field sets: the AWS scope (`CLOUD`, the tables above,
+# unchanged) and the device scope (`DEVICE`: NetFlow v5 / v9, IPFIX, sFlow conversations of the
+# flow collector, architecture § 15.2.34). The lexer, the parser, the limits, the errors, the
+# rendering and the analysis are shared; a grammar only says which fields exist, their aliases,
+# which are names, which are coarse and which are known but not kept by that scope.
+@dataclass(frozen=True)
+class Grammar:
+    scope: str
+    fields: tuple[str, ...]
+    aliases: dict[str, str]
+    named: tuple[str, ...]
+    coarse: dict[str, str]
+    mirror: dict[str, str]
+    descriptions: dict[str, str]
+    # a field of the other scope (or of the language) this scope does not keep → the error
+    # `field_unavailable` with this reason instead of `unknown_field`
+    unavailable: dict[str, str] = field(default_factory=dict)
+
+
+CLOUD = Grammar("cloud", FIELDS, ALIASES, NAMED_FIELDS, COARSE_FIELDS, MIRROR, DESCRIPTIONS)
+
+DEVICE_FIELDS: tuple[str, ...] = (
+    "src_ip",
+    "dst_ip",
+    "ip",
+    "src_port",
+    "dst_port",
+    "port",
+    "protocol",
+    "exporter",
+    "in_if",
+    "out_if",
+    "interface",
+)
+DEVICE_NAMED = ("exporter", "in_if", "out_if", "interface")
+_NOT_KEPT = "not kept by the on-prem flow summaries"
+DEVICE = Grammar(
+    "device",
+    DEVICE_FIELDS,
+    {
+        **{f: f for f in DEVICE_FIELDS},
+        "srcaddr": "src_ip",
+        "dstaddr": "dst_ip",
+        "srcport": "src_port",
+        "dstport": "dst_port",
+        "device": "exporter",
+        "input": "in_if",
+        "output": "out_if",
+        "ingress_if": "in_if",
+        "egress_if": "out_if",
+        "if": "interface",
+    },
+    DEVICE_NAMED,
+    {"exporter": "exporter_id"},
+    {**MIRROR, "in_if": "out_if", "out_if": "in_if"},
+    {
+        "exporter": "flow exporter: device name or exporter address",
+        "ip": "source or destination address or CIDR",
+        "src_ip": "source address or CIDR",
+        "dst_ip": "destination address or CIDR",
+        "port": "service port or range (client ports are not kept)",
+        "src_port": "source port or range (the service port only)",
+        "dst_port": "destination port or range (the service port only)",
+        "protocol": "IP protocol (tcp, udp, icmp, … or a number)",
+        "in_if": "input interface: ifName, ifAlias or ifIndex",
+        "out_if": "output interface: ifName, ifAlias or ifIndex",
+        "interface": "input or output interface: ifName, ifAlias or ifIndex",
+    },
+    {
+        "tcp_flags": f"TCP flags are {_NOT_KEPT}",
+        "tcp-flags": f"TCP flags are {_NOT_KEPT}",
+        "tcpflags": f"TCP flags are {_NOT_KEPT}",
+        "direction": f"a flow direction is {_NOT_KEPT}; use in_if / out_if",
+        "flow_direction": f"a flow direction is {_NOT_KEPT}; use in_if / out_if",
+        "action": "on-prem flow records carry no accept / reject action",
+        **{
+            a: "an AWS field (VPC Flow Logs): switch the Flows page to the AWS scope"
+            for a, c in ALIASES.items()
+            if c in ("instance", "eni", "subnet", "vpc", "account", "region", "source")
+        },
+    },
+)
+GRAMMARS = {"cloud": CLOUD, "device": DEVICE}
+
+
 # ---------------------------------------------------------------- errors
 @dataclass
 class FilterError:
@@ -324,7 +410,7 @@ def check_value(f: str, raw: str) -> tuple[Any, str | None]:
         return (low, None) if REGION_RE.match(low) else (None, f"region: {RULES['region']}")
     if not raw.strip():
         return None, f"{f}: {RULES['name']}"
-    return raw, None  # names / ids: resolved later
+    return raw, None  # names / ids (device: exporter, interfaces): resolved later
 
 
 def edit_distance(a: str, b: str) -> int:
@@ -337,10 +423,10 @@ def edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-def suggest_field(word: str) -> str | None:
+def suggest_field(word: str, grammar: Grammar | None = None) -> str | None:
     w = word.lower()
     best = None
-    for alias, canon in ALIASES.items():
+    for alias, canon in (grammar or CLOUD).aliases.items():
         d = edit_distance(w, alias)
         if d <= 2 and (best is None or d < best[0]):
             best = (d, canon)
@@ -355,7 +441,8 @@ class Parsed:
 
 
 class _Parser:
-    def __init__(self, s: str, limits: dict[str, int]) -> None:
+    def __init__(self, s: str, limits: dict[str, int], grammar: Grammar | None = None) -> None:
+        self.g = grammar or CLOUD
         self.s = s
         self.toks = lex(s)
         self.i = 0
@@ -470,9 +557,20 @@ class _Parser:
     def comparison(self) -> Node:
         ft = self.tok
         self.i += 1
-        f = ALIASES.get(ft.text.lower())
-        if f is None:
-            sug = suggest_field(ft.text)
+        f = self.g.aliases.get(ft.text.lower())
+        why = self.g.unavailable.get(ft.text.lower()) if f is None else None
+        if why is not None:
+            self.errors.append(
+                FilterError(
+                    "field_unavailable",
+                    f"The field '{ft.text}' cannot be searched here: {why}",
+                    ft.start,
+                    ft.end,
+                    field=ALIASES.get(ft.text.lower(), ft.text.lower()),
+                )
+            )
+        elif f is None:
+            sug = suggest_field(ft.text, self.g)
             self.errors.append(
                 FilterError(
                     "unknown_field",
@@ -542,8 +640,11 @@ class _Parser:
         return Not(node, ft.start, node.end) if negate else node
 
 
-def parse(text: str, limits: dict[str, int] | None = None) -> Parsed:
-    """The AST of `text` (None: empty / blank). Raises FilterInvalid with the error(s)."""
+def parse(
+    text: str, limits: dict[str, int] | None = None, grammar: Grammar | None = None
+) -> Parsed:
+    """The AST of `text` (None: empty / blank) in `grammar` (default: the AWS scope). Raises
+    FilterInvalid with the error(s)."""
     lim = {**DEFAULT_LIMITS, **(limits or {})}
     mx = int(lim["aws_flowlogs_filter_max_chars"])
     if len(text) > mx:
@@ -560,7 +661,7 @@ def parse(text: str, limits: dict[str, int] | None = None) -> Parsed:
         )
     if not text.strip():
         return Parsed(text, None)
-    p = _Parser(text, lim)
+    p = _Parser(text, lim, grammar)
     ast = p.parse()
     if p.errors:
         raise FilterInvalid(p.errors)
@@ -653,13 +754,15 @@ def conjuncts(node: Node | None) -> list[Node]:
     return [node]
 
 
-def mirror(node: Node | None) -> Node | None:
+def mirror(node: Node | None, grammar: Grammar | None = None) -> Node | None:
     """`src_ip↔dst_ip`, `src_port↔dst_port`, `direction in↔out`, `flow_direction
-    ingress↔egress` swapped; every other field unchanged (a new tree)."""
+    ingress↔egress` swapped (device scope: also `in_if↔out_if`); every other field unchanged
+    (a new tree)."""
     if node is None:
         return None
+    swaps = (grammar or CLOUD).mirror
     if isinstance(node, Cmp):
-        f = MIRROR.get(node.field or "", node.field)
+        f = swaps.get(node.field or "", node.field)
         vals = node.values
         if node.field in ("direction", "flow_direction"):
             swap = {"in": "out", "out": "in", "ingress": "egress", "egress": "ingress"}
@@ -667,8 +770,10 @@ def mirror(node: Node | None) -> Node | None:
         return Cmp(f, node.op, vals, node.start, node.end, node.field_start, node.field_end,
                    list(node.resolved))  # fmt: skip
     if isinstance(node, Not):
-        return Not(mirror(node.child), node.start, node.end)
-    return Bool(node.op, [mirror(c) for c in node.children], node.start, node.end, node.paren)
+        return Not(mirror(node.child, grammar), node.start, node.end)
+    return Bool(
+        node.op, [mirror(c, grammar) for c in node.children], node.start, node.end, node.paren
+    )
 
 
 def _single(c: Cmp) -> Value | None:

@@ -66,6 +66,9 @@ class Cloud:
     ) -> None:
         self.scope = scope
         self.filter = filter
+        # [1.10.0 search, on-prem] set by `_cloud_q` from `flows_device_search_enabled` (only read
+        # when a device-scope request carries `filter`)
+        self.device_search = False
         self.f = {
             "action": action,
             "account_id": account_id,
@@ -87,11 +90,47 @@ class Cloud:
                     raise validation_error(["query", k], "cloud filters need scope=cloud")
             if group is not None:
                 raise validation_error(["query", "group"], "cloud filters need scope=cloud")
-            if self.filter is not None:
+            # [1.10.0 search, on-prem] with the on-prem search ON, `filter` is accepted in the
+            # device scope too (its own grammar: netmon.flows.search; a blank one changes
+            # nothing); OFF, it is refused exactly as before
+            if self.filter is not None and not self.device_search:
                 raise validation_error(["query", "filter"], "cloud filters need scope=cloud")
 
+    @property
+    def device_filter(self) -> str | None:
+        """The device scope's non-empty expression (None: today's answers, byte for byte)."""
+        if (
+            not self.device_search
+            or self.scope != "device"
+            or self.filter is None
+            or not self.filter.strip()
+        ):
+            return None
+        return self.filter
 
-CloudQ = Depends(Cloud)
+
+async def _cloud_q(session: DB, cloud: Cloud = Depends(Cloud)) -> Cloud:
+    """[1.10.0 search, on-prem] reads the on-prem search toggle only for a device-scope request
+    with `filter` (every other request: no extra query, today's path)."""
+    if cloud.scope == "device" and cloud.filter is not None:
+        from netmon.flows import search as dsearch
+
+        cloud.device_search = await dsearch.enabled(session)
+    return cloud
+
+
+CloudQ = Depends(_cloud_q)
+
+
+async def _device_search_on(session: DB) -> None:
+    """[1.10.0 search, on-prem] `/api/flows/device/*`: `409 feature_disabled` while
+    `flows_device_search_enabled` is OFF (after the `flows` gate of the router)."""
+    from netmon.flows import search as dsearch
+
+    await dsearch.require(session)
+
+
+DeviceSearchOn = Depends(_device_search_on)
 
 
 class ExporterPatch(BaseModel):
@@ -318,8 +357,16 @@ async def talkers(
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
+    ds = await _device_search(session, cloud, exporter_id, device_id, if_index)
+    if ds is not None and ds[2] is not None:
+        exporter_id = ds[2]["exporter_id"]
     ids = await _ids(session, exporter_id, device_id)
-    return await query.top_talkers(
+    if ds is not None and ds[2] is None:
+        from netmon.flows import search as dsearch
+
+        w = dsearch.window(rt, ds[1], rng.since, rng.until)
+        return await dsearch.talkers(rt, session, ds[1], ds[0], w, ids, side=side, limit=limit)
+    out = await query.top_talkers(
         session,
         rng,
         ids,
@@ -330,6 +377,7 @@ async def talkers(
         if_index=if_index,
         direction=direction,
     )
+    return out if ds is None else _with_filter(out, ds[0])
 
 
 @router.get("/api/flows/top/applications")
@@ -365,8 +413,18 @@ async def applications(
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
+    ds = await _device_search(session, cloud, exporter_id, device_id, if_index)
+    if ds is not None and ds[2] is not None:
+        exporter_id = ds[2]["exporter_id"]
     ids = await _ids(session, exporter_id, device_id)
-    return await query.top_applications(
+    if ds is not None and ds[2] is None:
+        from netmon.flows import search as dsearch
+
+        w = dsearch.window(rt, ds[1], rng.since, rng.until)
+        return await dsearch.applications(
+            rt, ds[1], ds[0], w, ids, limit=limit, services=_services(rt)
+        )
+    out = await query.top_applications(
         session,
         rng,
         ids,
@@ -377,6 +435,7 @@ async def applications(
         if_index=if_index,
         direction=direction,
     )
+    return out if ds is None else _with_filter(out, ds[0])
 
 
 @router.get("/api/flows/top/conversations")
@@ -412,9 +471,19 @@ async def conversations(
         )
     rng = _range(rt, since, until, conv=True)
     _iface_needs_exporter(if_index, exporter_id, device_id)
+    ds = await _device_search(session, cloud, exporter_id, device_id, if_index)
+    if ds is not None and ds[2] is not None:
+        exporter_id = ds[2]["exporter_id"]
     ids = await _ids(session, exporter_id, device_id)
     rng.source = "minute"
-    return await query.top_conversations(
+    if ds is not None and ds[2] is None:
+        from netmon.flows import search as dsearch
+
+        w = dsearch.window(rt, ds[1], rng.since, rng.until)
+        return await dsearch.conversations(
+            rt, session, ds[1], ds[0], w, ids, limit=limit, services=_services(rt)
+        )
+    out = await query.top_conversations(
         session,
         rng,
         ids,
@@ -423,6 +492,7 @@ async def conversations(
         if_index=if_index,
         direction=direction,
     )
+    return out if ds is None else _with_filter(out, ds[0])
 
 
 @router.get("/api/flows/interfaces")
@@ -481,9 +551,19 @@ async def flow_series(
         )
     rng = _range(rt, since, until)
     _iface_needs_exporter(if_index, exporter_id, device_id)
+    ds = await _device_search(session, cloud, exporter_id, device_id, if_index)
+    if ds is not None and ds[2] is not None:
+        exporter_id = ds[2]["exporter_id"]
     ids = await _ids(session, exporter_id, device_id)
+    if ds is not None and ds[2] is None:
+        if split != "none":
+            raise validation_error(["query", "split"], "a filter supports split=none only")
+        from netmon.flows import search as dsearch
+
+        w = dsearch.window(rt, ds[1], rng.since, rng.until)
+        return await dsearch.series(rt, ds[1], ds[0], w, ids, rng=rng, direction=direction)
     eid = exporter_id if exporter_id is not None else (ids[0] if len(ids) == 1 else None)
-    return await query.series(
+    out = await query.series(
         session,
         rng,
         ids,
@@ -495,6 +575,44 @@ async def flow_series(
         if_index=if_index,
         direction=direction,
     )
+    return out if ds is None else _with_filter(out, ds[0])
+
+
+async def _device_search(
+    session: Any,
+    cloud: Cloud,
+    exporter_id: int | None,
+    device_id: int | None,
+    if_index: int | None,
+) -> tuple[Any, dict[str, Any], dict[str, Any] | None] | None:
+    """[1.10.0 search, on-prem] (resolved filter, settings, coarse) of a device-scope request
+    with a non-empty `filter`, else None. `coarse` = `{"exporter_id": n}` when the filter only
+    names one exporter and the request has no exporter / device parameter (served by today's
+    handlers plus `filter`); otherwise (None) the conversation summaries answer."""
+    text_ = cloud.device_filter
+    if text_ is None:
+        return None
+    if if_index is not None:
+        raise validation_error(
+            ["query", "filter"], "use in_if / out_if / interface in the filter, not if_index"
+        )
+    from netmon.aws.flowlogs import filterresolve as fr
+    from netmon.aws.flowlogs import settings as fls
+    from netmon.flows import search as dsearch
+
+    cfg = await fls.load(session)
+    res = await dsearch.check(session, text_, cfg)
+    co = fr.coarse(res.ast, res.grammar)
+    if co is not None and (exporter_id is not None or device_id is not None or not co):
+        co = None
+    return res, cfg, co
+
+
+def _with_filter(out: dict[str, Any], res: Any) -> dict[str, Any]:
+    from netmon.flows import search as dsearch
+
+    out["filter"] = dsearch.info(res)
+    return out
 
 
 def _iface_needs_exporter(
@@ -700,3 +818,122 @@ async def cloud_breakdown(
     if by == "action" and f.get("action") is None:
         f["action"] = "all"
     return await api_flows.breakdown(rt, session, f, by, since, until, limit, filter_=cloud.filter)
+
+
+# ================================================================ [1.10.0 search, on-prem]
+# The device scope's search (architecture § 15.2.34): feature `flows` (the gate above), the same
+# language, guard and FilterInfo as the AWS scope, over the conversation summaries.
+@router.get("/api/flows/device/filter", dependencies=[DeviceSearchOn])
+async def device_filter(_: Viewer, session: DB, filter: str | None = None) -> dict:  # noqa: A002
+    """Parse (device grammar) and resolve names (no flow query); `422 filter_invalid`."""
+    from netmon.aws.flowlogs import settings as fls
+    from netmon.flows import search as dsearch
+
+    cfg = await fls.load(session)
+    return dsearch.info(await dsearch.check(session, filter, cfg))
+
+
+@router.get("/api/flows/device/records", dependencies=[DeviceSearchOn])
+async def device_records(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - missing = empty
+    exporter_id: int | None = None,
+    device_id: int | None = None,
+    order: Literal["desc", "asc"] = "desc",
+    limit: int = 100,
+    cursor: str | None = Query(default=None, max_length=512),
+) -> dict:
+    """The conversation rows (one per exporter, minute and conversation) that match."""
+    from netmon.flows import search as dsearch
+
+    ids = await _ids(session, exporter_id, device_id)
+    return await dsearch.records(
+        rt,
+        session,
+        filter_=filter,
+        since=since,
+        until=until,
+        ids=ids,
+        order=order,
+        limit=limit,
+        cursor=cursor,
+        services=_services(rt),
+    )
+
+
+@router.get("/api/flows/device/records.csv", dependencies=[DeviceSearchOn])
+async def device_records_csv(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    since: str | None = None,
+    until: str | None = None,
+    filter: str | None = None,  # noqa: A002 - missing = empty
+    exporter_id: int | None = None,
+    device_id: int | None = None,
+) -> Response:
+    """The direct CSV (oldest first, ≤ aws_flowlogs_export_direct_max_rows; more: the first N and
+    `X-Netmon-Truncated: true`); audited `flow_conversations.export` (direct)."""
+    from netmon.aws.flowlogs import search
+    from netmon.aws.flowlogs import settings as fls
+    from netmon.flows import search as dsearch
+
+    cfg = await fls.load(session)
+    s, u = search.parse_range(since, until)
+    res = await dsearch.check(session, filter, cfg)
+    w = dsearch.window(rt, cfg, s, u)
+    ids = await _ids(session, exporter_id, device_id)
+    mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
+    parts: list[str] = []
+    rows = 0
+    truncated = False
+    async for chunk, n, trunc in dsearch.csv_chunks(
+        rt, cfg, res, w, ids, max_rows=mx, services=_services(rt)
+    ):
+        parts.append(chunk)
+        rows += n
+        truncated = truncated or trunc
+    await audit.record(
+        session,
+        ctx,
+        "flow_conversations.export",
+        None,
+        dsearch.export_audit(filter, s, u, exporter_id, rows, "direct", truncated),
+    )
+    await session.commit()
+    headers = {"Content-Disposition": f'attachment; filename="{dsearch.csv_name(s, u)}"'}
+    if truncated:
+        headers["X-Netmon-Truncated"] = "true"
+    return Response(
+        "".join(parts).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers
+    )
+
+
+@router.get("/api/flows/device/suggest", dependencies=[DeviceSearchOn])
+async def device_suggest(
+    _: Viewer,
+    rt: RT,
+    session: DB,
+    field: Literal[
+        "any", "fields", "src_ip", "dst_ip", "ip", "src_port", "dst_port", "port", "protocol",
+        "exporter", "in_if", "out_if", "interface",
+    ] = "any",
+    q: str = Query(default="", max_length=128),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:  # fmt: skip
+    from netmon.flows import search as dsearch
+
+    return await dsearch.suggest(rt, session, field=field, q=q, limit=limit, services=_services(rt))
+
+
+@router.get("/api/flows/device/records/status", dependencies=[DeviceSearchOn])
+async def device_records_status(_: Viewer, rt: RT, session: DB) -> dict:
+    """What the device-scope search covers (retention, boundary, top-N per minute)."""
+    from netmon.flows import search as dsearch
+
+    return await dsearch.records_status(rt, session)

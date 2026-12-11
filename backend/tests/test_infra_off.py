@@ -102,6 +102,8 @@ NEW_SETTINGS: dict[str, Any] = {
     **{f"feature_{n}_enabled": False for n in NEW_FEATURES},
     # [1.10.0] part 2 (network line): the VPC Flow Logs limits at their code defaults
     **FLOWLOG_DEFAULTS,
+    # [1.10.0 search, on-prem] owner item 1: the search for on-prem flows, OFF by default
+    "flows_device_search_enabled": False,
     # [1.10.0] owner item 8: the new-version check, OFF (no request of any kind while OFF)
     "update_check_enabled": False,
     "update_check_interval_h": 24,

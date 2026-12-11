@@ -282,19 +282,24 @@ SAVED_FILTER_EXPR_MAX = 1000
 
 def _flows_saved_filters(v: Any) -> str | None:
     """`[{"name": 1-64 characters, unique case-insensitively, "expr": 1-1000 characters}]`,
-    at most 25 (stored as text; the expression is checked when it is used)."""
+    at most 25 (stored as text; the expression is checked when it is used). [1.10.0 search,
+    on-prem] an optional `"scope": "device"` (or `"cloud"`, the same as absent) marks which
+    scope's language the expression is in; names are unique within a scope; one shared list."""
     if not isinstance(v, list) or len(v) > SAVED_FILTERS_MAX:
         return f"must be a list of at most {SAVED_FILTERS_MAX} saved filters"
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for f in v:
-        if not isinstance(f, dict) or set(f) != {"name", "expr"}:
+        if not isinstance(f, dict) or set(f) - {"scope"} != {"name", "expr"}:
             return "each saved filter must be an object with 'name' and 'expr'"
+        scope = f.get("scope", "cloud")
+        if scope not in ("cloud", "device"):
+            return "a saved filter's scope must be 'cloud' or 'device'"
         name, expr = f["name"], f["expr"]
         if not isinstance(name, str) or not name.strip() or len(name) > SAVED_FILTER_NAME_MAX:
             return f"each name must be 1-{SAVED_FILTER_NAME_MAX} characters"
         if not isinstance(expr, str) or not expr.strip() or len(expr) > SAVED_FILTER_EXPR_MAX:
             return f"each expression must be 1-{SAVED_FILTER_EXPR_MAX} characters"
-        key = name.strip().casefold()
+        key = (scope, name.strip().casefold())
         if key in seen:
             return f"the name '{name.strip()}' is used twice (names are compared ignoring case)"
         seen.add(key)

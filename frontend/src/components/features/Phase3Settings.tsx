@@ -16,6 +16,7 @@ import { useSettingsForm } from './common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { FeatureTab } from './FeatureToggle';
+import { FlowLogLimits } from '../aws/FlowLogLimits';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { SETTING_RANGES } from '../../lib/settingsRanges';
 
@@ -55,12 +56,15 @@ function SettingsForm<X = null>({
   extraInput,
   anchor,
   helpKeys,
+  helpBools,
 }: {
   settings: Settings;
   title: string;
   anchor: string;
   /** [help] every field gets the (i) help `help.settings.<key>` (and the time field its own) */
   helpKeys?: boolean;
+  /** [1.10.0 search, on-prem] these switches get their (i) help `help.settings.<key>` */
+  helpBools?: BoolKey[];
   nums: NumField[];
   bools?: BoolKey[];
   time?: 'config_backup_time';
@@ -164,7 +168,7 @@ function SettingsForm<X = null>({
                   label={t(`${prefix}.${k}`)}
                   checked={!!form.b[k]}
                   onChange={(v) => setForm((x) => ({ ...x, b: { ...x.b, [k]: v } }))}
-                  help={helpKeys ? `help.settings.${k}` : undefined}
+                  help={helpKeys || helpBools?.includes(k) ? `help.settings.${k}` : undefined}
                 />
                 {/* [1.8.0] an optional explanation under the switch (`<key>Hint`) */}
                 {i18n.exists(`${prefix}.${k}Hint`) && (
@@ -265,6 +269,8 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           { key: 'flow_minute_retention_hours', min: 24, max: 336 },
           { key: 'flow_rollup_retention_days', min: 7, max: 400 },
         ]}
+        bools={['flows_device_search_enabled']}
+        helpBools={['flows_device_search_enabled']}
         extraFrom={(s) => overridesText(s.flow_app_overrides)}
         extraValid={(ov) => !parseOverrides(ov).error}
         extraInput={(ov) => ({ flow_app_overrides: parseOverrides(ov).list })}
@@ -290,6 +296,16 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           </Field>
         )}
       />
+      {/* [1.10.0 search, on-prem] the search limits (shared with the AWS view's card), shown
+          while the on-prem search is ON so an on-prem-only install can reach them */}
+      {(settings as unknown as Partial<Settings3>).flows_device_search_enabled === true && (
+        <Card
+          title={t('settings3.flowSearchLimitsTitle')}
+          anchor={cardAnchor('flow-search-limits')}
+        >
+          <FlowLogLimits settings={settings} groups={['search']} aws={false} />
+        </Card>
+      )}
     </FeatureTab>
   );
 }

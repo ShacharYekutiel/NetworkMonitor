@@ -450,10 +450,33 @@ export const FILTER_FIELDS = [
   'flow_direction',
   'tcp_flags',
 ] as const;
-export type FilterField = (typeof FILTER_FIELDS)[number];
+export type CloudFilterField = (typeof FILTER_FIELDS)[number];
+
+/**
+ * [1.10.0 search, on-prem] The device scope's fields (NetFlow / IPFIX / sFlow conversation
+ * summaries; api.md "[1.10.0 search] On-prem flows"), in the order of the Add filter list.
+ */
+export const DEVICE_FILTER_FIELDS = [
+  'exporter',
+  'ip',
+  'src_ip',
+  'dst_ip',
+  'port',
+  'src_port',
+  'dst_port',
+  'protocol',
+  'interface',
+  'in_if',
+  'out_if',
+] as const;
+export type DeviceFilterField = (typeof DEVICE_FILTER_FIELDS)[number];
+/** a field of either scope's language */
+export type FilterField = CloudFilterField | DeviceFilterField;
+/** which language / data a search bar works with */
+export type FlowSearchScope = 'cloud' | 'device';
 
 export type NamedRef = {
-  kind: 'instance' | 'eni' | 'subnet' | 'vpc' | 'account' | 'region' | 'source';
+  kind: 'instance' | 'eni' | 'subnet' | 'vpc' | 'account' | 'region' | 'source' | 'exporter';
   id: string;
   name: string | null;
   account_id: string | null;
@@ -476,6 +499,7 @@ export const FILTER_ERROR_CODES = [
   'too_many_terms',
   'too_deep',
   'too_many_values',
+  'field_unavailable',
 ] as const;
 export type FilterErrorCode = (typeof FILTER_ERROR_CODES)[number];
 
@@ -533,7 +557,8 @@ export type FilterInfo = {
     kind: 'port' | 'conversation' | null;
     port: number | null;
     protocol: number | null;
-    reason: 'not_narrow' | null;
+    /** `scope`: the device scope has no requests-vs-replies view */
+    reason: 'not_narrow' | 'scope' | null;
   };
   warnings: {
     code: 'no_data' | 'field_absent';
@@ -653,7 +678,8 @@ export type FilterAnswer = {
 };
 
 /** [prefs] `flows_saved_filters` (data-model § [search] Preference). */
-export type SavedFlowFilter = { name: string; expr: string };
+/** `scope` absent = the AWS scope (entries saved before the on-prem search have none). */
+export type SavedFlowFilter = { name: string; expr: string; scope?: 'device' | 'cloud' };
 
 // --- [1.10.0 search] requests vs replies (api.md "[1.10.0 search]", GET /api/flows/cloud/rr) ---
 
@@ -710,4 +736,68 @@ export type RrQuery = {
   until: string;
   bucket_s?: number;
   orientation?: 'auto' | 'in' | 'out';
+};
+
+// --- [1.10.0 search, on-prem] device scope (docs/api.md "[1.10.0 search] On-prem flows") ---------
+
+/** One conversation row: one exporter, one minute, one conversation of the summaries. */
+export type DeviceFlowRecord = {
+  id: string;
+  time: string;
+  exporter_id: number;
+  exporter_address: string | null;
+  device_id: number | null;
+  device_name: string | null;
+  in_if: number;
+  in_if_name: string;
+  out_if: number;
+  out_if_name: string;
+  src_ip: string;
+  src_name: string | null;
+  /** 0 when it is the client side (only the service port is kept) */
+  src_port: number;
+  dst_ip: string;
+  dst_name: string | null;
+  dst_port: number;
+  protocol: number;
+  protocol_name: string | null;
+  service: string | null;
+  packets: number;
+  bytes: number;
+  flows: number;
+};
+
+export type DeviceFlowRecordPage = {
+  since: string;
+  until: string;
+  records_since: string;
+  clipped: boolean;
+  retention_h: number;
+  top_conversations: number;
+  unsearched_bytes: number;
+  source: 'conversations';
+  order: 'desc' | 'asc';
+  items: DeviceFlowRecord[];
+  next_cursor: string | null;
+  has_more: boolean;
+  filter: FilterInfo;
+};
+
+export type DeviceFlowRecordsQuery = {
+  filter?: string;
+  since: string;
+  until: string;
+  exporter_id?: number;
+  order?: 'desc' | 'asc';
+  limit?: number;
+  cursor?: string;
+};
+
+export type DeviceSearchStatus = {
+  /** flow_raw_retention_hours: how long the conversation summaries are kept */
+  retention_h: number;
+  boundary: string;
+  /** flow_top_conversations: kept per exporter and minute */
+  top_conversations: number;
+  rollup: 'cagg' | 'table' | null;
 };

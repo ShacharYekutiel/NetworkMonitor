@@ -16,6 +16,18 @@ import {
   type CloudTab,
 } from '../components/flows/CloudFlows';
 import { rangeOf, readFlowUrl, writeFlowUrl, type FlowUrl } from '../lib/flowFilter';
+import {
+  DeviceRecordsTable,
+  DeviceSearchBar,
+  DeviceSearchNotices,
+  deviceAppTerms,
+  deviceConversationTerms,
+  deviceTalkerTerms,
+  pickInto,
+  useDeviceFilter,
+} from '../components/flows/DeviceFlowSearch';
+import { FilterPickProvider } from '../components/flows/FilterValue';
+import { useFlowsDeviceSearch } from '../hooks/features';
 import type { FlowsCloudPref } from '../api/types';
 import { effectiveScope } from '../lib/flowLogs';
 import { DevicePicker } from '../components/Dependency';
@@ -49,10 +61,12 @@ import { useLiveMessages } from '../hooks/live';
 import { formatDateTime, formatRelative } from '../lib/format';
 import { Banner } from '../components/kit';
 import {
-  conversationsAllowed,
+  CONVERSATION_MAX_RANGE_MS,
   effectiveSampling,
   FLOW_PRESETS,
   flowRange,
+  presetMs,
+  type FlowPreset,
   formatBits,
   formatBytes,
   formatCount,
@@ -60,7 +74,6 @@ import {
   peakRate,
   samplingError,
   totalDropped,
-  type FlowPreset,
 } from '../lib/flows';
 
 const TABS = ['top', 'interfaces', 'exporters', 'status'] as const;
@@ -74,18 +87,33 @@ function useRange(preset: FlowPreset) {
 
 function TopView({
   range,
-  preset,
+  rangeMs,
   exporterId,
   multiExporter,
+  filter,
+  records,
+  searchable = false,
 }: {
   range: { since: string; until: string };
-  preset: FlowPreset;
+  /** the range's length (the conversations card needs ≤ 24 h) */
+  rangeMs: number;
   exporterId: number | null;
   multiExporter: boolean;
+  /** [1.10.0 search, on-prem] the applied expression (null: none, today's queries exactly) */
+  filter: string | null;
+  /** [1.10.0 search, on-prem] the conversation rows table (with a filter) */
+  records?: React.ReactNode;
+  /** [1.10.0 search, on-prem] values add themselves to the search (the toggle ON) */
+  searchable?: boolean;
 }) {
   const { t } = useTranslation();
   const [side, setSide] = useState<'src' | 'dst' | 'both'>('both');
-  const base = { ...range, exporter_id: exporterId ?? undefined, limit: 10 };
+  const base = {
+    ...range,
+    exporter_id: exporterId ?? undefined,
+    limit: 10,
+    ...(filter ? { filter } : {}),
+  };
   const talkers = useQuery({
     queryKey: qk3.flowTop('talkers', { ...base, side }),
     queryFn: () => endpoints3.topTalkers({ ...base, side }),
@@ -96,19 +124,33 @@ function TopView({
     queryFn: () => endpoints3.topApplications(base),
     placeholderData: keepPreviousData,
   });
-  const convOk = conversationsAllowed(preset);
+  const convOk = rangeMs <= CONVERSATION_MAX_RANGE_MS;
   const conv = useQuery({
     queryKey: qk3.flowTop('conversations', base),
     queryFn: () => endpoints3.topConversations(base),
     enabled: convOk,
     placeholderData: keepPreviousData,
   });
-  const sq = { ...range, exporter_id: exporterId ?? undefined, split: 'none' as const };
+  const sq = {
+    ...range,
+    exporter_id: exporterId ?? undefined,
+    split: 'none' as const,
+    ...(filter ? { filter } : {}),
+  };
   const series = useQuery({
     queryKey: qk3.flowSeries(sq),
     queryFn: () => endpoints3.flowSeries(sq),
     placeholderData: keepPreviousData,
   });
+  // [1.10.0 search, on-prem] a filter answered from the conversation summaries
+  const meta = filter && series.data?.source === 'conversations' ? series.data : null;
+  const boundary =
+    meta?.clipped && meta.records_since
+      ? {
+          at: meta.records_since,
+          label: t('flows.search.from', { time: formatDateTime(meta.records_since) }),
+        }
+      : null;
   return (
     <div className="space-y-6">
       {exporterId === null && multiExporter && (
@@ -126,14 +168,17 @@ function TopView({
           />
         </div>
         <ErrorBox error={series.error} />
-        {series.data && <TrafficBars series={series.data} />}
+        {series.data && <TrafficBars series={series.data} boundary={boundary} />}
       </section>
+      {filter && <DeviceSearchNotices meta={meta} />}
+      {records}
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
         <TopCard
           title={t('flows.topTalkers')}
           q={talkers}
           kind="talkers"
           testId="chart-talkers"
+          pickOf={searchable ? (x) => deviceTalkerTerms(x, side) : undefined}
           actions={
             <Select
               value={side}
@@ -149,12 +194,19 @@ function TopView({
             </Select>
           }
         />
-        <TopCard title={t('flows.topApps')} q={apps} kind="apps" testId="chart-apps" />
+        <TopCard
+          title={t('flows.topApps')}
+          q={apps}
+          kind="apps"
+          testId="chart-apps"
+          pickOf={searchable ? deviceAppTerms : undefined}
+        />
         <TopCard
           title={t('flows.topConversations')}
           q={convOk ? conv : { isLoading: false, error: null }}
           kind="conversations"
           testId="top-conversations"
+          pickOf={searchable ? deviceConversationTerms : undefined}
         >
           {!convOk && (
             <p className="m-0 py-3 text-sm text-ink-muted">{t('flows.conversationsRange')}</p>
@@ -621,9 +673,11 @@ export function FlowsPage() {
   const { features } = useFeatures();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const [preset, setPreset] = useState<FlowPreset>('1h');
   const [exporterId, setExporterId] = useState<number | null>(null);
-  const range = useRange(preset);
+  // the device scope's range while the on-prem search is OFF: today's local preset
+  const [preset, setPreset] = useState<FlowPreset>('1h');
+  const presetRange = useRange(preset);
+  const searchOn = useFlowsDeviceSearch();
   const on = features.flows;
   const cloudOn = features.aws_flow_logs;
   const [cloudPref, setCloudPrefValue] = useFlowsCloudPref();
@@ -656,6 +710,15 @@ export function FlowsPage() {
   const accepted = (exporters.data?.items ?? []).filter((e) => e.state === 'accepted');
   const pending = (exporters.data?.items ?? []).filter((e) => e.state === 'pending').length;
   const device = on && !cloud;
+  // [1.10.0 search, on-prem] the device scope's search (setting `flows_device_search_enabled`):
+  // ON, the URL's `q` on the Top tab and the range in the URL; OFF, exactly 1.9 (no bar, no
+  // clickable values, the local preset range, tab switches clear the URL, no search request)
+  const search = device && searchOn;
+  const dq = search && tab === 'top' ? url.q.trim() : '';
+  const dev = useDeviceFilter(dq);
+  const deviceApply = (expr: string) => setUrl({ q: expr });
+  const range = search ? { since: cloudRange.since, until: cloudRange.until } : presetRange;
+  const rangeMs = search ? cloudRange.ms : presetMs(preset);
   return (
     <div className="space-y-4">
       <PageHeader
@@ -702,7 +765,7 @@ export function FlowsPage() {
               value={tab}
               label={t('flows.title')}
               onChange={(k) =>
-                cloud
+                cloud || search
                   ? setUrl({ tab: k === 'top' ? null : k })
                   : setParams(k === 'top' ? {} : { tab: k }, { replace: true })
               }
@@ -715,10 +778,11 @@ export function FlowsPage() {
                 </>
               )}
             />
-            {cloud && (tab === 'top' || tab === 'interfaces') && (
+            {(cloud || search) && (tab === 'top' || tab === 'interfaces') && (
+              // [1.10.0 search] presets plus Custom, in the page URL
               <CloudRangeControl url={url} setUrl={setUrl} />
             )}
-            {!cloud && (tab === 'top' || tab === 'interfaces') && (
+            {!cloud && !search && (tab === 'top' || tab === 'interfaces') && (
               // the range (prototype: segmented שעה / 6 שעות / 24 שעות / 7 ימים)
               <SegmentedControl
                 label={t('flows.range')}
@@ -740,13 +804,50 @@ export function FlowsPage() {
               setPref={setCloudPref}
             />
           )}
-          {device && tab === 'top' && (
+          {search && tab === 'top' && (
+            <DeviceSearchBar
+              q={dq}
+              fi={dev.fi}
+              infoError={dev.error}
+              onApply={deviceApply}
+              range={range}
+              exporterId={exporterId}
+              search={params.toString()}
+            />
+          )}
+          {device && !search && tab === 'top' && (
             <TopView
               range={range}
-              preset={preset}
+              rangeMs={rangeMs}
               exporterId={exporterId}
               multiExporter={accepted.length > 1}
+              filter={null}
             />
+          )}
+          {search && tab === 'top' && dev.ready && (
+            <FilterPickProvider
+              onPick={(terms, negated) => deviceApply(pickInto(url.q, dev.fi)(terms, negated))}
+            >
+              <TopView
+                range={range}
+                rangeMs={rangeMs}
+                exporterId={exporterId}
+                multiExporter={accepted.length > 1}
+                filter={dq || null}
+                searchable
+                records={
+                  dq ? (
+                    <DeviceRecordsTable
+                      filter={dq}
+                      since={range.since}
+                      until={range.until}
+                      exporterId={exporterId}
+                      enabled={dev.ready}
+                    />
+                  ) : null
+                }
+              />
+            </FilterPickProvider>
           )}
           {device && tab === 'interfaces' && (
             <InterfacesView range={range} exporters={accepted} exporterId={exporterId} />

@@ -5,12 +5,13 @@
 import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
-import type { SavedFlowFilter } from '../../api/types';
+import { flowSearchApi, qkFlowSearch } from '../../api/endpointsFlowSearch';
+import type { FlowSearchScope, SavedFlowFilter } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
 import { useAccountPref } from '../../hooks/prefs';
 import {
   normalizeSavedFilters,
+  savedScope,
   SAVED_EXPR_MAX,
   SAVED_FILTERS_MAX,
   SAVED_NAME_MAX,
@@ -51,7 +52,16 @@ export function useSaveErrorText() {
   };
 }
 
-export function SavedFiltersButton({ q, onApply }: { q: string; onApply: (expr: string) => void }) {
+export function SavedFiltersButton({
+  q,
+  onApply,
+  scope = 'cloud',
+}: {
+  q: string;
+  onApply: (expr: string) => void;
+  /** [1.10.0 search, on-prem] the scope whose saved filters are listed and saved */
+  scope?: FlowSearchScope;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -66,6 +76,7 @@ export function SavedFiltersButton({ q, onApply }: { q: string; onApply: (expr: 
       </Button>
       {open && (
         <SavedFiltersDialog
+          scope={scope}
           q={q}
           onApply={(e) => {
             setOpen(false);
@@ -79,10 +90,12 @@ export function SavedFiltersButton({ q, onApply }: { q: string; onApply: (expr: 
 }
 
 function SavedFiltersDialog({
+  scope,
   q,
   onApply,
   onClose,
 }: {
+  scope: FlowSearchScope;
   q: string;
   onApply: (expr: string) => void;
   onClose: () => void;
@@ -90,8 +103,10 @@ function SavedFiltersDialog({
   const { t } = useTranslation();
   const toast = useToast();
   const { user } = useAuth();
-  const [list, setList] = useSavedFilters();
-  const errText = useFilterErrorText();
+  const [all, setList] = useSavedFilters();
+  // one shared list: this scope's entries only (the other scope's are kept untouched)
+  const list = all.filter((x) => savedScope(x) === scope);
+  const errText = useFilterErrorText(scope);
   const saveErr = useSaveErrorText();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -99,13 +114,13 @@ function SavedFiltersDialog({
   const prefs = user?.preferences as Record<string, unknown> | undefined;
   const checks = useQueries({
     queries: list.map((x) => ({
-      queryKey: qkFlowLogs.filterCheck(x.expr),
-      queryFn: () => endpointsFlowLogs.filterCheck(x.expr),
+      queryKey: qkFlowSearch.filterCheck(scope, x.expr),
+      queryFn: () => flowSearchApi(scope).filterCheck(x.expr),
       staleTime: 30_000,
     })),
   });
   const save = (entry: SavedFlowFilter, replacing: string | null) => {
-    const r = saveFilter(list, entry, prefs, replacing);
+    const r = saveFilter(all, entry, prefs, replacing, scope);
     if ('error' in r) {
       setError(saveErr(r.error));
       return false;
@@ -159,7 +174,7 @@ function SavedFiltersDialog({
           </p>
         )}
         <p className="text-xs text-ink-muted">
-          {t('awsFlow.saved.count', { n: list.length, max: SAVED_FILTERS_MAX })}
+          {t('awsFlow.saved.count', { n: all.length, max: SAVED_FILTERS_MAX })}
         </p>
         {list.length === 0 ? (
           <p className="text-ink-muted">{t('awsFlow.saved.empty')}</p>
@@ -214,7 +229,11 @@ function SavedFiltersDialog({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => setList(list.filter((y) => y.name !== x.name))}
+                        onClick={() =>
+                          setList(
+                            all.filter((y) => !(savedScope(y) === scope && y.name === x.name)),
+                          )
+                        }
                         data-testid="saved-delete"
                       >
                         {t('common.delete')}

@@ -2456,6 +2456,8 @@ export type PublicSettings = {
     kerberos: { auto_login: boolean } | null;
     oidc: { button_label: string } | null;
   };
+  /** [1.10.0 search, on-prem] present (true) only while the on-prem flow search is ON */
+  flows_device_search?: boolean;
 };
 
 export type ReceiverState = 'listening' | 'disabled' | 'error';
