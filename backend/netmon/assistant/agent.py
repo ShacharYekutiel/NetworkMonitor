@@ -410,6 +410,12 @@ async def _settings(rt: Any, session: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         mask = True
     out["config_backup_mask_secrets"] = bool(mask)
+    # [ש6 flows] the on-prem flow search's switch (the device scope of the flow-search tools)
+    try:
+        dev = await settings_svc.get(session, "flows_device_search_enabled")
+    except Exception:  # noqa: BLE001
+        dev = False
+    out["flows_device_search_enabled"] = bool(dev)
     return out
 
 
@@ -432,7 +438,10 @@ def gate_info(rt: Any, s: dict[str, Any], purpose: str) -> tools.GateInfo:
     return tools.GateInfo(
         features=_features(rt),
         assistant=s.get("assistant") or {},
-        settings={"config_backup_mask_secrets": s.get("config_backup_mask_secrets", True)},
+        settings={
+            "config_backup_mask_secrets": s.get("config_backup_mask_secrets", True),
+            "flows_device_search_enabled": bool(s.get("flows_device_search_enabled", False)),
+        },
         purpose=purpose,
     )
 

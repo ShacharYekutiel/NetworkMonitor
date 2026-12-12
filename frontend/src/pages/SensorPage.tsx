@@ -18,6 +18,7 @@ import { HistoryChart } from '../components/HistoryChart';
 import { EditIcon, PauseIcon, PlayIcon, RefreshIcon, TrashIcon } from '../components/icons';
 import { EditSensorModal, useSensorActions } from '../components/SensorForms';
 import { StatusBadge, StatusDot } from '../components/Status';
+import { StuckMarker, WriteFailedMarker } from '../components/StuckMarker';
 import { SeverityTag } from '../components/kit';
 import { useFeature } from '../hooks/features';
 import { ThresholdEditor } from '../components/ThresholdEditor';
@@ -64,6 +65,7 @@ import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatRelative, sensorValueText } from '../lib/format';
 import { canRun, STATUS_TEXT, statusClass } from '../lib/status';
 import { StretchedInterval } from '../components/infra/StretchedInterval'; // [infra-F0] b4e65eb
+import { NetCause } from '../components/NetCause';
 
 const RANGES: HistoryRange[] = ['1h', '24h', '7d', '30d'];
 
@@ -165,6 +167,9 @@ export function SensorPage() {
           <>
             <span className="truncate">{s.name}</span>
             <StatusBadge status={s.status} labelled />
+            {/* [1.10.0] ש7: not checked within N intervals (status unchanged) */}
+            <StuckMarker sensor={s} />
+            <WriteFailedMarker sensor={s} />
             {/* [severity] the current alert's severity while the sensor has one */}
             {severityOn && (s.status === 'down' || s.status === 'warning') && (
               <SeverityTag severity={s.severity} size="md" testId="sensor-severity" />
@@ -213,6 +218,15 @@ export function SensorPage() {
                   className="font-medium text-ink"
                 />
               </span>
+            )}
+            {/* [1.10.0] owner item 3: a connection failure's plain cause + what to check */}
+            {s.status_cause && (
+              <NetCause
+                cause={s.status_cause}
+                hints={s.status_hints}
+                className="basis-full"
+                testId="sensor-net-cause"
+              />
             )}
             {passive && <span>{t('sensors.passiveNote')}</span>}
           </>

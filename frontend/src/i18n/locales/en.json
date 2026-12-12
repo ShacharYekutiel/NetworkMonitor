@@ -321,7 +321,12 @@
     "everyN_one": "every second",
     "everyN_other": "every {{count}} seconds",
     "range": "Time range",
-    "channels": "Channels"
+    "channels": "Channels",
+    "stuck": "Stuck",
+    "stuckExplain": "This sensor has not been checked as scheduled for several of its intervals. The status shown may be out of date.",
+    "stuckExplainSince": "not checked as scheduled since {{time}}. The status shown may be out of date.",
+    "writeFailed": "Last result not saved",
+    "writeFailedExplain": "the check at {{time}} ran, but its result could not be saved because the database was busy. The sensor runs again at its next time."
   },
   "iface": {
     "name": "Interface",
@@ -584,7 +589,40 @@
       "assistant": "Assistant (AI)",
       "connectionProfiles": "Connection profiles",
       "notificationsGrouping": "Notifications › Grouping",
-      "operations": "Operations and exports"
+      "operations": "Operations and exports",
+      "aws": "AWS"
+    },
+    "updateCheck": {
+      "title": "New versions",
+      "intro": "NetworkMonitor can tell administrators when a newer version is published. Off by default: while it is off, the server sends nothing anywhere to learn about versions.",
+      "enabled": "Check for new versions",
+      "enabledHint": "Once per interval, one request reads the latest release. Nothing about this installation is sent; the versions are compared on this server.",
+      "interval": "Check every (hours)",
+      "intervalHint": "24–720; default 24 (once a day).",
+      "intervalErr": "Enter a whole number of hours from 24 to 720.",
+      "url": "Release address",
+      "urlHint": "The project's public release page by default. For a network without Internet access: an internal mirror that serves the same document.",
+      "urlErr": "Enter an https:// address without a user name, password or #fragment.",
+      "statusOff": "Off: no check is made.",
+      "statusNever": "No check yet: the first one runs shortly.",
+      "statusChecking": "Checking…",
+      "statusFailed": "The last check ({{time}}) did not succeed: {{cause}}",
+      "statusNewer": "Checked {{time}}: version {{version}} is available (this server runs {{current}}).",
+      "statusCurrent": "Checked {{time}}: this server runs the latest version ({{current}}).",
+      "nextCheck": "Next check: {{time}}",
+      "cause": {
+        "blocked": "the address is blocked by the outbound address protection (loopback, link-local or cloud metadata).",
+        "dns": "the name of the release server could not be resolved (DNS). Check this server's DNS settings, or set an internal mirror.",
+        "tls_untrusted": "the release server's certificate is not trusted. Behind a TLS-inspecting firewall, add your organization's root CA to deploy/certs or NETMON_EXTRA_CA_FILE.",
+        "tls": "the secure (TLS) connection to the release server failed.",
+        "proxy": "the outbound proxy refused or failed the request. Check HTTPS_PROXY and NO_PROXY.",
+        "refused": "the release server refused the connection.",
+        "timeout": "the release server did not answer in time.",
+        "connect": "the release server could not be reached.",
+        "http": "the release server answered with HTTP {{status}}.",
+        "invalid_response": "the answer is not a release document.",
+        "interrupted": "the server stopped during the check; the next check runs at its usual time."
+      }
     }
   },
   "users": {
@@ -776,7 +814,27 @@
     "payload_too_large": "The request is too large for the server (limit 2 MiB by default).",
     "invalid_value": "A value cannot be stored (for example a hidden control character or a number out of range). Check what you entered.",
     "setup_token_invalid": "The setup token is missing or wrong. Copy it from the server log or from the file setup-token in the data folder.",
-    "secret_required": "Enter the secret again to test against this target."
+    "secret_required": "Enter the secret again to test against this target.",
+    "aws_assume_role_denied": "AWS STS refused to assume the role.",
+    "aws_assume_role_invalid": "AWS STS rejected the role request (role ARN, session duration or STS region).",
+    "aws_connection_unconfigured": "The AWS connection is missing or incomplete.",
+    "test_required": "Run a successful Test of these values first.",
+    "assistant_unconfigured": "The assistant is not configured yet.",
+    "aws_write_refused": "The request was refused before it was sent: NetworkMonitor only reads from AWS.",
+    "aws_s3_access_denied": "S3 refused the request (access denied).",
+    "aws_s3_owner_mismatch": "The bucket is not owned by the bucket owner account entered.",
+    "aws_s3_no_such_bucket": "The bucket does not exist.",
+    "aws_s3_wrong_region": "The bucket is in another region.",
+    "aws_kms_denied": "The bucket's KMS key refused the read (kms:Decrypt).",
+    "aws_logs_access_denied": "CloudWatch Logs refused the request (access denied).",
+    "aws_logs_not_found": "The log group does not exist (name, region or account).",
+    "aws_ec2_access_denied": "DescribeFlowLogs is not allowed for this identity.",
+    "aws_response_too_large": "An AWS response page was over the page size limit.",
+    "flowlog_format_unusable": "The flow-log format lacks required fields.",
+    "flowlog_no_data": "No flow-log data was found.",
+    "cwl_slice_too_large": "A CloudWatch Logs time slice has too many pages even at 10 seconds.",
+    "aws_throttled": "AWS throttled the request; it is retried later.",
+    "check_not_saved": "The check ran, but its result could not be saved because the sensor is locked by another database change. Try again shortly."
   },
   "sensorType": {
     "ping": "Ping",
@@ -795,6 +853,7 @@
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
     "new_mac": "New devices",
+    "aws_tgw_attachment": "AWS transit gateway attachment",
     "win_query": "Windows query (WinRM / PowerShell)",
     "ssh_query": "SSH query",
     "exporter": "Prometheus exporter",
@@ -824,6 +883,7 @@
     "status_code": "Status code",
     "ssl_days_left": "Certificate days left",
     "connect_time_ms": "Connect time",
+    "available": "Available",
     "resolve_time_ms": "Resolve time",
     "value": "Value",
     "disk_used_pct": "Disk used",
@@ -862,6 +922,11 @@
       "verify_tls": "Verify TLS certificate",
       "follow_redirects": "Follow redirects",
       "headers": "Request headers"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "AWS account (12 digits)",
+      "attachment_id": "Attachment ID (tgw-attach-…)",
+      "region": "Region (optional)"
     },
     "tcp_port": {
       "port": "Port",
@@ -1978,7 +2043,8 @@
       "ai_chat_ask": "Ask from Telegram (/ask)",
       "ai_report_summary": "AI summary in reports",
       "send_config_excerpts": "Send configuration excerpts",
-      "alert_severity": "Alert severity"
+      "alert_severity": "Alert severity",
+      "aws_flow_logs": "AWS VPC Flow Logs"
     },
     "desc": {
       "traps": "Receive SNMP traps (v1/v2c/v3) from devices, store and search them.",
@@ -2009,7 +2075,8 @@
       "ai_knowledge": "Lets the assistant search your Amazon Bedrock Knowledge Base (runbooks, diagrams) and cite it.",
       "ai_chat_ask": "Linked administrators can send /ask <question> to the Telegram bot in a private chat.",
       "ai_report_summary": "A short narrative paragraph at the top of reports that opt in.",
-      "alert_severity": "Classify every alert as Critical, Major, Minor, Warning or Information, like a professional NMS: tags and counts on Home and Events, a severity filter, notification rules limited to some severities, and a Severity row in email, Telegram and Teams messages. Off: nothing changes."
+      "alert_severity": "Classify every alert as Critical, Major, Minor, Warning or Information, like a professional NMS: tags and counts on Home and Events, a severity filter, notification rules limited to some severities, and a Severity row in email, Telegram and Teams messages. Off: nothing changes.",
+      "aws_flow_logs": "Read VPC Flow Logs from S3 or CloudWatch Logs into the Flows views"
     },
     "hint": {
       "needsIngest": "Needs SNMP traps or Syslog to be on to receive anything.",
@@ -2039,7 +2106,8 @@
       "ruleDraftsIngest": "Event-rule drafts need Traps or Syslog.",
       "kbAws": "Needs a Knowledge Base in your AWS account.",
       "chatAskChannel": "Enable \"Allow /ask\" on a Telegram channel.",
-      "severityMapping": "Once on, the classification is in Settings → General → Alert severity; sensors, notification rules and trap / syslog rules get their severity options."
+      "severityMapping": "Once on, the classification is in Settings → General → Alert severity; sensors, notification rules and trap / syslog rules get their severity options.",
+      "awsFlowLogsConfigured": "Configured in Settings → AWS (sources, limits and the expected IAM policies)."
     },
     "status": {
       "on": "Active",
@@ -2884,7 +2952,11 @@
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
     "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
     "config_backup_run_report": "One report per backup run",
-    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once.",
+    "flows_device_search_enabled": "Search for on-prem flows",
+    "flows_device_search_enabledHint": "Adds the search bar, saved filters, the conversation rows and CSV export to the Flows page (on-prem view). Off by default: it searches the per-minute top conversations the collector already keeps; without it the page is as before.",
+    "flowSearchLimitsTitle": "Flow search limits",
+    "flowSearchLimitsIntro": "Every flow search runs on the local database with a time limit and a cap on searches at once; the filter language and the CSV exports have their own limits. The same settings apply to the AWS view."
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -3104,7 +3176,8 @@
       "top": "Top lists",
       "interfaces": "Interfaces",
       "exporters": "Exporters",
-      "status": "Status"
+      "status": "Status",
+      "exposure": "Internet exposure"
     },
     "receiver": {
       "netflow": "NetFlow",
@@ -3147,7 +3220,83 @@
     "volume": "Volume in the range",
     "overTime": "Traffic over time",
     "now": "now",
-    "subline_other": "NetFlow · IPFIX · sFlow from {{count}} exporters"
+    "subline_other": "NetFlow · IPFIX · sFlow from {{count}} exporters",
+    "search": {
+      "label": "Search flows",
+      "placeholder": "Filter, e.g. exporter = core-sw AND port = 443",
+      "fields": {
+        "exporter": {
+          "name": "Exporter",
+          "desc": "device name or exporter address"
+        },
+        "interface": {
+          "name": "Interface (in or out)",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "in_if": {
+          "name": "Input interface",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "out_if": {
+          "name": "Output interface",
+          "desc": "ifName, ifAlias or ifIndex"
+        },
+        "port": {
+          "name": "Port (either side)",
+          "desc": "the service port or a range a-b (client ports are not kept)"
+        },
+        "src_port": {
+          "name": "Source port",
+          "desc": "the service port or a range a-b"
+        },
+        "dst_port": {
+          "name": "Destination port",
+          "desc": "the service port or a range a-b"
+        }
+      },
+      "err": {
+        "unknown_name": "No device, exporter address or interface has this name.",
+        "ambiguous_name": "Several devices have this name; choose the exporter address:",
+        "field_unavailable": "{{field}} cannot be searched for on-prem flows: the summaries do not keep it, or it belongs to the AWS view.",
+        "too_many_matches": "This name matches too many interfaces (limit: {{setting}})."
+      },
+      "warn": {
+        "no_data": "{{term}}: no flow data for this name yet."
+      },
+      "conversations": "Filtered from the top conversations per minute (summaries)",
+      "unsearched": "Not searchable in this range: {{bytes}} in “other” (small flows).",
+      "from": "conversations from {{time}}",
+      "beyondTitle": "Part of the range is older than the kept conversations",
+      "beyond": "Conversations are kept {{h}} hours, so the filter answers from {{time}}. Without a filter the totals cover the whole range.",
+      "useAddress": "Use {{id}}",
+      "limits": {
+        "title": "What the on-prem flow summaries can and cannot tell",
+        "topN": "Flows are kept as summaries: per exporter and minute the top {{n}} conversations by bytes; smaller flows are added to “other” and a filter cannot find them.",
+        "servicePort": "Each conversation keeps the service port (for example 443 or 53); the client's port is not kept, so port filters match the service port.",
+        "retention": "Conversations are kept {{h}} hours. Before {{time}} only the totals per interface, application and host exist (no filter there).",
+        "sampling": "With sampling, bytes and packets are estimates (multiplied by the sampling rate), and small flows may not be seen at all.",
+        "notKept": "TCP flags, a flow direction and accept / reject are not kept; filter by interface (in_if / out_if) instead.",
+        "names": "Device and interface names come from NetworkMonitor's inventory; host names from the reverse-DNS cache.",
+        "content": "No content: addresses, ports, interfaces and counts only."
+      },
+      "records": {
+        "title": "Conversations per minute",
+        "cols": {
+          "time": "Minute",
+          "exporter": "Exporter",
+          "source": "Source",
+          "destination": "Destination",
+          "port": "Service port",
+          "protocol": "Protocol",
+          "interfaces": "Interfaces (in → out)",
+          "packets": "Packets",
+          "bytes": "Bytes"
+        },
+        "emptyNoMatch": "No conversation in this range matches the filter.",
+        "emptyOutside": "The range is older than the kept conversations ({{h}} hours).",
+        "clientPort": "client port not kept"
+      }
+    }
   },
   "exporter": {
     "address": "Address",
@@ -3852,7 +4001,10 @@
       "config_diff": "Comparing configurations…",
       "config_search": "Searching configurations…",
       "list_notification_channels": "Reading notification channels…",
-      "search_knowledge": "Searching the Knowledge Base…"
+      "search_knowledge": "Searching the Knowledge Base…",
+      "flow_search": "Searching flows…",
+      "flow_requests_replies": "Comparing requests and replies…",
+      "flow_filter_check": "Checking the flow filter…"
     },
     "settings": {
       "section": {
@@ -3865,7 +4017,7 @@
         "chatModels": "Chat models"
       },
       "connection": "Amazon Bedrock connection",
-      "connectionIntro": "Fill in the connection, run Test connection, then turn the assistant on at the bottom. Recommended: region us-east-1 with a us. inference profile, authenticated with IAM Roles Anywhere.",
+      "connectionIntro": "Fill in the Bedrock settings, choose the AWS connection, run Test connection, then turn the assistant on at the bottom. Recommended: region us-east-1 with a us. inference profile.",
       "authMode": "Authentication",
       "recommended": "Recommended",
       "auth": {
@@ -3949,7 +4101,8 @@
       "missing": {
         "certificate": "Upload a certificate (or generate a CSR) first.",
         "secret": "Enter the secret access key.",
-        "sessionToken": "A temporary key (ASIA…) needs the session token."
+        "sessionToken": "A temporary key (ASIA…) needs the session token.",
+        "connection": "Add an AWS connection first (Settings → AWS)."
       },
       "enableNeedsTest": "Run a successful Test connection with these values first.",
       "changeNeedsTest": "Connection fields changed: run Test connection before saving.",
@@ -3996,7 +4149,7 @@
       "reentry": {
         "secret": "An endpoint URL changed: enter the secret access key again to save or test.",
         "sessionToken": "An endpoint URL changed: paste the session token again (or clear it) to save or test.",
-        "certificate": "An endpoint URL changed: the stored certificate key is only used with the endpoints it was saved with. Turn the assistant off, delete the certificate, save the endpoint change, then upload the certificate and its key again.",
+        "certificate": "An endpoint URL changed: the stored certificate key is only used with the endpoints it was saved with. Upload the certificate's private key to confirm (it is compared with the stored key and never saved), or delete the certificate, save the endpoint change, then upload the certificate and its key again.",
         "csr": "An endpoint URL changed: the pending CSR's key is only used with the endpoints it was created with. Delete the CSR, save the endpoint change, then generate a new CSR."
       }
     },
@@ -4049,7 +4202,10 @@
         "credentials": "Credentials",
         "endpoint": "Endpoint (TCP + TLS)",
         "converse": "Model call",
-        "knowledge": "Knowledge Base"
+        "knowledge": "Knowledge Base",
+        "identity": "Identity (STS)",
+        "hop": "Role hop",
+        "hop_identity": "Hop identity"
       },
       "endpoint": "Endpoint",
       "class": {
@@ -4138,7 +4294,8 @@
       "reentry": {
         "secret": "The endpoint changed: enter the connection's secret access key again (the stored one) to save or test.",
         "sessionToken": "The endpoint changed: paste the connection's session token again (the stored one) to save or test.",
-        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Turn the assistant off, delete its certificate, save this endpoint, then upload the certificate and its key again.",
+        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the certificate on Settings → AWS, save this endpoint, then upload the certificate and its key again.",
+        "certificateCsr": "The endpoint changed: the connection's certificate was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed. Delete the certificate on Settings → AWS, save this endpoint, then generate a new CSR and upload the issued certificate.",
         "csr": "The endpoint changed: the connection's pending CSR key is only used with the endpoints it was created with. Delete the CSR, save this endpoint, then generate a new CSR."
       }
     },
@@ -5842,6 +5999,11 @@
     "download": "Download",
     "fileExpired": "File expired",
     "fileRemoved": "File removed",
+    "fileAvailableUntilLabel": "Available until",
+    "fileAvailableUntil": "Available until {{date}}",
+    "fileExpiredHint": "The file was deleted when its retention time ended. Run the export again to get a new one.",
+    "fileRemovedHint": "The file was removed (an administrator limit change, or the file was missing). Run the export again to get a new one.",
+    "finishWithFile": "{{text}} · {{until}}",
     "cancel": "Cancel",
     "cancelling": "Cancelling…",
     "cancelConfirmTitle": "Cancel this operation?",
@@ -6034,7 +6196,10 @@
       "exportPorts": "Ports export",
       "exportPortsNamed": "Ports export: {{name}}",
       "exportAssistant": "Assistant table export",
-      "unknown": "Operation"
+      "unknown": "Operation",
+      "exportFlowRecords": "Flow records export",
+      "exportFlowConversations": "Flow conversations export",
+      "exportFlowExposure": "Internet exposure export"
     },
     "target": {
       "moveTo": "To {{name}}",
@@ -6177,7 +6342,9 @@
       "device_id": "Device id",
       "ip": "IP",
       "source": "Source",
-      "format": "Format"
+      "format": "Format",
+      "filter": "Filter",
+      "symmetric": "Requests and replies"
     },
     "kindName": {
       "discovery-scan": "Discovery scan",
@@ -6204,7 +6371,10 @@
       "export-audit-csv": "Audit log export",
       "export-config-zip": "Configuration export",
       "export-ports-csv": "Ports export",
-      "export-assistant-table": "Assistant table export"
+      "export-assistant-table": "Assistant table export",
+      "export-flow-records-csv": "Flow records export",
+      "export-flow-conversations-csv": "Flow conversations export",
+      "export-flow-exposure-csv": "Internet exposure export"
     },
     "walkDraft": "Draft a template from this walk",
     "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept).",
@@ -6355,5 +6525,1542 @@
     "kept": "What you typed stays in the form; saving sends only the fields you changed.",
     "load": "Load the change",
     "loadHint": "Discards your edits and shows the saved settings."
+  },
+  "aws": {
+    "tabIntro": "Shared AWS connections: the identity NetworkMonitor uses to call AWS. The assistant, VPC Flow Logs and the AWS inventory each choose a connection and, optionally, one role to assume from it.",
+    "connections": {
+      "title": "AWS connections",
+      "connections": "Connections",
+      "defaultConnection": "Default connection",
+      "add": "Add connection",
+      "empty": "No AWS connection yet. Add one to use the assistant, VPC Flow Logs or the AWS inventory.",
+      "col": {
+        "name": "Name",
+        "auth": "Authentication",
+        "identity": "Account / ARN (last test)",
+        "lastTest": "Last test",
+        "usedBy": "Used by"
+      },
+      "defaultBadge": "Default",
+      "setDefault": "Set as default",
+      "setDefaultTitle": "Make “{{name}}” the default connection",
+      "setDefaultImplicit": "The assistant uses “the default connection”, so it will use “{{name}}” from its next question. Test the connection first: the default changes only after a successful Test.",
+      "setDefaultPlain": "Everything that uses “the default connection” will use “{{name}}”.",
+      "testAndSetDefault": "Test and set as default",
+      "deleteUsed": "In use by {{list}} — choose another connection there first.",
+      "deleteDefault": "The default connection cannot be deleted while other connections exist — make another one the default first.",
+      "deleteConfirm": "Delete the AWS connection “{{name}}”? Its certificate and keys are deleted too.",
+      "never": "never tested",
+      "lastOk": "OK · {{time}}",
+      "lastFail": "{{code}} · {{time}}",
+      "consumer": {
+        "assistant": "Assistant",
+        "flowlog_source": "Flow-log source {{name}}"
+      },
+      "accessShort": {
+        "direct": "directly",
+        "assume_role": "assumes a role",
+        "ra_role": "another Roles Anywhere role"
+      },
+      "chainState": {
+        "ok": "working",
+        "error": "failing",
+        "idle": "idle"
+      },
+      "implicitDefaultRequired": "The assistant is on and uses the default AWS connection, so the default can change only after a successful Test of “{{name}}” (with the assistant’s access). Run the Test below.",
+      "retry": "Confirm and set as default"
+    },
+    "auth": {
+      "roles_anywhere": "IAM Roles Anywhere (certificate)",
+      "access_key": "Access key",
+      "default_chain": "Default credential chain"
+    },
+    "authHint": {
+      "roles_anywhere": "Temporary credentials from a certificate of your PKI. No long-term secret is stored.",
+      "access_key": "A static key of a dedicated IAM user, or a temporary key with its session token.",
+      "default_chain": "Environment variables, container credentials or the EC2 instance role (for a server that runs in AWS)."
+    },
+    "form": {
+      "titleNew": "New AWS connection",
+      "titleEdit": "Edit “{{name}}”",
+      "name": "Name",
+      "authMode": "Authentication",
+      "region": "Region",
+      "regionHint": "The region of STS and IAM Roles Anywhere. Credentials from a regional STS endpoint work in every region.",
+      "raTrustAnchor": "Trust anchor ARN",
+      "raProfile": "Profile ARN",
+      "raRole": "Role ARN",
+      "raRegion": "Roles Anywhere region (optional)",
+      "raRegionHint": "Empty = the connection region.",
+      "raSession": "Session duration (seconds)",
+      "raSessionHint": "900–43200; no more than the profile allows.",
+      "accessKeyAdvice": "IAM Roles Anywhere is recommended: an access key is a long-term secret. Use a dedicated IAM user with only the policies it needs.",
+      "accessKeyId": "Access key ID",
+      "secretKey": "Secret access key",
+      "sessionToken": "Session token",
+      "sessionTokenHint": "Only for temporary keys (ASIA…). Leave empty for an IAM user key (AKIA…).",
+      "sessionTokenStored": "A session token is stored. Paste a new one to replace it.",
+      "sessionTokenClear": "Clear the stored session token",
+      "keyCreated": "Key created",
+      "keyCreatedHint": "Optional — a reminder after 90 days.",
+      "secretUnreadable": "The stored secret cannot be decrypted (secret.key changed). Enter it again.",
+      "defaultChainInfo": "Tries, in this order: the environment (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY), container credentials (ECS), the EC2 instance role through IMDSv2 (in Docker the hop limit must be 2). The Test shows which source was used.",
+      "network": "Network",
+      "proxyMode": "Proxy",
+      "proxy": {
+        "env": "From the environment (HTTPS_PROXY / NO_PROXY)",
+        "direct": "Direct (no proxy)",
+        "custom": "Custom proxy"
+      },
+      "proxyHint": {
+        "env": "VPC endpoint addresses must be listed in NO_PROXY.",
+        "direct": "For VPC endpoints reached over Direct Connect.",
+        "custom": "http://host:port, without credentials."
+      },
+      "proxyUrl": "Proxy URL",
+      "overrides": "Endpoint overrides",
+      "overridesHint": "For interface VPC endpoints: the endpoint's https:// address per service and region. Without an override the public AWS endpoint is used.",
+      "overrideService": "Service",
+      "overrideRegion": "Region",
+      "overrideUrl": "URL",
+      "addOverride": "Add override",
+      "removeOverride": "Remove",
+      "hopTitle": "Role hop for the Test and the policies (optional)",
+      "hopHint": "Test the connection together with one role hop, as a consumer would use it. Nothing here is stored.",
+      "test": "Test connection",
+      "create": "Create connection",
+      "saveFirst": "Save the connection first; then upload its certificate or generate a CSR.",
+      "needsTest": "The assistant uses this connection and is on: run a successful Test of the changed values before saving.",
+      "missing": {
+        "certificate": "Upload a certificate (or generate a CSR) first.",
+        "secret": "Enter the secret access key.",
+        "sessionToken": "A temporary key (ASIA…) needs the session token."
+      },
+      "arnAccounts": "The trust anchor, profile and role ARNs are in different AWS accounts. Roles Anywhere vends only roles of its own account — to reach another account, use a role hop (Assume a role).",
+      "unresolved": "Not resolvable from the server right now: {{hosts}}. Saved anyway; the address is checked again when the connection is used.",
+      "used": "Used by {{list}}.",
+      "rateLimited": "Too many connection tests: 10 per administrator in 10 minutes. Try again in a few minutes."
+    },
+    "err": {
+      "name": "1–64 characters",
+      "region": "Invalid region (e.g. us-east-1)",
+      "arnTwice": "The ARN appears twice — paste it once.",
+      "arn": "Not a valid ARN for this field",
+      "session": "900–43200",
+      "accessKey": "AKIA… or ASIA… followed by 16 characters",
+      "sessionToken": "Up to 4096 base64 characters (A–Z, a–z, 0–9, + / =)",
+      "proxy": "http://host:port",
+      "url": "https://host[:port] without a path",
+      "overrideDup": "Only one override per service and region",
+      "overrideRegion": "Invalid region",
+      "required": "Required",
+      "externalId": "2–1224 characters: letters, digits and _+=,.@:/-",
+      "raOnly": "Only with a Roles Anywhere connection",
+      "profileAccount": "The role must be in the profile's account"
+    },
+    "warning": {
+      "access_key_old": "The access key is older than 90 days — rotate it.",
+      "temporary_credentials": "Temporary credentials (session token) expire after a few hours — fine for a trial; for the server use Roles Anywhere, an IAM user key or the default chain.",
+      "arn_accounts_differ": "The trust anchor, profile and role ARNs are in different AWS accounts.",
+      "cert_expiring": "The Roles Anywhere certificate expires in less than 30 days.",
+      "key_file_mode": "The private key file on the host is readable by other users.",
+      "cn_not_source_identity_safe": "The certificate CN contains characters a source identity cannot carry (for example a space).",
+      "vpce_via_proxy": "A VPC endpoint is reached through the proxy. Add .vpce.amazonaws.com to NO_PROXY or use proxy mode \"direct\".",
+      "endpoint_unresolved": "An endpoint override or the proxy host does not resolve from the server right now.",
+      "sts_unreachable": "STS is not reachable. Direct access does not need it, but a role hop does.",
+      "account_mismatch": "The account of an identity differs from the account in the ARN it used."
+    },
+    "cert": {
+      "title": "Roles Anywhere certificate",
+      "none": "No certificate yet.",
+      "mode": {
+        "upload": "Upload certificate and key",
+        "csr": "Generate a CSR"
+      },
+      "subjectCn": "Subject CN",
+      "issuerCn": "Issuer CN",
+      "sourceIdentity": "Source identity",
+      "identityIntro": "Compare with the trust policies: aws:PrincipalTag/x509Subject/CN must be the subject CN, aws:PrincipalTag/x509Issuer/CN the issuer CN, and a role hop's trust policy checks aws:SourceIdentity.",
+      "csrIntro": "The server creates the private key (it never leaves the server) and a certificate request. Submit the CSR to your CA, then upload the certificate it issued here.",
+      "csrPending": "Pending request {{subject}}, created {{time}}.",
+      "cn": "Common name (CN)",
+      "cnHint": "Becomes the source identity CN=… — letters, digits and . - _ @, e.g. netmonitor.example.net.",
+      "cnUnsafe": "This CN contains characters a source identity cannot carry (for example a space). Prefer letters, digits and . - _ @.",
+      "keyType": "Key type",
+      "generateCsr": "Generate CSR",
+      "downloadCsr": "Download CSR",
+      "discardCsr": "Discard request",
+      "issuedFile": "Issued certificate (.cer, .crt, .pem, .der or .p7b)",
+      "keyStays": "The private key stays on the server — upload only the certificate.",
+      "ownKey": "This certificate has its own key",
+      "csrKey": "Use the key of the pending request",
+      "notAKey": "This looks like a private key. In CSR mode the key was generated on the server and stays there — choose the certificate your CA issued (.cer, .pem, .p7b).",
+      "uploadIssued": "Upload the issued certificate",
+      "keyMismatch": "This certificate was not issued for the pending request. Request: {{csr}} (created {{time}}). Certificate: {{cert}}. Submit the pending CSR, or discard it and upload the certificate with its own key.",
+      "certreqTitle": "Submit to Active Directory Certificate Services",
+      "templateName": "Template name",
+      "templateHint": "Use the template name (Certificate Templates console → template → General → Template name, no spaces), not its display name. Error 0x80094800 (CERTSRV_E_UNSUPPORTED_CERT_TYPE) means the CA does not know that name or does not publish the template.",
+      "templateSpaces": "A template name has no spaces — this looks like the display name.",
+      "copyFrom": "Copy certificate from",
+      "copyPick": "Choose a connection…",
+      "copy": "Copy",
+      "copiedOk": "Certificate copied",
+      "file": "Certificate (PEM with chain, DER, .p7b, or .pfx / .p12)",
+      "fileHint": "≤ 64 KiB",
+      "keyFile": "Private key (PEM)",
+      "keyHint": "Not needed for .pfx / .p12",
+      "password": "Password",
+      "passwordHint": "For an encrypted key or a .pfx; never stored",
+      "upload": "Upload",
+      "uploadedOk": "Certificate uploaded",
+      "subject": "Subject",
+      "issuer": "Issuer",
+      "serial": "Serial",
+      "validity": "Valid",
+      "daysLeft_one": "{{count}} day left",
+      "daysLeft_other": "{{count}} days left",
+      "expired": "expired",
+      "key": "Key",
+      "keyUnreadable": "The stored key cannot be decrypted (secret.key changed) — upload again.",
+      "chain": "Chain",
+      "source": "Source",
+      "fromFiles": "Host files (NETMON_AWS_RA_CERT_FILE)",
+      "uploaded": "Uploaded {{time}}",
+      "filesReadOnly": "The certificate comes from host files and is read-only here.",
+      "delete": "Delete certificate",
+      "deleteConfirm": "Delete the uploaded certificate and key of this connection?",
+      "requirements": "Requirements: X.509 v3, CA:FALSE, key usage Digital Signature, SHA-256 or stronger, RSA ≥ 2048 or ECDSA P-256/P-384; Client Authentication recommended.",
+      "err": {
+        "invalid_certificate": "The certificate is not usable",
+        "invalid_private_key": "The private key could not be read (wrong format or password).",
+        "key_mismatch": "The key does not match the certificate."
+      }
+    },
+    "policies": {
+      "title": "Expected IAM policies",
+      "intro": "Rendered from this connection's values — compare them with IAM or copy them.",
+      "base_trust_policy": "Trust policy of the Roles Anywhere role",
+      "hop_caller_policy": "Permissions of the base identity for the hop",
+      "hop_trust_policy": "Trust policy of the target role",
+      "notes": "Not rendered",
+      "none": "Nothing to render yet.",
+      "copy": "Copy JSON",
+      "note": {
+        "taMissing": "Trust policy of the Roles Anywhere role: the trust anchor ARN is not set yet.",
+        "noCert": "Trust policy of the Roles Anywhere role: no certificate yet, so the CN conditions are left out.",
+        "notRa": "A trust policy for Roles Anywhere applies only to a Roles Anywhere connection.",
+        "baseUnknown": "Trust policy of the target role: the base identity's ARN is not known yet — run the connection Test first.",
+        "noSourceIdentity": "Trust policy of the target role: no certificate, so the source identity is not known yet.",
+        "noExternalId": "Trust policy of the target role: no ExternalId — recommended against the confused-deputy problem."
+      }
+    },
+    "access": {
+      "title": "AWS access",
+      "intro": "Which AWS connection the assistant uses, and how it reaches Bedrock.",
+      "connection": "Connection",
+      "defaultOption": "Default connection ({{name}})",
+      "defaultNone": "Default connection (none yet)",
+      "manage": "Manage connections",
+      "how": "How to reach AWS",
+      "mode": {
+        "direct": "Use the connection directly",
+        "assume_role": "Assume a role",
+        "ra_role": "Another role of the same Roles Anywhere profile"
+      },
+      "modeHint": {
+        "direct": "The connection's own credentials (also for a resource policy that grants its role).",
+        "assume_role": "sts:AssumeRole into a role of any account (for example the account that owns the logs or resources), with an ExternalId.",
+        "ra_role": "A second Roles Anywhere session with the same certificate for another role of the profile's account."
+      },
+      "roleArn": "Role ARN",
+      "externalId": "ExternalId",
+      "externalIdHint": "Put the same value into the target role's trust policy (sts:ExternalId).",
+      "generate": "Generate",
+      "noConnection": "No AWS connection yet: add one in Settings → AWS.",
+      "current": "Now: {{name}} — {{mode}}",
+      "defaultConnection": "the default connection",
+      "assistant": {
+        "how": "How to reach Bedrock",
+        "modeHint": {
+          "assume_role": "sts:AssumeRole into a role of any account (for example the Bedrock account), with an ExternalId."
+        }
+      }
+    },
+    "test": {
+      "step": {
+        "config": "Settings",
+        "credentials": "Base credentials",
+        "identity": "Identity (STS)",
+        "hop": "Role hop",
+        "hop_identity": "Hop identity"
+      },
+      "hop0": "base",
+      "hop1": "hop",
+      "hints": "What to check",
+      "values": "Values to compare",
+      "ok": "The connection works.",
+      "identity": "Account {{account}}",
+      "policiesLink": "See Expected IAM policies below.",
+      "valueLabel": {
+        "trust_anchor_arn": "Trust anchor ARN",
+        "profile_arn": "Profile ARN",
+        "role_arn": "Role ARN",
+        "cert_cn": "Certificate CN",
+        "issuer_cn": "Issuer CN",
+        "from_arn": "Calling identity ARN",
+        "base_role_arn": "Base role ARN",
+        "source_identity": "Source identity",
+        "region": "Region",
+        "account": "Account",
+        "host": "Server name",
+        "port": "Port",
+        "service": "AWS service",
+        "bucket": "Bucket",
+        "prefix": "Prefix",
+        "bucket_owner": "Bucket owner account",
+        "bucket_region": "Bucket region",
+        "key_arn": "KMS key ARN",
+        "log_group": "Log group",
+        "stream_prefix": "Stream prefix",
+        "lookback_h": "Lookback (hours)",
+        "fields": "Fields",
+        "got": "Received",
+        "regions": "Regions",
+        "action": "Action",
+        "aws_code": "AWS error code",
+        "skew_s": "Clock difference (s)",
+        "limit_s": "Allowed difference (s)",
+        "newest": "Newest record",
+        "key": "S3 object",
+        "log_group_arn": "Log group ARN",
+        "missing": "Missing fields",
+        "want": "Expected"
+      }
+    },
+    "hint": {
+      "ra_trust_policy": "The role's trust policy must allow sts:AssumeRole, sts:TagSession and sts:SetSourceIdentity for rolesanywhere.amazonaws.com, with aws:SourceArn exactly {{trust_anchor_arn}} — once. A trust anchor ARN pasted into a template that already contains \":trust-anchor/\" gives a doubled value (\":trust-anchor/arn:aws:rolesanywhere:…\") that never matches.",
+      "ra_subject_cn": "If the trust policy checks aws:PrincipalTag/x509Subject/CN, its value must equal the certificate's CN: {{cert_cn}} (from the uploaded certificate). The CN typed in the CSR or in the template request is not always the CN the CA issued — compare with the certificate.",
+      "ra_issuer_cn": "If it checks aws:PrincipalTag/x509Issuer/CN, the value must be {{issuer_cn}}.",
+      "ra_profile_role": "The profile {{profile_arn}} must list the role {{role_arn}}, be enabled, and be in the same account as the role.",
+      "ra_untrusted_cert": "The trust anchor {{trust_anchor_arn}} does not trust the CA that issued this certificate (issuer {{issuer_cn}}). Upload the chain with the intermediate CA, or register the issuing CA in the trust anchor.",
+      "ra_disabled": "Enable the trust anchor / profile in IAM Roles Anywhere.",
+      "ra_revoked": "The certificate is revoked in an imported CRL or a CRL distribution point.",
+      "set_source_identity": "Roles Anywhere set the source identity {{source_identity}}, so this hop needs sts:SetSourceIdentity in two places: the permissions policy of {{from_arn}} (resource {{role_arn}}) and the trust policy of {{role_arn}} (in its Action list).",
+      "tag_session": "AWS asks for sts:TagSession on this hop: add it to the trust policy of {{role_arn}} and to the permissions policy of {{from_arn}}. The app passes no session tags; this appears only when tags were made transitive in your organisation.",
+      "caller_policy": "{{from_arn}} needs sts:AssumeRole on {{role_arn}}.",
+      "trust_policy": "The trust policy of {{role_arn}} must name the principal {{base_role_arn}} (the role, not the assumed-role session ARN).",
+      "external_id": "The trust policy's sts:ExternalId must equal the ExternalId in this form.",
+      "scp": "A service control policy of the organisation may deny sts:AssumeRole.",
+      "sts_region": "STS is not activated in {{region}} for account {{account}}; activate it (IAM → Account settings) or choose another connection region.",
+      "role_arn_invalid": "Check the role ARN {{role_arn}}.",
+      "max_session": "The role's maximum session duration must be at least 1 hour.",
+      "vpc_endpoint_or_proxy": "Allow {{host}} through the proxy, or add an interface VPC endpoint for {{service}} and enter it under Endpoint overrides as ({{service}}, {{region}}).",
+      "cn_not_source_identity_safe": "The CN {{cert_cn}} contains characters a source identity cannot carry. Prefer a CN of letters, digits and . - _ @.",
+      "model_access": "Enable access to this model in the Bedrock console of {{region}} (Bedrock → Model access) for the account {{account}}.",
+      "tls_corporate_ca": "The certificate presented for {{host}} is not trusted: a TLS-inspecting proxy or firewall re-signs HTTPS with a corporate CA. Put that root CA (PEM / .crt) in deploy/certs (the container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already.",
+      "dns_resolve": "The name {{host}} does not resolve on the NetworkMonitor server: check its DNS servers (in Docker, the container's DNS), or reach AWS through the proxy, which resolves names itself.",
+      "network_timeout": "{{host}} did not answer in time: a firewall may drop outbound HTTPS (port 443) to it; allow it, or set the proxy under Proxy."
+    },
+    "reentry": {
+      "title": "An endpoint changed: enter the stored credentials again",
+      "intro": "Requests to the new endpoint would be signed with the stored credentials of the AWS connection “{{name}}”. Enter them again to confirm: they must match the stored values and are not saved anywhere.",
+      "secret": "Secret access key of “{{name}}”",
+      "sessionToken": "Session token of “{{name}}”",
+      "certificate": "The certificate of “{{name}}” would sign these requests: upload its private key below to confirm (it is compared with the stored key and never saved). Or delete the certificate on Settings → AWS, save this change, then upload it again.",
+      "certificateCsr": "The certificate of “{{name}}” would sign these requests. It was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed: delete it on Settings → AWS, save this change, then generate a new CSR and upload the issued certificate.",
+      "privateKey": "Private key of the certificate of “{{name}}”",
+      "privateKeyStored": "Private key of the stored certificate",
+      "privateKeyHint": "The key file (PEM, PKCS#8 or PKCS#1, not encrypted) or its pasted text. It is only compared with the stored key: never saved, logged or shown, and sent with this request only (choose it again for the next one).",
+      "privateKeyFile": "Private key file",
+      "privateKeyPaste": "Or paste the private key (PEM)",
+      "privateKeyLoaded": "loaded (not shown, not saved)",
+      "privateKeyClear": "Clear",
+      "privateKeyTooLarge": "This file is too large for a private key (16 KiB at most).",
+      "csr": "“{{name}}” has a pending CSR: delete it on Settings → AWS, save this change, then generate a new CSR.",
+      "connection": {
+        "secret_access_key": "Enter the secret access key again (Secret access key field).",
+        "session_token": "Enter the session token again, or clear it.",
+        "certificate": "Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the stored certificate, save the endpoint change, then upload the certificate and its key again.",
+        "certificateCsr": "The certificate was issued for a CSR whose key never left the server, so it cannot be confirmed: delete the certificate, save the endpoint change, then generate a new CSR and upload the issued certificate.",
+        "csr": "Delete the pending CSR, save the endpoint change, then generate a new CSR."
+      }
+    }
+  },
+  "awsFlow": {
+    "title": "VPC Flow Logs",
+    "intro": "Read Amazon VPC Flow Logs from the S3 bucket or CloudWatch Logs log group where AWS already delivers them, through an AWS connection above. NetworkMonitor only reads: it never creates or changes a flow log, a bucket, a log group or a policy.",
+    "health": {
+      "ok": "OK",
+      "warning": "Warning",
+      "error": "Error",
+      "disabled": "Disabled"
+    },
+    "destination": {
+      "s3": "S3",
+      "cwl": "CloudWatch Logs",
+      "firehose": "Data Firehose"
+    },
+    "layout": {
+      "auto": "Automatic",
+      "plain": "Plain (AWSLogs/…)",
+      "hive": "Hive-compatible (aws-account-id=…)"
+    },
+    "level": {
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "eni": "ENI",
+      "tgw": "Transit Gateway",
+      "tgw_attachment": "Transit Gateway attachment",
+      "other": "Other"
+    },
+    "fieldSource": {
+      "header": "from the file header",
+      "describe": "from DescribeFlowLogs",
+      "admin": "from your field list",
+      "default": "AWS default format (version 2)"
+    },
+    "col": {
+      "name": "Name",
+      "location": "Bucket and prefix / log group",
+      "connection": "Connection",
+      "health": "Health",
+      "lag": "Lag",
+      "records": "Records last poll",
+      "lastPoll": "Last poll",
+      "stored": "Records for search"
+    },
+    "sources": {
+      "add": "Add source",
+      "discover": "Discover flow logs",
+      "empty": "No flow-log sources yet. Add one, or discover the flow logs of an account.",
+      "pollNow": "Poll now",
+      "pollQueued": "Poll queued.",
+      "pollNot": {
+        "running": "A poll is already running.",
+        "disabled": "The source is disabled."
+      },
+      "enable": "Enable",
+      "disable": "Disable",
+      "testAndEnable": "Test and enable",
+      "enableTitle": "Enable “{{name}}”",
+      "testTitle": "Test “{{name}}”",
+      "enableIntro": "An enabled source must pass a Test of its current values first (protection “Enabling a source needs a successful Test”).",
+      "enabledOk": "“{{name}}” is enabled.",
+      "deleteConfirm": "Delete the source “{{name}}”? Its read position is deleted; flow data already stored is kept until it expires."
+    },
+    "form": {
+      "titleNew": "New flow-log source",
+      "titleEdit": "Flow-log source “{{name}}”",
+      "name": "Name",
+      "enabled": "Enabled",
+      "destination": "Destination",
+      "service": "the flow logs",
+      "region": "Region",
+      "regionHint": "The region of the bucket or log group.",
+      "bucket": "Bucket",
+      "bucketOwner": "Bucket owner account",
+      "bucketOwnerHint": "12-digit account id; sent with every request so a bucket of another owner is never read.",
+      "prefix": "Prefix",
+      "prefixHint": "The part before AWSLogs/ (empty when the flow log writes to the bucket root).",
+      "layout": "Layout",
+      "hourly": "Hourly partitions",
+      "hourlyOpt": {
+        "auto": "Automatic",
+        "yes": "Yes",
+        "no": "No"
+      },
+      "logAccounts": "Log accounts",
+      "logRegions": "Log regions",
+      "flowLogIds": "Flow-log ids",
+      "emptyAll": "Comma or space separated; empty = all found.",
+      "chipsMore": "+{{count}} more",
+      "logGroup": "Log group",
+      "logGroupHint": "Name (/aws/vpc/flowlogs) or ARN.",
+      "streamPrefix": "Stream prefix",
+      "streamPrefixHint": "Optional, e.g. eni-0abc.",
+      "fields": "Field list",
+      "fieldsHint": "Needed only when NetworkMonitor may not call DescribeFlowLogs. Accepts the flow log's format (${version} ${vpc-id} …) or plain field names.",
+      "fieldsMissing": "Required fields missing: {{list}}",
+      "advanced": "Advanced",
+      "kms": "KMS key ARN",
+      "kmsHint": "Optional: only for the expected IAM policy of a bucket encrypted with SSE-KMS. Never read from AWS.",
+      "cwlRereads": "With these values each CloudWatch Logs event is read about {{n}} times (overlap ÷ slice + 1) so late events are not lost.",
+      "limit": {
+        "lookback_h": {
+          "label": "Lookback (hours)",
+          "reason": "How far back a poll reads; older objects are skipped and counted. At most the flow minute retention − 2 h."
+        },
+        "max_records_per_poll": {
+          "label": "Records per poll",
+          "reason": "Ends a poll after the current batch; the rest is read at the next poll (counted as deferred)."
+        },
+        "cwl_overlap_s": {
+          "label": "CloudWatch Logs overlap (s)",
+          "reason": "Events can become visible up to this long after their ingestion time; re-read to catch them."
+        },
+        "cwl_safety_s": {
+          "label": "CloudWatch Logs safety margin (s)",
+          "reason": "The newest seconds are left for the next poll (events still arriving)."
+        },
+        "cwl_tail_s": {
+          "label": "CloudWatch Logs tail (s)",
+          "reason": "Event ids remembered to read each event exactly once; at least the safety margin."
+        },
+        "cwl_slice_s": {
+          "label": "CloudWatch Logs slice (s)",
+          "reason": "Length of one FilterLogEvents query; split automatically when it has too many pages."
+        }
+      },
+      "needsTest": "Run a successful Test of these values before saving an enabled source.",
+      "testRequired": {
+        "enable": "Enabling the source needs a successful Test of its current values. Run Test, then save again.",
+        "changed": "These values changed since the last successful Test. Run Test, then save again."
+      },
+      "test": "Test",
+      "create": "Create source"
+    },
+    "err": {
+      "required": "Required.",
+      "name": "At most 128 characters.",
+      "region": "Not an AWS region (e.g. eu-west-1).",
+      "bucket": "Not a valid bucket name (3–63 lower-case letters, digits, dots, hyphens).",
+      "account": "12 digits.",
+      "prefix": "Letters, digits and ! _ . * ' ( ) = / - only; no leading / and no ..",
+      "prefixAwsLogs": "Leave out AWSLogs/: the prefix is the part before it.",
+      "accounts": "Each a 12-digit account id (at most 1000).",
+      "regions": "Each an AWS region (at most 50).",
+      "flowLogIds": "Each a flow-log id (fl-…, at most 1000).",
+      "logGroup": "A log group name or ARN.",
+      "streamPrefix": "No : or * (at most 512 characters).",
+      "fields": "At most 64 field names (letters, digits, -).",
+      "kms": "A KMS key or alias ARN (arn:aws:kms:<region>:<account>:key/…).",
+      "range": "Out of range.",
+      "tailSafety": "The tail must be at least the safety margin."
+    },
+    "test": {
+      "ok": "The source works.",
+      "step": {
+        "describe_flow_logs": "Flow-log formats (DescribeFlowLogs, optional)",
+        "list": "List the bucket",
+        "filter": "Read the log group",
+        "read": "Read a sample",
+        "parse": "Parse the records"
+      }
+    },
+    "warning": {
+      "describe_denied": "NetworkMonitor may not call DescribeFlowLogs (optional): the format comes from the file header or your field list.",
+      "format_mismatch": "The file header differs from the flow log's format; the header is used.",
+      "data_old": "The newest record is older than the lookback.",
+      "parquet_unsupported": "Parquet files are skipped (not supported).",
+      "describe_error": "DescribeFlowLogs (optional) did not answer: the format comes from the file header or your field list and the VPC from the records. The step above shows why.",
+      "format_vpc_id": "The records carry no vpc-id: records of subnet / ENI flow logs go to “VPC unknown” unless the inventory knows the ENI."
+    },
+    "hint": {
+      "describe_flow_logs_optional": "Optional: without ec2:DescribeFlowLogs the format comes from the file header or your field list, and the VPC from the records.",
+      "s3_list_permission": "Allow s3:ListBucket on arn:aws:s3:::{{bucket}} with the condition s3:prefix = {{prefix}} for {{role_arn}}.",
+      "s3_bucket_policy": "The bucket is in another account: its bucket policy must allow {{role_arn}} (see Expected IAM policies).",
+      "s3_expected_owner": "The bucket {{bucket}} is not owned by the account entered as bucket owner. Check the bucket owner account.",
+      "s3_bucket_region": "The bucket {{bucket}} is in {{bucket_region}}: set the source's region to it.",
+      "s3_bucket_name": "No bucket named {{bucket}}. Check the name.",
+      "s3_no_objects": "Nothing under {{prefix}}. The prefix is the part before AWSLogs/; delivery starts a few minutes after the flow log is created.",
+      "s3_prefix_has_awslogs": "The prefix ends with AWSLogs/: enter only the part before it.",
+      "s3_get_permission": "Allow s3:GetObject on arn:aws:s3:::{{bucket}}/{{prefix}} for {{role_arn}}.",
+      "s3_kms_decrypt": "The bucket uses SSE-KMS: allow kms:Decrypt on the bucket key, and the key policy must allow {{role_arn}}.",
+      "s3_not_gzip": "The object is not a gzip text file.",
+      "logs_permission": "Allow logs:FilterLogEvents on the log group {{log_group_arn}} for {{role_arn}}.",
+      "logs_group_name": "No log group {{log_group}} in {{region}}: check the name, region and account.",
+      "logs_cross_account": "A log group of another account is read through a role in that account (access: assume a role).",
+      "logs_empty_window": "No events in the last hour: is the flow log active, and is the stream prefix right?",
+      "format_mismatch": "The file header differs from the flow log's format; the header is used.",
+      "format_unusable": "The format lacks srcaddr, dstaddr, bytes, packets or both start and end.",
+      "format_fields": "The number of fields differs from the field list: enter the flow log's format.",
+      "format_vpc_id": "The records carry no vpc-id: add vpc-id and subnet-id to the flow log's custom format, or records of subnet / ENI flow logs go to “VPC unknown”.",
+      "parquet_unsupported": "Parquet files are not supported: create a flow log with the text format.",
+      "data_old": "The newest record is older than the lookback ({{lookback_h}} h).",
+      "clock_skew": "The server clock differs from AWS time by {{skew_s}} s; reading CloudWatch Logs needs less than {{limit_s}} s (cwl_safety_s / 2). Synchronise the clock (NTP)."
+    },
+    "detected": {
+      "title": "Detected",
+      "layout": "Layout",
+      "hourly": "hourly partitions",
+      "daily": "daily partitions",
+      "accounts": "Accounts",
+      "regions": "Regions",
+      "flowLogs": "Flow logs",
+      "fields": "Fields",
+      "newestRecord": "Newest record",
+      "sample": "Sample",
+      "sampleLine": "{{records}} records in {{lines}} lines, {{errors}} parse errors; accepted {{accept}}, rejected {{reject}}"
+    },
+    "stats": {
+      "lastPoll": "{{time}} · {{records}} records · {{ms}} ms",
+      "never": "never",
+      "lastError": "Last error",
+      "counters": "Counters since {{time}}"
+    },
+    "counter": {
+      "objects": "Objects read",
+      "events": "Events read",
+      "records": "Records",
+      "bytes": "Bytes in records",
+      "skipped_old": "Objects older than the lookback (skipped)",
+      "unsupported_format": "Unsupported files (Parquet)",
+      "foreign_keys": "Keys outside the layout",
+      "failed_objects": "Failed objects",
+      "too_large": "Objects over the size limit",
+      "changed_after_read": "Objects changed after reading",
+      "parse_errors": "Parse errors",
+      "nodata": "NODATA records",
+      "skipdata": "SKIPDATA records (AWS skipped records)",
+      "action_unknown": "Records without an action",
+      "direction_unknown": "Records without a direction",
+      "twin_skipped": "Twin records skipped",
+      "too_old": "Records older than the retention",
+      "conv_too_old": "Conversations older than their retention",
+      "deferred_pages": "List pages deferred",
+      "deferred_partitions": "Partitions deferred",
+      "deferred_polls": "Polls deferred",
+      "late_recovered": "Late data recovered",
+      "throttled": "Throttled by AWS",
+      "tail_overflow": "Event-id tail overflows",
+      "eni_limit": "ENI limit reached",
+      "vpc_limit": "VPC limit reached",
+      "aggregation_overflow": "Aggregation overflow",
+      "db_error": "Database errors"
+    },
+    "reason": {
+      "falling_behind": "falling behind",
+      "late_risk": "late events may be lost",
+      "parse_errors": "parse errors",
+      "skipdata": "AWS skipped records",
+      "stale": "no new data",
+      "describe_denied": "DescribeFlowLogs not allowed (optional)",
+      "limit": "limit reached: {{setting}}",
+      "failedObjects": "objects not read: {{error}}",
+      "objectError": {
+        "gzip_error": "the object is not valid gzip",
+        "read_error": "the object could not be read completely",
+        "format_unusable": "the object’s format lacks required fields"
+      },
+      "rawBudget": "Daily record budget reached: further records today are not stored for search, the summaries are complete ({{setting}}; 0 = no limit)",
+      "raw_store_error": "Records could not be stored for search"
+    },
+    "policies": {
+      "title": "Expected IAM policies",
+      "intro": "The policies this source needs, with your values. NetworkMonitor never changes a policy: copy them into IAM.",
+      "reader_policy": "Reader identity policy",
+      "bucket_policy": "Bucket policy (bucket in another account)",
+      "hop_caller_policy": "Policy of the connection's identity (to assume the role)",
+      "hop_trust_policy": "Trust policy of the role",
+      "stale": "The values changed since these policies were rendered.",
+      "refresh": "Refresh"
+    },
+    "discover": {
+      "title": "Discover flow logs",
+      "intro": "Lists the flow logs of a region (DescribeFlowLogs, read-only). Use opens the source form prefilled.",
+      "regionHint": "Empty: the connection's region.",
+      "allDestinations": "S3 and CloudWatch Logs",
+      "run": "Discover",
+      "denied": "NetworkMonitor may not call ec2:DescribeFlowLogs. Optional: allow ec2:DescribeFlowLogs on * to list the flow logs here, or add the source by hand.",
+      "empty": "No flow logs in this region.",
+      "truncated": "Not every flow log is listed (page limit reached).",
+      "already": "already the source “{{name}}”",
+      "use": "Use",
+      "col": {
+        "flowLog": "Flow log",
+        "resource": "Resource",
+        "destination": "Destination",
+        "format": "Format",
+        "status": "Status"
+      },
+      "reason": {
+        "transit_gateway": "Transit Gateway flow logs are not supported",
+        "parquet": "Parquet files are not supported",
+        "firehose": "Delivery to Data Firehose is not supported",
+        "other": "Not supported"
+      }
+    },
+    "limits": {
+      "title": "Limits",
+      "intro": "Every limit of VPC Flow Logs is a setting. Reaching one is counted per source, logged and shown on the Flows page; nothing is dropped silently.",
+      "protection": "Protection",
+      "requireTest": "Enabling a source needs a successful Test",
+      "requireTestHint": "An enabled source must pass a Test of its current values (on by default).",
+      "range": "Range {{min}}–{{max}} · default {{def}}",
+      "cidrBlocks": "Named CIDR blocks",
+      "cidrBlocksHint": "Names for address blocks when talkers are grouped by CIDR block (longest prefix wins).",
+      "cidrName": "Name",
+      "cidrAdd": "Add block",
+      "cidrInvalid": "Each block needs a name (1–64 characters) and a valid CIDR, without duplicates.",
+      "group": {
+        "store": "Record store for search",
+        "search": "Search",
+        "exposure": "Internet exposure"
+      },
+      "groupIntro": {
+        "store": "Applies to the sources with \"Store records for search\" on. How long records are kept, how many a source may store a day, and how the database keeps them; the summaries keep their own retention.",
+        "search": "Every search runs on the local record store with a time limit and a cap on queries at once; the filter language and the CSV exports have their own limits.",
+        "exposure": "Flows › AWS can list the ENIs that public addresses reached and on which port, from the stored records. Off by default."
+      },
+      "exposureOn": "Show the Internet exposure view",
+      "exposureOnHint": "Adds the Internet exposure tab to Flows › AWS. It reads only the stored records; nothing is asked of AWS.",
+      "exposurePorts": "Sensitive ports",
+      "exposurePortsHint": "Rows on these ports (TCP, UDP, SCTP) are marked sensitive and listed first. Separate them with commas.",
+      "exposurePortsInvalid": "Each value must be a port 1–65535, without repeats, at most {{max}} ports."
+    },
+    "limit": {
+      "aws_flowlogs_poll_s": {
+        "label": "Poll interval (s)",
+        "reason": "AWS delivers S3 objects every 1–10 minutes; polling faster costs LIST requests and (CloudWatch Logs) re-reads."
+      },
+      "aws_flowlogs_max_sources": {
+        "label": "Sources",
+        "reason": "Bounds the poll tasks of one server."
+      },
+      "aws_flowlogs_max_records_s": {
+        "label": "Records per second (all sources)",
+        "reason": "CPU share of parsing; separate from the NetFlow collector's budget so flow logs never starve NetFlow."
+      },
+      "aws_flowlogs_max_concurrent_reads": {
+        "label": "Objects read at once",
+        "reason": "Memory and bandwidth of objects in flight."
+      },
+      "aws_flowlogs_max_object_mb": {
+        "label": "Object size (MB)",
+        "reason": "AWS writes objects of at most 75 MB; a larger one is not a flow-log file."
+      },
+      "aws_flowlogs_max_decompressed_mb": {
+        "label": "Decompressed size per object (MB)",
+        "reason": "Decompression-bomb guard per object."
+      },
+      "aws_flowlogs_batch_records": {
+        "label": "Records per batch",
+        "reason": "Memory of one in-flight batch and the size of one transaction."
+      },
+      "aws_flowlogs_batch_objects": {
+        "label": "Objects per batch",
+        "reason": "The same, for many small objects."
+      },
+      "aws_flowlogs_max_list_pages": {
+        "label": "List pages per poll",
+        "reason": "LIST requests per source and poll."
+      },
+      "aws_flowlogs_full_list_pages": {
+        "label": "Full-list threshold (pages)",
+        "reason": "Above this a partition is listed per flow-log id."
+      },
+      "aws_flowlogs_max_partitions": {
+        "label": "Partitions per poll",
+        "reason": "Prefixes listed per source and poll (accounts × regions × days / hours)."
+      },
+      "aws_flowlogs_discovery_min": {
+        "label": "Re-discovery (minutes)",
+        "reason": "How often accounts and regions under AWSLogs/ are discovered again and partitions fully re-listed."
+      },
+      "aws_flowlogs_max_page_mb": {
+        "label": "AWS response page (MB)",
+        "reason": "Size of one AWS response page held in memory."
+      },
+      "aws_flowlogs_cwl_max_pages": {
+        "label": "CloudWatch Logs pages per slice",
+        "reason": "FilterLogEvents pages per slice before the slice is split."
+      },
+      "aws_flowlogs_cwl_tail_max": {
+        "label": "CloudWatch Logs tail ids",
+        "reason": "Rows of the exactly-once event-id tail per source."
+      },
+      "aws_flowlogs_max_keys_per_batch": {
+        "label": "Aggregation keys per batch",
+        "reason": "Memory of aggregation; past it traffic goes to “other” rows."
+      },
+      "aws_flowlogs_max_vpcs": {
+        "label": "VPCs",
+        "reason": "Cloud exporter pairs (accepted / rejected per VPC)."
+      },
+      "aws_flowlogs_max_enis_per_vpc": {
+        "label": "ENIs per VPC",
+        "reason": "Interface rows per VPC (per-minute interface rows grow with it)."
+      },
+      "aws_flowlogs_max_addresses_per_eni": {
+        "label": "Addresses per ENI",
+        "reason": "Learned or looked-up addresses kept per ENI."
+      },
+      "aws_flowlogs_retry_failed": {
+        "label": "Retries of a failed object",
+        "reason": "Read attempts of an object that failed."
+      },
+      "aws_flowlogs_lookup_timeout_ms": {
+        "label": "Name lookup time (ms)",
+        "reason": "A name lookup never delays a view or ingestion by more."
+      },
+      "aws_flowlogs_group_prefix_v4": {
+        "label": "IPv4 grouping prefix",
+        "reason": "CIDR grouping of unnamed private IPv4 addresses (flow-only mode)."
+      },
+      "aws_flowlogs_group_prefix_v6": {
+        "label": "IPv6 grouping prefix",
+        "reason": "The same for IPv6 unique-local addresses."
+      },
+      "aws_flowlogs_raw_retention_hours": {
+        "label": "Record retention (hours)",
+        "reason": "Records are kept this long for search; space grows linearly (about 0.34 GB per million records a day for each day kept, plain PostgreSQL). Raising it keeps only what was not deleted yet."
+      },
+      "aws_flowlogs_raw_max_records_day": {
+        "label": "Daily record budget per source (0 = unlimited)",
+        "reason": "A busy VPC writes 10–100 million records a day; the budget caps the space one source can take. Over it the records are counted, not stored, and the summaries stay complete."
+      },
+      "aws_flowlogs_raw_compress_after_hours": {
+        "label": "Compress after (hours, TimescaleDB)",
+        "reason": "TimescaleDB only: older chunks are compressed (8–15× smaller; searches on them decompress); newer chunks stay fast to write while late records still arrive."
+      },
+      "aws_flowlogs_raw_chunk_minutes": {
+        "label": "Chunk length (minutes, TimescaleDB)",
+        "reason": "TimescaleDB chunk length: the unit of retention and compression; applies to new chunks."
+      },
+      "aws_flowlogs_raw_partitions_ahead_days": {
+        "label": "Day partitions ahead (plain PostgreSQL)",
+        "reason": "Plain PostgreSQL: day partitions created ahead so storing records never waits for the database to create one."
+      },
+      "aws_flowlogs_test_estimate_pages": {
+        "label": "Test estimate pages (CloudWatch Logs)",
+        "reason": "CloudWatch Logs pages the source Test reads for the volume estimate (FilterLogEvents requests)."
+      },
+      "aws_flowlogs_search_timeout_ms": {
+        "label": "Search time limit (ms)",
+        "reason": "The longest one records query may run (a broad filter over a long range on a busy store); past it the query is cancelled and the page says how to narrow it."
+      },
+      "aws_flowlogs_search_concurrency": {
+        "label": "Searches at once",
+        "reason": "Records queries running at the same time on this server, so search never takes the database from the rest of NetworkMonitor."
+      },
+      "aws_flowlogs_search_page_max": {
+        "label": "Records per page (max)",
+        "reason": "Rows of one records page (browser memory and response size)."
+      },
+      "aws_flowlogs_filter_max_chars": {
+        "label": "Filter length (characters)",
+        "reason": "Length of one filter expression: it travels in links, and parsing time grows with it."
+      },
+      "aws_flowlogs_filter_max_terms": {
+        "label": "Comparisons per filter",
+        "reason": "Comparisons in one expression (query size and planning time)."
+      },
+      "aws_flowlogs_filter_max_depth": {
+        "label": "Nesting depth",
+        "reason": "Nesting of parentheses and NOT (parser recursion)."
+      },
+      "aws_flowlogs_filter_max_in_values": {
+        "label": "Values per IN (…)",
+        "reason": "Values in one IN (…) list."
+      },
+      "aws_flowlogs_filter_max_expansion": {
+        "label": "ENIs per name (max)",
+        "reason": "ENIs or ids one name or subnet may expand to (query size)."
+      },
+      "aws_flowlogs_suggest_window_min": {
+        "label": "Autocomplete window (minutes)",
+        "reason": "Addresses and ports are suggested from the records of this recent window (a scan of that window per keystroke)."
+      },
+      "aws_flowlogs_suggest_timeout_ms": {
+        "label": "Autocomplete time limit (ms)",
+        "reason": "Autocomplete must stay interactive; past it the list shows what the inventory gave."
+      },
+      "aws_flowlogs_export_direct_max_rows": {
+        "label": "Direct CSV rows (max)",
+        "reason": "Rows of a CSV downloaded while the browser waits; more are prepared in the background."
+      },
+      "aws_flowlogs_export_max_rows": {
+        "label": "Background CSV rows (max)",
+        "reason": "Rows of one background CSV (disk; the export space limits also apply)."
+      },
+      "aws_flowlogs_filter_errors_max": {
+        "label": "Filter errors shown (max)",
+        "reason": "Errors one invalid filter reports at once; the answer gives the total when it lists fewer."
+      },
+      "aws_flowlogs_filter_candidates_max": {
+        "label": "Candidates per ambiguous name (max)",
+        "reason": "Matches listed for an ambiguous name in a filter; the answer gives the total when it lists fewer."
+      },
+      "aws_flowlogs_lookup_max": {
+        "label": "Suggestions per list (max)",
+        "reason": "The most names or values one autocomplete list may ask for; each list is one query."
+      },
+      "aws_flowlogs_exposure_top_sources": {
+        "label": "Top sources per exposure row",
+        "reason": "Public source addresses listed per row; the rest are counted as \"and K more\", never dropped silently."
+      }
+    },
+    "page": {
+      "scope": "Source",
+      "scopeDevice": "Devices (NetFlow / IPFIX / sFlow)",
+      "scopeCloud": "AWS (VPC Flow Logs)",
+      "subline": "AWS VPC Flow Logs",
+      "flowOnly": "Built from flow logs only: ids and CIDR blocks. Turn on AWS inventory for names.",
+      "openFeatures": "Open Features",
+      "namesPartial": "Some names are unavailable right now; ids are shown.",
+      "approximate": "Approximate: direction could not be determined for some records",
+      "ifRange": "With a subnet or ENI filter the top lists are available for ranges of up to 24 hours.",
+      "pickEni": "Choose an ENI",
+      "eniPeak": "Peak sent {{in}} · received {{out}}",
+      "eniMirror": "Traffic sent by the ENI is drawn above the axis, received below.",
+      "sources": "Flow-log sources"
+    },
+    "eniDir": {
+      "in": "sent by the ENI",
+      "out": "received by the ENI"
+    },
+    "filter": {
+      "account": "Account",
+      "region": "Region",
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "eni": "ENI",
+      "source": "Source",
+      "action": "Action",
+      "all": "All",
+      "deleted": "deleted",
+      "search": "Search id or name…",
+      "searchIn": "Search in {{name}}",
+      "err": {
+        "syntax": "The expression cannot be read here; expected {{expected}}.",
+        "unknown_field": "Unknown field.",
+        "didYouMean": "Did you mean {{suggestion}}?",
+        "bad_value": "Not a valid value for {{field}} ({{rule}}).",
+        "unknown_name": "No {{field}} has this name.",
+        "inventoryHint": "Names need the AWS inventory; use the id.",
+        "ambiguous_name": "Several of {{field}} have this name; choose one:",
+        "too_many_matches": "This name matches too many ENIs or ids (limit: {{setting}}).",
+        "lookup_timeout": "The name lookup took too long; try again or use the id.",
+        "too_long": "The expression is too long (limit: {{setting}}).",
+        "too_many_terms": "The expression has too many comparisons (limit: {{setting}}).",
+        "too_deep": "Too many nested parentheses or NOT (limit: {{setting}}).",
+        "too_many_values": "Too many values in IN (…) (limit: {{setting}}).",
+        "field_unavailable": "{{field}} cannot be searched in this view."
+      },
+      "warn": {
+        "no_data": "{{term}}: no record has this id yet.",
+        "field_absent": "{{term}}: the flow-log format of the sources does not have this field."
+      }
+    },
+    "action": {
+      "accept": "Accepted",
+      "reject": "Rejected",
+      "all": "All"
+    },
+    "group": {
+      "label": "Group by",
+      "ip": "IP",
+      "cidr": "CIDR block",
+      "eni": "ENI",
+      "subnet": "Subnet",
+      "vpc": "VPC",
+      "internet": "Internet",
+      "outside": "Outside the logged ENIs"
+    },
+    "breakdown": {
+      "title": "Breakdown",
+      "by": "Breakdown by",
+      "byOpt": {
+        "vpc": "VPC",
+        "subnet": "Subnet",
+        "eni": "ENI",
+        "account": "Account",
+        "action": "Action"
+      },
+      "accepted": "Accepted",
+      "rejected": "Rejected",
+      "sent": "Sent",
+      "received": "Received",
+      "pick": "Filter by this row"
+    },
+    "degraded": {
+      "title": "Some data is missing in this range",
+      "openSources": "Open the sources",
+      "raise": "Limit to raise:",
+      "code": {
+        "skipped_old": "{{n}} objects older than the lookback were skipped (source {{source}}).",
+        "failed_objects": "{{n}} objects could not be read (source {{source}}).",
+        "too_large": "{{n}} objects were over the size limit (source {{source}}).",
+        "unsupported_format": "{{n}} files in an unsupported format were skipped (source {{source}}).",
+        "parse_errors": "{{n}} lines could not be parsed (source {{source}}).",
+        "skipdata": "AWS skipped records in {{n}} capture windows (source {{source}}).",
+        "late_risk": "Late events may be lost (source {{source}}).",
+        "falling_behind": "Reading is falling behind (source {{source}}).",
+        "stale": "No new data arrived (source {{source}}).",
+        "tail_overflow": "The event-id tail overflowed {{n}} times: late events may be lost (source {{source}}).",
+        "eni_limit": "The ENI limit was reached {{n}} times (source {{source}}).",
+        "vpc_limit": "The VPC limit was reached {{n}} times (source {{source}}).",
+        "aggregation_overflow": "Some traffic was counted as “other” (aggregation limit, source {{source}}).",
+        "deferred_polls": "{{n}} polls were deferred (source {{source}}).",
+        "deferred_pages": "{{n}} list pages were deferred (source {{source}}).",
+        "deferred_partitions": "{{n}} partitions were deferred (source {{source}}).",
+        "throttled": "AWS throttled {{n}} requests (source {{source}}).",
+        "too_old": "{{n}} records were older than the flow retention (source {{source}}).",
+        "conv_too_old": "{{n}} conversations were older than their retention (source {{source}}).",
+        "changed_after_read": "{{n}} objects changed after they were read (source {{source}}).",
+        "other": "Source {{source}}: {{code}} {{n}}"
+      },
+      "reason": "Source {{source}}: {{reason}}"
+    },
+    "raw": {
+      "title": "Records for search",
+      "toggle": "Store records for search",
+      "toggleHint": "Keeps every record of this source as AWS wrote it, so the Flows page can search it by names, IP, port and direction. Off by default; the summaries work without it.",
+      "runTest": "Run Test to see the estimated volume.",
+      "estimateTitle": "Volume for search",
+      "estimate": "Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention",
+      "estimateAtLeast": "Estimated volume: at least {{n}} records a day → at least {{size}} at {{h}} h retention",
+      "modePlain": "PostgreSQL: about {{size}} (up to {{max}} before the oldest day is dropped)",
+      "modeTimescale": "TimescaleDB with compression: about {{size}}",
+      "estimatePartial": "Measured on one partition ({{partition}}); this source reads more accounts or regions, so the total is higher.",
+      "estimateBudget": "At this volume the daily budget of {{budget}} records would leave about {{n}} records a day unstored (the summaries stay complete).",
+      "off": "Off",
+      "storedToday": "Stored today: {{n}} records",
+      "size": "Space: about {{size}}",
+      "overBudget": "Daily budget reached: {{n}} records were not stored for search today (the summaries are complete).",
+      "overBudgetShort": "Daily budget reached",
+      "budget": "Daily budget",
+      "unlimited": "Unlimited",
+      "errors": "{{n}} records could not be stored for search (database error); the summaries are complete.",
+      "since": "Stored since",
+      "storeLine": "Record store:",
+      "mode": {
+        "hypertable": "TimescaleDB",
+        "partitioned": "PostgreSQL (daily partitions)",
+        "table": "PostgreSQL (single table)",
+        "none": "not ready (database error)"
+      },
+      "retention": "kept {{h}} h",
+      "total": "total about {{size}}",
+      "compressionOn": "compressed after {{h}} h",
+      "compressionOff": "no compression",
+      "oldest": "oldest record {{time}}"
+    },
+    "search": {
+      "label": "Search flow records",
+      "placeholder": "Filter, e.g. instance = web-1 AND port = 443",
+      "add": "Add filter",
+      "addShort": "Add",
+      "save": "Save filter",
+      "saved": "Saved filters",
+      "copyLink": "Copy link",
+      "exportCsv": "Export CSV",
+      "addToFilter": "Add to filter",
+      "exclude": "Exclude",
+      "linkCopied": "Link copied: it opens this filter, range and view.",
+      "clear": "Clear",
+      "chips": "Filters",
+      "suggestions": "Suggestions",
+      "truncated": "More may exist: keep typing to narrow the list.",
+      "pickField": "Choose a field",
+      "otherField": "Other field",
+      "valueOf": "Value of {{field}}",
+      "editChip": "Edit {{term}}",
+      "removeChip": "Remove {{term}}",
+      "useId": "Use {{id}}",
+      "valueHint": "Click: add {{term}} to the filter · Alt-click: exclude it · Enter: menu",
+      "custom": "Custom",
+      "from": "From",
+      "to": "To",
+      "applyRange": "Apply",
+      "recordsFrom": "records from {{time}}",
+      "actionInFilter": "The expression sets ACCEPT / REJECT, so the Action control is off.",
+      "clickHint": "Click any value in the tables to add it; Alt-click to exclude it.",
+      "beyondTitle": "Part of the range is older than the stored records",
+      "noStoreTitle": "No source stores records for search",
+      "noStore": "This filter needs the stored records. Turn on \"Store records for search\" for a source in Settings → AWS → VPC Flow Logs; until then filter by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
+      "fields": {
+        "instance": {
+          "name": "Instance",
+          "desc": "name or id (i-…)"
+        },
+        "ip": {
+          "name": "IP (either side)",
+          "desc": "address or CIDR, source or destination"
+        },
+        "src_ip": {
+          "name": "Source IP",
+          "desc": "address or CIDR"
+        },
+        "dst_ip": {
+          "name": "Destination IP",
+          "desc": "address or CIDR"
+        },
+        "port": {
+          "name": "Port (either side)",
+          "desc": "0–65535 or a range a-b"
+        },
+        "src_port": {
+          "name": "Source port",
+          "desc": "0–65535 or a range a-b"
+        },
+        "dst_port": {
+          "name": "Destination port",
+          "desc": "0–65535 or a range a-b"
+        },
+        "protocol": {
+          "name": "Protocol",
+          "desc": "tcp, udp, icmp, … or a number"
+        },
+        "action": {
+          "name": "Action",
+          "desc": "ACCEPT or REJECT"
+        },
+        "direction": {
+          "name": "Direction",
+          "desc": "in (into the ENI) or out (out of the ENI)"
+        },
+        "eni": {
+          "name": "ENI",
+          "desc": "name or id (eni-…)"
+        },
+        "subnet": {
+          "name": "Subnet",
+          "desc": "name or id (subnet-…)"
+        },
+        "vpc": {
+          "name": "VPC",
+          "desc": "name or id (vpc-…)"
+        },
+        "account": {
+          "name": "Account",
+          "desc": "12 digits or an account name"
+        },
+        "region": {
+          "name": "Region",
+          "desc": "a region code, e.g. eu-west-1"
+        },
+        "source": {
+          "name": "Flow Logs source",
+          "desc": "the source name"
+        },
+        "flow_direction": {
+          "name": "Flow direction (AWS)",
+          "desc": "ingress or egress (when the format has it)"
+        },
+        "tcp_flags": {
+          "name": "TCP flags",
+          "desc": "syn, syn-ack, fin, rst or a number (when the format has it)"
+        }
+      }
+    },
+    "records": {
+      "title": "Records",
+      "cols": "Time, Source, Destination, Ports, Protocol, Action, Packets, Bytes",
+      "col": {
+        "time": "Time",
+        "source": "Source",
+        "destination": "Destination",
+        "ports": "Ports",
+        "protocol": "Protocol",
+        "action": "Action",
+        "packets": "Packets",
+        "bytes": "Bytes"
+      },
+      "expand": "Details",
+      "orderToggle": "Order of the records",
+      "newest": "Newest first",
+      "oldest": "Oldest first",
+      "more": "Load more",
+      "symmetric": "Requests and replies: the records of the filter and of its mirror.",
+      "emptyOutside": "The range is older than the stored records (kept {{h}} hours).",
+      "emptyNoMatch": "No record matches the filter in this range.",
+      "eni": "ENI",
+      "instance": "Instance",
+      "direction": "Direction",
+      "dir": {
+        "in": "in (into the ENI)",
+        "out": "out (out of the ENI)"
+      },
+      "unknown": "unknown",
+      "flowDirection": "Flow direction (AWS)",
+      "tcpFlags": "TCP flags",
+      "pktAddresses": "Packet addresses",
+      "window": "Window",
+      "logStatus": "Log status",
+      "status": {
+        "ok": "OK",
+        "nodata": "NODATA (missing data)",
+        "skipdata": "SKIPDATA (missing data)"
+      }
+    },
+    "limitsPanel": {
+      "title": "What flow logs can and cannot tell",
+      "windows": "AWS counts packets per conversation in 1- or 10-minute windows: \"900 requests and 560 replies in this window\", not which packet. 1-minute windows are recommended.",
+      "content": "No content: addresses, ports and counts only.",
+      "cloud": "Cloud side only: what happens in the office or on the way is not here.",
+      "lag": "AWS delivers with a few minutes' lag, sometimes 10–15. Lag now: {{lag}}.",
+      "missing": "Windows AWS marked NODATA or SKIPDATA are shown as missing data, not as zero traffic.",
+      "boundary": "Records are kept {{h}} hours. Before {{time}} only the summaries exist: filter there by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
+      "names": "Instance names need the AWS inventory; without it, search by IP and ids.",
+      "notSearched": "Not searched (records not stored): {{names}}."
+    },
+    "saved": {
+      "name": "Name",
+      "namePlaceholder": "e.g. heartbeat of cluster-sql",
+      "nothing": "Apply a filter first, then save it by name.",
+      "count": "{{n}} of {{max}} saved filters",
+      "empty": "No saved filters yet.",
+      "apply": "Apply",
+      "edit": "Open to fix",
+      "rename": "Rename",
+      "invalid": "Does not work now:",
+      "savedOk": "Filter \"{{name}}\" saved",
+      "err": {
+        "name": "Give the filter a name of 1–{{max}} characters.",
+        "duplicate": "A saved filter already has this name (names are compared without case).",
+        "expr": "A saved filter may hold at most {{max}} characters.",
+        "count": "At most {{max}} filters can be saved. Delete one first.",
+        "size": "Not saved: your account preferences hold at most {{max}} KiB and this filter would bring them to {{size}} KiB. Delete or shorten a saved filter first."
+      }
+    },
+    "rr": {
+      "title": "Requests vs replies",
+      "requests": "Requests ({{dir}})",
+      "replies": "Replies ({{dir}})",
+      "red": "Received {{req}} packets, sent {{rep}} replies ({{pct}}%)",
+      "syn": "{{n}} connection attempts (SYN) without SYN-ACK",
+      "missing": "Missing data (AWS: {{status}})",
+      "pending": "Not delivered by AWS yet",
+      "pendingFrom": "From {{time}} AWS has not delivered both directions yet; these windows are never red.",
+      "legendRed": "Unanswered",
+      "legendMissing": "Missing data",
+      "legendSyn": "SYN without SYN-ACK",
+      "side": "Requests: {{dir}}; service port {{port}}{{proto}}",
+      "source": {
+        "filter_port": "(the filter's port)",
+        "lower_port": "(the lower of the two ports)",
+        "request": "(chosen here)"
+      },
+      "windows1": "1-minute windows; red below {{pct}}% answered with at least {{min}} request packets.",
+      "windows10": "10-minute windows (AWS aggregation); red below {{pct}}% answered with at least {{min}} request packets.",
+      "swap": "Treat {{dir}} as requests",
+      "swapHint": "Swap which direction counts as the requests",
+      "open": "Open the records",
+      "empty": "No requests or replies in this range.",
+      "allOk": "Every window with requests was answered (at least {{pct}}%).",
+      "chartLabel": "{{req}} and {{rep}} per time window; red: unanswered, hatched: missing data",
+      "hint": "Requests vs replies: narrow the filter to one port (e.g. port = 3343) or one conversation (two addresses, or an address and an instance) to see them."
+    },
+    "exposure": {
+      "title": "Internet exposure",
+      "limits": "Cloud side only; a flow log shows connection attempts, not whether a service was exploited; names need the inventory. Records AWS delivered late are counted too: they are real connection attempts.",
+      "legendPublic": "Public sources",
+      "legendSensitive": "Sensitive ports first",
+      "legendSearch": "Exact search filter",
+      "sensitive": "Sensitive",
+      "col": {
+        "sources": "Public sources",
+        "bytes": "Bytes",
+        "seen": "First – last seen"
+      },
+      "packets": "{{n}} packets",
+      "topSources": "Top sources ({{n}})",
+      "more": "and {{n}} more",
+      "mix": {
+        "accept": "ACCEPT",
+        "reject": "REJECT",
+        "mixed": "ACCEPT and REJECT",
+        "none": "No action"
+      },
+      "openInSearch": "Open in search",
+      "noSearchQ": "This row cannot be opened as a search ({{reason}}).",
+      "clipped": "Records are kept {{h}} hours: the range is counted from {{time}}.",
+      "noStoreTitle": "No flow-log records are stored",
+      "noStore": "Internet exposure is counted from stored flow-log records. Turn on \"Store records for search\" for a flow-log source in Settings › AWS › VPC Flow Logs, then wait for its next poll.",
+      "noStoreLink": "Open Settings › AWS",
+      "noneTitle": "Nothing public in this range",
+      "none": "No stored inbound record from a public address in the selected range.",
+      "truncatedTitle": "Not every row is shown",
+      "truncated": "Showing the first {{n}} rows ({{setting}}). Narrow the range or the action, or raise the setting."
+    }
+  },
+  "awsInventory": {
+    "title": "AWS inventory",
+    "intro": "AWS accounts whose resources (VPCs, subnets, instances and more) are read into the inventory and the cloud map. Read-only towards AWS.",
+    "allRegions": "All enabled regions",
+    "health": {
+      "ok": "OK",
+      "errors": "Errors",
+      "never": "Not refreshed yet",
+      "running": "Refreshing",
+      "queued": "Queued",
+      "disabled": "Disabled"
+    },
+    "col": {
+      "name": "Name",
+      "accountId": "Account ID",
+      "regions": "Regions",
+      "enabled": "Enabled",
+      "lastRefresh": "Last refresh",
+      "status": "Status"
+    },
+    "accounts": {
+      "add": "Add account",
+      "empty": "No AWS accounts yet. Add an account to start reading its inventory.",
+      "deleteConfirm": "Delete the account \"{{name}}\"? Its inventory is no longer refreshed."
+    },
+    "refresh": {
+      "all": "Refresh all now",
+      "now": "Refresh now",
+      "started": "Refresh started.",
+      "notStarted": "Nothing to refresh right now (the account is disabled or already queued).",
+      "running": "A refresh is already running. Try again when it has finished.",
+      "inProgress": "A refresh is in progress; the status updates every 10 seconds."
+    },
+    "details": {
+      "truncated": "Listing stopped at a limit:"
+    },
+    "accountError": {
+      "account_mismatch": "The credentials belong to another AWS account ({{account}}, expected {{expected}}).",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "timeout": "AWS did not answer in time.",
+      "other": "The refresh of this account failed."
+    },
+    "form": {
+      "titleNew": "Add AWS account",
+      "titleEdit": "Edit account \"{{name}}\"",
+      "create": "Add account",
+      "accountId": "Account ID",
+      "accountIdHint": "12 digits",
+      "name": "Name",
+      "service": "AWS",
+      "regions": "Regions",
+      "regionsHint": "Region codes separated by commas or lines, e.g. eu-west-1, us-east-1",
+      "allRegions": "All enabled regions",
+      "allRegionsHint": "Every region enabled in the account is read; the list is ignored.",
+      "enabled": "Enabled",
+      "externalIdSet": "Set",
+      "externalIdCleared": "Will be cleared",
+      "externalIdKeep": "Leave empty to keep the stored ExternalId; type a new one to replace it.",
+      "externalIdHint": "Optional; required only if the role's trust policy asks for it.",
+      "externalIdClear": "Clear the stored ExternalId"
+    },
+    "err": {
+      "accountId": "An Account ID is exactly 12 digits.",
+      "name": "Name is required (1–128 characters).",
+      "regionsRequired": "Enter at least one region, or choose All enabled regions.",
+      "region": "Not a valid region code (e.g. eu-west-1).",
+      "duplicate": "An account with this Account ID already exists.",
+      "tagKey": "Each tag key is 1–128 letters, digits, spaces or _ . : / = + - @.",
+      "tagKeysMax": "At most {{max}} tag keys."
+    },
+    "limits": {
+      "title": "Limits",
+      "intro": "Global limits of the AWS inventory. Reaching one is recorded in the region's status; nothing is dropped silently.",
+      "range": "Range {{min}}–{{max}} · default {{def}}",
+      "zeroUnlimited": "0 = no limit",
+      "tagKeys": "Tag keys to keep",
+      "tagKeysHint": "One AWS tag key per line (at most {{max}}); these tags are stored with each resource."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "Refresh interval (minutes)",
+        "reason": "How often each enabled account is read."
+      },
+      "aws_change_retention_days": {
+        "label": "Change history (days)",
+        "reason": "How long detected changes are kept."
+      },
+      "aws_deleted_keep_days": {
+        "label": "Keep deleted resources (days)",
+        "reason": "How long a resource that disappeared from AWS stays visible as deleted."
+      },
+      "aws_inventory_max_pages": {
+        "label": "Max pages per call",
+        "reason": "Stops a single listing call after this many pages (marked as truncated)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "Parallel calls",
+        "reason": "AWS calls run at the same time; lower it if AWS throttles."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "Max resource size (KB)",
+        "reason": "Larger resource records are stored trimmed."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "Max response page (MB)",
+        "reason": "Protects memory from unusually large AWS responses."
+      }
+    },
+    "test": {
+      "button": "Test",
+      "title": "Test account \"{{name}}\"",
+      "intro": "Reads the account with its stored values: credentials, identity, the regions and one read-only EC2 call per region, then checks the permissions the inventory needs. Nothing is changed in AWS.",
+      "ok": "The account can be read.",
+      "okWarnings": "The account can be read, with the warnings above.",
+      "identity": "Identity",
+      "regions": "Regions tested",
+      "step": {
+        "account": "Account ID",
+        "regions": "Regions",
+        "ec2": "EC2 in {{region}}",
+        "permissions": "Permissions"
+      }
+    },
+    "warning": {
+      "missing": "Missing permission:"
+    },
+    "testError": {
+      "account_mismatch": "The credentials belong to another AWS account than the Account ID of this account.",
+      "regions_not_enabled": "Some regions are not enabled in the account (or do not exist).",
+      "aws_ec2_access_denied": "AWS refused a read-only EC2 call: the identity lacks the permissions of the expected IAM policy.",
+      "aws_network": "AWS could not be reached (network error). Check the proxy and the endpoints.",
+      "aws_connection_unconfigured": "The AWS connection is not configured. Complete it under Shared AWS connections.",
+      "validation_error": "Some values are invalid; correct them and test again.",
+      "aws_ec2_throttle": "AWS throttled the EC2 calls (RequestLimitExceeded). Test again in a minute; for the refresh, lower Parallel calls.",
+      "aws_invalid_response": "AWS answered with something that is not a valid EC2 response (a proxy page?). Check the proxy and the EC2 endpoint.",
+      "other": "The test of this account failed."
+    },
+    "hint": {
+      "account_mismatch": "The credentials belong to the account {{got}}, but this account's ID is {{account}}. Correct the Account ID, or choose the connection / role of account {{account}}.",
+      "regions_not_enabled": "These regions are not enabled in the account: {{regions}}. Enable them in the AWS console (Account → AWS Regions) or remove them from the list.",
+      "missing_action": "The identity {{role_arn}} lacks {{action}}. Add it to its permissions policy (see Expected IAM policy).",
+      "ec2_refused": "AWS refused {{action}} ({{aws_code}}) for {{role_arn}}. Check its permissions policy and any service control policy of the organisation."
+    },
+    "lastTest": {
+      "summary": "Last test: {{result}} · {{time}} · {{by}}",
+      "ok": "OK",
+      "failed": "failed ({{code}})",
+      "missing": "Missing permissions:"
+    },
+    "policy": {
+      "title": "Expected IAM policy",
+      "intro": "The read-only permissions the inventory needs, for the identity that reads each account (the role, or the connection's identity). Compare it with IAM or copy it.",
+      "identityPolicy": "Permissions policy of the reading identity"
+    }
+  },
+  "cloud": {
+    "menu": "Cloud",
+    "title": "Cloud",
+    "subtitle": "AWS accounts, VPCs and their networks as read by the inventory.",
+    "tab": {
+      "map": "Map",
+      "resources": "Resources",
+      "changes": "Changes"
+    },
+    "filter": {
+      "account": "Account",
+      "allAccounts": "All accounts",
+      "region": "Region",
+      "allRegions": "All regions",
+      "allVpcs": "All VPCs",
+      "type": "Type",
+      "allTypes": "All types",
+      "search": "Search",
+      "searchHint": "Name, ID or CIDR",
+      "includeDeleted": "Include deleted",
+      "kind": "Change",
+      "allKinds": "All changes"
+    },
+    "stale": {
+      "title": "Part of the inventory may be out of date",
+      "line": "The last refresh of {{region}} could not read everything; this part may be out of date."
+    },
+    "empty": {
+      "title": "No inventory yet",
+      "text": "No inventory yet — add an account in Settings → AWS.",
+      "action": "Open Settings → AWS"
+    },
+    "map": {
+      "hint": "Click a VPC to show or hide its network interfaces; click any other object for its details.",
+      "collapseAll": "Collapse all VPCs",
+      "details": "Details",
+      "noMatch": "Nothing in the inventory matches these filters.",
+      "list": "All objects as a list ({{count}})",
+      "chartLabel": "Cloud map with {{count}} objects",
+      "enis_one": "{{count}} ENI",
+      "enis_other": "{{count}} ENIs"
+    },
+    "nodeType": {
+      "account": "Account",
+      "vpc": "VPC",
+      "subnet": "Subnet",
+      "route_table": "Route table",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "TGW attachment",
+      "eni": "Network interface (ENI)",
+      "instance": "EC2 instance",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "Internet",
+      "external": "Outside the inventory"
+    },
+    "kind": {
+      "created": "Created",
+      "updated": "Updated",
+      "deleted": "Deleted"
+    },
+    "changes": {
+      "empty": "No changes recorded.",
+      "loadMore": "Load more",
+      "more": "and {{count}} more"
+    },
+    "resources": {
+      "empty": "No resources match."
+    },
+    "panel": {
+      "title": "Resource",
+      "details": "Details",
+      "children": "Contains",
+      "noChildren": "Nothing under this resource.",
+      "changes": "Last changes",
+      "noChanges": "No changes recorded."
+    },
+    "field": {
+      "type": "Type",
+      "resourceId": "ID",
+      "name": "Name",
+      "nameId": "Name / ID",
+      "state": "State",
+      "account": "Account",
+      "region": "Region",
+      "where": "Account · region",
+      "parent": "Inside",
+      "cidrs": "CIDRs",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "deletedAt": "Deleted"
+    }
+  },
+  "updateBanner": {
+    "title": "Version {{version}} is available",
+    "security": "Includes a security fix",
+    "current": "This server runs {{version}}.",
+    "showChanges": "What changed",
+    "hideChanges": "Hide changes",
+    "notes": "Release notes",
+    "dismiss": "Dismiss"
+  },
+  "netcause": {
+    "title": "Cause",
+    "whatToCheck": "What to check",
+    "cause": {
+      "tls_untrusted": "The server's certificate is not trusted",
+      "tls_expired": "The server's certificate has expired",
+      "tls_name": "The server's certificate is for another name",
+      "tls": "The secure connection (TLS) failed",
+      "proxy": "The proxy refused or failed the connection",
+      "dns": "The name does not resolve (DNS)",
+      "refused": "The connection was refused",
+      "timeout": "No answer in time (timeout)",
+      "connect": "The server could not be reached"
+    },
+    "hint": {
+      "net_tls_ca": "The server's certificate is not trusted by NetworkMonitor: it is self-signed, issued by your organization's own CA, or re-signed by a TLS-inspecting proxy or firewall. Put that root CA (PEM / .crt) in deploy/certs (the container reads it from /etc/netmon/certs) or name the file in NETMON_EXTRA_CA_FILE, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already. Where the connection has its own CA or certificate pin setting, that works too.",
+      "net_tls_expired": "The server's certificate has expired, or the NetworkMonitor server's clock is wrong: renew the certificate on the server and check the clock (NTP).",
+      "net_tls_name": "The server's certificate is not issued for the address used: connect by the name the certificate names, or reissue the certificate with this name.",
+      "net_tls": "The secure connection could not be set up: check that the port speaks TLS (not plain text), that the server allows TLS 1.2 or later, and that no proxy or firewall cuts the connection.",
+      "net_proxy": "The proxy refused or could not open the connection: check the proxy address and that its allow-list includes this server.",
+      "net_dns": "The name does not resolve on the NetworkMonitor server: check the spelling and the server's DNS servers (in Docker, the container's DNS), or use the IP address.",
+      "net_refused": "The server answered, but nothing accepts connections on this port: check that the service is running and listening, and that the port is right.",
+      "net_timeout": "The server did not answer in time: check that it is up and that firewalls between NetworkMonitor and it allow this port.",
+      "net_connect": "The server could not be reached: check the address, the network route and the firewalls between NetworkMonitor and it."
+    }
   }
 }

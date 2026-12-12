@@ -176,6 +176,73 @@ export const OPS_ADDITIONS = [
   },
 ] as const;
 
+// [1.10.0] Always-on additions of the AWS line, applied like OPS_ADDITIONS to the 1.8.0 side only.
+export const AWS_ADDITIONS = [
+  {
+    id: 'settings-tab:aws',
+    reason:
+      'the Settings › "AWS" tab (shared AWS connections), right before "Assistant (AI)" — architecture § 19 / § 15.1, owner decision (1.10.0 scope): the AWS sign-in of the assistant, always visible in 1.8.0 inside the Assistant tab, moved to its own tab; it has no feature toggle',
+  },
+  {
+    id: 'features-row:aws_flow_logs',
+    reason:
+      'the Settings › Features switch row "AWS VPC Flow Logs" (OFF; name, Off, description, "Configured in Settings → AWS" hint), in the Network group right after the "lag" row — architecture § 15.2.15 "Features" (1.10.0 part 2): the feature is OFF by default and this row is the switch that turns it on; with it OFF nothing else of the feature is visible',
+  },
+] as const;
+
+// [help] The (i) help next to each setting (backlog 1.9.1 § 2, infra-pending-owner § 65) is always on (owner
+// decision 2026-12-10, no toggle). Unlike OPS_ADDITIONS / AWS_ADDITIONS it is removed from THIS build's side:
+// every (i) button carries `data-helptip="<help key>"`, `bodyDump` writes it as one `helptip:<key>` line (and
+// nothing else: the button has no text, and the help text copy for screen readers is `hidden`, so the dump
+// never contains it), and `withoutHelpTips` drops exactly those lines. Any other difference still fails.
+export const HELP_ADDITIONS = [
+  {
+    id: 'help-tips',
+    reason:
+      'the (i) help button next to a setting\'s label (`data-helptip`), on every form and settings page — backlog 1.9.1 § 2 / infra-pending-owner § 65, owner decision 2026-12-10: always on, no toggle',
+  },
+] as const;
+
+const HELPTIP_LINE = /^helptip:help\.[A-Za-z][\w.]*$/;
+
+/**
+ * HELP_ADDITIONS `help-tips`: this build's `bodyDump` without its (i) help buttons. Throws on a `helptip:`
+ * line that is not a help key, so nothing but a help button can ever be removed.
+ */
+export function withoutHelpTips(dump: string[]): string[] {
+  return dump.filter((line) => {
+    if (!line.startsWith('helptip:')) return true;
+    if (!HELPTIP_LINE.test(line)) throw new Error(`withoutHelpTips: not a help button line: ${JSON.stringify(line)}`);
+    return false;
+  });
+}
+
+/** AWS_ADDITIONS `features-row:aws_flow_logs`: the row's `bodyDump` while the feature is OFF. */
+export function awsFlowLogsFeatureRow(lang: 'en' | 'he'): string[] {
+  const name = tr('features.name.aws_flow_logs', {}, lang);
+  return [
+    `button[switch]:${name}:false`,
+    name,
+    tr('features.off', {}, lang),
+    tr('features.desc.aws_flow_logs', {}, lang),
+    tr('features.hint.awsFlowLogsConfigured', {}, lang),
+  ];
+}
+
+/**
+ * AWS_ADDITIONS `features-row:aws_flow_logs`: a 1.8.0 `bodyDump` of /settings?tab=features with the OFF
+ * "AWS VPC Flow Logs" row inserted right after the "lag" row (`lagRow`: that row's own `bodyDump` on the
+ * 1.8.0 page, which must occur exactly once in `dump`).
+ */
+export function withAwsFlowLogsFeatureRow(dump: string[], lagRow: string[], lang: 'en' | 'he'): string[] {
+  if (!lagRow.length) throw new Error('withAwsFlowLogsFeatureRow: empty "lag" row dump');
+  const at: number[] = [];
+  for (let i = 0; i + lagRow.length <= dump.length; i++)
+    if (lagRow.every((t, k) => dump[i + k] === t)) at.push(i + lagRow.length);
+  if (at.length !== 1) throw new Error(`withAwsFlowLogsFeatureRow: the "lag" row occurs ${at.length} times in the 1.8.0 dump (want 1)`);
+  return [...dump.slice(0, at[0]), ...awsFlowLogsFeatureRow(lang), ...dump.slice(at[0])];
+}
+
 // Intended 1.9.0 bug fixes that change a text 1.8.0 renders (not features; no toggle). Like OPS_ADDITIONS,
 // each is named with its one-line reason and applied ONLY to the 1.8.0 side of a comparison, so this build's
 // text is compared as is and any other difference still fails.
@@ -229,6 +296,17 @@ export function withOpsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] 
   const at = dump.flatMap((t, i) => (t === last && dump[i - 1]?.startsWith('button[tab]:') ? [i + 1] : []));
   if (at.length !== 1) throw new Error(`withOpsSettingsTab: ${at.length} "${last}" tabs in the 1.8.0 dump (want 1)`);
   return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.operations', {}, lang), ...dump.slice(at[0])];
+}
+
+/**
+ * AWS_ADDITIONS `settings-tab:aws`: a 1.8.0 `bodyDump` of a /settings page with the "AWS" tab (not selected)
+ * inserted right before the tab bar's "Assistant (AI)" tab.
+ */
+export function withAwsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] {
+  const asst = tr('settings.tab.assistant', {}, lang);
+  const at = dump.flatMap((t, i) => (t === asst && dump[i - 1]?.startsWith('button[tab]:') ? [i - 1] : []));
+  if (at.length !== 1) throw new Error(`withAwsSettingsTab: ${at.length} "${asst}" tabs in the 1.8.0 dump (want 1)`);
+  return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.aws', {}, lang), ...dump.slice(at[0])];
 }
 
 /** The ☰ screens list of 1.8.0 (frontend/src/lib/menu.ts at main): [href, label key] in order. */
@@ -567,6 +645,11 @@ export async function bodyDump(page: Page, exclude: string[] = [], root = 'main'
       const st = getComputedStyle(el);
       if (st.display === 'none' || st.visibility === 'hidden') return;
       if (el.tagName === 'A') out.push(`a:${el.getAttribute('href')}`);
+      // HELP_ADDITIONS: an (i) help button is one marker line (withoutHelpTips removes it)
+      if (el.hasAttribute('data-helptip')) {
+        out.push(`helptip:${el.getAttribute('data-helptip')}`);
+        return;
+      }
       if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'switch' || el.getAttribute('role') === 'tab')
         out.push(`${el.tagName.toLowerCase()}[${el.getAttribute('role') ?? ''}]:${el.getAttribute('aria-label') ?? ''}:${el.getAttribute('aria-checked') ?? el.getAttribute('aria-selected') ?? ''}`);
       if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') out.push(`${el.tagName.toLowerCase()}:${(el as HTMLInputElement).name || el.getAttribute('aria-label') || ''}`);

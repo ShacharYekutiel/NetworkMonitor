@@ -331,7 +331,12 @@
     "everyN_two": "כל 2 שניות",
     "everyN_other": "כל {{count}} שניות",
     "range": "טווח זמן",
-    "channels": "ערוצים"
+    "channels": "ערוצים",
+    "stuck": "תקוע",
+    "stuckExplain": "החיישן לא נבדק כמתוכנן במשך כמה מרווחי בדיקה. ייתכן שהסטטוס המוצג אינו עדכני.",
+    "stuckExplainSince": "לא נבדק כמתוכנן מאז {{time}}. ייתכן שהסטטוס המוצג אינו עדכני.",
+    "writeFailed": "התוצאה האחרונה לא נשמרה",
+    "writeFailedExplain": "הבדיקה ב-{{time}} רצה, אבל לא ניתן היה לשמור את התוצאה כי מסד הנתונים היה עסוק. החיישן ירוץ שוב בזמן הבא שלו."
   },
   "iface": {
     "name": "ממשק",
@@ -594,7 +599,40 @@
       "assistant": "עוזר (AI)",
       "connectionProfiles": "פרופילי חיבור",
       "notificationsGrouping": "התראות › קיבוץ",
-      "operations": "פעולות וייצוא"
+      "operations": "פעולות וייצוא",
+      "aws": "AWS"
+    },
+    "updateCheck": {
+      "title": "גרסאות חדשות",
+      "intro": "NetworkMonitor יכול להודיע למנהלי המערכת כשמתפרסמת גרסה חדשה יותר. כבוי כברירת מחדל: כל עוד הוא כבוי, השרת לא שולח שום דבר לשום מקום כדי לברר על גרסאות.",
+      "enabled": "בדיקת גרסאות חדשות",
+      "enabledHint": "פעם בכל מרווח, בקשה אחת קוראת את הגרסה האחרונה שפורסמה. שום מידע על ההתקנה הזו לא נשלח; ההשוואה בין הגרסאות נעשית בשרת הזה.",
+      "interval": "בדיקה כל (שעות)",
+      "intervalHint": "24–720; ברירת מחדל 24 (פעם ביום).",
+      "intervalErr": "יש להזין מספר שלם של שעות בין 24 ל-720.",
+      "url": "כתובת הגרסאות",
+      "urlHint": "כברירת מחדל, דף הגרסאות הציבורי של הפרויקט. ברשת ללא גישה לאינטרנט: מראה פנימית שמגישה את אותו מסמך.",
+      "urlErr": "יש להזין כתובת https:// בלי שם משתמש, סיסמה או #קטע.",
+      "statusOff": "כבוי: לא מתבצעת בדיקה.",
+      "statusNever": "עוד לא בוצעה בדיקה: הראשונה תרוץ בקרוב.",
+      "statusChecking": "בודק…",
+      "statusFailed": "הבדיקה האחרונה ({{time}}) לא הצליחה: {{cause}}",
+      "statusNewer": "נבדק {{time}}: גרסה {{version}} זמינה (בשרת הזה פועלת {{current}}).",
+      "statusCurrent": "נבדק {{time}}: בשרת הזה פועלת הגרסה העדכנית ({{current}}).",
+      "nextCheck": "הבדיקה הבאה: {{time}}",
+      "cause": {
+        "blocked": "הכתובת חסומה על ידי ההגנה על כתובות יוצאות (loopback,‏ link-local או מטא-דאטה של ענן).",
+        "dns": "לא ניתן לתרגם את שם שרת הגרסאות (DNS). בדקו את הגדרות ה-DNS של השרת הזה, או הגדירו מראה פנימית.",
+        "tls_untrusted": "התעודה של שרת הגרסאות אינה מהימנה. מאחורי חומת אש שבודקת TLS, הוסיפו את תעודת ה-CA הארגונית ל-deploy/certs או ל-NETMON_EXTRA_CA_FILE.",
+        "tls": "החיבור המאובטח (TLS) לשרת הגרסאות נכשל.",
+        "proxy": "שרת ה-proxy היוצא דחה את הבקשה או נכשל. בדקו את HTTPS_PROXY ואת NO_PROXY.",
+        "refused": "שרת הגרסאות דחה את החיבור.",
+        "timeout": "שרת הגרסאות לא ענה בזמן.",
+        "connect": "לא ניתן להגיע לשרת הגרסאות.",
+        "http": "שרת הגרסאות ענה ב-HTTP {{status}}.",
+        "invalid_response": "התשובה אינה מסמך גרסה.",
+        "interrupted": "השרת נעצר במהלך הבדיקה; הבדיקה הבאה תרוץ בזמנה הרגיל."
+      }
     }
   },
   "users": {
@@ -793,7 +831,27 @@
     "payload_too_large": "הבקשה גדולה מדי עבור השרת (המגבלה היא 2MiB כברירת מחדל).",
     "invalid_value": "אחד הערכים לא ניתן לשמירה (למשל תו בקרה נסתר או מספר מחוץ לטווח). בדקו את מה שהוזן.",
     "setup_token_invalid": "אסימון ההתקנה חסר או שגוי. העתיקו אותו מיומן השרת או מהקובץ setup-token בתיקיית הנתונים.",
-    "secret_required": "כדי לבדוק מול היעד הזה יש להזין שוב את הסוד."
+    "secret_required": "כדי לבדוק מול היעד הזה יש להזין שוב את הסוד.",
+    "aws_assume_role_denied": "‏AWS STS סירב לבצע את המעבר לתפקיד.",
+    "aws_assume_role_invalid": "‏AWS STS דחה את הבקשה לתפקיד (ARN של התפקיד, משך הסשן או אזור STS).",
+    "aws_connection_unconfigured": "חיבור ה-AWS חסר או אינו שלם.",
+    "test_required": "הרץ קודם בדיקה מוצלחת של הערכים האלה.",
+    "assistant_unconfigured": "העוזר עדיין לא הוגדר.",
+    "aws_write_refused": "הבקשה נדחתה לפני שליחתה: NetworkMonitor רק קורא מ-AWS.",
+    "aws_s3_access_denied": "S3 דחה את הבקשה (הגישה נדחתה).",
+    "aws_s3_owner_mismatch": "הדלי אינו שייך לחשבון הבעלים שהוזן.",
+    "aws_s3_no_such_bucket": "הדלי אינו קיים.",
+    "aws_s3_wrong_region": "הדלי נמצא באזור אחר.",
+    "aws_kms_denied": "מפתח ה-KMS של הדלי דחה את הקריאה (kms:Decrypt).",
+    "aws_logs_access_denied": "CloudWatch Logs דחה את הבקשה (הגישה נדחתה).",
+    "aws_logs_not_found": "קבוצת היומנים אינה קיימת (שם, אזור או חשבון).",
+    "aws_ec2_access_denied": "DescribeFlowLogs אינו מותר לזהות זו.",
+    "aws_response_too_large": "עמוד תשובה של AWS חרג ממגבלת גודל העמוד.",
+    "flowlog_format_unusable": "בפורמט של יומן הזרימה חסרים שדות חובה.",
+    "flowlog_no_data": "לא נמצאו נתוני יומני זרימה.",
+    "cwl_slice_too_large": "פרוסת זמן של CloudWatch Logs מכילה יותר מדי עמודים גם ב-10 שניות.",
+    "aws_throttled": "AWS הגבילה את קצב הבקשות; הבקשה תנוסה שוב מאוחר יותר.",
+    "check_not_saved": "הבדיקה רצה, אבל לא ניתן היה לשמור את התוצאה כי החיישן נעול על ידי שינוי אחר במסד הנתונים. נסו שוב בעוד רגע."
   },
   "sensorType": {
     "ping": "Ping",
@@ -812,6 +870,7 @@
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
     "new_mac": "התקנים חדשים",
+    "aws_tgw_attachment": "חיבור Transit Gateway ב־AWS",
     "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
     "ssh_query": "שאילתת SSH",
     "exporter": "Prometheus exporter",
@@ -841,6 +900,7 @@
     "status_code": "קוד סטטוס",
     "ssl_days_left": "ימים לתפוגת התעודה",
     "connect_time_ms": "זמן התחברות",
+    "available": "זמין",
     "resolve_time_ms": "זמן פענוח",
     "value": "ערך",
     "disk_used_pct": "ניצול דיסק",
@@ -879,6 +939,11 @@
       "verify_tls": "אימות תעודת TLS",
       "follow_redirects": "מעקב אחר הפניות",
       "headers": "כותרות הבקשה"
+    },
+    "aws_tgw_attachment": {
+      "account_id": "חשבון AWS ‏(12 ספרות)",
+      "attachment_id": "מזהה החיבור (tgw-attach-…)",
+      "region": "אזור (רשות)"
     },
     "tcp_port": {
       "port": "פורט",
@@ -2020,7 +2085,8 @@
       "ai_chat_ask": "שאלות מטלגרם (/ask)",
       "ai_report_summary": "סיכום AI בדוחות",
       "send_config_excerpts": "שליחת קטעי תצורה",
-      "alert_severity": "חומרת התראות"
+      "alert_severity": "חומרת התראות",
+      "aws_flow_logs": "יומני זרימה של AWS VPC"
     },
     "desc": {
       "traps": "קבלת מלכודות SNMP ‏(v1/v2c/v3) מהתקנים, שמירה וחיפוש.",
@@ -2051,7 +2117,8 @@
       "ai_knowledge": "מאפשר לעוזר לחפש במאגר הידע שלך ב-Amazon Bedrock (נהלים, תרשימים) ולצטט ממנו.",
       "ai_chat_ask": "מנהלים מקושרים יכולים לשלוח ‎/ask <שאלה> לבוט הטלגרם בצ׳אט פרטי.",
       "ai_report_summary": "פסקת סיכום קצרה בראש דוחות שבחרו בכך.",
-      "alert_severity": "סיווג כל התראה כקריטית, חמורה, קלה, אזהרה או מידע, כמו במערכות NMS מקצועיות: תגיות וספירות בדף הבית ובאירועים, סינון לפי חומרה, כללי התראה לחומרות מסוימות בלבד ושורת חומרה בהודעות דוא״ל, Telegram ו-Teams. כבוי: שום דבר לא משתנה."
+      "alert_severity": "סיווג כל התראה כקריטית, חמורה, קלה, אזהרה או מידע, כמו במערכות NMS מקצועיות: תגיות וספירות בדף הבית ובאירועים, סינון לפי חומרה, כללי התראה לחומרות מסוימות בלבד ושורת חומרה בהודעות דוא״ל, Telegram ו-Teams. כבוי: שום דבר לא משתנה.",
+      "aws_flow_logs": "קריאת יומני זרימה של VPC מ-S3 או מ-CloudWatch Logs לתצוגות התעבורה"
     },
     "hint": {
       "needsIngest": "נדרשות מלכודות SNMP או Syslog פעילות כדי לקבל משהו.",
@@ -2081,7 +2148,8 @@
       "ruleDraftsIngest": "טיוטות של כללי אירועים דורשות Traps או Syslog.",
       "kbAws": "דורש מאגר ידע בחשבון ה-AWS שלך.",
       "chatAskChannel": "הפעל \"אפשר ‎/ask\" בערוץ טלגרם.",
-      "severityMapping": "אחרי ההפעלה, הסיווג נמצא בהגדרות ← כללי ← חומרת התראות; לחיישנים, לכללי ההתראה ולכללי המלכודות וה-Syslog נוספות אפשרויות חומרה."
+      "severityMapping": "אחרי ההפעלה, הסיווג נמצא בהגדרות ← כללי ← חומרת התראות; לחיישנים, לכללי ההתראה ולכללי המלכודות וה-Syslog נוספות אפשרויות חומרה.",
+      "awsFlowLogsConfigured": "מוגדר בהגדרות ← AWS (מקורות, מגבלות ומדיניות ה-IAM הצפויה)."
     },
     "status": {
       "on": "פעילה",
@@ -2931,7 +2999,11 @@
     "chat_ack_ttl_h": "תוקף קישורי אישור (שעות)",
     "telegram_poll_timeout_s": "זמן המתנה לקליטה מ-Telegram (שניות)",
     "config_backup_run_report": "דוח אחד לכל ריצת גיבוי",
-    "config_backup_run_reportHint": "פעיל: כשכמה התקנים נכשלים באותה ריצה מתוזמנת או מרובה, כל ערוץ מקבל הודעה אחת עם מספר ההתקנים שנכשלו והסיבה לכל התקן. כבוי: הודעה לכל התקן. כשל בודד מחוץ לריצה נשלח תמיד מיד."
+    "config_backup_run_reportHint": "פעיל: כשכמה התקנים נכשלים באותה ריצה מתוזמנת או מרובה, כל ערוץ מקבל הודעה אחת עם מספר ההתקנים שנכשלו והסיבה לכל התקן. כבוי: הודעה לכל התקן. כשל בודד מחוץ לריצה נשלח תמיד מיד.",
+    "flows_device_search_enabled": "חיפוש בזרימות מקומיות",
+    "flows_device_search_enabledHint": "מוסיף לדף התעבורה (תצוגה מקומית) את שורת החיפוש, סינונים שמורים, שורות השיחות וייצוא ל-CSV. כבוי כברירת מחדל: החיפוש רץ על השיחות המובילות בכל דקה שהאוסף כבר שומר; בלעדיו הדף כמו קודם.",
+    "flowSearchLimitsTitle": "מגבלות חיפוש בזרימות",
+    "flowSearchLimitsIntro": "כל חיפוש בזרימות רץ על מסד הנתונים המקומי עם מגבלת זמן ותקרה לחיפושים בו-זמניים; לשפת הסינון ולייצוא ל-CSV יש מגבלות משלהם. אותן הגדרות חלות גם על תצוגת AWS."
   },
   "configBackup": {
     "title": "גיבויי תצורה",
@@ -3154,7 +3226,8 @@
       "top": "המובילים",
       "interfaces": "ממשקים",
       "exporters": "מקורות",
-      "status": "מצב"
+      "status": "מצב",
+      "exposure": "חשיפה לאינטרנט"
     },
     "receiver": {
       "netflow": "NetFlow",
@@ -3198,7 +3271,83 @@
     "overTime": "תעבורה לאורך זמן",
     "now": "עכשיו",
     "subline_other": "NetFlow · IPFIX · sFlow מ-{{count}} exporters",
-    "subline_two": "NetFlow · IPFIX · sFlow מ-2 exporters"
+    "subline_two": "NetFlow · IPFIX · sFlow מ-2 exporters",
+    "search": {
+      "label": "חיפוש בזרימות",
+      "placeholder": "סינון, למשל exporter = core-sw AND port = 443",
+      "fields": {
+        "exporter": {
+          "name": "מייצא",
+          "desc": "שם התקן או כתובת המייצא"
+        },
+        "interface": {
+          "name": "ממשק (כניסה או יציאה)",
+          "desc": "ifName, ifAlias או ifIndex"
+        },
+        "in_if": {
+          "name": "ממשק כניסה",
+          "desc": "ifName, ifAlias או ifIndex"
+        },
+        "out_if": {
+          "name": "ממשק יציאה",
+          "desc": "ifName, ifAlias או ifIndex"
+        },
+        "port": {
+          "name": "פורט (כל צד)",
+          "desc": "פורט השירות או טווח a-b (פורטי לקוח לא נשמרים)"
+        },
+        "src_port": {
+          "name": "פורט מקור",
+          "desc": "פורט השירות או טווח a-b"
+        },
+        "dst_port": {
+          "name": "פורט יעד",
+          "desc": "פורט השירות או טווח a-b"
+        }
+      },
+      "err": {
+        "unknown_name": "אין התקן, כתובת מייצא או ממשק בשם הזה.",
+        "ambiguous_name": "לכמה התקנים יש את השם הזה; בחרו את כתובת המייצא:",
+        "field_unavailable": "לא ניתן לחפש לפי {{field}} בזרימות המקומיות: הסיכומים לא שומרים אותו, או שהוא שייך לתצוגת AWS.",
+        "too_many_matches": "השם הזה מתאים ליותר מדי ממשקים (מגבלה: {{setting}})."
+      },
+      "warn": {
+        "no_data": "{{term}}: עדיין אין נתוני זרימה לשם הזה."
+      },
+      "conversations": "מסונן מתוך השיחות המובילות בכל דקה (סיכומים)",
+      "unsearched": "לא ניתן לחיפוש בטווח הזה: {{bytes}} ב„אחר” (זרימות קטנות).",
+      "from": "שיחות מ-{{time}}",
+      "beyondTitle": "חלק מהטווח ישן יותר מהשיחות השמורות",
+      "beyond": "השיחות נשמרות {{h}} שעות, ולכן הסינון עונה מ-{{time}}. בלי סינון הסיכומים מכסים את כל הטווח.",
+      "useAddress": "שימוש ב-{{id}}",
+      "limits": {
+        "title": "מה סיכומי הזרימה המקומיים יכולים לספר ומה לא",
+        "topN": "הזרימות נשמרות כסיכומים: לכל מייצא ובכל דקה {{n}} השיחות המובילות לפי בתים; זרימות קטנות יותר מצטרפות ל„אחר” וסינון לא ימצא אותן.",
+        "servicePort": "כל שיחה שומרת את פורט השירות (למשל 443 או 53); פורט הלקוח לא נשמר, ולכן סינון לפי פורט מתאים לפורט השירות.",
+        "retention": "השיחות נשמרות {{h}} שעות. לפני {{time}} קיימים רק הסיכומים לפי ממשק, אפליקציה ומארח (בלי סינון).",
+        "sampling": "בדגימה, הבתים והמנות הם הערכה (מוכפלים בקצב הדגימה), וייתכן שזרימות קטנות לא ייראו כלל.",
+        "notKept": "דגלי TCP, כיוון זרימה ו-accept / reject לא נשמרים; סננו לפי ממשק (in_if / out_if) במקום.",
+        "names": "שמות ההתקנים והממשקים מגיעים מהמלאי של NetworkMonitor; שמות המארחים ממטמון ה-DNS ההפוך.",
+        "content": "אין תוכן: כתובות, פורטים, ממשקים וספירות בלבד."
+      },
+      "records": {
+        "title": "שיחות לפי דקה",
+        "cols": {
+          "time": "דקה",
+          "exporter": "מייצא",
+          "source": "מקור",
+          "destination": "יעד",
+          "port": "פורט שירות",
+          "protocol": "פרוטוקול",
+          "interfaces": "ממשקים (כניסה ← יציאה)",
+          "packets": "מנות",
+          "bytes": "בתים"
+        },
+        "emptyNoMatch": "אין שיחה בטווח הזה שמתאימה לסינון.",
+        "emptyOutside": "הטווח ישן יותר מהשיחות השמורות ({{h}} שעות).",
+        "clientPort": "פורט הלקוח לא נשמר"
+      }
+    }
   },
   "exporter": {
     "address": "כתובת",
@@ -3912,7 +4061,10 @@
       "config_diff": "משווה תצורות…",
       "config_search": "מחפש בתצורות…",
       "list_notification_channels": "קורא ערוצי התראה…",
-      "search_knowledge": "מחפש במאגר הידע…"
+      "search_knowledge": "מחפש במאגר הידע…",
+      "flow_search": "מחפש בתעבורה…",
+      "flow_requests_replies": "משווה בקשות ותשובות…",
+      "flow_filter_check": "בודק את סינון התעבורה…"
     },
     "settings": {
       "section": {
@@ -3925,7 +4077,7 @@
         "chatModels": "מודלים לצ׳אט"
       },
       "connection": "חיבור ל-Amazon Bedrock",
-      "connectionIntro": "מלא את פרטי החיבור, הרץ \"בדיקת חיבור\" ואז הפעל את העוזר בתחתית. מומלץ: אזור us-east-1 עם פרופיל הסקה ‎us.‎ ואימות באמצעות IAM Roles Anywhere.",
+      "connectionIntro": "מלא את הגדרות Bedrock, בחר את חיבור ה-AWS, הרץ \"בדיקת חיבור\" ואז הפעל את העוזר בתחתית. מומלץ: אזור us-east-1 עם פרופיל הסקה ‎us.‎",
       "authMode": "אימות",
       "recommended": "מומלץ",
       "auth": {
@@ -4009,7 +4161,8 @@
       "missing": {
         "certificate": "העלה קודם תעודה (או צור CSR).",
         "secret": "הזן את מפתח הגישה הסודי.",
-        "sessionToken": "מפתח זמני (ASIA…) דורש session token."
+        "sessionToken": "מפתח זמני (ASIA…) דורש session token.",
+        "connection": "הוסף קודם חיבור AWS (הגדרות ← AWS)."
       },
       "enableNeedsTest": "יש להריץ קודם בדיקת חיבור מוצלחת עם הערכים האלה.",
       "changeNeedsTest": "שדות החיבור השתנו: הרץ בדיקת חיבור לפני השמירה.",
@@ -4056,7 +4209,7 @@
       "reentry": {
         "secret": "כתובת נקודת קצה השתנתה: הזן שוב את מפתח הגישה הסודי כדי לשמור או לבדוק.",
         "sessionToken": "כתובת נקודת קצה השתנתה: הדבק שוב את ה-session token (או נקה אותו) כדי לשמור או לבדוק.",
-        "certificate": "כתובת נקודת קצה השתנתה: המפתח של התעודה השמורה משמש רק מול נקודות הקצה שאיתן נשמר. כבה את העוזר, מחק את התעודה, שמור את שינוי נקודת הקצה, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "certificate": "כתובת נקודת קצה השתנתה: המפתח של התעודה השמורה משמש רק מול נקודות הקצה שאיתן נשמר. העלה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה, שמור את שינוי נקודת הקצה, ואז העלה שוב את התעודה ואת המפתח שלה.",
         "csr": "כתובת נקודת קצה השתנתה: המפתח של ה-CSR הממתין משמש רק מול נקודות הקצה שאיתן נוצר. מחק את ה-CSR, שמור את שינוי נקודת הקצה, ואז צור CSR חדש."
       }
     },
@@ -4110,7 +4263,10 @@
         "credentials": "הרשאות",
         "endpoint": "נקודת קצה (TCP + TLS)",
         "converse": "קריאה למודל",
-        "knowledge": "מאגר ידע"
+        "knowledge": "מאגר ידע",
+        "identity": "זהות (STS)",
+        "hop": "קפיצת תפקיד",
+        "hop_identity": "הזהות אחרי הקפיצה"
       },
       "endpoint": "נקודת קצה",
       "class": {
@@ -4199,7 +4355,8 @@
       "reentry": {
         "secret": "נקודת הקצה השתנתה: הזן שוב את מפתח הגישה הסודי של החיבור (השמור) כדי לשמור או לבדוק.",
         "sessionToken": "נקודת הקצה השתנתה: הדבק שוב את ה-session token של החיבור (השמור) כדי לשמור או לבדוק.",
-        "certificate": "נקודת הקצה השתנתה: המפתח של תעודת החיבור משמש רק מול נקודות הקצה שאיתן נשמר. כבה את העוזר, מחק את התעודה שלו, שמור את נקודת הקצה הזו, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "certificate": "נקודת הקצה השתנתה: המפתח של תעודת החיבור משמש רק מול נקודות הקצה שאיתן נשמר. העלה למטה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה בהגדרות ← AWS, שמור את נקודת הקצה הזו, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "certificateCsr": "נקודת הקצה השתנתה: תעודת החיבור הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה. מחק את התעודה בהגדרות ← AWS, שמור את נקודת הקצה הזו, ואז צור CSR חדש והעלה את התעודה שתונפק.",
         "csr": "נקודת הקצה השתנתה: המפתח של ה-CSR הממתין של החיבור משמש רק מול נקודות הקצה שאיתן נוצר. מחק את ה-CSR, שמור את נקודת הקצה הזו, ואז צור CSR חדש."
       }
     },
@@ -5970,6 +6127,11 @@
     "download": "הורדה",
     "fileExpired": "פג תוקף הקובץ",
     "fileRemoved": "הקובץ הוסר",
+    "fileAvailableUntilLabel": "זמין עד",
+    "fileAvailableUntil": "זמין עד {{date}}",
+    "fileExpiredHint": "הקובץ נמחק כשתם זמן השמירה שלו. כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "fileRemovedHint": "הקובץ הוסר (שינוי מגבלה על ידי מנהל, או שהקובץ חסר). כדי לקבל קובץ חדש, הריצו את הייצוא שוב.",
+    "finishWithFile": "{{text}} · {{until}}",
     "cancel": "ביטול",
     "cancelling": "מבטל…",
     "cancelConfirmTitle": "לבטל את הפעולה?",
@@ -6212,7 +6374,10 @@
       "exportPorts": "ייצוא פורטים",
       "exportPortsNamed": "ייצוא פורטים: {{name}}",
       "exportAssistant": "ייצוא טבלה מהעוזר",
-      "unknown": "פעולה"
+      "unknown": "פעולה",
+      "exportFlowRecords": "ייצוא רשומות זרימה",
+      "exportFlowConversations": "ייצוא שיחות זרימה",
+      "exportFlowExposure": "ייצוא חשיפה לאינטרנט"
     },
     "target": {
       "moveTo": "אל {{name}}",
@@ -6357,7 +6522,9 @@
       "device_id": "מזהה התקן",
       "ip": "IP",
       "source": "מקור",
-      "format": "תבנית קובץ"
+      "format": "תבנית קובץ",
+      "filter": "סינון",
+      "symmetric": "בקשות ותשובות"
     },
     "kindName": {
       "discovery-scan": "סריקת גילוי",
@@ -6384,7 +6551,10 @@
       "export-audit-csv": "ייצוא יומן הביקורת",
       "export-config-zip": "ייצוא תצורות",
       "export-ports-csv": "ייצוא פורטים",
-      "export-assistant-table": "ייצוא טבלת העוזר"
+      "export-assistant-table": "ייצוא טבלת העוזר",
+      "export-flow-records-csv": "ייצוא רשומות זרימה",
+      "export-flow-conversations-csv": "ייצוא שיחות זרימה",
+      "export-flow-exposure-csv": "ייצוא חשיפה לאינטרנט"
     },
     "walkDraft": "טיוטת תבנית מהסריקה הזו",
     "resultsCapped": "מוצגים {{stored}} מתוך {{total}} פריטים (השאר נספרו ולא נשמרו).",
@@ -6535,5 +6705,1544 @@
     "kept": "מה שהקלדת נשאר בטופס, ובשמירה יישלחו רק השדות ששינית.",
     "load": "טעינת השינוי",
     "loadHint": "העריכות שלך יימחקו ויוצגו ההגדרות השמורות."
+  },
+  "aws": {
+    "tabIntro": "חיבורי AWS משותפים: הזהות שבה NetworkMonitor פונה ל-AWS. העוזר, יומני הזרימה של VPC ומלאי AWS בוחרים כל אחד חיבור, ואם צריך גם תפקיד אחד שאליו יעברו ממנו.",
+    "connections": {
+      "title": "חיבורי AWS",
+      "connections": "חיבורים",
+      "defaultConnection": "חיבור ברירת המחדל",
+      "add": "הוספת חיבור",
+      "empty": "אין עדיין חיבור AWS. הוסף חיבור כדי להשתמש בעוזר, ביומני הזרימה של VPC או במלאי AWS.",
+      "col": {
+        "name": "שם",
+        "auth": "אימות",
+        "identity": "חשבון / ARN (בבדיקה האחרונה)",
+        "lastTest": "בדיקה אחרונה",
+        "usedBy": "בשימוש של"
+      },
+      "defaultBadge": "ברירת מחדל",
+      "setDefault": "הגדרה כברירת מחדל",
+      "setDefaultTitle": "להפוך את “{{name}}” לחיבור ברירת המחדל",
+      "setDefaultImplicit": "העוזר משתמש ב“חיבור ברירת המחדל”, ולכן החל מהשאלה הבאה הוא ישתמש ב-“{{name}}”. בדוק קודם את החיבור: ברירת המחדל תשתנה רק אחרי בדיקה מוצלחת.",
+      "setDefaultPlain": "כל מה שמשתמש ב“חיבור ברירת המחדל” ישתמש ב-“{{name}}”.",
+      "testAndSetDefault": "בדיקה והגדרה כברירת מחדל",
+      "deleteUsed": "בשימוש של {{list}} — בחר שם קודם חיבור אחר.",
+      "deleteDefault": "אי אפשר למחוק את חיבור ברירת המחדל כל עוד קיימים חיבורים אחרים — הגדר קודם חיבור אחר כברירת מחדל.",
+      "deleteConfirm": "למחוק את חיבור ה-AWS “{{name}}”? גם התעודה והמפתחות שלו יימחקו.",
+      "never": "לא נבדק",
+      "lastOk": "תקין · {{time}}",
+      "lastFail": "{{code}} · {{time}}",
+      "consumer": {
+        "assistant": "העוזר",
+        "flowlog_source": "מקור יומני זרימה {{name}}"
+      },
+      "accessShort": {
+        "direct": "ישירות",
+        "assume_role": "עובר לתפקיד",
+        "ra_role": "תפקיד Roles Anywhere אחר"
+      },
+      "chainState": {
+        "ok": "פועל",
+        "error": "נכשל",
+        "idle": "לא פעיל"
+      },
+      "implicitDefaultRequired": "העוזר פעיל ומשתמש בחיבור ברירת המחדל, לכן אפשר להחליף את ברירת המחדל רק אחרי בדיקה מוצלחת של \"{{name}}\" (עם הגישה של העוזר). הרץ את הבדיקה למטה.",
+      "retry": "אישור והגדרה כברירת מחדל"
+    },
+    "auth": {
+      "roles_anywhere": "IAM Roles Anywhere (תעודה)",
+      "access_key": "מפתח גישה",
+      "default_chain": "שרשרת ההרשאות ברירת המחדל"
+    },
+    "authHint": {
+      "roles_anywhere": "הרשאות זמניות מתעודה של ה-PKI הארגוני. לא נשמר סוד ארוך-טווח.",
+      "access_key": "מפתח קבוע של משתמש IAM ייעודי, או מפתח זמני יחד עם ה-session token שלו.",
+      "default_chain": "משתני סביבה, הרשאות קונטיינר או תפקיד מכונת EC2 (לשרת שרץ ב-AWS)."
+    },
+    "form": {
+      "titleNew": "חיבור AWS חדש",
+      "titleEdit": "עריכת “{{name}}”",
+      "name": "שם",
+      "authMode": "אימות",
+      "region": "אזור",
+      "regionHint": "האזור של STS ושל IAM Roles Anywhere. הרשאות שהונפקו בנקודת קצה אזורית של STS תקפות בכל האזורים.",
+      "raTrustAnchor": "ARN של עוגן האמון (Trust anchor)",
+      "raProfile": "ARN של הפרופיל",
+      "raRole": "ARN של התפקיד (Role)",
+      "raRegion": "אזור Roles Anywhere (רשות)",
+      "raRegionHint": "ריק = אזור החיבור.",
+      "raSession": "משך הסשן (שניות)",
+      "raSessionHint": "900–43200; לא יותר ממה שהפרופיל מתיר.",
+      "accessKeyAdvice": "מומלץ IAM Roles Anywhere: מפתח גישה הוא סוד ארוך-טווח. השתמש במשתמש IAM ייעודי שיש לו רק את ההרשאות הדרושות.",
+      "accessKeyId": "מזהה מפתח גישה",
+      "secretKey": "מפתח גישה סודי",
+      "sessionToken": "Session token",
+      "sessionTokenHint": "רק למפתחות זמניים (ASIA…). השאר ריק למפתח של משתמש IAM ‏(AKIA…).",
+      "sessionTokenStored": "שמור session token. הדבק חדש כדי להחליף אותו.",
+      "sessionTokenClear": "מחיקת ה-session token השמור",
+      "keyCreated": "תאריך יצירת המפתח",
+      "keyCreatedHint": "רשות — תזכורת אחרי 90 יום.",
+      "secretUnreadable": "לא ניתן לפענח את הסוד השמור (secret.key השתנה). הזן אותו מחדש.",
+      "defaultChainInfo": "נבדקים לפי הסדר: משתני הסביבה (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY), הרשאות הקונטיינר (ECS) ותפקיד מכונת EC2 דרך IMDSv2 (ב-Docker נדרש hop limit 2). הבדיקה מציגה באיזה מקור נעשה שימוש.",
+      "network": "רשת",
+      "proxyMode": "פרוקסי",
+      "proxy": {
+        "env": "מהסביבה (HTTPS_PROXY / NO_PROXY)",
+        "direct": "ישיר (ללא פרוקסי)",
+        "custom": "פרוקסי מותאם"
+      },
+      "proxyHint": {
+        "env": "יש לרשום את כתובות נקודות הקצה של ה-VPC ב-NO_PROXY.",
+        "direct": "לנקודות קצה VPC שנגישות דרך Direct Connect.",
+        "custom": "http://host:port, ללא פרטי הזדהות."
+      },
+      "proxyUrl": "כתובת הפרוקסי",
+      "overrides": "עקיפות של נקודות קצה",
+      "overridesHint": "לנקודות קצה VPC מסוג interface: כתובת ה-https://‎ של נקודת הקצה לכל שירות ואזור. בלי עקיפה נעשה שימוש בנקודת הקצה הציבורית של AWS.",
+      "overrideService": "שירות",
+      "overrideRegion": "אזור",
+      "overrideUrl": "כתובת",
+      "addOverride": "הוספת עקיפה",
+      "removeOverride": "הסרה",
+      "hopTitle": "קפיצת תפקיד לבדיקה ולמדיניות (רשות)",
+      "hopHint": "בדוק את החיבור יחד עם קפיצה אחת לתפקיד, כפי שצרכן ישתמש בו. דבר מכאן אינו נשמר.",
+      "test": "בדיקת חיבור",
+      "create": "יצירת חיבור",
+      "saveFirst": "שמור קודם את החיבור; אחר כך העלה את התעודה שלו או צור CSR.",
+      "needsTest": "העוזר משתמש בחיבור הזה והוא פעיל: הרץ בדיקה מוצלחת של הערכים ששונו לפני השמירה.",
+      "missing": {
+        "certificate": "העלה קודם תעודה (או צור CSR).",
+        "secret": "הזן את מפתח הגישה הסודי.",
+        "sessionToken": "מפתח זמני (ASIA…) צריך גם session token."
+      },
+      "arnAccounts": "ה-ARN של עוגן האמון, של הפרופיל ושל התפקיד נמצאים בחשבונות AWS שונים. ‏Roles Anywhere מנפיק רק תפקידים של החשבון שלו — כדי להגיע לחשבון אחר השתמש בקפיצת תפקיד (מעבר לתפקיד).",
+      "unresolved": "השרת אינו מצליח לפענח כרגע את הכתובות: {{hosts}}. החיבור נשמר בכל זאת; הכתובת תיבדק שוב כשייעשה בחיבור שימוש.",
+      "used": "בשימוש של {{list}}.",
+      "rateLimited": "יותר מדי בדיקות חיבור: עד 10 לכל מנהל ב-10 דקות. נסה שוב בעוד כמה דקות."
+    },
+    "err": {
+      "name": "1–64 תווים",
+      "region": "אזור לא תקין (למשל us-east-1)",
+      "arnTwice": "ה-ARN מופיע פעמיים — הדבק אותו פעם אחת.",
+      "arn": "ARN לא תקין לשדה הזה",
+      "session": "900–43200",
+      "accessKey": "AKIA… או ASIA… ואחריו 16 תווים",
+      "sessionToken": "עד 4096 תווי base64 ‏(A–Z, a–z, 0–9, + / =)",
+      "proxy": "http://host:port",
+      "url": "https://host[:port] ללא נתיב",
+      "overrideDup": "רק עקיפה אחת לכל שירות ואזור",
+      "overrideRegion": "אזור לא תקין",
+      "required": "שדה חובה",
+      "externalId": "2–1224 תווים: אותיות, ספרות ו-‎_+=,.@:/-‎",
+      "raOnly": "רק עם חיבור Roles Anywhere",
+      "profileAccount": "התפקיד חייב להיות בחשבון של הפרופיל"
+    },
+    "warning": {
+      "access_key_old": "מפתח הגישה ישן מ-90 יום — יש להחליפו.",
+      "temporary_credentials": "הרשאות זמניות (session token) פגות אחרי כמה שעות — מתאים לניסיון; לשרת השתמש ב-Roles Anywhere, במפתח של משתמש IAM או בשרשרת ברירת המחדל.",
+      "arn_accounts_differ": "ה-ARN של עוגן האמון, של הפרופיל ושל התפקיד נמצאים בחשבונות AWS שונים.",
+      "cert_expiring": "תעודת Roles Anywhere פגה בעוד פחות מ-30 יום.",
+      "key_file_mode": "קובץ המפתח הפרטי בשרת קריא למשתמשים אחרים.",
+      "cn_not_source_identity_safe": "ה-CN של התעודה מכיל תווים שזהות מקור (source identity) אינה יכולה לשאת (למשל רווח).",
+      "vpce_via_proxy": "נקודת קצה של VPC נגישה דרך הפרוקסי. הוסף ‎.vpce.amazonaws.com ל-NO_PROXY או בחר מצב פרוקסי \"ישיר\".",
+      "endpoint_unresolved": "השרת אינו מצליח כרגע לפענח את הכתובת של עקיפת נקודת קצה או של הפרוקסי.",
+      "sts_unreachable": "אין גישה ל-STS. גישה ישירה אינה צריכה אותו, אבל קפיצת תפקיד כן.",
+      "account_mismatch": "החשבון של אחת הזהויות שונה מהחשבון שב-ARN שבו נעשה שימוש."
+    },
+    "cert": {
+      "title": "תעודת Roles Anywhere",
+      "none": "אין עדיין תעודה.",
+      "mode": {
+        "upload": "העלאת תעודה ומפתח",
+        "csr": "יצירת CSR"
+      },
+      "subjectCn": "CN של הנושא",
+      "issuerCn": "CN של המנפיק",
+      "sourceIdentity": "זהות המקור (Source identity)",
+      "identityIntro": "השווה מול מדיניות האמון: aws:PrincipalTag/x509Subject/CN חייב להיות ה-CN של הנושא, aws:PrincipalTag/x509Issuer/CN ה-CN של המנפיק, ומדיניות האמון של קפיצת תפקיד בודקת את aws:SourceIdentity.",
+      "csrIntro": "השרת יוצר את המפתח הפרטי (הוא לעולם אינו יוצא מהשרת) ובקשת תעודה. הגש את ה-CSR ל-CA שלך ואז העלה כאן את התעודה שהונפקה.",
+      "csrPending": "בקשה ממתינה {{subject}}, נוצרה ב-{{time}}.",
+      "cn": "שם כללי (CN)",
+      "cnHint": "הופך לזהות המקור CN=…‏ — אותיות, ספרות ו-. - _ @, למשל netmonitor.example.net.",
+      "cnUnsafe": "ה-CN הזה מכיל תווים שזהות מקור אינה יכולה לשאת (למשל רווח). עדיף אותיות, ספרות ו-. - _ @.",
+      "keyType": "סוג מפתח",
+      "generateCsr": "יצירת CSR",
+      "downloadCsr": "הורדת CSR",
+      "discardCsr": "ביטול הבקשה",
+      "issuedFile": "התעודה שהונפקה (‎.cer,‏ ‎.crt,‏ ‎.pem,‏ ‎.der או ‎.p7b)",
+      "keyStays": "המפתח הפרטי נשאר בשרת — העלה רק את התעודה.",
+      "ownKey": "לתעודה הזו יש מפתח משלה",
+      "csrKey": "שימוש במפתח של הבקשה הממתינה",
+      "notAKey": "נראה שזה מפתח פרטי. במצב CSR המפתח נוצר בשרת ונשאר בו — בחר את התעודה שה-CA הנפיק (‎.cer,‏ ‎.pem,‏ ‎.p7b).",
+      "uploadIssued": "העלאת התעודה שהונפקה",
+      "keyMismatch": "התעודה הזו לא הונפקה עבור הבקשה הממתינה. הבקשה: {{csr}} (נוצרה ב-{{time}}). התעודה: {{cert}}. הגש את ה-CSR הממתין, או בטל אותו והעלה את התעודה יחד עם המפתח שלה.",
+      "certreqTitle": "הגשה ל-Active Directory Certificate Services",
+      "templateName": "שם התבנית",
+      "templateHint": "השתמש בשם התבנית (מסוף Certificate Templates ← התבנית ← General ← Template name, ללא רווחים) ולא בשם התצוגה שלה. השגיאה 0x80094800 ‏(CERTSRV_E_UNSUPPORTED_CERT_TYPE) פירושה שה-CA אינו מכיר את השם הזה או אינו מפרסם את התבנית.",
+      "templateSpaces": "בשם תבנית אין רווחים — נראה שזה שם התצוגה.",
+      "copyFrom": "העתקת תעודה מחיבור",
+      "copyPick": "בחר חיבור…",
+      "copy": "העתקה",
+      "copiedOk": "התעודה הועתקה",
+      "file": "תעודה (PEM עם שרשרת, DER,‏ ‎.p7b, או ‎.pfx / .p12)",
+      "fileHint": "עד 64 KiB",
+      "keyFile": "מפתח פרטי (PEM)",
+      "keyHint": "לא נדרש עבור ‎.pfx / .p12",
+      "password": "סיסמה",
+      "passwordHint": "למפתח מוצפן או ל-‎.pfx; לעולם אינה נשמרת",
+      "upload": "העלאה",
+      "uploadedOk": "התעודה הועלתה",
+      "subject": "נושא",
+      "issuer": "מנפיק",
+      "serial": "מספר סידורי",
+      "validity": "תוקף",
+      "daysLeft_one": "נותר יום אחד",
+      "daysLeft_two": "נותרו יומיים",
+      "daysLeft_other": "נותרו {{count}} ימים",
+      "expired": "פג תוקף",
+      "key": "מפתח",
+      "keyUnreadable": "לא ניתן לפענח את המפתח השמור (secret.key השתנה) — העלה מחדש.",
+      "chain": "שרשרת",
+      "source": "מקור",
+      "fromFiles": "קבצים בשרת (NETMON_AWS_RA_CERT_FILE)",
+      "uploaded": "הועלתה ב-{{time}}",
+      "filesReadOnly": "התעודה נלקחת מקבצים בשרת ולכן כאן היא לקריאה בלבד.",
+      "delete": "מחיקת התעודה",
+      "deleteConfirm": "למחוק את התעודה והמפתח שהועלו לחיבור הזה?",
+      "requirements": "דרישות: X.509 v3, ‏CA:FALSE, שימוש מפתח Digital Signature, ‏SHA-256 ומעלה, RSA ≥ 2048 או ECDSA P-256/P-384; מומלץ Client Authentication.",
+      "err": {
+        "invalid_certificate": "התעודה אינה שמישה",
+        "invalid_private_key": "לא ניתן לקרוא את המפתח הפרטי (פורמט או סיסמה שגויים).",
+        "key_mismatch": "המפתח אינו תואם לתעודה."
+      }
+    },
+    "policies": {
+      "title": "מדיניות IAM צפויה",
+      "intro": "נבנתה מהערכים של החיבור הזה — השווה אותה למה שמוגדר ב-IAM או העתק אותה.",
+      "base_trust_policy": "מדיניות האמון של תפקיד Roles Anywhere",
+      "hop_caller_policy": "ההרשאות של זהות הבסיס עבור הקפיצה",
+      "hop_trust_policy": "מדיניות האמון של תפקיד היעד",
+      "notes": "לא נבנה",
+      "none": "אין עדיין מה להציג.",
+      "copy": "העתקת JSON",
+      "note": {
+        "taMissing": "מדיניות האמון של תפקיד Roles Anywhere: ה-ARN של עוגן האמון עדיין לא הוזן.",
+        "noCert": "מדיניות האמון של תפקיד Roles Anywhere: אין עדיין תעודה, ולכן תנאי ה-CN לא נכללו.",
+        "notRa": "מדיניות אמון עבור Roles Anywhere רלוונטית רק לחיבור מסוג Roles Anywhere.",
+        "baseUnknown": "מדיניות האמון של תפקיד היעד: ה-ARN של זהות הבסיס עדיין לא ידוע — הרץ קודם את בדיקת החיבור.",
+        "noSourceIdentity": "מדיניות האמון של תפקיד היעד: אין תעודה, ולכן זהות המקור עדיין לא ידועה.",
+        "noExternalId": "מדיניות האמון של תפקיד היעד: אין ExternalId — מומלץ להוסיף אחד נגד בעיית ה-confused deputy."
+      }
+    },
+    "access": {
+      "title": "גישה ל-AWS",
+      "intro": "באיזה חיבור AWS העוזר משתמש, ואיך הוא מגיע ל-Bedrock.",
+      "connection": "חיבור",
+      "defaultOption": "חיבור ברירת המחדל ({{name}})",
+      "defaultNone": "חיבור ברירת המחדל (עדיין אין)",
+      "manage": "ניהול חיבורים",
+      "how": "איך להגיע ל-AWS",
+      "mode": {
+        "direct": "שימוש ישיר בחיבור",
+        "assume_role": "מעבר לתפקיד (Assume role)",
+        "ra_role": "תפקיד אחר של אותו פרופיל Roles Anywhere"
+      },
+      "modeHint": {
+        "direct": "ההרשאות של החיבור עצמו (גם למשאב שמדיניות המשאב שלו מתירה את התפקיד שלו).",
+        "assume_role": "‏sts:AssumeRole לתפקיד בכל חשבון (למשל החשבון שהיומנים או המשאבים שייכים לו), עם ExternalId.",
+        "ra_role": "סשן Roles Anywhere נוסף עם אותה תעודה, לתפקיד אחר בחשבון של הפרופיל."
+      },
+      "roleArn": "ARN של התפקיד",
+      "externalId": "ExternalId",
+      "externalIdHint": "הכנס את אותו ערך למדיניות האמון של תפקיד היעד (sts:ExternalId).",
+      "generate": "יצירה",
+      "noConnection": "אין עדיין חיבור AWS: הוסף אחד בהגדרות ← AWS.",
+      "current": "כעת: {{name}} — {{mode}}",
+      "defaultConnection": "חיבור ברירת המחדל",
+      "assistant": {
+        "how": "איך להגיע ל-Bedrock",
+        "modeHint": {
+          "assume_role": "‏sts:AssumeRole לתפקיד בכל חשבון (למשל חשבון ה-Bedrock), עם ExternalId."
+        }
+      }
+    },
+    "test": {
+      "step": {
+        "config": "הגדרות",
+        "credentials": "הרשאות הבסיס",
+        "identity": "זהות (STS)",
+        "hop": "קפיצת תפקיד",
+        "hop_identity": "הזהות אחרי הקפיצה"
+      },
+      "hop0": "בסיס",
+      "hop1": "קפיצה",
+      "hints": "מה לבדוק",
+      "values": "ערכים להשוואה",
+      "ok": "החיבור פועל.",
+      "identity": "חשבון {{account}}",
+      "policiesLink": "ראה \"מדיניות IAM צפויה\" למטה.",
+      "valueLabel": {
+        "trust_anchor_arn": "ARN של עוגן האמון (Trust anchor)",
+        "profile_arn": "ARN של הפרופיל",
+        "role_arn": "ARN של התפקיד (Role)",
+        "cert_cn": "CN של התעודה",
+        "issuer_cn": "CN של המנפיק",
+        "from_arn": "ARN של הזהות הקוראת",
+        "base_role_arn": "ARN של תפקיד הבסיס",
+        "source_identity": "זהות המקור (Source identity)",
+        "region": "אזור",
+        "account": "חשבון",
+        "host": "שם השרת",
+        "port": "פורט",
+        "service": "שירות AWS",
+        "bucket": "דלי",
+        "prefix": "תחילית",
+        "bucket_owner": "חשבון הבעלים של הדלי",
+        "bucket_region": "אזור הדלי",
+        "key_arn": "ARN של מפתח KMS",
+        "log_group": "קבוצת יומנים",
+        "stream_prefix": "תחילית זרם",
+        "lookback_h": "טווח קריאה לאחור (שעות)",
+        "fields": "שדות",
+        "got": "התקבל",
+        "regions": "אזורים",
+        "action": "פעולה",
+        "aws_code": "קוד השגיאה של AWS",
+        "skew_s": "הפרש השעון (שניות)",
+        "limit_s": "ההפרש המותר (שניות)",
+        "newest": "הרשומה החדשה ביותר",
+        "key": "אובייקט S3",
+        "log_group_arn": "ARN של קבוצת היומנים",
+        "missing": "שדות חסרים",
+        "want": "צפוי"
+      }
+    },
+    "hint": {
+      "ra_trust_policy": "מדיניות האמון (trust policy) של התפקיד צריכה להתיר sts:AssumeRole,‏ sts:TagSession ו-sts:SetSourceIdentity עבור rolesanywhere.amazonaws.com, כש-aws:SourceArn שווה בדיוק ל-{{trust_anchor_arn}} — פעם אחת בלבד. ARN של עוגן אמון שהודבק לתוך תבנית שכבר מכילה ‎\":trust-anchor/\"‎ יוצר ערך כפול ‏(‎\":trust-anchor/arn:aws:rolesanywhere:…\"‎) שלעולם לא יתאים.",
+      "ra_subject_cn": "אם מדיניות האמון בודקת את aws:PrincipalTag/x509Subject/CN, הערך חייב להיות זהה ל-CN של התעודה: {{cert_cn}} (מהתעודה שהועלתה). ה-CN שהוקלד ב-CSR או בבקשה לפי התבנית אינו תמיד ה-CN שה-CA הנפיק בפועל — השווה מול התעודה.",
+      "ra_issuer_cn": "אם היא בודקת את aws:PrincipalTag/x509Issuer/CN, הערך חייב להיות {{issuer_cn}}.",
+      "ra_profile_role": "הפרופיל {{profile_arn}} חייב לכלול את התפקיד {{role_arn}}, להיות מופעל ולהימצא באותו חשבון כמו התפקיד.",
+      "ra_untrusted_cert": "עוגן האמון {{trust_anchor_arn}} אינו סומך על ה-CA שהנפיק את התעודה (המנפיק {{issuer_cn}}). העלה את השרשרת יחד עם ה-CA הביניים, או רשום את ה-CA המנפיק בעוגן האמון.",
+      "ra_disabled": "הפעל את עוגן האמון או את הפרופיל ב-IAM Roles Anywhere.",
+      "ra_revoked": "התעודה מבוטלת ב-CRL שיובא או בנקודת הפצת CRL.",
+      "set_source_identity": "‏Roles Anywhere קבע את זהות המקור {{source_identity}}, ולכן הקפיצה הזו צריכה את sts:SetSourceIdentity בשני מקומות: במדיניות ההרשאות של {{from_arn}} (על המשאב {{role_arn}}) וגם במדיניות האמון של {{role_arn}} (ברשימת ה-Action).",
+      "tag_session": "‏AWS דורש sts:TagSession בקפיצה הזו: הוסף אותו למדיניות האמון של {{role_arn}} ולמדיניות ההרשאות של {{from_arn}}. המערכת אינה מעבירה תגי סשן; זה קורה רק כשבארגון הוגדרו תגים עוברים (transitive).",
+      "caller_policy": "ל-{{from_arn}} נדרשת ההרשאה sts:AssumeRole על {{role_arn}}.",
+      "trust_policy": "מדיניות האמון של {{role_arn}} חייבת לציין כ-Principal את {{base_role_arn}} (את התפקיד עצמו, לא את ה-ARN של הסשן assumed-role).",
+      "external_id": "הערך של sts:ExternalId במדיניות האמון חייב להיות זהה ל-ExternalId שבטופס הזה.",
+      "scp": "ייתכן שמדיניות בקרת שירותים (SCP) של הארגון חוסמת את sts:AssumeRole.",
+      "sts_region": "‏STS אינו מופעל באזור {{region}} עבור החשבון {{account}}; הפעל אותו (IAM ← Account settings) או בחר אזור אחר לחיבור.",
+      "role_arn_invalid": "בדוק את ה-ARN של התפקיד {{role_arn}}.",
+      "max_session": "משך הסשן המרבי של התפקיד חייב להיות שעה לפחות.",
+      "vpc_endpoint_or_proxy": "אפשר גישה ל-{{host}} דרך הפרוקסי, או הוסף נקודת קצה VPC מסוג interface עבור {{service}} והזן אותה תחת \"עקיפות של נקודות קצה\" בתור ({{service}}, {{region}}).",
+      "cn_not_source_identity_safe": "ה-CN ‏{{cert_cn}} מכיל תווים שזהות מקור (source identity) אינה יכולה לשאת. עדיף CN שמורכב מאותיות, ספרות ו-. - _ @.",
+      "model_access": "הפעל גישה למודל הזה במסוף Bedrock באזור {{region}} ‏(Bedrock ← Model access) עבור החשבון {{account}}.",
+      "tls_corporate_ca": "האישור שהוצג עבור {{host}} אינו מהימן: פרוקסי או חומת אש שבודקים תעבורת TLS חותמים מחדש את ה-HTTPS ברשות אישורים (CA) ארגונית. יש לשים את אישור ה-CA הבסיסי (PEM / ‎.crt) בתיקייה deploy/certs (הקונטיינר קורא אותה מ-‎/etc/netmon/certs) או לציין את הקובץ ב-NETMON_EXTRA_CA_FILE, ולהפעיל מחדש את NetworkMonitor; ב-Windows ללא Docker, רשות אישורים שנמצאת במאגר האישורים של Windows כבר מהימנה.",
+      "dns_resolve": "השם {{host}} אינו מתורגם לכתובת בשרת של NetworkMonitor: יש לבדוק את שרתי ה-DNS שלו (ב-Docker, ה-DNS של הקונטיינר), או לגשת ל-AWS דרך הפרוקסי, שמתרגם שמות בעצמו.",
+      "network_timeout": "{{host}} לא ענה בזמן: ייתכן שחומת אש חוסמת HTTPS יוצא (פורט 443) אליו; יש לאפשר אותו, או להגדיר פרוקסי תחת \"פרוקסי\"."
+    },
+    "reentry": {
+      "title": "כתובת נקודת קצה השתנתה: יש להזין שוב את פרטי ההזדהות השמורים",
+      "intro": "הבקשות לנקודת הקצה החדשה ייחתמו בפרטי ההזדהות השמורים של חיבור ה-AWS ‏\"{{name}}\". הזן אותם שוב לאישור: הם חייבים להתאים לערכים השמורים ואינם נשמרים בשום מקום.",
+      "secret": "מפתח הגישה הסודי של \"{{name}}\"",
+      "sessionToken": "אסימון הסשן של \"{{name}}\"",
+      "certificate": "התעודה של \"{{name}}\" תחתום על הבקשות האלה: העלה למטה את המפתח הפרטי שלה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר). לחלופין, מחק את התעודה בהגדרות ← AWS, שמור את השינוי הזה ואז העלה אותה מחדש.",
+      "certificateCsr": "התעודה של \"{{name}}\" תחתום על הבקשות האלה. היא הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה: מחק אותה בהגדרות ← AWS, שמור את השינוי הזה ואז צור CSR חדש והעלה את התעודה שתונפק.",
+      "privateKey": "המפתח הפרטי של התעודה של \"{{name}}\"",
+      "privateKeyStored": "המפתח הפרטי של התעודה השמורה",
+      "privateKeyHint": "קובץ המפתח (PEM, ‏PKCS#8 או PKCS#1, לא מוצפן) או הטקסט שלו בהדבקה. הוא רק מושווה למפתח השמור: לעולם אינו נשמר, נרשם ביומן או מוצג, ונשלח עם הבקשה הזו בלבד (בחר אותו שוב לבקשה הבאה).",
+      "privateKeyFile": "קובץ המפתח הפרטי",
+      "privateKeyPaste": "או הדבק את המפתח הפרטי (PEM)",
+      "privateKeyLoaded": "נטען (לא מוצג ולא נשמר)",
+      "privateKeyClear": "נקה",
+      "privateKeyTooLarge": "הקובץ גדול מדי למפתח פרטי (עד 16 KiB).",
+      "csr": "ל-\"{{name}}\" יש CSR ממתין: מחק אותו בהגדרות ← AWS, שמור את השינוי הזה ואז צור CSR חדש.",
+      "connection": {
+        "secret_access_key": "הזן שוב את מפתח הגישה הסודי (בשדה מפתח הגישה הסודי).",
+        "session_token": "הזן שוב את אסימון הסשן, או נקה אותו.",
+        "certificate": "העלה למטה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה השמורה, שמור את שינוי נקודת הקצה ואז העלה מחדש את התעודה והמפתח שלה.",
+        "certificateCsr": "התעודה הונפקה עבור CSR שהמפתח שלו לעולם לא יצא מהשרת, ולכן אי אפשר לאשר אותה: מחק את התעודה, שמור את שינוי נקודת הקצה ואז צור CSR חדש והעלה את התעודה שתונפק.",
+        "csr": "מחק את ה-CSR הממתין, שמור את שינוי נקודת הקצה ואז צור CSR חדש."
+      }
+    }
+  },
+  "awsFlow": {
+    "title": "יומני זרימה של VPC (VPC Flow Logs)",
+    "intro": "קריאת יומני הזרימה של Amazon VPC מדלי ה-S3 או מקבוצת היומנים ב-CloudWatch Logs שאליהם AWS כבר מעבירה אותם, דרך אחד מחיבורי ה-AWS שלמעלה. NetworkMonitor רק קורא: הוא לעולם אינו יוצר או משנה יומן זרימה, דלי, קבוצת יומנים או מדיניות.",
+    "health": {
+      "ok": "תקין",
+      "warning": "אזהרה",
+      "error": "שגיאה",
+      "disabled": "מושבת"
+    },
+    "destination": {
+      "s3": "S3",
+      "cwl": "CloudWatch Logs",
+      "firehose": "Data Firehose"
+    },
+    "layout": {
+      "auto": "אוטומטי",
+      "plain": "רגיל (AWSLogs/…)",
+      "hive": "תואם Hive (aws-account-id=…)"
+    },
+    "level": {
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "eni": "ENI",
+      "tgw": "Transit Gateway",
+      "tgw_attachment": "חיבור Transit Gateway",
+      "other": "אחר"
+    },
+    "fieldSource": {
+      "header": "משורת הכותרת של הקובץ",
+      "describe": "מ-DescribeFlowLogs",
+      "admin": "מרשימת השדות שהוזנה",
+      "default": "פורמט ברירת המחדל של AWS (גרסה 2)"
+    },
+    "col": {
+      "name": "שם",
+      "location": "דלי ותחילית / קבוצת יומנים",
+      "connection": "חיבור",
+      "health": "מצב",
+      "lag": "פיגור",
+      "records": "רשומות בקריאה האחרונה",
+      "lastPoll": "קריאה אחרונה",
+      "stored": "רשומות לחיפוש"
+    },
+    "sources": {
+      "add": "הוספת מקור",
+      "discover": "איתור יומני זרימה",
+      "empty": "אין עדיין מקורות של יומני זרימה. אפשר להוסיף מקור או לאתר את יומני הזרימה של חשבון.",
+      "pollNow": "קריאה עכשיו",
+      "pollQueued": "הקריאה נכנסה לתור.",
+      "pollNot": {
+        "running": "קריאה כבר מתבצעת.",
+        "disabled": "המקור מושבת."
+      },
+      "enable": "הפעלה",
+      "disable": "השבתה",
+      "testAndEnable": "בדיקה והפעלה",
+      "enableTitle": "הפעלת „{{name}}”",
+      "testTitle": "בדיקת „{{name}}”",
+      "enableIntro": "מקור מופעל חייב לעבור קודם בדיקה מוצלחת של הערכים הנוכחיים שלו (ההגנה „הפעלת מקור דורשת בדיקה מוצלחת”).",
+      "enabledOk": "„{{name}}” הופעל.",
+      "deleteConfirm": "למחוק את המקור „{{name}}”? מיקום הקריאה שלו נמחק; נתוני התעבורה שכבר נשמרו נשארים עד שתוקפם יפוג."
+    },
+    "form": {
+      "titleNew": "מקור חדש של יומני זרימה",
+      "titleEdit": "מקור יומני זרימה „{{name}}”",
+      "name": "שם",
+      "enabled": "מופעל",
+      "destination": "יעד",
+      "service": "יומני הזרימה",
+      "region": "אזור",
+      "regionHint": "האזור של הדלי או של קבוצת היומנים.",
+      "bucket": "דלי",
+      "bucketOwner": "חשבון הבעלים של הדלי",
+      "bucketOwnerHint": "מזהה חשבון בן 12 ספרות; נשלח בכל בקשה כדי שלעולם לא ייקרא דלי של בעלים אחר.",
+      "prefix": "תחילית",
+      "prefixHint": "החלק שלפני AWSLogs/ (ריק כשיומן הזרימה כותב לשורש הדלי).",
+      "layout": "מבנה",
+      "hourly": "מחיצות לפי שעה",
+      "hourlyOpt": {
+        "auto": "אוטומטי",
+        "yes": "כן",
+        "no": "לא"
+      },
+      "logAccounts": "חשבונות ביומנים",
+      "logRegions": "אזורים ביומנים",
+      "flowLogIds": "מזהי יומני זרימה",
+      "emptyAll": "מופרדים בפסיק או ברווח; ריק = כל מה שנמצא.",
+      "chipsMore": "+{{count}} נוספים",
+      "logGroup": "קבוצת יומנים",
+      "logGroupHint": "שם (‎/aws/vpc/flowlogs) או ARN.",
+      "streamPrefix": "תחילית זרם",
+      "streamPrefixHint": "אופציונלי, למשל eni-0abc.",
+      "fields": "רשימת שדות",
+      "fieldsHint": "נחוצה רק כש-NetworkMonitor אינו רשאי לקרוא ל-DescribeFlowLogs. מקבלת את הפורמט של יומן הזרימה (${version} ${vpc-id} …) או שמות שדות רגילים.",
+      "fieldsMissing": "חסרים שדות חובה: {{list}}",
+      "advanced": "מתקדם",
+      "kms": "ARN של מפתח KMS",
+      "kmsHint": "אופציונלי: רק עבור מדיניות ה-IAM הצפויה של דלי המוצפן ב-SSE-KMS. לעולם אינו נקרא מ-AWS.",
+      "cwlRereads": "בערכים אלה כל אירוע של CloudWatch Logs נקרא כ-{{n}} פעמים (חפיפה ÷ פרוסה + 1) כדי שאירועים מאוחרים לא יאבדו.",
+      "limit": {
+        "lookback_h": {
+          "label": "טווח קריאה לאחור (שעות)",
+          "reason": "עד כמה אחורה קריאה מגיעה; אובייקטים ישנים יותר מדולגים ונספרים. לכל היותר שמירת הדקות של התעבורה פחות שעתיים."
+        },
+        "max_records_per_poll": {
+          "label": "רשומות לקריאה",
+          "reason": "מסיים קריאה אחרי האצווה הנוכחית; השאר נקרא בקריאה הבאה (נספר כנדחה)."
+        },
+        "cwl_overlap_s": {
+          "label": "חפיפה ב-CloudWatch Logs (שניות)",
+          "reason": "אירועים עשויים להופיע עד זמן זה אחרי זמן הקליטה שלהם; קוראים שוב כדי לתפוס אותם."
+        },
+        "cwl_safety_s": {
+          "label": "מרווח ביטחון ב-CloudWatch Logs (שניות)",
+          "reason": "השניות האחרונות נשארות לקריאה הבאה (אירועים שעדיין מגיעים)."
+        },
+        "cwl_tail_s": {
+          "label": "זנב ב-CloudWatch Logs (שניות)",
+          "reason": "מזהי אירועים שנשמרים כדי שכל אירוע ייקרא פעם אחת בדיוק; לפחות מרווח הביטחון."
+        },
+        "cwl_slice_s": {
+          "label": "פרוסה ב-CloudWatch Logs (שניות)",
+          "reason": "אורך שאילתת FilterLogEvents אחת; מפוצלת אוטומטית כשיש בה יותר מדי עמודים."
+        }
+      },
+      "needsTest": "יש להריץ בדיקה מוצלחת של ערכים אלה לפני שמירת מקור מופעל.",
+      "testRequired": {
+        "enable": "הפעלת המקור דורשת בדיקה מוצלחת של הערכים הנוכחיים שלו. יש להריץ בדיקה ולשמור שוב.",
+        "changed": "הערכים השתנו מאז הבדיקה המוצלחת האחרונה. יש להריץ בדיקה ולשמור שוב."
+      },
+      "test": "בדיקה",
+      "create": "יצירת מקור"
+    },
+    "err": {
+      "required": "שדה חובה.",
+      "name": "עד 128 תווים.",
+      "region": "אינו אזור AWS (למשל eu-west-1).",
+      "bucket": "שם דלי לא תקין (3–63 אותיות לטיניות קטנות, ספרות, נקודות ומקפים).",
+      "account": "12 ספרות.",
+      "prefix": "רק אותיות, ספרות ו-! _ . * ' ( ) = / -; בלי / בהתחלה ובלי ..",
+      "prefixAwsLogs": "יש להשמיט את AWSLogs/: התחילית היא החלק שלפניו.",
+      "accounts": "כל אחד מזהה חשבון בן 12 ספרות (עד 1000).",
+      "regions": "כל אחד אזור AWS (עד 50).",
+      "flowLogIds": "כל אחד מזהה יומן זרימה (fl-…, עד 1000).",
+      "logGroup": "שם או ARN של קבוצת יומנים.",
+      "streamPrefix": "בלי : או * (עד 512 תווים).",
+      "fields": "עד 64 שמות שדות (אותיות, ספרות, -).",
+      "kms": "ARN של מפתח KMS או של כינוי (arn:aws:kms:<region>:<account>:key/…).",
+      "range": "מחוץ לטווח.",
+      "tailSafety": "הזנב חייב להיות לפחות מרווח הביטחון."
+    },
+    "test": {
+      "ok": "המקור עובד.",
+      "step": {
+        "describe_flow_logs": "פורמטים של יומני הזרימה (DescribeFlowLogs, אופציונלי)",
+        "list": "רשימת הדלי",
+        "filter": "קריאת קבוצת היומנים",
+        "read": "קריאת דגימה",
+        "parse": "פענוח הרשומות"
+      }
+    },
+    "warning": {
+      "describe_denied": "NetworkMonitor אינו רשאי לקרוא ל-DescribeFlowLogs (אופציונלי): הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות.",
+      "format_mismatch": "שורת הכותרת של הקובץ שונה מהפורמט של יומן הזרימה; נעשה שימוש בשורת הכותרת.",
+      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור.",
+      "parquet_unsupported": "קובצי Parquet מדולגים (אינם נתמכים).",
+      "describe_error": "הקריאה ל-DescribeFlowLogs (אופציונלית) לא הצליחה: הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות, וה-VPC מהרשומות. הסיבה מופיעה בשלב שלמעלה.",
+      "format_vpc_id": "ברשומות אין vpc-id: רשומות של יומני תת-רשת / ENI ישויכו ל-„VPC לא ידוע”, אלא אם המלאי מכיר את ה-ENI."
+    },
+    "hint": {
+      "describe_flow_logs_optional": "אופציונלי: בלי ec2:DescribeFlowLogs הפורמט נלקח משורת הכותרת של הקובץ או מרשימת השדות, וה-VPC מהרשומות.",
+      "s3_list_permission": "יש לאפשר s3:ListBucket על arn:aws:s3:::{{bucket}} עם התנאי s3:prefix = {{prefix}} עבור {{role_arn}}.",
+      "s3_bucket_policy": "הדלי נמצא בחשבון אחר: מדיניות הדלי חייבת לאפשר את {{role_arn}} (ראו מדיניות IAM צפויה).",
+      "s3_expected_owner": "הדלי {{bucket}} אינו שייך לחשבון שהוזן כבעלים. יש לבדוק את חשבון הבעלים של הדלי.",
+      "s3_bucket_region": "הדלי {{bucket}} נמצא באזור {{bucket_region}}: יש להגדיר אזור זה במקור.",
+      "s3_bucket_name": "אין דלי בשם {{bucket}}. יש לבדוק את השם.",
+      "s3_no_objects": "אין דבר תחת {{prefix}}. התחילית היא החלק שלפני AWSLogs/; המסירה מתחילה כמה דקות אחרי יצירת יומן הזרימה.",
+      "s3_prefix_has_awslogs": "התחילית מסתיימת ב-AWSLogs/: יש להזין רק את החלק שלפניו.",
+      "s3_get_permission": "יש לאפשר s3:GetObject על arn:aws:s3:::{{bucket}}/{{prefix}} עבור {{role_arn}}.",
+      "s3_kms_decrypt": "הדלי מוצפן ב-SSE-KMS: יש לאפשר kms:Decrypt על מפתח הדלי, ומדיניות המפתח חייבת לאפשר את {{role_arn}}.",
+      "s3_not_gzip": "האובייקט אינו קובץ טקסט בדחיסת gzip.",
+      "logs_permission": "יש לאפשר logs:FilterLogEvents על קבוצת היומנים {{log_group_arn}} עבור {{role_arn}}.",
+      "logs_group_name": "אין קבוצת יומנים {{log_group}} באזור {{region}}: יש לבדוק את השם, האזור והחשבון.",
+      "logs_cross_account": "קבוצת יומנים של חשבון אחר נקראת דרך תפקיד באותו חשבון (גישה: קבלת תפקיד).",
+      "logs_empty_window": "אין אירועים בשעה האחרונה: האם יומן הזרימה פעיל, והאם תחילית הזרם נכונה?",
+      "format_mismatch": "שורת הכותרת של הקובץ שונה מהפורמט של יומן הזרימה; נעשה שימוש בשורת הכותרת.",
+      "format_unusable": "בפורמט חסרים srcaddr,‏ dstaddr,‏ bytes,‏ packets או גם start וגם end.",
+      "format_fields": "מספר השדות שונה מרשימת השדות: יש להזין את הפורמט של יומן הזרימה.",
+      "format_vpc_id": "ברשומות אין vpc-id: יש להוסיף vpc-id ו-subnet-id לפורמט המותאם של יומן הזרימה, אחרת רשומות של יומני תת-רשת / ENI ישויכו ל-„VPC לא ידוע”.",
+      "parquet_unsupported": "קובצי Parquet אינם נתמכים: יש ליצור יומן זרימה בפורמט טקסט.",
+      "data_old": "הרשומה החדשה ביותר ישנה מטווח הקריאה לאחור ({{lookback_h}} שעות).",
+      "clock_skew": "שעון השרת שונה מהשעה של AWS ב-{{skew_s}} שניות; קריאה מ-CloudWatch Logs דורשת הפרש של פחות מ-{{limit_s}} שניות (cwl_safety_s / 2). יש לסנכרן את השעון (NTP)."
+    },
+    "detected": {
+      "title": "זוהה",
+      "layout": "מבנה",
+      "hourly": "מחיצות לפי שעה",
+      "daily": "מחיצות לפי יום",
+      "accounts": "חשבונות",
+      "regions": "אזורים",
+      "flowLogs": "יומני זרימה",
+      "fields": "שדות",
+      "newestRecord": "הרשומה החדשה ביותר",
+      "sample": "דגימה",
+      "sampleLine": "{{records}} רשומות ב-{{lines}} שורות, {{errors}} שגיאות פענוח; התקבלו {{accept}}, נדחו {{reject}}"
+    },
+    "stats": {
+      "lastPoll": "{{time}} · {{records}} רשומות · {{ms}} ms",
+      "never": "אף פעם",
+      "lastError": "שגיאה אחרונה",
+      "counters": "מונים מאז {{time}}"
+    },
+    "counter": {
+      "objects": "אובייקטים שנקראו",
+      "events": "אירועים שנקראו",
+      "records": "רשומות",
+      "bytes": "בתים ברשומות",
+      "skipped_old": "אובייקטים ישנים מטווח הקריאה לאחור (דולגו)",
+      "unsupported_format": "קבצים שאינם נתמכים (Parquet)",
+      "foreign_keys": "מפתחות מחוץ למבנה",
+      "failed_objects": "אובייקטים שנכשלו",
+      "too_large": "אובייקטים מעל מגבלת הגודל",
+      "changed_after_read": "אובייקטים שהשתנו אחרי הקריאה",
+      "parse_errors": "שגיאות פענוח",
+      "nodata": "רשומות NODATA",
+      "skipdata": "רשומות SKIPDATA (רשומות ש-AWS דילגה עליהן)",
+      "action_unknown": "רשומות ללא פעולה",
+      "direction_unknown": "רשומות ללא כיוון",
+      "twin_skipped": "רשומות תאומות שדולגו",
+      "too_old": "רשומות ישנות מתקופת השמירה",
+      "conv_too_old": "שיחות ישנות מתקופת השמירה שלהן",
+      "deferred_pages": "עמודי רשימה שנדחו",
+      "deferred_partitions": "מחיצות שנדחו",
+      "deferred_polls": "קריאות שנדחו",
+      "late_recovered": "נתונים מאוחרים שנאספו",
+      "throttled": "הגבלת קצב של AWS",
+      "tail_overflow": "גלישות של זנב מזהי האירועים",
+      "eni_limit": "הגעה למגבלת ה-ENI",
+      "vpc_limit": "הגעה למגבלת ה-VPC",
+      "aggregation_overflow": "גלישת צבירה",
+      "db_error": "שגיאות מסד נתונים"
+    },
+    "reason": {
+      "falling_behind": "מפגר",
+      "late_risk": "אירועים מאוחרים עלולים לאבוד",
+      "parse_errors": "שגיאות פענוח",
+      "skipdata": "AWS דילגה על רשומות",
+      "stale": "אין נתונים חדשים",
+      "describe_denied": "DescribeFlowLogs אינו מותר (אופציונלי)",
+      "limit": "הגעה למגבלה: {{setting}}",
+      "failedObjects": "אובייקטים שלא נקראו: {{error}}",
+      "objectError": {
+        "gzip_error": "האובייקט אינו gzip תקין",
+        "read_error": "לא ניתן היה לקרוא את האובייקט במלואו",
+        "format_unusable": "בתבנית האובייקט חסרים שדות נדרשים"
+      },
+      "rawBudget": "התקציב היומי של הרשומות נוצל: רשומות נוספות היום אינן נשמרות לחיפוש, הסיכומים מלאים ({{setting}}; 0 = ללא הגבלה)",
+      "raw_store_error": "לא ניתן היה לשמור רשומות לחיפוש"
+    },
+    "policies": {
+      "title": "מדיניות IAM צפויה",
+      "intro": "המדיניות שהמקור הזה צריך, עם הערכים שלך. NetworkMonitor לעולם אינו משנה מדיניות: יש להעתיק אותה ל-IAM.",
+      "reader_policy": "מדיניות הזהות של הקורא",
+      "bucket_policy": "מדיניות הדלי (דלי בחשבון אחר)",
+      "hop_caller_policy": "מדיניות הזהות של החיבור (לקבלת התפקיד)",
+      "hop_trust_policy": "מדיניות האמון של התפקיד",
+      "stale": "הערכים השתנו מאז שהמדיניות הוצגה.",
+      "refresh": "רענון"
+    },
+    "discover": {
+      "title": "איתור יומני זרימה",
+      "intro": "מציג את יומני הזרימה של אזור (DescribeFlowLogs, קריאה בלבד). „שימוש” פותח את טופס המקור ממולא מראש.",
+      "regionHint": "ריק: האזור של החיבור.",
+      "allDestinations": "S3 ו-CloudWatch Logs",
+      "run": "איתור",
+      "denied": "NetworkMonitor אינו רשאי לקרוא ל-ec2:DescribeFlowLogs. אופציונלי: יש לאפשר ec2:DescribeFlowLogs על * כדי להציג כאן את יומני הזרימה, או להוסיף את המקור ידנית.",
+      "empty": "אין יומני זרימה באזור זה.",
+      "truncated": "לא כל יומני הזרימה מוצגים (הגעה למגבלת העמודים).",
+      "already": "כבר המקור „{{name}}”",
+      "use": "שימוש",
+      "col": {
+        "flowLog": "יומן זרימה",
+        "resource": "משאב",
+        "destination": "יעד",
+        "format": "פורמט",
+        "status": "סטטוס"
+      },
+      "reason": {
+        "transit_gateway": "יומני זרימה של Transit Gateway אינם נתמכים",
+        "parquet": "קובצי Parquet אינם נתמכים",
+        "firehose": "מסירה ל-Data Firehose אינה נתמכת",
+        "other": "לא נתמך"
+      }
+    },
+    "limits": {
+      "title": "מגבלות",
+      "intro": "כל מגבלה של יומני הזרימה היא הגדרה. הגעה למגבלה נספרת לכל מקור, נרשמת ביומן ומוצגת בדף התעבורה; שום דבר אינו נזרק בשקט.",
+      "protection": "הגנה",
+      "requireTest": "הפעלת מקור דורשת בדיקה מוצלחת",
+      "requireTestHint": "מקור מופעל חייב לעבור בדיקה של הערכים הנוכחיים שלו (מופעל כברירת מחדל).",
+      "range": "טווח {{min}}–{{max}} · ברירת מחדל {{def}}",
+      "cidrBlocks": "בלוקי CIDR עם שמות",
+      "cidrBlocksHint": "שמות לבלוקי כתובות כשמקבצים את המדברים לפי בלוק CIDR (התחילית הארוכה ביותר קובעת).",
+      "cidrName": "שם",
+      "cidrAdd": "הוספת בלוק",
+      "cidrInvalid": "לכל בלוק נדרשים שם (1–64 תווים) ו-CIDR תקין, בלי כפילויות.",
+      "group": {
+        "store": "מאגר רשומות לחיפוש",
+        "search": "חיפוש",
+        "exposure": "חשיפה לאינטרנט"
+      },
+      "groupIntro": {
+        "store": "חל על המקורות שבהם „שמירת רשומות לחיפוש” מופעלת. כמה זמן רשומות נשמרות, כמה רשומות מקור רשאי לשמור ביום, ואיך מסד הנתונים שומר אותן; לסיכומים תקופת שמירה משלהם.",
+        "search": "כל חיפוש רץ על מאגר הרשומות המקומי עם מגבלת זמן ומגבלה על מספר שאילתות במקביל; לשפת הסינון ולייצוא ה-CSV מגבלות משלהם.",
+        "exposure": "Flows › AWS יכול להציג לאילו ENI הגיעו כתובות ציבוריות ובאיזה פורט, מתוך הרשומות השמורות. כבוי כברירת מחדל."
+      },
+      "exposureOn": "הצגת תצוגת החשיפה לאינטרנט",
+      "exposureOnHint": "מוסיף את לשונית החשיפה לאינטרנט ל-Flows › AWS. היא קוראת רק את הרשומות השמורות; שום דבר לא נשאל מ-AWS.",
+      "exposurePorts": "פורטים רגישים",
+      "exposurePortsHint": "שורות בפורטים האלה (TCP,‏ UDP,‏ SCTP) מסומנות כרגישות ומוצגות תחילה. הפרידו בפסיקים.",
+      "exposurePortsInvalid": "כל ערך חייב להיות פורט 1–65535, ללא כפילויות, לכל היותר {{max}} פורטים."
+    },
+    "limit": {
+      "aws_flowlogs_poll_s": {
+        "label": "מרווח קריאה (שניות)",
+        "reason": "AWS מוסרת אובייקטים ל-S3 כל 1–10 דקות; קריאה תכופה יותר עולה בבקשות LIST וב-CloudWatch Logs בקריאות חוזרות."
+      },
+      "aws_flowlogs_max_sources": {
+        "label": "מקורות",
+        "reason": "מגביל את משימות הקריאה של שרת אחד."
+      },
+      "aws_flowlogs_max_records_s": {
+        "label": "רשומות לשנייה (כל המקורות)",
+        "reason": "חלק המעבד של הפענוח; נפרד מהתקציב של אוסף ה-NetFlow כדי שיומני הזרימה לעולם לא ירעיבו את NetFlow."
+      },
+      "aws_flowlogs_max_concurrent_reads": {
+        "label": "אובייקטים הנקראים במקביל",
+        "reason": "זיכרון ורוחב פס של אובייקטים בקריאה."
+      },
+      "aws_flowlogs_max_object_mb": {
+        "label": "גודל אובייקט (MB)",
+        "reason": "AWS כותבת אובייקטים של עד 75 MB; אובייקט גדול יותר אינו קובץ יומן זרימה."
+      },
+      "aws_flowlogs_max_decompressed_mb": {
+        "label": "גודל לאחר פריסה לכל אובייקט (MB)",
+        "reason": "הגנה מפני פצצת דחיסה בכל אובייקט."
+      },
+      "aws_flowlogs_batch_records": {
+        "label": "רשומות לאצווה",
+        "reason": "זיכרון של אצווה אחת בעיבוד וגודל של טרנזקציה אחת."
+      },
+      "aws_flowlogs_batch_objects": {
+        "label": "אובייקטים לאצווה",
+        "reason": "אותו דבר, עבור אובייקטים קטנים רבים."
+      },
+      "aws_flowlogs_max_list_pages": {
+        "label": "עמודי רשימה לקריאה",
+        "reason": "בקשות LIST לכל מקור ולכל קריאה."
+      },
+      "aws_flowlogs_full_list_pages": {
+        "label": "סף רשימה מלאה (עמודים)",
+        "reason": "מעל סף זה מחיצה נסרקת לפי מזהה יומן זרימה."
+      },
+      "aws_flowlogs_max_partitions": {
+        "label": "מחיצות לקריאה",
+        "reason": "תחיליות שנסרקות לכל מקור ולכל קריאה (חשבונות × אזורים × ימים / שעות)."
+      },
+      "aws_flowlogs_discovery_min": {
+        "label": "איתור מחדש (דקות)",
+        "reason": "באיזו תדירות מאותרים מחדש החשבונות והאזורים תחת AWSLogs/ והמחיצות נסרקות שוב במלואן."
+      },
+      "aws_flowlogs_max_page_mb": {
+        "label": "עמוד תשובה של AWS (MB)",
+        "reason": "גודל עמוד תשובה אחד של AWS המוחזק בזיכרון."
+      },
+      "aws_flowlogs_cwl_max_pages": {
+        "label": "עמודי CloudWatch Logs לפרוסה",
+        "reason": "עמודי FilterLogEvents לפרוסה לפני שהיא מפוצלת."
+      },
+      "aws_flowlogs_cwl_tail_max": {
+        "label": "מזהים בזנב של CloudWatch Logs",
+        "reason": "שורות של זנב מזהי האירועים (קריאה פעם אחת בדיוק) לכל מקור."
+      },
+      "aws_flowlogs_max_keys_per_batch": {
+        "label": "מפתחות צבירה לאצווה",
+        "reason": "זיכרון הצבירה; מעבר לכך התעבורה נספרת בשורות „אחר”."
+      },
+      "aws_flowlogs_max_vpcs": {
+        "label": "VPC",
+        "reason": "זוגות של מייצאי ענן (התקבל / נדחה לכל VPC)."
+      },
+      "aws_flowlogs_max_enis_per_vpc": {
+        "label": "ENI לכל VPC",
+        "reason": "שורות ממשק לכל VPC (שורות הממשק לדקה גדלות בהתאם)."
+      },
+      "aws_flowlogs_max_addresses_per_eni": {
+        "label": "כתובות לכל ENI",
+        "reason": "כתובות שנלמדו או אותרו שנשמרות לכל ENI."
+      },
+      "aws_flowlogs_retry_failed": {
+        "label": "ניסיונות חוזרים לאובייקט שנכשל",
+        "reason": "ניסיונות קריאה של אובייקט שנכשל."
+      },
+      "aws_flowlogs_lookup_timeout_ms": {
+        "label": "זמן איתור שמות (ms)",
+        "reason": "איתור שמות לעולם אינו מעכב תצוגה או קליטה ביותר מזה."
+      },
+      "aws_flowlogs_group_prefix_v4": {
+        "label": "תחילית קיבוץ IPv4",
+        "reason": "קיבוץ CIDR של כתובות IPv4 פרטיות ללא שם (מצב יומני זרימה בלבד)."
+      },
+      "aws_flowlogs_group_prefix_v6": {
+        "label": "תחילית קיבוץ IPv6",
+        "reason": "אותו דבר עבור כתובות IPv6 מקומיות ייחודיות."
+      },
+      "aws_flowlogs_raw_retention_hours": {
+        "label": "שמירת רשומות (שעות)",
+        "reason": "רשומות נשמרות לחיפוש למשך הזמן הזה; הנפח גדל באופן ליניארי (כ-0.34 GB לכל מיליון רשומות ביום לכל יום שמירה, PostgreSQL רגיל). הגדלה שומרת רק את מה שעוד לא נמחק."
+      },
+      "aws_flowlogs_raw_max_records_day": {
+        "label": "תקציב רשומות יומי למקור (0 = ללא הגבלה)",
+        "reason": "VPC עמוס כותב 10–100 מיליון רשומות ביום; התקציב מגביל את הנפח שמקור אחד יכול לתפוס. מעבר לו הרשומות נספרות ואינן נשמרות, והסיכומים נשארים מלאים."
+      },
+      "aws_flowlogs_raw_compress_after_hours": {
+        "label": "דחיסה אחרי (שעות, TimescaleDB)",
+        "reason": "ב-TimescaleDB בלבד: נתחים ישנים נדחסים (קטנים פי 8–15; חיפוש בהם פותח את הדחיסה); נתחים חדשים נשארים מהירים לכתיבה בזמן שרשומות מאוחרות עוד מגיעות."
+      },
+      "aws_flowlogs_raw_chunk_minutes": {
+        "label": "אורך נתח (דקות, TimescaleDB)",
+        "reason": "אורך נתח ב-TimescaleDB: יחידת השמירה והדחיסה; חל על נתחים חדשים."
+      },
+      "aws_flowlogs_raw_partitions_ahead_days": {
+        "label": "מחיצות יומיות מראש (PostgreSQL רגיל)",
+        "reason": "ב-PostgreSQL רגיל: מחיצות יומיות נוצרות מראש, כך ששמירת רשומות לעולם לא ממתינה ליצירת מחיצה."
+      },
+      "aws_flowlogs_test_estimate_pages": {
+        "label": "עמודים להערכת נפח בבדיקה (CloudWatch Logs)",
+        "reason": "עמודי CloudWatch Logs שבדיקת המקור קוראת כדי להעריך את הנפח (בקשות FilterLogEvents)."
+      },
+      "aws_flowlogs_search_timeout_ms": {
+        "label": "מגבלת זמן לחיפוש (ms)",
+        "reason": "הזמן הארוך ביותר ששאילתת רשומות אחת רשאית לרוץ (סינון רחב על טווח ארוך במאגר עמוס); מעבר לו השאילתה מבוטלת והדף מסביר איך לצמצם."
+      },
+      "aws_flowlogs_search_concurrency": {
+        "label": "חיפושים במקביל",
+        "reason": "שאילתות רשומות שרצות בו-זמנית בשרת, כדי שהחיפוש לא ייקח את מסד הנתונים משאר NetworkMonitor."
+      },
+      "aws_flowlogs_search_page_max": {
+        "label": "רשומות בעמוד (מרבי)",
+        "reason": "שורות בעמוד רשומות אחד (זיכרון הדפדפן וגודל התשובה)."
+      },
+      "aws_flowlogs_filter_max_chars": {
+        "label": "אורך סינון (תווים)",
+        "reason": "אורך ביטוי סינון אחד: הוא עובר בקישורים, וזמן הפענוח גדל איתו."
+      },
+      "aws_flowlogs_filter_max_terms": {
+        "label": "השוואות בסינון",
+        "reason": "השוואות בביטוי אחד (גודל השאילתה וזמן התכנון)."
+      },
+      "aws_flowlogs_filter_max_depth": {
+        "label": "עומק קינון",
+        "reason": "קינון של סוגריים ו-NOT (רקורסיית המפענח)."
+      },
+      "aws_flowlogs_filter_max_in_values": {
+        "label": "ערכים ב-IN (…)",
+        "reason": "ערכים ברשימת IN (…) אחת."
+      },
+      "aws_flowlogs_filter_max_expansion": {
+        "label": "ENI לשם (מרבי)",
+        "reason": "ENI או מזהים ששם או תת-רשת אחת רשאים להתרחב אליהם (גודל השאילתה)."
+      },
+      "aws_flowlogs_suggest_window_min": {
+        "label": "חלון השלמה אוטומטית (דקות)",
+        "reason": "כתובות ופורטים מוצעים מהרשומות של החלון האחרון הזה (סריקה של החלון בכל הקשה)."
+      },
+      "aws_flowlogs_suggest_timeout_ms": {
+        "label": "מגבלת זמן להשלמה אוטומטית (ms)",
+        "reason": "ההשלמה האוטומטית חייבת להישאר מהירה; מעבר לה הרשימה מציגה את מה שהמלאי נתן."
+      },
+      "aws_flowlogs_export_direct_max_rows": {
+        "label": "שורות CSV ישיר (מרבי)",
+        "reason": "שורות ב-CSV שיורד בזמן שהדפדפן ממתין; יותר מזה מוכן ברקע."
+      },
+      "aws_flowlogs_export_max_rows": {
+        "label": "שורות CSV ברקע (מרבי)",
+        "reason": "שורות בקובץ CSV אחד שמוכן ברקע (דיסק; גם מגבלות הנפח של הייצוא חלות)."
+      },
+      "aws_flowlogs_filter_errors_max": {
+        "label": "שגיאות סינון מוצגות (מרבי)",
+        "reason": "כמה שגיאות מדווחות בבת אחת על סינון שגוי; כשמוצגות פחות, התשובה מציינת את המספר הכולל."
+      },
+      "aws_flowlogs_filter_candidates_max": {
+        "label": "מועמדים לשם לא חד-משמעי (מרבי)",
+        "reason": "כמה התאמות מוצגות לשם לא חד-משמעי בסינון; כשמוצגות פחות, התשובה מציינת את המספר הכולל."
+      },
+      "aws_flowlogs_lookup_max": {
+        "label": "הצעות ברשימה (מרבי)",
+        "reason": "המספר המרבי של שמות או ערכים שרשימת השלמה אוטומטית אחת יכולה לבקש; כל רשימה היא שאילתה אחת."
+      },
+      "aws_flowlogs_exposure_top_sources": {
+        "label": "מקורות מובילים בכל שורת חשיפה",
+        "reason": "כתובות המקור הציבוריות המוצגות בכל שורה; השאר נספרות כ„ועוד K”, אף פעם לא נשמטות בשקט."
+      }
+    },
+    "page": {
+      "scope": "מקור",
+      "scopeDevice": "התקנים (NetFlow / IPFIX / sFlow)",
+      "scopeCloud": "AWS (VPC Flow Logs)",
+      "subline": "יומני זרימה של AWS VPC",
+      "flowOnly": "נבנה מיומני הזרימה בלבד: מזהים ובלוקי CIDR. להצגת שמות יש להפעיל את מלאי AWS.",
+      "openFeatures": "פתיחת התכונות",
+      "namesPartial": "חלק מהשמות אינם זמינים כרגע; מוצגים מזהים.",
+      "approximate": "בקירוב: לא ניתן היה לקבוע את הכיוון של חלק מהרשומות",
+      "ifRange": "עם מסנן תת-רשת או ENI הרשימות המובילות זמינות לטווחים של עד 24 שעות.",
+      "pickEni": "בחירת ENI",
+      "eniPeak": "שיא נשלח {{in}} · התקבל {{out}}",
+      "eniMirror": "תעבורה שנשלחה מה-ENI מוצגת מעל הציר, תעבורה שהתקבלה – מתחתיו.",
+      "sources": "מקורות יומני זרימה"
+    },
+    "eniDir": {
+      "in": "נשלח מה-ENI",
+      "out": "התקבל ב-ENI"
+    },
+    "filter": {
+      "account": "חשבון",
+      "region": "אזור",
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "eni": "ENI",
+      "source": "מקור",
+      "action": "פעולה",
+      "all": "הכול",
+      "deleted": "נמחק",
+      "search": "חיפוש מזהה או שם…",
+      "searchIn": "חיפוש ב{{name}}",
+      "err": {
+        "syntax": "לא ניתן לקרוא את הביטוי כאן; היה צפוי {{expected}}.",
+        "unknown_field": "שדה לא מוכר.",
+        "didYouMean": "אולי התכוונתם ל-{{suggestion}}?",
+        "bad_value": "ערך לא תקין עבור {{field}} ({{rule}}).",
+        "unknown_name": "אין {{field}} בשם הזה.",
+        "inventoryHint": "שמות דורשים את מלאי AWS; השתמשו במזהה.",
+        "ambiguous_name": "לכמה פריטים מסוג {{field}} יש את השם הזה; בחרו אחד:",
+        "too_many_matches": "השם הזה מתאים ליותר מדי ENI או מזהים (מגבלה: {{setting}}).",
+        "lookup_timeout": "חיפוש השם ארך זמן רב מדי; נסו שוב או השתמשו במזהה.",
+        "too_long": "הביטוי ארוך מדי (מגבלה: {{setting}}).",
+        "too_many_terms": "בביטוי יש יותר מדי השוואות (מגבלה: {{setting}}).",
+        "too_deep": "יותר מדי סוגריים או NOT מקוננים (מגבלה: {{setting}}).",
+        "too_many_values": "יותר מדי ערכים ב-IN (…) (מגבלה: {{setting}}).",
+        "field_unavailable": "לא ניתן לחפש לפי {{field}} בתצוגה הזו."
+      },
+      "warn": {
+        "no_data": "{{term}}: אין עדיין רשומה עם המזהה הזה.",
+        "field_absent": "{{term}}: בתבנית יומני הזרימה של המקורות אין את השדה הזה."
+      }
+    },
+    "action": {
+      "accept": "התקבל (ACCEPT)",
+      "reject": "נדחה (REJECT)",
+      "all": "הכול"
+    },
+    "group": {
+      "label": "קיבוץ לפי",
+      "ip": "כתובת IP",
+      "cidr": "בלוק CIDR",
+      "eni": "ENI",
+      "subnet": "תת-רשת",
+      "vpc": "VPC",
+      "internet": "אינטרנט",
+      "outside": "מחוץ ל-ENI הנרשמים"
+    },
+    "breakdown": {
+      "title": "פילוח",
+      "by": "פילוח לפי",
+      "byOpt": {
+        "vpc": "VPC",
+        "subnet": "תת-רשת",
+        "eni": "ENI",
+        "account": "חשבון",
+        "action": "פעולה"
+      },
+      "accepted": "התקבל",
+      "rejected": "נדחה",
+      "sent": "נשלח",
+      "received": "התקבל",
+      "pick": "סינון לפי שורה זו"
+    },
+    "degraded": {
+      "title": "חלק מהנתונים חסרים בטווח זה",
+      "openSources": "פתיחת המקורות",
+      "raise": "המגבלה להגדלה:",
+      "code": {
+        "skipped_old": "{{n}} אובייקטים ישנים מטווח הקריאה לאחור דולגו (מקור {{source}}).",
+        "failed_objects": "{{n}} אובייקטים לא נקראו (מקור {{source}}).",
+        "too_large": "{{n}} אובייקטים חרגו ממגבלת הגודל (מקור {{source}}).",
+        "unsupported_format": "{{n}} קבצים בפורמט שאינו נתמך דולגו (מקור {{source}}).",
+        "parse_errors": "{{n}} שורות לא פוענחו (מקור {{source}}).",
+        "skipdata": "AWS דילגה על רשומות ב-{{n}} חלונות לכידה (מקור {{source}}).",
+        "late_risk": "אירועים מאוחרים עלולים לאבוד (מקור {{source}}).",
+        "falling_behind": "הקריאה מפגרת (מקור {{source}}).",
+        "stale": "לא הגיעו נתונים חדשים (מקור {{source}}).",
+        "tail_overflow": "זנב מזהי האירועים גלש {{n}} פעמים: אירועים מאוחרים עלולים לאבוד (מקור {{source}}).",
+        "eni_limit": "הגעה למגבלת ה-ENI ‏{{n}} פעמים (מקור {{source}}).",
+        "vpc_limit": "הגעה למגבלת ה-VPC ‏{{n}} פעמים (מקור {{source}}).",
+        "aggregation_overflow": "חלק מהתעבורה נספר כ-„אחר” (מגבלת צבירה, מקור {{source}}).",
+        "deferred_polls": "{{n}} קריאות נדחו (מקור {{source}}).",
+        "deferred_pages": "{{n}} עמודי רשימה נדחו (מקור {{source}}).",
+        "deferred_partitions": "{{n}} מחיצות נדחו (מקור {{source}}).",
+        "throttled": "AWS הגבילה את הקצב של {{n}} בקשות (מקור {{source}}).",
+        "too_old": "{{n}} רשומות היו ישנות מתקופת השמירה (מקור {{source}}).",
+        "conv_too_old": "{{n}} שיחות היו ישנות מתקופת השמירה שלהן (מקור {{source}}).",
+        "changed_after_read": "{{n}} אובייקטים השתנו אחרי שנקראו (מקור {{source}}).",
+        "other": "מקור {{source}}: {{code}} {{n}}"
+      },
+      "reason": "מקור {{source}}: {{reason}}"
+    },
+    "raw": {
+      "title": "רשומות לחיפוש",
+      "toggle": "שמירת רשומות לחיפוש",
+      "toggleHint": "שומר כל רשומה של המקור הזה כפי ש-AWS כתב אותה, כדי שאפשר יהיה לחפש בדף התעבורה לפי שמות, IP, פורט וכיוון. כבוי כברירת מחדל; הסיכומים עובדים גם בלעדיו.",
+      "runTest": "הריצו בדיקה כדי לראות את הנפח המשוער.",
+      "estimateTitle": "נפח לחיפוש",
+      "estimate": "נפח משוער: כ-{{n}} רשומות ביום ← כ-{{size}} בשמירה של {{h}} שעות",
+      "estimateAtLeast": "נפח משוער: לפחות {{n}} רשומות ביום ← לפחות {{size}} בשמירה של {{h}} שעות",
+      "modePlain": "PostgreSQL: כ-{{size}} (עד {{max}} לפני שהיום הישן ביותר נמחק)",
+      "modeTimescale": "TimescaleDB עם דחיסה: כ-{{size}}",
+      "estimatePartial": "נמדד על מחיצה אחת ({{partition}}); המקור קורא חשבונות או אזורים נוספים, ולכן הסך גבוה יותר.",
+      "estimateBudget": "בנפח הזה התקציב היומי של {{budget}} רשומות ישאיר כ-{{n}} רשומות ביום שלא יישמרו (הסיכומים יישארו מלאים).",
+      "off": "כבוי",
+      "storedToday": "נשמרו היום: {{n}} רשומות",
+      "size": "נפח: כ-{{size}}",
+      "overBudget": "התקציב היומי נוצל: {{n}} רשומות לא נשמרו היום לחיפוש (הסיכומים מלאים).",
+      "overBudgetShort": "התקציב היומי נוצל",
+      "budget": "תקציב יומי",
+      "unlimited": "ללא הגבלה",
+      "errors": "{{n}} רשומות לא נשמרו לחיפוש (שגיאת מסד נתונים); הסיכומים מלאים.",
+      "since": "נשמר מאז",
+      "storeLine": "מאגר הרשומות:",
+      "mode": {
+        "hypertable": "TimescaleDB",
+        "partitioned": "PostgreSQL (מחיצות יומיות)",
+        "table": "PostgreSQL (טבלה אחת)",
+        "none": "לא מוכן (שגיאת מסד נתונים)"
+      },
+      "retention": "נשמר {{h}} שעות",
+      "total": "סה״כ כ-{{size}}",
+      "compressionOn": "נדחס אחרי {{h}} שעות",
+      "compressionOff": "ללא דחיסה",
+      "oldest": "הרשומה הישנה ביותר {{time}}"
+    },
+    "search": {
+      "label": "חיפוש ברשומות הזרימה",
+      "placeholder": "סינון, למשל instance = web-1 AND port = 443",
+      "add": "הוספת סינון",
+      "addShort": "הוספה",
+      "save": "שמירת סינון",
+      "saved": "סינונים שמורים",
+      "copyLink": "העתקת קישור",
+      "exportCsv": "ייצוא ל-CSV",
+      "addToFilter": "הוספה לסינון",
+      "exclude": "החרגה",
+      "linkCopied": "הקישור הועתק: הוא פותח את הסינון, הטווח והתצוגה האלה.",
+      "clear": "ניקוי",
+      "chips": "סינונים",
+      "suggestions": "הצעות",
+      "truncated": "ייתכנו עוד: המשיכו להקליד כדי לצמצם את הרשימה.",
+      "pickField": "בחירת שדה",
+      "otherField": "שדה אחר",
+      "valueOf": "ערך של {{field}}",
+      "editChip": "עריכת {{term}}",
+      "removeChip": "הסרת {{term}}",
+      "useId": "שימוש ב-{{id}}",
+      "valueHint": "לחיצה: הוספת {{term}} לסינון · Alt+לחיצה: החרגה · Enter: תפריט",
+      "custom": "מותאם",
+      "from": "מ-",
+      "to": "עד",
+      "applyRange": "החלה",
+      "recordsFrom": "רשומות מ-{{time}}",
+      "actionInFilter": "הביטוי קובע ACCEPT / REJECT, ולכן בקרת הפעולה כבויה.",
+      "clickHint": "לחצו על כל ערך בטבלאות כדי להוסיף אותו; Alt+לחיצה כדי להחריג.",
+      "beyondTitle": "חלק מהטווח ישן מהרשומות השמורות",
+      "noStoreTitle": "אף מקור אינו שומר רשומות לחיפוש",
+      "noStore": "הסינון הזה דורש את הרשומות השמורות. הפעילו „שמירת רשומות לחיפוש” במקור בהגדרות ← AWS ← VPC Flow Logs; עד אז אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT.",
+      "fields": {
+        "instance": {
+          "name": "מכונה",
+          "desc": "שם או מזהה (i-…)"
+        },
+        "ip": {
+          "name": "IP (כל צד)",
+          "desc": "כתובת או CIDR, מקור או יעד"
+        },
+        "src_ip": {
+          "name": "IP מקור",
+          "desc": "כתובת או CIDR"
+        },
+        "dst_ip": {
+          "name": "IP יעד",
+          "desc": "כתובת או CIDR"
+        },
+        "port": {
+          "name": "פורט (כל צד)",
+          "desc": "0–65535 או טווח a-b"
+        },
+        "src_port": {
+          "name": "פורט מקור",
+          "desc": "0–65535 או טווח a-b"
+        },
+        "dst_port": {
+          "name": "פורט יעד",
+          "desc": "0–65535 או טווח a-b"
+        },
+        "protocol": {
+          "name": "פרוטוקול",
+          "desc": "tcp, udp, icmp, … או מספר"
+        },
+        "action": {
+          "name": "פעולה",
+          "desc": "ACCEPT או REJECT"
+        },
+        "direction": {
+          "name": "כיוון",
+          "desc": "in (אל ה-ENI) או out (מה-ENI)"
+        },
+        "eni": {
+          "name": "ENI",
+          "desc": "שם או מזהה (eni-…)"
+        },
+        "subnet": {
+          "name": "תת-רשת",
+          "desc": "שם או מזהה (subnet-…)"
+        },
+        "vpc": {
+          "name": "VPC",
+          "desc": "שם או מזהה (vpc-…)"
+        },
+        "account": {
+          "name": "חשבון",
+          "desc": "12 ספרות או שם חשבון"
+        },
+        "region": {
+          "name": "אזור",
+          "desc": "קוד אזור, למשל eu-west-1"
+        },
+        "source": {
+          "name": "מקור יומני זרימה",
+          "desc": "שם המקור"
+        },
+        "flow_direction": {
+          "name": "כיוון זרימה (AWS)",
+          "desc": "ingress או egress (כשהתבנית כוללת אותו)"
+        },
+        "tcp_flags": {
+          "name": "דגלי TCP",
+          "desc": "syn, syn-ack, fin, rst או מספר (כשהתבנית כוללת אותם)"
+        }
+      }
+    },
+    "records": {
+      "title": "רשומות",
+      "cols": "זמן, מקור, יעד, פורטים, פרוטוקול, פעולה, מנות, בתים",
+      "col": {
+        "time": "זמן",
+        "source": "מקור",
+        "destination": "יעד",
+        "ports": "פורטים",
+        "protocol": "פרוטוקול",
+        "action": "פעולה",
+        "packets": "מנות",
+        "bytes": "בתים"
+      },
+      "expand": "פרטים",
+      "orderToggle": "סדר הרשומות",
+      "newest": "החדשות קודם",
+      "oldest": "הישנות קודם",
+      "more": "טעינת עוד",
+      "symmetric": "בקשות ותשובות: הרשומות של הסינון ושל תמונת המראה שלו.",
+      "emptyOutside": "הטווח ישן מהרשומות השמורות (נשמרות {{h}} שעות).",
+      "emptyNoMatch": "אין רשומה שמתאימה לסינון בטווח הזה.",
+      "eni": "ENI",
+      "instance": "מכונה",
+      "direction": "כיוון",
+      "dir": {
+        "in": "in (אל ה-ENI)",
+        "out": "out (מה-ENI)"
+      },
+      "unknown": "לא ידוע",
+      "flowDirection": "כיוון זרימה (AWS)",
+      "tcpFlags": "דגלי TCP",
+      "pktAddresses": "כתובות המנה",
+      "window": "חלון",
+      "logStatus": "מצב הרשומה",
+      "status": {
+        "ok": "תקין",
+        "nodata": "NODATA (נתונים חסרים)",
+        "skipdata": "SKIPDATA (נתונים חסרים)"
+      }
+    },
+    "limitsPanel": {
+      "title": "מה יומני הזרימה יכולים לספר ומה לא",
+      "windows": "AWS סופר מנות לכל שיחה בחלונות של דקה או 10 דקות: „900 בקשות ו-560 תשובות בחלון הזה”, לא איזו מנה. מומלץ להגדיר חלונות של דקה.",
+      "content": "אין תוכן: כתובות, פורטים וספירות בלבד.",
+      "cloud": "צד הענן בלבד: מה שקורה במשרד או בדרך אינו כאן.",
+      "lag": "AWS מוסר את הנתונים באיחור של כמה דקות, לפעמים 10–15. האיחור כעת: {{lag}}.",
+      "missing": "חלונות ש-AWS סימן NODATA או SKIPDATA מוצגים כנתונים חסרים, לא כאפס תעבורה.",
+      "boundary": "רשומות נשמרות {{h}} שעות. לפני {{time}} קיימים רק הסיכומים: שם אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT.",
+      "names": "שמות מכונות דורשים את מלאי AWS; בלעדיו מחפשים לפי IP ומזהים.",
+      "notSearched": "לא נכללים בחיפוש (רשומות לא נשמרות): {{names}}."
+    },
+    "saved": {
+      "name": "שם",
+      "namePlaceholder": "למשל heartbeat של cluster-sql",
+      "nothing": "החילו קודם סינון, ואז שמרו אותו בשם.",
+      "count": "{{n}} מתוך {{max}} סינונים שמורים",
+      "empty": "עדיין אין סינונים שמורים.",
+      "apply": "החלה",
+      "edit": "פתיחה לתיקון",
+      "rename": "שינוי שם",
+      "invalid": "לא עובד כעת:",
+      "savedOk": "הסינון „{{name}}” נשמר",
+      "err": {
+        "name": "תנו לסינון שם באורך 1–{{max}} תווים.",
+        "duplicate": "כבר יש סינון שמור בשם הזה (ההשוואה אינה תלויה באותיות גדולות וקטנות).",
+        "expr": "סינון שמור יכול להכיל לכל היותר {{max}} תווים.",
+        "count": "אפשר לשמור לכל היותר {{max}} סינונים. מחקו אחד קודם.",
+        "size": "לא נשמר: העדפות החשבון מוגבלות ל-{{max}} KiB, והסינון הזה היה מביא אותן ל-{{size}} KiB. מחקו או קצרו סינון שמור קודם."
+      }
+    },
+    "rr": {
+      "title": "בקשות מול תשובות",
+      "requests": "בקשות ({{dir}})",
+      "replies": "תשובות ({{dir}})",
+      "red": "התקבלו {{req}} מנות, נשלחו {{rep}} תשובות ({{pct}}%)",
+      "syn": "{{n}} ניסיונות התחברות (SYN) ללא SYN-ACK",
+      "missing": "חסרים נתונים (AWS: {{status}})",
+      "pending": "עדיין לא נמסר מ-AWS",
+      "pendingFrom": "מ-{{time}} AWS עוד לא מסר את שני הכיוונים; חלונות אלה לעולם אינם אדומים.",
+      "legendRed": "ללא מענה",
+      "legendMissing": "נתונים חסרים",
+      "legendSyn": "SYN ללא SYN-ACK",
+      "side": "בקשות: {{dir}}; פורט השירות {{port}}{{proto}}",
+      "source": {
+        "filter_port": "(הפורט של הסינון)",
+        "lower_port": "(הנמוך מבין שני הפורטים)",
+        "request": "(נבחר כאן)"
+      },
+      "windows1": "חלונות של דקה; אדום מתחת ל-{{pct}}% מענה כשיש לפחות {{min}} מנות בקשה.",
+      "windows10": "חלונות של 10 דקות (צבירה של AWS); אדום מתחת ל-{{pct}}% מענה כשיש לפחות {{min}} מנות בקשה.",
+      "swap": "{{dir}} כבקשות",
+      "swapHint": "החלפת הכיוון שנחשב לבקשות",
+      "open": "פתיחת הרשומות",
+      "empty": "אין בקשות או תשובות בטווח הזה.",
+      "allOk": "כל חלון עם בקשות נענה (לפחות {{pct}}%).",
+      "chartLabel": "{{req}} ו{{rep}} לכל חלון זמן; אדום: ללא מענה, מקווקו: נתונים חסרים",
+      "hint": "בקשות מול תשובות: צמצמו את הסינון לפורט אחד (למשל port = 3343) או לשיחה אחת (שתי כתובות, או כתובת ומכונה) כדי לראות אותן."
+    },
+    "exposure": {
+      "title": "חשיפה לאינטרנט",
+      "limits": "צד הענן בלבד; יומן זרימה מראה ניסיונות התחברות, לא אם שירות נוצל; שמות דורשים את מלאי AWS. גם רשומות ש-AWS מסר באיחור נספרות: אלה ניסיונות התחברות אמיתיים.",
+      "legendPublic": "מקורות ציבוריים",
+      "legendSensitive": "פורטים רגישים תחילה",
+      "legendSearch": "סינון חיפוש מדויק",
+      "sensitive": "רגיש",
+      "col": {
+        "sources": "מקורות ציבוריים",
+        "bytes": "בתים",
+        "seen": "נראה לראשונה – לאחרונה"
+      },
+      "packets": "{{n}} מנות",
+      "topSources": "מקורות מובילים ({{n}})",
+      "more": "ועוד {{n}}",
+      "mix": {
+        "accept": "ACCEPT",
+        "reject": "REJECT",
+        "mixed": "ACCEPT ו-REJECT",
+        "none": "ללא פעולה"
+      },
+      "openInSearch": "פתיחה בחיפוש",
+      "noSearchQ": "לא ניתן לפתוח שורה זו כחיפוש ({{reason}}).",
+      "clipped": "רשומות נשמרות {{h}} שעות: הטווח נספר מ-{{time}}.",
+      "noStoreTitle": "לא נשמרות רשומות של יומני זרימה",
+      "noStore": "החשיפה לאינטרנט נספרת מרשומות יומני הזרימה השמורות. הפעילו „שמירת רשומות לחיפוש” עבור מקור יומני זרימה בהגדרות › AWS › VPC Flow Logs, והמתינו לקריאה הבאה שלו.",
+      "noStoreLink": "פתיחת הגדרות › AWS",
+      "noneTitle": "אין תעבורה ציבורית בטווח הזה",
+      "none": "אין רשומה נכנסת שמורה מכתובת ציבורית בטווח שנבחר.",
+      "truncatedTitle": "לא כל השורות מוצגות",
+      "truncated": "מוצגות {{n}} השורות הראשונות ({{setting}}). צמצמו את הטווח או את הפעולה, או הגדילו את ההגדרה."
+    }
+  },
+  "awsInventory": {
+    "title": "מלאי AWS",
+    "intro": "חשבונות AWS שהמשאבים שלהם (VPC, רשתות משנה, מכונות ועוד) נקראים למלאי ולמפת הענן. קריאה בלבד מול AWS.",
+    "allRegions": "כל האזורים המופעלים",
+    "health": {
+      "ok": "תקין",
+      "errors": "שגיאות",
+      "never": "טרם רוענן",
+      "running": "מתבצע רענון",
+      "queued": "ממתין בתור",
+      "disabled": "מושבת"
+    },
+    "col": {
+      "name": "שם",
+      "accountId": "Account ID",
+      "regions": "אזורים",
+      "enabled": "מופעל",
+      "lastRefresh": "רענון אחרון",
+      "status": "מצב"
+    },
+    "accounts": {
+      "add": "הוספת חשבון",
+      "empty": "עדיין אין חשבונות AWS. הוסיפו חשבון כדי להתחיל לקרוא את המלאי שלו.",
+      "deleteConfirm": "למחוק את החשבון \"{{name}}\"? המלאי שלו לא ירוענן עוד."
+    },
+    "refresh": {
+      "all": "רענון הכול עכשיו",
+      "now": "רענון עכשיו",
+      "started": "הרענון התחיל.",
+      "notStarted": "אין מה לרענן כרגע (החשבון מושבת או כבר ממתין בתור).",
+      "running": "רענון כבר מתבצע. נסו שוב כשיסתיים.",
+      "inProgress": "מתבצע רענון; המצב מתעדכן כל 10 שניות."
+    },
+    "details": {
+      "truncated": "הרשימה נעצרה במגבלה:"
+    },
+    "accountError": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון AWS אחר ({{account}}, צפוי {{expected}}).",
+      "aws_connection_unconfigured": "חיבור ה-AWS אינו מוגדר. השלימו אותו בחיבורי AWS המשותפים.",
+      "network": "לא ניתן להגיע ל-AWS (שגיאת רשת). בדקו את ה-proxy ואת נקודות הקצה.",
+      "timeout": "AWS לא ענה בזמן.",
+      "other": "הרענון של החשבון הזה נכשל."
+    },
+    "form": {
+      "titleNew": "הוספת חשבון AWS",
+      "titleEdit": "עריכת החשבון \"{{name}}\"",
+      "create": "הוספת חשבון",
+      "accountId": "Account ID",
+      "accountIdHint": "12 ספרות",
+      "name": "שם",
+      "service": "AWS",
+      "regions": "אזורים",
+      "regionsHint": "קודי אזורים מופרדים בפסיקים או בשורות, למשל eu-west-1, us-east-1",
+      "allRegions": "כל האזורים המופעלים",
+      "allRegionsHint": "כל אזור שמופעל בחשבון נקרא; הרשימה אינה בשימוש.",
+      "enabled": "מופעל",
+      "externalIdSet": "מוגדר",
+      "externalIdCleared": "יימחק",
+      "externalIdKeep": "השאירו ריק כדי לשמור על ה-ExternalId הקיים; הקלידו ערך חדש כדי להחליף אותו.",
+      "externalIdHint": "רשות; נדרש רק אם מדיניות האמון של התפקיד דורשת אותו.",
+      "externalIdClear": "מחיקת ה-ExternalId השמור"
+    },
+    "err": {
+      "accountId": "Account ID הוא בדיוק 12 ספרות.",
+      "name": "נדרש שם (1–128 תווים).",
+      "regionsRequired": "הזינו לפחות אזור אחד, או בחרו בכל האזורים המופעלים.",
+      "region": "קוד אזור לא תקין (למשל eu-west-1).",
+      "duplicate": "כבר קיים חשבון עם Account ID זה.",
+      "tagKey": "כל מפתח תגית הוא 1–128 אותיות, ספרות, רווחים או ‎_ . : / = + - @‎.",
+      "tagKeysMax": "לכל היותר {{max}} מפתחות תגית."
+    },
+    "limits": {
+      "title": "מגבלות",
+      "intro": "מגבלות כלליות של מלאי AWS. הגעה למגבלה נרשמת במצב האזור; שום דבר אינו נזרק בשקט.",
+      "range": "טווח {{min}}–{{max}} · ברירת מחדל {{def}}",
+      "zeroUnlimited": "0 = ללא מגבלה",
+      "tagKeys": "מפתחות תגית לשמירה",
+      "tagKeysHint": "מפתח תגית AWS אחד בכל שורה (לכל היותר {{max}}); התגיות האלה נשמרות עם כל משאב."
+    },
+    "limit": {
+      "aws_inventory_interval_min": {
+        "label": "מרווח רענון (דקות)",
+        "reason": "באיזו תדירות נקרא כל חשבון מופעל."
+      },
+      "aws_change_retention_days": {
+        "label": "היסטוריית שינויים (ימים)",
+        "reason": "כמה זמן נשמרים השינויים שזוהו."
+      },
+      "aws_deleted_keep_days": {
+        "label": "שמירת משאבים שנמחקו (ימים)",
+        "reason": "כמה זמן משאב שנעלם מ-AWS נשאר מוצג כמחוק."
+      },
+      "aws_inventory_max_pages": {
+        "label": "מקסימום עמודים לקריאה",
+        "reason": "עוצר קריאת רשימה בודדת אחרי מספר עמודים זה (מסומנת כקטועה)."
+      },
+      "aws_inventory_concurrency": {
+        "label": "קריאות במקביל",
+        "reason": "קריאות AWS שרצות בו-זמנית; הקטינו אם AWS מגביל את הקצב."
+      },
+      "aws_inventory_max_row_kb": {
+        "label": "גודל משאב מרבי (KB)",
+        "reason": "רשומות משאב גדולות יותר נשמרות מקוצרות."
+      },
+      "aws_inventory_max_page_mb": {
+        "label": "עמוד תשובה מרבי (MB)",
+        "reason": "מגן על הזיכרון מפני תשובות AWS גדולות במיוחד."
+      }
+    },
+    "test": {
+      "button": "בדיקה",
+      "title": "בדיקת החשבון \"{{name}}\"",
+      "intro": "קורא את החשבון עם הערכים השמורים: פרטי גישה, זהות, האזורים וקריאת EC2 לקריאה בלבד בכל אזור, ואז בודק את ההרשאות שהמלאי צריך. דבר אינו משתנה ב-AWS.",
+      "ok": "ניתן לקרוא את החשבון.",
+      "okWarnings": "ניתן לקרוא את החשבון, עם האזהרות שלמעלה.",
+      "identity": "זהות",
+      "regions": "אזורים שנבדקו",
+      "step": {
+        "account": "מזהה חשבון",
+        "regions": "אזורים",
+        "ec2": "EC2 ב-{{region}}",
+        "permissions": "הרשאות"
+      }
+    },
+    "warning": {
+      "missing": "הרשאה חסרה:"
+    },
+    "testError": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון AWS אחר ממזהה החשבון של חשבון זה.",
+      "regions_not_enabled": "חלק מהאזורים אינם מופעלים בחשבון (או אינם קיימים).",
+      "aws_ec2_access_denied": "AWS סירב לקריאת EC2 לקריאה בלבד: לזהות חסרות ההרשאות של מדיניות ה-IAM הצפויה.",
+      "aws_network": "לא ניתן להגיע ל-AWS (שגיאת רשת). בדקו את ה-proxy ואת נקודות הקצה.",
+      "aws_connection_unconfigured": "חיבור ה-AWS אינו מוגדר. השלימו אותו בחיבורי AWS המשותפים.",
+      "validation_error": "חלק מהערכים אינם תקינים; תקנו אותם ובדקו שוב.",
+      "aws_ec2_throttle": "AWS האט את קריאות ה-EC2 ‏(RequestLimitExceeded). בדקו שוב בעוד דקה; לרענון, הקטינו את \"קריאות מקבילות\".",
+      "aws_invalid_response": "AWS החזיר תשובה שאינה תשובת EC2 תקינה (אולי דף של proxy). בדקו את ה-proxy ואת נקודת הקצה של EC2.",
+      "other": "הבדיקה של החשבון הזה נכשלה."
+    },
+    "hint": {
+      "account_mismatch": "פרטי הגישה שייכים לחשבון {{got}}, אבל מזהה החשבון כאן הוא {{account}}. תקנו את מזהה החשבון, או בחרו את החיבור / התפקיד של החשבון {{account}}.",
+      "regions_not_enabled": "האזורים האלה אינם מופעלים בחשבון: {{regions}}. הפעילו אותם במסוף AWS (Account → AWS Regions) או הסירו אותם מהרשימה.",
+      "missing_action": "לזהות {{role_arn}} חסרה ההרשאה {{action}}. הוסיפו אותה למדיניות ההרשאות שלה (ראו מדיניות IAM צפויה).",
+      "ec2_refused": "AWS סירב ל-{{action}} ({{aws_code}}) עבור {{role_arn}}. בדקו את מדיניות ההרשאות שלה ואת מדיניות השירות (SCP) של הארגון."
+    },
+    "lastTest": {
+      "summary": "בדיקה אחרונה: {{result}} · {{time}} · {{by}}",
+      "ok": "תקין",
+      "failed": "נכשלה ({{code}})",
+      "missing": "הרשאות חסרות:"
+    },
+    "policy": {
+      "title": "מדיניות IAM צפויה",
+      "intro": "הרשאות הקריאה בלבד שהמלאי צריך, עבור הזהות שקוראת כל חשבון (התפקיד, או זהות החיבור). השוו עם IAM או העתיקו.",
+      "identityPolicy": "מדיניות ההרשאות של הזהות הקוראת"
+    }
+  },
+  "cloud": {
+    "menu": "ענן",
+    "title": "ענן",
+    "subtitle": "חשבונות AWS, רשתות VPC ומה שבתוכן, כפי שנקראו במלאי.",
+    "tab": {
+      "map": "מפה",
+      "resources": "משאבים",
+      "changes": "שינויים"
+    },
+    "filter": {
+      "account": "חשבון",
+      "allAccounts": "כל החשבונות",
+      "region": "אזור",
+      "allRegions": "כל האזורים",
+      "allVpcs": "כל רשתות ה-VPC",
+      "type": "סוג",
+      "allTypes": "כל הסוגים",
+      "search": "חיפוש",
+      "searchHint": "שם, מזהה או CIDR",
+      "includeDeleted": "כולל משאבים שנמחקו",
+      "kind": "שינוי",
+      "allKinds": "כל השינויים"
+    },
+    "stale": {
+      "title": "ייתכן שחלק מהמלאי אינו עדכני",
+      "line": "הרענון האחרון של {{region}} לא הצליח לקרוא הכול; ייתכן שהחלק הזה אינו עדכני."
+    },
+    "empty": {
+      "title": "אין עדיין מלאי",
+      "text": "אין עדיין מלאי — הוסיפו חשבון בהגדרות ← AWS.",
+      "action": "פתיחת הגדרות ← AWS"
+    },
+    "map": {
+      "hint": "לחיצה על VPC מציגה או מסתירה את ממשקי הרשת שלו; לחיצה על כל רכיב אחר פותחת את פרטיו.",
+      "collapseAll": "כיווץ כל רשתות ה-VPC",
+      "details": "פרטים",
+      "noMatch": "אין במלאי דבר שמתאים למסננים האלה.",
+      "list": "כל הרכיבים כרשימה ({{count}})",
+      "chartLabel": "מפת ענן עם {{count}} רכיבים",
+      "enis_one": "ENI אחד",
+      "enis_two": "{{count}} ENI",
+      "enis_other": "{{count}} ENI"
+    },
+    "nodeType": {
+      "account": "חשבון",
+      "vpc": "VPC",
+      "subnet": "תת-רשת",
+      "route_table": "טבלת ניתוב",
+      "igw": "Internet gateway",
+      "egress_only_igw": "Egress-only internet gateway",
+      "nat_gateway": "NAT gateway",
+      "peering": "VPC peering",
+      "tgw": "Transit gateway",
+      "tgw_attachment": "חיבור TGW",
+      "eni": "ממשק רשת (ENI)",
+      "instance": "מכונת EC2",
+      "security_group": "Security group",
+      "network_acl": "Network ACL",
+      "internet": "אינטרנט",
+      "external": "מחוץ למלאי"
+    },
+    "kind": {
+      "created": "נוצר",
+      "updated": "עודכן",
+      "deleted": "נמחק"
+    },
+    "changes": {
+      "empty": "לא נרשמו שינויים.",
+      "loadMore": "טעינת עוד",
+      "more": "ועוד {{count}}"
+    },
+    "resources": {
+      "empty": "אין משאבים מתאימים."
+    },
+    "panel": {
+      "title": "משאב",
+      "details": "פרטים",
+      "children": "מכיל",
+      "noChildren": "אין דבר תחת המשאב הזה.",
+      "changes": "שינויים אחרונים",
+      "noChanges": "לא נרשמו שינויים."
+    },
+    "field": {
+      "type": "סוג",
+      "resourceId": "מזהה",
+      "name": "שם",
+      "nameId": "שם / מזהה",
+      "state": "מצב",
+      "account": "חשבון",
+      "region": "אזור",
+      "where": "חשבון · אזור",
+      "parent": "בתוך",
+      "cidrs": "טווחי CIDR",
+      "firstSeen": "נראה לראשונה",
+      "lastSeen": "נראה לאחרונה",
+      "deletedAt": "נמחק"
+    }
+  },
+  "updateBanner": {
+    "title": "גרסה {{version}} זמינה",
+    "security": "כוללת תיקון אבטחה",
+    "current": "בשרת הזה פועלת {{version}}.",
+    "showChanges": "מה השתנה",
+    "hideChanges": "הסתרת השינויים",
+    "notes": "הערות הגרסה",
+    "dismiss": "סגירה"
+  },
+  "netcause": {
+    "title": "הסיבה",
+    "whatToCheck": "מה לבדוק",
+    "cause": {
+      "tls_untrusted": "האישור של השרת אינו מהימן",
+      "tls_expired": "פג תוקפו של האישור של השרת",
+      "tls_name": "האישור של השרת הונפק לשם אחר",
+      "tls": "החיבור המאובטח (TLS) נכשל",
+      "proxy": "שרת ה-Proxy דחה את החיבור או נכשל בפתיחתו",
+      "dns": "לא ניתן לתרגם את השם לכתובת (DNS)",
+      "refused": "החיבור נדחה",
+      "timeout": "לא התקבלה תשובה בזמן (timeout)",
+      "connect": "לא ניתן להגיע לשרת"
+    },
+    "hint": {
+      "net_tls_ca": "האישור של השרת אינו מהימן ב-NetworkMonitor: הוא חתום עצמית, הונפק על ידי רשות האישורים (CA) של הארגון, או נחתם מחדש על ידי פרוקסי או חומת אש שבודקים תעבורת TLS. יש לשים את אישור ה-CA הבסיסי (PEM / ‎.crt) בתיקייה deploy/certs (הקונטיינר קורא אותה מ-‎/etc/netmon/certs) או לציין את הקובץ ב-NETMON_EXTRA_CA_FILE, ולהפעיל מחדש את NetworkMonitor; ב-Windows ללא Docker, רשות אישורים שנמצאת במאגר האישורים של Windows כבר מהימנה. אם לחיבור יש הגדרה משלו של רשות אישורים או של הצמדת אישור, אפשר להשתמש גם בה.",
+      "net_tls_expired": "תוקף האישור של השרת פג, או שהשעון של שרת NetworkMonitor שגוי: יש לחדש את האישור בשרת ולבדוק את השעון (NTP).",
+      "net_tls_name": "האישור של השרת לא הונפק עבור הכתובת שבשימוש: יש להתחבר בשם שמופיע באישור, או להנפיק מחדש את האישור עם השם הזה.",
+      "net_tls": "לא ניתן היה להקים חיבור מאובטח: כדאי לבדוק שהפורט מדבר TLS (ולא טקסט רגיל), שהשרת מאפשר TLS 1.2 ומעלה, ושאין פרוקסי או חומת אש שקוטעים את החיבור.",
+      "net_proxy": "שרת ה-Proxy דחה את החיבור או לא הצליח לפתוח אותו: כדאי לבדוק את כתובת ה-Proxy ושרשימת ההיתרים שלו כוללת את השרת הזה.",
+      "net_dns": "השם לא מתורגם לכתובת בשרת NetworkMonitor: כדאי לבדוק את האיות ואת שרתי ה-DNS של השרת (ב-Docker, את ה-DNS של הקונטיינר), או להשתמש בכתובת ה-IP.",
+      "net_refused": "השרת ענה, אבל אף שירות לא מקבל חיבורים בפורט הזה: כדאי לבדוק שהשירות פועל ומאזין, ושהפורט נכון.",
+      "net_timeout": "השרת לא ענה בזמן: כדאי לבדוק שהוא פועל ושחומות האש בין NetworkMonitor לבינו מאפשרות את הפורט הזה.",
+      "net_connect": "לא ניתן להגיע לשרת: כדאי לבדוק את הכתובת, את נתיב הרשת ואת חומות האש בין NetworkMonitor לבינו."
+    }
   }
 }

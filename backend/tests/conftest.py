@@ -9,9 +9,11 @@ Timescale used when available unless NETMON_DISABLE_TIMESCALE=1) and `netmon_tes
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -19,6 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 import asyncpg
 import httpx
 import pytest
+from sqlalchemy import event
 
 from netmon.app import create_app
 from netmon.config import load_settings
@@ -38,10 +41,38 @@ pytest_plugins = [
     "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
     "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
     "tests.conftest_sharepoint",  # [infra-S7] SharePoint HTTP mock + S7 sim data (tests/sim)
+    "tests.flowlogs_helpers",  # [1.10.0] part 2: VPC flow-log AWS stubs (`mock`, `fl_env`)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
 __import__("netmon.services.dependencies", fromlist=["x"]).CASCADE_DEBOUNCE_S = 0.02
+
+
+def migration_head() -> str:
+    """[4] The migration head of this tree (phase-4 revision numbers are re-assigned at merge
+    time, so no test writes a number down)."""
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    head = ScriptDirectory.from_config(_alembic_config()).get_current_head()
+    assert head is not None
+    return str(head)
+
+
+def revision_of(placeholder: str) -> tuple[str, str]:
+    """[4] `(revision, down_revision)` of the phase-4 migration whose module declares
+    `PLACEHOLDER = placeholder` (e.g. "P4-1")."""
+    from alembic.script import ScriptDirectory
+
+    from netmon.db.migrate import _alembic_config
+
+    for rev in ScriptDirectory.from_config(_alembic_config()).walk_revisions():
+        if getattr(rev.module, "PLACEHOLDER", None) == placeholder:
+            return str(rev.revision), str(rev.down_revision)
+    raise LookupError(placeholder)
+
+
 requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
 TABLES = (
@@ -74,7 +105,16 @@ TABLES = (
     "revoked_sessions, "  # [1.4.1]
     "user_sessions, "  # [premium] signed-in browsers (migration 0014)
     # [profiles] connection profiles (assignments also cascade with groups / devices)
-    "connection_profile_assignments, connection_profiles"
+    "connection_profile_assignments, connection_profiles, "
+    "credential_accounts, "  # [idea-S9] shared credential accounts
+    "aws_connections, "  # [4] PR 4-0a (1.10.0)
+    "infra_credential_backoff, "  # a test leaving a backoff row broke a later one in another order
+    # [1.10] the AWS inventory (a test leaving rows broke the next one in another order)
+    "aws_ip_index, aws_resource_changes, aws_resources, aws_accounts, "
+    # [1.10.0] part 2: VPC flow logs
+    "aws_flowlog_sources, aws_flowlog_objects, aws_flowlog_cwl_tail, aws_flow_interfaces, "
+    "aws_flow_addresses, "
+    "aws_flow_records"  # [1.10.0 search] the record store (hypertable / partitioned / table)
 )
 
 
@@ -259,6 +299,8 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
 async def reset_between_tests(rt: Runtime, app: Any) -> None:
     """The `clean` fixture: the shared runtime back to a fresh install between two tests."""
     await rt.drain()
+    if getattr(rt, "update_check", None) is not None:  # [1.10.0] owner item 8: OFF again
+        await rt.update_check.stop()
     if getattr(rt, "operations", None) is not None:
         # [ops] the throttled summaries / frames an earlier test scheduled go out NOW: after the
         # TRUNCATE below the user ids restart at 1, and a late summary of that test's user 2..n
@@ -278,6 +320,10 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     finally:
         await conn.close()
     rt._has_users = False  # noqa: SLF001
+    # rt.aws outlives the TRUNCATE: an earlier test's chain on connection id N (ids restart at 1)
+    # must not show in this test's GET /api/aws/connections/{N} `chains`
+    if getattr(rt, "aws", None) is not None:
+        rt.aws.invalidate(None)
     # [ops] export files of earlier tests: operation ids restart with the TRUNCATE above
     exports = rt.settings.data_dir / "exports"
     if exports.is_dir():
@@ -290,6 +336,12 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     from netmon.services import security as security_svc
 
     security_svc.apply(rt, {})
+    # [1.10.0] former constants kept in the process (cert days, AWS / update-check timeouts)
+    from netmon.services import settings as _settings_svc
+    from netmon.services import update_check as _update_check
+
+    _settings_svc.apply_limits_110({})
+    _update_check.apply_limits({})
     rt.revoked_sessions.clear()
     rt.session_touch.clear()  # [premium]
     # [2b-3] API tokens and Active Directory throttles / memory
@@ -318,6 +370,12 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()
+    if getattr(rt, "flowlogs", None) is not None:  # [1.10.0] part 2
+        rt.flowlogs.reset_state()
+    rt.aws.invalidate()  # [4] credential chains of the removed connections
+    rt.aws.tests.clear()
+    if rt.assistant is not None:
+        rt.assistant.view = None
     rt.clock.set_offset(0)
     if rt.maintenance is not None:
         rt.maintenance.reset_state()
@@ -379,3 +437,52 @@ async def make_sensor(
     )
     assert r.status_code == 201, r.text
     return r.json()
+
+
+@pytest.fixture
+async def fresh_db() -> AsyncIterator[tuple[str, Any]]:
+    """[4] An empty database of its own (url, engine); migrate it to the revision a test needs."""
+    from netmon.db.engine import make_engine
+
+    assert TEST_DATABASE_URL
+    name = f"netmon_test_gate_{secrets.token_hex(3)}"
+    admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    await admin.execute(f'CREATE DATABASE "{name}"')
+    url = db_url_for(name)
+    engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+    try:
+        yield url, engine
+    finally:
+        await engine.dispose()
+        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await admin.close()
+
+
+# ---------------------------------------------------------------- own statements
+# The statement-count tests used one listener on the whole engine and skipped two named
+# background tasks; any other background work (a status inventory reload, a sync loop) still
+# landed in the count, a flake (CI aws 7a43a2d2, test_tree_marks: 11 == 13). A statement counts
+# only when it runs in the measuring context: this task, the request it awaits in-process
+# and the greenlets SQLAlchemy runs it in (they carry the context), never a task started before.
+_OWN_STATEMENTS: ContextVar[list[str] | None] = ContextVar(
+    "netmon_test_own_statements", default=None
+)
+
+
+@contextlib.contextmanager
+def own_statements(rt: Runtime) -> Iterator[list[str]]:
+    """Collect the SQL statements run inside the `with` block by this context only."""
+    stmts: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
+        if _OWN_STATEMENTS.get() is stmts:
+            stmts.append(statement)
+
+    token = _OWN_STATEMENTS.set(stmts)
+    eng = rt.engine.sync_engine
+    event.listen(eng, "before_cursor_execute", count)
+    try:
+        yield stmts
+    finally:
+        event.remove(eng, "before_cursor_execute", count)
+        _OWN_STATEMENTS.reset(token)

@@ -116,8 +116,13 @@ export function SensorConfigFields({
   errors: ConfigErrors;
   disabled?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!fields.length) return <p className="text-sm text-ink-muted">{t('sensors.noConfig')}</p>;
+  // [help] the (i) of a config field, when the catalog explains it
+  const helpOf = (k: string) => {
+    const key = `help.sensorConfig.${type}.${k}`;
+    return i18n.exists(key) ? key : undefined;
+  };
   const set = (k: string, v: string | boolean) => onChange({ ...raw, [k]: v });
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -144,12 +149,19 @@ export function SensorConfigFields({
                   checked={Boolean(v)}
                   onChange={(x) => set(f.key, x)}
                   disabled={disabled}
+                  help={helpOf(f.key)}
                 />
               </div>
             );
           case 'enum':
             return (
-              <Field key={f.key} label={label} required={f.required} hint={hint}>
+              <Field
+                key={f.key}
+                label={label}
+                required={f.required}
+                hint={hint}
+                help={helpOf(f.key)}
+              >
                 <Select
                   value={String(v ?? '')}
                   onChange={(e) => set(f.key, e.target.value)}
@@ -171,6 +183,7 @@ export function SensorConfigFields({
                 key={f.key}
                 label={label}
                 required
+                help={helpOf(f.key)}
                 hint={
                   <>
                     {err && <span className="text-status-down">{err} </span>}
@@ -192,6 +205,7 @@ export function SensorConfigFields({
                 key={f.key}
                 label={label}
                 hint={t('sensors.headersHint')}
+                help={helpOf(f.key)}
                 className="sm:col-span-2"
               >
                 <Textarea
@@ -213,6 +227,7 @@ export function SensorConfigFields({
                 label={label}
                 required={f.required}
                 hint={hint}
+                help={helpOf(f.key)}
                 className={wide ? 'sm:col-span-2' : undefined}
               >
                 <Input

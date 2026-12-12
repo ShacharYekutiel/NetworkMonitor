@@ -35,6 +35,11 @@
 #                  test PKI in $BEDROCK_PKI, whose trust.pem is appended to NETMON_EXTRA_CA_FILE); request log
 #                  copied to test-results/logs/bedrock.jsonl. The backend gets AWS_EC2_METADATA_SERVICE_ENDPOINT
 #                  pointing at the mock and runs WITHOUT inherited AWS_* credentials / container URIs.
+#                  [1.10.0] part 2: the same mock serves the VPC Flow Logs stubs (S3 path style, CloudWatch Logs,
+#                  EC2 DescribeFlowLogs; tests/sim/aws/mock_*.py), configured per spec through
+#                  $BEDROCK_URL/_flowlogs (fixtures built at test time by tests/sim/aws/flowlogs/build.py, see
+#                  mock_flowlogs_control.py). NetworkMonitor reaches them only through a connection's s3 / logs /
+#                  ec2 endpoint overrides (the read-only flow-log transport); specs 100 / 101, lib/flowlogs.ts.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -274,12 +279,18 @@ echo "=== e2e: backend restart \$(date -u +%FT%TZ) ===" >>"$LOGS/backend.log"
 # (spec 98: downgrade, then the restart upgrades to head again, as an operator's upgrade does)
 if [ \$# -gt 0 ]; then
   echo "=== e2e: netmon migrate \$* ===" >>"$LOGS/backend.log"
-  bash "$WORK/backend.sh" migrate "\$@" </dev/null || { echo "netmon migrate \$* failed" >&2; exit 1; }
+  if ! bash "$WORK/backend.sh" migrate "\$@" </dev/null; then
+    # the reason on stderr (it is in backend.log only otherwise); the backend still comes back (serve
+    # upgrades to head again), so one refused downgrade does not take the following specs down with it
+    echo "netmon migrate \$* failed:" >&2
+    tail -n 15 "$LOGS/backend.log" >&2
+    migrate_failed=1
+  fi
 fi
 bash "$WORK/backend.sh" </dev/null >/dev/null 2>&1 &
 echo \$! >"$WORK/backend.pid"
 for _ in \$(seq 1 120); do
-  curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health" 2>/dev/null && exit 0
+  curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health" 2>/dev/null && exit "\${migrate_failed:-0}"
   sleep 0.5
 done
 echo "backend did not come back" >&2; exit 1

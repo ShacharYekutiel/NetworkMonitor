@@ -1,5 +1,7 @@
 import {
+  cloneElement,
   forwardRef,
+  isValidElement,
   useEffect,
   useId,
   useRef,
@@ -17,6 +19,17 @@ import type { TFunction } from 'i18next';
 import { ChevronIcon, XIcon } from './icons';
 import { CHECKBOX } from './kit';
 import { errorMessage, remoteErrorL10n, type ErrorContext } from '../lib/errors';
+import { HelpTip, useHelpFieldId, type HelpValues } from './HelpTip';
+import { ApiNetCause } from './NetCause';
+
+/**
+ * [help] The (i) help of a field: a `help.<area>.<field>` key, or the key with placeholder values and the
+ * id of the field when the child is not the field itself.
+ */
+export type HelpSpec = string | { key: string; values?: HelpValues; fieldId?: string };
+function helpParts(help: HelpSpec): { key: string; values?: HelpValues; fieldId?: string } {
+  return typeof help === 'string' ? { key: help } : help;
+}
 
 export function cx(...c: (string | false | null | undefined)[]): string {
   return c.filter(Boolean).join(' ');
@@ -113,13 +126,43 @@ export function Field({
   children,
   className,
   required,
+  help,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   children: ReactNode;
   className?: string;
   required?: boolean;
+  /** [help] the (i) next to the label */
+  help?: HelpSpec;
 }) {
+  const childId =
+    isValidElement<{ id?: string }>(children) && typeof children.props.id === 'string'
+      ? children.props.id
+      : undefined;
+  const autoId = useHelpFieldId(childId);
+  if (help) {
+    const h = helpParts(help);
+    // the label points at the field (`for`), so the (i) button sits beside the label, not inside it
+    const fieldId = h.fieldId ?? autoId;
+    const child =
+      !h.fieldId && isValidElement<{ id?: string }>(children)
+        ? cloneElement(children, { id: fieldId })
+        : children;
+    return (
+      <div className={cx('block min-w-0', className)}>
+        <div className="mb-1.5 flex items-center gap-1">
+          <label htmlFor={fieldId} className="text-[13.5px] text-ink-muted">
+            {label}
+            {required && <span className="ms-0.5 text-status-down">*</span>}
+          </label>
+          <HelpTip helpKey={h.key} fieldId={fieldId} values={h.values} />
+        </div>
+        {child}
+        {hint && <span className="mt-1.5 block text-xs text-ink-subtle">{hint}</span>}
+      </div>
+    );
+  }
   return (
     <label className={cx('block min-w-0', className)}>
       <span className="mb-1.5 block text-[13.5px] text-ink-muted">
@@ -139,20 +182,40 @@ export function FieldGroup({
   children,
   className,
   required,
+  help,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   children: ReactNode;
   className?: string;
   required?: boolean;
+  /** [help] the (i) next to the group's label (the group gets the describedby) */
+  help?: HelpSpec;
 }) {
   const id = useId();
+  const groupId = useHelpFieldId();
+  const h = help ? helpParts(help) : null;
   return (
-    <div role="group" aria-labelledby={id} className={cx('block min-w-0', className)}>
-      <span id={id} className="mb-1.5 block text-[13.5px] text-ink-muted">
-        {label}
-        {required && <span className="ms-0.5 text-status-down">*</span>}
-      </span>
+    <div
+      role="group"
+      aria-labelledby={id}
+      id={h ? groupId : undefined}
+      className={cx('block min-w-0', className)}
+    >
+      {h ? (
+        <div className="mb-1.5 flex items-center gap-1">
+          <span id={id} className="text-[13.5px] text-ink-muted">
+            {label}
+            {required && <span className="ms-0.5 text-status-down">*</span>}
+          </span>
+          <HelpTip helpKey={h.key} fieldId={groupId} values={h.values} />
+        </div>
+      ) : (
+        <span id={id} className="mb-1.5 block text-[13.5px] text-ink-muted">
+          {label}
+          {required && <span className="ms-0.5 text-status-down">*</span>}
+        </span>
+      )}
       {children}
       {hint && <span className="mt-1.5 block text-xs text-ink-subtle">{hint}</span>}
     </div>
@@ -164,16 +227,21 @@ export function Checkbox({
   checked,
   onChange,
   disabled,
+  help,
 }: {
   label: ReactNode;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
+  /** [help] the (i) after the label */
+  help?: HelpSpec;
 }) {
-  return (
+  const id = useHelpFieldId();
+  const box = (
     <label className="inline-flex cursor-pointer items-center gap-2 text-[14.5px]">
       <input
         type="checkbox"
+        id={help ? id : undefined}
         className={CHECKBOX}
         checked={checked}
         disabled={disabled}
@@ -181,6 +249,14 @@ export function Checkbox({
       />
       <span>{label}</span>
     </label>
+  );
+  if (!help) return box;
+  const h = helpParts(help);
+  return (
+    <span className="inline-flex items-center gap-1">
+      {box}
+      <HelpTip helpKey={h.key} fieldId={id} values={h.values} />
+    </span>
   );
 }
 
@@ -278,6 +354,8 @@ export function ErrorBox({
       {format
         ? format(t, error)
         : remoteErrorL10n(error, i18n.language) || errorMessage(t, error, context)}
+      {/* [1.10.0] owner item 3: a connection failure's plain cause + "What to check" */}
+      <ApiNetCause error={error} className="mt-2" />
     </div>
   );
 }
@@ -727,6 +805,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   size = 'md',
+  id,
 }: {
   label: string;
   value: T;
@@ -734,9 +813,11 @@ export function SegmentedControl<T extends string>({
   options: { value: T; label: ReactNode }[];
   className?: string;
   size?: 'sm' | 'md';
+  /** [help] the id a HelpTip points at (only while the help is on: useHelpFieldId) */
+  id?: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cx(SEG_TRACK, className)}>
+    <div role="tablist" id={id} aria-label={label} className={cx(SEG_TRACK, className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -760,16 +841,21 @@ export function Switch({
   label,
   disabled,
   className,
+  help,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   disabled?: boolean;
   className?: string;
+  /** [help] the (i) before the switch */
+  help?: HelpSpec;
 }) {
-  return (
+  const id = useHelpFieldId();
+  const sw = (
     <button
       type="button"
+      id={help ? id : undefined}
       role="switch"
       aria-checked={checked}
       aria-label={label}
@@ -789,6 +875,14 @@ export function Switch({
         )}
       />
     </button>
+  );
+  if (!help) return sw;
+  const h = helpParts(help);
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <HelpTip helpKey={h.key} fieldId={id} label={label} values={h.values} />
+      {sw}
+    </span>
   );
 }
 

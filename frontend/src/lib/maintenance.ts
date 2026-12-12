@@ -2,6 +2,9 @@
 // Mirrors data-model.md § Maintenance windows / Occurrences (Python zoneinfo, fold=0).
 import type { MaintenanceWindow, MaintenanceWindowInput, Occurrence } from '../api/types';
 
+/** [help] weekly window duration, minutes (backend duration_min ge=1 le=10080) */
+export const MW_DURATION_MIN = { min: 1, max: 10080 };
+
 const MIN = 60_000;
 const DAY = 86_400_000;
 
@@ -303,7 +306,8 @@ export function maintenanceToInput(
     if (!days.length) errors.weekdays = 'maintenance.err.weekdays';
     if (!parseHHMM(f.start_time)) errors.start_time = 'maintenance.err.time';
     const dur = /^\d+$/.test(f.duration_min.trim()) ? Number(f.duration_min) : NaN;
-    if (!(dur >= 1 && dur <= 10080)) errors.duration = 'maintenance.err.duration';
+    if (!(dur >= MW_DURATION_MIN.min && dur <= MW_DURATION_MIN.max))
+      errors.duration = 'maintenance.err.duration';
     Object.assign(body, {
       starts_at: null,
       ends_at: null,

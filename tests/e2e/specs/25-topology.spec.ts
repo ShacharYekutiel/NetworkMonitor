@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Api, apiAs, getPrefs, loginViaApi, uid } from '../lib/helpers';
+import { Api, apiAs, getPrefs, loginViaApi, uid, lbl } from '../lib/helpers';
 import { collectWsFrames, ensureGroup, raw, snmpCreds, wsRegistered } from '../lib/lab';
 import { findDevice, labSwap, refreshTopology, shot2b, waitTopologyRefresh } from '../lib/lab2b';
 
@@ -194,7 +194,7 @@ test('manual link add (UI) / PATCH / delete; discovered link PATCH -> 400 link_n
   const devSelect = (scope: typeof sideA, id: number) => scope.locator('select').filter({ has: page.locator(`option[value="${id}"]`) }).first();
   await devSelect(sideA, dev.core.id).selectOption(String(dev.core.id));
   // Interface picker (ifTable walk) -> ifIndex 3, port name defaults to its ifName.
-  const ifSel = sideA.getByLabel('Interface');
+  const ifSel = sideA.getByLabel(lbl('Interface'));
   await expect(ifSel).toBeEnabled({ timeout: 15_000 });
   await ifSel.selectOption('3');
   await devSelect(sideB, dev.ap.id).selectOption(String(dev.ap.id));

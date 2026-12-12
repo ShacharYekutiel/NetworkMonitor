@@ -82,7 +82,9 @@ test('11: manual / inherited credentials and profile references survive the 0019
 
   // down to the 1.5 head, then the restart upgrades again (serve runs the migrations)
   const { execFileSync } = await import('node:child_process');
-  execFileSync(RESTART, ['--to', '0018'], { stdio: 'pipe', timeout: 120_000 });
+  // [1.10.0] 0043_aws_connections refuses to drop AWS connections other specs left (spec 90) unless
+  // NETMON_FORCE_DOWNGRADE=1: this spec is about the profile data, the AWS refusal has its own backend test
+  execFileSync(RESTART, ['--to', '0018'], { stdio: 'pipe', timeout: 120_000, env: { ...process.env, NETMON_FORCE_DOWNGRADE: '1' } });
   admin = await apiAs();
 
   // manual and inherited nodes: byte-identical views, and they still poll

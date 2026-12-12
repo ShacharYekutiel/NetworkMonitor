@@ -130,19 +130,33 @@ async def _farm(rt: Any, admin: httpx.AsyncClient) -> dict[str, Any]:
 
 
 async def _page(rt: Any, f: dict[str, Any], view_id: str, groups: Any, on: bool = True,
-                **req: Any) -> dict[str, Any]:  # fmt: skip
+                seen: list[str] | None = None, **req: Any) -> dict[str, Any]:  # fmt: skip
+    """`seen`: collects the statements of THIS request's connection only (an engine-wide listener
+    also caught background work, e.g. the status inventory reload `_farm` triggers: a flake)."""
     view = engine.view_of(f["snap"], view_id)
     assert view is not None
     reader = engine.Reader.of(groups, lambda _f: on)
+
+    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
+        assert seen is not None
+        seen.append(statement)
+
     async with rt.sessionmaker() as session:
-        page = await engine.evaluate(
-            session,
-            view=view,
-            binding_ids=[f["farm"]],
-            req=engine.PageRequest(**req),
-            max_rows=5000,
-            reader=reader,
-        )
+        sync_conn = (await session.connection()).sync_connection if seen is not None else None
+        if sync_conn is not None:
+            event.listen(sync_conn, "before_cursor_execute", count)
+        try:
+            page = await engine.evaluate(
+                session,
+                view=view,
+                binding_ids=[f["farm"]],
+                req=engine.PageRequest(**req),
+                max_rows=5000,
+                reader=reader,
+            )
+        finally:
+            if sync_conn is not None:
+                event.remove(sync_conn, "before_cursor_execute", count)
     return page.as_dict()
 
 
@@ -187,15 +201,7 @@ async def test_members_selection(rt: Any, admin: httpx.AsyncClient) -> None:
 async def test_feature_off_no_rows_no_target_statement(rt: Any, admin: httpx.AsyncClient) -> None:
     f = await _farm(rt, admin)
     seen: list[str] = []
-
-    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        seen.append(statement)
-
-    event.listen(rt.engine.sync_engine, "before_cursor_execute", count)
-    try:
-        p = await _page(rt, f, "content_dbs", None, on=False, limit=100)
-    finally:
-        event.remove(rt.engine.sync_engine, "before_cursor_execute", count)
+    p = await _page(rt, f, "content_dbs", None, on=False, seen=seen, limit=100)
     assert p["rows"] == [] and p["total"] == 0
     assert p["feature_off"] == "infra_applications" and p["hidden_rows"] == 0
     assert not [s for s in seen if "infra_instances" in s or "template_bindings" in s], seen
@@ -206,18 +212,9 @@ async def test_fixed_statements_at_50_and_5000_rows(rt: Any, admin: httpx.AsyncC
     f = await _farm(rt, admin)
 
     async def measure() -> tuple[int, dict[str, Any]]:
-        calls: list[tuple[int, str]] = []
-
-        def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-            calls.append((id(conn.connection.dbapi_connection), statement))
-
-        event.listen(rt.engine.sync_engine, "before_cursor_execute", count)
-        try:
-            p = await _page(rt, f, "content_dbs", [f["root"]], limit=100)
-        finally:
-            event.remove(rt.engine.sync_engine, "before_cursor_execute", count)
-        conns = {c for c, st in calls if "infra_instances" in st}
-        return len([st for c, st in calls if c in conns]), p
+        calls: list[str] = []  # this request's connection only (no background statement)
+        p = await _page(rt, f, "content_dbs", [f["root"]], seen=calls, limit=100)
+        return len(calls), p
 
     async def grow(n: int, prefix: str) -> None:
         for sid_row in await _x(rt, "SELECT id, binding_id FROM infra_instance_sets WHERE "
@@ -238,4 +235,4 @@ async def test_fixed_statements_at_50_and_5000_rows(rt: Any, admin: httpx.AsyncC
     big, p5000 = await measure()
     assert p5000["total"] == 2527 and p5000["hidden_rows"] == 2527
     # selection + pattern param + count + page + hidden count + settings: never per row
-    assert small == big <= 6, (small, big)
+    assert 0 < small == big <= 6, (small, big)  # > 0: the listener sees this connection

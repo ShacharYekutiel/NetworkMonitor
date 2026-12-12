@@ -144,6 +144,24 @@ test('team_can_edit: a member edits only when allowed; the creator / admin sets 
 });
 
 test('data: a viewer gets through a dashboard exactly what the sensor API gives him, never a secret', async () => {
+  // Both reads must see the same stored value: fx.up / fx.down are live sensors, and a poll between
+  // the dashboard read and the sensor read changed last_value (CI aws-infra 310a0011: 2.451 vs
+  // 1.813). Not a product inconsistency — both read the stored channel (value.py); the dashboard
+  // only caches a widget for dashboards_cache_s. The two sensors are paused for the comparison: no
+  // poll is scheduled for a paused sensor, and a check still running when it is paused is discarded
+  // (poller/processor.py: "paused while the check was running: discard"), so last_value cannot
+  // change. (A one-day interval was not enough: the run an interval change schedules is skipped
+  // while a check of that sensor is still running — CI 4a4bf8a9.) Resumed afterwards.
+  const sids = [fx!.up, fx!.down];
+  for (const sid of sids) await admin.patch(`/api/sensors/${sid}`, { enabled: false });
+  try {
+    await dataMatchesSensorApi();
+  } finally {
+    for (const sid of sids) await admin.patch(`/api/sensors/${sid}`, { enabled: true }).catch(() => undefined);
+  }
+});
+
+async function dataMatchesSensorApi(): Promise<void> {
   const d = await apiB.post('/api/dashboards', {
     name: 'qa-i05 data', owner: { kind: 'personal' },
     definition: def([valueW('v1', fx!.up), valueW('v2', fx!.down, 3), tableW('t1', fx!.groupId)]),
@@ -167,7 +185,7 @@ test('data: a viewer gets through a dashboard exactly what the sensor API gives 
   const text = JSON.stringify({ data, all });
   expect(text).not.toContain(SECRET);
   expect(text).not.toMatch(/"(password|community|token|secret)"\s*:/i);
-});
+}
 
 test('export: natural references only — no ids, values, secrets or user names; import maps them back', async () => {
   const id = dashes[dashes.length - 1];

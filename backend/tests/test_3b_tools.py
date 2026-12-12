@@ -227,6 +227,7 @@ async def test_every_tool_runs_and_cites(rt: Any, admin: httpx.AsyncClient, asst
         "config_versions": {"device_id": core},
         "config_search": {"text": "ntp server"},
         "list_notification_channels": {},
+        "list_aws_connections": {},  # [1.10.0]
     }
     results: dict[str, tools.ToolRun] = {}
     for name, args in cases.items():
@@ -310,12 +311,23 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
         "config_diff": [{"device_id": core, "from_version_id": vids[0], "to_version_id": vids[1]}],
         "config_search": [{"text": "password"}, {"text": "cipher"}, {"text": MARK}],
         "list_notification_channels": [{}],
+        "list_aws_connections": [{}],  # [1.10.0]
+        # [idea-S6]
+        "list_cloud_resources": [{}], "list_cloud_changes": [{}], "list_infra_objects": [{}],
+        "get_infra_status": [{"device_id": core}],
+        # [ש6 flows] the flow search (AWS scope; the device scope's switch is OFF here)
+        "flow_search": [{"scope": "cloud"}, {"scope": "cloud", "filter": "port = 443"}],
+        "flow_requests_replies": [{"filter": "port = 443"}],
+        "flow_filter_check": [{"scope": "cloud", "filter": "port = 443 AND"}],
     }  # fmt: skip
     # export_table returns no data of its own (a download_ready status for a table_ref)
     assert set(broad) | {"search_knowledge", "export_table"} == set(tools.ORDER)
     for name, arg_list in broad.items():
         for args in arg_list:
-            g = gate("rule_draft" if name == "list_notification_channels" else "ask", **ALL_ON)
+            # [idea-S6] the infra / AWS inventory tools run under their own features too
+            feats = {**ALL_ON, "aws_inventory": True, "infra_virtualization": True,
+                     "infra_servers": True, "aws_flow_logs": True}  # fmt: skip
+            g = gate("rule_draft" if name == "list_notification_channels" else "ask", **feats)
             res = await call(rt, name, args, g=g)
             blob = json.dumps(res.envelope)
             assert MARK not in blob, (name, args, blob[:500])

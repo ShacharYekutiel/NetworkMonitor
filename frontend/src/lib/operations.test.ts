@@ -199,6 +199,11 @@ describe('[ops] kind registry mirror', () => {
     ).toBe(true);
     expect(isOnOwnScreen(op(1, 'sensors.bulk_delete'), '/', '')).toBe(false);
     expect(isOnOwnScreen(op(1, 'export.audit_csv'), '/audit', '')).toBe(false);
+    // [1.10.0 search] QA: the Flows page is not the flow-records export's own screen
+    expect(isOnOwnScreen(op(1, 'export.flow_records_csv'), '/flows', '')).toBe(false);
+    expect(isOnOwnScreen(op(1, 'export.flow_records_csv'), '/flows', '?scope=cloud&q=x')).toBe(
+      false,
+    );
   });
 
   it('toast preference and tone', () => {

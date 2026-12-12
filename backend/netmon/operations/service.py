@@ -1506,7 +1506,11 @@ class OperationsService:
 
     async def _announce_finish(self, h: Handle) -> None:
         now = time.monotonic()
-        if now - self._roles_at >= ROLE_TTL_S:  # at most one role query per interval
+        # at most one role query per interval — and always when the owner's role is not cached:
+        # between `_prepare_finish` (the handle leaves `_live`) and here the loop may have
+        # emptied the cache (no live operation left), and the final frame must not fall back to
+        # the role the operation started with (a demoted owner would read `gone`, not `forbidden`)
+        if h.user_id not in self._roles or now - self._roles_at >= ROLE_TTL_S:
             await self._refresh_roles(now, force=True, extra=h.user_id)
         log.info(
             "operation %s %s %s%s",

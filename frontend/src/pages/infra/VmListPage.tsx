@@ -122,7 +122,7 @@ export function VmListPage() {
   const [filters, setFiltersState] = useState<VmFilters>(() =>
     filtersFromSearch(params, view.filters),
   );
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => params.get('q') ?? ''); // [idea-S2] a link from Find
   const sort = view.sort;
 
   const setFilters = useCallback(

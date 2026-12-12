@@ -57,6 +57,7 @@ import websockets
 
 from netmon import kiosk
 from netmon.app import create_app
+from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
 from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
 from netmon.runtime import Runtime
@@ -93,10 +94,51 @@ NEW_FEATURES = (
     "infra_hardware",
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B
+    "aws_inventory",  # [1.10] AWS inventory
+    "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.
 NEW_SETTINGS: dict[str, Any] = {
     **{f"feature_{n}_enabled": False for n in NEW_FEATURES},
+    # [1.10.0] part 2 (network line): the VPC Flow Logs limits at their code defaults
+    **FLOWLOG_DEFAULTS,
+    # [1.10.0 search, on-prem] owner item 1: the search for on-prem flows, OFF by default
+    "flows_device_search_enabled": False,
+    # [1.10.0 search, exposure] the Internet exposure view of Flows > AWS, OFF by default, and its
+    # two limits at their code defaults (also in FLOWLOG_DEFAULTS above: listed as the contract)
+    "flows_exposure_enabled": False,
+    "aws_flowlogs_exposure_sensitive_ports": [
+        22,
+        23,
+        135,
+        139,
+        445,
+        1433,
+        1521,
+        2375,
+        3306,
+        3389,
+        5432,
+        5900,
+        5985,
+        5986,
+        6379,
+        9200,
+        11211,
+        27017,
+    ],
+    "aws_flowlogs_exposure_top_sources": 5,
+    # [1.10.0] former constants of the filter language / suggestions (the old values)
+    "aws_flowlogs_filter_errors_max": 20,
+    "aws_flowlogs_filter_candidates_max": 10,
+    "aws_flowlogs_lookup_max": 100,
+    # [1.10.0] owner item 8: the new-version check, OFF (no request of any kind while OFF)
+    "update_check_enabled": False,
+    "update_check_interval_h": 24,
+    "update_check_url": "https://api.github.com/repos/shacharyekutiel/networkmonitor/releases/latest",
+    "update_check_notes_max_chars": 4000,  # [1.10.0] former constants
+    "update_check_timeout_s": 20,
+    "update_check_connect_timeout_s": 10,
     # [teams-T]
     "teams_ldap_max_groups_per_login": 50,
     # [dash-D1] Limits
@@ -236,6 +278,19 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sharepoint_content_db_down_gb": 0,
     "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],
     "infra_sharepoint_app_pool_stopped_status": "down",
+    # [1.10] AWS inventory (services.settings.AWS_LIMITS: the contract values as defaults)
+    "aws_inventory_interval_min": 15,
+    "aws_change_retention_days": 180,
+    "aws_inventory_max_pages": 200,
+    "aws_inventory_concurrency": 4,
+    "aws_inventory_max_row_kb": 256,
+    "aws_inventory_max_page_mb": 64,
+    "aws_deleted_keep_days": 30,
+    "aws_inventory_tag_keys": [],  # only these tag keys are stored besides Name (none)
+    # [idea-S5] keep a device template in sync (services.settings.SYNC_LIMITS)
+    "template_sync_interval_min": 60,
+    "template_sync_max_new": 32,
+    "template_sync_event_min": 1,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (
@@ -280,7 +335,33 @@ NEW_SETTINGS: dict[str, Any] = {
     "snmp_template_table_max_rows": 1000,
     "snmp_topology_max_rows": 5000,
     "snmp_port_table_max_rows": 5000,
+    # [1.10.0] [idea-S6] the assistant tools' ceilings (the former constants)
+    "assistant_infra_cloud_max": 100,
+    "assistant_infra_changes_max": 200,
+    "assistant_infra_changes_days": 31,
+    "assistant_infra_objects_max": 100,
     # [1.9.0] no `config_export_max_devices`: folded into config_export_direct_max_devices
+    # [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; netmon.poller.guard):
+    # protections ON by default; nothing visible changes for a healthy system
+    "poll_write_timeouts_enabled": True,
+    "poll_write_lock_timeout_ms": 5000,
+    "poll_write_statement_timeout_s": 30,
+    "poll_stuck_watch_enabled": True,
+    "poll_stuck_margin_s": 60,
+    "sensor_stuck_intervals": 3,
+    # [1.10.0] former constants made settings (the defaults are the old values)
+    "poll_write_failure_event_every_s": 3600,
+    "assistant_flow_rows_max": 25,
+    "assistant_flow_windows_max": 25,
+    "assistant_flow_filter_errors_max": 10,
+    "assistant_flow_candidates_max": 10,
+    "assistant_flow_resolved_items_max": 20,
+    "aws_cert_expiring_days": 30,
+    "aws_http_connect_timeout_s": 10,
+    "aws_http_timeout_s": 90,
+    "aws_stream_first_event_timeout_s": 60,
+    "aws_stream_idle_timeout_s": 30,
+    "aws_metadata_timeout_s": 2,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],

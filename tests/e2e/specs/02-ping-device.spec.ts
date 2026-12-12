@@ -14,6 +14,7 @@ import {
   uid,
   waitForSensor,
   showTree,
+  lbl,
 } from '../lib/helpers';
 
 // Scenario (b): group -> device 127.0.0.1 with a ping sensor -> data arrives -> "up" in tree and
@@ -37,7 +38,7 @@ test('create a group from the dashboard', async ({ page }) => {
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByRole('heading', { name: 'Add group' })).toBeVisible();
   await dlg.getByLabel(/^Name/).fill(groupName);
-  await dlg.getByLabel(/Description/).fill('Created by the E2E suite');
+  await dlg.getByLabel(lbl(/Description/)).fill('Created by the E2E suite');
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
 

@@ -17,7 +17,13 @@ from netmon.db.migrate import migration_head
 from netmon.poller.snmp_client import DEFAULT_SNMP, resolve_credentials
 from netmon.services import crypto, rekey, secretbox
 from netmon.services import settings as settings_svc
-from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, default_group_id, requires_db
+from tests.conftest import (
+    TEST_DATABASE_URL,
+    _plain,
+    db_url_for,
+    default_group_id,
+    requires_db,
+)
 
 pytestmark = requires_db
 

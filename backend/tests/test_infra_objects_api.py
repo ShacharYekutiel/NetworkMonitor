@@ -6,7 +6,6 @@ host / cluster typeahead (prefix first, `limit` clamped to `infra_object_picker_
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -14,10 +13,10 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from netmon.runtime import Runtime
-from tests.conftest import make_device, requires_db
+from tests.conftest import make_device, own_statements, requires_db
 
 pytestmark = requires_db
 
@@ -446,20 +445,9 @@ async def _bulk(rt: Runtime, src: dict[str, int], n: int) -> None:
 async def _statements(
     rt: Runtime, virt: httpx.AsyncClient, params: dict[str, Any]
 ) -> tuple[int, dict[str, Any]]:
-    stmts: list[str] = []
-    background = ("netmon-rollup", "netmon-infra-load")
-
-    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        task = asyncio.current_task()
-        if task is None or task.get_name() not in background:
-            stmts.append(statement)
-
-    eng = rt.engine.sync_engine
-    event.listen(eng, "before_cursor_execute", count)
-    try:
+    with own_statements(rt) as stmts:
         r = await virt.get("/api/infra/objects", params=params)
-    finally:
-        event.remove(eng, "before_cursor_execute", count)
+    assert stmts, "the listener must see the request's own statements"
     assert r.status_code == 200, r.text
     return len([s for s in stmts if "infra_objects" in s or "template_bindings" in s]), r.json()
 

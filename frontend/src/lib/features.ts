@@ -39,6 +39,15 @@ export function ingestOn(f: Features): boolean {
   return f.traps || f.syslog;
 }
 
+/**
+ * [1.10.0] The Flows page (and its menu entry) is shown when `flows` OR `aws_flow_logs` is ON
+ * (architecture § 15.2.15, owner decision): device and cloud data stay separate behind a source
+ * switch that offers only the sources whose feature is ON.
+ */
+export function flowsPageOn(f: Partial<Features>): boolean {
+  return !!f.flows || !!f.aws_flow_logs;
+}
+
 /** The feature named by a `409 feature_disabled` error, else null. */
 export function disabledFeature(e: unknown): FeatureName | null {
   if (!isApiError(e) || e.code !== 'feature_disabled') return null;
@@ -85,6 +94,10 @@ export function featureHints(name: FeatureName, f: Features, s?: Settings): Feat
       break;
     case 'flows':
       out.push({ key: 'features.hint.flowExporters', tone: 'info' });
+      break;
+    // [1.10.0] sources, limits and policies live in Settings → AWS
+    case 'aws_flow_logs':
+      out.push({ key: 'features.hint.awsFlowLogsConfigured', tone: 'info' });
       break;
     case 'new_device_alerts':
       out.push({ key: 'features.hint.newdevFdb', tone: 'info' });
@@ -150,7 +163,11 @@ export function featureHints(name: FeatureName, f: Features, s?: Settings): Feat
 export const FEATURE_GROUPS: { key: string; names: FeatureName[] }[] = [
   { key: 'monitoring', names: ['flapping', 'timeline', 'reports', 'noc', 'alert_severity'] },
   { key: 'logs', names: ['traps', 'syslog', 'event_alerts', 'siem_forwarding', 'audit'] },
-  { key: 'network', names: ['lag', 'config_backup', 'flows', 'new_device_alerts'] },
+  // [1.10.0] aws_flow_logs right after flows (architecture § 15.2.15)
+  {
+    key: 'network',
+    names: ['lag', 'config_backup', 'flows', 'aws_flow_logs', 'new_device_alerts'],
+  },
   { key: 'access', names: ['ldap', 'sso_kerberos', 'sso_oidc'] },
   { key: 'notifications', names: ['chat_ack'] },
   // [3b]
@@ -260,6 +277,7 @@ export const SETTINGS_TABS = [
   'noc',
   'chatAck',
   'audit',
+  'aws', // [4] shared AWS connections (always visible; no feature)
   'assistant', // [3b]
   'operations', // [ops] always present (no feature toggle)
 ] as const;

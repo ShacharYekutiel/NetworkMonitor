@@ -56,6 +56,10 @@ const TOOLS = [
   'config_search',
   'list_notification_channels',
   'search_knowledge',
+  // [ש6 flows] the flow-search tools
+  'flow_search',
+  'flow_requests_replies',
+  'flow_filter_check',
 ];
 const ERROR_CODES = [
   'assistant_test_required',

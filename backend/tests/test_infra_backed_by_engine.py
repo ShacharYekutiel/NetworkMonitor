@@ -10,7 +10,6 @@ synthetic kind cannot declare `nas_host` / `nas_path` / `naa`; the loader key is
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -18,11 +17,11 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from netmon.infra.views import engine
 from netmon.templates import registry
-from tests.conftest import default_group_id, make_device, requires_db
+from tests.conftest import default_group_id, make_device, own_statements, requires_db
 
 SRC = """
 schema: 2
@@ -476,21 +475,11 @@ async def test_kiosk_scope_never_leaks_a_target(rt: Any, lab: dict[str, Any]) ->
 async def test_statements_per_page_fixed_at_50_and_5000(
     rt: Any, admin: httpx.AsyncClient, lab: dict[str, Any]
 ) -> None:
-    background = ("netmon-rollup", "netmon-infra-load")
-    stmts: list[str] = []
-
-    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        task = asyncio.current_task()
-        if task is None or task.get_name() not in background:
-            stmts.append(statement)
-
     reader = engine.Reader.of(None, rt.features.enabled)
 
     async def n_of(view: dict[str, Any]) -> int:
         async with rt.sessionmaker() as session:
-            stmts.clear()
-            event.listen(rt.engine.sync_engine, "before_cursor_execute", count)
-            try:
+            with own_statements(rt) as stmts:
                 page = await engine.evaluate(
                     session,
                     view=view,
@@ -499,8 +488,7 @@ async def test_statements_per_page_fixed_at_50_and_5000(
                     max_rows=5000,
                     reader=reader,
                 )
-            finally:
-                event.remove(rt.engine.sync_engine, "before_cursor_execute", count)
+            assert stmts, "the listener must see the evaluation's own statements"
             assert page.rows
             return len(stmts)
 

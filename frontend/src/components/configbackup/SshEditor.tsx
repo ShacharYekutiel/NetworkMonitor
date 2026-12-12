@@ -21,17 +21,20 @@ export function Secret({
   isSet,
   onChange,
   multiline,
+  help,
 }: {
   label: string;
   state: SecretState;
   isSet: boolean;
   onChange: (s: SecretState) => void;
   multiline?: boolean;
+  /** [help] the (i) of the secret (the clear box: help.common.secretClear) */
+  help?: string;
 }) {
   const { t } = useTranslation();
   return (
     <div>
-      <Field label={label} hint={isSet ? t('secret.keepHint') : undefined}>
+      <Field label={label} hint={isSet ? t('secret.keepHint') : undefined} help={help}>
         {multiline ? (
           <Textarea
             rows={3}
@@ -62,6 +65,7 @@ export function Secret({
             label={t('secret.clear')}
             checked={state.clear}
             onChange={(v) => onChange({ ...state, clear: v })}
+            help={help ? 'help.common.secretClear' : undefined}
           />
         </span>
       )}
@@ -132,7 +136,7 @@ export function SshFields({
       {existing?.credentials_unreadable && (
         <p className="text-xs text-status-down sm:col-span-2">{t('ssh.unreadable')}</p>
       )}
-      <Field label={t('ssh.username')} required>
+      <Field label={t('ssh.username')} required help="help.ssh.username">
         <Input
           value={value.username}
           onChange={(e) => set('username', e.target.value)}
@@ -141,7 +145,7 @@ export function SshFields({
           autoComplete="off"
         />
       </Field>
-      <Field label={t('ssh.port')}>
+      <Field label={t('ssh.port')} help="help.ssh.port">
         <Input
           type="number"
           min={1}
@@ -156,12 +160,14 @@ export function SshFields({
         state={value.password}
         isSet={!!existing?.password_set}
         onChange={(s) => set('password', s)}
+        help="help.ssh.password"
       />
       <Secret
         label={t('ssh.enablePassword')}
         state={value.enable_password}
         isSet={!!existing?.enable_password_set}
         onChange={(s) => set('enable_password', s)}
+        help="help.ssh.enablePassword"
       />
       <div className="sm:col-span-2">
         <Secret
@@ -170,6 +176,7 @@ export function SshFields({
           isSet={!!existing?.private_key_set}
           onChange={(s) => set('private_key', s)}
           multiline
+          help="help.ssh.privateKey"
         />
       </div>
       <Secret
@@ -177,12 +184,14 @@ export function SshFields({
         state={value.passphrase}
         isSet={!!existing?.passphrase_set}
         onChange={(s) => set('passphrase', s)}
+        help="help.ssh.passphrase"
       />
       <div className="flex items-end pb-1.5">
         <Checkbox
           label={t('ssh.legacy')}
           checked={value.legacy_algorithms}
           onChange={(v) => set('legacy_algorithms', v)}
+          help="help.ssh.legacy"
         />
       </div>
       <p className="text-xs text-ink-muted sm:col-span-2">{t('ssh.legacyHint')}</p>
@@ -261,7 +270,11 @@ export function SshSection({
         {children}
         {mode !== undefined && onMode && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={t('configBackup.mode')} hint={t(`configBackup.modeHint.${mode}`)}>
+            <Field
+              label={t('configBackup.mode')}
+              hint={t(`configBackup.modeHint.${mode}`)}
+              help="help.ssh.backupMode"
+            >
               <Select value={mode} onChange={(e) => onMode(e.target.value as BackupMode)}>
                 {BACKUP_MODES.map((m) => (
                   <option key={m} value={m}>
@@ -271,7 +284,11 @@ export function SshSection({
               </Select>
             </Field>
             {onDriver && (
-              <Field label={t('driver.override')} hint={t('driver.overrideHint')}>
+              <Field
+                label={t('driver.override')}
+                hint={t('driver.overrideHint')}
+                help="help.ssh.driver"
+              >
                 <DriverSelect drivers={drivers} value={driver ?? ''} onChange={onDriver} />
               </Field>
             )}
@@ -305,15 +322,18 @@ export function DriverSelect({
   value,
   onChange,
   ariaLabel,
+  id,
 }: {
   drivers: { id: string; name: string; confidence?: string }[];
   value: string;
   onChange: (d: string) => void;
   ariaLabel?: string;
+  /** [help] set by <Field help> while the help is on */
+  id?: string;
 }) {
   const { t } = useTranslation();
   return drivers.length ? (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
+    <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
       <option value="">{t('driver.auto')}</option>
       {drivers.map((d) => (
         <option key={d.id} value={d.id}>
@@ -324,6 +344,7 @@ export function DriverSelect({
     </Select>
   ) : (
     <Input
+      id={id}
       value={value}
       onChange={(e) => onChange(e.target.value.trim())}
       placeholder={t('driver.auto')}

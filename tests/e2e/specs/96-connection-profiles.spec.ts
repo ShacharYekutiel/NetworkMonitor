@@ -7,7 +7,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { SCREENSHOT_DIR, VIEWER, apiAs, loginViaApi, uid, type Api } from '../lib/helpers';
+import { SCREENSHOT_DIR, VIEWER, apiAs, loginViaApi, uid, type Api, lbl } from '../lib/helpers';
 import { collectWsFrames, ensureViewer, horizontalOverflow, raw, wsRegistered } from '../lib/lab';
 import { features, setFeatures } from '../lib/lab3';
 import {
@@ -112,7 +112,7 @@ test('1: Settings in Hebrew: create SNMP v2c, SNMP v3 and SSH profiles; secrets 
     const create = async (name: string, fill: () => Promise<void>, expectStatus = 201) => {
       await page.getByRole('button', { name: 'הוספת פרופיל' }).click();
       await expect(form).toBeVisible();
-      await form.getByLabel('שם').first().fill(name);
+      await form.getByLabel(lbl('שם')).first().fill(name);
       await fill();
       const res = page.waitForResponse((r) => r.url().endsWith('/api/connection-profiles') && r.request().method() === 'POST');
       await form.getByRole('button', { name: 'שמירה' }).click();
@@ -121,38 +121,38 @@ test('1: Settings in Hebrew: create SNMP v2c, SNMP v3 and SSH profiles; secrets 
     // SNMP v2c
     P.v2c = { id: 0, name: `${tag} ליבה v2c` };
     await create(P.v2c.name, async () => {
-      await form.getByLabel('Community').fill(SECRET_COMMUNITY);
-      await form.getByLabel('פורט').fill('16161');
-      await form.getByLabel('זמן קצוב (שניות)').fill('1');
-      await form.getByLabel('ניסיונות חוזרים').fill('0');
+      await form.getByLabel(lbl('Community')).fill(SECRET_COMMUNITY);
+      await form.getByLabel(lbl('פורט')).fill('16161');
+      await form.getByLabel(lbl('זמן קצוב (שניות)')).fill('1');
+      await form.getByLabel(lbl('ניסיונות חוזרים')).fill('0');
     });
     await expect(form).toBeHidden();
     await expect(profileRow(page, P.v2c.name)).toContainText('SNMP');
     // SNMP v3 (authPriv)
     P.v3 = { id: 0, name: `${tag} ליבה v3` };
     await create(P.v3.name, async () => {
-      await form.getByLabel('גרסה').selectOption('v3');
-      await form.getByLabel('שם משתמש').fill('qa96user');
-      await form.getByLabel('רמת אבטחה').selectOption('authPriv');
-      await form.getByLabel('פרוטוקול אימות').selectOption('SHA');
-      await form.getByLabel('מפתח אימות').fill(SECRET_V3_AUTH);
-      await form.getByLabel('פרוטוקול הצפנה').selectOption('AES128');
-      await form.getByLabel('מפתח הצפנה').fill(SECRET_V3_PRIV);
-      await form.getByLabel('פורט').fill('16161');
+      await form.getByLabel(lbl('גרסה')).selectOption('v3');
+      await form.getByLabel(lbl('שם משתמש')).fill('qa96user');
+      await form.getByLabel(lbl('רמת אבטחה')).selectOption('authPriv');
+      await form.getByLabel(lbl('פרוטוקול אימות')).selectOption('SHA');
+      await form.getByLabel(lbl('מפתח אימות')).fill(SECRET_V3_AUTH);
+      await form.getByLabel(lbl('פרוטוקול הצפנה')).selectOption('AES128');
+      await form.getByLabel(lbl('מפתח הצפנה')).fill(SECRET_V3_PRIV);
+      await form.getByLabel(lbl('פורט')).fill('16161');
     });
     await expect(form).toBeHidden();
     // SSH, with the same name as the SNMP v2c profile: allowed (unique per kind)
     await create(P.v2c.name, async () => {
       await form.getByTestId('profile-kind').getByText('SSH', { exact: true }).click();
-      await form.getByLabel('שם משתמש').fill('netmon-backup');
-      await form.getByLabel('פורט').fill('8022');
+      await form.getByLabel(lbl('שם משתמש')).fill('netmon-backup');
+      await form.getByLabel(lbl('פורט')).fill('8022');
       await form.getByLabel('סיסמה', { exact: true }).fill(SSH_PASS);
     });
     await expect(form).toBeHidden();
     await expect(profileRow(page, P.v2c.name)).toHaveCount(2);
     // the same SNMP name again, another letter case: refused (409), the form stays open with the message
     await create(P.v2c.name.replace('v2c', 'V2C'), async () => {
-      await form.getByLabel('Community').fill('x');
+      await form.getByLabel(lbl('Community')).fill('x');
     }, 409);
     await expect(form).toBeVisible();
     await expect(form).toContainText('השם הזה כבר קיים');
@@ -175,8 +175,8 @@ test('1: Settings in Hebrew: create SNMP v2c, SNMP v3 and SSH profiles; secrets 
 
     // edit: the secret field is empty with the "stored" placeholder, never the value
     await page.getByRole('button', { name: `עריכת ${P.v3.name}` }).click();
-    await expect(form.getByLabel('מפתח אימות')).toHaveValue('');
-    await expect(form.getByLabel('מפתח אימות')).toHaveAttribute('placeholder', '•••••• (שמור)');
+    await expect(form.getByLabel(lbl('מפתח אימות'))).toHaveValue('');
+    await expect(form.getByLabel(lbl('מפתח אימות'))).toHaveAttribute('placeholder', '•••••• (שמור)');
     await expect(form).toContainText('אי אפשר לשנות את הסוג אחרי יצירת הפרופיל.');
     await shot(page, '96-01-profile-edit-he');
     await form.getByRole('button', { name: 'ביטול' }).click();
@@ -215,7 +215,7 @@ test('3: editing the profile changes the device at its next check, with no devic
   await page.getByRole('button', { name: `Edit ${P.v2c.name}` }).first().click();
   const form = page.getByTestId('profile-form');
   await expect(form).toContainText('Saving applies at once to 1 device that uses this profile.');
-  await form.getByLabel('Community').fill('qa96-wrong');
+  await form.getByLabel(lbl('Community')).fill('qa96-wrong');
   const res = page.waitForResponse((r) => r.url().endsWith(`/api/connection-profiles/${P.v2c.id}`) && r.request().method() === 'PATCH');
   await form.getByRole('button', { name: 'Save' }).click();
   expect((await res).status()).toBe(200);
@@ -284,8 +284,8 @@ test('4: device overrides: manual wins, another profile, dormant manual restored
   // manual on the device wins over the group's profile
   await openEdit(page, `/devices/${D.sw}`);
   await modeBtn(page, 'snmp', 'Manual').click();
-  await picker(page, 'snmp').getByLabel('Community').fill('public');
-  await picker(page, 'snmp').getByLabel('Port').fill('16161');
+  await picker(page, 'snmp').getByLabel(lbl('Community')).fill('public');
+  await picker(page, 'snmp').getByLabel(lbl('Port')).fill('16161');
   let body = await saveForm(page, `/api/devices/${D.sw}`);
   expect(body.snmp_credentials).toMatchObject({ community: 'public', port: 16161 });
   expect(body).not.toHaveProperty('snmp_profile_id');
@@ -418,7 +418,7 @@ test('7: test connection: SNMP (device, address, failure) and SSH (ok, wrong pas
   };
   const toAddress = async (host: string) => {
     await dlg.getByText('An address', { exact: true }).click();
-    await dlg.getByLabel('Address').last().fill(host);
+    await dlg.getByLabel(lbl('Address')).last().fill(host);
   };
   // [1.8.1] a typed address never gets the stored secret: the dialog asks for it (the simulator's community)
   const enterCommunity = async () => {
@@ -550,7 +550,7 @@ test('12: tree move between groups with different profiles: the preview names bo
   await page.getByTestId('device-row').filter({ hasText: `${tag}-mv` }).getByTestId('move-select').check();
   await page.getByTestId('group-selection-move').click();
   const pick = page.getByTestId('move-picker');
-  await pick.getByLabel(`${tag} MoveB`).check();
+  await pick.getByLabel(lbl(`${tag} MoveB`)).check();
   await pick.getByTestId('move-picker-next').click();
   const eff = page.getByTestId('move-confirm').getByTestId('move-effect-snmp');
   await expect(eff).toContainText(`inherited from group ${tag} MoveA · profile ${P.v2c.name}`);

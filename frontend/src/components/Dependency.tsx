@@ -23,6 +23,7 @@ export function DevicePicker({
   exclude = [],
   allowNone,
   label,
+  id,
 }: {
   value: number | null;
   onChange: (v: number | null) => void;
@@ -30,6 +31,8 @@ export function DevicePicker({
   allowNone?: boolean;
   /** Accessible name of the select (the search box has its own), usually the field label. */
   label: string;
+  /** [help] the id of the select, set by <Field help> while the help is on */
+  id?: string;
 }) {
   const { t } = useTranslation();
   const { data } = useTree();
@@ -64,6 +67,7 @@ export function DevicePicker({
         />
       )}
       <Select
+        id={id}
         value={value === null ? '' : String(value)}
         onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
         aria-label={label}
@@ -134,7 +138,10 @@ export function DependencyEditor({
       <p className="mb-2 text-xs text-ink-muted">
         {forGroup ? t('dependency.groupHint') : t('dependency.deviceHint')}
       </p>
-      <FieldGroup label={t('dependency.mode')}>
+      <FieldGroup
+        label={t('dependency.mode')}
+        help={forGroup ? 'help.dependency.modeGroup' : 'help.dependency.mode'}
+      >
         <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:gap-x-5">
           {modes.map((m) => (
             <label key={m} className="inline-flex items-center gap-2 text-sm">
@@ -164,7 +171,7 @@ export function DependencyEditor({
       {value.mode === 'infra' && <InfraModeHint />}
       {value.mode === 'device' && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('dependency.parentDevice')} required>
+          <Field label={t('dependency.parentDevice')} required help="help.dependency.parentDevice">
             <DevicePicker
               label={t('dependency.parentDevice')}
               value={value.device_id}
@@ -172,7 +179,11 @@ export function DependencyEditor({
               onChange={(id) => onChange({ ...value, device_id: id, sensor_id: null })}
             />
           </Field>
-          <Field label={t('dependency.sensor')} hint={t('dependency.sensorHint')}>
+          <Field
+            label={t('dependency.sensor')}
+            hint={t('dependency.sensorHint')}
+            help="help.dependency.sensor"
+          >
             <Select
               value={value.sensor_id === null ? '' : String(value.sensor_id)}
               disabled={value.device_id === null}

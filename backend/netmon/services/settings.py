@@ -10,8 +10,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
+from netmon.assistant.flowlimits import DEFAULTS as ASSISTANT_FLOW_DEFAULTS
+from netmon.aws.certs import SETTINGS_DEFAULTS as AWS_CERT_DEFAULTS
+from netmon.aws.flowlogs.settings import DEFAULTS as FLOWLOG_DEFAULTS
+from netmon.aws.transport import SETTINGS_DEFAULTS as AWS_HTTP_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
+from netmon.poller.guard import DEFAULTS as POLL_DEFAULTS
 from netmon.services import secretbox
 from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
 from netmon.services.ceilings import DEFAULTS as CEILING_DEFAULTS
@@ -22,6 +27,7 @@ from netmon.services.settings_ops import OPERATIONS_KEYS
 from netmon.services.settings_ops import SETTINGS_DEFAULTS as OPERATIONS_DEFAULTS
 from netmon.services.settings_p3c import DEFAULTS as P3C_DEFAULTS
 from netmon.services.severity import DEFAULT_MAPPING as SEVERITY_DEFAULT_MAPPING
+from netmon.services.update_check import SETTINGS_DEFAULTS as UPDATE_CHECK_DEFAULTS
 
 # [dash-D1] dashboard builder limits (data-model § [dash-D1] Limits; owner rule (a): no
 # hard-coded ceilings, every limit is a setting whose reason the UI shows): key -> (default,
@@ -426,6 +432,52 @@ STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_rest_cursor_lookback_s": (900, 60, 86_400),
     "infra_vendor_events_max_per_poll": (100, 0, 10_000),
 }
+# [1.10] AWS inventory (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md "No hard-coded
+# ceilings": every fixed bound of the contract is a setting whose default is the contract value)
+AWS_LIMITS: dict[str, tuple[int, int, int]] = {
+    "aws_inventory_interval_min": (15, 5, 1440),
+    "aws_change_retention_days": (180, 7, 3650),
+    "aws_inventory_max_pages": (200, 0, 1_000_000),  # pages per Describe call; 0 = no limit
+    "aws_inventory_concurrency": (4, 1, 64),  # API calls at a time per account
+    "aws_inventory_max_row_kb": (256, 0, 65_536),  # one stored projection; 0 = no limit
+    "aws_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
+    "aws_deleted_keep_days": (30, 1, 3650),  # deleted resources stay resolvable (old flows)
+}
+# [idea-S5] keep a device template in sync (netmon.services.template_sync): no fixed ceiling,
+# every bound is a setting
+SYNC_LIMITS: dict[str, tuple[int, int, int]] = {
+    "template_sync_interval_min": (60, 10, 10_080),
+    "template_sync_max_new": (32, 0, 100_000),  # 0 = no limit
+    "template_sync_event_min": (1, 1, 100_000),
+}
+SYNC_REASONS: dict[str, str] = {
+    "template_sync_interval_min": "minutes between two syncs of a device template kept in sync",
+    "template_sync_max_new": "sensors one sync may add to a device for one template; more are "
+    "listed, not added; 0 = no limit",
+    "template_sync_event_min": "changes (added, missing, back) in one sync before it writes its "
+    "one event; never one event per sensor",
+}
+# ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
+# the listed keys are ever stored, never all tags)
+AWS_OTHER: dict[str, Any] = {
+    "aws_inventory_tag_keys": [],
+}
+AWS_TAG_KEYS_MAX = 50  # AWS's own limit of tags on one resource
+AWS_REASONS: dict[str, str] = {
+    "aws_inventory_interval_min": "minutes between two inventory refreshes of each account and "
+    "region",
+    "aws_change_retention_days": "days the record of created, changed and deleted AWS resources "
+    "is kept",
+    "aws_inventory_max_pages": "pages read from one AWS list call before it is recorded as "
+    "truncated; 0 = no limit",
+    "aws_inventory_concurrency": "AWS API calls made at the same time for one account",
+    "aws_inventory_max_row_kb": "largest stored detail of one AWS resource; longer lists are "
+    "shortened and marked truncated; 0 = no limit",
+    "aws_inventory_max_page_mb": "largest answer accepted from one AWS API call; 0 = no limit",
+    "aws_deleted_keep_days": "days a deleted AWS resource stays known, so older flows keep its "
+    "name",
+    "aws_inventory_tag_keys": "AWS tag keys stored besides Name; no other tag is ever stored",
+}
 STORAGE_REASONS: dict[str, str] = {
     "infra_storage_block_excess_privileges": "a storage account that can change the system "
     "collects nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
@@ -656,9 +708,23 @@ DEFAULTS: dict[str, Any] = {
     **SP_FLAGS,  # [infra-S7]
     **{k: v[0] for k, v in SP_LIMITS.items()},  # [infra-S7]
     **SP_OTHER,  # [infra-S7]
+    **{k: v[0] for k, v in AWS_LIMITS.items()},  # [1.10] AWS inventory
+    **AWS_OTHER,  # [1.10] AWS inventory
+    **{k: v[0] for k, v in SYNC_LIMITS.items()},  # [idea-S5] template sync
     # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
     **CEILING_DEFAULTS,
+    # [1.10.0] part 2: VPC Flow Logs limits (netmon.aws.flowlogs.settings)
+    **FLOWLOG_DEFAULTS,
+    # [1.10.0] owner item 8: new-version check (netmon.services.update_check), OFF
+    **UPDATE_CHECK_DEFAULTS,
+    # [1.10.0] ש7 poll robustness (netmon.poller.guard: ranges, reasons)
+    **POLL_DEFAULTS,
+    # [1.10.0] former constants made settings (ranges / reasons in each module)
+    **ASSISTANT_FLOW_DEFAULTS,  # netmon.assistant.flowlimits
+    **AWS_CERT_DEFAULTS,  # netmon.aws.certs
+    **AWS_HTTP_DEFAULTS,  # netmon.aws.transport
 }
+UPDATE_CHECK_KEYS = tuple(UPDATE_CHECK_DEFAULTS)  # [1.10.0] plain keys written by PUT
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
 NOISE_KEYS = (
@@ -674,6 +740,10 @@ GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
 REALTIME_KEYS = ("ws_queue_max_frames", "ws_send_timeout_s")  # [ws-burst] plain keys
 CEILING_KEYS = tuple(CEILING_DEFAULTS)  # [next] plain keys written by PUT /api/settings
+POLL_KEYS = tuple(POLL_DEFAULTS)  # [1.10.0] ש7 plain keys written by PUT /api/settings
+# [1.10.0] former constants: plain keys written by PUT /api/settings (assistant flow tools: read
+# per call; certificate days and AWS timeouts: applied after PUT, `apply_limits_110`)
+LIMIT_110_KEYS = (*ASSISTANT_FLOW_DEFAULTS, *AWS_CERT_DEFAULTS, *AWS_HTTP_DEFAULTS)
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -848,9 +918,16 @@ def settings_out(
         **{k: bool(values[k]) for k in SP_FLAGS},  # [infra-S7]
         **{k: values[k] for k in SP_LIMITS},  # [infra-S7]
         **{k: copy.deepcopy(values[k]) for k in SP_OTHER},  # [infra-S7]
+        **{k: values[k] for k in AWS_LIMITS},  # [1.10] AWS inventory
+        **{k: copy.deepcopy(values[k]) for k in AWS_OTHER},  # [1.10] AWS inventory
+        **{k: values[k] for k in SYNC_LIMITS},  # [idea-S5] template sync
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
         **{k: values[k] for k in CEILING_KEYS},  # [next]
+        **{k: copy.deepcopy(values[k]) for k in FLOWLOG_DEFAULTS},  # [1.10.0] part 2
+        **{k: values[k] for k in UPDATE_CHECK_KEYS},  # [1.10.0] owner item 8
+        **{k: values[k] for k in POLL_KEYS},  # [1.10.0] ש7
+        **{k: values[k] for k in LIMIT_110_KEYS},  # [1.10.0] former constants
     }
 
 
@@ -902,3 +979,13 @@ def ingest_settings_out(values: dict[str, Any]) -> dict[str, Any]:
         }
     )
     return out
+
+
+def apply_limits_110(values: dict[str, Any]) -> None:
+    """[1.10.0] The former constants kept in the process (certificate "expiring" days, AWS
+    timeouts): at startup and after `PUT /api/settings`, so no restart is needed."""
+    from netmon.aws import certs
+    from netmon.aws import transport as tp
+
+    certs.configure(values)
+    tp.configure(values)

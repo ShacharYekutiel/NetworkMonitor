@@ -189,6 +189,15 @@ HEADERS: dict[str, tuple[str, str]] = {  # key: (en, he)
     "device_id": ("Device ID", "מזהה התקן"),
     "sensor_id": ("Sensor ID", "מזהה חיישן"),
     "group_id": ("Group ID", "מזהה קבוצה"),
+    # [ש6 flows] requests vs replies (keys only flow_requests_replies uses)
+    "received": ("Requests (packets)", "בקשות (מנות)"),
+    "replied": ("Replies (packets)", "תשובות (מנות)"),
+    "answered": ("Answered (packets)", "נענו (מנות)"),
+    "pct": ("Answered %", "נענו %"),
+    "text_en": ("Summary (English)", "סיכום (אנגלית)"),
+    "text_he": ("Summary (Hebrew)", "סיכום (עברית)"),
+    "syn_ack": ("SYN-ACK", "SYN-ACK"),
+    "syn_unanswered": ("SYN without SYN-ACK", "SYN ללא SYN-ACK"),
 }
 
 
@@ -231,6 +240,10 @@ TOOL_LABELS: dict[str, tuple[str, str]] = {
     "config_search": ("Configuration search", "חיפוש בתצורות"),
     "list_notification_channels": ("Notification channels", "ערוצי התראה"),
     "search_knowledge": ("Knowledge base", "מאגר ידע"),
+    # [ש6 flows]
+    "flow_search": ("Flow search", "חיפוש תעבורה"),
+    "flow_requests_replies": ("Requests vs replies", "בקשות מול תשובות"),
+    "flow_filter_check": ("Flow filter check", "בדיקת סינון תעבורה"),
 }
 
 

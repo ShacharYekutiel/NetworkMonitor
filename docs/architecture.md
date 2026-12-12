@@ -67,9 +67,9 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 |---|---|---|
 | API | `netmon.api.*` | REST endpoints per [api.md](api.md); auth dependency; error envelope |
 | RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. **[ws-burst]** One bounded outbox and sender task per socket: state frames of one entity are coalesced (latest wins), an overflow drops the waiting state frames and queues one `resync` instead of closing the socket, a send without progress for `ws_send_timeout_s` closes it (1008). Rules: [api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync). |
-| Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
+| Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. **[1.10.0]** A run longer than its timeout plus a margin is reported once per episode and listed by `stuck()` (§ 20). |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
-| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. |
+| ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. **[next] Lock order** "root first": `FOR KEY SHARE` on the sensor's group, then its device (`services.sensors.lock_roots`), then the sensor `FOR UPDATE` (**[1.9]** `FOR NO KEY UPDATE`: a check changes no key, so it does not wait for the `FOR KEY SHARE` the alert writers take on their sensors) — the order of `DELETE devices` / `DELETE groups` (row → `ON DELETE CASCADE` → sensors). Before, the event `INSERT`'s foreign keys took the device / group lock *after* the sensor lock and a delete running at the same moment deadlocked with it. The deferred stale pass uses the same order. **[1.10.0]** The transaction has a lock timeout and a statement timeout (settings); a write that gives up is logged, counted and releases the sensor (§ 20). |
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
@@ -1994,7 +1994,7 @@ Feature `config_backup`.
   owner's estate speaks SSH). A device without SSH fails with `connect_refused` and the UI says so.
 - **Read-only:** a driver may contain only backup commands (show/display/export, [1.8.1] the exact `nv config show`) and `session_setup` commands
   that change the **session** only (`screen-length disable`, `no page`, `terminal length 0`, `terminal width
-  0`, `set clienv rows 0`, [1.8.1] Onyx `no cli session paging enable`). Driver validation (pure `validate_driver`, unit-tested) rejects any command whose
+  0`, `set clienv rows 0`, [1.8.1] Onyx `no cli session paging enable`, [1.10] Lenovo ENOS `terminal-length 0`). Driver validation (pure `validate_driver`, unit-tested) rejects any command whose
   first word is `save`, `write`, `commit`, `configure`, `config`, `conf`, `copy`, `delete`, `erase`, `reload`,
   `reboot`, `reset`, `system-view`, `undo`, `set` (except the allow-listed `set clienv rows 0`), `add`,
   `remove`, `/system`, and anything containing `;`, `|`, `&&` or a newline. Users cannot write commands in
@@ -2003,7 +2003,7 @@ Feature `config_backup`.
 
 #### 13.2.2 Drivers (data-driven, like the 2b-2 template library)
 One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 10 shipped drivers:
-data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes),
+data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes; [1.10] or an exact OID ending in `$`),
 connection mode (`shell` = PTY interactive, or `exec` = one SSH exec channel per command), prompt regex,
 optional `enable` step, pre-prompt handling (`Press any key to continue`), session setup commands, the backup
 commands (optionally with an exec `fallback`), error patterns, `ignore_lines` (volatile lines such as
@@ -2023,7 +2023,7 @@ timeouts, `confidence` (`verified` only after a test on real equipment).
 
 **Driver resolution** for a device: `devices.config_backup_driver` when set (admin override), else the first
 driver (file order by `priority`) whose `match.templates` contains one of the device's applied template ids,
-else whose `match.sys_object_id` prefixes match `identity.sys_object_id` (pure `match_driver`, vectors in
+else whose `match.sys_object_id` prefixes (or [1.10] exact `…$` OIDs) match `identity.sys_object_id` (pure `match_driver`, vectors in
 data-model). No driver → state `no_driver` (shown, not an error).
 
 #### 13.2.3 SSH session engine and host-key policy
@@ -3332,6 +3332,9 @@ answer.
 | `config_search` | same | literal search in latest configs (no regex), ≤ 20 devices × 5 lines |
 | `list_notification_channels` | only for purpose `rule_draft` | id, name, type, enabled — no config |
 | `search_knowledge` | `ai_knowledge` | Bedrock Knowledge Base `Retrieve` (§ 14.8.8); ≤ 5 passages × 1500 chars |
+| `flow_search` [ש6 flows] | `assistant` **and** (`aws_flow_logs` **or** `flows` + `flows_device_search_enabled`) | the flow search's bounded summary (top talkers / applications / conversations + totals) for a filter in a scope; ≤ 25 items (§ 15.2.35) |
+| `flow_requests_replies` [ש6 flows] | `assistant` **and** `aws_flow_logs` | requests vs replies of one port / conversation: red windows, missing windows, SYN without SYN-ACK; ≤ 25 windows per list (§ 15.2.35) |
+| `flow_filter_check` [ש6 flows] | as `flow_search` | validate / explain a filter: error position, ambiguous names with candidates, basis, rr eligibility (§ 15.2.35) |
 
 Config tools are **never** offered while `config_backup_mask_secrets` is false (stored configs then contain secrets),
 and their text passes the generic secret redaction again (§ 14.6.1). The tool-step labels shown in the UI
@@ -4783,6 +4786,2492 @@ Shared-file rules:
   the nightly backup time and the topology interval are global settings): hence the `configured_by` columns.
 
 ---
+
+## 19. Phase 4, part 1 (1.10.0): shared AWS connections
+<a id="aws-1-10"></a>
+
+Release 1.10.0 ports the shared AWS connections of the phase-4 plan (branch `phase4-0a`, PR #37, built on 1.4.x)
+onto 1.9.0. The text of § 15.1 below is the phase4-0a specification, kept with its numbering (the code cites
+"architecture § 15.1.x"); where 1.10.0 differs, § 15.1.17 – § 15.1.20 win, and § 15.1.20 lists every change made
+against the PR. Read the phase4-0a text with these substitutions:
+
+- "1.4.x" / "1.4.1" / "1.4.2" (the release the PR was built on, the rollback target) → **1.9.0**; "P4-1" =
+  migration **`0043_aws_connections`** (`down_revision` `0042`); the "1.4.x keys" of the `assistant` row are the
+  **1.9.0** authentication keys, mirrored for a container rollback to 1.9.0.
+- Rollback rule R1 (§ 15.1.9) is already in 1.9.0 (`netmon.db.migrate.newer_database_revision`: an image that does
+  not know the database's revision starts without migrating).
+- Other phase-4 sections cited from § 15.1 (§ 15.0, § 15.2 ff., § 15.13, § 15.15, § 15.16) and PR 4-0b
+  (Terraform, `render-policies.py`, `assistant-net.sh`) are **not** part of 1.10.0 part 1; they stay in the phase-4
+  plan on that branch. **1.10.0 part 2:** VPC Flow Logs are specified in § 15.2 below (the phase-4 plan's flow-log
+  part, trimmed and changed as § 15.2.17 lists); the AWS inventory and cloud map are the infrastructure line's part
+  (`docs/dev/aws-inventory-1.10.md`).
+
+### 15.1 Shared AWS connections — PR 4-0a specification [4]
+<a id="spec-4-0a"></a>
+
+1.4.x keeps the AWS authentication inside the `assistant` settings object (`netmon.assistant.config`,
+`.credentials`, `.sigv4`, `.transport`, `.certs`, `.errors`, `.testconn`, `.service`; API `api/assistant_settings.py`;
+UI `frontend/src/components/assistant/ConnectionSettings.tsx` with its `CertificateCard`). PR 4-0a moves the
+authentication into **AWS connections** shared by the assistant and every later phase-4 AWS feature, adds **one
+optional role hop per consumer**, and ships a **Test that names the failing hop** with hints that cover the mistakes
+the owner met when setting up Roles Anywhere by hand. 4-0a builds on release 1.4.1 (connect-time egress guard) and
+does **not** depend on 1.4.2, except for the rollback rule R1 (§ 15.1.9).
+
+#### 15.1.1 Scope and model
+<a id="spec-4-0a-model"></a>
+
+```
+ connection (base identity, aws_connections row)            consumer (4-0a: the assistant)
+ ┌────────────────────────────────────────────┐            ┌──────────────────────────────────────────────┐
+ │ auth_mode  roles_anywhere | access_key |    │◄───────────│ connection_id   (null = the default connection) │
+ │            default_chain                    │            │ access.mode     direct | assume_role | ra_role  │
+ │ region (STS + Roles Anywhere region)        │            │ access.role_arn, access.external_id             │
+ │ proxy_mode / proxy_url                      │            └──────────────────────────────────────────────┘
+ │ endpoint_overrides [(service, region, url)] │   effective credentials = base  →  [ one hop ]
+ └────────────────────────────────────────────┘
+```
+
+- **Connection** = a named base identity. `auth_mode`:
+  - `roles_anywhere` — X.509 `CreateSession` (the 3b `RolesAnywhereProvider`: certificate, key, chain, trust anchor
+    ARN, profile ARN, role ARN, session 900–43200 s);
+  - `access_key` — static or temporary key (3b `StaticProvider`, incl. the session token of `ASIA…` keys);
+  - `default_chain` — environment → container credentials → IMDSv2 (3b `DefaultChainProvider`).
+- **Exactly one connection is the default** when at least one exists. The first connection created becomes the
+  default. An installation upgraded from 1.4.x with a configured assistant has one connection, "Default" (§ 15.1.4).
+- **Consumer access** (same shape everywhere; data-model "Consumer access"): `connection_id` (null = default) and
+  `access = {mode, role_arn, external_id}`:
+  - `direct` — the connection's own credentials. Also covers a resource in another account that grants the
+    connection's role through a resource policy (a bucket policy, a KMS key policy);
+  - `assume_role` — `sts:AssumeRole(role_arn, ExternalId?)` with the connection's credentials; any account;
+  - `ra_role` — only with a `roles_anywhere` connection: a second `CreateSession` with the same certificate, trust
+    anchor and profile and this role ARN (the role must be in the profile's account and listed in the profile). No
+    chaining, so the session may exceed 1 h and the certificate's principal tags are present.
+- **Exactly one hop at most.** Base → optional hop. Nothing chains through another connection (cut C2).
+- Consumers: 4-0a — `assistant` (the Knowledge Base uses the assistant's credentials, cut C9); later PRs —
+  `aws_accounts` rows, `aws_flowlog_sources` rows, `s3_backup`, `ha.dns` (Route 53 method). The witness uses its own
+  instance role or key (it is a separate host).
+- Partition: `aws` only (endpoint suffix `amazonaws.com`, ARNs `arn:aws:`; cut C1).
+
+#### 15.1.2 AWS facts this design relies on (checked against the AWS documentation, 2026-11-13; sources § 15.1.14)
+<a id="spec-4-0a-facts"></a>
+
+1. Roles Anywhere resources and the roles they vend belong to one account; a role in another account is reached with
+   `sts:AssumeRole`.
+2. The Roles Anywhere role's trust policy must allow `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity`
+   for the principal `rolesanywhere.amazonaws.com`; `aws:SourceArn` is set to the **trust anchor ARN** used in
+   `CreateSession`; the certificate's subject, issuer and first SAN values become `aws:PrincipalTag/x509Subject/*`,
+   `…/x509Issuer/*`, `…/x509SAN/*` (multi-valued RDNs joined with `/`).
+3. Roles Anywhere **sets the source identity**: `CN=<subject CN>` when the CN has ≤ 61 characters; the bare CN for
+   62–256 characters; `ID=<hex serial>` when there is no CN. The session name is the hex serial of the certificate.
+4. A source identity persists through role chaining and cannot be changed. For the next `AssumeRole`,
+   `sts:SetSourceIdentity` is required **both** in the permissions policy of the calling role **and** in the trust
+   policy of the target role, "otherwise the assume role operation will fail". In the target's trust policy the
+   inherited value is checked with `aws:SourceIdentity` (both `aws:SourceIdentity` and `sts:SourceIdentity` are in
+   the request context). The app never passes `SourceIdentity` (a different value is refused by STS).
+5. **`sts:TagSession` on the second hop — settled from the documentation: not needed.** STS "does not pass tags to
+   subsequent role sessions" unless they were set transitive (`TransitiveTagKeys`), and `sts:TagSession` is the
+   permission "to add session tags". The app's `AssumeRole` passes no `Tags` and no `TransitiveTagKeys`, and the
+   Roles Anywhere documentation describes the certificate values as principal tags of its own session without
+   marking them transitive. Consequence: the certificate tags (`aws:PrincipalTag/x509Subject/CN`) are **not**
+   available in the target role's trust policy; it conditions on the calling role ARN, the ExternalId and
+   `aws:SourceIdentity`. Belt and braces: the Test still recognises an `AccessDenied … sts:TagSession` answer and
+   the hint says what to add (§ 15.1.7), and the owner's acceptance run records the working policy (§ 15.1.12).
+6. A role-chained session lasts **at most 1 hour**. The app requests `DurationSeconds = 3600` for every hop and
+   refreshes 5 minutes before expiry.
+7. Credentials issued by a regional STS endpoint are valid in every region; the app always calls
+   `https://sts.<connection region>.amazonaws.com` (or the `(sts, region)` override), never the global endpoint.
+8. Source identity values may contain only letters, digits and `_ . , + = @ -`. A certificate CN with other
+   characters (a space) gives a value AWS documents as invalid — **not verified** what Roles Anywhere does then; the
+   app warns at upload and at CSR creation (`cn_not_source_identity_safe`) and recommends a CN like
+   `netmonitor.example.net`.
+
+#### 15.1.3 Backend modules (real 1.4.1 APIs)
+<a id="spec-4-0a-modules"></a>
+
+New package `backend/netmon/aws/`. Moved modules keep a **re-export shim** at the old path for one release (`from
+netmon.aws.sigv4 import *` plus the names tests import), so the 3b code and tests change only where they build
+credentials.
+
+| Module | Origin | Responsibility in 4-0a |
+|---|---|---|
+| `netmon.aws.sigv4` | moved from `assistant/sigv4.py` | unchanged (SigV4 + Roles Anywhere X.509 signing); adds a helper for the STS Query protocol (`application/x-www-form-urlencoded` body, `Action`, `Version=2011-06-15`) |
+| `netmon.aws.credentials` | moved from `assistant/credentials.py` | `Credentials`, `StaticProvider`, `RolesAnywhereProvider`, `DefaultChainProvider`, `CachingProvider`, `REFRESH_BEFORE` unchanged. `RolesAnywhereProvider(cfg, material, client, now)` now takes `cfg` = the **connection view** (§ "Connection view" below) plus an optional `role_arn` override (used by `ra_role`). New `AssumeRoleProvider(source: CachingProvider, role_arn, external_id, session_name, sts: StsClient, now)`: `fetch()` = `await source.get()` → `sts.assume_role(...)` → `Credentials(source="assume_role", expiration=…, detail={"role_arn", "assumed_role_arn", "source_identity"})`. |
+| `netmon.aws.sts` | new | `StsClient(http, region, endpoint)`: `get_caller_identity(creds) -> {"account", "arn", "user_id"}`, `assume_role(creds, role_arn, session_name, external_id, duration=3600) -> Credentials`. Query protocol, SigV4 service `sts`. No `Tags`, `TransitiveTagKeys`, `SourceIdentity`, `Policy` or `PolicyArns`. `session_name(consumer)` = `netmon-<consumer>` plus `-<NETMON_NODE_NAME>` when set; characters outside `[A-Za-z0-9+=,.@_-]` → `-`; cut to 64. |
+| `netmon.aws.awsxml` | new | **pure** STS XML reader: stdlib `xml.etree.ElementTree` behind a guard that rejects `<!DOCTYPE` / `<!ENTITY` before parsing, input ≤ 1 MiB in 4-0a (16 MiB from 4d), namespace stripping. Parses `AssumeRoleResult`, `GetCallerIdentityResult` and `<ErrorResponse><Error><Code/><Message/>`. |
+| `netmon.aws.endpoints` | new | **pure** `endpoint(service, region, overrides) -> str`: the override for `(service, region)` if present, else `https://<service>.<region>.amazonaws.com` (`rolesanywhere`, `sts`; later PRs add `ec2`, `directconnect`, `logs`, `monitoring`, `s3`, `route53`, `sns`). `service` and `region` are validated against fixed patterns (`REGION_RE` of 3b) before they reach a URL. |
+| `netmon.aws.transport` | moved from `assistant/transport.py` | `make_client(view)` unchanged (proxy modes `env` / `direct` / `custom`, `tlsutil.httpx_verify(True)`, `follow_redirects=False`) and **now wrapped with `netmon.util.egress.guard_client(...)`** (1.4.1): direct connections are pinned to checked addresses, proxy mounts are checked. `metadata_client()` stays **unguarded** (it reaches only the fixed IMDS / ECS addresses `169.254.169.254` / `169.254.170.2`, never admin input, never a proxy). `set_transport_factory` (tests) unchanged; injected transports get the guard's `NAMES` mode, so tests call `egress.override_loopback(True)` as 1.4.1 tests do. |
+| `netmon.aws.errors` | moved from `assistant/errors.py` | `AssistantError` stays the class (alias `AwsError`); `CODES`, `make`, `map_exception`, `map_rolesanywhere` kept; new codes and the hint builder of § 15.1.7. |
+| `netmon.aws.certs` | moved from `assistant/certs.py` | as 3b plus: **PKCS#7 bundles** (`.p7b`, PEM or DER, via `cryptography.hazmat.primitives.serialization.pkcs7.load_pem_pkcs7_certificates` / `load_der_pkcs7_certificates`) accepted by `parse_upload`; the leaf is the non-CA certificate; `cert_info` gains `subject_cn`, `issuer_cn` and `source_identity` (the value of fact 3); `validate_cn` keeps accepting spaces but `cn_warnings(cn)` returns `cn_not_source_identity_safe`. |
+| `netmon.aws.connections` | new | storage and validation of `aws_connections` (load, `merge`, `field_errors`, `required_errors`, secrets with the row's AAD scope, the legacy mirror of § 15.1.4), the **connection view**, `connection_hash(view, material)` (the 3b `config.connection_hash` over the connection fields), `used_by(session, id)`. |
+| `netmon.aws.credcache` | new | `CredentialCache` on `rt.aws`: `chain(consumer, connection_id, access) -> CachingProvider`; key `(connection id, connection hash, access.mode, role_arn, sha256(external_id))`; LRU 32 chains; a connection save drops its chains (in-flight calls finish on the old ones, as the 3b client generations with `OLD_CLIENT_GRACE_S`); `invalidate(connection_id)`; `status()` for the API (`chain` entries, § 15.1.6). |
+| `netmon.aws.testconn` | new | the chain Test of § 15.1.7 (`run_chain_test(view, access, consumers) -> TestResult`); `assistant.testconn.run_test` calls it for its first steps. |
+| `netmon.services.testids` | moved from `assistant/testconn.TestRegistry` | shared `test_id` registry (kinds `assistant`, `kb`, `aws_connection`, later `aws_inventory` …). |
+| `api/aws_connections.py` | new | the endpoints of api.md § [4] "Shared AWS connections". |
+
+**Connection view.** `connections.view(row) -> dict` returns the flat dictionary the 3b code consumes, so
+`RolesAnywhereProvider`, `make_client`, `via`, `ra_region`, `ra_endpoint` and `required_errors` work unchanged:
+`auth_mode`, `region` (the connection region), `proxy_mode`, `proxy_url`, every key of `settings` (`access_key_id`,
+`secret_access_key_enc`, `session_token_enc`, `access_key_created_at`, `ra_region`, `ra_trust_anchor_arn`,
+`ra_profile_arn`, `ra_role_arn`, `ra_session_seconds`, `ra_cert_pem`, `ra_chain_pem`, `ra_key_enc`,
+`ra_cert_uploaded_at`, `ra_key_source` [1.10.0], `ra_csr_*`), `ra_endpoint_url` (from the `(rolesanywhere, ra_region)` override),
+`sts_endpoint_url` (from the `(sts, region)` override), and `_aad_scope`. The assistant's own Bedrock fields
+(`region`, `model_id*`, `endpoint_url`, `control_endpoint_url`, `prompt_caching`) stay in the `assistant` object; the
+`BedrockClient` gets `{**assistant_cfg, "proxy_mode": view["proxy_mode"], "proxy_url": view["proxy_url"]}` and the
+credentials from `rt.aws.chain("assistant", …)`.
+
+**Assistant service changes** (`assistant/service.py`): `make_provider` and `ra_material` move to
+`netmon.aws.connections` (per connection; host certificate files apply to the **default** connection only, as before
+to the assistant); `build_client(cfg)` resolves the connection view + access and asks `rt.aws` for the chain;
+`connection_hash(cfg)` = SHA-256 over the 1.4.0 non-auth connection fields (`region`, `model_id`, `model_id_light`,
+`endpoint_url`, `control_endpoint_url`, `prompt_caching`) + `connection_id` (resolved, never null) + the connection's
+`connection_hash` + `access` (ExternalId as SHA-256); `_conn_view` compares the same; `configured()` asks the
+connection; `cert_status` / `refresh_flags` (the "certificate expires" system event) iterate over **all**
+`roles_anywhere` connections; `settings_out` loses the auth fields (§ 15.1.6).
+
+#### 15.1.4 Storage and migration P4-1
+<a id="spec-4-0a-storage"></a>
+
+Tables and columns: data-model § [4] "AWS connections (migration P4-1)". Summary:
+- `aws_connections` (id, name, is_default, auth_mode, region, proxy_mode, proxy_url, endpoint_overrides, settings,
+  aad_scope, last_test, created_at, updated_at).
+- **Secrets** in `settings` (`secret_access_key_enc`, `session_token_enc`, `ra_key_enc`, `ra_csr_key_enc`) use AAD
+  `f"{aad_scope}.{field}"` with `field` ∈ `secret_access_key`, `session_token`, `ra_key`, `ra_csr_key`. New rows get
+  `aad_scope = "aws.conn." + secrets.token_hex(8)`; the row created by P4-1 gets `aad_scope = "assistant"`, so its
+  AADs are **byte-identical to 1.4.x** (`b"assistant.secret_access_key"` …) and the migration copies the ciphertexts
+  verbatim — no re-encryption, no `secret.key` in the migration, no first-start job. Copying a certificate between
+  connections decrypts with the source AAD and encrypts with the target's.
+- `assistant` settings object gains `connection_id` (null = default) and `access` (`{"mode": "direct"}`).
+
+**P4-1 `upgrade()`** (plain SQL, idempotent):
+1. `CREATE TABLE aws_connections …`; partial unique index `aws_connections_one_default ON (is_default) WHERE
+   is_default`.
+2. If the `settings` row `assistant` exists **and** holds any authentication value (`auth_mode` = `default_chain`,
+   or any of `access_key_id`, `secret_access_key_enc`, `ra_trust_anchor_arn`, `ra_cert_pem`, `ra_csr_pem`): insert
+   "Default" with `is_default = true`, `auth_mode` = the row's (default `roles_anywhere`), `region` =
+   `COALESCE(NULLIF(ra_region,''), region, 'us-east-1')`, `proxy_mode` / `proxy_url` from the row,
+   `endpoint_overrides` = `[{"service": "rolesanywhere", "region": <region>, "url": ra_endpoint_url}]` when
+   `ra_endpoint_url` is set else `[]`, `settings` = the auth keys copied as they are (`ra_region` set to null, it now
+   equals the connection region), `aad_scope = 'assistant'`. Then `UPDATE settings SET value = value ||
+   '{"connection_id": <id>, "access": {"mode": "direct"}}'` on the `assistant` row.
+3. Otherwise (fresh install, assistant never configured) the table stays empty; the assistant's `connection_id`
+   resolves to "no connection" → `assistant_unconfigured` exactly as an unconfigured 1.4.x.
+4. The legacy auth keys of the `assistant` row are **not removed** (rollback, § 15.1.9).
+
+**`downgrade()`**: remove `connection_id` / `access` from the `assistant` row, drop the table. Refused when a
+connection other than the `aad_scope = 'assistant'` row exists or the assistant uses a hop, unless
+`NETMON_FORCE_DOWNGRADE=1` (the legacy keys then still hold the last mirrored state).
+
+**Legacy mirror (one release).** While the assistant uses the connection with `aad_scope = 'assistant'` with
+access `direct`, every write of that connection's authentication fields (`auth_mode`, access key, secret, token,
+`ra_*` incl. certificate, chain, key and CSR, `proxy_mode`, `proxy_url`, the `rolesanywhere` override as
+`ra_endpoint_url`, region as `ra_region`) is also written into the legacy keys of the `assistant` row **in the same
+transaction** (ciphertexts copied verbatim — same AAD). When the assistant moves to another connection or to a hop,
+mirroring stops and the legacy keys keep the last mirrored state. The legacy keys are dropped by the first migration
+of the release after phase 4 (roadmap *Later*).
+
+#### 15.1.5 Credential chain, cache and refresh
+<a id="spec-4-0a-chain"></a>
+
+- `rt.aws.chain(consumer, connection_id, access)`:
+  - `direct`: `CachingProvider(base provider)`;
+  - `assume_role`: `CachingProvider(AssumeRoleProvider(source=CachingProvider(base), role_arn, external_id,
+    session_name(consumer), sts))`;
+  - `ra_role`: `CachingProvider(RolesAnywhereProvider(view, material, http, role_arn=access.role_arn))`.
+  The base `CachingProvider` of a connection is shared by all chains of that connection (one `CreateSession` serves
+  the assistant and, later, every other consumer).
+- Refresh: each `CachingProvider` refreshes 5 min before its own expiry (`REFRESH_BEFORE`), single-flight (existing
+  lock). A hop's `fetch()` calls `source.get()` first, so an expired base is refreshed lazily; a still-valid hop
+  credential is used even when its base expired.
+- Authentication errors from a service (`ExpiredToken`, `ExpiredTokenException`, `RequestExpired`,
+  `InvalidClientTokenId`, `UnrecognizedClientException`): one `get(force=True)` on the hop **and** its base, one
+  retry, then the mapped error (3b behaviour, now for the whole chain).
+- STS answers are mapped by `awsxml` + `errors.map_sts` (§ 15.1.7). Credentials, session tokens and ExternalIds are
+  never logged, audited or put in error details.
+- `GET /api/assistant/status` and `GET /api/aws/connections` report the live chain (no secrets):
+  `[{hop: 0, kind: "roles_anywhere"|"access_key"|"default_chain", arn, account, expires_at, last_refresh}, {hop: 1,
+  kind: "assume_role"|"ra_role", arn, account, expires_at, last_refresh}]`.
+- A chain that starts failing (or recovers) emits WS `aws.connection` (admins) and, for the assistant, the 3b state
+  change (`state_error`, system event as today).
+
+#### 15.1.6 API (summary; full shapes in api.md § [4] "Shared AWS connections")
+<a id="spec-4-0a-api"></a>
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/aws/connections` | list with `used_by`, `chain`, `last_test`, `warnings` |
+| `POST /api/aws/connections` | create (`201`); first one becomes default |
+| `GET /api/aws/connections/{id}` | one connection |
+| `PATCH /api/aws/connections/{id}` | edit; `422 test_required` when a credential field changes while an ON configure-first consumer uses it (4-0a: the assistant) |
+| `DELETE /api/aws/connections/{id}` | `409 conflict` while used (`details.used_by`) or while it is the default and others exist |
+| `POST /api/aws/connections/{id}/default` | make default |
+| `POST /api/aws/connections/test` | chain Test of an unsaved or saved connection (+ an optional access hop) → `TestResult` |
+| `POST /api/aws/connections/{id}/policies` | the IAM JSON this connection needs, rendered from its real values (trust anchor ARN, certificate CN / issuer CN, base role ARN; with `{"role_arn", "external_id"}` in the body also the hop policies) — [1.10.0] POST, was a GET with query parameters |
+| `POST /api/aws/connections/{id}/cert`, `DELETE …/cert` | upload / delete the Roles Anywhere certificate (PEM, DER, PKCS#12, PKCS#7) |
+| `POST /api/aws/connections/{id}/cert/csr`, `GET …/cert/csr`, `DELETE …/cert/csr` | server-side key + CSR (3b behaviour, per connection) |
+| `POST /api/aws/connections/{id}/cert/copy` | copy certificate, chain and key from another connection |
+| `POST /api/aws/external-id` | a random ExternalId (32 characters `[A-Za-z0-9]`; nothing stored) |
+
+Assistant endpoints in 4-0a: `GET /api/assistant/settings` **drops** the authentication fields (`auth_mode`,
+`access_key_id`, `secret_access_key*`, `session_token*`, `access_key_created_at`, `ra_*`, `proxy_mode`, `proxy_url`,
+`certificate`, `certificate_host_files`, `csr`) and gains `connection_id`, `access` and `connection` (`{id, name,
+auth_mode, is_default, account, arn, state}` read-only). `PUT` accepts `connection_id` and `access` (a change needs a
+`test_id` while the assistant is ON — the existing `assistant_test_required`); a moved field in the body → `422
+validation_error` with `loc ["body", "<field>"]` and message "moved to Settings → AWS". `POST /api/assistant/test`
+returns the chain steps before `endpoint` / `converse`. `/api/assistant/cert*` are **removed** (the frontend moves
+in the same PR; API tokens are barred from `/api/assistant*`, so no script uses them). `POST /api/assistant/models`
+uses the assistant's chain.
+
+#### 15.1.7 Test connection: steps per hop, error mapping and hints
+<a id="spec-4-0a-test"></a>
+
+`POST /api/aws/connections/test` runs steps 1–5; `POST /api/assistant/test` runs 1–5 for the assistant's
+connection and access, then the 3b steps `endpoint` and `converse`. Budget 45 s (3b `TEST_BUDGET_S`). A failed step
+ends the run; earlier steps stay green. `TestStep` = `{step, hop, ok, detail, ms, error_code, hints: Hint[]}` with
+`Hint = {code, text, values}` (`values`: the concrete ARNs, CN, region the text refers to).
+
+| # | `step` | `hop` | What | Success detail | Failure → `error_code` |
+|---|---|---|---|---|---|
+| 1 | `config` | null | field validation (`field_errors`, `required_errors`), netguard on every URL at save-time rules | `auth roles_anywhere, region il-central-1` | `validation_error` |
+| 2 | `credentials` | 0 | base credentials: `CreateSession` / static key present / default chain | `source roles_anywhere, expires …, subject <subjectArn>, role <assumedRoleUser>` | `rolesanywhere_failed`, `aws_auth_failed`, `aws_clock_skew`, `aws_network`, `aws_session_token_required` |
+| 3 | `identity` | 0 | `sts:GetCallerIdentity` with the base credentials | `account 111111111111, arn …:assumed-role/netmon-base/<serial>` | with access `direct`: an STS network error is a **warning** `sts_unreachable` (the assistant does not need STS today) and the run continues; with a hop: `aws_network` (fatal) |
+| 4 | `hop` | 1 | `AssumeRole` (`assume_role`) or `CreateSession` with `role_arn` (`ra_role`); skipped for `direct` | `role arn:aws:iam::222222222222:role/netmon-bedrock, expires … (1 h), source identity CN=…` | `aws_assume_role_denied`, `aws_assume_role_invalid`, `rolesanywhere_failed`, `aws_network` |
+| 5 | `hop_identity` | 1 | `GetCallerIdentity` with the hop credentials | `account 222222222222` | — |
+| 6+ | consumer steps | null | assistant: `endpoint`, `converse` (3b) | as 3b | as 3b |
+
+Warnings (`TestResult.warnings`): `sts_unreachable`, `account_mismatch` (account of a step ≠ the account in the ARN
+it used), `arn_accounts_differ` (trust anchor, profile and role ARNs of one connection in different accounts — 3b),
+`cn_not_source_identity_safe`, `cert_expiring`, `temporary_credentials`, `access_key_old` (3b), `vpce_via_proxy`
+(3b, also for an STS override reached through the proxy).
+
+**Hints.** The hint builder is pure (`errors.hints_for(step, error, context)`; vectors in data-model) and uses only
+the AWS error code and message plus values the app already knows (it never calls IAM). Every hint shows the exact
+value to compare and links to the rendered policy (`POST …/policies`).
+
+| Situation (how it is recognised) | `hint.code` | Text (en; he in the locale files) |
+|---|---|---|
+| `CreateSession` 403 `AccessDeniedException` "Unable to assume role" | `ra_trust_policy` | "The role's trust policy must allow `sts:AssumeRole`, `sts:TagSession`, `sts:SetSourceIdentity` for `rolesanywhere.amazonaws.com`, with `aws:SourceArn` **exactly** `{trust_anchor_arn}` — once. A trust anchor ARN pasted into a template that already contains `…:trust-anchor/` gives a doubled value (`…:trust-anchor/arn:aws:rolesanywhere:…`) that never matches." |
+| same | `ra_subject_cn` | "If the trust policy checks `aws:PrincipalTag/x509Subject/CN`, its value must equal the certificate's CN: `{cert_cn}` (from the uploaded certificate). The CN typed in the CSR or in the template request is not always the CN the CA issued — compare with the certificate." |
+| same | `ra_issuer_cn` | "If it checks `aws:PrincipalTag/x509Issuer/CN`, the value must be `{issuer_cn}`." |
+| same | `ra_profile_role` | "The profile `{profile_arn}` must list the role `{role_arn}`, be enabled, and be in the same account as the role." |
+| `CreateSession` "Untrusted signing certificate" / "certificate chain" | `ra_untrusted_cert` | "The trust anchor `{trust_anchor_arn}` does not trust the CA that issued this certificate (issuer `{issuer_cn}`). Upload the chain with the intermediate CA, or register the issuing CA in the trust anchor." |
+| "Trust anchor is disabled" / "Profile is disabled" | `ra_disabled` | "Enable the trust anchor / profile in IAM Roles Anywhere." |
+| revoked (CRL) | `ra_revoked` | "The certificate is revoked in an imported CRL or a CRL distribution point." |
+| `AssumeRole` `AccessDenied` naming `sts:SetSourceIdentity` | `set_source_identity` | "Roles Anywhere set the source identity `{source_identity}`, so this hop needs `sts:SetSourceIdentity` in **two** places: the permissions policy of `{from_arn}` (resource `{role_arn}`) **and** the trust policy of `{role_arn}` (in its `Action` list)." |
+| `AssumeRole` `AccessDenied` naming `sts:TagSession` | `tag_session` | "AWS asks for `sts:TagSession` on this hop: add it to the trust policy of `{role_arn}` and to the permissions policy of `{from_arn}`. The app passes no session tags; this appears only when tags were made transitive in your organisation." |
+| `AssumeRole` `AccessDenied` naming `sts:AssumeRole` (or no action) | `caller_policy`, `trust_policy`, `external_id`, `scp` (in this order; `set_source_identity` added when the base is Roles Anywhere) | "`{from_arn}` needs `sts:AssumeRole` on `{role_arn}`"; "the trust policy of `{role_arn}` must name the principal `{base_role_arn}` (the role, not the assumed-role session ARN)"; "the trust policy's `sts:ExternalId` must equal the ExternalId in this form"; "a service control policy of the organisation may deny `sts:AssumeRole`" |
+| `RegionDisabledException` | `sts_region` | "STS is not activated in `{region}` for account `{account}`; activate it (IAM → Account settings) or choose another connection region." |
+| `ValidationError` on `RoleArn` / `DurationSeconds` | `role_arn_invalid` / `max_session` | "Check the role ARN"; "the role's maximum session duration must be ≥ 1 h" |
+| network error to `sts.<region>.amazonaws.com` | `vpc_endpoint_or_proxy` | "Allow `{host}` through the proxy, or add an interface VPC endpoint for STS and enter it under *Endpoint overrides* as (sts, `{region}`)." |
+| `CreateSession` network error | `vpc_endpoint_or_proxy` | same for `rolesanywhere.{region}.amazonaws.com` |
+| [1.10.0] network error, cause `tls_untrusted` (before `vpc_endpoint_or_proxy`) | `tls_corporate_ca` | "The certificate presented for `{host}` is not trusted: a TLS-inspecting proxy or firewall re-signs HTTPS with a corporate CA. Put that root CA (PEM / .crt) in `deploy/certs` (the container reads it from `/etc/netmon/certs`) or name the file in `NETMON_EXTRA_CA_FILE`, then restart NetworkMonitor; on Windows without Docker, a CA in the Windows certificate store is trusted already." |
+| [1.10.0] network error, cause `dns` (before `vpc_endpoint_or_proxy`) | `dns_resolve` | "The name `{host}` does not resolve on the NetworkMonitor server: check its DNS servers (in Docker, the container's DNS), or reach AWS through the proxy, which resolves names itself." |
+| [1.10.0] network error, cause `timeout` (before `vpc_endpoint_or_proxy`) | `network_timeout` | "`{host}` did not answer in time: a firewall may drop outbound HTTPS (port 443) to it; allow it, or set the proxy under *Proxy*." |
+| certificate CN with a character outside the source-identity set (warning) | `cn_not_source_identity_safe` | "The CN `{cert_cn}` contains characters a source identity cannot carry. Prefer a CN of letters, digits and `. - _ @`." |
+
+The error codes are those of § 15.1.8 (data-model vectors list the message → hint mapping).
+
+**Network causes** [1.10.0]. A transport failure (no AWS answer) is `aws_network` with the cause in its message
+(`Cannot reach <host>: <exception text>`, full URLs cut to `scheme://host`: never a path, query string or
+signature) and in `details[0].cause` (`errors.network_cause`, from the exception type and the httpx / ssl / OS
+wording on Linux, Windows and macOS): `tls_untrusted` (CERTIFICATE_VERIFY_FAILED, "unable to get local issuer",
+self-signed, "not trusted by the trust provider"), `proxy` (`httpx.ProxyError`: the proxy refused CONNECT, e.g. 403 /
+407), `dns` (could not resolve, getaddrinfo failed, Errno -2 / -3 / 11001), `refused` (Errno 111, WinError 10061),
+`timeout`, `tls` (other handshake failures), `connect` (anything else). `errors.network_hints` gives the cause's
+hint (`tls_corporate_ca`, `dns_resolve`, `network_timeout`; none for `proxy`, `refused`, `tls`, `connect`) and then
+`vpc_endpoint_or_proxy`, for the services the Tests reach: STS, Roles Anywhere and (§ 15.2.12) S3, EC2, CloudWatch
+Logs. An `aws_network` that came with an AWS answer (an HTTP status) gets no network hint.
+
+#### 15.1.8 Errors (additions to the 3b table)
+
+| Code | HTTP | When |
+|---|---|---|
+| `aws_assume_role_denied` | 502 | STS `AccessDenied` on `AssumeRole`; `details: [{"hop": 1, "from_arn", "role_arn", "action": "sts:SetSourceIdentity" \| "sts:TagSession" \| "sts:AssumeRole" \| null}]` |
+| `aws_assume_role_invalid` | 502 | STS `ValidationError`, `MalformedPolicyDocument`, `RegionDisabledException` |
+| `aws_connection_unconfigured` | 409 | a consumer's connection is missing or incomplete (the assistant keeps `assistant_unconfigured`) |
+| `test_required` | 422 | `PATCH` of a credential field of a connection used by an ON configure-first consumer without a valid `test_id` (`details: [{"connection_id": 1, "used_by": ["assistant"]}]`) |
+| `key_mismatch` (3b code, new details) | 422 | upload in CSR mode of a certificate not issued from the pending CSR: `details: [{"csr_subject", "csr_created_at", "cert_subject"}]` |
+
+`rolesanywhere_failed`, `aws_auth_failed`, `aws_network`, `aws_clock_skew`, `aws_token_expired`,
+`aws_session_token_required` keep their 3b meaning and HTTP status for every connection.
+
+#### 15.1.9 Upgrade, rollback and the no-downtime move
+<a id="spec-4-0a-upgrade"></a>
+
+**Upgrade (automatic).** P4-1 (§ 15.1.4) creates "Default" from the assistant settings; the assistant keeps answering
+(the client generation changes once; in-flight calls finish on the old client). The admin sees *Settings → AWS* with
+"Default" and, on the assistant tab, the AWS access block set to "Default — direct".
+
+**Container rollback to 1.4.x.** The production GitOps rolls the containers back automatically when a new image is
+unhealthy; the database is **not** restored. Two rules make the assistant survive that:
+- **R1 (prerequisite, outside phase 4):** the rollback target must start against a database whose revision it does
+  not know. Today `netmon.db.migrate.run_migrations` calls `command.upgrade(cfg, "head")`, which fails with "Can't
+  locate revision" when the database is at a newer revision — so **no** release with a migration can currently be
+  rolled back by containers alone. Fix: when the current database revision is not in the image's script directory,
+  log a warning, skip the upgrade and start (phase-4 migrations are additive). This must ship in the release that
+  phase 4 rolls back to (1.4.2, or a 1.4.3) — decision for the coordinator (§ 15.16).
+- **R2 (4-0a):** the legacy keys stay in the `assistant` row and are mirrored while the assistant uses "Default"
+  directly (§ 15.1.4), so a 1.4.x image finds current settings. After the assistant moved to a hop, a 1.4.x image
+  finds the last mirrored state — the old Bedrock-account Roles Anywhere setup — which works until step 7 below.
+
+**Moving an installation that runs Roles Anywhere in the Bedrock account to the network-account base** (the owner's
+case; every step is reversible and none interrupts the assistant):
+
+| # | Where | Step | Assistant uses |
+|---|---|---|---|
+| 0 | — | deploy the release with PR 4-0a | "Default" (Bedrock account), `direct` |
+| 1 | AWS network account | trust anchor (same PKI CA), profile, base role with the trust policy shown by *Expected IAM policies* of the new connection (or Terraform `network-base`, PR 4-0b) | unchanged |
+| 2 | AWS Bedrock account | new role with the same Bedrock policy, trust policy from *Expected IAM policies* (principal = the base role ARN; `sts:AssumeRole` + `sts:SetSourceIdentity`; `sts:ExternalId`; `aws:SourceIdentity = CN=<cert CN>`). The old role is **not** touched | unchanged |
+| 3 | *Settings → AWS* | *Add connection* "Network account": `roles_anywhere`, *Copy certificate from* "Default", the new ARNs → *Test* (`credentials`, `identity` green; account = network account) → *Save* | unchanged |
+| 4 | *Settings → Assistant* → *AWS access* | connection "Network account", *Assume a role*, role ARN, ExternalId (*Generate*, paste it into step 2's trust policy) → *Test* (`credentials`, `identity`, `hop`, `hop_identity`, `endpoint`, `converse`) → *Save*. A failed test changes nothing | the new chain, from the next question |
+| 5 | — | run for some days; `GET /api/assistant/status` shows the chain and its refreshes (every ≈ 55 min) | new chain |
+| 6 | *Settings → AWS* | *Set as default* on "Network account"; delete "Default" (allowed once nothing uses it) | new chain |
+| 7 | AWS Bedrock account | remove the old trust anchor, profile and role. From now on a container rollback to 1.4.x has no working assistant (documented; alerts are unaffected) | new chain |
+
+Rollback at steps 4–6: select the old connection / `direct` again and save (its test passes while step 7 is not
+done). The opposite move and single-account installations use the same screens.
+
+#### 15.1.10 UI
+<a id="spec-4-0a-ui"></a>
+
+- **New settings tab `aws`** ("AWS") in `SETTINGS_TABS` (`frontend/src/lib/features.ts`), placed before
+  `assistant`; always visible (no feature). Components in `frontend/src/components/aws/`:
+  - `AwsConnectionsCard` (`data-anchor="settings-awsConnections"`): table — name, *Default* badge, authentication,
+    account and ARN of the last test, last test (time, ok / error code), used by; buttons *Add connection*, *Edit*,
+    *Set as default*, *Delete* (disabled with the reason while used).
+  - `AwsConnectionForm` (`data-anchor="settings-awsConnection"`, opens inline under the table): *Name*;
+    *Authentication* (Roles Anywhere / access key / default chain); *Region* (STS and Roles Anywhere region); mode
+    fields as in 3b (trust anchor ARN, profile ARN, role ARN, Roles Anywhere region (optional), session duration;
+    access key id, secret, session token, key created; default chain: the sources it will try); **Network** — proxy
+    mode + URL, **Endpoint overrides** (rows: service `sts` / `rolesanywhere`, region, `https://` URL; later PRs add
+    services); *Test* with the step list; *Save*.
+  - `RolesAnywhereCertificateCard` — **moved** from `ConnectionSettings.tsx` (`CertificateCard`) into the form of
+    a `roles_anywhere` connection, endpoints switched to `/api/aws/connections/{id}/cert*`, plus *Copy certificate
+    from …* (select another connection). Fixes from the owner's manual setup:
+    - **CSR pending → one upload path.** While a CSR is pending the card shows only *Upload the issued certificate*
+      with a single file field (accept `.cer,.crt,.pem,.der,.p7b`) and the note "the private key stays on the
+      server"; no key or password field, and the upload button is enabled with just the file (1.4.x required a key
+      when the mode switch was on *Upload*). A link *This certificate has its own key* reveals the key / password
+      fields. A `key_mismatch` answer shows the CSR's subject and creation time next to the certificate's subject.
+    - **AD CS template name.** The CSR panel shows a ready command with a *template name* input (not stored):
+      `certreq -submit -attrib "CertificateTemplate:<TemplateName>" netmonitor.csr netmonitor.cer`, with the help
+      text "Use the template **name** (Certificate Templates console → template → *General* → *Template name*, no
+      spaces), not its *display name*. Error 0x80094800 (`CERTSRV_E_UNSUPPORTED_CERT_TYPE`) means the CA does not
+      know that name or does not publish the template."
+    - **CN check.** After upload the card shows *Subject CN*, *Issuer CN* and *Source identity* (`CN=…`) prominently,
+      with copy buttons; the CSR form warns on a CN with spaces (`cn_not_source_identity_safe`).
+    - **Doubled ARN.** The ARN inputs refuse a value that contains `arn:` twice with the message "the ARN appears
+      twice — paste it once".
+  - `AwsPoliciesPanel` (*Expected IAM policies*, collapsible, in the connection form and in the access block):
+    rendered JSON from `POST …/policies` with copy buttons — base role trust policy (Roles Anywhere), base role
+    permissions for the hop, target role trust policy.
+- **Shared `AwsAccessBlock`** (`frontend/src/components/aws/AwsAccessBlock.tsx`): connection selector (default
+  marked; link *Manage connections* to the AWS tab), *How to reach the service*: *Use the connection directly* /
+  *Assume a role* (role ARN, ExternalId with *Generate*) / *Another role of the same Roles Anywhere profile* (role
+  ARN; offered only for a `roles_anywhere` connection), and the chain shown in the Test steps. Used by the assistant
+  in 4-0a and by every later AWS form.
+- **Assistant tab** (`AssistantSettingsTab` / `ConnectionSettings.tsx`): the authentication block and the
+  certificate card are replaced by `AwsAccessBlock` in a card *AWS access* (`data-anchor="settings-assistantAwsAccess"`);
+  Bedrock region, model, endpoints, prompt caching stay. Proxy fields move to the connection. The bottom switch and
+  the `sessionTestFor` / `test_id` logic stay; the Test result view renders the new steps with `hop` and `hints`.
+- **`ConfigureFirstForm`** is extracted from the assistant page (form, Test button, step list with hints, bottom
+  switch locked until a passing test in this session) for the later configure-first features.
+- **Settings search** (`frontend/src/lib/settingsIndex.ts`, en + he keys in `frontend/src/i18n/locales/`):
+  - card `awsConnections` (tab `aws`; terms `aws`, `iam`, `connection`, `default`, `account`, `arn`): fields
+    *Connections*, *Default connection*;
+  - card `awsConnection` (tab `aws`; terms `roles anywhere`, `trust anchor`, `profile`, `role`, `arn`, `access key`,
+    `session token`, `default chain`, `imds`, `proxy`, `vpc endpoint`, `sts`, `endpoint override`, `region`):
+    fields *Authentication*, *Region*, *Trust anchor ARN*, *Profile ARN*, *Role ARN*, *Roles Anywhere region*,
+    *Session duration*, *Access key ID*, *Secret access key*, *Session token*, *Proxy*, *Endpoint overrides*;
+  - card `awsCertificate` (tab `aws`; terms `certificate`, `csr`, `pkcs12`, `pfx`, `p7b`, `pem`, `x509`, `cn`,
+    `certreq`, `template`, `pki`): fields *Upload certificate*, *Generate CSR*, *Copy certificate*;
+  - card `awsPolicies` (tab `aws`; terms `trust policy`, `iam policy`, `source identity`, `sourcearn`,
+    `setsourceidentity`, `tagsession`, `external id`);
+  - card `assistantAwsAccess` (tab `assistant`; terms `aws`, `assume role`, `external id`, `role arn`,
+    `connection`): fields *Connection*, *How to reach Bedrock*, *Role ARN*, *ExternalId*;
+  - the `assistantConnection` card loses its authentication fields; its old terms (`roles anywhere`, `access key`,
+    `certificate`) now match the AWS cards. The index test (every card of every tab is indexed; every key exists in
+    both languages) covers the new tab.
+- Hebrew RTL and 390 px layouts; ARNs, account ids, URLs, PEM and ExternalIds always `dir="ltr"`.
+
+#### 15.1.11 Tests
+<a id="spec-4-0a-tests"></a>
+
+**Mocks** (`tests/sim/aws/`, grown from `tests/sim/bedrock/`; the Bedrock mock keeps its path and imports):
+- `mock_sts.py` — STS Query API on the shared Starlette app: `GetCallerIdentity`; `AssumeRole` evaluating a small
+  **trust model** configured per test through `POST /_sts/roles`: per role `{arn, trusted_principals: [role ARN],
+  external_id, trust_allows: ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:TagSession"],
+  require_source_identity: "CN=…" | null, require_tag_session: false}`; per calling identity `{arn,
+  allows: ["sts:AssumeRole", "sts:SetSourceIdentity"] on [role ARNs], source_identity}`. Answers with the real XML
+  error shape and messages ("User: <arn> is not authorized to perform: sts:SetSourceIdentity on resource: <arn>"),
+  `ValidationError`, `RegionDisabledException`, `ExpiredToken`; sessions expire on the mock clock (≤ 3600 s for a
+  chained call). Signature verified with botocore `SigV4Auth` (test-only dependency, as 3b).
+- Roles Anywhere mock (existing `/sessions`): sets `sourceIdentity` like AWS (`CN=` rule of fact 3) and accepts an
+  optional allowed-role list per profile (for `ra_role`); new modes `untrusted_cert`, `unable_to_assume`,
+  `profile_disabled` already exist.
+- PKI fixtures (`tests/sim/bedrock/pki.py`): + a PKCS#7 bundle (PEM and DER), a certificate whose CN has a space, a
+  certificate issued for a different key than the pending CSR.
+
+**pytest** (backend):
+| File | Covers |
+|---|---|
+| `test_p4_aws_migration.py` | P4-1 up/down on TimescaleDB and plain PostgreSQL ("the head" rule); 1.4.x assistant rows in each auth mode (incl. host files, CSR pending, `ra_endpoint_url`) → "Default" with the right fields, `aad_scope = 'assistant'`, ciphertexts decrypt with the same `secret.key`; no auth values → no connection; legacy keys byte-identical after upgrade; downgrade refusal rules |
+| `test_p4_aws_mirror.py` | cert upload, CSR, key copy, secret change, proxy change on the migrated connection are mirrored into the legacy keys in the same transaction; mirroring stops after the assistant moves to a hop; the 1.4.x reader (`assistant.config.load` + the 1.4.x `make_provider`) builds a working provider from the legacy keys |
+| `test_p4_aws_chain.py` | chain key and session-name vectors; `AssumeRoleProvider` against the STS mock — success, wrong ExternalId, principal not trusted, `SetSourceIdentity` missing in the caller policy / in the target trust policy, `TagSession` required (mock option), region disabled; refresh after 55 min on the test clock; base expired while hop valid; `ExpiredToken` from Bedrock → one forced refresh of hop and base; 50 concurrent `get()` → one `AssumeRole` |
+| `test_p4_aws_api.py` | CRUD; first connection becomes default; set default; delete in use / default → 409; secrets write-only (`*_set`, `*_unreadable`); `PATCH` of a credential field while the assistant (ON) uses it → `422 test_required`, with a `test_id` → 200; audit rows contain no secret and no ExternalId; `POST …/policies` renders the trust anchor ARN once, the certificate CN and issuer CN, `CN=<cn>` as source identity |
+| `test_p4_aws_testconn.py` | step sequences per mode (`direct`, `assume_role`, `ra_role`); `sts_unreachable` warning only with `direct`; every row of the hint table (message → `hint.code` + values) |
+| `test_p4_aws_egress.py` | save time: overrides / proxy URL with `169.254.169.254`, `metadata.google.internal`, `localhost`, `[::1]` → 422; `10.x` / `172.16.x` accepted; connect time: an override host resolving to `127.0.0.1` at connect time → `EgressBlocked` → `aws_network` with the 1.4.1 blocked text; IMDS reached only through `metadata_client` |
+| `test_p4_aws_certs.py` | PKCS#7 PEM / DER upload in CSR mode (no key) → stored, CSR cleared; wrong certificate → `key_mismatch` with details; `cn_not_source_identity_safe`; copy between connections re-encrypts with the target AAD |
+| `test_p4_assistant_compat.py` | settings shape (auth fields gone, `connection*` / `access` present); moved field in `PUT` → 422 with `loc`; `connection_id` / `access` change while ON needs `test_id`; questions, KB retrieval and models list through a hop (mock); every 3b assistant test green after the import paths moved (shims) |
+
+**vitest** (frontend): `AwsConnectionsCard.test.tsx` (list, default badge, delete disabled with reason),
+`AwsConnectionForm.test.tsx` (fields per mode, override rows validation, doubled-ARN message, Test step list with
+the failing hop highlighted and its hints with values), `RolesAnywhereCertificateCard.test.tsx` (CSR pending → only
+the file field and the button enabled without a key; *own key* link; `key_mismatch` details; `certreq` command with
+the template name), `AwsAccessBlock.test.tsx` (`ra_role` only for Roles Anywhere connections, *Generate*,
+role ARN pattern), `AwsPoliciesPanel.test.tsx`, the assistant settings tests updated, `settingsIndex.test.ts`
+extended (new cards in en and he).
+
+**E2E** (Playwright; phase-4 specs start at 90): `90-aws-connections.spec.ts` — upgrade fixture (a 1.4.x database
+with a configured assistant) → "Default" listed, the assistant answers; add a second connection with an access-key
+base against the mocks; switch the assistant to `assume_role` → Test shows `hop` green → save → ask; break the mock
+trust policy (`SetSourceIdentity` removed) → Test fails at `hop` with the `set_source_identity` hint; CSR flow with a
+PKCS#7 upload; find *ExternalId* and *Trust anchor* through settings search in English and Hebrew; RTL screenshot of
+the AWS tab at 390 px.
+
+#### 15.1.12 Acceptance checklist on real AWS (owner; PR 4-0a)
+<a id="spec-4-0a-acceptance"></a>
+
+Layout: Roles Anywhere in the **network account** → `sts:AssumeRole` into the **Bedrock account**, reached from the
+1.4.x layout (Roles Anywhere in the Bedrock account) without downtime. Prepared in AWS: steps 1–2 of § 15.1.9; STS
+reachable (`assistant-net.sh check` from PR 4-0b, or the `identity` step).
+
+| # | Check | Pass when |
+|---|---|---|
+| A1 | Deploy the 4-0a release | the assistant answers a question without any admin action; *Settings → AWS* shows "Default" (Roles Anywhere, Bedrock account), its Test is green (`identity` may warn `sts_unreachable` — note it) |
+| A2 | *Expected IAM policies* of "Default" | the trust policy shown matches the one in the Bedrock account (trust anchor ARN once; CN equals the certificate CN) |
+| A3 | Add "Network account" (copy certificate, new ARNs), Test | `credentials` and `identity` green, account = network account |
+| A4 | Assistant → AWS access → "Network account", *Assume a role*, Bedrock role ARN, ExternalId; Test; Save; ask | Test steps `credentials`, `identity`, `hop`, `hop_identity`, `endpoint`, `converse` green; answer arrives; status shows the chain |
+| A5 | Wait 65 minutes, ask again | answer arrives; status shows a refreshed hop (`last_refresh` < 60 min, new `expires_at`) |
+| A6 | Negative (restore after each): remove `sts:SetSourceIdentity` from the Bedrock role trust policy; then use a wrong ExternalId; then remove `sts:AssumeRole` from the base role's permissions | Test fails at `hop` each time with `set_source_identity`; `external_id` / `trust_policy`; `caller_policy` hints and the concrete ARNs |
+| A7 | Record the working policies (copy from the console into the PR) | the Bedrock role trust policy has **no** `sts:TagSession` and the hop works (fact 5 confirmed); `aws:SourceIdentity` equals `CN=<certificate CN>` |
+| A8 | *Set as default* "Network account"; after some days delete "Default" | assistant unaffected |
+| A9 | (optional, after A8, before removing the old AWS resources) a container rollback drill on the test machine with a copy of the database | the 1.4.x image starts (needs R1) and its assistant answers with the old Bedrock-account setup |
+
+#### 15.1.13 Threat note
+
+| Threat | Design answer |
+|---|---|
+| SSRF through an endpoint override or proxy URL (the signed `Authorization` header would go to it) | `https://host[:port]` only, `netguard.blocked_endpoint_host` at save time, `egress.guard_client` at connect time (resolve, check every address, connect to the checked one; proxy mounts checked); RFC 1918 allowed for VPC endpoints; redirects never followed; every other URL is built by `endpoints.endpoint()` from validated tokens |
+| Confused deputy across accounts | ExternalId per consumer (generated, 32 characters); the rendered target trust policy binds the base role ARN, the ExternalId and `aws:SourceIdentity` |
+| Credential leak | secrets AES-GCM with the row's AAD scope; write-only in the API (`*_set` / `*_unreadable`); temporary credentials only in memory; never logged; ExternalId shown to admins only, never in audit rows |
+| Metadata service abuse | IMDS / ECS endpoints reached only by `DefaultChainProvider` through `metadata_client` at fixed addresses, never from admin input, never through a proxy |
+| Hostile XML from STS or an override host | `awsxml` guard: no DTD, no entities, size cap |
+| Privilege creep | one role per consumer possible; rendered policies are minimal; the Test shows the identity actually used |
+
+#### 15.1.14 Sources (AWS documentation, read 2026-11-13)
+- IAM Roles Anywhere trust model (trust policy actions, `aws:SourceArn`, principal tags, source identity rules):
+  <https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html>
+- IAM Roles Anywhere introduction (account-level trust boundary):
+  <https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html>
+- Source identity, role chaining, `sts:SetSourceIdentity` in both places, `aws:SourceIdentity` vs
+  `sts:SourceIdentity`, allowed characters: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html>
+- Session tags (not passed to later sessions unless transitive; `sts:TagSession` is the permission to add tags):
+  <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_session-tags.html>
+- Role chaining limited to one hour: <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use.html>
+- Flow-log files in S3 (paths, Hive prefixes, hourly partitions, text / Parquet, 5-minute publishing):
+  <https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-s3-path.html>
+- Flow-log record fields, versions 2–11, Parquet data types:
+  <https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html>
+- Transit Gateway flow logs: <https://docs.aws.amazon.com/vpc/latest/tgw/tgw-flow-logs.html>,
+  <https://docs.aws.amazon.com/vpc/latest/tgw/flow-logs-s3.html>
+
+#### 15.1.16 Implementation notes of the backend (PR 4-0a) — contract corrections
+<a id="spec-4-0a-impl"></a>
+
+Found while implementing against the real 1.4.1 code; the sections above stay the design, these
+points are what the code does where the text was silent, ambiguous or not implementable:
+
+1. **Migration id.** P4-1 is `backend/netmon/migrations/versions/0013_phase4_aws_connections.py`
+   (`revision = "0013"`, `down_revision = "0012"` — the only place the number is written; the
+   module declares `PLACEHOLDER = "P4-1"` and the tests find it by that, and read the head from
+   the script directory). It was `0012` on this branch until release 1.4.2 took `0012` (secrets
+   at rest); renumbered to `0013` when `main` (1.4.2) was merged in.
+2. **Who uses a connection** (`used_by`, delete `409`, `test_required`): the assistant counts as
+   a consumer of the connection it names, or of the default when `connection_id` is null **and**
+   the assistant is ON or has a model configured. Otherwise a fresh install that never set up the
+   assistant could never delete its only connection.
+3. **Set as default** (coordinator decision): while an ON consumer uses the default
+   implicitly (`connection_id: null`), `POST …/{id}/default` needs `{"test_id"}` of a
+   successful Test of that connection's current values by the same admin (`422 test_required`,
+   `details: [{"connection_id", "used_by": ["assistant"]}]` otherwise) — the "configure first,
+   the switch unlocks after a successful Test" rule. With the assistant OFF, or with an
+   explicit `connection_id`, no test is needed. The test_id is consumed.
+4. **1.4.x helpers kept.** `netmon.assistant.config.merge` / `field_errors` / `required_errors` /
+   `connection_hash` keep their 1.4.x meaning (they are the "1.4.x reader" of the rollback tests);
+   the 4-0a assistant uses `merge_settings`, `settings_field_errors`, `settings_required_errors`,
+   `assistant_hash`. The 1.4.x request fields stay *declared* in the schema; the endpoints take
+   them out before validation and answer `422 validation_error`, `loc ["body", "<field>"]`,
+   "moved to Settings → AWS" (also for `POST /api/assistant/test` and `/models`).
+5. **Mirroring triggers.** `connections.sync_legacy` runs in the same transaction after every
+   connection write (create, patch, certificate, CSR, copy, set default) **and** after
+   `PUT /api/assistant/settings`, so moving the assistant back to "Default" / `direct` resumes the
+   mirror at once.
+6. **Test result.** `TestResult` additionally carries `identity` / `hop_identity`
+   (`{account, arn, user_id}` of the two `GetCallerIdentity` calls, no secrets). The
+   `sts_unreachable` case is an `identity` step with `ok: true`, the warning in `detail`, the
+   `vpc_endpoint_or_proxy` hint and `warnings: ["sts_unreachable"]`. An unsaved form may omit
+   `name`. `RegionDisabledException` already fails `GetCallerIdentity`, so with a hop the run
+   ends at `identity` (`aws_assume_role_invalid`, hint `sts_region`).
+7. **Additive hint** `model_access` on the assistant's `converse` step (`bedrock_model_access`):
+   "Enable access to this model in the Bedrock console of {region} … for the account {account}".
+   Roles Anywhere answers naming a missing resource / an invalid ARN map to `ra_profile_role` +
+   `role_arn_invalid`.
+8. **Save-time host check** (coordinator decision: lenient and non-blocking). The syntax
+   check of endpoint overrides and the proxy URL (`netmon.aws.endpoints.endpoint_error` /
+   `proxy_error`) does no DNS lookup: it refuses IP literals and names that are blocked
+   without DNS (loopback outside test mode, link-local, metadata). The host names are then
+   resolved **off the event loop** (`connections.host_checks`: `asyncio.to_thread`, 3 s cap):
+   a name resolving to a blocked address → `422 validation_error` (`loc` the field); a name
+   that does **not resolve right now** (a VPC endpoint name only the VPC resolver knows, a DNS
+   outage) is accepted and reported as the connection warning `endpoint_unresolved` with
+   `unresolved_hosts` (re-checked on every read). The 1.4.1 connect-time egress guard stays
+   the enforcement. The assistant's own Bedrock / KB URLs keep the 1.4.x lookup.
+9. **Warnings moved.** `access_key_old`, `temporary_credentials`, `arn_accounts_differ`,
+   `cert_expiring`, `key_file_mode`, `cn_not_source_identity_safe` (and the new
+   `endpoint_unresolved`, `vpce_via_proxy`) are connection warnings
+   (`AwsConnection.warnings`); the assistant settings keep the Bedrock ones.
+10. **Mock.** The STS mock is `tests/sim/aws/mock_sts.py`, served at `POST /` of the shared mock
+    app; its trust model is set with `POST /_sts/roles` or `MockBedrock.sts_config(...)`; the
+    Roles Anywhere mock now names the session like AWS (`…:assumed-role/<role>/<hex serial>`,
+    source identity per fact 3) and accepts `profile_roles` (`{profile ARN: [role ARNs]}`).
+11. **Test files.** The pytest files are `test_p4_aws_units.py` (pure vectors), `test_p4_aws_chain.py`,
+    `test_p4_aws_api.py` (CRUD, Test per layout and the hint table, egress, certificates),
+    `test_p4_assistant_compat.py` and `test_p4_aws_migration.py` (P4-1 + the mirror / rollback
+    reader) instead of the eight files of § 15.1.11; the coverage is the same.
+
+12. **Frontend (PR 4-0a).** Components in `frontend/src/components/aws/`: `AwsConnectionsCard`
+    (list + *Set as default* dialog + delete with the reason), `AwsConnectionForm` (editor; an
+    optional role hop that is only used for the Test and the rendered policies, never stored),
+    `RolesAnywhereCertificateCard`, `AwsPoliciesPanel`, `AwsAccessBlock`, `AwsTestSteps` (the
+    step list per hop with the hints; the assistant's Test uses it too). Hint texts are
+    translated per `hint.code` (`aws.hint.*`, en + he) with the backend `values` interpolated as
+    left-to-right isolates and listed under the hint; the server text is the fallback for an
+    unknown code. *Set as default* runs the connection Test first (with the assistant's hop)
+    whenever the ON assistant uses the default implicitly, then sends the `test_id` (note 3).
+    The settings-search cards of the editor, the certificate and the policies fall back to the
+    list card while no connection is open. **Not built in 4-0a:** the `ConfigureFirstForm`
+    extraction (§ 15.1.10) waits for its second user (PR 4d), the assistant keeps its own
+    configure-first form; the E2E "upgrade fixture" (a 1.4.x database) is covered by the
+    migration tests (`test_p4_aws_migration.py`) instead of spec 90.
+13. **With 1.4.2 (secrets at rest).** `netmon secrets rekey` (`netmon.services.rekey`)
+    re-encrypts `aws_connections.settings` (`secret_access_key_enc`, `session_token_enc`,
+    `ra_key_enc`, `ra_csr_key_enc`; AAD `<aad_scope>.<field>`) in the same transaction as
+    everything else; a value stored verbatim in two places (the "Default" connection and its
+    legacy mirror in `assistant`) gets the same new ciphertext, so the mirror stays verbatim.
+    The table is skipped on a database at `0012`. The 1.4.2 startup synchronisation and the
+    `netmon secrets` commands run at `0012` **or any later revision this release knows**
+    (`netmon.db.migrate.revision_at_or_after`), not only at `0012`; an unmigrated / older
+    database or one migrated by a newer release is still left alone (the CLI says which).
+    The connection secrets were never plaintext, so `transform_all` / `remove-plaintext` do not
+    touch them.
+
+#### 15.1.17 [1.10.0] Endpoint change re-entry (`netmon.aws.reentry`)
+<a id="aws-1-10-reentry"></a>
+
+1.9's owner rule — stored credentials are never sent to an endpoint URL they were not saved with unless they are
+entered again in the same request (`422 credentials_required_for_endpoint_change`, field names only, never values)
+— applies to the AWS connections at two levels:
+
+- **Connection** (`PATCH /api/aws/connections/{id}`; `POST /api/aws/connections/test` with `connection_id` and an
+  unsaved `connection`): an endpoint override (`override:<service>:<region>`) or the custom proxy URL is added or
+  changed (lower case, no trailing slash; removing one is free), **or** the auth mode changes so that stored material
+  the old mode did not use is used again while any endpoint is configured (the connection's own, or one of a
+  consumer that resolves to it). Material per mode: `access_key` → `secret_access_key`, `session_token` (entered or
+  cleared in the request); `roles_anywhere` → `certificate` (its private key in `certificate_private_key`, below, or
+  delete, save, upload again), `csr` (delete, save, generate again) — host certificate files are not stored
+  material. `POST …/cert/copy` is not a re-entry: refused (same code) when the
+  target or its consumer uses an endpoint / proxy the source was not saved with.
+- **Consumer** (the assistant: `endpoint_url`, `control_endpoint_url` on `PUT /api/assistant/settings`,
+  `POST /api/assistant/test`, `POST /api/assistant/models`; the Knowledge Base `endpoint_url` on
+  `PUT /api/assistant/knowledge` and its test; `connection_id`; `POST /api/aws/connections/{id}/default` while the
+  assistant uses the default implicitly): an endpoint is added or changed, or the assistant moves onto material its
+  endpoints were not saved with. The assistant owns no secret, so the request carries `secret_access_key` /
+  `session_token` as **confirmation inputs** (never stored) and they must **equal** the connection's stored values
+  (constant-time compare). A move onto another connection is free when its material is the same (same secret, same
+  key — e.g. a certificate copied between connections, layout A → B of § 15.1.9). An uploaded certificate is
+  confirmed with its private key (below); a CSR: delete it on *Settings → AWS*, save, generate again (as 1.9's
+  rule).
+- **Proof of possession** (owner decision, 1.10.0): for an uploaded certificate (`ra_key_enc`) the request may carry
+  the certificate's private key, `certificate_private_key` (PEM, PKCS#8 or PKCS#1 / SEC1, ≤ 16384 characters; in
+  the PATCH body, the draft `connection` of a test, the assistant / Knowledge Base bodies and the default switch).
+  `reentry.key_proven` parses it (`certs.load_key`, no password) and compares the canonical PKCS#8 DER with the
+  decrypted stored key (`hmac.compare_digest`); an encrypted, unreadable or other key is no match. It satisfies
+  `certificate` at both levels (connection: `reentry.proven` → `connection_required(proved=…)`; consumer:
+  `consumer_required`). It replaces delete-and-upload-again (an ON assistant moves onto a Roles Anywhere connection
+  in one step: Test and Save each carry the key) and is never stored, logged, returned, audited or put in events /
+  error details. A CSR key (`ra_csr_key_enc`), and the key of a certificate issued for a CSR, never left the server:
+  nobody can prove them, so the CSR rule stays (delete, save, new CSR). `settings.ra_key_source` records the key's
+  origin (`"upload"` on an upload with the key, `"csr"` on the certificate for the pending CSR, copied with a
+  certificate copy, cleared with the certificate; no migration, null = unknown on older rows; not a secret, so the
+  rekey is unaffected); the view shows it as `certificate_key_source`, and `reentry.details(view=…)` gives a
+  `"csr"` certificate the delete-and-new-CSR message without the key offer. The UI (`ReentryFields` /
+  `PrivateKeyInput`) takes a key file or pasted PEM, masked, and keeps it only until the request that carries it
+  settles; it offers the key unless the source is `"csr"`.
+- `default_chain` (nothing stored) is never blocked; it is audited (hosts only, `scheme://host[:port]`): an override
+  / proxy change of a `default_chain` connection, or a switch into `default_chain` with endpoints configured (the
+  consumer's endpoints included) → `aws_connection.endpoint_override_change`; a connection Test of a
+  `default_chain` connection with overrides / a custom proxy → `aws_connection.endpoint_probe` (committed before the
+  probe). The assistant keeps 1.9's `assistant.endpoint_override_change` / `assistant.endpoint_probe` for its own
+  endpoints, with the auth mode of the connection it uses.
+
+#### 15.1.18 [1.10.0] Read-only toward AWS
+<a id="aws-1-10-readonly"></a>
+
+NetworkMonitor never creates or changes anything in AWS. Every client built by `netmon.aws.transport.make_client`
+carries a request hook that refuses — before anything is sent — any request that is not on the read allowlist
+(`transport.classify`):
+
+| Protocol | Allowed |
+|---|---|
+| any | `GET`, `HEAD` |
+| Query (`application/x-www-form-urlencoded`, `Action=`) | `Describe*`, `List*`, `Get*` (e.g. `sts:GetCallerIdentity`), `sts:AssumeRole` |
+| JSON (`X-Amz-Target: <Service>.<Operation>`) | `Describe*`, `List*`, `Get*`, `logs:FilterLogEvents` |
+| REST `POST` | only the fixed read paths in use: `/sessions` (Roles Anywhere `CreateSession`, temporary credentials), `/model/{id}/converse`, `/converse-stream`, `/invoke`, `/invoke-with-response-stream` (Bedrock inference), `/knowledgebases/{id}/retrieve` (Knowledge Base search) |
+
+A refusal raises `transport.ReadOnlyViolation` → error `aws_write_refused` (500, never sent). The instance-metadata
+client (IMDSv2 token `PUT`) is not an AWS API client and is unaffected. Part 2 (flow logs) adds no write: it reads
+S3 (`ListObjectsV2`, `GetObject`), CloudWatch Logs (`FilterLogEvents`) and `ec2:DescribeFlowLogs`, and its clients
+carry an exact operation allowlist on top of this rule (§ 15.2.4).
+
+#### 15.1.19 [1.10.0] Assistant tool `list_aws_connections`
+<a id="aws-1-10-tool"></a>
+
+The assistant's AWS access in 1.10.0 is (a) its Bedrock / Knowledge Base credentials through a shared connection
+(§ 15.1.1 – § 15.1.9) and (b) one read-only tool in the 1.9 registry (`netmon.assistant.tools_aws`, appended to
+`tools.ORDER`): `list_aws_connections` `{}` → ≤ 50 rows `id, name, is_default, auth_mode, region, proxy_mode,
+endpoint_overrides [{service, region, host}], used_by [{kind, access_mode}], last_test {ok, at, error_code,
+account}, certificate {subject_cn, not_after}, chains [{consumer, state, error_code}]`. Offered while `assistant` is
+ON; answers `feature_disabled` for a non-admin (the connections are admin configuration). Never a secret, a key, a
+certificate body, an access key id, an ExternalId or a full URL; it calls nothing in AWS (database + in-memory chain
+status only).
+
+#### 15.1.20 [1.10.0] Deviations from phase4-0a
+<a id="aws-1-10-deviations"></a>
+
+1. **Migration** `0013_phase4_aws_connections` (on 1.4.2's `0012`) → `0043_aws_connections` (`down_revision`
+   `0042`, 1.9.0's head). `LINEAGE_MARKERS` gains `("aws_connections", "aws_connections", None)`: a phase4-0a test
+   database stamped `0013` (this chain's `0013` is `premium`) is refused unchanged.
+2. **Revision gate** of phase4-0a (`AT_REST_REVISION`, `revision_at_or_after`, `cli._revision_error`) not ported:
+   1.9.0 already has the equivalent `revision_reaches` / `migration_head`; `test_p4_revision_gate.py` dropped, and
+   phase4-0a's "1.4.2 image on a phase-4 database" test (`test_142_script_directory_starts_on_phase4_head`) is
+   covered by 1.9's own newer-revision start test.
+3. **Endpoint re-entry** (§ 15.1.17) added on connections, the assistant's endpoints, the default switch and the
+   certificate copy (phase4-0a predates 1.9's rule and moved the authentication away from where 1.9 checks it).
+   `secret_access_key` / `session_token` in an assistant body are confirmation inputs, no longer "moved to
+   Settings → AWS"; `DefaultIn` gains the same two inputs. An uploaded certificate is confirmed by
+   `certificate_private_key` (proof of possession, owner decision; § 15.1.17). 1.9's `test_3b_reentry.py` is replaced by
+   `test_aws_reentry.py`; `assistant.config.reentry_required` / `kb_reentry_required` / `stored_credentials` are
+   removed (the rule lives in `netmon.aws.reentry`).
+4. **`default_chain` audit** (1.9 owner decision 6) extended to connections (`aws_connection.endpoint_override_change`,
+   `aws_connection.endpoint_probe`).
+5. **Read-only allowlist** in the transport (§ 15.1.18), new error `aws_write_refused`.
+6. **Expected IAM policies**: `GET /api/aws/connections/{id}/policies?role_arn=&external_id=` →
+   `POST /api/aws/connections/{id}/policies` with `{"role_arn", "external_id"}` in the body (the ExternalId never in a
+   URL or an access log); the GET answers 405.
+7. **Set as default**: the `422 test_required` while the assistant uses the default implicitly says so
+   (message "The assistant uses the default AWS connection: …", `details[0].reason = "implicit_default"` next to
+   `used_by: ["assistant"]`).
+8. **Assistant tool** `list_aws_connections` added (§ 15.1.19); phase4-0a had no AWS tool.
+9. **Secrets at rest**: the connection secrets use the same `secret.key` AES-GCM (`netmon.services.crypto`) as the
+   1.9 assistant secrets (AAD `<aad_scope>.<field>`, so the 1.9 ciphertexts move verbatim), not the
+   `netmon.services.secretbox` `_enc` envelope; `netmon secrets rekey` (`services/rekey.py`) re-seals every
+   `aws_connections` secret column (`secret_access_key_enc`, `session_token_enc`, `ra_key_enc`, `ra_csr_key_enc`)
+   in the same transaction as everything else (tested).
+10. **No feature toggle and no settings key** (as phase4-0a: a connection is configuration); nothing added to the
+    infra-off golden lists.
+11. **Test fixtures**: the QA leaf CN is `netmonitor.example.net` and the issuing CA `QA Example Issuing CA`
+    (`tests/sim/bedrock/pki.py`, as phase4-0a); `tests/sim/aws/mock_sts.py` is new. The assistant's Bedrock
+    endpoints are saved before a connection holds material in the API tests (the order the re-entry rule needs).
+12. Organisation names in ported text and code replaced with example names (as 1.9.0 did).
+
+### 15.2 VPC Flow Logs — 1.10.0 part 2 [4]
+<a id="aws-flowlogs-1-10"></a>
+
+Feature **`aws_flow_logs`**, **OFF by default**. NetworkMonitor reads Amazon VPC Flow Logs from where AWS already
+delivers them (an S3 bucket or a CloudWatch Logs log group) through a shared AWS connection (§ 15.1) and shows them
+in the **existing Flows views** (top talkers, applications / ports, conversations, interface series) with cloud
+filters (account, region, VPC, subnet, ENI, ACCEPT / REJECT). Source: the phase-4 plan (`origin/phase4-0a`,
+architecture § 15.2.1, 15.2.2, 15.2.4.*, 15.2.5 level 3, 15.2.6, 15.2.10; data-model `aws_flowlog_*`,
+`flow_exporters` P4-3; api.md "[4] VPC Flow Logs"), trimmed to the owner-approved 1.10.0 scope; every change against
+that plan is listed in § 15.2.17. The phase4-0a branch has **no flow-log code** (only the plan), so everything here
+is new code. The AWS **inventory** (feature `aws_inventory`, cloud map level 1) is the infrastructure line's part of
+1.10.0 (`docs/dev/aws-inventory-1.10.md` on `aws-infra`); flow logs use it only through the lookup interface
+`netmon.cloud.lookup` (§ 15.2.10) and work fully without it.
+
+API: [api.md § 1.10.0 part 2](api.md#aws-flowlogs-1-10). Data model: [data-model.md § 1.10.0 part 2](data-model.md#aws-flowlogs-1-10).
+**[1.10.0 search]** Record store, search and requests vs replies (owner scope rev 8): § 15.2.21–15.2.33.
+
+#### 15.2.1 Scope and decisions
+- **Read-only toward AWS.** Only `s3:ListBucket` (ListObjectsV2), `s3:GetObject`, `logs:FilterLogEvents`,
+  `ec2:DescribeFlowLogs` (optional) and the credential calls of § 15.1 (`sts:GetCallerIdentity`, `sts:AssumeRole`,
+  Roles Anywhere `CreateSession`). The flow-log clients carry an **exact operation allowlist** on top of § 15.1.18
+  (§ 15.2.4). NetworkMonitor never creates or changes a flow log, a bucket, a log group or a policy; the setup guide
+  gives the admin the console / CLI steps.
+- **Sources:** S3 (text, gzip; plain or Hive-compatible prefixes; daily or hourly partitions) and CloudWatch Logs
+  (one log group per source, optional stream-name prefix). Each source uses one shared AWS connection (`null` = the
+  default connection) and one optional consumer hop (`direct` / `assume_role` with ExternalId / `ra_role`, the
+  shape of § 15.1.1), and one region (the bucket's / log group's region).
+- **Record formats:** AWS default (version 2) and custom formats with any version 2–5 field (unknown field names are
+  accepted and ignored). Field list: per S3 object from its header line; for CloudWatch Logs from `DescribeFlowLogs`
+  when permitted, else the admin's field list, else the default format. Flow-log levels VPC / subnet / ENI (the
+  flow log's resource) are all supported; the level is informational and helps resolve the VPC (§ 15.2.9).
+- **Reuse of the phase-3 flow store.** Records become 1-minute aggregates in the existing `flow_if_1m`,
+  `flow_app_1m`, `flow_host_1m`, `flow_conv_1m` tables (and their hourly objects, § 13.3.6) with a **cloud exporter
+  per (VPC, action)** and an **ENI as the interface**; the existing query layer and Flows page serve them. New
+  tables hold only configuration, cursors and the ENI ↔ interface map (§ 15.2.9 justifies each). No new time-series
+  table. (**[1.10.0 search]** the opt-in record store `aws_flow_records` is the one exception, § 15.2.21.)
+- **Exactly once** per record across restarts: S3 by an object register written in the same transaction as the
+  aggregates; CloudWatch Logs by an ingestion-time cursor with an overlap window and an event-id tail (§ 15.2.7).
+- **Flow-only mode** (phase-4 § 15.2.5 level 3) is the normal mode when `aws_inventory` is OFF or the role has no
+  `Describe*` permission: grouping by the ids the records carry (ENI, VPC, subnet when present) and by CIDR blocks.
+  Names come from the infra lookup when it is available, ids otherwise; a query never waits on it.
+- **Every limit is a setting** with a reason; hitting one is counted and shown (§ 15.2.11). Nothing is dropped
+  silently.
+- **No secrets of its own.** The connection holds them; no secret, signed URL or AWS error message text is stored,
+  logged, put in events, audit rows, exports or responses (AWS error *codes* only, as the inventory rule). The
+  source's ExternalId (not a secret, § 15.1) is stored with its access and shown to admins only (the source API is
+  admin-only; the form edits it), never logged, put in events, audit rows (`external_id_set`) or exports.
+- Runs in the single server process as one asyncio component (`rt.features.register`), parsing in worker threads; it
+  never blocks the poller, the UDP flow collector or the event loop.
+
+#### 15.2.2 Components
+New package **`backend/netmon/aws/flowlogs/`** (the `netmon.cloud` package belongs to the inventory line; flow logs
+are an AWS consumer like the assistant).
+
+| Module | Pure | Responsibility |
+|---|---|---|
+| `flowlogs/fields.py` | yes | Field table (versions 2–5: name, version, type), `DEFAULT_V2`, `normalize_field_name`, `parse_log_format("${version} ${vpc-id} …")`, `required_missing(fields)` |
+| `flowlogs/parse.py` | yes | `parse_header(line)`, `parse_line(fields, line) -> RawRecord \| ParseIssue` (str.split, int / IP parsing, no regex), `log-status` handling |
+| `flowlogs/layout.py` | yes | S3 key grammar: `partition_prefixes(source, now, lookback)`, `parse_key(key) -> KeyInfo(account, region, flow_log_id, key_time, hive, hourly)`, layout detection from a delimiter listing, `synthetic_start_after(...)` |
+| `flowlogs/normalize.py` | yes | `resolve_vpc`, `direction`, `learn_addresses`, `count_once`, `spread_minutes`, `to_flow_records(batch, ctx) -> {exporter_key: {minute: [FlowRecord]}} + counters` (§ 15.2.9) |
+| `flowlogs/cursor.py` | yes | CloudWatch Logs cursor algebra: `plan_poll`, `accept(event, cursor, tail)`, `next_cursor`, `prune_tail` (§ 15.2.6), vectors in data-model |
+| `flowlogs/s3api.py` | — | `ListObjectsV2` (pagination, Delimiter, StartAfter, `x-amz-expected-bucket-owner`), `GetObject` streamed (Range for the Test), SigV4 service `s3` (single-encoded path, `x-amz-content-sha256`), virtual-hosted or path style (§ 15.2.4), XML via `aws.awsxml` |
+| `flowlogs/logsapi.py` | — | `FilterLogEvents` (JSON 1.1, `Logs_20140328.FilterLogEvents`), pagination with page cap |
+| `flowlogs/ec2api.py` | — | `DescribeFlowLogs` (EC2 Query `2016-11-15`, NextToken, page cap) → `FlowLogInfo` |
+| `flowlogs/sources.py` | — | CRUD helpers, validation (patterns of data-model), `used_by` rows for connections, `source_hash` (test binding) |
+| `flowlogs/s3reader.py` | — | One S3 poll: partitions → listing → register diff → read (streamed gunzip in a thread) → batch commit |
+| `flowlogs/cwlreader.py` | — | One CloudWatch Logs poll: slices → FilterLogEvents → accept → batch commit |
+| `flowlogs/commit.py` | — | The batch transaction: exporters / interfaces, aggregates (phase-3 `storage.write_flushes`), register rows or cursor + tail, stats, dirty hours (§ 15.2.7) |
+| `flowlogs/service.py` | — | `FlowLogCollector` component (features `("aws_flow_logs",)`): one task per enabled source, global token bucket and read semaphore, maintenance (register / tail pruning, dirty-hour refresh, health events), `status()` |
+| `flowlogs/testsrc.py` | — | The source Test (§ 15.2.12) on top of `aws.testconn.run_chain` |
+| `flowlogs/policies.py` | yes | Expected IAM policy JSON per source (§ 15.2.13) |
+| `flowlogs/settings.py` | — | `DEFAULTS` of the `aws_flowlogs_*` keys, validation, `after_put` |
+| `flowlogs/query.py` | — | Cloud scope of the flows query layer: scope → exporter ids / if-index sets, breakdowns, CIDR grouping, names through the lookup (§ 15.2.10) |
+| `flowlogs/names.py` | — | `lookup_for(rt) -> Lookup` (infra `netmon.cloud.lookup`; `NullLookup` when `aws_inventory` is OFF or the module is absent), time-boxed batch helpers |
+| `api/aws_flowlogs.py` | — | Router of api.md § 1.10.0 part 2 (admin, session only, `/api/aws/flowlogs/*`) |
+| `api/flows.py` (changed) | — | `scope=cloud` and the cloud filters on the existing endpoints; `/api/flows/cloud/*` |
+
+Changed phase-3 / 1.10 part-1 code (small, backward compatible):
+- `flows/records.py`: `FlowRecord` gains slot `flows` (default 1); `flows/aggregate.py` adds `r.flows` instead of 1
+  (so a record spread over several minutes counts as one flow, § 15.2.9).
+- `flows/storage.py`: `write_batch` split into `write_flushes(session, batch)` (no commit; caller's transaction) and
+  the existing wrapper; new `rollup_hours(rt, hours)` (fallback) and `refresh_hours(rt, hours)` (TimescaleDB
+  `CALL refresh_continuous_aggregate` per contiguous range, outside a transaction); the rows of each table are sorted
+  by key before the `unnest` insert (two writers on one cloud exporter never deadlock on row order).
+- `flows/service.py`, `flows/query.py`: every query that loads, attributes or lists exporters by address filters
+  `kind = 'device'`; the 256-exporter cap counts device exporters only.
+- `aws/endpoints.py`: `SERVICES` gains `s3`, `logs`, `ec2` (endpoint overrides, e.g. interface VPC endpoints).
+- `aws/transport.py`: `make_client(cfg, operations=None)` — an optional exact operation allowlist (§ 15.2.4).
+- `aws/connections.py`: `used_by` also lists flow-log sources (`kind: "flowlog_source"`); an **enabled** source is an
+  ON consumer for the `test_required` rule and for the hops a connection Test runs.
+- `services/testids.py`: kind `aws_flowlog_source`.
+- `services/features.py`: `aws_flow_logs` appended to `FEATURES` (network line); no `FEATURE_REQUIRES` entry (it
+  does not need `flows`).
+- `services/preferences.py`: key `flows_cloud` (§ 15.2.15).
+
+#### 15.2.3 Source matrix
+
+| Dimension | 1.10.0 options | Default / detection |
+|---|---|---|
+| Destination | `s3` · `cwl` | — (chosen in the form, or prefilled from Discover) |
+| Connection / hop | any connection (`null` = default); access `direct` · `assume_role` (+ ExternalId) · `ra_role` | default connection, `direct` |
+| Region | the bucket's / log group's region | the connection's region |
+| Bucket owner (S3) | 12-digit account id, always sent as `x-amz-expected-bucket-owner` | from Discover, else typed (required) |
+| S3 prefix | the part **before** `AWSLogs/` (may be empty) | from the flow log's destination ARN (Discover) |
+| S3 layout | `plain` · `hive` · `auto`; daily or hourly partitions (`hourly`: `auto` · `true` · `false`) | `auto`: detected by the Test / first poll from a delimiter listing |
+| Log accounts / regions in the bucket (S3) | lists of account ids / regions under `AWSLogs/` (empty = every one found) | empty |
+| Flow-log ids (S3) | list (empty = all found under the prefix) | empty |
+| Log group (CWL) | name (`/aws/vpc/flowlogs`) or ARN | from Discover |
+| Stream prefix (CWL) | optional (`eni-0abc`) | none |
+| Record format | header (S3) · `DescribeFlowLogs` `LogFormat` · admin field list · AWS default v2 | § 15.2.8 |
+| Lookback | `lookback_h` per source | 6 h (§ 15.2.5) |
+| Files | text, gzip (`.log.gz`) | Parquet objects are **counted and skipped** (`unsupported_format`, out of scope) |
+
+Not in 1.10.0 (the form does not offer them; Discover lists them as `supported: false` with the reason): Transit
+Gateway flow logs, Parquet files, delivery to Amazon Data Firehose, a Firehose-to-S3 "generic" layout.
+
+#### 15.2.4 Credentials, transport and the read-only allowlist
+- Credentials: `rt.aws_creds.chain(f"flowlog:{source_id}", view(connection), access)` — the § 15.1.5 cache, one
+  chain per source (hops cached per `chain_key`; sources with the same connection and access share the base). The
+  session name of a hop is `netmon-flowlog` (+ node suffix, `sts.session_name`).
+- Endpoints: `endpoints.endpoint(service, region, overrides)` for `s3`, `logs`, `ec2`. S3 addressing:
+  **virtual-hosted** (`https://<bucket>.s3.<region>.amazonaws.com/<key>`) unless the bucket name contains a dot or
+  an `s3` endpoint override is configured → **path style** (`https://<host>/<bucket>/<key>`, as interface VPC
+  endpoints accept). Bucket, prefix and keys come from validated tokens / the listing (keys are URL-encoded per
+  segment, never parsed as URLs); no URL is ever taken from AWS data.
+- **A stale keep-alive connection is retried once.** When a pooled connection was closed by the server or a
+  middlebox at the moment it is reused, so the request got no response at all (`RemoteProtocolError` "Server
+  disconnected without sending a response", or a `ReadError` before the headers), `AwsCaller` builds the request
+  again (signed afresh, credentials read again) and sends it once more on a new connection, through the shared
+  `transport.send_retrying_stale`; any other error, or a second failure, is the poll's error as before. Every send
+  counts in the caller's request counter. Every flow-log operation below is a read, so a repeat is harmless; what
+  counts as a read is the operation allowlist, never the HTTP method (EC2 and STS reads are POSTs). [1.10.0] Found by an e2e loop: a 5 s idle
+  close on the server side met httpx's 5 s keep-alive expiry, and a poll ended as `aws_network` without reaching
+  the server (S3, proxies, NAT and VPC endpoints close idle connections the same way).
+- **Exact operation allowlist.** Every flow-log client is built with
+  `transport.make_client(cfg, operations=FLOWLOG_OPERATIONS)`; its request hook first applies the § 15.1.18 class
+  check, then identifies the operation and refuses anything not listed with `aws_write_refused` (nothing sent):
+
+| Service | Operation | How the hook recognises it |
+|---|---|---|
+| `s3` | `ListObjectsV2` | `GET` on the bucket root with query `list-type=2` and only the keys `prefix`, `delimiter`, `start-after`, `continuation-token`, `max-keys`, `encoding-type` |
+| `s3` | `GetObject` | `GET` on an object path with no query string (a `Range` header is allowed) |
+| `logs` | `FilterLogEvents` | `POST /`, `X-Amz-Target: Logs_20140328.FilterLogEvents` |
+| `ec2` | `DescribeFlowLogs` | Query `Action=DescribeFlowLogs` |
+| `sts` | `GetCallerIdentity`, `AssumeRole` | Query `Action=` (unchanged § 15.1) |
+| `rolesanywhere` | `CreateSession` | `POST /sessions` (unchanged § 15.1) |
+
+  So an S3 `GET ?acl`, `?policy`, `?versions`, `HEAD`, any `PUT` / `DELETE` / `POST`, `logs:GetLogEvents` or any
+  other `Describe*` from these clients is refused even though § 15.1.18's class rule would allow a read. The
+  assistant's clients keep the § 15.1.18 rule unchanged.
+- SigV4: service `s3` with a **single-encoded** canonical path and `x-amz-content-sha256: e3b0…b855` (empty body);
+  `logs`, `ec2` as the other services. `x-amz-expected-bucket-owner` is a signed header on every S3 request.
+- Timeouts: connect 10 s; a `GetObject` body is read with an idle timeout of 30 s (the transport constants).
+
+#### 15.2.5 S3 reader: layout, listing, register
+- **Key layout** (AWS documentation, checked 2026-12):
+  - plain: `<prefix>AWSLogs/<account>/vpcflowlogs/<region>/<yyyy>/<mm>/<dd>/[<hh>/]<file>`;
+  - Hive-compatible: `<prefix>AWSLogs/aws-account-id=<account>/aws-service=vpcflowlogs/aws-region=<region>/year=<yyyy>/month=<mm>/day=<dd>/[hour=<hh>/]<file>`;
+  - file: `<account>_vpcflowlogs_<region>_<flow-log-id>_<yyyymmdd>T<hhmm>Z_<hash>.log.gz` (Parquet: `.log.parquet`).
+  `parse_key` reads account, region, flow-log id and **key time** from the file name; a key that does not match is
+  counted `foreign_keys` (shown, never read).
+- **Partitions** of one poll: for every (log account, log region) in scope, every day (or hour, when hourly) whose
+  interval overlaps `[now − lookback_h, now]`. Log accounts / regions left empty are discovered by delimiter listings
+  of `<prefix>AWSLogs/` and the account level, at the first poll and then every `aws_flowlogs_discovery_min`
+  (default 60); found values are kept in `detected` (≤ `aws_flowlogs_max_partitions` partitions per poll; more →
+  the oldest are skipped this poll and counted `deferred_partitions`).
+- **Listing.** Keys inside a partition sort by flow-log id before time, so no "last key" cursor is correct across
+  flow logs. Per partition:
+  1. **full listing** (`ListObjectsV2` with `Prefix` = the partition) when the partition is new to this process, at
+     every discovery interval, and whenever the previous full listing needed ≤ `aws_flowlogs_full_list_pages`
+     (default 5) pages;
+  2. otherwise **per flow-log id**: `StartAfter` = the synthetic key `<partition><account>_vpcflowlogs_<region>_<id>_<T−15 min>`
+     where T is the newest key time registered for that id, reading until the keys leave that id.
+  Both stop at `aws_flowlogs_max_list_pages` pages per source and poll; the rest is listed at the next poll
+  (`deferred_pages`). Correctness never depends on the listing strategy: the register decides what is new; the
+  periodic full listing finds objects delivered late with an older key time.
+- **Register** `aws_flowlog_objects` (source, key) with ETag, size, key time, state (`done`, `failed`, `skipped`),
+  reason, records, attempts. A listed key is **new** when it has no register row (or a `failed` row with
+  `attempts < aws_flowlogs_retry_failed` whose `retry_at` passed). New keys are classified before reading:
+  key time older than `now − lookback_h` → registered `skipped` / `too_old` (counted `skipped_old`); `.parquet` →
+  `skipped` / `unsupported_format`; size over `aws_flowlogs_max_object_mb` → `failed` / `too_large` (no retry);
+  flow-log id or log account outside the scope lists → not registered, not counted (out of scope by choice).
+  The rest are read **oldest key time first**.
+- **Reading:** `GetObject` streamed; gunzip in a worker thread in 1 MiB chunks, line by line, never the whole object
+  in memory, decompressed output capped by `aws_flowlogs_max_decompressed_mb` (`too_large`: the object's records are
+  discarded and it is registered `failed`). The first line is the header (§ 15.2.8). ≤ `aws_flowlogs_max_concurrent_reads`
+  objects in flight over all sources, at most half of them (at least 1) for one source, so one busy source cannot
+  starve the others.
+- **Batches:** objects are aggregated into one batch until `aws_flowlogs_batch_records` records or
+  `aws_flowlogs_batch_objects` objects, then committed (§ 15.2.7). An object is added to the batch only when it was
+  read completely; a read error discards that object's records (registered `failed`, `attempts + 1`, `retry_at` =
+  now + 5 min × attempts), the rest of the batch proceeds.
+- **ETag changed** after an object was `done` (AWS never rewrites flow-log objects; a re-upload by someone else):
+  counted `changed_after_read` and shown; **not** read again (it would count its records twice).
+- **Register retention:** a row is deleted when its key time is older than `now − lookback_h − 48 h`. A key is listed
+  only while its partition overlaps the lookback window (key time > `now − lookback_h − 24 h` for a daily partition),
+  so a deleted row's key can never be listed again: no object is read twice and no `skipped` is counted twice.
+- **Late delivery:** objects appearing within the lookback are read whenever they appear. An object delivered more
+  than `lookback_h` after its key time is registered `skipped` / `too_old` and counted. One delivered after its
+  partition left the window (≥ `lookback_h` + 1 day late) is never listed — far beyond AWS's documented delivery
+  delays (minutes); the Test and the status show the newest object age so a stalled delivery is visible.
+
+#### 15.2.6 CloudWatch Logs reader: cursor
+Flow-log events reach CloudWatch Logs minutes after their capture window, and `FilterLogEvents` selects by **event
+time** (`startTime` / `endTime`), while each returned event also carries its **ingestion time** and a unique
+`eventId`. The cursor partitions events by ingestion time, so every event is accepted by exactly one poll; the read
+window by event time is wide enough (the overlap) to see late events; a tail of event ids covers the short
+visibility delay at the ingestion boundary.
+
+- Cursor per source (it is for the source's one log group; changing the log group or stream prefix resets it):
+  `{"log_group", "stream_prefix", "c_prev": ms, "c_cur": ms | null, "scan_from": ms | null}` in
+  `aws_flowlog_sources.cursor`; tail rows `aws_flowlog_cwl_tail (source_id, event_hash, ingestion_ms)`.
+- **Poll k** (pure `cursor.plan_poll`): `c_cur = now − cwl_safety_s` (fixed for the poll, persisted with
+  `scan_from = c_prev − cwl_overlap_s` before the first slice); then event-time slices
+  `[scan_from, scan_from + cwl_slice_s)` up to `c_cur`, each read completely (`FilterLogEvents`, `nextToken`, ≤
+  10 000 events per page, `logStreamNamePrefix` when set; events outside the slice are ignored client-side).
+- **Accept** event e iff `c_prev − cwl_tail_s < e.ingestionTime ≤ c_cur` **and** `hash(e.eventId)` is not in the
+  tail. Accepted events of the slice are parsed and aggregated; ids of accepted events with ingestion time
+  `> c_cur − cwl_tail_s` are added to the tail.
+- **Commit per slice** (one transaction): aggregates + tail rows + `scan_from = slice end`. After the last slice:
+  `c_prev = c_cur`, `c_cur = null`, tail rows with `ingestion_ms ≤ c_prev − cwl_tail_s` deleted (same transaction).
+  A restart mid-poll resumes with the same `c_prev` / `c_cur` from `scan_from`.
+- **First poll** of a source: `c_prev = now − lookback_h` (history inside the lookback is imported).
+- Defaults (settings, § 15.2.11): `cwl_overlap_s` 1200 (flow logs are delivered after the aggregation interval, up
+  to 10 min, plus the delivery delay), `cwl_safety_s` 60, `cwl_tail_s` 300, `cwl_slice_s` 300. Validation:
+  `cwl_tail_s ≥ cwl_safety_s`.
+- **What can still be missed, and how it is shown:** an event whose delivery delay (ingestion − event time) exceeds
+  `cwl_overlap_s` + the poll interval, or one that becomes visible to `FilterLogEvents` more than `cwl_safety_s` +
+  `cwl_tail_s` after its ingestion time. Neither can be counted (the API never returns it to us), so the reader
+  measures what it can: the delivery delay of every accepted event (`delay_p99_s`, `delay_max_s` per poll). When
+  `delay_max_s` exceeds 80 % of `cwl_overlap_s` the source's health becomes `late_risk` (warning, system event,
+  hint: raise `cwl_overlap_s`). Events found in the overlap that the previous poll had not accepted are counted
+  `late_recovered` (normal; proof the overlap works).
+- Cost: each poll re-reads `cwl_overlap_s + poll interval` of event time (≈ 5× the new data at the defaults).
+  `FilterLogEvents` has an account-level request quota shared with other tools: throttling → exponential backoff
+  (1, 2, 4 … 60 s), the cursor does not move; counted `throttled`.
+- CloudWatch Logs Insights is not used (it bills per scanned GB).
+
+#### 15.2.7 Idempotency: the exactly-once argument
+**Invariant:** a record contributes to the flow tables at most once, and every record the reader accepted
+contributes exactly once, whatever the restarts, crashes and retries.
+
+1. **One transaction per batch** (`commit.py`): the aggregate rows (additive `INSERT … ON CONFLICT DO UPDATE` /
+   insert-only conversations, the phase-3 SQL through `storage.write_flushes(session, …)`), the progress marker
+   (S3: the register rows of the batch's objects; CloudWatch Logs: the tail rows and the new `scan_from` / `c_prev`),
+   exporter counters, source stats deltas and dirty hours are written in **one** database transaction. Before the
+   commit nothing is visible; a crash, an error or a rollback leaves no aggregate and no marker, and the same input
+   is read again later. After the commit the marker excludes that input forever. Rows that two sources can share (cloud
+   exporters of one VPC, their minute rows) are written in key order (`ext_key`, then the aggregate keys), so two
+   batch transactions never deadlock; a serialization failure or deadlock is a rollback and a retry of the batch.
+2. **S3:** an object's identity is `(source_id, key)`. It is read only when no register row exists (or a `failed`
+   row, which by construction wrote no aggregate). The commit inserts the register rows with
+   `INSERT … ON CONFLICT (source_id, key) DO NOTHING RETURNING key`; if any row already existed (a concurrent run of
+   the same source — not expected in one process, possible in a misconfigured second server on the same database)
+   the whole transaction is rolled back and those objects are dropped from the batch, which is then retried without
+   them. The source row is also locked `FOR UPDATE` in the commit, so two writers of one source serialise.
+3. **S3 retention** never re-admits a key (§ 15.2.5, register retention). ETag changes are not re-read.
+4. **CloudWatch Logs:** each event has one ingestion time and one event time. It can be accepted only by a poll
+   whose window `(c_prev − tail, c_cur]` contains its ingestion time and only in the slice containing its event
+   time; a second acceptance is prevented by the tail (ids accepted with ingestion time in the band
+   `(c_prev − tail, c_prev]` are exactly the ones a later poll could see again, and they stay in the tail until
+   `c_prev − tail` passes them). Polls advance `c_prev` monotonically; a slice commit advances `scan_from`
+   monotonically within a poll. Event-time slices are disjoint, so a restart resuming at `scan_from` re-reads no
+   committed slice.
+5. **Dimension rows** (cloud exporters, `aws_flow_interfaces`, `aws_flow_addresses`) are created / updated in small
+   transactions **before** the batch; they carry no counts, so creating them twice or creating them for a batch that
+   is later rolled back changes no number (they are upserts).
+6. **Aggregation is deterministic per batch**, but exactly-once does not depend on it: correctness only needs
+   "batch committed ⇔ marker committed".
+7. Per-minute rows of one (exporter, minute) written by several batches add up (the phase-3 upsert); top-N "other"
+   rows are per batch, so a minute can hold more than N rows of a table — sums stay exact (as phase 3 when one
+   exporter-minute is flushed twice).
+
+#### 15.2.8 Record format discovery and parsing
+- **Field list, in order of authority:**
+  - S3: the **header line of each object** (AWS writes it in every text object); `DescribeFlowLogs` `LogFormat` is
+    used only to cross-check (mismatch → warning `format_mismatch` on the source, the header wins).
+  - CloudWatch Logs (events have no header): `DescribeFlowLogs` for the flow logs delivering to the log group
+    (`log-group-name` filter) when the role may call it **and** all of them share one `LogFormat`; else the admin's
+    field list (`fields`); else the AWS default v2 list. Where it came from is stored (`detected.field_source`:
+    `header` | `describe` | `admin` | `default`) and shown.
+- `parse_log_format("${version} ${account-id} …")` → names; `normalize_field_name` lower-cases and maps `_` to `-`.
+- **Fields used** (others are parsed for the count and ignored): v2 `version`, `account-id`, `interface-id`,
+  `srcaddr`, `dstaddr`, `srcport`, `dstport`, `protocol`, `packets`, `bytes`, `start`, `end`, `action`, `log-status`;
+  v3 `vpc-id`, `subnet-id`, `instance-id`, `pkt-srcaddr`, `pkt-dstaddr`; v4 `region`; v5 `flow-direction`. (`type`,
+  `tcp-flags`, `az-id`, `sublocation-*`, `pkt-src-aws-service`, `pkt-dst-aws-service`, `traffic-path` are accepted and
+  not stored in 1.10.0.) **[1.10.0 search]** `tcp-flags` is parsed and kept in the record store (§ 15.2.23).
+- **Required:** `srcaddr`, `dstaddr`, `bytes`, `packets`, and `start` or `end`. A format without them is
+  `format_unusable` (Test step `parse` fails; a poll registers the object `failed` without retry, reason
+  `format_unusable`).
+- **Lines:** `str.split()` (single spaces; any whitespace accepted); a field count ≠ header count → `parse_errors`
+  (counted; the first three per object are logged with source id, key and line number, never the line). `-` =
+  absent. `log-status` `NODATA` → counted `nodata`, skipped; `SKIPDATA` → counted `skipdata` (AWS skipped records
+  during that capture window — shown as "AWS reported skipped records" on the source and in the Flows banner);
+  `OK` or absent → used. A line with `action` `-` and status `OK` is counted `action_unknown` and stored as accepted.
+- Numbers: `bytes`, `packets` non-negative integers (≤ 2^63−1, else `parse_errors`); ports 0–65535; protocol 0–255;
+  addresses through `ipaddress.ip_address` (IPv4 and IPv6); `start` ≤ `end` (else `parse_errors`).
+
+#### 15.2.9 Normalisation into flow records; storage in the phase-3 tables
+**Exporter = (VPC, action).** Each cloud exporter is a `flow_exporters` row of `kind = 'aws_vpc'` with
+`cloud_key = aws:<account>:<region>:<vpc-id>` and `ext_key = <cloud_key>:<accept|reject>`, `state = 'accepted'`,
+`address` NULL, `protocols = {vpc_flow_log}`, `sampling_seen = 1`. REJECT records go to the reject exporter, all
+others to the accept exporter. This puts ACCEPT / REJECT into every existing view (top talkers, applications,
+conversations, series) without a new table or a new column on the phase-3 tables: the action filter selects
+exporter ids. Records whose VPC cannot be resolved go to the source's **unresolved exporters** (`kind =
+'aws_unresolved'`, `cloud_key = awsfl:<source_id>`), shown as "VPC unknown (source <name>)".
+
+**VPC resolution** (pure `resolve_vpc`, first hit): the record's `vpc-id` → the flow log's resource when it is a VPC
+(flow-log id from the S3 key, or the single flow log of the log group, through `DescribeFlowLogs` → `detected.flow_logs`)
+→ `aws_flow_interfaces.vpc_id` of the ENI (filled earlier by the lookup) → `unresolved`. Subnet: `subnet-id` → the
+flow log's resource when it is a subnet → interface row → unknown. Account: `account-id` → the key's account → the
+bucket owner / log group account. Region: `region` → the key's region → the source's region.
+
+**Interface = ENI.** `aws_flow_interfaces (cloud_key, eni_id)` allocates a stable `if_index` per VPC (1…, never
+reused; shared by the accept and reject exporters of the VPC) and keeps `subnet_id`, `instance_id`, `first_seen`,
+`last_seen`. `if_index 0` = no `interface-id` in the record or the per-VPC cap `aws_flowlogs_max_enis_per_vpc`
+reached (counted `eni_limit`). Interface direction follows the switch-port reading of phase 3 (the VPC fabric is the
+"device", the ENI its port): **`in` = sent by the ENI, `out` = received by the ENI**; the UI labels them so for cloud
+exporters.
+
+**Direction of a record** (pure `direction`, captured at ENI X): `flow-direction` (v5) when present; else
+`srcaddr ∈ addresses(X)` → egress, `dstaddr ∈ addresses(X)` → ingress; else unknown (counted `direction_unknown`,
+treated as egress). `addresses(X)` = `aws_flow_addresses` rows of the VPC for X: from the lookup (`resolve_enis`,
+`resolve_ips` scoped to the VPC) and **learned** from the records (pure `learn_addresses`, run over each batch before
+normalising: an address that appears as `srcaddr` or `dstaddr` in ≥ 90 % of ≥ 10 records of X in the batch is X's
+address; at most `aws_flowlogs_max_addresses_per_eni` per ENI, newest kept).
+
+**Counting each flow once** (pure `count_once`): a flow between two logged ENIs of one VPC is logged twice (egress
+at A, ingress at B). The **egress** record is counted; an **ingress ACCEPT** record whose `srcaddr` is a known
+address of another ENI of the same VPC is skipped (its egress twin is counted; counted `twin_skipped`) — "known"
+means from the lookup or learned (in this batch or earlier): until then both records of the flow are counted; every other
+record is counted (ingress from outside the VPC or from an unlogged ENI; **every REJECT** — a reject at B is never a
+twin of A's accept). For the counted record:
+- egress at X: `in_if = idx(X)`, `out_if = idx(ENI owning dstaddr in this VPC)` or 0;
+- ingress at X: `in_if = idx(ENI owning srcaddr in this VPC)` or 0, `out_if = idx(X)`.
+So `flow_if_1m` holds exact per-ENI sent / received bytes (a skipped twin's ENI gets its `out` from the egress
+record), and `flow_host_1m` / `flow_app_1m` / `flow_conv_1m` count every flow once per VPC. Talker addresses are
+`pkt-srcaddr` / `pkt-dstaddr` when present (the original peer behind a NAT gateway or load balancer), else
+`srcaddr` / `dstaddr`. The approximation (two records of one flow may differ in their windows; learning needs a few
+records) is flagged per response (`approximate: true` when `direction_unknown` > 1 % of the range's records).
+Traffic between two **different** monitored VPCs is counted in each VPC's exporter — as two phase-3 exporters that
+see the same traffic (the existing "may double count" note when several VPCs are selected).
+
+**Time** (pure `spread_minutes`): unlike phase 3 (receive minute), a record is placed by its own `[start, end]`
+window, spread over the minutes it overlaps in proportion to the seconds in each minute, integer remainders to the
+last minute; `flows = 1` in the minute containing `start`, 0 in the others (`FlowRecord.flows`). `start = end` → one
+minute. Minutes older than `now − flow_minute_retention_hours + 1 h` are not stored (`too_old`); conversation rows
+older than `flow_raw_retention_hours` are not written (`conv_too_old`); both counted.
+
+**Writing:** per batch a fresh phase-3 `MinuteAggregator` (top-N from the `flow_top_*` settings, the services map
+with `flow_app_overrides`, key cap `aws_flowlogs_max_keys_per_batch`) gets `add(ext_key, minute, records)`; `flush()`
+of all minutes gives `Flush` rows that `storage.write_flushes` writes in the batch transaction. Sampling rate 1.
+Exporter `records_total` / `last_seen`, interface `last_seen` updated in the same transaction.
+
+**Hourly objects:** batches can write minutes hours in the past. The commit adds the touched hours to
+`aws_flowlog_sources.dirty_hours`; the collector's maintenance (every 5 min) recomputes them with
+`storage.refresh_hours` (TimescaleDB: `refresh_continuous_aggregate` for hours older than the policy's 1 h end
+offset that the policy will not refresh any more, i.e. older than `now − 6 h`) or `storage.rollup_hours` (fallback),
+then clears them. Crash-safe: dirty hours are committed with the data. Hours newer than that are covered by the
+existing policy / 3-hour fallback recompute.
+
+**Retention** is phase-3's (`flow_*_retention_*`) for all cloud rows. `aws_flow_interfaces` / `aws_flow_addresses`
+rows unseen for longer than `flow_rollup_retention_days + 1` are deleted (never while hourly rows can still name
+them). Cloud exporters without rows in that period and without a source are deleted with them.
+
+**Why each new table** (no new time-series table):
+
+| Table | Why it cannot be avoided |
+|---|---|
+| `aws_flowlog_sources` | configuration, cursor, stats of a source (cannot live in a settings object: per-row locks in the commit, FK to `aws_connections`) |
+| `aws_flowlog_objects` | the S3 register: the exactly-once marker per object (§ 15.2.7) |
+| `aws_flowlog_cwl_tail` | the CloudWatch Logs dedup tail (bounded: ids of `cwl_tail_s` of ingestion) |
+| `aws_flow_interfaces` | phase-3 tables key interfaces by an integer `if_index`; ENI ids need a stable integer per VPC, plus subnet / instance for the subnet filter |
+| `aws_flow_addresses` | the ENI ↔ address map for direction, twins and ENI / subnet grouping of talkers; a join table (GIN on arrays avoided) |
+
+#### 15.2.10 Queries and views; flow-only mode; names
+- **Scope.** Every existing flows read endpoint takes `scope=device|cloud` (default `device`: existing clients see
+  no change). The two scopes are never mixed in one answer (different counting rules). `scope=cloud` resolves the
+  cloud filters to exporter ids and an optional if-index set (pure `flowlogs.query.scope_of`):
+  `account_id`, `region`, `vpc_id`, `source_id` (unresolved exporters of a source and the VPCs its records went to),
+  `action` (`accept` default · `reject` · `all`) → exporter ids; `subnet_id` → the if-indexes of the subnet's ENIs;
+  `eni_id` → one if-index.
+- **With an if-index set** (subnet, ENI) the tops are computed from `flow_conv_1m` (top conversations + "other"), the
+  phase-3 interface-level rule (≤ 24 h for conversations), generalised from one `if_index` to a set; series and
+  interface totals from `flow_if_1m` (exact).
+- **Breakdowns** (`GET /api/flows/cloud/breakdown?by=vpc|subnet|eni|account|region|action|source`): exact traffic per
+  entity: VPC / account / region / action / source from `flow_app_1m` sums per exporter (`source`: only
+  the source's unresolved exporters — a VPC exporter is shared by the sources of that VPC and is not split); subnet / ENI from
+  `flow_if_1m` (`in` = sent, `out` = received) joined to `aws_flow_interfaces`. Each row has accept and reject bytes.
+- **Talker grouping** (`group=ip|cidr|eni|subnet|vpc`, cloud scope, talkers only): `ip` as today; `cidr` — the named
+  CIDR blocks of the setting `aws_flowlogs_cidr_blocks` (longest prefix wins), else the address masked to
+  `aws_flowlogs_group_prefix_v4` (default /16) or `…_v6` (default /48) for private / unique-local addresses, else
+  "Internet"; `eni` / `subnet` / `vpc` — the talker address joined to `aws_flow_addresses` of the scope's VPCs,
+  else "outside the logged ENIs". All done in SQL over `flow_host_1m` (or `flow_conv_1m` with an if-index set).
+- **Flow-only mode** (owner level 3): when the lookup is unavailable (`aws_inventory` OFF, no inventory yet, or no
+  `Describe*` permission) everything above still works with the ids the records carry; the response says
+  `names: "ids"` and the page shows the flow-only note (§ 15.2.15). VPC resolution without `vpc-id` and without
+  `DescribeFlowLogs` falls back to the unresolved exporter; the Test's hint `format_vpc_id` recommends adding
+  `vpc-id` and `subnet-id` to the custom format.
+- **Names** (`flowlogs/names.py`): `lookup_for(rt)` returns the infra lookup (`netmon.cloud.lookup`, `available()`),
+  or `NullLookup` when `aws_inventory` is OFF or the module is not installed (import guarded, so flow logs land and
+  test independently). Per response one batch each of `names(vpc / subnet / account ids)`, `resolve_enis(eni ids)` and
+  `resolve_ips([(ip, vpc_id)])` (scoped per VPC, as the lookup contract asks), each under
+  `asyncio.wait_for(…, aws_flowlogs_lookup_timeout_ms / 1000)`; a timeout or an exception gives ids only and
+  `names: "partial"` — never an error, never a wait. Ingest uses the lookup only off the hot path: a maintenance task
+  fills `aws_flow_interfaces.vpc_id / subnet_id` and lookup addresses for ENIs seen without them (batches of 500,
+  same timeout). Reverse DNS from `dns_cache` stays as in phase 3.
+
+#### 15.2.11 Limits, back-pressure, health, visible degradation
+Every limit is a setting (data-model § 1.10.0 part 2 has types, ranges and reasons); defaults in brackets.
+
+| Limit | Setting [default] | When hit |
+|---|---|---|
+| poll interval | `aws_flowlogs_poll_s` [300] | — |
+| sources | `aws_flowlogs_max_sources` [100] | `409 conflict` on create |
+| records per second over all sources (token bucket, burst 2×), separate from the UDP collector's `flow_max_records_per_s` | `aws_flowlogs_max_records_s` [20 000] | the reader **waits** (data stays in AWS); lag grows → health `falling_behind` |
+| records per source and poll | `max_records_per_poll` per source [2 000 000] | poll ends after the current batch; counted `deferred_polls` |
+| objects in flight | `aws_flowlogs_max_concurrent_reads` [4] | queued |
+| object size | `aws_flowlogs_max_object_mb` [256] | `failed` / `too_large`, counted, event |
+| decompressed bytes per object | `aws_flowlogs_max_decompressed_mb` [4096] | `failed` / `too_large`, counted, event |
+| records / objects per batch | `aws_flowlogs_batch_records` [500 000], `aws_flowlogs_batch_objects` [16] | commit, next batch |
+| list pages per source and poll | `aws_flowlogs_max_list_pages` [50] | `deferred_pages` |
+| partitions per poll | `aws_flowlogs_max_partitions` [500] | oldest skipped this poll, `deferred_partitions` |
+| full-list threshold | `aws_flowlogs_full_list_pages` [5] | switches to per-flow-log listing |
+| response page size | `aws_flowlogs_max_page_mb` [16] | the page is refused, poll fails `aws_response_too_large`, event |
+| CloudWatch Logs pages per slice | `aws_flowlogs_cwl_max_pages` [200] | the slice is split in half (down to 10 s) and retried; at 10 s the poll fails `cwl_slice_too_large`, event |
+| aggregation keys per batch | `aws_flowlogs_max_keys_per_batch` [300 000] | phase-3 "other" rows, `aggregation_overflow` |
+| VPCs (cloud exporter pairs) | `aws_flowlogs_max_vpcs` [500] | records to the unresolved exporter, `vpc_limit`, event |
+| ENIs per VPC | `aws_flowlogs_max_enis_per_vpc` [5000] | `if_index 0`, `eni_limit`, event |
+| addresses per ENI | `aws_flowlogs_max_addresses_per_eni` [16] | oldest learned address dropped |
+| retries of a failed object | `aws_flowlogs_retry_failed` [3] | stays `failed`, counted `failed_objects` |
+| lookup time per batch | `aws_flowlogs_lookup_timeout_ms` [300] | ids only, `names: "partial"` |
+| CloudWatch Logs tail ids | `aws_flowlogs_cwl_tail_max` [1 000 000] | oldest ids dropped, `tail_overflow`, health `late_risk` |
+| lookback, overlap, safety, tail, slice | per source `lookback_h` [6], `cwl_overlap_s` [1200], `cwl_safety_s` [60], `cwl_tail_s` [300], `cwl_slice_s` [300] | § 15.2.5, § 15.2.6 |
+
+- **Counters per source** (`aws_flowlog_sources.stats`, cumulative since creation, plus `last_poll` deltas):
+  `objects`, `events`, `records`, `bytes`, `skipped_old`, `unsupported_format`, `foreign_keys`, `failed_objects`,
+  `too_large`, `changed_after_read`, `parse_errors`, `nodata`, `skipdata`, `action_unknown`, `direction_unknown`,
+  `twin_skipped`, `too_old`, `conv_too_old`, `deferred_pages`, `deferred_partitions`, `deferred_polls`,
+  `late_recovered`, `throttled`, `tail_overflow`, `eni_limit`, `vpc_limit`, `aggregation_overflow`; gauges
+  `lag_s` (now − newest record end), `newest_object_at`, `delay_p99_s`, `delay_max_s`, `last_poll`, `last_ok`,
+  `last_error {code, at}`.
+- **Health** per source: `ok`; `warning` with reasons (`falling_behind`: lag > lookback/2 or any `skipped_old` in
+  the last hour; `late_risk`; `parse_errors`: > 1 % of the last poll's lines; `skipdata`; `stale`: no new object /
+  event for `max(3 × poll, 30 min)`; `failed_objects:<code>`: S3 objects the reader could not read, and why — the AWS
+  error code (`aws_kms_denied`, `aws_s3_access_denied`, …) or the register reason (`gzip_error`, `read_error`,
+  `format_unusable`); the poll itself succeeded, so without it a source whose every object is refused would look
+  `ok`. Codes of the latest failed reads first (≤ 8), kept while the register holds a `failed` object other than
+  `too_large` (that one has its `limit:<setting>` reason), cleared once a retry reads them or they leave the
+  register; `limit:<setting>`; `describe_denied` (informational)); `error` (last poll failed: code); `disabled`.
+- **Visible degradation:** (a) every limit hit logs a WARNING line and raises one `system` event per process per
+  (setting, value, source), the [next] "configurable ceilings" pattern, e.g. *"Flow-log source 'central-logs'
+  skipped 12 objects older than its lookback (6 h). Raise lookback or aws_flowlogs_max_records_s."*; (b) a health
+  transition to `warning` / `error` raises a `system` event (and the transition back, `ok`); (c) the Flows page
+  shows a banner in cloud scope with the counters that touch the selected range (§ 15.2.15); (d) Settings shows the
+  counters per source.
+- Polls never overlap for one source; a source poll that is still running when the next is due is skipped
+  (`deferred_polls`). Feature OFF: tasks cancelled at the next await point (an uncommitted batch is simply
+  discarded), no AWS call is made, register / cursor / data kept.
+
+#### 15.2.12 Source Test: steps and hints
+`POST /api/aws/flowlogs/test` (draft or saved source) runs, in order, stopping at the first failing required step:
+
+| Step | Required | What | Typical failures → hints |
+|---|---|---|---|
+| `config` | yes | form validation, connection exists and is complete | field errors |
+| `credentials`, `identity` (hop 0), `hop`, `hop_identity` (hop 1, when access ≠ `direct`) | yes | `aws.testconn.run_chain` with the source's access (consumer `flowlog_test`) | the § 15.1.7 hints (`caller_policy`, `trust_policy`, `external_id`, `set_source_identity`, `scp`, `sts_region`, Roles Anywhere hints, `vpc_endpoint_or_proxy`) |
+| `describe_flow_logs` | **no** | `DescribeFlowLogs` in the source's region (S3: filter `log-destination-type=s3`; CWL: `log-group-name`) → flow logs, formats, resources, levels | AccessDenied → step `ok: true` with warning `describe_denied` and hint `describe_flow_logs_optional` ("optional: without it the format comes from the file header / your field list and the VPC from the records"); other errors → step `ok: true`, detail `warning: DescribeFlowLogs failed (<error message>)` (a network error keeps its cause), warning `describe_error`, and for a network error the § 15.1.7 network hints of `ec2` (`tls_corporate_ca` / `dns_resolve` / `network_timeout`, `vpc_endpoint_or_proxy`); never a failure |
+| `list` (S3) | yes | delimiter listing of `<prefix>AWSLogs/` (layout, accounts), then the newest partition of the first account / region in scope (one page) | `s3_list_permission` (s3:ListBucket on `arn:aws:s3:::<bucket>` with the `s3:prefix` condition), `s3_bucket_policy` (cross-account: the bucket policy must name the role), `s3_expected_owner` (403 with the owner header: wrong bucket owner id), `s3_bucket_region` (301 / `AuthorizationHeaderMalformed`: shows the bucket's region from `x-amz-bucket-region`), `s3_bucket_name` (NoSuchBucket), `s3_no_objects` (nothing under `<prefix>AWSLogs/`: the prefix must be the part before `AWSLogs/`, delivery starts minutes after the flow log is created), `s3_prefix_has_awslogs` (the typed prefix ends with `AWSLogs/`); a network error (`aws_network`): detail `ListObjectsV2 <bucket>/<prefix>AWSLogs/: <cause>` (never "was refused", which is kept for an AWS refusal) and the § 15.1.7 network hints of `s3` (`tls_corporate_ca` / `dns_resolve` / `network_timeout`, then `vpc_endpoint_or_proxy`) |
+| `filter` (CWL) | yes | `FilterLogEvents` over the last hour, `limit` 50 | `logs_permission` (logs:FilterLogEvents on `arn:aws:logs:<region>:<account>:log-group:<name>:*`), `logs_group_name` (ResourceNotFound: name / region / account), `logs_cross_account` (a log group of another account is read through a role in that account), `logs_empty_window` (no events in the last hour: is the flow log active, is the stream prefix right); a network error: detail `FilterLogEvents <group>: <cause>` and the § 15.1.7 network hints of `logs` |
+| `read` | yes | S3: `GetObject` of the newest object with `Range: bytes=0-1048575`, gunzip of what arrived; CWL: the events of the `filter` step | `s3_get_permission` (s3:GetObject on `arn:aws:s3:::<bucket>/<prefix>AWSLogs/*`), `s3_kms_decrypt` (SSE-KMS: kms:Decrypt on the bucket key, and the key policy must allow the role), `s3_not_gzip`; a network error as on `list` (detail `GetObject <key>: <cause>`) |
+| `parse` | yes | field list and where it came from, records parsed / errors in the sample, newest record age, ENIs / VPCs / levels seen, actions seen | `format_mismatch` (header ≠ DescribeFlowLogs; the header is used), `format_unusable` (required fields missing), `format_fields` (CWL: field count ≠ the field list: enter the flow log's format), `format_vpc_id` (no `vpc-id` and no VPC-level flow log: records of subnet / ENI flow logs go to "VPC unknown" unless the inventory knows the ENI — add `vpc-id subnet-id` to the custom format), `parquet_unsupported`, `data_old` (newest record older than the lookback) |
+
+Warnings this Test adds to the chain's (`testsrc.WARNINGS`, each with an en / he text `awsFlow.warning.<code>`):
+`describe_denied`, `describe_error`, `format_mismatch`, `format_vpc_id`, `data_old`.
+
+The result is the § 15.1 `TestResult` (`steps[]` with `hop`, `hints[{code, text, values}]`) plus
+`detected` (layout, hourly, accounts, regions, flow-log ids with their resource and level, fields, field_source,
+newest object / record time, sample counts). A successful Test returns `test_id` (kind `aws_flowlog_source`, bound to
+`source_hash` = SHA-256 of the canonical connection id, that connection's `connection_hash`, access (ExternalId
+hashed), destination, region, bucket, bucket owner, prefix, log group, stream prefix, fields). Hint texts carry the
+exact values (bucket, prefix, ARNs, region, account) in `values`, never a secret. Rate limit shared with the AWS
+tests (10 per admin per 10 min). The Test makes no write and never touches the register or cursors.
+
+#### 15.2.13 Expected IAM policies
+`POST /api/aws/flowlogs/policies` (draft or saved source) → pure `flowlogs.policies.render(source, connection view,
+cert values)`: the reader's identity policy for the source's role (the hop role, or the base identity when access is
+`direct`), the bucket policy statement for a bucket in another account, and the connection's hop policies (§ 15.1's
+`hop_caller_policy` / `hop_trust_policy`). Exact JSON (values substituted; `<prefix>` may be empty):
+
+S3 source:
+```json
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "NetMonitorFlowLogsList", "Effect": "Allow", "Action": "s3:ListBucket",
+   "Resource": "arn:aws:s3:::<bucket>",
+   "Condition": {"StringLike": {"s3:prefix": ["<prefix>AWSLogs/*"]}}},
+  {"Sid": "NetMonitorFlowLogsRead", "Effect": "Allow", "Action": "s3:GetObject",
+   "Resource": "arn:aws:s3:::<bucket>/<prefix>AWSLogs/*"},
+  {"Sid": "NetMonitorFlowLogsFormat", "Effect": "Allow", "Action": "ec2:DescribeFlowLogs", "Resource": "*"}]}
+```
+plus, when the bucket uses SSE-KMS (the admin ticks "the bucket uses a KMS key" and pastes the key ARN — never
+read from AWS), `{"Sid": "NetMonitorFlowLogsKms", "Effect": "Allow", "Action": "kms:Decrypt", "Resource":
+"<key ARN>"}`; and, when the bucket owner differs from the reader's account (known from the last Test's identity), a
+**bucket policy** statement with `"Principal": {"AWS": "<reader role ARN>"}` and the same two S3 actions /
+resources. CloudWatch Logs source:
+```json
+{"Version": "2012-10-17", "Statement": [
+  {"Sid": "NetMonitorFlowLogsFilter", "Effect": "Allow", "Action": "logs:FilterLogEvents",
+   "Resource": "arn:aws:logs:<region>:<account>:log-group:<log group name>:*"},
+  {"Sid": "NetMonitorFlowLogsFormat", "Effect": "Allow", "Action": "ec2:DescribeFlowLogs", "Resource": "*"}]}
+```
+The `NetMonitorFlowLogsFormat` statement is marked optional in `notes`. A test (`test_flowlogs_policies.py`) keeps
+the rendered actions equal to `FLOWLOG_OPERATIONS` minus the credential calls. The setup guide
+(`docs/setup/aws-flow-logs.md`, en + he) shows the same policies and the console steps to create a flow log.
+
+#### 15.2.14 Security and failure modes
+
+| Threat / failure | Design answer |
+|---|---|
+| Writes to AWS | exact operation allowlist per client (§ 15.2.4) on top of § 15.1.18; tested per operation |
+| SSRF | no URL from AWS data or records; hosts from validated tokens (region, bucket pattern) and admin overrides checked by netguard at save and the egress guard at connect |
+| Wrong bucket (typo, a deleted bucket name re-registered by someone else) | `x-amz-expected-bucket-owner` on every request; the Test shows owner and region |
+| Hostile / corrupt objects | object size cap, streamed gunzip with an output cap, field-count and type checks, counters instead of exceptions, no regex (no ReDoS) |
+| Decompression bomb | the decompressed cap per object; the gunzip thread yields bounded chunks |
+| Volume exhaustion | token bucket, batch / key caps, bounded queues, top-N tables (§ 15.2.11) |
+| Stored XSS through ids / names from AWS or the lookup | values are data: React escapes them; ids validated by pattern at ingest (`eni-[0-9a-f]{8,17}`, `vpc-…`, `subnet-…`), others stored as `invalid_id` counts |
+| Secrets in logs / responses | none handled here; AWS error messages kept in memory for classification only, never stored or logged (codes only); ExternalId as `external_id_set` in audit |
+| Clock skew | `aws_clock_skew` as § 15.1 (a CWL poll with skew > `cwl_safety_s` / 2 fails before reading, cursor unchanged) |
+| A failed poll | changes no register row, cursor or count; retried at the next poll with backoff (1, 2, 4 … 30 min) after consecutive failures |
+| Database error in a commit | rollback; the batch is read again next poll (exactly-once, § 15.2.7); counted `db_error` |
+| Deleted / disabled connection | `409 conflict` on delete while a source uses it (FK RESTRICT; default: implicit use); a source whose connection is incomplete → health `error` `aws_connection_unconfigured` |
+| Feature OFF while polling | cancelled; nothing committed half-way |
+
+#### 15.2.15 Frontend
+**Where sources live:** *Settings → AWS* (`settings.tab.aws`: en "AWS", he "AWS"), a second card under the
+connections card, shown only while `aws_flow_logs` is ON: **"VPC Flow Logs"** (he **"יומני זרימה של VPC (VPC Flow
+Logs)"**), component `frontend/src/components/aws/FlowLogSourcesCard.tsx`:
+- Table of sources: name, destination (S3 / CloudWatch Logs), bucket + prefix or log group, region, connection
+  (+ hop badge), health chip (ok / warning / error / disabled, he: תקין / אזהרה / שגיאה / מושבת) with the reason, lag,
+  records last poll, last poll time; row actions Edit, Test, Poll now, Enable / Disable, Delete. Buttons **Add
+  source** (he "הוספת מקור") and **Discover flow logs** (he "איתור יומני זרימה").
+- **Discover** dialog: connection + access (the shared `AwsAccessBlock`) + region → `POST /api/aws/flowlogs/discover`
+  → list (flow-log id, resource and level VPC / subnet / ENI, destination, format, status, "already a source");
+  unsupported rows greyed with the reason (TGW, Parquet, Firehose); "Use" opens the form prefilled. Denied →
+  message with the optional policy line.
+- **Source form** (`FlowLogSourceForm.tsx`, drawer): name; enabled; destination (radio); connection (select,
+  "Default (<name>)") + `AwsAccessBlock`; region; S3: bucket, bucket owner account, prefix (hint "the part before
+  AWSLogs/"), layout (auto / plain / Hive), hourly (auto / yes / no), log accounts, log regions, flow-log ids (chip
+  inputs, empty = all); CWL: log group, stream prefix, field list (textarea, accepts `${…}` format strings, hint
+  "needed only when NetworkMonitor may not call DescribeFlowLogs"); advanced (collapsed): lookback (h), records per
+  poll, CWL overlap / safety / tail / slice; KMS key ARN (optional, for the policy only). Each limit field shows its
+  reason as help text.
+- **Test** button → steps list with the shared `AwsTestSteps` component (step name, hop, ok / failed / warning,
+  detail, hints with values), then a **Detected** panel (layout, accounts, regions, flow logs with level, fields and
+  where they came from, sample: records, errors, newest record age). **Save** of an enabled source needs a
+  successful Test of the current values (`test_required`) while `aws_flowlogs_require_test` is ON (protection, ON by
+  default; the setting is in the card's Limits section).
+- **Expected IAM policies** panel (reuses `AwsPoliciesPanel`) with copy buttons.
+- **Limits** section (collapsed) of the card: the global `aws_flowlogs_*` settings, each with its reason, and
+  `aws_flowlogs_cidr_blocks` (name + CIDR rows), `aws_flowlogs_require_test`.
+
+**Features:** *Settings → Features*, group `network` (after `flows`): `aws_flow_logs` — en "AWS VPC Flow Logs", he
+"יומני זרימה של AWS VPC"; description en "Read VPC Flow Logs from S3 or CloudWatch Logs into the Flows views", he
+"קריאת יומני זרימה של VPC מ-S3 או מ-CloudWatch Logs לתצוגות התעבורה"; "configured in Settings → AWS". OFF: the card,
+the cloud scope and every cloud filter are absent and nothing calls AWS.
+
+**Flows page** (`FlowsPage.tsx`): visible when `flows` **or** `aws_flow_logs` is ON (nav item too).
+- **Scope switch** (only when both features are ON): "Devices (NetFlow / IPFIX / sFlow)" / "AWS (VPC Flow Logs)"; he
+  "התקנים (NetFlow / IPFIX / sFlow)" / "AWS (VPC Flow Logs)". With only `aws_flow_logs` ON the page is in cloud
+  scope without the switch.
+- **Cloud filters** (replace the exporter / interface picker): Account, Region, VPC, Subnet, ENI (cascading
+  searchable selects from `GET /api/flows/cloud/entities`, labels "name (id)" or the id), Source, **Action**
+  segmented control: Accepted (default) / Rejected / All — he "התקבל (ACCEPT)" / "נדחה (REJECT)" / "הכול".
+- **Talkers** card gains **Group by**: IP / CIDR block / ENI / Subnet / VPC (he: כתובת IP / בלוק CIDR / ENI / תת-רשת /
+  VPC). Applications and Conversations unchanged; conversation rows show ENI names / ids for `in_if` / `out_if`.
+- New **Breakdown** card (cloud scope): by VPC / Subnet / ENI / Account / Action, table + bar chart (sent /
+  received, accepted / rejected bytes), clicking a row sets the filter.
+- **Interface traffic** for an ENI: series labelled "sent by the ENI" / "received by the ENI" (he "נשלח מה-ENI" /
+  "התקבל ב-ENI").
+- **Flow-only note** (cloud scope, `names: "ids"`): "Built from flow logs only: ids and CIDR blocks. Turn on AWS
+  inventory for names." (he "נבנה מיומני הזרימה בלבד: מזהים ובלוקי CIDR. להצגת שמות יש להפעיל את מלאי AWS.") with a
+  link to Features for admins; `names: "partial"` → a small "some names unavailable" hint.
+- **Degradation banner** (cloud scope): from `GET /api/flows/cloud/status` — sources in `warning` / `error` and the
+  counters that affect the selected range (skipped old objects, failed objects, AWS skipped records, parse errors,
+  late risk, limits reached), e.g. "Some data is missing in this range: 12 objects older than the lookback were
+  skipped (source central-logs)." Links to the source for admins. `approximate: true` → "Approximate: direction
+  could not be determined for some records".
+- Exporter labels for unresolved exporters: "VPC unknown (source <name>)" / he "VPC לא ידוע (מקור <name>)".
+- **Preferences in the account** ([prefs]): `flows_cloud = {scope, action, group, breakdown_by}` (whitelisted in
+  `netmon.services.preferences`), restored on load.
+- **settingsIndex** (`frontend/src/lib/settingsIndex.ts`): `awsFlowLogs` (tab `aws`, `feature: ['aws_flow_logs']`,
+  terms `vpc`, `flow logs`, `s3`, `cloudwatch`, `eni`, `subnet`, `reject`, `bucket`, `log group`; fields: add source,
+  discover, require test, CIDR blocks, each limit), `awsFlowLogSource` (tab `aws`, fallback `awsFlowLogs`; fields of
+  the form). Search in he and en.
+- i18n: new namespace `awsFlow` in `en.json` / `he.json` (every string in both; Hebrew primary, RTL: chip inputs and
+  ids `dir="ltr"`), keys for hints `awsFlow.hint.<code>` (the server's `text` is the en fallback).
+
+#### 15.2.16 Tests
+- **AWS stubs, not moto.** `moto` is not a dev dependency (backend/pyproject.toml has `botocore` only, for SigV4
+  verification); the repo's style is Starlette stubs in `tests/sim/aws` mounted on the shared mock app
+  (`mock_sts.py`). New: `tests/sim/aws/mock_s3.py` (ListObjectsV2 with prefix / delimiter / start-after /
+  continuation, GetObject with Range, expected-bucket-owner check, bucket policy model, KMS-denied objects, wrong
+  region 301, injected throttling / 5xx / truncated bodies, an object whose ETag changes), `mock_logs.py`
+  (FilterLogEvents with event time, ingestion time, eventId, stream prefix, pagination, late events, delayed
+  visibility, throttling) and `mock_ec2_flowlogs.py` (DescribeFlowLogs, NextToken, AccessDenied mode); every request
+  SigV4-verified with botocore (S3 with the S3 signer), and a request the allowlist should refuse fails the test if
+  it ever arrives. Fixtures: `tests/sim/aws/flowlogs/` gz objects (default v2, custom v5 with `flow-direction`,
+  Hive and plain, hourly, a Parquet magic file, a gzip bomb, wrong field count lines, NODATA / SKIPDATA).
+- **Backend tests** (`backend/tests/`): `test_flowlogs_fields.py`, `test_flowlogs_parse.py`, `test_flowlogs_layout.py`,
+  `test_flowlogs_normalize.py` (direction, learning, twins, spread, VPC resolution — the data-model vectors),
+  `test_flowlogs_cursor.py` (cursor algebra and the exactly-once properties as property tests over random ingestion
+  / visibility orders), `test_flowlogs_transport.py` (each allowed operation passes, every other S3 / logs / ec2 call is
+  refused `aws_write_refused` and never sent), `test_flowlogs_policies.py`, `test_flowlogs_s3_reader.py` (restart
+  between read and commit → no duplicate; crash after commit → no re-read; late object inside lookback; skipped_old;
+  ETag change; failed + retry; budgets → deferred; both DB modes), `test_flowlogs_cwl_reader.py` (late events in the
+  overlap, restart mid-poll, tail pruning, throttling), `test_flowlogs_storage.py` (write_flushes in a caller's
+  transaction; dirty hours refresh in cagg and fallback modes), `test_flowlogs_api.py` (CRUD, validation, 409 OFF,
+  test_required, audit, no secret in any response, no ExternalId in any audit row), `test_flowlogs_query.py` (scope=device
+  unchanged — golden responses of `test_3_flows.py`; cloud filters; action split; breakdowns; group=cidr; names
+  partial on a lookup timeout), `test_flowlogs_migration.py` (upgrade / idempotent / downgrade refusal / force, both
+  modes, lineage marker), `test_flowlogs_feature_off.py` (OFF: no task, no AWS request, endpoints 409, flows device
+  scope untouched).
+- **Frontend unit tests:** `FlowLogSourcesCard.test.tsx`, `FlowLogSourceForm.test.tsx` (validation, test_required,
+  hints), `FlowsPage.cloud.test.tsx` (scope switch, filters, action, group by, flow-only note, banner), i18n key parity
+  he / en.
+- **E2E** (`tests/e2e/specs/100-aws-flow-logs.spec.ts`, mocks from the AWS stub app): feature OFF → no card, no
+  scope switch, Flows page as before; turn ON → Settings › AWS card; Discover (two VPC flow logs, one Parquet greyed)
+  → Use → form prefilled → Test (all steps green, Detected panel) → Save → Poll now → Flows page cloud scope shows
+  top talkers for the VPC; Action = Rejected shows the rejected talker; Group by CIDR; Breakdown by ENI; flow-only
+  note (inventory OFF); a failing Test (bucket policy missing) shows `s3_list_permission` with the bucket value; a
+  source with an oversize object shows the degradation banner; Hebrew run (RTL) of the card and the page.
+  `101-aws-flow-logs-cwl.spec.ts`: CloudWatch Logs source with a typed field list, Test, poll, data.
+
+#### 15.2.17 Deviations from the phase-4 plan (phase4-0a § 15.2)
+1. **Scope cut** to the owner's 1.10.0 list (§ 15.2.18): no TGW (`log_type`, `aws_tgw_drops`), no Parquet reader
+   (`pyarrow`, `parquet_worker`), no Firehose / `generic` layout, no `aws_flow_paths`, `aws_flow_rejects`,
+   `aws_flow_edges`, no cloud map levels, no `/cloud/traffic` page.
+2. **Package** `netmon.aws.flowlogs` instead of `netmon.cloud.flowlogs` (`netmon.cloud` is the inventory line's).
+3. **ACCEPT / REJECT** by an exporter per (VPC, action) instead of a `aws_flow_rejects` top-200 table: every view
+   works for rejected traffic, exact, with no new time-series table. Exporter kinds `aws_vpc`, `aws_unresolved`
+   (plan: `aws_vpc`, `aws_tgw`, `aws_flowlog`).
+4. **`aws_if_index` → `aws_flow_interfaces`** keyed by VPC (shared by both action exporters) with subnet / instance,
+   plus `aws_flow_addresses`; the plan resolved ENI → subnet / VPC only through the inventory.
+5. **Counting** by egress side with explicit twin skipping and learned addresses (the plan counted egress only and
+   needed the inventory's IP index otherwise).
+6. **Register identity** is the key; an ETag change after `done` is a visible warning, not a re-read (the plan re-read
+   on a new ETag, which double-counts).
+7. **CloudWatch Logs cursor** by ingestion time with overlap and an event-id tail instead of closed event-time
+   slices after `settle_s` (which lost every event that arrived after its slice closed, silently).
+8. **Backlog policy** (`skip_old` / `catch_up`) dropped: the lookback alone decides; older objects are registered
+   `skipped` and counted.
+9. **No hard-coded ceilings:** the plan's constants (object 256 MiB, output 4 GiB, ≤ 2 / 4 objects in flight, 16
+   objects / 500 000 records per batch, 5-page threshold, 50 list pages, 300 000 keys) are settings with the same
+   defaults; new caps (VPCs, ENIs per VPC, partitions, CWL pages / tail, page size) likewise.
+10. **Minutes by record time, spread proportionally** (plan: evenly); `FlowRecord.flows` so a spread record counts one
+    flow.
+11. **API**: configuration under `/api/aws/flowlogs/*` (admin, session only, like the connections), data through the
+    existing `/api/flows/*` with `scope=cloud` (plan: `/api/cloud/flowlogs/*` and `/api/cloud/traffic/*`); Discover is
+    a live `DescribeFlowLogs` only (the inventory does not store flow logs in 1.10.0); no `PUT …/settings` with
+    `test_id` — settings are normal keys.
+12. **Named CIDR blocks** are this feature's setting `aws_flowlogs_cidr_blocks` (plan: `aws_cloud.named_cidrs` of the
+    inventory settings).
+13. **Source enable needs a Test** (`test_required`, protection with the switch `aws_flowlogs_require_test`).
+14. **Migration** `0045_aws_flow_logs` (provisional number, set at landing; plan: P4-3 on 1.4.x).
+15. Test step names `describe_flow_logs`, `list` / `filter`, `read`, `parse` (plan: `list`, `layout`, `read`, `format`,
+    `parse`).
+
+#### 15.2.18 Out of scope for 1.10.0
+Transit Gateway flow logs; Parquet files; delivery through Amazon Data Firehose (and Firehose-to-S3 "generic"
+layouts); S3 event notifications / SQS; manual backfill of ranges older than the lookback; the `traffic-path`,
+`pkt-*-aws-service`, `tcp-flags`, `type` and v6+ fields as views; alert rules on traffic (`flow_threshold`) and on
+AWS changes (`aws_change`); the assistant's cloud tools; the cloud map levels 1 (structure) and 2 (traffic overlay)
+and the level-3 map **drawing** (flow-only grouping is offered as table groupings in the Flows page); cross-scope
+(device + cloud) totals.
+**[1.10.0 search]** the owner's later scope brought `tcp-flags` (record store, search field and SYN without
+SYN-ACK) into 1.10.0 (§ 15.2.21); still out: internet exposure, NAT egress, assistant tools, the SG / NACL evaluator,
+automatic alerting. (Later owner items brought the assistant tools, § 15.2.35, and internet exposure, § 15.2.36,
+into 1.10.0.)
+
+#### 15.2.19 Open questions (owner) and the recommendation built into this design
+1. **Migration number.** The infra plan (`docs/dev/aws-inventory-1.10.md`, M5) names *its* migration `0045`; this
+   brief says `0044_aws_inventory`. Recommendation: whatever lands first takes the next free number; this design
+   writes `0045_aws_flow_logs`, `down_revision = "0044"`, and the number is set at landing.
+2. **Lookup accessor.** The infra contract defines `Lookup` / `NullLookup` but not how a consumer obtains the
+   instance. Recommendation: infra exports `netmon.cloud.lookup.for_runtime(rt) -> Lookup`; until then
+   `flowlogs.names.lookup_for` returns `NullLookup` (flow-only).
+3. **CloudWatch Logs re-read cost** (≈ 5× at the defaults). Recommendation: keep the defaults (correctness first,
+   CWL volumes are usually small); the form shows the factor.
+4. **Exporter per (VPC, action)** doubles the cloud exporter rows. Recommendation: accept (exact rejected views with
+   no new table).
+
+#### 15.2.20 Task breakdown
+The interfaces between the tracks are the API shapes of api.md § 1.10.0 part 2 (frozen by this document) and the
+data-model DDL. Backend and frontend start in parallel; the frontend works against MSW handlers built from the api.md
+examples until the backend lands.
+
+**BACKEND**
+- B1 Migration `0045_aws_flow_logs` (both modes, idempotent, downgrade refusal, `LINEAGE_MARKERS`), models, settings
+  keys and defaults (`flowlogs/settings.py`, `services/settings.py`), feature `aws_flow_logs`, test-id kind,
+  preferences key `flows_cloud`.
+- B2 Pure modules: `fields`, `parse`, `layout`, `normalize`, `cursor`, `policies` with the data-model vectors.
+- B3 Transport: `make_client(cfg, operations=…)` exact allowlist; `endpoints.SERVICES` + `s3`, `logs`, `ec2`; S3 SigV4
+  (single encoding, content hash, virtual-hosted / path style); `s3api`, `logsapi`, `ec2api` clients; error mapping
+  to the codes of api.md (+ hints).
+- B4 Phase-3 changes: `FlowRecord.flows`, `write_flushes(session, …)` with sorted rows, `refresh_hours` /
+  `rollup_hours`, `kind = 'device'` filters, cap on device exporters only — with `test_3_flows.py` unchanged and green.
+- B5 Collector: `FlowLogCollector` component, S3 reader, CWL reader, `commit.py`, token bucket, semaphore, dirty
+  hours, maintenance (register / tail / interface retention, lookup fill), health and system events.
+- B6 Source Test (`testsrc.py`), Discover, policies, connections `used_by` / test_required integration.
+- B7 API router `api/aws_flowlogs.py` and the flows API cloud scope (`flowlogs/query.py`, `api/flows.py`), audit
+  actions, names through the lookup with the time box.
+- B8 Docs: setup guide `docs/setup/aws-flow-logs.md` (+ he), release notes, upgrade notes.
+
+**FRONTEND**
+- F1 Types and API client (`api/types.ts`: `FlowLogSource`, `FlowLogSourceIn`, `FlowLogTestResult`,
+  `FlowLogDiscovered`, `CloudFlowStatus`, `CloudEntity`, `CloudBreakdown`; `lib/flows.ts`: `scope` + cloud params),
+  MSW handlers from the api.md examples.
+- F2 Feature entry (`lib/features.ts` group `network`, Features tab text), i18n `awsFlow` en + he.
+- F3 `FlowLogSourcesCard`, `FlowLogSourceForm`, Discover dialog, Test steps / Detected panel (reuse `AwsTestSteps`,
+  `AwsAccessBlock`, `AwsPoliciesPanel`), Limits section; mounted in `AwsTab` when the feature is ON.
+- F4 Flows page: scope switch, cloud filters, Action, Group by, Breakdown card, ENI series labels, flow-only note,
+  degradation banner, `flows_cloud` preferences; nav visibility (`flows` or `aws_flow_logs`).
+- F5 `settingsIndex` entries and search terms (he + en).
+
+**QA**
+- Q1 Stubs `mock_s3.py`, `mock_logs.py`, `mock_ec2_flowlogs.py` + fixtures (§ 15.2.16), wired into the shared mock
+  app and the e2e compose.
+- Q2 Backend test files of § 15.2.16; both database modes in CI (`NETMON_DISABLE_TIMESCALE=1` job).
+- Q3 E2E specs `100-aws-flow-logs.spec.ts`, `101-aws-flow-logs-cwl.spec.ts`; the "OFF is today" check (feature OFF:
+  Settings, Features and Flows identical to the 1.10.0 part-1 build except the new OFF toggle row).
+- Q4 Real-AWS acceptance (owner): one S3 source (central bucket, Hive, hourly) and one CWL source, with a role hop and
+  ExternalId; compare a day's bytes per VPC against CloudWatch / Athena totals (± 1 %).
+
+## 20. New-version check (1.10.0, owner item 8)
+<a id="update-check"></a>
+
+Contract: [api.md § [update-check]](api.md#update-check), [data-model § [update-check]](data-model.md#update-check).
+Code: `backend/netmon/services/update_check.py` (`UpdateChecker`, `rt.update_check`), `backend/netmon/api/update_check.py`;
+UI: Settings → General → "New versions" (`UpdateCheckCard`) and the admin banner in the shell (`UpdateBanner`).
+
+- **OFF is nothing.** `update_check_enabled` is false by default. While it is false no task exists
+  (`rt.update_check.task is None`), no client is built and no name is resolved. `GET /api/update-check` reads stored
+  state only. Tested with every outbound path patched to fail (`tests/test_update_check.py`).
+- **Source.** The project publishes each `v*` tag as a GitHub release (`.github/workflows/release.yml`,
+  `softprops/action-gh-release`); the native installers download from it (deploy/README.md). The check reads
+  `GET https://api.github.com/repos/<owner>/<repo>/releases/latest`: one unauthenticated GET that returns the tag, the
+  title, the notes and the notes link. The ghcr.io tag list was not chosen: even for a public package it needs a token
+  request first (two requests, an `Authorization` header), the package is private for production, and a tag list has no
+  release notes. An air-gapped site points `update_check_url` at an internal https mirror of the same JSON document.
+- **One path out.** The client is the one every server-side HTTP client uses (Teams, webhooks, Telegram):
+  `egress.guard_client` (the SSRF filter checks and pins every connection), `trust_env=True` (the environment's
+  `HTTPS_PROXY` / `NO_PROXY`; a proxy connection is checked, not pinned) and `tlsutil.httpx_verify(True)` (OS store,
+  certifi, `NETMON_EXTRA_CA_FILE`, `deploy/certs` mounted at `/etc/netmon/certs`). Redirects are not followed; the
+  answer is read up to 1 MiB.
+- **Nothing about the customer.** Fixed headers only (`Accept`, `Accept-Encoding`, `User-Agent: netmon-update-check`);
+  no query string, cookie, credential, instance id, installed version or host name. The version comparison is local.
+- **Schedule.** One asyncio task while ON. It reads `last_check_at` from the stored state and sleeps until
+  `last_check_at + interval` (re-reading at least hourly, and at once after a settings save). The attempt time is
+  committed **before** the request, so neither a restart nor a crash mid-request adds a check inside the interval; a
+  failure counts as an attempt. A stored time more than 5 minutes in the future (the clock was set back) is not
+  trusted. Turning the setting OFF cancels the task.
+- **Quiet failures.** A failure is classified (`blocked`, `dns`, `tls_untrusted`, `tls`, `proxy`, `refused`,
+  `timeout`, `connect`, `http`, `invalid_response`, `interrupted`) and shown as a plain-language status line on the
+  settings card. No event, alert, notification or audit row; one INFO log line. The transport causes come from
+  `netmon.aws.errors.network_cause` until the shared classifier of owner item 3 (`netmon.util.netcause`) is merged
+  (TODO in the code).
+- **Banner.** Admins only (`GET /api/update-check` is admin-only). The shell asks for it only when the admin's own
+  user object carries `update_check: true` (set by `me_out` while the check is ON, absent while OFF; the settings card
+  updates it in the browser after a save), so with the check OFF no screen sends anything new. "Version X is
+  available", "Includes a security fix" when the metadata says so, "What changed" (the notes as plain text) and a link
+  to the release notes. Never an update or a download. Dismissed per version into the account preferences
+  (`update.dismissed`); a later version shows again.
+
+#### 15.2.21 [1.10.0 search] Record store, search and requests vs replies: scope and decisions
+<a id="aws-flow-search-1-10"></a>
+
+Owner-approved scope "Flow Logs search in 1.10.0" (scope doc rev 8, 2026-12-10; binding). Two parts on the Flows
+page, AWS scope: **search** ("search the way you talk") and **requests vs replies** (the 3343 case), both served by a
+new local **record store** that keeps every flow-log record as AWS wrote it. API: [api.md § 1.10.0 search](api.md#aws-flow-search-1-10).
+Data model: [data-model.md § 1.10.0 search](data-model.md#aws-flow-search-1-10).
+
+Decisions (each detailed below):
+- **One new time-series table `aws_flow_records`**, one row per AWS record, **both directions kept** (the
+  aggregates' twin skip does not apply; a `counted` flag remembers what the aggregates counted). TimescaleDB:
+  hypertable with compression and retention policies from settings. Plain PostgreSQL: daily range partitions
+  created ahead, retention by dropping a partition (§ 15.2.22). This lifts § 15.2.1's "no new time-series table":
+  the owner asked for records the top-N summaries cannot hold (a heartbeat is always in "other").
+- **Per-source opt-in**: column `aws_flowlog_sources.raw_store`, **OFF by default**. With it OFF for every source,
+  ingest, storage and every view are exactly as before.
+- **Same transaction as the progress marker** (S3 register rows / CWL cursor + tail): § 15.2.7's exactly-once
+  argument covers the records unchanged (§ 15.2.23).
+- **Budget, never silent**: a per-source daily record budget (setting, 0 = unlimited); records over it are not
+  stored raw, are counted, and the source shows `limit:aws_flowlogs_raw_max_records_day`. Aggregates are never
+  affected by the record store (neither by its budget nor by its errors).
+- **A small filter language** (AND / OR / NOT / parentheses, `=`, `!=`, `IN`, port ranges, CIDR), parsed by a pure
+  module into an AST, names resolved through the inventory lookup, compiled to **parameterised SQL over a fixed
+  column allowlist**: no user text ever becomes SQL. Every search runs in a read-only transaction with a statement
+  timeout (setting) and a concurrency limit (setting) (§ 15.2.25, 15.2.26).
+- **Basis rule** (one rule for the whole page): an empty filter, or a filter that only pins account / region / VPC
+  / subnet / ENI / source / action with single values, is served **from the summaries** exactly as today (any range);
+  any other filter is served **from the records**, inside the record retention only, with the boundary shown
+  (§ 15.2.26). So "store OFF everywhere" and "no filter" give today's numbers byte for byte.
+- **Requests vs replies** pairs, per ENI and per time bucket, the inbound and outbound records of the same
+  conversation (same ENI, protocol, addresses and ports reversed); a bucket is **red** when the answered share of
+  request packets is below a ratio (setting, default 80 %) with at least a minimum of request packets (setting)
+  (§ 15.2.28).
+- **Read-only toward AWS** stays absolute: search, autocomplete, export and the requests-vs-replies series read the
+  local database only. The only new AWS calls are the source Test's volume estimate (`GetObject` with `Range`, as the
+  Test already does; for CloudWatch Logs a bounded `FilterLogEvents` window), both in the existing operation
+  allowlist (§ 15.2.24).
+- **No secrets** anywhere: records hold addresses, ports, counts and AWS ids only; responses and CSV carry the source
+  **name** (never bucket, prefix, log group, connection or access).
+- Not in this release (scope doc): internet exposure, NAT egress, assistant tools, the SG / NACL "what blocked"
+  evaluator, automatic alerting. Nothing here prepares them beyond the shared search layer. (Later owner items:
+  assistant tools § 15.2.35, internet exposure § 15.2.36.)
+
+#### 15.2.22 Record store: layout, modes, retention, size
+**Table** `aws_flow_records` (DDL: data-model § `aws_flow_records`): `id` (bigint from the sequence
+`aws_flow_records_id_seq`, no primary key: an append-only log, and neither a hypertable nor a partitioned table could
+enforce one without the time column), `start_ts`, `end_ts`, `source_id`, `exporter_id` + `if_index` (the ENI where
+AWS captured the record, through the existing cloud exporter and `aws_flow_interfaces` dimension: account, region,
+VPC, subnet, instance come from there, no per-row text), `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`,
+`packets`, `bytes`, `action`, `direction` (derived, § 15.2.23), `counted`, `log_status`, and the optional
+`tcp_flags`, `pkt_src_ip`, `pkt_dst_ip`, `flow_direction` (NULL when the format lacks them).
+
+**Modes** (decided at run time by `flowlogs/rawstore.bootstrap(engine, timescale_enabled, cfg)`, called at every
+start right after the flows storage bootstrap, whatever the features; idempotent; reported as `rt.flow_records_mode`):
+
+| Mode | When | Retention | Compression |
+|---|---|---|---|
+| `hypertable` | TimescaleDB enabled | Timescale retention policy `aws_flowlogs_raw_retention_hours`; builds without the policy API: `drop_chunks` from the hourly retention loop | `timescaledb.compress`, `segmentby = 'exporter_id, if_index'`, `orderby = 'start_ts DESC, id DESC'`, policy after `aws_flowlogs_raw_compress_after_hours`; unavailable → none, `compression: false` in the status |
+| `partitioned` | plain PostgreSQL (`NETMON_DISABLE_TIMESCALE=1` or no extension) | daily UTC range partitions `aws_flow_records_pYYYYMMDD`; a partition whose upper bound is older than `now − retention` is detached and dropped | none |
+| `table` | degenerate: a plain non-empty table that could not be converted (see below) | batched `DELETE … WHERE start_ts < cutoff` (10 000 rows per statement) from the retention loop; WARNING log once per start | none |
+
+The migration creates `aws_flow_records` as a **plain empty table** with its indexes (it runs before the TimescaleDB
+bootstrap, so it cannot know the mode). The bootstrap converts it **only while it is empty** (checked under `LOCK
+TABLE … IN ACCESS EXCLUSIVE MODE` in the converting transaction): TimescaleDB → `create_hypertable('aws_flow_records',
+'start_ts', chunk_time_interval => <aws_flowlogs_raw_chunk_minutes>, create_default_indexes => FALSE)`; plain
+PostgreSQL → drop and re-create it as `PARTITION BY RANGE (start_ts)` with the same columns and indexes (the DDL is a
+frozen constant in `rawstore.py`; a test compares `information_schema.columns` and `pg_indexes` of both modes with the
+migration's). An existing hypertable or partitioned parent is kept as it is (relkind `p`, or listed in
+`timescaledb_information.hypertables`), so switching `NETMON_DISABLE_TIMESCALE` later never rewrites stored records.
+
+**Partitions ahead (plain PostgreSQL).** The hourly retention loop (the one that runs `flows.storage.run_retention`,
+whatever the features) creates partitions for today and the next `aws_flowlogs_raw_partitions_ahead_days` days while
+`aws_flow_logs` is ON; the ingest path also ensures the partitions of a batch's days before the batch transaction
+(below). Each DDL statement runs in its own short transaction with `SET LOCAL lock_timeout = '5s'`; a timeout is
+retried at the next run (counted per process in `StoreState.partition_retries`, WARNING). Dropping runs whatever the features (records must
+not outlive their retention because the feature was turned OFF).
+
+**The visible window is exactly the setting.** Physical deletion is coarse (a chunk, or a day partition: rows can
+stay up to `chunk` or 24 h + the loop interval longer), so every records query clips its range to
+`[now − aws_flowlogs_raw_retention_hours, now]` (§ 15.2.26). Lowering the retention deletes at the next run; raising
+it keeps only what was not yet deleted (the setting's help text says so).
+
+**Dimension retention** (§ 15.2.9 changed): cloud exporters and `aws_flow_interfaces` / `aws_flow_addresses` rows are
+retired only when unseen for `max(flow_rollup_retention_days + 1 days, aws_flowlogs_raw_retention_hours + 24 h)`, so a
+stored record always resolves its account / VPC / subnet / ENI. `retire_exporters` additionally skips an exporter
+that a record inside the retention references (`EXISTS (SELECT 1 FROM aws_flow_records WHERE exporter_id = … AND
+start_ts >= cutoff)`).
+
+**Size** (per **1 million records per day**, IPv4, default format; measured shape of the row, data-model has the
+arithmetic): heap ≈ 137 B/row, six B-tree indexes ≈ 190–220 B/row → **≈ 0.33–0.36 GB per day kept**. At the 72 h
+default: **≈ 1.0–1.1 GB** on plain PostgreSQL (up to ≈ 1.4 GB just before the oldest day partition is dropped);
+TimescaleDB with compression after 6 h: ≈ 0.1–0.2 GB (compressed rows ≈ 15–30 B; the newest 6 h uncompressed). 10M/day
+and 100M/day scale linearly (≈ 10 / 1–2 GB and ≈ 100 / 10–20 GB). The scope doc's examples (0.8 / 0.1 GB) are the same
+order; the UI and the Test show this design's numbers, and once the table holds data the card uses the **measured**
+bytes per row (table size / rows) instead of the constants.
+
+**Usage counters.** Per source, in `aws_flowlog_sources.stats.raw` (written by the commit transaction, § 15.2.23):
+`day` (UTC date), `stored_today`, `dropped_today` (over budget), `stored_total`, `dropped_total`, `too_old_total`,
+`errors_total`, `first_stored_at`, `last_stored_at`, `last_error_at` (the last failed raw write: drives
+`raw_store_error`), `days` (`{"2026-12-10": n, …}`, rows stored per UTC day **of the write**, the days inside the
+retention + 1 only). Globally, the bootstrap at start, the collector's maintenance (every 5 min), the retention loop when the feature is
+OFF and — so the first stored records show their size and oldest record at once — a batch that stored rows when
+the last measurement is older than 60 s (internal pacing, `rawstore.USAGE_STALE_S`) refresh
+`rawstore.usage(rt)`: `table_bytes` (`hypertable_size` / sum of `pg_total_relation_size` of the partitions),
+`uncompressed_bytes` (Timescale `hypertable_compression_stats`, else null), `oldest_record_at`, `rows_estimate`
+(`pg_class.reltuples` of the partitions / chunks); a source's `approx_bytes` = `table_bytes × its rows in the
+retention (Σ days) / Σ over sources` (shown as "about").
+
+#### 15.2.23 Ingest: raw rows in the batch transaction
+- **Parser** (`flowlogs/parse.py`, additive): `Parser(fields, keep_status=False)`. With `keep_status=True` a
+  `NODATA` / `SKIPDATA` line returns a `RawRecord` with `status = "nodata" | "skipdata"` (account, ENI, start, end
+  parsed; no addresses) instead of the string; the reader counts it exactly as today (`nodata` / `skipdata`) and puts
+  it on the batch's separate `status_records` list, **never** on the aggregation list. New slots: `status`
+  (None = OK), `tcp_flags` (`tcp-flags`, int 0–255; `-`, non-numeric or out of range → None, **not** a parse error, so
+  the aggregate counters stay identical). `pkt_src`, `pkt_dst`, `flow_dir` already exist. Readers build the parser with
+  `keep_status = source.raw_store` read at poll start.
+- **Rows** (pure `flowlogs/rawrows.py`): `rows(items, *, source_id, exporter_ids, if_index, addresses, counted_ids)
+  -> Iterator[tuple]` over the batch's classified items (`normalize.classify` of the records **and** the status
+  records; status items are excluded from `learn_addresses`, `to_flow_records` and everything else of today's path).
+  Per item: `exporter_id` = the exporter its aggregate went to (status items: that exporter when the batch already has
+  it, else the source's unresolved exporter, which always exists — a VPC seen only in NODATA lines creates no exporter);
+  status items' exporter is looked up read-only (an exporter of that VPC created by this or an earlier batch), never
+  created; their `if_index` likewise from an existing `aws_flow_interfaces` row, else 0;
+  `if_index` = the captured ENI's index (0 = none / cap); `direction` = `normalize.direction(rec, addresses(X))`
+  (1 = in = ingress at the ENI, 2 = out = egress, 0 = unknown; **unlike** the aggregates, unknown is kept as unknown);
+  `counted` = the aggregates counted it (false for `twin_skipped`, `too_old`, status rows); `action` 1 accept /
+  2 reject / 0 none (`-`, status rows). `to_flow_records` exposes the per-item counted decision it already makes
+  (`counted_ids`: indices into `items`), so the two can never disagree.
+- **Where:** `commit.commit_s3` / `commit.commit_cwl`, inside the existing transaction, after the register rows /
+  tail rows and before `_write_common`'s aggregates: `rawstore.write(session, source_row, rows, budget, now)`. It
+  re-reads `raw_store` from the **locked** source row (turned OFF mid-poll → nothing stored); takes
+  `allowed = budget − stored_today` (budget 0 = unlimited; a new UTC day resets `stored_today` / `dropped_today`);
+  writes the first `allowed` rows in batch order (objects oldest key time first, lines in order; a batch's
+  NODATA / SKIPDATA rows after its data records) with
+  `copy_records_to_table` on the session's asyncpg connection (same transaction; columns listed explicitly; `id` from
+  the sequence default), generated from the batch's `RawRecord` list in chunks of 10 000 so the batch is not copied
+  in memory; counts the rest `dropped_today` / `dropped_total`. Rows whose `start_ts` is older than
+  `now − aws_flowlogs_raw_retention_hours` are not written (`too_old_total`).
+- **Savepoint.** The raw write runs inside `session.begin_nested()`. Any database error in it (a missing partition, a
+  lock timeout, disk full) rolls back to the savepoint only: the batch's aggregates and progress marker commit as
+  usual, the batch's raw rows are counted `errors_total` and the source gets the health reason `raw_store_error`
+  (WARNING log with the PostgreSQL error code only; one `system` event per process and source). The record store can
+  therefore never stall or alter the aggregates.
+- **Partitions before the transaction** (plain PostgreSQL): `rawstore.ensure_partitions(rt, days)` for the UTC days
+  the batch's raw rows touch, in short separate transactions, like the dimension rows of § 15.2.7 point 5 (DDL carries
+  no count; creating twice is a no-op).
+- **Exactly once, extended (§ 15.2.7 point 1).** The raw rows are written in the same transaction as the progress
+  marker; before the commit nothing is visible, after it the marker excludes the input forever. So every accepted
+  record is stored **at most once**, and **exactly once** unless it was counted `dropped` (budget), `too_old` or
+  `errors` in that same transaction. A `Conflict` (§ 15.2.7 point 2) rolls the raw rows back with everything else;
+  the retried batch rebuilds them from the remaining objects. No new marker is needed.
+- **Budget counters are race-free**: `stats.raw` is updated in the same transaction under the source row's
+  `FOR UPDATE` lock that already serialises the writers of a source.
+- **Health / visibility** (§ 15.2.11, additive): reasons `limit:aws_flowlogs_raw_max_records_day` while
+  `dropped_today > 0` (cleared at the next UTC day), `raw_store_error` while an error happened in the last hour; the
+  existing per-process `system` event pattern, e.g. *"Flow-log source 'central-logs' reached its daily record budget
+  (20 000 000): 1 204 113 records were not stored for search today; the summaries are complete. Raise
+  aws_flowlogs_raw_max_records_day or set 0 for no limit."*
+- **Unchanged:** the aggregate path, its counters, its batch sizes and back-pressure (the existing record budget and
+  batch settings also bound the raw rows of one transaction); with `raw_store` OFF the reader never builds status
+  records or raw rows.
+
+#### 15.2.24 Source Test: volume estimate
+The Test's `read` and `parse` steps (§ 15.2.12) add `detected.estimate` (pure `rawstore.estimate(...)` over what the
+Test already read, plus one bounded call for CloudWatch Logs):
+- **S3:** records per object = sample records × (object size / compressed bytes consumed by the 1 MiB `Range`
+  read); objects per hour = objects of the newest listed partition page whose key time is within the hour before the
+  newest key time; `records_per_day = records_per_object × objects_per_hour × 24`. `approximate: true` always;
+  `partial: true` when the Test listed more than one (account, region) pair (the estimate then names the
+  partition it measured). The sample counts every data line of the read (records, NODATA / SKIPDATA, unparseable),
+  not only the first 5000 the `sample` summary parses.
+- **CloudWatch Logs:** one extra `FilterLogEvents` window `[now − 15 min, now − 10 min)` (delivery lag), paged up to
+  `aws_flowlogs_test_estimate_pages`; `records_per_day = events × 288`; cap reached → `lower_bound: true` ("at
+  least").
+- **Bytes:** `storage_bytes = {plain, timescale}` at the current retention from `records_per_day`, the format (pure
+  `rawstore.row_bytes(fields)`: optional columns present or not) and the IPv6 share of the sample; `mode` = the
+  running mode (the card highlights it). The budget setting is shown next to it ("at this volume the daily budget
+  of N would drop about M records a day").
+- The Test still writes nothing and never touches the register, cursor or store. The form's "Store records for
+  search" toggle shows the latest estimate of this form session; without one it says "Run Test to see the estimated
+  volume" (the toggle is not blocked).
+
+#### 15.2.25 Filter language
+Pure module `flowlogs/filterlang.py` (lexer, parser, AST, analysis; no I/O), `flowlogs/filterresolve.py` (async name
+resolution), `flowlogs/filtersql.py` (pure compile of a resolved AST). The frontend never parses: it asks
+`GET /api/flows/cloud/filter` for validation, error positions, chips and analysis.
+
+**Grammar** (EBNF; keywords and field names case-insensitive; whitespace between tokens is free):
+```
+filter      = [ or_expr ] ;                           (* empty = no filter *)
+or_expr     = and_expr { "OR" and_expr } ;
+and_expr    = not_expr { "AND" not_expr } ;           (* AND binds tighter than OR; no implicit AND *)
+not_expr    = "NOT" not_expr | primary ;
+primary     = "(" or_expr ")" | comparison ;
+comparison  = field ( "=" | "!=" ) value
+            | field [ "NOT" ] "IN" "(" value { "," value } ")" ;
+field       = WORD ;                                  (* one of the field table below, or an alias *)
+value       = WORD | QUOTED ;
+```
+Tokens: `(` `)` `,` `=` `!=`; keywords `AND` `OR` `NOT` `IN` (a WORD equal to a keyword, any case; to use a keyword as
+a value, quote it — except `in`, which is a value wherever a value is expected, so the scope doc's `direction = in`
+works unquoted); `QUOTED` = `"…"` or `'…'` with `\"`, `\'`, `\\` escapes, no newline; `WORD` = a maximal run of
+characters other than whitespace and `( ) , = ! " '`. So `10.0.0.0/8`, `2001:db8::/32`, `1024-65535`, `web-1`,
+`i-0abc…`, `syn-ack` are single words. A lone `!` is an error. Meaning: `a != v` ≡ `NOT a = v`; `a NOT IN (…)` ≡ `NOT a
+IN (…)`; `a IN (v1, v2)` ≡ `a = v1 OR a = v2`.
+
+**Fields** (the allowlist; the only identifiers that can reach SQL are the column names in the right column, written
+in `filtersql.py`):
+
+| Field (aliases) | Values | SQL over `aws_flow_records` r (sketch; exact text: data-model compile vectors) |
+|---|---|---|
+| `src_ip` (`srcaddr`, `srcAddr`) | IPv4 / IPv6 address or CIDR | `r.src_ip = $a::inet` / `r.src_ip <<= $c::cidr` |
+| `dst_ip` (`dstaddr`, `dstAddr`) | same | same on `dst_ip` |
+| `ip` | same | `(src_ip … OR dst_ip …)` |
+| `src_port` (`srcport`, `srcPort`) | 0–65535 or range `a-b` (a ≤ b) | `= $n` / `BETWEEN $a AND $b` |
+| `dst_port` (`dstport`, `dstPort`) | same | same |
+| `port` | same | `(src_port … OR dst_port …)` |
+| `protocol` | number 0–255 or a name of the fixed table `tcp 6, udp 17, icmp 1, icmpv6 58, gre 47, esp 50, ah 51, sctp 132, ipv6 41` | `protocol = $n` |
+| `action` | `ACCEPT` · `REJECT` | `action = 1` / `2` |
+| `direction` | `in` (into the ENI, ingress) · `out` (out of the ENI, egress) | `direction = 1` / `2` (unknown direction matches neither) |
+| `flow_direction` (`flow-direction`, `flowDirection`) | `ingress` · `egress` (the AWS v5 field) | `flow_direction = 1` / `2` (NULL matches nothing) |
+| `tcp_flags` (`tcp-flags`, `tcpFlags`) | a number 0–255 = **exact** OR-ed mask as AWS wrote it; a name = **contains**: `fin` 1, `syn` 2, `rst` 4, `syn-ack` 18 | `tcp_flags = $n` / `(tcp_flags & $m) = $m` |
+| `instance` (`instance-id`, `instanceId`) | `i-…` id or a name | `(exporter_id, if_index)` pairs of the instance's ENIs |
+| `eni` (`interface-id`, `interfaceId`) | `eni-…` id or a name | its `(exporter_id, if_index)` pairs |
+| `subnet` (`subnet-id`, `subnetId`) | `subnet-…` id or a name | the pairs of the subnet's ENIs (`aws_flow_interfaces.subnet_id`) |
+| `vpc` (`vpc-id`, `vpcId`) | `vpc-…` id, a name, or `unresolved:<source id>` | `exporter_id = ANY($ids)` (the VPC's accept + reject exporters) |
+| `account` (`account-id`, `accountId`) | 12 digits or an account name | exporters of the account ∪ the pairs of unresolved-exporter interfaces with that account |
+| `region` | a region code (`endpoints.REGION_RE`) | as `account` with `region` |
+| `source` | a Flow Logs source name (exact) or its numeric id | `source_id = $n` |
+
+Pairs compile to `((exporter_id = ANY($e1) AND if_index = ANY($i1)) OR …)`, one group per cloud key (the exporter pair
+of one VPC shares its if-indexes), so the `(exporter_id, if_index, start_ts)` index serves them. Every value is a bind
+parameter with an explicit cast; nothing is interpolated. Every records query adds the time range (`start_ts >= $since
+AND start_ts < $until`), `log_status = 0` (except the missing-data query of § 15.2.28) and the `action` request
+parameter (§ 15.2.26).
+
+**Name resolution** (`filterresolve.resolve(ast, ctx)`, one batch per field kind, each under
+`aws_flowlogs_lookup_timeout_ms`): an id-shaped value (`i-`, `eni-`, `subnet-`, `vpc-` + 8–17 hex, 12 digits,
+`unresolved:<n>`) is used as is (an id with no data is not an error: it matches nothing, and the answer carries the
+warning `no_data`). Any other value is a **name**: `instance`, `eni`, `subnet`, `vpc`, `account` through the
+inventory lookup (`Lookup.by_name(kind, name)`, additive, § 15.2.27), `source` through `aws_flowlog_sources.name`.
+Exact case-sensitive match first, else case-insensitive; **none** → error `unknown_name` (with the hint "names need
+the AWS inventory; use the id" while the lookup is unavailable); **more than one** → error `ambiguous_name` with up to
+10 candidates (`id`, `name`, account, region, VPC) "use the id". Instance → ENIs: `aws_flow_interfaces.instance_id`
+(from v3 records) ∪ `Lookup.enis_of([instance ids])`. All ids → `(exporter_id, if_index)` pairs from
+`aws_flow_interfaces` (any cloud key). Expansions over `aws_flowlogs_filter_max_expansion` pairs / ids for one
+comparison → error `too_many_matches` (names the setting). A lookup timeout is an error `lookup_timeout` on that value
+(never a silent "no match").
+
+**Errors** (`422 filter_invalid`, api.md): every error has `code`, `message` (en; the UI translates by code),
+`start`, `end` — offsets in **Unicode code points** of the submitted text (the frontend converts to UTF-16 for
+marking) — and, by code, `expected`, `field`, `suggestion` (the closest field name within edit distance 2 for
+`unknown_field`), `candidates`. Codes: `syntax` (with `expected`: e.g. `["AND", "OR", ")"]`), `unknown_field`,
+`bad_value` (with the field's rule: "port: 0–65535 or a range a-b"), `unknown_name`, `ambiguous_name`,
+`too_many_matches`, `lookup_timeout`, `too_long`, `too_many_terms`, `too_deep`, `too_many_values`. Parsing stops at
+the first syntax error; value and name errors are all reported (up to 20).
+
+**Limits** (settings, data-model): `aws_flowlogs_filter_max_chars` (2000), `…_max_terms` (64 comparisons),
+`…_max_depth` (16 nested parentheses / NOT), `…_max_in_values` (256 per `IN`), `…_max_expansion` (5000).
+
+**Analysis** (pure `filterlang.analyze(ast)`, returned by every filter-taking endpoint as `FilterInfo`):
+- `conjuncts`: the top-level AND list with positions; each is `simple` (one comparison, or `NOT` of one) with `field`,
+  `op`, `values`, else not simple. The bar renders simple conjuncts as chips and keeps the rest as text.
+- `coarse`: the summary parameters (`account_id`, `region`, `vpc_id`, `subnet_id`, `eni_id`, `source_id`, `action`)
+  when the filter is empty or a conjunction of `=` comparisons on `account`, `region`, `vpc`, `subnet`, `eni`, `source`,
+  `action`, each field at most once, each a single value (names resolved to one id); otherwise `null`.
+- `rr`: § 15.2.28 eligibility.
+- `mirror(ast)`: the same filter with `src_ip↔dst_ip`, `src_port↔dst_port`, `direction in↔out`, `flow_direction
+  ingress↔egress` swapped (every other field unchanged); used by "symmetric" queries (§ 15.2.28).
+
+#### 15.2.26 Query execution, safety and the basis rule
+- **Guard** (`flowlogs/search.py`, one helper used by every records query, the suggestions and the export pages):
+  a process-wide semaphore of `aws_flowlogs_search_concurrency`; waiting longer than the timeout → `503 search_busy`.
+  Each query runs in its own transaction: `SET TRANSACTION READ ONLY`, `SET LOCAL statement_timeout =
+  <aws_flowlogs_search_timeout_ms>` (`…_suggest_timeout_ms` for suggestions); a cancelled statement →
+  `503 search_timeout` (`details: [{"timeout_ms", "setting"}]`, message "narrow the time range or the filter, or raise
+  aws_flowlogs_search_timeout_ms"). `SET LOCAL` ends with the transaction, so no pooled connection keeps it.
+- **SQL construction**: fixed text fragments from `filtersql.py` and `search.py` only (column names, operators,
+  `ORDER BY` choices from enums); values as bind parameters. A test walks the compiled SQL of a fuzzed corpus and
+  asserts every identifier is in the allowlist and no request text appears in the SQL string.
+- **Basis rule** (every filter-taking endpoint; answer field `source`):
+  - `FilterInfo.coarse` not null (incl. the empty filter) → **summaries**: the existing cloud handlers with those
+    parameters (names already resolved to ids), any range their own rules allow; answer unchanged plus `filter`
+    (`source: "minute" | "hour"` as today). The records table and requests vs replies are always records.
+  - otherwise → **records**: the range is clipped to `[now − retention, now]`; the answer says `records_since` (the
+    clipped start) and `clipped: true` when the request started earlier; `source: "records"`.
+  - The legacy cloud parameters (`account_id`, `region`, `vpc_id`, `subnet_id`, `eni_id`, `source_id`) together with
+    `filter` → `422 validation_error` (one way to say a filter). `action` stays a parameter (the Action control); it
+    is ANDed with the expression (the UI sets it to `all` while the expression has an `action` term).
+- **Which sources are searched**: records exist only for sources with `raw_store` ON (and since their
+  `first_stored_at`). Every records answer lists `sources: [{id, name, raw_store, records_from}]` for the sources the
+  scope can reach, so the page says which sources are not searched and since when the others are.
+- **Records-basis summaries** use the same response shapes as today: talkers / applications / conversations /
+  breakdown sum the `counted` rows only (each flow once per VPC, as the summaries; talker addresses
+  `COALESCE(pkt_src_ip, src_ip)` / `COALESCE(pkt_dst_ip, dst_ip)` as § 15.2.9); `other_bytes` = the filtered total
+  minus the top items (exact: no per-minute top-N here); breakdown `by=source` is exact per source (records know their
+  source). The series: per ENI direction from **all** rows (`in` series = "sent by the ENI" = egress rows plus
+  unknown-direction rows, `out` = "received by the ENI" = ingress rows, the labels of today's cloud series), each
+  record placed in the bucket of its `start_ts`; `bucket_s = max(today's bucket for the range, 600 when any matched
+  record spans more than 90 s (10-minute windows), else 60)`.
+- **Beyond retention** (the scope doc's boundary): a coarse filter keeps working for any range (summaries); a records
+  filter answers inside the retention only. The page draws the boundary on the time axis and says what is possible
+  before it (§ 15.2.29). The scope doc lists account, VPC, subnet, ENI and ACCEPT / REJECT; `region` and `source` are
+  also coarse because today's summaries already filter by them (recommendation recorded in § 15.2.32).
+- **Names** in answers: one batch per answer, as § 15.2.10 (`names` = `inventory` | `ids` | `partial`); "ip (name)" via
+  `resolve_ips([(ip, vpc_id)])` scoped to the record's VPC; ENI, instance, subnet, VPC names via `resolve_enis` /
+  `names`. Never a wait beyond `aws_flowlogs_lookup_timeout_ms`.
+
+#### 15.2.27 Search APIs: records, summaries, suggestions, saved filters, URL, export
+(Exact shapes: api.md § 1.10.0 search.)
+- **Records** `GET /api/flows/cloud/records`: `filter`, `since` and `until` **required**, `action`, `symmetric`,
+  `order` (`desc` default / `asc`), `limit` (1–`aws_flowlogs_search_page_max`, default 100), `cursor`. Keyset paging on
+  `(start_ts, id)`: the cursor is opaque (base64url JSON `{t, i, o, h}`, `h` = SHA-256 prefix of the canonical
+  filter, range, action, symmetric, order); a cursor of another query → `422 validation_error` (`loc
+  ["query","cursor"]`). No total count (a filter over millions of rows must stay cheap); `has_more`.
+- **Summaries with `filter=`**: `GET /api/flows/top/talkers|applications|conversations`, `/api/flows/series`
+  (`scope=cloud`) and `/api/flows/cloud/breakdown` accept `filter` (basis rule above). `/api/flows/interfaces` and the
+  Interfaces tab are unchanged.
+- **Filter check** `GET /api/flows/cloud/filter?filter=` → `FilterInfo` or `422 filter_invalid` (no query on the
+  records; name resolution yes). Debounced by the bar (300 ms).
+- **Suggestions** `GET /api/flows/cloud/suggest?field=&q=&limit=`: `field` omitted / `any` → names of instances,
+  subnets, VPCs, ENIs, accounts (inventory) and sources matching the prefix, each item carrying its field (the scope
+  doc's "type `web` → web-1, web-2 and Subnet web-a"); `instance|eni|subnet|vpc|account` → names and ids (inventory;
+  flow-only: the ids in `aws_flow_interfaces` / `flow_exporters`); `region`, `source` → from `flow_exporters` /
+  sources; `src_ip|dst_ip|ip` → ENI addresses from `aws_flow_addresses` (with names) then distinct addresses of the
+  records in the last `aws_flowlogs_suggest_window_min` (prefix match on `host(ip)`), busiest first;
+  `src_port|dst_port|port` → distinct ports of that window, busiest first, with the service name of the flows service
+  map; `protocol`, `action`, `direction`, `flow_direction`, `tcp_flags` → the fixed values; `field=fields` → the field
+  list with en / he descriptions. Under the suggest timeout; a timeout returns what the inventory gave and
+  `truncated: true`. New lookup methods (additive to `netmon.cloud.lookup.Lookup`, `NullLookup` returns `[]`,
+  infrastructure line's module, agreed interface): `find(kinds, prefix, limit) -> list[NamedRef]` (case-insensitive
+  prefix of the name or the id; LIKE wildcards escaped), `by_name(kind, name) -> list[NamedRef]`, `enis_of(instance_ids)
+  -> dict[str, list[str]]`; `NamedRef = {kind, id, name, account_id, region, vpc_id, subnet_id, detail}`.
+- **Saved filters** (**[on-prem]** an optional `"scope"` marker, § 15.2.34): account preference `flows_saved_filters = [{"name", "expr"}]` (≤ 25, name 1–64 unique
+  case-insensitively, expr 1–1000 characters; the whole preferences object keeps its 32 KiB rule). Stored as text,
+  validated when loaded (an invalid one is listed with its error and can be edited or deleted).
+- **URL** (shareable; the page reads it before the preferences): `scope=cloud`, `q=<expression>`, `range=15m|1h|6h|24h|7d|31d|custom`,
+  `since`, `until` (ISO, with `custom`), `action=accept|reject|all`, `sym=1` (symmetric records, set by "open the
+  records of a window"), `rr=in|out` (orientation override), `tab`. A colleague opening the link sees the same filter,
+  range and view; `scope=cloud` in the URL does not change their stored preference. "Copy link" copies it.
+- **CSV export**: direct `GET /api/flows/cloud/records.csv` (same parameters as records, no `cursor` / `limit`;
+  ≤ `aws_flowlogs_export_direct_max_rows`, beyond → the first N rows and `X-Netmon-Truncated: true`) and the
+  background operation kind **`export.flow_records_csv`** (any role, feature `aws_flow_logs`; params whitelist
+  `filter`, `since`, `until`, `action`, `symmetric`; ≤ `aws_flowlogs_export_max_rows`; built page by page through the
+  guard, each page under the statement timeout; cancel between pages) through the existing [ops] exports mechanism
+  (estimate, space limits, retention, download). Columns: `start, end, source, account, region, vpc, subnet, eni,
+  instance, src_ip, src_name, src_port, dst_ip, dst_name, dst_port, protocol, action, direction, flow_direction,
+  tcp_flags, packets, bytes, log_status, pkt_src_ip, pkt_dst_ip`; BOM, formula guard and quoting of the existing CSV
+  exports; the source **name** only. Audited `flow_records.export` (filter text, range, action, rows, direct /
+  background); never record content in the audit row.
+
+**Implementation notes (milestone B; recorded where the text above leaves a choice):**
+- *Conjuncts*: chains `a AND b AND c` are one n-ary `and`; a parenthesised group stays one conjunct (not flattened
+  into its parent), so the bar's chips never split a parenthesised text segment. `too_many_terms` marks the field
+  word of the first comparison over the limit; `too_deep` the `(` / `NOT` that passes it.
+- *Basis rule details*: the summary endpoints keep today's default action (`accept`) on the records basis too; the
+  records endpoint and the breakdown default to `all`. A coarse filter whose `action` disagrees with the `action`
+  parameter is served from the records (the AND of both). `exporter_id` / `if_index` together with a records filter
+  → `422` (`loc ["query","filter"]`); `/api/flows/interfaces` refuses `filter` (`422`); a records-basis series
+  supports `split=none` only (`422` otherwise).
+- *Records-basis conversations*: a record has one interface (the capturing ENI), so `in_if` = that ENI for egress /
+  unknown direction and `out_if` = it for ingress; the other side is 0.
+- *`field_absent`*: when no source storing records has `tcp-flags` / `flow-direction` in its detected format.
+- *Suggestions*: `field=fields` items carry the en description in `detail` (the UI translates by field);
+  `instance|eni|subnet|vpc|account` add the flow-only ids of `aws_flow_interfaces` / `flow_exporters` after the
+  inventory's; `protocol|action|direction|flow_direction|tcp_flags` answer the fixed values.
+- *CSV*: the `protocol` column holds the protocol name when known (`tcp`), else the number; the background file's
+  last line, when cut, is `# truncated: more than N records (aws_flowlogs_export_max_rows)`; `counters.truncated`
+  is 0 / 1; the estimate's `rows` is null when the count did not finish under the search timeout.
+
+#### 15.2.28 Requests vs replies
+`GET /api/flows/cloud/rr` (`filter`, `since`, `until`, optional `bucket_s`, `orientation=auto|in|out`). Records only,
+inside the retention, through the guard.
+
+**Eligibility** (`FilterInfo.rr`; the chart appears only when `eligible`): the top-level conjunction holds (a) **one
+port**: a comparison `port|src_port|dst_port = n` (or `IN` with one value, not a range) — `kind: "port"`,
+`port: n`; or (b) **one conversation**: two single-host endpoint constraints on different sides — two `ip|src_ip|dst_ip`
+single addresses (/32, /128), or one such address and one `instance` / `eni` with a single value — `kind:
+"conversation"`. `protocol` is taken when the conjunction pins it. Anything else → `eligible: false` with the reason
+(`not_narrow`). The scope doc's `port = 3343 AND instance = sql-node-2` is (a).
+
+**Symmetric scope.** The chart uses `F OR mirror(F)` (§ 15.2.25), so `dst_ip = 10.0.3.15 AND dst_port = 5432` also
+brings the replies `10.0.3.15:5432 → client`.
+
+**Pairing rule.** For each record r with `log_status = 0` and a known direction, captured at ENI X = `(exporter's cloud
+key, if_index)`: `local = dst` for an inbound (ingress) record, `src` for an outbound one; `remote` the other side.
+Conversation key **K = (X, protocol, local ip, local port, remote ip, remote port)** — an inbound record and the
+outbound record with addresses and ports reversed at the same ENI share K ("same instance, same IPs / ports
+reversed"). **Orientation** of K (which direction is the request): `orientation=in|out` forces it; `auto`: the
+service port is the filter's port when there is one, else the lower of the two ports (equal → inbound); requests are
+**inbound** when `local port = service port`, **outbound** when `remote port = service port` (both → inbound, the
+heartbeat case 3343 ↔ 3343). Per bucket b (`start_ts` floored to `bucket_s`) and K: `req_K` = request-direction
+packets, `rep_K` = reply-direction packets, ACCEPT only; REJECT packets are summed separately per direction
+(`req_rejected`, `rep_rejected`: a rejected request was never delivered, so it expects no reply). Per bucket:
+`req = Σ req_K`, `rep = Σ rep_K`, `answered = Σ min(req_K, rep_K)` (one conversation's surplus never hides another's
+deficit), `ratio = answered / req` (null when `req = 0`), `conversations = |{K}|`. Computed in one SQL statement
+(GROUP BY bucket, K; then GROUP BY bucket), no per-conversation state in Python.
+
+**Bucket**: `bucket_s` = the request's value rounded up to a multiple of 60, at least `window_s`, else auto:
+`max(60, window_s, ⌈range / aws_flowlogs_rr_max_points / 60⌉ × 60)`. `window_s` = 600 when any matched record spans
+more than 90 s (10-minute aggregation), else 60. With 10-minute windows and 1-minute buckets the in / out records of one
+exchange would fall in different buckets, hence the floor.
+
+**States** (per bucket, first match wins): `pending` — the bucket ends after `now − max(lag_s of the sources with
+matched records) − window_s` (AWS has not delivered both directions yet; never red); `missing` — a `NODATA` or
+`SKIPDATA` record (`log_status` 1 / 2) of an ENI of the scope (the ENIs with matched records in the range, plus the
+filter's `instance` / `eni` ENIs) overlaps the bucket (`missing: "nodata" | "skipdata"`); `idle` — `req <
+aws_flowlogs_rr_min_requests`; **`red`** — `ratio < aws_flowlogs_rr_red_ratio_pct / 100`; `ok` otherwise.
+When a bucket overlaps both a NODATA and a SKIPDATA record it reads `missing: "nodata"`. The lag of `pending` is the
+largest `lag_s` of the sources with matched records (with none: of the sources storing records); `pending_from` is
+the first pending bucket. Consecutive red buckets merge into `spans` with their sums ("received 900 packets, sent 560 replies (62%)": the
+percentage is `answered / req` of the span, rounded down).
+
+**TCP** (only when the matched rows carry `tcp_flags`; else the fields are null and the UI hides the line): per
+bucket `syn` = request-direction records with `tcp_flags & 2 = 2 AND tcp_flags & 16 = 0` (SYN without SYN-ACK; AWS
+reports FIN 1, SYN 2, RST 4, SYN-ACK 18, OR-ed over the window), `syn_ack` = reply-direction records with `tcp_flags &
+18 = 18`, `syn_unanswered = Σ_K max(0, syn_K − syn_ack_K)`. A bucket with `syn_unanswered > 0` is marked in the chart
+("N connection attempts without SYN-ACK"); it does not change the packet state.
+
+**Open the records of a window**: clicking a bucket or a span sets the page to a custom range `[start, end)`, keeps
+the filter, sets `sym=1` (records `symmetric=true`: requests and replies), and scrolls to the records table; the
+range is in the URL, so the link of that view can be shared.
+
+**The 3343 walkthrough** (the E2E's numbers, § 15.2.31): requests 60 packets / min in, replies 60 / min out except a
+15-minute window with replies 37 / 37 / … / 38 (560 in total) → 15 red buckets (each ≈ 62 %), one span "received 900,
+sent 560 replies (62%)"; its records: all ACCEPT.
+
+#### 15.2.29 Frontend (Flows page, AWS scope; Settings → AWS)
+**Search bar** (`components/flows/FlowSearchBar.tsx`, pure model `lib/flowFilter.ts`), above the page in cloud scope
+(Top tab), replacing the cascading account / region / VPC / subnet / ENI selects (the Action control stays):
+- **Chips**: one chip per simple top-level conjunct (`instance = web-1`, `NOT port = 53`; label with the name and the
+  id in a tooltip); ✕ removes, click edits in place. **Add filter** (he "הוספת סינון") opens the field list (en / he
+  names and a one-line description), then a value input with autocomplete (`/suggest`, 200 ms debounce; items show
+  "name · id · detail"). With no field picked, typing searches everything (`field=any`): `web` → web-1, web-2,
+  Subnet web-a.
+- **Free text**: the same input accepts an expression; on blur / Enter the text is checked (`/filter`); an error
+  underlines exactly `[start, end)` (code points → UTF-16) with the translated message (`awsFlow.filter.err.<code>`),
+  ambiguous names list their candidates as buttons ("use i-0abc…"). Non-simple parts stay as a text segment after the
+  chips. The applied expression is `chips AND (text)`; quoting by `flowFilter.quote` (values with spaces, keywords or
+  special characters).
+- **From any table** (records, talkers, applications, conversations, breakdown, the requests-vs-replies tooltip):
+  click a value → `field = value` chip; **Alt-click** → `NOT field = value`; keyboard: Enter on a focused value opens a
+  small menu "Add to filter" / "Exclude" (he "הוספה לסינון" / "החרגה"). Field by column: a source address → `src_ip`,
+  destination → `dst_ip`, a talker → `src_ip` / `dst_ip` / `ip` by the side shown, ports → `src_port` / `dst_port` /
+  `port`, an application row → `port` (and `protocol`), ENI / instance / subnet / VPC → the **id** (the chip shows the
+  name), action, protocol, direction → their values.
+- **Range**: today's presets (15 min, 1 h, 6 h, 24 h, 7 days, 31 days) plus **Custom** (since / until pickers). In
+  records basis the chart draws the retention boundary; the range text says "records from <time>".
+- **Saved filters** (menu next to the bar): Save (name), list, apply, rename, delete; invalid ones marked.
+  **Copy link**; **Export CSV** (the [ops] export choice: direct when the estimate allows, else background; the
+  `exports.mode` preference preselects).
+- **Records table** (`FlowRecordsTable.tsx`, shown when at least one source stores records): Time, Source, Destination,
+  Ports, Protocol, Action, Packets, Bytes (scope doc columns); addresses as `10.0.1.10 (web-1)` (name from the answer;
+  `dir="ltr"`); a row expands to ENI, instance, subnet, VPC, account, region, flow-log source, direction, flow-direction,
+  TCP flags decoded, packet-level addresses, window end, log status. Newest first (toggle oldest first), "Load more"
+  (cursor). Empty state names the reason (no source stores records / outside the retention / no match).
+- **Requests vs replies** card (`FlowRequestsReplies.tsx`): shown when `FilterInfo.rr.eligible`, above the records
+  table. Two lines (requests / replies, labels with the direction: "Requests (in)" / "Replies (out)"), red bands for
+  red buckets and spans, grey hatched bands for missing data, a lighter band for pending, optional SYN-without-SYN-ACK
+  markers; tooltip / span label "Received {{req}} packets, replied {{rep}} ({{pct}}%)"; a switch to swap the orientation
+  (`rr=in|out` in the URL); click → records of the window. The card says which side it treats as requests and the
+  service port.
+- **Page order** in cloud scope, Top tab: search bar → notices (banner, limits link, boundary) → series chart →
+  requests vs replies (when eligible) → records table → talkers / applications / conversations → breakdown. With no
+  source storing records the records table is absent and the page is today's order.
+- **Limits panel** ("What flow logs can and cannot tell", collapsed, opened from a link under the bar and from the
+  requests-vs-replies card): the seven texts of the scope doc (below), plus "sources not searched".
+- **Source card / form** (`FlowLogSourcesCard`, `FlowLogSourceForm`): a column "Records" (stored today, size, a
+  warning chip when over budget or `raw_store_error`); in the form a toggle **Store records for search** (OFF by
+  default) with the Test's estimate and the budget / retention values; the card's Limits section gains the new
+  `aws_flowlogs_raw_*`, `…_search_*`, `…_filter_*`, `…_rr_*`, `…_export_*` settings with their reasons, and a
+  **Record store** line (mode, total size, compression, oldest record).
+- **Test**: the Detected panel shows the estimate ("about N records per day → about X at 72 h", "partial" /
+  "at least" notes).
+- **i18n** (namespace `awsFlow`, Hebrew primary, every key in both; RTL with `dir="ltr"` on expressions, ids,
+  addresses):
+
+| Key | en | he |
+|---|---|---|
+| `search.placeholder` | Filter, e.g. instance = web-1 AND port = 443 | סינון, למשל instance = web-1 AND port = 443 |
+| `search.add` | Add filter | הוספת סינון |
+| `search.save` / `search.saved` | Save filter / Saved filters | שמירת סינון / סינונים שמורים |
+| `search.copyLink` / `search.exportCsv` | Copy link / Export CSV | העתקת קישור / ייצוא ל-CSV |
+| `search.addToFilter` / `search.exclude` | Add to filter / Exclude | הוספה לסינון / החרגה |
+| `records.title` | Records | רשומות |
+| `records.cols` | Time, Source, Destination, Ports, Protocol, Action, Packets, Bytes | זמן, מקור, יעד, פורטים, פרוטוקול, פעולה, מנות, בתים |
+| `rr.title` | Requests vs replies | בקשות מול תשובות |
+| `rr.red` | Received {{req}} packets, sent {{rep}} replies ({{pct}}%) | התקבלו {{req}} מנות, נשלחו {{rep}} תשובות ({{pct}}%) |
+| `rr.syn` | {{n}} connection attempts (SYN) without SYN-ACK | {{n}} ניסיונות התחברות (SYN) ללא SYN-ACK |
+| `rr.missing` | Missing data (AWS: {{status}}) | חסרים נתונים (AWS: {{status}}) |
+| `rr.pending` | Not delivered by AWS yet | עדיין לא נמסר מ-AWS |
+| `raw.toggle` | Store records for search | שמירת רשומות לחיפוש |
+| `raw.storedToday` | Stored today: {{n}} records | נשמרו היום: {{n}} רשומות |
+| `raw.size` | Space: about {{size}} | נפח: כ-{{size}} |
+| `raw.overBudget` | Daily budget reached: {{n}} records were not stored for search today (the summaries are complete). | התקציב היומי נוצל: {{n}} רשומות לא נשמרו היום לחיפוש (הסיכומים מלאים). |
+| `raw.estimate` | Estimated volume: about {{n}} records a day → about {{size}} at {{h}} h retention | נפח משוער: כ-{{n}} רשומות ביום ← כ-{{size}} בשמירה של {{h}} שעות |
+| `limits.title` | What flow logs can and cannot tell | מה יומני הזרימה יכולים לספר ומה לא |
+| `limits.windows` | AWS counts packets per conversation in 1- or 10-minute windows: "900 requests and 560 replies in this window", not which packet. 1-minute windows are recommended. | AWS סופר מנות לכל שיחה בחלונות של דקה או 10 דקות: „900 בקשות ו-560 תשובות בחלון הזה”, לא איזו מנה. מומלץ להגדיר חלונות של דקה. |
+| `limits.content` | No content: addresses, ports and counts only. | אין תוכן: כתובות, פורטים וספירות בלבד. |
+| `limits.cloud` | Cloud side only: what happens in the office or on the way is not here. | צד הענן בלבד: מה שקורה במשרד או בדרך אינו כאן. |
+| `limits.lag` | AWS delivers with a few minutes' lag, sometimes 10–15. Lag now: {{lag}}. | AWS מוסר את הנתונים באיחור של כמה דקות, לפעמים 10–15. האיחור כעת: {{lag}}. |
+| `limits.missing` | Windows AWS marked NODATA or SKIPDATA are shown as missing data, not as zero traffic. | חלונות ש-AWS סימן NODATA או SKIPDATA מוצגים כנתונים חסרים, לא כאפס תעבורה. |
+| `limits.boundary` | Records are kept {{h}} hours. Before {{time}} only the summaries exist: filter there by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT. | רשומות נשמרות {{h}} שעות. לפני {{time}} קיימים רק הסיכומים: שם אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT. |
+| `limits.names` | Instance names need the AWS inventory; without it, search by IP and ids. | שמות מכונות דורשים את מלאי AWS; בלעדיו מחפשים לפי IP ומזהים. |
+| `limits.notSearched` | Not searched (records not stored): {{names}}. | לא נכללים בחיפוש (רשומות לא נשמרות): {{names}}. |
+
+#### 15.2.30 Settings added (reasons in data-model)
+`aws_flowlogs_raw_retention_hours` (72), `aws_flowlogs_raw_max_records_day` (0 = unlimited, per source and UTC day),
+`aws_flowlogs_raw_compress_after_hours` (6, TimescaleDB only), `aws_flowlogs_raw_chunk_minutes` (60, TimescaleDB),
+`aws_flowlogs_raw_partitions_ahead_days` (2, plain PostgreSQL), `aws_flowlogs_search_timeout_ms` (15 000),
+`aws_flowlogs_search_concurrency` (4), `aws_flowlogs_search_page_max` (1000), `aws_flowlogs_filter_max_chars` (2000),
+`aws_flowlogs_filter_max_terms` (64), `aws_flowlogs_filter_max_depth` (16), `aws_flowlogs_filter_max_in_values`
+(256), `aws_flowlogs_filter_max_expansion` (5000), `aws_flowlogs_suggest_window_min` (60),
+`aws_flowlogs_suggest_timeout_ms` (2000), `aws_flowlogs_rr_red_ratio_pct` (80), `aws_flowlogs_rr_min_requests` (10),
+`aws_flowlogs_rr_max_points` (1500), `aws_flowlogs_export_direct_max_rows` (100 000), `aws_flowlogs_export_max_rows`
+(10 000 000), `aws_flowlogs_test_estimate_pages` (5). Changing a `raw_*` key re-applies the Timescale policies at once
+(`settings.after_put`). Hitting a limit follows § 15.2.11 (WARNING, one `system` event per process / setting / value,
+visible on the page or the card).
+
+#### 15.2.31 Tests
+- **Simulator** (`tests/sim/aws/flowlogs/build.py`, `mock_flowlogs_control.py`, additive): `heartbeat(eni, local,
+  remote, port, proto, t0, minutes, req_per_min, rep_per_min: list[int], fmt="v5")` emits per minute one ingress record
+  `remote:port → local:port` and one egress record `local:port → remote:port` (v5 with `flow-direction`, `tcp-flags`
+  for TCP) — the **one-direction 3343 case**: UDP 3343 ↔ 3343, 60 / min both ways for 24 h except minutes 40–54 of the
+  scenario window with replies `[37]*10 + [38]*5` (560); `tcp_handshake(...)` with a window of SYN-only records (flags
+  2) and no SYN-ACK; a NODATA and a SKIPDATA minute on the same ENI; control key `"scenario": "heartbeat_3343"`
+  (objects with key times inside the lookback). The inventory stub names the ENI's instance `sql-node-2`.
+  **As built (milestone C):** `build.v5x(...)` (a CUSTOM_V5 record with protocol, packets, bytes, tcp-flags and
+  instance chosen), `build.status_v5(...)` (a v5 NODATA / SKIPDATA line), `build.heartbeat(...)` (as above; a 0 in
+  `rep_per_min` = no reply record; `nodata_at` / `skipdata_at` minutes carry the status line instead),
+  `build.tcp_handshake(eni, local, client, port, t0, minutes, unanswered=(…))` (one SYN (2) per minute from
+  `client:50000+m`, a SYN-ACK (18) reply except in `unanswered`), and `build.scenario(name, …)` with the defaults of
+  `build.SCENARIO_DEFAULTS` (`heartbeat_3343`: local 10.0.2.40, remote 10.20.0.5, UDP 3343, 120 minutes, 60 / min,
+  replies `[37]*10 + [38]*5` from minute 40, NODATA minute 100, SKIPDATA minute 101; `tcp_syn`: local 10.0.2.40:1433,
+  client 10.20.0.9, 30 minutes, minutes 10–14 unanswered). Over HTTP (E2E): `POST $BEDROCK_URL/_flowlogs` with
+  `{"scenarios": [{"name": "heartbeat_3343" | "tcp_syn", "bucket", "prefix", "account", "region", "fl", "vpc",
+  "subnet", "eni", "instance"?, "end"? (epoch s, default now), …any SCENARIO_DEFAULTS override}]}` writes one v5
+  object per scenario (key time = `end`, so it is inside the lookback); the answer adds `"scenarios": [{"name", "key",
+  "expect"}]` with what the chart must show (epoch s: `t0`; heartbeat: `red` {start, end, req_packets, rep_packets,
+  pct}, `nodata`, `skipdata`; tcp_syn: `unanswered` {start, end, syn_unanswered_per_bucket}). The inventory name
+  `sql-node-2` is the E2E's inventory stub to configure (the records carry `instance-id`, so `instance = <id>`
+  works without it).
+- **Backend** (`backend/tests/`): `test_flowlogs_filterlang.py` (grammar: precedence, NOT / IN / ranges / CIDR /
+  quoting / keywords as quoted values, every scope-doc example parses to the expected AST; error codes and exact
+  positions incl. Hebrew names and non-BMP characters; limits; `analyze`: conjuncts, coarse, rr, mirror),
+  `test_flowlogs_filtersql.py` (golden SQL + params per field; **allowlist property test**: a fuzzed corpus of token
+  sequences and injection strings either fails with `filter_invalid` or compiles to SQL whose identifiers are all in
+  the allowlist and contains no request text), `test_flowlogs_filterresolve.py` (ids, names exact / case-insensitive,
+  ambiguous, unknown, flow-only hint, lookup timeout → error, expansion cap), `test_flowlogs_rawrows.py` (direction,
+  counted vs twin_skipped, status rows, exporter of status rows, tcp flags parsing without new parse errors),
+  `test_flowlogs_rawstore.py` (both modes: bootstrap converts an empty table, keeps a non-empty one (`table` mode),
+  same columns / indexes as the migration; partitions ahead and drop by retention; Timescale policies re-applied on a
+  setting change; usage numbers), `test_flowlogs_raw_ingest.py` (S3 and CWL: raw rows committed with the marker; crash
+  between write and commit → no raw row, re-read → once; `Conflict` → no duplicate; store OFF → no row and aggregates
+  byte-identical to a run without the feature code path; budget → dropped counted, `limit:` reason, aggregates
+  identical; savepoint: a forced raw error → aggregates and marker committed, `errors_total`, `raw_store_error`;
+  NODATA / SKIPDATA stored with status, not aggregated; too_old), `test_flowlogs_search.py` (records paging and cursor
+  mismatch; time range required; retention clipping; basis rule incl. "no filter = today's golden answers";
+  records-basis summaries vs hand-computed sums; **timeout**: `aws_flowlogs_search_timeout_ms = 1` on a large fixture
+  → `503 search_timeout`, the next query on the pool has the default timeout; read-only transaction refuses a write;
+  concurrency → `503 search_busy`; viewers see no bucket / prefix / log group), `test_flowlogs_suggest.py`,
+  `test_flowlogs_rr.py` (pairing, orientation auto / forced, answered = Σ min, states order, spans, 10-minute windows,
+  SYN, missing, pending at the right edge, the 3343 numbers exactly), `test_flowlogs_records_export.py` (direct
+  truncation header, background kind, columns, formula guard, no secret column, audit row), `test_flowlogs_estimate.py`
+  (S3 / CWL estimate, partial, lower bound), `test_flowlogs_raw_migration.py` (upgrade from the parent revision with existing flow-log
+  data in both modes: sources, aggregates and `test_flowlogs_query.py` goldens unchanged; idempotent; downgrade refused
+  with rows; forced downgrade; lineage marker), `test_flowlogs_feature_off.py` extended (OFF: no partition created, no
+  raw row, new endpoints 409, retention still drops).
+- **Frontend unit**: `flowFilter.test.ts` (chips ↔ expression, quoting, click / Alt-click, URL round trip, code point
+  ↔ UTF-16), `FlowSearchBar.test.tsx` (error marking, ambiguous candidates, suggestions), `FlowRecordsTable.test.tsx`,
+  `FlowRequestsReplies.test.tsx` (red / missing / pending rendering, span label text in he and en, click → range),
+  `FlowLogSourceForm` (toggle, estimate), i18n parity.
+- **E2E**: `102-aws-flow-records-store.spec.ts` (A: toggle OFF by default; Test shows the estimate; turn on; poll;
+  card shows stored today and size; budget 1 → warning chip and banner; the summaries' numbers unchanged),
+  `103-aws-flow-search.spec.ts` (B: every scope-doc example typed as text gives the expected records; chips via field
+  list + autocomplete (`web` → web-1, web-2, Subnet web-a); click and Alt-click from the records table; an error marks
+  the exact characters; saved filter; copy link opened in a second context shows the same; CSV export direct and
+  background; 7-day range shows the boundary; Hebrew run), `104-aws-flow-rr-3343.spec.ts` (C: the walkthrough: `port =
+  3343 AND instance = sql-node-2`, last 24 h, the chart appears, exactly one red span with "received 900 packets, sent
+  560 replies (62%)", click → records of those minutes, all ACCEPT; missing-data band; TCP SYN markers; screenshots for
+  the delivery page). **Unchanged and required green**: the OFF-is-today comparisons (feature OFF), `100-aws-flow-logs`
+  (its filter steps rewritten to the bar, expected numbers unchanged), `101`, `54-flows`; an **upgrade** job: a
+  database at the parent revision (1.9.x + 0046 / 0047) with ingested flow-log data → upgrade → charts and summaries equal before / after.
+- CodeQL clean (the SQL builder is the area to watch: constant fragments only).
+
+#### 15.2.32 Contract points that needed a decision (recommendations built into this design)
+1. **NODATA**: AWS documents it as "no traffic on the ENI in the window"; the scope doc says to show NODATA and
+   SKIPDATA as missing data. Built: both are grey "missing data" bands (never zero, never red) with the AWS status named
+   in the tooltip, so the user sees which one it was.
+2. **Beyond-retention fields**: the scope doc lists account, VPC, subnet, ENI and ACCEPT / REJECT; today's summaries
+   also filter by region and source, so both stay available (removing them would take away today's filters).
+3. **Storage numbers**: this design's honest estimate for plain PostgreSQL at 72 h is ≈ 1.0–1.1 GB per 1M records/day
+   (six indexes; day partitions add up to one day before the drop) vs the scope doc's ≈ 0.8 GB example; Timescale
+   0.1–0.2 GB vs ≈ 0.1. The UI shows measured numbers once data exists.
+4. **Daily budget**: a global setting applied to each source (the scope doc's table), counted per UTC day; no per-source
+   override (not asked).
+5. **"Requests" side**: the scope doc fixes IN as requests for the heartbeat; for one conversation without a port the
+   lower port is the service (a toggle swaps it).
+6. **Red threshold** 80 % and minimum 10 request packets per bucket (settings): the walkthrough's 62 % is red, normal
+   timing noise between the two directions' windows (≈ ±2–5 %) is not; a single lost heartbeat of 60 (98 %) is not.
+7. **Saved filters** live in the account preferences (≤ 25, 1000 characters each) under the existing 32 KiB bound of
+   the preferences object; more would need a table (not in this release).
+8. **CloudWatch-style aliases** (`srcAddr`, `dstPort`, …) are accepted so "free text for CloudWatch users" works; the
+   chips show the canonical names.
+9. **Migration number** `0048` on the infrastructure line's `0047_credential_accounts` (renumbered from `0047` on
+   `0046`; the chain is confirmed at landing; nothing depends on the number).
+
+#### 15.2.33 Task breakdown (milestones A, B, C)
+Interfaces between the tracks: api.md § 1.10.0 search (frozen by this document), data-model DDL and settings, the
+pure-module signatures named above. Frontend starts in parallel on MSW handlers built from the api.md examples. Each
+milestone lands on `aws` only when green in full CI (both DB modes); the coordinator receives the SHA.
+
+**A — record store** (migration, ingest, settings, usage, Test estimate)
+- BACKEND A1: migration `0048_aws_flow_records` (data-model), `LINEAGE_MARKERS` entry, `raw_store` column in
+  models / `sources.py` / API (`FlowLogSourceIn.raw_store`, audit `raw_store_on|raw_store_off`).
+- BACKEND A2: `rawstore.py` (bootstrap / modes, partitions, policies, retention in the hourly loop, usage, `write`,
+  `ensure_partitions`, `estimate`, `row_bytes`), runtime wiring after the flows bootstrap, `rt.flow_records_mode`.
+- BACKEND A3: parser `keep_status` + `tcp_flags`; `rawrows.py`; `to_flow_records` exposing `counted_ids`; readers
+  collecting status records; commit integration with the savepoint and budget; stats `raw`; health reasons; dimension
+  retention change.
+- BACKEND A4: settings keys `aws_flowlogs_raw_*`, `…_test_estimate_pages` (+ `after_put` policies); Test estimate in
+  `testsrc.py`; `GET /api/flows/cloud/records/status`.
+- FRONTEND A5: types / endpoints (`FlowLogSource.raw_store`, `raw`, `estimate`, records status); source form toggle +
+  estimate; card "Records" column, warning chip, Record store line; Limits section keys; i18n `raw.*`.
+- QA A6: backend tests of the store / ingest / estimate / migration (§ 15.2.31); `102` E2E; upgrade job; OFF-is-today
+  unchanged.
+
+**B — search** (language, APIs, UI, saved filters, URL, CSV)
+- BACKEND B1: `filterlang.py`, `filtersql.py`, `filterresolve.py` with vectors (data-model); lookup methods `find`,
+  `by_name`, `enis_of` (infrastructure line's module: additive, reviewed by its owner; `NullLookup` → `[]`).
+- BACKEND B2: `search.py` guard; `GET /api/flows/cloud/filter`, `/records`, `/suggest`; `filter=` on talkers /
+  applications / conversations / series / breakdown with the basis rule; settings `…_search_*`, `…_filter_*`,
+  `…_suggest_*`.
+- BACKEND B3: `records.csv` and the `export.flow_records_csv` kind (+ estimate), audit `flow_records.export`,
+  settings `…_export_*`; preference `flows_saved_filters` in `services/preferences.py`.
+- FRONTEND B4: `lib/flowFilter.ts`, `FlowSearchBar` (chips, field list, autocomplete, text with error marking),
+  click / Alt-click / keyboard menu on every table value, Custom range, URL state (`q`, `range`, `since`, `until`,
+  `action`, `sym`, `scope`), Copy link, Saved filters menu, Export CSV choice, `FlowRecordsTable`, boundary and
+  "not searched" notices, Limits panel, i18n `search.*`, `records.*`, `limits.*`.
+- QA B5: filter / SQL / resolve / search / suggest / export tests incl. the allowlist property test and the timeout
+  test; `103` E2E; `100` rewritten to the bar with unchanged numbers.
+
+**C — requests vs replies** (series API, UI, 3343)
+- BACKEND C1: `rr.py` (SQL + pure post-processing: states, spans, SYN), `GET /api/flows/cloud/rr`, `FilterInfo.rr`,
+  settings `…_rr_*`.
+- FRONTEND C2: `FlowRequestsReplies` card (lines, red / missing / pending bands, SYN markers, orientation switch,
+  click → records with `sym=1`), i18n `rr.*`.
+- QA C3: the 3343 simulator scenario and `tcp_handshake`; `test_flowlogs_rr.py`; `104` E2E with screenshots; the
+  delivery screenshots page from the simulator (search + 3343, like the previous one); the owner's own-test
+  instructions in `docs/setup/aws-flow-logs.md` (en + he: turn storage on for one real source, search traffic you
+  know); release notes (`docs/dev/release-notes-1.10-flow-search.md` → `docs/release-notes-1.10.md`).
+
+#### 15.2.34 [1.10.0 search, on-prem] Search for on-prem flows (device scope; owner item ש1)
+<a id="device-flow-search-1-10"></a>
+
+The Flows page's device scope (NetFlow v5 / v9, IPFIX, sFlow; feature `flows`) gets the search experience of
+§ 15.2.25–15.2.29: one search bar (chips, autocomplete, free expression with AND / OR / NOT / parentheses and the error
+position, click to add a value, Alt-click to exclude), the filter in the URL, saved filters, time ranges and CSV export.
+API: [api.md § On-prem flows](api.md#device-flow-search-1-10); data model:
+[data-model.md § 1.10.0 search, on-prem](data-model.md#device-flow-search-1-10).
+
+**Toggle: `flows_device_search_enabled`, OFF by default** (a flow setting, `netmon.flows.settings`; Settings ›
+Flows, with its (i) help). Reason: `flows` exists since 1.9, so without a switch the change would reach every
+existing flows user; owner rules "new features are OFF by default" and "with toggles OFF, existing screens, APIs and
+behaviour stay unchanged". While it is OFF the device scope is exactly 1.9:
+- `filter` on `/api/flows/top/*`, `/series`, `/interfaces` (`scope=device`) → `422 validation_error` "cloud filters need
+  scope=cloud", an empty `filter=` too (the toggle is read only for a device request that carries `filter`);
+- every `/api/flows/device/*` endpoint and the kind `export.flow_conversations_csv` → `409 feature_disabled`
+  (`details: [{"feature": "flows", "setting": "flows_device_search_enabled"}]`);
+- `/api/settings/public` is unchanged (it carries `flows_device_search: true` only while the toggle is ON);
+- the page: no search bar, no clickable values, today's preset range control (no Custom, not in the URL), today's tab
+  switch (the URL replaced by `tab`), no search request. `GET /api/settings` (admin) lists the new key.
+While it is ON, everything below applies. The flow search limits (§ 15.2.30's `aws_flowlogs_search_*` group) are also
+shown on Settings › Flows while the toggle is ON, so an on-prem-only install (`aws_flow_logs` OFF) can reach them.
+
+**Data decision: (a), over the existing summaries; no migration.** Evidence (code of `netmon/flows`): the collector
+keeps no per-flow record. `aggregate.MinuteAggregator` reduces each exporter-minute to `flow_if_1m` (exact per
+interface), `flow_app_1m` / `flow_host_1m` (top-N + other) and `flow_conv_1m` (top `flow_top_conversations`, default
+500, conversations by bytes + one "other" row; the client port collapsed to 0 by `service_port`), and `storage` keeps
+`flow_conv_1m` for `flow_raw_retention_hours` (default 24, at most 168). `FlowRecord` has no TCP flags; its `egress`
+bit is used only to pick the interface at decode time. So the searchable unit is a **conversation per exporter and
+minute**: a filter finds the larger conversations exactly (addresses, service port, protocol, interfaces, exporter)
+and never the small flows summed into "other", whose bytes every answer reports (`unsearched_bytes`). This answers the
+on-prem questions the scope names (who talks to whom through which interface on which service) without a new table,
+and keeps every existing answer byte for byte. Option (b) — a per-exporter raw record store like milestone A (opt-in
+per exporter, OFF by default, retention and daily budget settings, partitions / hypertable as `aws_flow_records`) —
+would be needed only for: small flows (heartbeats below the top N), client ports, TCP flags, per-flow start / end, or
+requests vs replies on-prem. It needs a migration (number from the coordinator; 0050+) and is **not** implemented here.
+
+**One language, two grammars** (`filterlang.Grammar`; the lexer, parser, limits, errors, rendering and analysis are
+shared): `CLOUD` (the AWS fields, unchanged) and `DEVICE`: `src_ip` / `dst_ip` / `ip`, `src_port` / `dst_port` /
+`port` (the kept service port), `protocol`, `exporter` (alias `device`: an exporter address or a device name), `in_if`
+/ `out_if` / `interface` (an ifIndex or an ifName / ifAlias). Fields a scope does not keep answer the new error code
+`field_unavailable` (device: `tcp_flags`, `direction`, `flow_direction`, `action` and the AWS fields) instead of
+`unknown_field`. `mirror` swaps `in_if↔out_if` too in the device grammar.
+
+**One compiler, two schemas** (`filtersql.Schema`: grammar, table alias, column allowlist): `CLOUD` = `aws_flow_records
+r` (unchanged, including the parameter order of its vectors), `DEVICE` = `flow_conv_1m c` with the columns `src_ip,
+dst_ip, src_port, dst_port, protocol, exporter_id, in_if, out_if`. An `Expansion` carries the interface column(s) its
+pair groups test (`if_index` for AWS; `in_if`, `out_if` or both on-prem). The allowlist property test runs on a fuzzed
+corpus for each schema; the AWS alias cannot compile a device field and vice versa.
+
+**Names** (`netmon.flows.search.resolve`, local inventory only, no lookup service): `exporter` → `flow_exporters`
+(`kind = 'device'`) by address, or by `devices.name` (exact case first, else case-insensitive; two devices whose names
+differ only in case → `ambiguous_name` with the exporter addresses as candidates); a device without exporter → warning
+`no_data`. Interfaces → `(exporter, ifIndex)` pairs from `switch_ports.name` / `alias` and the `snmp_interface`
+sensors' `if_name` of the exporters' devices; an ifIndex number → that index on every device exporter; a name shared by
+several devices matches each (narrow with `exporter = …`).
+
+**Basis rule (device scope):** no / an empty filter → the existing handlers, byte for byte (the device search module
+is not even called). `FilterInfo.coarse = {"exporter_id": n}` (only `exporter = X` naming one exporter, and no
+`exporter_id` / `device_id` parameter) → the existing handlers with that exporter, plus `filter` (every range and
+rollup of today). Anything else → `flow_conv_1m` inside `[now − flow_raw_retention_hours, until)` (`records_since`,
+`clipped`), `other` rows excluded (`NOT c.other`), the request's exporter / device ANDed (`c.exporter_id = ANY(:ids)`),
+`source: "conversations"`. `if_index` with a filter → 422 (the expression says interfaces); a filtered series is
+`split=none` only.
+
+**Safety:** every device query (summaries, rows, CSV pages, suggestions' scans, the estimate) runs through the same
+`flowlogs.search.guard` as the AWS scope: READ ONLY transaction, `statement_timeout` set locally
+(`aws_flowlogs_search_timeout_ms` / `…_suggest_timeout_ms`), the one process-wide semaphore of
+`aws_flowlogs_search_concurrency` (shared by both scopes: they hit the same database). SQL text is constant
+(`flows/search.py` and `filtersql`), every value a bind parameter.
+
+**Settings:** one new, the toggle `flows_device_search_enabled` (above). No new limit (reasons: the search limits
+protect the same database whichever scope asks; the retention and top-N that bound what can be found are the
+collector's own `flow_raw_retention_hours` / `flow_top_conversations`). The
+search settings keep their `aws_flowlogs_` names; the device scope's limits panel and errors name them as they are.
+
+**Rows view and export:** `GET /api/flows/device/records` lists the matching conversation rows (one per exporter,
+minute and conversation; keyset on the row key), `records.csv` and the background kind
+`export.flow_conversations_csv` (feature `flows`) export them; audit `flow_conversations.export`.
+
+**Saved filters:** the shared `flows_saved_filters` list; device entries carry `"scope": "device"`, AWS entries stay
+`{name, expr}` (absent = cloud); names unique within a scope; each scope's dialog lists and checks only its own.
+
+**Frontend** (`components/flows/DeviceFlowSearch.tsx`; `FlowSearchBar`, `FlowSavedFilters`, `FlowLimitsPanel` take a
+`scope`; `api/endpointsFlowSearch.ts` picks the endpoints by scope, the AWS query keys unchanged):
+- Top tab, device scope: the bar is **added** above the page (the exporter select, the talkers' side select and the
+  Interfaces tab stay: they are not fully covered by the expression — the Interfaces tab needs one exporter and
+  interface, the side select is a view choice). Actions: saved filters (device), Copy link, Export CSV.
+- The range of the device scope moves into the URL (`range`, `since`, `until`) with the AWS scope's control (today's
+  presets plus **Custom**); without parameters it is today's 1 hour. Tab switches keep the URL's range.
+- The toggle OFF: the page is 1.9 (above). ON and without `q`: every request is today's (no `filter` parameter, no
+  search request); the page adds the bar, the Custom range option and clickable values (click adds, Alt-click
+  excludes; Enter opens the menu).
+- With `q`: the chart, talkers, applications and conversations are asked with `filter`; a line "Filtered from the top
+  conversations per minute (summaries)" with a HelpTip and the unsearchable "other" bytes; a warning when the range
+  starts before the kept conversations (and the boundary on the chart); the **Conversations per minute** table
+  (minute, exporter, source, destination, service port, protocol, interfaces in → out, packets, bytes; every value
+  adds itself).
+- Limits panel "What the on-prem flow summaries can and cannot tell": top N per exporter and minute (others in
+  "other"), the service port only, the retention boundary, sampling estimates, no TCP flags / direction / accept-reject,
+  no content, where names come from.
+- i18n: `flows.search.*` (he / en; the shared texts stay `awsFlow.search.*`), help `help.flowsSearch.*`, error
+  `awsFlow.filter.err.field_unavailable` / `flows.search.err.*`, operations kind names.
+
+**Tests:** backend `test_flows_search_lang.py` (grammar, `field_unavailable`, mirror, golden SQL, coarse, the fuzz
+allowlist property, the WHERE text), `test_flows_search_device.py` (byte identity of every device endpoint with no /
+empty / blank filter, coarse = today's answer + `filter`, hand-computed sums, `unsearched_bytes`, the retention clip,
+names / errors, rows paging and cursor refusal, CSV + audit, suggestions, status, `503 search_timeout` /
+`search_busy`, the read-only transaction, the saved-filter scope marker, the background kind = the direct bytes);
+`test_toggle_off_is_today` (OFF: `filter` → today's 422 on every device endpoint, `/device/*` and the export kind →
+409, `/api/settings/public` unchanged; ON then OFF again). `test_flowlogs_search.py` is unchanged; `test_infra_off`'s
+contract list names the new key (OFF). Frontend `FlowsPage.device-search.test.tsx` (incl. the toggle OFF: no bar, no
+clickable values, no Custom, no `/device/` request, today's tab switch), `FlowSettings.search.test.tsx`,
+`flowFilter.test.ts` (scoped saved filters), `i18nFlowSearchDevice.test.ts`.
+
+**E2E (for QA; `tests/e2e/specs/122-flows-device-search.spec.ts`, phase-3 simulators):** the spec must turn the
+search on first — `PUT /api/settings {"feature_flows_enabled": true, "flows_device_search_enabled": true}` (admin) —
+and turn it OFF in `afterAll`; spec `54-flows` needs nothing (it runs with the toggle at its default OFF and must stay
+green unchanged; add one check there that `/flows` shows no `flow-search` bar). Reuse `54-flows`' setup
+(`sendFlows('v9', 's1.yaml', 127.0.0.92, NETFLOW_PORT)` to `qa3-fw-netflow`, wait for the minute to be stored with
+`waitStored`). Then (1) `GET /api/flows/top/talkers?exporter_id=…&filter=` equals the answer without `filter` (bytes);
+(2) take the top conversation of `expectedFlows('v9','s1.yaml')` and query `filter=dst_ip = <its dst> AND port = <its
+service port>`: `source == "conversations"`, the conversation's bytes equal the expected; (3) `filter=exporter =
+qa3-fw-netflow` → `filter.coarse.exporter_id` = the exporter and the totals of (1); (4) UI: open
+`/flows?q=exporter%20%3D%20qa3-fw-netflow` → the chip, the **Conversations per minute** table with the scenario's top
+address; click an address in Top talkers → the chip `ip = …` and `q=` in the URL; Alt-click a port in the table → a red
+`NOT port = …` chip; type `tcp_flags = syn` + Enter → the error marks `tcp_flags`; Export CSV (direct) downloads
+`flow-conversations-*.csv` with the header of api.md; screenshots he / en at 1440 and 390 px (RTL: addresses `ltr`).
+
+#### 15.2.35 [1.10.0, ש6 flows] Assistant tools over the flow search
+<a id="assistant-flow-tools-1-10"></a>
+
+Three read-only tools (`netmon.assistant.tools_flowsearch`, appended to `tools.ORDER` after the infra lead's ש6 tools;
+the order of every earlier tool is unchanged). They call the Flows page's own functions — no new query, no new SQL:
+
+| Tool | Gate (all also need `assistant`) | Calls | Answer |
+|---|---|---|---|
+| `flow_search` | `aws_flow_logs` (scope `cloud`) or `flows` + `flows_device_search_enabled` (scope `device`) | the basis rule of `/api/flows/top/*?filter=`: `api_flows._basis` → `search.talkers / applications / conversations` (records) or `api_flows.*` (summaries); device: `flows.search.check` + `coarse` → `flows.search.*` (conversations) or `flows.query.top_*` | `basis` (`records` / `conversations` / `summaries`), totals (`total_bytes`, `shown_bytes`, `other_bytes`), ≤ 25 projected items, `coverage` (`records_since`, `clipped`, `retention_h`; device: `unsearched_bytes`, `top_conversations`), cloud: `sources [{id, name, records_from}]`, `names`, `degraded [{source_name, code, count, since}]` |
+| `flow_requests_replies` | `aws_flow_logs` | `rr.series` (`/api/flows/cloud/rr`) | not the chart: `totals {received, replied, answered, pct}` (pending buckets excluded), `buckets` (count per state), `red_windows` (the spans: `received, replied, answered, pct, text_en "received N, replied M (x%)", text_he`), `missing_windows` (consecutive NODATA / SKIPDATA buckets: `start, end, kind`), `syn` totals and `syn_unanswered_windows` when the records carry TCP flags, `pending_from`, orientation, service, threshold, min requests; each list ≤ 25 with its `*_total` |
+| `flow_filter_check` | as `flow_search` | `search.check` / `flows.search.check` (`/api/flows/{cloud,device}/filter`) | valid: `normalized`, `basis`, `coarse`, `terms`, `resolved`, `warnings`, `requests_replies {eligible, kind, port, protocol, reason, explain}`; invalid: `errors [{code, message, start, end, at, field, expected, suggestion, candidates ≤ 10, hint, setting}]` (≤ 10) and `pointer` (the expression with a caret line under the first error) |
+
+- **Gates.** A tool is offered while `assistant` is ON and at least one scope is ON; a call for a scope that is OFF
+  answers `feature_disabled`. The device switch is a setting, not a feature: the agent reads
+  `flows_device_search_enabled` into `GateInfo.settings` at question time (`agent._settings`) and the handler reads it
+  again at call time (`flows.search.enabled`), so turning it OFF mid-question refuses the next call. With every scope
+  OFF the offered tools, their order and the system prompt are exactly as before (the prompt's "Available data" line
+  is not changed by these tools); `/api/assistant/status` lists the three with their reason
+  (`feature_off:aws_flow_logs`, `setting_off:flows_device_search_enabled`, `feature_off:assistant`).
+- **Requests vs replies on-prem:** none. `flow_requests_replies` with `scope: "device"` answers `invalid_arguments`
+  with the plain reason (the conversation summaries keep no client port, TCP flags, direction or accept / reject, so
+  requests and replies cannot be paired); `flow_filter_check` (device) says the same in `requests_replies.explain`,
+  and `flow_search` (device) in its `note`. A filter that is not narrow (one port or one conversation) answers
+  `invalid_arguments` naming what qualifies.
+- **The guard and the limits.** Records / conversation queries run inside `search.guard` as on the page (READ ONLY,
+  local `aws_flowlogs_search_timeout_ms`, the process-wide `aws_flowlogs_search_concurrency` semaphore); the summary
+  answers (no or a coarse filter), which the page serves outside the guard, run **inside** the guard here, so an
+  assistant question never adds unguarded database load. A cancelled statement → `timeout` with detail
+  `search_timeout: …` (names the setting), no free slot → `timeout` with detail `search_busy: …` (the tool error codes
+  of § 14.4 are unchanged). **The tool's time budget:** a tool runs with `search.DEADLINE` (a context variable) set to
+  its own deadline (run_tool's 10 s) minus `GUARD_MARGIN_S` (1 s); each guard it opens takes statement timeout and slot
+  wait = min(`aws_flowlogs_search_timeout_ms`, the time left, at least 100 ms). So the database ends a long statement
+  before the tool would cancel it: the answer is `search_timeout` naming the setting, and the slot and the connection
+  are released at once (a statement cancelled only on the client could run on to the setting's 15 s while holding
+  both). The page path never sets the deadline (unchanged). Filter limits are the `aws_flowlogs_filter_*` settings (the argument itself is bounded at
+  10,000 characters; the parser applies `aws_flowlogs_filter_max_chars`). Ranges: as the page — conversations ≤ 24 h
+  (summaries), otherwise ≤ 31 days, records only inside the retention; requests vs replies ≤ 31 days, buckets per
+  `aws_flowlogs_rr_max_points`. Row caps (no new setting): ≤ 25 items (`flow_top`'s cap, the assistant's existing flow
+  row cap), ≤ 25 windows per list, ≤ 10 errors / candidates, then the 16 KiB result cap of every tool. The rest of the
+  tool envelope (tool timeout 10 s, the assistant's per-question tool-call cap) applies unchanged.
+- **No secrets, viewer-level data.** Explicit projections: never a bucket, prefix, log group, connection, access,
+  ARN, key or credential field — the flow-log source by `id` and NAME only. `degraded` carries the source name, code,
+  count and first hour. The test scans every output for the bucket, prefix, log group, flow-log id, key id, secret,
+  ARN and those field names.
+- **Untrusted text.** `name`, `hostname`, `label`, `labels`, `detail`, `source_name`, `src_name`, `dst_name` (and
+  `src_hostname` / `dst_hostname` for `flow_search`) are listed in `untrusted_fields`: AWS Name tags (instances, ENIs,
+  subnets, VPCs; `NamedRef.name` / `detail` of the candidates), device and interface names, reverse DNS names and
+  source names are written by others (§ 14.5).
+- **he / en.** The data is language-neutral (the model answers in the question's language); each red window carries
+  its sentence in both languages (`text_en`, `text_he`); the table export labels (`tables.TOOL_LABELS`, the
+  requests-vs-replies headers) and the UI step labels (`assistant.tool.flow_search` …) exist in Hebrew and English.
+- **Known limit:** with internal-IP redaction ON, `expr` / `pointer` show placeholders while `start` / `end` count the
+  real expression (an address and its placeholder can differ in length).
+- Tests: `backend/tests/test_assistant_flow_tools.py` (gates ON / OFF and the unchanged tool list, the cloud 3343
+  walkthrough through the rr tool, SYN without SYN-ACK, the device scope, the filter check's error positions and
+  candidates, the guard's timeout and busy, the no-secret scan, untrusted fields, labels); `test_3b_tools`' broad
+  no-secret test runs the three; the agent tests count 34 tools.
+
+#### 15.2.36 [1.10.0 search, exposure] Internet exposure (owner's last 1.10.0 item)
+<a id="aws-flow-exposure-1-10"></a>
+
+An **Internet exposure** tab in Flows › AWS: which ENIs public addresses reached, on which protocol and port, over the
+page's range — from the record store (§ 15.2.22), never from AWS. API: [api.md § Internet exposure](api.md#aws-flow-exposure-1-10);
+data model: [data-model.md § Internet exposure](data-model.md#aws-flow-exposure-1-10). **No migration.**
+
+**Toggle `flows_exposure_enabled`, OFF by default** (an AWS flow-log setting, `netmon.aws.flowlogs.settings`;
+Settings › AWS › VPC Flow Logs › Limits, group "Internet exposure", with its (i) help and reason), the pattern of
+`flows_device_search_enabled` (§ 15.2.34): while it is OFF `GET /api/flows/cloud/exposure`, `exposure.csv` and the kind
+`export.flow_exposure_csv` answer `409 feature_disabled` with `details: [{"feature": "aws_flow_logs", "setting":
+"flows_exposure_enabled"}]` (after the router's `aws_flow_logs` gate), `/api/settings/public` is byte-identical (it
+carries `flows_exposure: true` only while the setting **and** `aws_flow_logs` are ON), and the page renders no tab and
+makes no `/exposure` request (`tab=exposure` in a URL falls back to the Top tab).
+
+**Basis** (module `flowlogs/exposure.py`):
+- **Records**: data records (`log_status = 0`) inside `[max(since, now − retention), until)` by `start_ts` (the
+  search's clip, `records_since` / `clipped` reported as there), through `search.guard` (READ ONLY, local statement
+  timeout, the shared semaphore; `503 search_timeout` / `search_busy`). The row cap is `aws_flowlogs_search_page_max`
+  (`truncated: true` beyond it).
+- **Inbound** = `direction = in`: the record's local side is the ENI's address — AWS's `flow-direction = ingress` when
+  the format has it, else the destination is one of the ENI's learned addresses; this is the rule the record store
+  applied at ingest (`normalize.direction`) and requests vs replies pairs by (§ 15.2.28). Each flow counts once: every
+  row is the ingress copy at its target ENI, and a twin (both ends ENIs of one VPC) is the egress copy at the other
+  ENI, which is not inbound. **Contract note:** the approved text says "counted rows (twins excluded)"; filtering on
+  `counted` as well would also drop `too_old` rows (late but real attempts) and cannot be expressed in the search
+  language, which would break the exact `search_q` round trip below. The direction rule already excludes twins, so
+  `counted` is not used. (Coordinator: accepted, on condition that the page says so: the limits line states
+  that records AWS delivered late are counted too, as real connection attempts.)
+- **Public source** = not in `query.PRIVATE_NETS` (RFC 1918, CGNAT `100.64.0.0/10`, ULA `fc00::/7`: the ranges the
+  AWS flow-log views already treat as private), not link-local (`169.254.0.0/16`, `fe80::/10`), loopback
+  (`127.0.0.0/8`, `::1`), multicast (`224.0.0.0/4`, `ff00::/8`) or unspecified (`0.0.0.0`, `::`), and not inside the
+  customer's named blocks `aws_flowlogs_cidr_blocks` (the internal ranges of the AWS flow-log views; blocks already
+  covered by the ranges above are left out: same meaning, shorter filter). The source is the record's `src_ip`;
+  traffic through a load balancer shows the balancer's private address (not public) unless the client address is the
+  record's source — a known limit, stated in the help.
+- **One expression.** The query is compiled by `filtersql` from the search language: the base
+  `direction = in AND NOT src_ip IN (<non-public ranges>)` (chunks of `aws_flowlogs_filter_max_in_values`), `AND action
+  = ACCEPT|REJECT` for the `action` parameter, `AND (<filter>)` for the optional extra narrowing (parsed and resolved
+  as the search does, so its errors carry positions in the caller's text). Records join their ENI through
+  `flow_exporters.cloud_key` + `if_index` (`aws_flow_interfaces`, `UNIQUE (cloud_key, if_index)`), the same pairs
+  `eni = <id>` resolves to. Grouped per (ENI, protocol, destination port) in SQL: distinct public sources, records,
+  packets, bytes, ACCEPT / REJECT packets and bytes, first / last seen; a second statement in the same guard ranks the
+  sources of the page's rows (`row_number()` by packets, bytes, address) and keeps the top
+  `aws_flowlogs_exposure_top_sources` (`more_sources` = the rest, never cut silently; `action_mix` accept / reject /
+  mixed per source).
+- **Order**: sensitive first (TCP / UDP / SCTP and a port of `aws_flowlogs_exposure_sensitive_ports`), then distinct
+  public sources desc, then bytes desc, then ENI, protocol, port (a total order: the CSV pages on it with a keyset).
+- **`search_q`** per row = `eni = <id> AND protocol = <name> AND dst_port = <port> AND <base>[ AND (<filter>)]` — the
+  row's group of the very expression the answer was computed from, so the records search with it and the same
+  `since` / `until` returns exactly the row's records (count, packets, bytes; tested). `null` with
+  `search_q_reason` when the ENI id is not id-shaped or the text passes a filter limit of the search (it is parsed
+  with the user limits before it is offered).
+- **Names**: the target's instance / subnet / VPC from `aws_flow_interfaces` (newest row of the ENI) and the
+  inventory (`resolve_enis`), the name from `netmon.cloud.lookup` (`names`: the instance's, else the ENI's) under
+  `aws_flowlogs_lookup_timeout_ms`; listed in `untrusted_fields` (AWS Name tags are written by others; the UI renders
+  them as text, the CSV applies the formula guard).
+- **No stored records**: `reason: "no_records_stored"` when no source stores records now nor stored any inside the
+  retention (no query runs); the page says to turn on "Store records for search" for a source.
+- **No secrets**: ENI / instance / subnet / VPC ids, addresses, ports and counts; the source by name (`sources`); never
+  a bucket, prefix, log group, ARN or connection field.
+
+**CSV**: direct `GET /api/flows/cloud/exposure.csv` (≤ `aws_flowlogs_export_direct_max_rows`, `X-Netmon-Truncated`)
+and the operation kind `export.flow_exposure_csv` (≤ `aws_flowlogs_export_max_rows`): one generator
+(`exposure.csv_chunks`) pages of 1000 rows in the answer's order (keyset on the order key, each page under the guard;
+cancel between pages), so the background file is the direct download's bytes. Audited `flow_exposure.export`
+(request and row count only).
+
+**Frontend** (`components/flows/FlowExposure.tsx`; `CLOUD_TABS_EXPOSURE` in `CloudFlows.tsx`; `useFlowsExposure()` in
+`hooks/features.tsx`): the tab after "Top lists" with the page's range control; the limits line ("cloud side only; a
+flow log shows connection attempts, not whether a service was exploited; names need the inventory", then "records AWS
+delivered late are counted too: they are real connection attempts"), HelpTips
+(`help.flowsExposure.{title,public,sensitive,search}`); the Action switch; Export CSV (direct / background by the
+estimate). Each row: the sensitive mark (alert glyph + the word, never colour alone), target (name + ENI, `bdi`),
+`port/protocol`, distinct public sources, ACCEPT / REJECT packets and bytes, bytes, first – last seen, and an
+expandable list of the top sources with "and K more". **Open in search** sets `q = search_q`, `action = all`,
+`range = custom` with the answer's exact `since` / `until` (the same window, so the records table shows exactly the
+row's records) and switches to the Top tab; **Save filter** opens the saved-filters dialog with that expression (cloud
+scope; its name / 1000-character / 32 KiB rules). Empty states: no stored records (with the link to Settings › AWS and
+how to turn storage on) and nothing public in the range; the clipped range and a truncated answer are stated.
+Settings › AWS › VPC Flow Logs › Limits gains the group "Internet exposure": the toggle, the sensitive ports (comma
+separated, validated) and the top-sources number. i18n `awsFlow.exposure.*`, `flows.tab.exposure` (he / en).
+
+**Simulator**: `build.SCENARIO_DEFAULTS["public_inbound"]` / `build.public_inbound(...)` (control: `"scenarios":
+[{"name": "public_inbound", …}]`): per minute, TCP 3389 SYNs from 3 public sources (one accepted, one rejected, one
+alternating), from a private and a CGNAT source, SYN-ACK replies to the accepted ones; TCP 443 from 4 public sources.
+The `expect` block lists the two rows (3389 sensitive first although it has fewer sources).
+
+**Tests**: `backend/tests/test_flowlogs_exposure.py` (public rule incl. the customer's blocks, CGNAT and IPv6; base
+expression and chunks; direction; order; top sources and `more_sources`; action and extra filter; the `search_q`
+round trip; reason / clipping; guard timeout and busy; read-only; OFF = `409` and byte-identical public settings;
+settings validation; no secret; CSV direct = background, truncation, cancel); the ops registry pins
+(`test_ops_service`, `test_ops_api`, the api.md Kinds row); `test_infra_off` lists the keys at their OFF values.
+Frontend `pages/FlowsPage.exposure.test.tsx` (OFF: no tab and no `/exposure` request; rows, the sensitive mark,
+top sources, Open in search, Save filter, empty states, truncation, Hebrew).
+
+## 20. Release 1.10.0: poll robustness (owner item ש7)
+<a id="poll-robustness-1-10"></a>
+
+**Risk.** `poller.processor.persist` takes the root locks (`FOR KEY SHARE` on the group / device, § 1 "Lock order")
+and the sensor row lock with no lock or statement timeout. A transaction that holds a conflicting lock without end
+(left idle in transaction, a stuck bulk delete) blocked the write, so the sensor never left the scheduler's running
+set and every later scheduled run was skipped with only a DEBUG line. `waiting()` (IT-X28) did not show it (the run
+had its slot); the only symptom was an old `last_check_at`. Three protections close the gap; each is a setting with
+a reason (owner rule: no hard-coded ceilings; data-model § [1.10.0] Poll robustness settings), ON by default, and
+with them at their defaults a healthy system shows nothing new. Code: `netmon.poller.guard` (settings cache,
+counters, the marker), `poller/processor.py`, `poller/scheduler.py`. No migration (settings are code defaults).
+
+**1. Bounded result write** (`poll_write_timeouts_enabled`, `poll_write_lock_timeout_ms` 5000,
+`poll_write_statement_timeout_s` 30). `persist` opens its transaction with
+`SELECT set_config('lock_timeout', '<n>ms', true), set_config('statement_timeout', '<n>s', true)` — the
+transaction-local `SET LOCAL` that takes bind parameters; the pooled connection keeps nothing after the commit or
+rollback. A write that gives up (SQLSTATE `55P03` lock_not_available / `57014` query_canceled) rolls back (nothing of
+that check is stored), logs one WARNING naming the sensor, the timeout and its setting (no SQL, no values), is
+counted (`guard.counters`: total, by kind, the last time, per-minute buckets for `recent`) and raises
+`guard.WriteGaveUp`. The scheduler's `_run_one` catches it (already logged) and its `finally` releases the sensor,
+which runs again at its next scheduled time. `POST /api/sensors/{id}/run` answers `503 check_not_saved`. OFF: no
+`set_config`, the write waits as before. The settings are cached in memory (`guard.configure`: at start-up and
+after every `PUT /api/settings`), so a check never reads a settings row.
+
+**2. Runs that do not finish** (`poll_stuck_watch_enabled`, `poll_stuck_margin_s` 60). The scheduler records, per
+running sensor, the loop time its run started and its check timeout (`min(interval_s, 120)`, replaced by
+`CheckContext.timeout_s` once the context is built). A run older than *timeout + margin* starts an **episode**: one
+WARNING (`Sensor N has been running for … s, longer than its check timeout plus poll_stuck_margin_s (… s); its
+scheduled runs are skipped until it finishes`), found either when a scheduled run is skipped or by the loop's own
+look at the running checks (the loop wakes at least every `STUCK_SWEEP_S` = 10 s while a check runs — a cadence of
+the observation, never a limit on a check). The first skipped run of an episode is logged at WARNING, the later ones
+at DEBUG as before; the end of the run logs one INFO line with the run's duration and the number of skipped runs.
+Nothing about scheduling changes (a run is never stopped or restarted by this). OFF: DEBUG only, as before.
+
+**3. `Scheduler.stuck()`** → `[(sensor_id, running_s, limit_s)]`, the runs past their limit, oldest first; empty
+while `poll_stuck_watch_enabled` is OFF. It sits next to `waiting()` (IT-X28) and is exposed where `waiting()` is:
+`GET /api/infra/load` (`InfraLoad.stuck_runs`, names joined at read time, deleted sensors skipped, and
+`InfraLoad.poll_write_timeouts`) and the monitoring-load banner (§ IT, F0-F3: admins, while an infrastructure area is
+ON), which also shows while a run is stuck or a result was not saved in the last 5 minutes.
+
+**4. The "stuck" marker** (`sensor_stuck_intervals` 3; 0 = OFF; 1 is refused). A sensor whose last check is older
+than N × its interval carries `stuck: true` and `stuck_since` in the `Sensor` object (api.md § [1.10.0] Poll
+robustness); the keys are **absent** otherwise, so a sensor that is not stuck is byte-identical to before (the 1.8.0
+goldens hold). The reference is the last check or the start of **this process's poller**, whichever is later: a
+restart after a downtime does not mark every sensor until the poller had N intervals to check it (the rule of the
+deferred stale pass, `Runtime._mark_stale_sensors`). Never stuck: a process without a running poller, a paused
+sensor (`enabled` false or status `paused`), a disabled device, a type the poller does not schedule (passive and
+binding-only), a sensor never checked (it is *pending*). N = 3 matches the stale pass's three intervals. The marker
+is computed at read time from `last_check_at` (no column, no query); it is not an alert, writes no event and does
+not change `status`. A starved poller (every slot busy for longer than N intervals) also shows its sensors stuck —
+the monitoring-load banner then shows the lag. The UI (`StuckMarker`) shows a clock glyph and the word (*Stuck* /
+*תקוע*) next to the unchanged status badge in the sensor table and on the sensor page, with the explanation as its
+tooltip; a `sensor.update` frame (a fresh check) removes it from the cache.
+
+**5. Lost results are visible** (follow-up, owner rule "visible degradation"). A give-up loses that check's
+result, so it must show without logs and without an infrastructure area: `guard.note_give_up` records the
+sensor's last give-up (cleared by its next successful write, `guard.write_ok`) and, at the start of an episode and
+at most once per sensor per `poll_write_failure_event_every_s` (default an hour; [1.10.0] a setting), writes one `system` event in the background
+(`rt.spawn`; event log only, never an alert). The event's foreign-key check would wait for the very lock that made
+the write give up (an `INSERT` takes `FOR KEY SHARE` on the referenced sensor / device / group rows), so it runs
+under the same timeouts and, when they fire, is written with the names only. `GET /api/sensors/{id}` adds
+`last_write_failed_at` while the give-up is newer than the last check (detail only: the lists and the goldens
+are unchanged); the sensor page shows "Last result not saved" (`WriteFailedMarker`).
+
+Tests: `backend/tests/test_poll_robustness.py` (a real row lock held by another connection, idle in transaction:
+the write gives up after the lock timeout, the sensor is released and the next run writes; the root (device) lock
+and the statement timeout; OFF waits like before; the timeouts are transaction-local; `503 check_not_saved`; the
+episode WARNING once, the first skip WARNING, the end line; `stuck()` and `InfraLoad`; the marker rules and the
+settings' validation), `frontend/src/components/StuckMarker.test.tsx`. Release notes:
+[docs/dev/release-notes-1.10-poll-robustness.md](dev/release-notes-1.10-poll-robustness.md).
 
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
@@ -8982,4 +11471,4 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 #### IT.13.14 Work breakdown
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
-**`0043_infra_custom_scripts`** (provisional, after `0042_operations`, the ops line at the 1.9.0 integration).
+**`infra_custom_scripts`** (provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so Flow Logs takes the next free one when it lands).

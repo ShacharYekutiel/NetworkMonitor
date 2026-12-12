@@ -1307,7 +1307,12 @@ def _wait_file(path: Path, seconds: float = 30.0) -> str:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if path.exists():
-            text = path.read_text(encoding="utf-8")
+            try:
+                text = path.read_text(encoding="utf-8")
+            except PermissionError:
+                # Windows: the service still holds the file open while writing it (sharing
+                # violation); same as not written yet, read again until the timeout
+                text = ""
             if text:
                 return text
         time.sleep(0.05)

@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import type { Settings } from '../../api/types';
 import { mockFetch, Wrap } from '../../test/v13';
 import { OperationsSettingsTab, OPS_SETTINGS, opsValid } from './OperationsSettings';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -120,5 +121,25 @@ describe('[ops] operations settings tab', () => {
     );
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(3));
     expect(screen.queryByTestId('ops-export-usage')).toBeNull();
+  });
+
+  it('[help] every field has its (i) help, with the range and default of OPS_SETTINGS', async () => {
+    mockFetch((m, url) =>
+      m === 'GET' && url.startsWith('/api/operations/limits')
+        ? { status: 200, body: limits(null) }
+        : undefined,
+    );
+    const { container } = render(
+      <Wrap>
+        <HelpOn>
+          <OperationsSettingsTab settings={{} as Settings} />
+        </HelpOn>
+      </Wrap>,
+    );
+    const n = Object.values(OPS_SETTINGS).flat().length;
+    expect(expectEveryFieldHasHelp(container)).toEqual({ fields: n, covered: n });
+    expect(screen.getByTestId('ops-exports_concurrency')).toHaveAccessibleDescription(
+      /Default 2, 1–16;/,
+    );
   });
 });

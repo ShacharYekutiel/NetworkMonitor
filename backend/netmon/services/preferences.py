@@ -112,6 +112,14 @@ def _table_view(v: Any) -> str | None:
     return None
 
 
+_RELEASE_VERSION = re.compile(r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
+
+
+def _release_version(v: Any) -> str | None:
+    ok = isinstance(v, str) and _RELEASE_VERSION.match(v)
+    return None if ok else "must be a release version such as 1.11.0"
+
+
 def _model_id(v: Any) -> str | None:
     return None if isinstance(v, str) and _MODEL_ID.match(v) else "must be a model id"
 
@@ -248,6 +256,56 @@ def _infra_vms_view(v: Any) -> str | None:
 
 
 # key -> checker. Comments: what it is (UI default when absent).
+_FLOWS_CLOUD = {
+    "scope": _enum("device", "cloud"),
+    "action": _enum("accept", "reject", "all"),
+    "group": _enum("ip", "cidr", "eni", "subnet", "vpc"),
+    "breakdown_by": _enum("vpc", "subnet", "eni", "account", "action"),
+}
+
+
+def _flows_cloud(v: Any) -> str | None:
+    """`{scope, action, group, breakdown_by}` (each optional, enums)."""
+    if not isinstance(v, dict) or not set(v) <= set(_FLOWS_CLOUD):
+        return f"must be an object with some of {sorted(_FLOWS_CLOUD)}"
+    for k, val in v.items():
+        err = _FLOWS_CLOUD[k](val)
+        if err:
+            return f"'{k}' {err}"
+    return None
+
+
+SAVED_FILTERS_MAX = 25  # [1.10.0 search] data-model § [search] Preference `flows_saved_filters`
+SAVED_FILTER_NAME_MAX = 64
+SAVED_FILTER_EXPR_MAX = 1000
+
+
+def _flows_saved_filters(v: Any) -> str | None:
+    """`[{"name": 1-64 characters, unique case-insensitively, "expr": 1-1000 characters}]`,
+    at most 25 (stored as text; the expression is checked when it is used). [1.10.0 search,
+    on-prem] an optional `"scope": "device"` (or `"cloud"`, the same as absent) marks which
+    scope's language the expression is in; names are unique within a scope; one shared list."""
+    if not isinstance(v, list) or len(v) > SAVED_FILTERS_MAX:
+        return f"must be a list of at most {SAVED_FILTERS_MAX} saved filters"
+    seen: set[tuple[str, str]] = set()
+    for f in v:
+        if not isinstance(f, dict) or set(f) - {"scope"} != {"name", "expr"}:
+            return "each saved filter must be an object with 'name' and 'expr'"
+        scope = f.get("scope", "cloud")
+        if scope not in ("cloud", "device"):
+            return "a saved filter's scope must be 'cloud' or 'device'"
+        name, expr = f["name"], f["expr"]
+        if not isinstance(name, str) or not name.strip() or len(name) > SAVED_FILTER_NAME_MAX:
+            return f"each name must be 1-{SAVED_FILTER_NAME_MAX} characters"
+        if not isinstance(expr, str) or not expr.strip() or len(expr) > SAVED_FILTER_EXPR_MAX:
+            return f"each expression must be 1-{SAVED_FILTER_EXPR_MAX} characters"
+        key = (scope, name.strip().casefold())
+        if key in seen:
+            return f"the name '{name.strip()}' is used twice (names are compared ignoring case)"
+        seen.add(key)
+    return None
+
+
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
     "topology.neighbors": _bool,  # map: show unmanaged neighbours (false)
@@ -272,6 +330,10 @@ PREFERENCES: dict[str, Check] = {
     "operations.toast_own_screen": _bool,
     "exports.mode": _enum("direct", "background"),
     "operations.scheduled": _bool,
+    # [1.10.0] part 2: the Flows page's cloud view (scope, action, talker grouping, breakdown)
+    "flows_cloud": _flows_cloud,
+    # [1.10.0 search] the Flows search bar's saved filters ([] / none)
+    "flows_saved_filters": _flows_saved_filters,
 }
 
 
@@ -299,6 +361,9 @@ FAMILIES: tuple[Family, ...] = (
     Family("infra.server.tab", re.compile(r"^infra\.server\.tab$"), _infra_server_tab, 1),
     # [infra-S1] the VM list's filters / sort / hidden columns (no search text); one-key family
     Family("infra.vms.view", re.compile(r"^infra\.vms\.view$"), _infra_vms_view, 1),
+    # [1.10.0] owner item 8: the release version whose "new version" banner this admin dismissed
+    # (a newer release shows the banner again); one-key family as above
+    Family("update.dismissed", re.compile(r"^update\.dismissed$"), _release_version, 1),
 )
 
 

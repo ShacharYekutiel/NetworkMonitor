@@ -15,6 +15,8 @@ import type {
 } from './types3';
 export * from './types3';
 export * from './types3b';
+export * from './types4';
+export * from './typesFlowLogs';
 import type { AssistantMessage, AssistantState, Incident, Settings3b, SnmpWalk } from './types3b';
 
 export type Status = 'up' | 'warning' | 'down' | 'paused' | 'unknown' | 'unreachable'; // [2b-1] unreachable
@@ -101,6 +103,11 @@ export type User = {
   ldap_synced_at?: string | null;
   /** [prefs] UI preferences of the account (keys: lib/prefs.ts; absent on older servers) */
   preferences?: Preferences;
+  /**
+   * [1.10.0] owner item 8: present (true) only on the signed-in admin's own user while the
+   * new-version check is ON; the shell asks for GET /api/update-check only then
+   */
+  update_check?: boolean;
 };
 /** [prefs] partial object; a key set to null in a PATCH removes it */
 export type Preferences = Record<string, unknown>;
@@ -419,6 +426,8 @@ type ConnectionProfileBase = {
   usage: ProfileUsageCounts;
   created_at: string;
   updated_at: string;
+  /** [idea-S9] present only when the profile signs in with a shared account (winrm/ldap/psrp/db) */
+  account_id?: number;
 };
 export type ConnectionProfile =
   | (ConnectionProfileBase & { kind: 'snmp'; credentials: SnmpCredentials })
@@ -535,7 +544,23 @@ export type Sensor = {
   status_message: string;
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
+  /** [1.10.0] owner item 3: GET /api/sensors/{id} only, while the message is a connection
+   * failure (absent otherwise) */
+  status_cause?: string;
+  status_hints?: NetHint[];
   last_check_at: string | null;
+  /**
+   * [1.10.0] ש7: present (true) only while the sensor has not been checked within
+   * `sensor_stuck_intervals` of its intervals; the status is unchanged (api.md § Poll robustness)
+   */
+  stuck?: true;
+  /** [1.10.0] ש7: when it became stuck (present with `stuck`) */
+  stuck_since?: string;
+  /**
+   * [1.10.0] ש7: GET /api/sensors/{id} only — the most recent check result that could not be
+   * saved (the database was busy), present while newer than the last successful check
+   */
+  last_write_failed_at?: string;
   last_status_change_at: string | null;
   primary_channel: string;
   channels: Channel[];
@@ -665,6 +690,14 @@ export const IMPORTANT_CRITERIA: ImportantCriterion[] = [
   'critical_sensor',
 ];
 
+/**
+ * [1.10.0] owner item 3: the plain cause of a connection failure (backend `util.netcause`) and
+ * its "What to check" hints (the AWS hint shape: `{code, text, values}`; texts `net.cause.*` /
+ * `net.hint.*`). Additive: absent on an older server.
+ */
+export type NetHint = { code: string; text: string; values: Record<string, string> };
+export type NetCauseFields = { cause?: string | null; hints?: NetHint[] };
+
 export type CheckResult = {
   ok: boolean;
   status: Status;
@@ -672,7 +705,7 @@ export type CheckResult = {
   duration_ms: number;
   checked_at: string;
   channels: { key: string; unit: string; value: number | null; status: ChannelStatus }[];
-};
+} & NetCauseFields;
 
 /** GET /api/health/details (signed-in users / API tokens only). */
 export type Health = {
@@ -1162,6 +1195,41 @@ export type Settings = {
   ws_queue_max_frames?: number;
   /** [ws-burst] a send without progress for this long closes the socket, s (5–600) */
   ws_send_timeout_s?: number;
+  /** [1.10.0] ש7 poll robustness (api.md § [1.10.0] Poll robustness; protections ON) */
+  poll_write_timeouts_enabled?: boolean;
+  /** a check's database write waits at most this long for a lock, ms (100–600 000) */
+  poll_write_lock_timeout_ms?: number;
+  /** longest one statement of a check's write, s (1–3600) */
+  poll_write_statement_timeout_s?: number;
+  poll_stuck_watch_enabled?: boolean;
+  /** time beyond a check's timeout before its run counts as not finishing, s (0–86 400) */
+  poll_stuck_margin_s?: number;
+  /** a sensor not checked for this many intervals shows as stuck; 0 = off (0, 2–1000) */
+  sensor_stuck_intervals?: number;
+  /** [1.10.0] at most one "could not be saved" event per sensor per this many s (60–86 400) */
+  poll_write_failure_event_every_s?: number;
+  /** [1.10.0] assistant flow tools: rows per answer; a larger `limit` is cut (1–1000, 25) */
+  assistant_flow_rows_max?: number;
+  /** [1.10.0] flow_requests_replies windows per list (1–1000, 25) */
+  assistant_flow_windows_max?: number;
+  /** [1.10.0] flow_filter_check errors listed (1–100, 10) */
+  assistant_flow_filter_errors_max?: number;
+  /** [1.10.0] flow_filter_check candidates per ambiguous name (1–100, 10) */
+  assistant_flow_candidates_max?: number;
+  /** [1.10.0] flow_filter_check values / labels / ids per term or name (1–1000, 20) */
+  assistant_flow_resolved_items_max?: number;
+  /** [1.10.0] a Roles Anywhere certificate is "expiring" this many days before its end (1–365, 30) */
+  aws_cert_expiring_days?: number;
+  /** [1.10.0] AWS: connect timeout, s (1–120, 10) */
+  aws_http_connect_timeout_s?: number;
+  /** [1.10.0] AWS: one non-streamed request, s (5–900, 90) */
+  aws_http_timeout_s?: number;
+  /** [1.10.0] AWS: first part of a streamed answer, s (5–900, 60) */
+  aws_stream_first_event_timeout_s?: number;
+  /** [1.10.0] AWS: silence inside a stream / S3 download, s (5–900, 30) */
+  aws_stream_idle_timeout_s?: number;
+  /** [1.10.0] instance / container credential endpoint, s (1–30, 2) */
+  aws_metadata_timeout_s?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */
@@ -1186,6 +1254,18 @@ export type Settings = {
   alert_grouping_mode?: GroupingMode;
   /** [grouping] write notification_held events (ON by default) */
   alert_hold_events_enabled?: boolean;
+  /** [1.10.0] owner item 8: check for a new version (OFF by default: no request while OFF) */
+  update_check_enabled?: boolean;
+  /** [1.10.0] hours between two checks (24–720, default 24) */
+  update_check_interval_h?: number;
+  /** [1.10.0] where the latest release is read (https; default the public repository) */
+  update_check_url?: string;
+  /** [1.10.0] characters of the release notes kept for the banner (500–100 000, 4000) */
+  update_check_notes_max_chars?: number;
+  /** [1.10.0] one check, s (5–300, 20) */
+  update_check_timeout_s?: number;
+  /** [1.10.0] connecting to the release server, s (1–120, 10) */
+  update_check_connect_timeout_s?: number;
 } & Partial<Settings2b3> &
   Partial<Settings3> &
   Partial<Settings3b>;
@@ -2355,7 +2435,9 @@ export type FeatureName =
   | 'ai_chat_ask'
   | 'ai_report_summary'
   // [severity]
-  | 'alert_severity';
+  | 'alert_severity'
+  // [1.10.0] VPC Flow Logs (network line)
+  | 'aws_flow_logs';
 export const FEATURE_NAMES: FeatureName[] = [
   'traps',
   'syslog',
@@ -2388,6 +2470,8 @@ export const FEATURE_NAMES: FeatureName[] = [
   'ai_report_summary',
   // [severity]
   'alert_severity',
+  // [1.10.0]
+  'aws_flow_logs',
 ];
 export type Features = Record<FeatureName, boolean>;
 
@@ -2402,6 +2486,10 @@ export type PublicSettings = {
     kerberos: { auto_login: boolean } | null;
     oidc: { button_label: string } | null;
   };
+  /** [1.10.0 search, on-prem] present (true) only while the on-prem flow search is ON */
+  flows_device_search?: boolean;
+  /** [1.10.0 search, exposure] present (true) only while the Internet exposure view is ON */
+  flows_exposure?: boolean;
 };
 
 export type ReceiverState = 'listening' | 'disabled' | 'error';
@@ -2886,7 +2974,7 @@ export type LdapServerResult = {
   tls: { subject: string; issuer: string; not_after: string; verified: boolean } | null;
   active_directory: boolean;
   error: string | null;
-};
+} & NetCauseFields;
 export type LdapTestResult = {
   ok: boolean;
   discovered_via_dns: boolean;
@@ -2896,7 +2984,7 @@ export type LdapTestResult = {
   admin_group: { dn: string; found: boolean } | null;
   viewer_group: { dn: string; found: boolean } | null;
   message: string;
-};
+} & NetCauseFields;
 export type LdapStep =
   'connect' | 'service_bind' | 'search_user' | 'account_state' | 'user_bind' | 'groups';
 export const LDAP_STEPS: LdapStep[] = [
@@ -2909,7 +2997,12 @@ export const LDAP_STEPS: LdapStep[] = [
 ];
 export type LdapUserTestResult = {
   ok: boolean;
-  steps: { step: LdapStep; ok: boolean; detail: string; server: string | null }[];
+  steps: ({
+    step: LdapStep;
+    ok: boolean;
+    detail: string;
+    server: string | null;
+  } & NetCauseFields)[];
   user: {
     dn: string;
     sam_account_name: string;
@@ -2921,7 +3014,7 @@ export type LdapUserTestResult = {
   } | null;
   role: Role | null;
   reason: string | null;
-};
+} & NetCauseFields;
 export const LOGIN_FAILURE_REASONS = [
   'bad_password',
   'unknown_user',

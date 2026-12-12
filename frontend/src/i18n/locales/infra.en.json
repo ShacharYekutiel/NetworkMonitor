@@ -528,7 +528,8 @@
       "infra_storage": "Storage",
       "infra_hardware": "Server hardware",
       "infra_applications": "Applications",
-      "infra_mgmt_cmdlets": "Exchange management cmdlets"
+      "infra_mgmt_cmdlets": "Exchange management cmdlets",
+      "aws_inventory": "AWS inventory"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
@@ -538,7 +539,8 @@
       "infra_storage": "Collect from storage systems over their management APIs: capacity and health. Off: collection stops, data is kept.",
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
-      "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues."
+      "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues.",
+      "aws_inventory": "Read your AWS accounts' network structure (VPCs, subnets, routes, gateways, network interfaces, security groups) with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
@@ -962,7 +964,15 @@
       "writeFailures_other": "{{count}} results could not be saved",
       "show": "Show the {{count}} slowest",
       "hide": "Hide",
-      "lag": "{{s}} s late"
+      "lag": "{{s}} s late",
+      "stuckOnly": "Some checks are not finishing",
+      "stuckRuns_one": "{{count}} check has been running much longer than its timeout",
+      "stuckRuns_other": "{{count}} checks have been running much longer than their timeout",
+      "notSaved_one": "{{count}} check result was not saved in the last 5 minutes (database lock)",
+      "notSaved_other": "{{count}} check results were not saved in the last 5 minutes (database lock)",
+      "showStuck_one": "Show the check",
+      "showStuck_other": "Show the {{count}} checks",
+      "running": "running {{s}} s (timeout and margin {{limit}} s)"
     },
     "secret": {
       "forTest": "Secret for this test",
@@ -2567,6 +2577,12 @@
       "byList": "capped by the list's limit of {{max}}",
       "raise": "Raise:",
       "follows": "The list’s limit follows the setting"
+    },
+    "sync": {
+      "new": "{{n}} new",
+      "missing": "{{n}} missing",
+      "next": "next sync {{when}}",
+      "nextSoon": "next sync at the next collection"
     }
   },
   "s6": {
@@ -3038,5 +3054,158 @@
     "title": "This section could not be shown",
     "body": "An error occurred in this part of the page. The rest of the page still works. Try again, or reload the page; if it repeats, report the text below.",
     "retry": "Try again"
+  },
+  "acct": {
+    "signInWith": "Sign in with",
+    "ownLogin": "This profile's own username and password",
+    "option": "Shared account: {{name}} ({{username}})",
+    "unknown": "Shared account #{{id}}",
+    "ownHint": "Or pick a shared account: one password for every profile that uses it.",
+    "sharedHint": "The username and password come from the shared account “{{name}}”. Change its password once in Settings › Connection profiles › Shared accounts and every profile that uses it follows.",
+    "title": "Shared accounts",
+    "intro": "One sign-in (username and password) that {{kinds}} profiles can use. Change the password here once and every profile that uses the account follows. Each profile keeps its own Test, so every protocol is tested separately.",
+    "introOff": "One sign-in (username and password) that connection profiles can use. Change the password here once and every profile that uses the account follows.",
+    "and": " and ",
+    "add": "Add account",
+    "addTitle": "New shared account",
+    "editTitle": "Edit shared account",
+    "name": "Name",
+    "description": "Description",
+    "username": "Username",
+    "usernameHint": "Usually a domain account (name@domain) that every protocol accepts.",
+    "password": "Password",
+    "passwordKeep": "Leave empty to keep the saved password.",
+    "savedHidden": "Saved (hidden)",
+    "follows_one": "The change also reaches the {{count}} profile that uses this account.",
+    "follows_other": "The change also reaches the {{count}} profiles that use this account.",
+    "usedBy": "Used by",
+    "unused": "Not used yet",
+    "none": "No shared accounts yet.",
+    "unreadable": "The saved password cannot be decrypted: enter it again.",
+    "edit": "Edit {{name}}",
+    "delete": "Delete {{name}}",
+    "inUse": "In use: switch its profiles to another sign-in first",
+    "deleteTitle": "Delete “{{name}}”?",
+    "deleteConfirm": "The account is deleted. No profile uses it.",
+    "saved": "Shared account saved",
+    "deleted": "Shared account deleted",
+    "save": "Save",
+    "cancel": "Cancel",
+    "err": {
+      "name": "Enter a name (up to 128 characters).",
+      "username": "Enter a username (up to 256 characters).",
+      "password": "Enter a password (up to 1024 characters)."
+    }
+  },
+  "find2": {
+    "title": "Across the system",
+    "help": "Also finds devices, VMs, Windows servers and AWS resources by IP address or by name.",
+    "devices": "Devices",
+    "vsphere": "VMs and ESXi hosts",
+    "cloud": "AWS",
+    "windowsServer": "Windows server",
+    "type": {
+      "vm": "VM",
+      "host": "ESXi host"
+    },
+    "via": "via {{name}}",
+    "aws": "AWS",
+    "deleted": "Deleted",
+    "openCloud": "Open in the cloud map",
+    "none": "Nothing else in the system matches.",
+    "truncated": "(first results only: refine the search)"
+  },
+  "connHealth": {
+    "menu": "Connection health",
+    "title": "Connection health",
+    "subtitle": "The state of every connection NetworkMonitor keeps to the outside. Read only: nothing is tested from here.",
+    "summary": {
+      "ok": "OK",
+      "failing": "Failing",
+      "paused": "Paused",
+      "disabled": "Off",
+      "unknown": "Not tested"
+    },
+    "health": {
+      "ok": "OK",
+      "failing": "Failing",
+      "paused": "Paused",
+      "disabled": "Off",
+      "unknown": "Not tested yet"
+    },
+    "aws": "AWS connections",
+    "accounts": "AWS inventory accounts",
+    "infra": "Infrastructure collection",
+    "paused": "Paused credentials",
+    "col": {
+      "name": "Name",
+      "state": "State",
+      "lastTest": "Last Test",
+      "lastSuccess": "Last success",
+      "lastAttempt": "Last attempt",
+      "error": "Error",
+      "credential": "Credential",
+      "certificate": "Certificate",
+      "source": "Source",
+      "device": "Device",
+      "until": "Paused until",
+      "targets": "Failed targets",
+      "lastRefresh": "Last refresh",
+      "passwordExpiry": "Password expiry"
+    },
+    "certDays_one": "expires in {{count}} day",
+    "certDays_other": "expires in {{count}} days",
+    "certExpired": "expired",
+    "noCert": "—",
+    "manual": "manual",
+    "authFailures_one": "{{count}} failed sign-in",
+    "authFailures_other": "{{count}} failed sign-ins",
+    "none": "Nothing to show yet.",
+    "passwordUnknown": "A password's expiry is not known to NetworkMonitor.",
+    "source": {
+      "http": "HTTP API",
+      "vsphere": "vCenter / ESXi",
+      "storage_api": "Storage (NetApp)",
+      "winrm": "WinRM",
+      "db": "SQL Server",
+      "ldap": "LDAP",
+      "psrp": "Exchange PowerShell"
+    },
+    "unknown": "Unknown"
+  },
+  "tsync": {
+    "title": "Keep templates in sync",
+    "intro": "Disks, power supplies, fans and other table rows that appear after a template was applied get their sensors; rows that are gone are paused, never deleted. Off until you turn it on from a preview.",
+    "on": "In sync",
+    "off": "Off",
+    "previewBtn": "Preview and turn on",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "runNow": "Sync now",
+    "cancel": "Cancel",
+    "previewTitle": "Keep “{{name}}” in sync",
+    "previewIntro": "What the first sync would do now. Nothing is changed until you turn it on; then it runs again on its own.",
+    "present_one": "{{count}} row is on the device now.",
+    "present_other": "{{count}} rows are on the device now.",
+    "willAdd_one": "Adds {{count}} sensor:",
+    "willAdd_other": "Adds {{count}} sensors:",
+    "skipHint": "An unticked row is never added.",
+    "nothingNew": "Nothing new to add.",
+    "capped_one": "{{count}} more row waits for a later sync (the limit per sync).",
+    "capped_other": "{{count}} more rows wait for a later sync (the limit per sync).",
+    "willPause_one": "Pauses {{count}} sensor whose row is gone (never deleted):",
+    "willPause_other": "Pauses {{count}} sensors whose rows are gone (never deleted):",
+    "partial": "A table could not be read in full now: nothing of it is called gone.",
+    "turnedOn": "Keep in sync is on",
+    "last": "Last sync {{when}}: {{added}} added, {{missing}} gone",
+    "lastError": "Last sync {{when}} failed; it runs again later",
+    "cause": {
+      "noAnswer": "The device did not answer SNMP for any table of the template; nothing was changed.",
+      "other": "Nothing was changed."
+    },
+    "newTag": "New",
+    "acknowledge": "Mark as seen",
+    "missingTag": "No longer present",
+    "missingHint": "Paused, not deleted: delete them on the sensor page, or they resume when they are back."
   }
 }
