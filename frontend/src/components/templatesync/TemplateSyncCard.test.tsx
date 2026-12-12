@@ -125,6 +125,35 @@ describe('[idea-S5] keep templates in sync', () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/acknowledge'))).toBe(true));
   });
 
+  it.each([
+    ['en', 'failed; it runs again later', 'did not answer SNMP'],
+    ['he', 'נכשל; הוא ירוץ שוב מאוחר יותר', 'לא ענה ב-SNMP'],
+  ])(
+    '[1.10.0] a sync the device did not answer is shown as failed, not "0 added" (%s)',
+    async (lang, failed, cause) => {
+      await i18n.changeLanguage(lang);
+      const bad: TemplateSyncItem = {
+        ...ITEM,
+        enabled: true,
+        last_sync_at: new Date(Date.now() - 2000).toISOString(),
+        last_result: {
+          error: 'no_answer',
+          failed_entries: ['1.3.6.1.4.1.674.10892.5.4.600.12.1.5'],
+        },
+      };
+      mockFetch((_m, url) =>
+        url === '/api/devices/7/template-sync'
+          ? { status: 200, body: { items: [bad] } }
+          : undefined,
+      );
+      wrap();
+      const line = await screen.findByTestId('tsync-last-error');
+      expect(line).toHaveTextContent(failed);
+      expect(line).toHaveTextContent(cause);
+      expect(screen.getByTestId('template-sync').textContent).not.toMatch(/0 added|0 נוספו/);
+    },
+  );
+
   it('he', async () => {
     await i18n.changeLanguage('he');
     mockFetch((_m, url) =>

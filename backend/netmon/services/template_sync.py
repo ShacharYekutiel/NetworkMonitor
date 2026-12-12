@@ -44,6 +44,18 @@ log = logging.getLogger("netmon.template_sync")
 NEW_FLAG = "template_sync_new"
 MISSING_FLAG = "template_sync_missing"
 MISSING_MESSAGE = "No longer present on the device"
+# [1.10.0] last_result.error of a sync in which no table of the template was read
+NO_ANSWER = "no_answer"
+
+
+def _name(template: dict[str, Any] | None, template_id: str) -> str:
+    """The template's display name (events are stored in English, as every event), else its id."""
+    name = (template or {}).get("name")
+    if isinstance(name, dict):
+        name = name.get("en")
+    return str(name or template_id)
+
+
 BACK_MESSAGE = "Present on the device again"
 TICK_S = 60.0
 
@@ -208,13 +220,27 @@ async def run(rt: Any, device_id: int, template_id: str, *, first: bool = False)
     sensors are re-read under it, so an apply or import never waits for a walk."""
     from netmon.templates.apply import device_lock
 
-    _template, plan = await _plan(rt, device_id, template_id)
+    template, plan = await _plan(rt, device_id, template_id)
     async with device_lock(device_id):
-        return await _write(rt, device_id, template_id, plan, first=first)
+        return await _write(rt, device_id, template_id, plan, first=first, template=template)
+
+
+def no_answer(plan: Any) -> bool:
+    """[1.10.0] Not one table of the template was read (the device did not answer SNMP, every walk
+    timed out or failed): the sync failed. It changes nothing (no sensor added, paused or resumed,
+    `known` kept) and is recorded as a failure (`last_result.error`), never as "0 added, 0 gone"."""
+    entries = getattr(plan, "entries", None) or {}
+    return bool(entries) and all(st == "failed" for st in entries.values())
 
 
 async def _write(
-    rt: Any, device_id: int, template_id: str, plan: Any, *, first: bool
+    rt: Any,
+    device_id: int,
+    template_id: str,
+    plan: Any,
+    *,
+    first: bool,
+    template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from netmon.services import audit
     from netmon.services import events as events_svc
@@ -238,6 +264,14 @@ async def _write(
             row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
                                      ignored=[], enabled=False)  # fmt: skip
             session.add(row)
+        if no_answer(plan):
+            row.last_sync_at = now
+            failed = sorted((plan.entries or {}).keys())
+            row.last_result = {"at": now.isoformat(), "error": NO_ANSWER, "failed_entries": failed}
+            await session.commit()
+            return {"device_id": device_id, "template_id": template_id, "error": NO_ANSWER,
+                    "added": [], "missing": [], "back": [], "capped": [],
+                    "failed_entries": failed}  # fmt: skip
         known = {key_of(k) for k in row.known or []}
         ignored = {key_of(k) for k in row.ignored or []}
         max_new = await _setting(session, "template_sync_max_new")
@@ -297,7 +331,9 @@ async def _write(
                 await events_svc.add_event(
                     session,
                     "infra_sync",
-                    f"Template {template_id} on {device.name}: {', '.join(parts)}"[:4000],
+                    f"Template {_name(template, template_id)} on {device.name}: {', '.join(parts)}"[
+                        :4000
+                    ],
                     device_id=device.id,
                     device_name=device.name,
                     group_id=device.group_id,

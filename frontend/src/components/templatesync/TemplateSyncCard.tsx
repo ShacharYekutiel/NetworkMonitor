@@ -200,13 +200,18 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
       </div>
       {item.last_sync_at && (
         <div className="mt-1 text-xs text-ink-muted" title={formatDateTime(item.last_sync_at)}>
-          {lr?.error
-            ? ti('tsync.lastError', { when: formatRelative(item.last_sync_at) })
-            : ti('tsync.last', {
-                when: formatRelative(item.last_sync_at),
-                added: lr?.added ?? 0,
-                missing: lr?.missing ?? 0,
-              })}
+          {lr?.error ? (
+            <span data-testid="tsync-last-error" className="text-status-down">
+              {ti('tsync.lastError', { when: formatRelative(item.last_sync_at) })}{' '}
+              {lr.error === 'no_answer' ? ti('tsync.cause.noAnswer') : ti('tsync.cause.other')}
+            </span>
+          ) : (
+            ti('tsync.last', {
+              when: formatRelative(item.last_sync_at),
+              added: lr?.added ?? 0,
+              missing: lr?.missing ?? 0,
+            })
+          )}
         </div>
       )}
       {item.new.length > 0 && (
