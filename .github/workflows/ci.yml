@@ -1002,7 +1002,7 @@ jobs:
       # KDC simulator when krb5kdc exists, as on a developer machine
       - name: System packages (MIT krb5 headers + KDC)
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/apt-update.sh"
+          bash "$GITHUB_WORKSPACE/.github/scripts/apt-update.sh" --only-ubuntu
           bash "$GITHUB_WORKSPACE/.github/scripts/apt-ensure-candidates.sh" libkrb5-dev krb5-kdc krb5-admin-server krb5-user
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             libkrb5-dev krb5-kdc krb5-admin-server krb5-user

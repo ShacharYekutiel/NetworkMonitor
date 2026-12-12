@@ -17,8 +17,10 @@ import { apiAs, loginViaApi, setPrefs, type Api } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { setFeatures } from '../lib/lab3';
-import { PHASE3B, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
-import { ENI_A, deleteSources, flowFeatures, nowS, setFlowFeatures } from '../lib/flowlogs';
+import { AK, PHASE3B, SK, ensureAdminUser, setScalars, shot3b } from '../lib/lab3b';
+import {
+  ENI_A, HOP_EXT_ID, KMS_KEY, LOG_GROUP, deleteSources, flowFeatures, nowS, setFlowFeatures,
+} from '../lib/flowlogs';
 import {
   ENI_CACHE1, ENI_SQL, ENI_WEB1, ENI_WEB2, IP, I_CACHE1, I_CACHE2, I_WEB1, I_WEB2, S_SUB_DB, S_SUB_WEB, S_VPC,
   ensureSearchInventory, flowsUrl, recordRows, sObject, searchRequests, searchSource, urlQ, type SRec,
@@ -422,8 +424,7 @@ test('CSV export: direct download and the background operation give the same row
   const directText = readFileSync(await direct.path(), 'utf8');
   const lines = directText.trim().split(/\r?\n/);
   expect(lines, directText).toHaveLength(1 + 3);
-  expect(directText).not.toContain(BUCKET_S); // the source name only, never bucket / prefix
-  expect(directText).toContain(SRC);
+  expect(directText).toContain(SRC); // the source name only, never where or how it is read (below, both files)
   await page.getByTestId('records-export-menu').click();
   const [started] = await Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/operations' && r.request().method() === 'POST'),
@@ -440,6 +441,14 @@ test('CSV export: direct download and the background operation give the same row
   const bgText = readFileSync(await bg.path(), 'utf8');
   expect(bgText.trim().split(/\r?\n/).slice(1)).toEqual(lines.slice(1));
   expect(bgText.trim().split(/\r?\n/)[0]).toBe(lines[0]);
+  // neither file names the source's location (bucket, prefix; the lab's log group, KMS key, any ARN) nor carries
+  // secret material (the lab's static key pair, the hop role's external id, any AWS access key id)
+  const LOCATION = [BUCKET_S, PREFIX_S, LOG_GROUP, KMS_KEY, KMS_KEY.split('/').pop()!, 'arn:aws'];
+  const SECRETS = [AK, SK, HOP_EXT_ID];
+  for (const [name, t] of [['direct', directText], ['background', bgText]] as const) {
+    for (const v of [...LOCATION, ...SECRETS]) expect(t, `${name} CSV contains ${v}`).not.toContain(v);
+    expect(t, `${name} CSV carries an access key id`).not.toMatch(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/);
+  }
   // the same file from My operations (panel card)
   await page.getByTestId('ops-button').click();
   const opCard = page.getByTestId('op-panel').locator('[data-testid="op-card"]').first();

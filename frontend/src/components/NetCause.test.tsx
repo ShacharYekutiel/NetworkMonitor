@@ -10,6 +10,7 @@ import { CheckResultView } from './CheckResultView';
 import { LdapTestView } from './features/LdapSettings';
 import { TestSteps } from './infra/credentials/HttpApiTestDialog';
 import { NetCause } from './NetCause';
+import { HINT_VALUE_KEYS } from './HintItem';
 import { ErrorBox } from './ui';
 
 const CA: NetHint = {
@@ -44,6 +45,51 @@ describe('NetCause', () => {
     expect(box.querySelector('[data-hint="net_dns"]')!.textContent).toContain('שרתי ה-DNS');
     expect(box.querySelector('[data-value="host"]')!.textContent).toBe('nohost.invalid');
     await i18n.changeLanguage('en');
+  });
+
+  it("the values are named in the reader's language, never by their raw key (owner test 16)", async () => {
+    for (const [lng, host, port] of [
+      ['he', 'שם השרת', 'פורט'],
+      ['en', 'Server name', 'Port'],
+    ] as const) {
+      await i18n.changeLanguage(lng);
+      const { unmount } = render(<NetCause cause="tls_untrusted" hints={[CA]} />);
+      const box = screen.getByTestId('net-cause');
+      const labels = [...box.querySelectorAll('dt')].map((d) => d.textContent);
+      expect(labels).toEqual([host, port]);
+      for (const raw of ['host', 'port']) expect(labels).not.toContain(raw);
+      expect(box.querySelector('[data-value="host"]')!.textContent).toBe('vc.corp.example');
+      unmount();
+    }
+    // a key the client has no label for: its value alone, the key never shown
+    await i18n.changeLanguage('he');
+    render(
+      <NetCause
+        cause="dns"
+        hints={[{ code: 'net_dns', text: 'x', values: { brand_new_key: 'v1' } }]}
+      />,
+    );
+    const box = screen.getByTestId('net-cause');
+    expect(box.querySelector('[data-value="brand_new_key"]')!.textContent).toBe('v1');
+    expect(box.textContent).not.toContain('brand_new_key');
+    await i18n.changeLanguage('en');
+  });
+
+  it('every hint value key the server sends has a label in en and he', () => {
+    // the placeholders of the backend hint tables (aws/errors.py HINT_TEXTS, aws/flowlogs/
+    // testsrc.py HINTS, cloud/testacct.py HINTS) and the netcause values (host, port);
+    // backend/tests/test_hint_value_labels.py checks this list against the backend tables
+    const keys = HINT_VALUE_KEYS;
+    for (const lng of ['en', 'he']) {
+      const labels = i18n.getResourceBundle(lng, 'translation').aws.test.valueLabel as Record<
+        string,
+        string
+      >;
+      for (const k of keys) {
+        expect(labels[k], `${lng} aws.test.valueLabel.${k}`).toBeTruthy();
+        expect(labels[k]).not.toBe(k);
+      }
+    }
   });
 
   it('nothing without a cause or hints; an unknown code falls back to the server text', () => {

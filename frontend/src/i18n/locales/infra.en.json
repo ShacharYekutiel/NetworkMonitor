@@ -3199,6 +3199,10 @@
     "turnedOn": "Keep in sync is on",
     "last": "Last sync {{when}}: {{added}} added, {{missing}} gone",
     "lastError": "Last sync {{when}} failed; it runs again later",
+    "cause": {
+      "noAnswer": "The device did not answer SNMP for any table of the template; nothing was changed.",
+      "other": "Nothing was changed."
+    },
     "newTag": "New",
     "acknowledge": "Mark as seen",
     "missingTag": "No longer present",

@@ -204,6 +204,8 @@ async def test_add_remove_back_and_untouched_without_sync(
     assert psus["PSU 2"].status_message == ts.MISSING_MESSAGE
     ev = await _events(rt, dev["id"])
     assert len(ev) == 1 and "1 no longer present" in ev[0]
+    # [1.10.0] the template's display name, not its id (events are stored in English)
+    assert ev[0].startswith("Template QA power supplies on psu-box:"), ev[0]
     # it comes back: resumed (only the one the sync paused)
     await box.serve([1, 2, 3])
     out = await ts.run(rt, dev["id"], TID)
@@ -261,6 +263,62 @@ async def test_cap_and_ignored(rt: Any, admin: httpx.AsyncClient, template: Any,
     out = await ts.run(rt, dev["id"], TID)
     assert len(out["added"]) == 1
     await admin.put("/api/settings", json={"template_sync_max_new": 32})
+
+
+async def test_unreachable_device_is_a_failed_sync_manual_and_scheduled(
+    rt: Any, admin: httpx.AsyncClient, template: Any, box: Box
+) -> None:
+    """[1.10.0] Owner test guide 20: the device does not answer SNMP. "Sync now" and the scheduled
+    sync record a FAILED sync (last_result.error = no_answer, not "0 added, 0 gone"); nothing is
+    changed (no sensor paused, added or resumed; `known` kept); the card shows the failure."""
+    await box.serve([1, 2])
+    dev = await _device(admin, box, "psu-box6")
+    r = await admin.put(f"{URL.format(d=dev['id'])}/{TID}", json={"enabled": True})
+    assert r.status_code == 200, r.text
+
+    async def known() -> list[Any]:
+        async with rt.sessionmaker() as s:
+            return (
+                await s.execute(
+                    text("SELECT known FROM device_template_sync WHERE device_id = :d"),
+                    {"d": dev["id"]},
+                )
+            ).scalar_one()
+
+    before = await known()
+    box.stop()
+    box.agent = None
+    # manual: POST .../run
+    r = await admin.post(f"{URL.format(d=dev['id'])}/{TID}/run")
+    assert r.status_code == 200, r.text
+    assert r.json()["error"] == ts.NO_ANSWER and r.json()["added"] == []
+    lr = (await admin.get(URL.format(d=dev["id"]))).json()["items"][0]["last_result"]
+    assert lr["error"] == ts.NO_ANSWER and lr["failed_entries"] == [COL]
+    assert "added" not in lr and "missing" not in lr  # never shown as "0 added, 0 gone"
+    psus = await _psus(rt, dev["id"])
+    assert set(psus) == {"PSU 1", "PSU 2"} and all(x.enabled for x in psus.values())
+    assert await known() == before and await _events(rt, dev["id"]) == []
+    # scheduled: due again, the runner records the same failure (no exception path)
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "UPDATE device_template_sync SET last_sync_at = now() - interval '2 days', "
+                "last_result = NULL WHERE device_id = :d"
+            ),
+            {"d": dev["id"]},
+        )
+        await s.commit()
+    assert await rt.template_sync.tick() >= 1
+    lr = (await admin.get(URL.format(d=dev["id"]))).json()["items"][0]["last_result"]
+    assert lr["error"] == ts.NO_ANSWER and lr["failed_entries"] == [COL]
+    psus = await _psus(rt, dev["id"])
+    assert all(x.enabled for x in psus.values()) and await known() == before
+    # the device answers again: a normal result, no error
+    await box.serve([1, 2])
+    out = await ts.run(rt, dev["id"], TID)
+    assert "error" not in out and out["missing"] == []
+    lr = (await admin.get(URL.format(d=dev["id"]))).json()["items"][0]["last_result"]
+    assert "error" not in lr and lr["added"] == 0 and lr["missing"] == 0
 
 
 async def test_off_and_errors(rt: Any, admin: httpx.AsyncClient, template: Any, box: Box) -> None:

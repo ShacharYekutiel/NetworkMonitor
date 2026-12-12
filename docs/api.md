@@ -3976,7 +3976,7 @@ gone stops being a sensor stuck in `down`.
 | GET | `/api/devices/{id}/template-sync` | `{items: [{template_id, name, syncable, enabled, last_sync_at, last_result, ignored, new: [{sensor_id, name}], missing: [{sensor_id, name}]}]}`: the templates the device's sensors came from (`origin = template:<id>`) and those kept in sync |
 | POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables}`; read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
 | PUT | `/api/devices/{id}/template-sync/{template_id}` | `{enabled: bool, ignored?: [key, ...]}` → `{template_id, enabled, result}`: ON runs the first sync at once (the preview's changes, no event); OFF stops syncing (nothing deleted or resumed). `ignored`: rows (preview keys) never added |
-| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries}` |
+| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries}`; [1.10.0] plus `error: "no_answer"` when no table was read (a failed sync, nothing changed) |
 | POST | `/api/devices/{id}/template-sync/{template_id}/acknowledge` | clears the "new" marks → `{acknowledged: n}` |
 
 Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
@@ -3992,7 +3992,13 @@ Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
   skipped by a `when` or answers no rows (`failed_entries`), or is cut at `snmp_template_table_max_rows`, marks
   nothing missing. `failed_entries` / `partial_entries` name the table by its walked column (`walk_oid`), so an
   edit of the template's entry list never points them at another table.
-- One `infra_sync` event per sync that changed at least `template_sync_event_min` sensors (default 1), never one
+- [1.10.0] **A sync with no table read** (the device does not answer SNMP: every table of the template failed or
+  timed out) is a **failed sync**: nothing is added, paused or resumed and the known rows are kept;
+  `last_result = {at, error: "no_answer", failed_entries}` (no `added` / `missing` counts), the same for "Sync now"
+  (`run` answers `{error: "no_answer", added: [], …}`) and the scheduled sync; it runs again at the next interval.
+  The device page shows "Last sync … failed; it runs again later" with the cause, never "0 added, 0 gone".
+- One `infra_sync` event per sync that changed at least `template_sync_event_min` sensors (default 1; [1.10.0] it names
+  the template by its display name, in English as every event), never one
   per sensor (pause / resume write no status-change event of their own); every automatic change is audited
   (`device.template_sync`, actor `system`); turning sync on / off is audited (`device.template_sync_set`).
 - Serialized with apply-template and the discovery import on the device (the same per-device lock), for the

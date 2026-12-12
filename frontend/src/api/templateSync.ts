@@ -17,7 +17,7 @@ export type TemplateSyncItem = {
     back?: number;
     capped?: number;
     present?: number;
-    failed_entries?: number[];
+    failed_entries?: string[]; // walked columns (walk OIDs)
     error?: string;
   } | null;
   ignored: number;
@@ -32,8 +32,8 @@ export type SyncPreview = {
   capped: SyncRow[];
   missing: SyncSensorRef[];
   back: SyncSensorRef[];
-  failed_entries: number[];
-  partial_entries: number[];
+  failed_entries: string[]; // walked columns (walk OIDs)
+  partial_entries: string[]; // walked columns (walk OIDs)
   truncated_tables: string[];
 };
 
