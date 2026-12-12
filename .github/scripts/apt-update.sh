@@ -13,15 +13,38 @@
 # packages: never disable a list; after the 3 tries fail with an explicit ::error:: instead of a
 # later, misleading "Unable to locate package".
 #
-# usage: apt-update.sh [--strict]
+# --only-ubuntu: for a job whose later steps also run `apt-get update` themselves (Playwright's
+# `install --with-deps`) and install only Ubuntu-archive packages: the third-party lists are
+# disabled up front, for the rest of the job (each named in a ::warning::), so no later update
+# can fail on them (seen 2026-12-12, e2e network shard 6/6 of 08307736: Playwright's own
+# apt-get update hit the same 403 after this script had passed).
+#
+# usage: apt-update.sh [--strict | --only-ubuntu]
 set -uo pipefail
 
 strict=0
+only_ubuntu=0
 case "${1:-}" in
   --strict) strict=1 ;;
+  --only-ubuntu) only_ubuntu=1 ;;
   "") ;;
-  *) echo "usage: $0 [--strict]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--strict | --only-ubuntu]" >&2; exit 2 ;;
 esac
+
+shopt -s nullglob
+# the lists that are not the Ubuntu archive (its mirrors and keyring count as the archive)
+third_party() {
+  for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    grep -qE '\.ubuntu\.com|apt-mirrors|ubuntu-archive-keyring' "$f" || echo "$f"
+  done
+}
+
+if [ "$only_ubuntu" -eq 1 ]; then
+  for f in $(third_party); do
+    sudo mv "$f" "$f.disabled"
+    echo "::warning::--only-ubuntu: disabled the third-party apt source $f for this job"
+  done
+fi
 
 for i in 1 2 3; do
   if sudo apt-get update -q; then exit 0; fi
@@ -33,14 +56,11 @@ if [ "$strict" -eq 1 ]; then
   exit 1
 fi
 
-shopt -s nullglob
 disabled=()
-for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-  if ! grep -qE '\.ubuntu\.com|apt-mirrors|ubuntu-archive-keyring' "$f"; then
-    sudo mv "$f" "$f.disabled"
-    disabled+=("$f")
-    echo "::warning::apt-get update kept failing; disabled the third-party apt source $f"
-  fi
+for f in $(third_party); do
+  sudo mv "$f" "$f.disabled"
+  disabled+=("$f")
+  echo "::warning::apt-get update kept failing; disabled the third-party apt source $f"
 done
 [ "${#disabled[@]}" -gt 0 ] || { echo "::error::apt-get update failed and no third-party source to disable"; exit 1; }
 sudo apt-get update -q
