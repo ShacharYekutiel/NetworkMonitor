@@ -1,19 +1,17 @@
 // [infra-F0] F0-F1: the server layout of the device page (architecture § IT.3.11). DevicePage renders it
-// (one branch) when the device has `infra_kind` and an infra area is ON: header / health strips, the
-// tab bar with the device's own tabs plus Views and Templates (a select on a phone), and the body of
-// the two infra tabs. The device's own tab bodies stay in DevicePage.
+// (one branch) when the device has `infra_kind` and an infra area is ON: header / health strips and
+// the server's cards. [1.11 stage B] One tab bar for all devices: DevicePage draws the tab bar (the
+// device's own tabs, the Templates tab and the server's Views / Windows event log tabs) and the
+// bodies; this file gives the server's extra tab ids (`useServerTabs`), the remembered tab
+// (`useServerTabMemory`) and the bodies of the two server-only tabs (`ServerTabBody`).
 // Tab choice (architecture § IT.3.11, IT-X3): the account preference `infra.server.tab`; `?tab=` wins;
 // choosing a tab writes both. Without `?tab=` a remembered tab is put into the URL (replace), so the
 // device page's own tab logic keeps reading the URL only; an unknown remembered id → the first tab.
-import { useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useCallback, useEffect } from 'react';
 import { deviceInfraKind, type InfraKind } from '../../../api/infra';
 import { useInfraAreasOn } from '../../../hooks/infraFeatures';
 import { useAccountPref } from '../../../hooks/prefs';
 import type { PrefKey } from '../../../lib/prefs';
-import { useInfraT } from '../../../i18n/infra';
-import { SEG_TRACK, Select, cx, tabClass } from '../../ui';
-import { BindingsTab } from '../bindings/BindingsTab';
 import { ServerStrips } from './ServerStrips';
 import { ViewsTab } from './ViewsTab';
 import { VcenterCards } from '../vsphere/VcenterCard';
@@ -35,7 +33,9 @@ import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
 // [infra-S3] `winlogs` only for a device with a `winrm` binding (the Windows event-log rows).
 // [1.10 T1] its own id: `logs` is the device page's Syslog/Traps tab, and one id for both showed
 // two "Logs" tabs selected together and hid the device's Syslog/Traps on a server.
-export const SERVER_TABS = ['views', 'bindings', 'winlogs'] as const;
+// [1.11 stage B] the 1.10 `bindings` tab is the device's Templates tab (`templates`, every device;
+// `?tab=bindings` still opens it).
+export const SERVER_TABS = ['views', 'templates', 'winlogs'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
 export const isServerTab = (k: string | null): k is ServerTab =>
   (SERVER_TABS as readonly string[]).includes(k ?? '');
@@ -59,44 +59,14 @@ export function useServerKind(device: object | undefined): InfraKind | null {
   return on && device ? deviceInfraKind(device) : null;
 }
 
-export function ServerLayout({
-  deviceId,
-  kind,
-  tabs,
-  tab,
-  fallback,
-  onTab,
-}: {
-  deviceId: number;
-  kind: InfraKind;
-  /** the device page's own tabs (today's list) */
-  tabs: readonly string[];
-  /** the raw `?tab=` value */
-  tab: string | null;
-  /** the device page's resolved own tab */
-  fallback: string;
-  onTab: (k: string) => void;
-}) {
-  const { t } = useTranslation();
-  const ti = useInfraT();
+export function ServerLayout({ deviceId, kind }: { deviceId: number; kind: InfraKind }) {
   // [infra-S3] the Windows host row (asked only while infra_servers is ON, for a server)
   const win = useWinrmHost(deviceId, kind === 'server');
-  const mine: string[] = SERVER_TABS.filter((k) => k !== 'winlogs' || !!win.data);
-  const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...mine, ...tabs.slice(tabs.indexOf('sensors') + 1)];
   // the device page's own query (same key: from the cache)
-  const device = useQuery({ queryKey: qk.device(deviceId), queryFn: () => endpoints.device(deviceId) });
-  const [saved, setSaved] = useAccountPref<string | null>(TAB_PREF, null, { normalize: normalizeServerTab });
-  const current = isServerTab(tab) && mine.includes(tab) ? tab : fallback;
-  // no `?tab=`: the remembered tab (unknown → the first tab) goes into the URL
-  const remembered = tab === null && saved ? (all.includes(saved) ? saved : all[0]) : null;
-  useEffect(() => {
-    if (remembered && remembered !== current) onTab(remembered);
-  }, [remembered, current, onTab]);
-  const choose = (k: string) => {
-    onTab(k);
-    if (k !== saved) setSaved(k);
-  };
-  const label = (k: string) => (isServerTab(k) ? ti(`f0.tab.${k}`) : t(`devices.tab.${k}`));
+  const device = useQuery({
+    queryKey: qk.device(deviceId),
+    queryFn: () => endpoints.device(deviceId),
+  });
   return (
     <>
       {/* [infra-S1] the vCenter's warning mark and the source-object strip of a promoted VM / host device */}
@@ -122,25 +92,57 @@ export function ServerLayout({
       {kind === 'service' && <OrgCards deviceId={deviceId} />}
       {/* [infra-S7] the SharePoint farm card (nothing while the feature is OFF) */}
       {kind === 'service' && <FarmCards deviceId={deviceId} />}
-      <div className="sm:hidden">
-        <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
-          {all.map((k) => (
-            <option key={k} value={k}>
-              {label(k)}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div role="tablist" aria-label={t('ports.tabs')} className={cx(SEG_TRACK, 'hidden sm:flex')} data-testid="server-tabs">
-        {all.map((k) => (
-          <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => choose(k)} className={tabClass(current === k)}>
-            {label(k)}
-          </button>
-        ))}
-      </div>
-      {current === 'views' && <ViewsTab deviceId={deviceId} />}
-      {current === 'bindings' && <BindingsTab deviceId={deviceId} />}
-      {current === 'winlogs' && <LogsTab deviceId={deviceId} />}
     </>
   );
+}
+
+/** The server's tab ids (in order) for the device page's one tab bar; [] for today's page. */
+export function useServerTabs(deviceId: number, kind: InfraKind | null): ServerTab[] {
+  const win = useWinrmHost(deviceId, kind === 'server');
+  if (!kind) return [];
+  return SERVER_TABS.filter((k) => k !== 'winlogs' || !!win.data);
+}
+
+/**
+ * The remembered tab of a server page (`infra.server.tab`): without `?tab=` it is put into the URL
+ * (an unknown remembered id → the first tab); `choose` writes the preference. Off (`enabled` false):
+ * nothing is read or written — today's device page.
+ */
+export function useServerTabMemory({
+  enabled,
+  all,
+  tab,
+  current,
+  onTab,
+}: {
+  enabled: boolean;
+  all: readonly string[];
+  /** the raw `?tab=` value */
+  tab: string | null;
+  current: string;
+  onTab: (k: string) => void;
+}): (k: string) => void {
+  const [saved, setSaved] = useAccountPref<string | null>(TAB_PREF, null, {
+    normalize: normalizeServerTab,
+  });
+  // the 1.10 Templates tab id is the device's Templates tab now
+  const want = saved === 'bindings' ? 'templates' : saved;
+  const remembered = enabled && tab === null && want ? (all.includes(want) ? want : all[0]) : null;
+  useEffect(() => {
+    if (remembered && remembered !== current) onTab(remembered);
+  }, [remembered, current, onTab]);
+  return useCallback(
+    (k: string) => {
+      onTab(k);
+      if (enabled && k !== saved) setSaved(k);
+    },
+    [enabled, onTab, saved, setSaved],
+  );
+}
+
+/** The bodies of the server-only tabs (Views, Windows event log). */
+export function ServerTabBody({ deviceId, tab }: { deviceId: number; tab: string }) {
+  if (tab === 'views') return <ViewsTab deviceId={deviceId} />;
+  if (tab === 'winlogs') return <LogsTab deviceId={deviceId} />;
+  return null;
 }

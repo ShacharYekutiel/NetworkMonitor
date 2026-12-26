@@ -465,7 +465,9 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
     expect(within(card).getByTestId('win-pending-reboot')).toHaveTextContent('ממתין להפעלה מחדש');
     await screen.findByTestId('win-logs');
     expect(screen.getByRole('heading', { name: 'יומני אירועים של Windows' })).toBeInTheDocument();
-    const sel = screen.getByTestId('server-tab-select') as HTMLSelectElement;
-    expect([...sel.options].map((o) => o.textContent)).toContain('יומן אירועי Windows');
+    // [1.11 stage B] one tab bar for every device, also at phone width (it scrolls sideways)
+    const tabs = within(screen.getByTestId('server-tabs'));
+    expect(tabs.getByRole('tab', { name: 'יומן אירועי Windows', selected: true })).toBeTruthy();
+    expect(screen.queryByTestId('server-tab-select')).toBeNull();
   });
 });

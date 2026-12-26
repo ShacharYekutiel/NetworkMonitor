@@ -10,6 +10,7 @@ import { AuthProvider } from '../../../hooks/auth';
 import { ToastProvider } from '../../toast';
 import { DevicePage } from '../../../pages/DevicePage';
 import { DeviceFormModal } from '../../EntityForms';
+import { BindingsTab } from '../bindings/BindingsTab';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
@@ -158,6 +159,77 @@ function routes(features: Record<string, boolean>, dev: Record<string, unknown>,
     if (url.startsWith('/api/settings/public'))
       return { status: 200, body: { default_language: 'en', features } };
     if (url === '/api/devices/7') return { status: 200, body: dev };
+    // [1.11 stage B] the device kind, the templates by kind and the device's template links
+    if (url === '/api/devices/7/kind')
+      return {
+        status: 200,
+        body: {
+          device_id: 7,
+          kind: 'server',
+          source: 'infra',
+          detected: null,
+          infra_kind: 'server',
+          device_class: 'server',
+          kinds: [],
+        },
+      };
+    if (url.startsWith('/api/devices/7/templates'))
+      return {
+        status: 200,
+        body: {
+          device_id: 7,
+          kind: 'server',
+          kind_source: 'infra',
+          items: [
+            {
+              id: 'mssql',
+              schema: 2,
+              name: { en: 'SQL Server', he: 'SQL Server' },
+              fits: true,
+              recommended: true,
+              why: ['kind'],
+              links: [],
+              link: 'bind',
+            },
+            {
+              id: 'linux',
+              schema: 1,
+              name: 'Linux',
+              fits: true,
+              recommended: false,
+              why: ['generic'],
+              links: [],
+              link: 'apply',
+            },
+          ],
+        },
+      };
+    if (url === '/api/devices/7/template-links' && m === 'GET')
+      return {
+        status: 200,
+        body: {
+          device_id: 7,
+          items: [
+            {
+              link_id: 31,
+              schema: 2,
+              template_id: 'mssql',
+              template_name: { en: 'SQL Server', he: 'SQL Server' },
+              template_available: true,
+              template_version: 3,
+              latest_version: 4,
+              instance_key: null,
+              state: 'active',
+              feature: 'infra_applications',
+              parent_link_id: null,
+              sensors: [],
+              counts: { sensors: 0, linked: 0, overridden: 0, not_linked: 0 },
+            },
+          ],
+          standalone_sensors: 0,
+          hidden_links: 0,
+        },
+      };
     if (url.startsWith('/api/devices/7/bindings') && m === 'GET')
       return { status: 200, body: { items: [binding()] } };
     if (url.startsWith('/api/devices/7/infra/collection'))
@@ -355,7 +427,9 @@ describe('[infra-F0] F0-F1 server layout', () => {
     mockFetch(routes(ON, device()));
     await wrap(<DevicePage />, '/devices/7?tab=views');
     await waitFor(() => expect(screen.getAllByTestId('view-card')).toHaveLength(2));
-    expect(screen.getByTestId('server-tab-select')).toBeTruthy();
+    // [1.11 stage B] one tab bar for every device, also on a phone (no separate select)
+    expect(screen.getByTestId('server-tabs')).toBeTruthy();
+    expect(screen.queryByTestId('server-tab-select')).toBeNull();
   });
 
   it('bind dialog: only schema-2 templates, dry-run preview states, kind question, apply', async () => {
@@ -373,7 +447,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -436,7 +510,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -479,7 +553,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('bind-open'));
     const dlg = await screen.findByTestId('bind-dialog');
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
@@ -529,7 +603,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     const dlg = await screen.findByTestId('upgrade-dialog');
     await within(dlg).findByTestId('upgrade-preview');
@@ -604,7 +678,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         return undefined;
       }),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     const dlg = await screen.findByTestId('upgrade-dialog');
     const inst = (await within(dlg).findByLabelText(/^Instance name/)) as HTMLInputElement;
@@ -677,7 +751,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           return undefined;
         }),
       );
-      await wrap(<DevicePage />, '/devices/7?tab=bindings');
+      await wrap(<BindingsTab deviceId={7} />);
       const open = await screen.findByTestId('upgrade-open');
       const btn = () => screen.getByTestId(button) as HTMLButtonElement;
       const clicked = clickWhenReady(() => !!screen.queryByTestId(button) && !btn().disabled, btn);
@@ -698,7 +772,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('upgrade-open'));
     expect(
       await within(await screen.findByTestId('upgrade-dialog')).findByText(/no newer version/i),
@@ -733,7 +807,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
           : undefined,
       ),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     expect((await screen.findByTestId('binding-paused-note')).textContent).toContain(
       'Template binding paused',
     );
@@ -746,7 +820,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
         m === 'DELETE' && url.startsWith('/api/bindings/31') ? { status: 204 } : undefined,
       ),
     );
-    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    await wrap(<BindingsTab deviceId={7} />);
     fireEvent.click(await screen.findByTestId('unbind-open'));
     const dlg = await screen.findByTestId('unbind-dialog');
     fireEvent.click(dlg.querySelector(`[data-choice="${choice}"]`) as HTMLElement);
@@ -762,10 +836,100 @@ describe('[infra-F0] F0-F1 server layout', () => {
       ? { status: 200, body: { user: { ...adminUser, preferences: { 'infra.server.tab': pref } } } }
       : undefined;
 
+  it('[1.11 stage B] Templates tab: the service link with its 1.10 controls; linking goes through the Templates dialog to template-links', async () => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url) =>
+        m === 'POST' && url === '/api/devices/7/template-links'
+          ? { status: 200, body: { schema: 2, link_id: null, dry_run: true, result: preview() } }
+          : undefined,
+      ),
+    );
+    await wrap(<DevicePage />, '/devices/7?tab=bindings');
+    const tab = await screen.findByTestId('templates-tab');
+    // one tab bar: the 1.10 `bindings` id opens the Templates tab
+    expect(
+      within(screen.getByTestId('server-tabs')).getByRole('tab', { selected: true }).textContent,
+    ).toBe('Templates');
+    const card = await within(tab).findByTestId('template-link');
+    expect(card.textContent).toContain('SQL Server');
+    expect(card.textContent).toContain('Service template');
+    expect(card.textContent).toContain('Version 4 available');
+    // the binding's 1.10 controls inside the link card (version, health, update, parameters)
+    const row = await within(card).findByTestId('binding-row');
+    expect(within(row).getByTestId('upgrade-open')).toBeTruthy();
+    expect(within(row).getByTestId('params-edit-open')).toBeTruthy();
+    // the unlink is the card's own (with a preview), not the 1.10 unbind
+    expect(within(row).queryByTestId('unbind-open')).toBeNull();
+    expect(within(card).getByTestId('unlink-open')).toBeTruthy();
+    // no second entry point
+    expect(screen.queryByTestId('bind-open')).toBeNull();
+    fireEvent.click(within(tab).getByTestId('tpl-link-open'));
+    const sel = (await screen.findByTestId('tpl-choice')) as HTMLSelectElement;
+    await waitFor(() => expect([...sel.options].map((o) => o.value)).toContain('mssql'));
+    fireEvent.change(sel, { target: { value: 'mssql' } });
+    expect((await screen.findByTestId('tpl-service')).textContent).toContain('next step');
+    fireEvent.click(screen.getByTestId('tpl-continue'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    await waitFor(() =>
+      expect((within(dlg).getByTestId('bind-template') as HTMLSelectElement).value).toBe('mssql'),
+    );
+    await within(dlg).findByLabelText(/^Port/);
+    await waitFor(() =>
+      expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await within(dlg).findByTestId('bind-preview');
+    const dry = calls.find((c) => c.method === 'POST' && c.url === '/api/devices/7/template-links');
+    expect(dry?.body).toEqual({
+      template_id: 'mssql',
+      bind: { params: { port: 1433, ssl: false }, dry_run: true },
+    });
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/devices/7/bindings')).toBe(
+      false,
+    );
+  });
+
+  it('[1.11 stage B] a parameter error at ["body","bind",…] shows on the field', async () => {
+    mockFetch(
+      routes(ON, device(), (m, url) =>
+        m === 'POST' && url === '/api/devices/7/template-links'
+          ? {
+              status: 422,
+              body: {
+                error: {
+                  code: 'validation_error',
+                  message: 'bad',
+                  details: [{ loc: ['body', 'bind', 'params', 'port'], msg: 'port out of range' }],
+                },
+              },
+            }
+          : undefined,
+      ),
+    );
+    await wrap(<DevicePage />, '/devices/7?tab=templates');
+    fireEvent.click(await screen.findByTestId('tpl-link-open'));
+    const sel = (await screen.findByTestId('tpl-choice')) as HTMLSelectElement;
+    await waitFor(() => expect([...sel.options].map((o) => o.value)).toContain('mssql'));
+    fireEvent.change(sel, { target: { value: 'mssql' } });
+    fireEvent.click(await screen.findByTestId('tpl-continue'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    await within(dlg).findByLabelText(/^Port/);
+    await waitFor(() =>
+      expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    expect(await within(dlg).findByText('port out of range')).toBeTruthy();
+  });
+
   it('tab preference: the remembered tab opens without ?tab=', async () => {
+    // [1.11 stage B] the remembered 1.10 Templates tab id (`bindings`) opens the Templates tab
     mockFetch(routes(ON, device(), withPref('bindings')));
     await wrap(<DevicePage />);
-    await screen.findByTestId('bindings-tab');
+    await screen.findByTestId('templates-tab');
     expect(
       within(screen.getByTestId('server-tabs')).getByRole('tab', { selected: true }).textContent,
     ).toBe('Templates');

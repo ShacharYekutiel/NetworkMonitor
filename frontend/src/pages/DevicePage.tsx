@@ -1,6 +1,6 @@
 import { originText } from '../lib/credentials';
 import { useSnmpOriginVersion } from '../hooks/snmpOriginVersion';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -64,9 +64,28 @@ import { ConfigTab } from '../components/configbackup/ConfigTab';
 import { NewDevicesBadge } from '../components/newdevices/NewDevicesBadge';
 import { SnmpSourceLine } from '../components/SnmpSource';
 import { TemplateSyncCard } from '../components/templatesync/TemplateSyncCard'; // [idea-S5]
-import { ServerLayout, isServerTab, useServerKind } from '../components/infra/server/ServerLayout';
+import {
+  ServerLayout,
+  ServerTabBody,
+  useServerKind,
+  useServerTabMemory,
+  useServerTabs,
+} from '../components/infra/server/ServerLayout';
+import { TemplatesTab, useTemplateLinks } from '../components/links/TemplatesTab';
+import { LinkIcon, PanelIcon } from '../components/icons';
+import { useInfraT } from '../i18n/infra';
 
-type DeviceTab = 'ports' | 'sensors' | 'logs' | 'timeline' | 'config';
+type DeviceTab =
+  | 'ports'
+  | 'sensors'
+  | 'logs'
+  | 'timeline'
+  | 'config'
+  // [1.11 stage B] one tab bar for all devices: the Templates tab (a device with template links, or
+  // a server page) and the server's Views / Windows event log tabs
+  | 'templates'
+  | 'views'
+  | 'winlogs';
 
 /** [2b-3] Device "Logs" tab: syslog / traps tables pre-filtered by the device. */
 function DeviceLogs({ deviceId }: { deviceId: number }) {
@@ -323,44 +342,70 @@ export function DevicePage() {
   );
   // [infra-F0] the server page (a device with `infra_kind` while an infra area is ON); null = today's page
   const serverKind = useServerKind(device.data);
-
-  if (device.isLoading) return <Loading />;
-  if (device.error || !device.data) return <ErrorBox error={device.error} />;
-  const d = device.data;
-  const identity = identified ?? d.identity;
-  // [2b-2] Ports tab: every device with an SNMP sensor; default when the inventory is effective.
-  const snmpTypes = new Set(
+  const ti = useInfraT();
+  const serverTabs = useServerTabs(id, serverKind);
+  // [1.11 stage B] the device's template links: the Templates tab is shown when it has some
+  const links = useTemplateLinks(id);
+  const hasLinks = Array.isArray(links.data?.items) && links.data.items.length > 0;
+  const rawTab = params.get('tab');
+  const setTab = useCallback(
+    (next: string) =>
+      setParams(
+        (prev) => {
+          const p = new URLSearchParams();
+          p.set('tab', next);
+          if (next === 'ports' && prev.get('view')) p.set('view', prev.get('view') as string);
+          return p;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+  // the tab ids before the early returns (the remembered server tab is a hook)
+  const d0 = device.data;
+  const snmpTypes0 = new Set(
     sensorTypes.data?.filter((x) => x.requires_snmp).map((x) => x.type) ??
       sensors.data?.items.filter((x) => x.type.startsWith('snmp_')).map((x) => x.type) ??
       [],
   );
-  const hasPorts = d.ports_effective || !!sensors.data?.items.some((x) => snmpTypes.has(x.type));
-  // [3b] assistant links use `tab=configuration` (architecture § 14.3.7)
-  const rawTab = params.get('tab');
-  const tabParam = (rawTab === 'configuration' ? 'config' : rawTab) as DeviceTab | null;
-  const tabs: DeviceTab[] = [
+  const hasPorts =
+    !!d0 && (d0.ports_effective || !!sensors.data?.items.some((x) => snmpTypes0.has(x.type)));
+  // [3b] assistant links use `tab=configuration` (architecture § 14.3.7); [1.11 stage B] the 1.10
+  // server tab `bindings` is the Templates tab
+  const tabParam = (
+    rawTab === 'configuration' ? 'config' : rawTab === 'bindings' ? 'templates' : rawTab
+  ) as DeviceTab | null;
+  const own: DeviceTab[] = [
     ...(hasPorts ? (['ports'] as const) : []),
     'sensors',
     ...(features.traps || features.syslog ? (['logs'] as const) : []),
     ...(features.timeline ? (['timeline'] as const) : []),
     ...(features.config_backup ? (['config'] as const) : []),
   ];
+  const extra: DeviceTab[] = serverKind ? serverTabs : hasLinks ? ['templates'] : [];
+  const at = own.indexOf('sensors') + 1;
+  const tabs: DeviceTab[] = [...own.slice(0, at), ...extra, ...own.slice(at)];
   const tab: DeviceTab =
     tabParam && tabs.includes(tabParam)
       ? tabParam
-      : hasPorts && d.ports_effective
+      : hasPorts && d0?.ports_effective
         ? 'ports'
         : 'sensors';
-  const setTab = (next: DeviceTab) =>
-    setParams(
-      (prev) => {
-        const p = new URLSearchParams();
-        p.set('tab', next);
-        if (next === 'ports' && prev.get('view')) p.set('view', prev.get('view') as string);
-        return p;
-      },
-      { replace: true },
-    );
+  const chooseTab = useServerTabMemory({
+    enabled: !!serverKind,
+    all: tabs,
+    tab: rawTab,
+    current: tab,
+    onTab: setTab,
+  });
+
+  if (device.isLoading) return <Loading />;
+  if (device.error || !device.data) return <ErrorBox error={device.error} />;
+  const d = device.data;
+  const identity = identified ?? d.identity;
+  // [2b-2] Ports tab: every device with an SNMP sensor; default when the inventory is effective.
+  const tabLabel = (k: DeviceTab) =>
+    k === 'views' || k === 'winlogs' ? ti(`f0.tab.${k}`) : t(`devices.tab.${k}`);
   const tplName = (tid: string) => {
     const tp = templates.data?.find((x) => x.id === tid);
     return tp ? l10n(tp.name, i18n.language) : tid;
@@ -520,61 +565,61 @@ export function DevicePage() {
           )}
         </Card>
       )}
-      {/* [infra-F0] server page: header / health strips and the tab bar with Views and Templates */}
-      {serverKind && (
-        <ServerLayout
-          deviceId={d.id}
-          kind={serverKind}
-          tabs={tabs}
-          tab={rawTab}
-          fallback={tab}
-          onTab={(k) => setTab(k as DeviceTab)}
-        />
-      )}
-      {!serverKind && tabs.length > 1 && (
-        <div role="tablist" aria-label={t('ports.tabs')} className={cx(SEG_TRACK, 'flex')}>
+      {/* [infra-F0] server page: header / health strips and the server's cards */}
+      {serverKind && <ServerLayout deviceId={d.id} kind={serverKind} />}
+      {/* [1.11 stage B] one tab bar for every device (the server page's tabs included) */}
+      {tabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label={t('ports.tabs')}
+          className={cx(SEG_TRACK, 'flex')}
+          // the server page's tab bar keeps its test id; today's page has none (DOM parity)
+          data-testid={serverKind ? 'server-tabs' : undefined}
+        >
           {tabs.map((k) => (
             <button
               key={k}
               type="button"
               role="tab"
               aria-selected={tab === k}
-              onClick={() => setTab(k)}
+              onClick={() => chooseTab(k)}
               className={tabClass(tab === k)}
             >
               {k === 'ports' && <PortIcon size={15} />}
-              {k === 'logs' && <LogsIcon size={15} />}
+              {(k === 'logs' || k === 'winlogs') && <LogsIcon size={15} />}
               {k === 'timeline' && <ClockIcon size={15} />}
               {k === 'config' && <LayersIcon size={15} />}
-              {t(`devices.tab.${k}`)}
+              {k === 'templates' && <LinkIcon size={15} />}
+              {k === 'views' && <PanelIcon size={15} />}
+              {tabLabel(k)}
             </button>
           ))}
         </div>
       )}
-      {!(serverKind && isServerTab(rawTab)) && (
-        <>
-          {tab === 'logs' && <DeviceLogs deviceId={d.id} />}
-          {tab === 'timeline' && <TimelineTab deviceId={d.id} />}
-          {tab === 'config' && <ConfigTab device={d} />}
-          {tab === 'ports' && <PortsTab device={d} />}
-          {tab === 'sensors' && (
-            <>
-              <DeviceSensorsCard
-                deviceId={d.id}
-                sensors={sensors.data?.items}
-                loading={sensors.isLoading}
-                error={sensors.error}
-                isAdmin={isAdmin}
-              />
-              {/* [idea-S5] only for a device with a device template that has tables (admin) */}
-              {isAdmin && <TemplateSyncCard deviceId={d.id} />}
-              <Card title={t('devices.recentEvents')} bodyClassName="p-0">
-                {events.data ? <EventsTable events={events.data.items} /> : <Loading />}
-              </Card>
-            </>
-          )}
-        </>
-      )}
+      {(tab === 'views' || tab === 'winlogs') && <ServerTabBody deviceId={d.id} tab={tab} />}
+      {tab === 'templates' && <TemplatesTab device={d} />}
+      <>
+        {tab === 'logs' && <DeviceLogs deviceId={d.id} />}
+        {tab === 'timeline' && <TimelineTab deviceId={d.id} />}
+        {tab === 'config' && <ConfigTab device={d} />}
+        {tab === 'ports' && <PortsTab device={d} />}
+        {tab === 'sensors' && (
+          <>
+            <DeviceSensorsCard
+              deviceId={d.id}
+              sensors={sensors.data?.items}
+              loading={sensors.isLoading}
+              error={sensors.error}
+              isAdmin={isAdmin}
+            />
+            {/* [idea-S5] only for a device with a device template that has tables (admin) */}
+            {isAdmin && <TemplateSyncCard deviceId={d.id} />}
+            <Card title={t('devices.recentEvents')} bodyClassName="p-0">
+              {events.data ? <EventsTable events={events.data.items} /> : <Loading />}
+            </Card>
+          </>
+        )}
+      </>
 
       <DeviceFormModal open={editing} onClose={() => setEditing(false)} device={d} />
       {isAdmin && <AddSensorModal open={adding} onClose={() => setAdding(false)} device={d} />}

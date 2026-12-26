@@ -5,7 +5,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { isApiError } from '../../../api/client';
+import { ApiError, isApiError } from '../../../api/client';
+import { linksApi } from '../../../api/links';
 import {
   infraApi,
   qkInfra,
@@ -121,6 +122,37 @@ export const COMPANION_OFFERS: Record<string, string> = {
 /** The offer's texts per companion (infra keys). */
 const COMPANION_TEXT: Record<string, string> = { exchange_endpoints: 's6.companion' };
 
+/**
+ * [1.11 stage B] A bind through `POST /api/devices/{id}/template-links` (`bind` = the 1.10 bindings
+ * body without `template_id`): its validation errors carry `["body","bind",…]`; read as the 1.10
+ * `["body",…]` so the parameter form shows them where it always has.
+ */
+async function viaLink<R>(
+  deviceId: number,
+  body: { template_id: string } & Record<string, unknown>,
+): Promise<R> {
+  const { template_id, ...bind } = body;
+  try {
+    return (await linksApi.link<R>(deviceId, { template_id, bind })).result;
+  } catch (e) {
+    if (isApiError(e) && e.details)
+      throw new ApiError(
+        e.status,
+        e.code,
+        e.message,
+        e.details.map((d) => {
+          const loc = (d as { loc?: unknown[] }).loc;
+          return Array.isArray(loc) && loc[0] === 'body' && loc[1] === 'bind'
+            ? { ...d, loc: ['body', ...loc.slice(2)] }
+            : d;
+        }) as typeof e.details,
+        e.netCause,
+        e.netHints,
+      );
+    throw e;
+  }
+}
+
 /** The messages of a `422` at `["body","companions",i,…]`. */
 export function companionErrors(e: unknown): string[] {
   if (!isApiError(e) || !e.details) return [];
@@ -135,6 +167,7 @@ export function BindDialog({
   initialTemplate = '',
   initialSeed = null,
   onApplied,
+  viaLinks = false,
 }: {
   deviceId: number;
   onClose: () => void;
@@ -143,6 +176,8 @@ export function BindDialog({
   initialSeed?: number | null;
   /** called after a successful apply, before `onClose` */
   onApplied?: () => void;
+  /** [1.11 stage B] link through `POST /api/devices/{id}/template-links` (the device's Templates dialog) */
+  viaLinks?: boolean;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -224,7 +259,9 @@ export function BindDialog({
   });
   const dry = useMutation({
     mutationFn: (b: Parameters<typeof infraApi.previewBinding>[1]) =>
-      infraApi.previewBinding(deviceId, b),
+      viaLinks
+        ? viaLink<BindingPreview>(deviceId, { ...b, dry_run: true })
+        : infraApi.previewBinding(deviceId, b),
     onSuccess: (p) => {
       setPreview(p);
       setVs(initialVsphereChoice(p.vsphere));
@@ -282,7 +319,9 @@ export function BindDialog({
     // refusal there keeps the binding (said in a toast: the organisation card can confirm again)
     // (the items are built by the click with the body: `members`, never sent with the binding)
     mutationFn: async ({ members, spMembers, spAddByName, ...b }: ApplyBody) => {
-      const created = await infraApi.createBinding(deviceId, b);
+      const created = viaLinks
+        ? await viaLink<Binding>(deviceId, { ...b, dry_run: false })
+        : await infraApi.createBinding(deviceId, b);
       if (members?.length) {
         try {
           await exchangeApi.members(created.id, members);
@@ -313,6 +352,7 @@ export function BindDialog({
     },
     onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
+      void qc.invalidateQueries({ queryKey: ['links'] });
       void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
       toast.push('success', ti('f0.bind.applied'));
       // [infra-S3] Kerberos and a short device name: said again after the apply (never blocking)
@@ -860,27 +900,40 @@ function UnbindDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
   );
 }
 
-export function BindingsTab({ deviceId }: { deviceId: number }) {
+/**
+ * [1.11 stage B] One bound service template: its version badge, health, queries and state, and (admin)
+ * update / re-check version / parameters / pause-resume. The device's Templates tab shows it inside the
+ * link's card (the unlink with preview is the card's own); `onUnbind` adds the 1.10 unbind button.
+ */
+export function BindingControls({
+  x,
+  deviceId,
+  onUnbind,
+}: {
+  x: Binding;
+  deviceId: number;
+  onUnbind?: () => void;
+}) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
-  const b = useBindings(deviceId);
-  const [binding, setBinding] = useState(false);
-  const [upgrading, setUpgrading] = useState<Binding | null>(null);
-  const [unbinding, setUnbinding] = useState<Binding | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
   // [infra-S3] IT.8.5a: change the parameters (lists of objects; removed items → the choice)
-  const [editing, setEditing] = useState<Binding | null>(null);
+  const [editing, setEditing] = useState(false);
   const state = useMutation({
-    mutationFn: (x: Binding) =>
-      infraApi.patchBinding(x.id, { state: x.state === 'active' ? 'paused' : 'active' }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) }),
+    mutationFn: (b: Binding) =>
+      infraApi.patchBinding(b.id, { state: b.state === 'active' ? 'paused' : 'active' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
+      void qc.invalidateQueries({ queryKey: ['links', 'links', deviceId] });
+    },
   });
   // [infra-S6] QA8: "Re-check version" (POST /api/bindings/{id}/probe-version), a short result toast
   const toast = useToast();
   const { t } = useTranslation();
   const probe = useMutation({
-    mutationFn: (x: Binding) => infraApi.probeVersion(x.id),
+    mutationFn: (b: Binding) => infraApi.probeVersion(b.id),
     onSuccess: (nb) => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       const status = ti(`f0.version.${nb.version_status ?? 'unknown'}`);
@@ -893,11 +946,102 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
     },
     onError: (e) => toast.push('error', ti('f0.probe.failed', { reason: errorMessage(t, e) })),
   });
+  const h = bindingHealth(x);
+  return (
+    <>
+      <ErrorBox error={state.error} />
+      <div className="flex flex-wrap items-center gap-2">
+        <b dir="auto">{l10n(x.template_name, i18n.language)}</b>
+        <span className="text-[13px] text-ink-muted">v{x.template_version}</span>
+        {x.instance_key && (
+          <bdi dir="ltr" className="text-[13px] text-ink-muted">
+            {x.instance_key}
+          </bdi>
+        )}
+        <VersionBadge status={x.version_status} phase={x.support?.phase} />
+        <SupportText support={x.support} />
+        <Chip>{ti(`f0.bind.state.${x.state}`)}</Chip>
+        {/* [infra-S6] f6edc6b: a new binding queued for, or in, its first version check and collection */}
+        {x.first_run && (
+          <Chip
+            tone={x.first_run === 'running' ? 'accent' : 'neutral'}
+            className={
+              x.first_run === 'waiting' ? '!bg-status-unknown-soft !text-status-unknown' : undefined
+            }
+          >
+            <span data-testid="binding-first-run" data-state={x.first_run}>
+              <span aria-hidden="true">{x.first_run === 'running' ? '◐' : '○'}</span>{' '}
+              {ti(`f0.bind.firstRun.${x.first_run}`)}
+            </span>
+          </Chip>
+        )}
+        <span className="text-[13px] text-ink-muted">{ti(`f0.health.${h.reason}`)}</span>
+        <span className="text-[13px] text-ink-muted">
+          {ti('f0.bind.sensorCount', { count: x.sensor_count })}
+        </span>
+        {x.upgrade_available !== null && (
+          <Chip tone="accent">{ti('f0.upg.available', { version: x.upgrade_available })}</Chip>
+        )}
+      </div>
+      {x.state === 'paused' && (
+        <p className="m-0 text-[13px] text-ink-muted" data-testid="binding-paused-note">
+          {ti('f0.bind.pausedNote')}
+        </p>
+      )}
+      {/* [infra-S5] a cap that bit, with the setting to raise (one request per row, when seen) */}
+      <SetCapNotes bindingId={x.id} enabled={x.set_count > 0} />
+      <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
+        {x.queries.map((q) => (
+          <li key={q.id} data-testid="binding-query" data-status={q.last_status ?? 'none'}>
+            <bdi dir="ltr">{q.id}</bdi>: {ti(`f0.health.${q.last_status ?? 'none'}`)}
+          </li>
+        ))}
+      </ul>
+      {isAdmin && (
+        <div className="flex flex-wrap gap-2">
+          {x.upgrade_available !== null && (
+            <Button size="sm" onClick={() => setUpgrading(true)} data-testid="upgrade-open">
+              {ti('f0.upg.open')}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            busy={probe.isPending}
+            onClick={() => probe.mutate(x)}
+            data-testid="probe-version"
+          >
+            {ti('f0.probe.open')}
+          </Button>
+          <Button size="sm" onClick={() => setEditing(true)} data-testid="params-edit-open">
+            {ti('s3.olist.editOpen')}
+          </Button>
+          <Button size="sm" onClick={() => state.mutate(x)}>
+            {x.state === 'active' ? ti('f0.bind.pause') : ti('f0.bind.resume')}
+          </Button>
+          {onUnbind && (
+            <Button size="sm" variant="danger" onClick={onUnbind} data-testid="unbind-open">
+              {ti('f0.unbind.open')}
+            </Button>
+          )}
+        </div>
+      )}
+      {upgrading && <UpgradeDialog b={x} onClose={() => setUpgrading(false)} />}
+      {editing && <ParamsEditDialog b={x} onClose={() => setEditing(false)} />}
+    </>
+  );
+}
+
+export function BindingsTab({ deviceId }: { deviceId: number }) {
+  const ti = useInfraT();
+  const { isAdmin } = useAuth();
+  const b = useBindings(deviceId);
+  const [binding, setBinding] = useState(false);
+  const [unbinding, setUnbinding] = useState<Binding | null>(null);
   if (b.isLoading) return <Loading />;
   const items = b.data?.items ?? [];
   return (
     <div className="grid gap-3" data-testid="bindings-tab">
-      <ErrorBox error={b.error ?? state.error} />
+      <ErrorBox error={b.error} />
       {isAdmin && (
         <div>
           <Button variant="primary" onClick={() => setBinding(true)} data-testid="bind-open">
@@ -907,104 +1051,18 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
       )}
       {!items.length && <Empty>{ti('f0.bind.none')}</Empty>}
       <ul className="m-0 grid list-none gap-2 p-0">
-        {items.map((x) => {
-          const h = bindingHealth(x);
-          return (
-            <li
-              key={x.id}
-              className="grid gap-2 rounded-xl bg-surface p-4 shadow-card"
-              data-testid="binding-row"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <b dir="auto">{l10n(x.template_name, i18n.language)}</b>
-                <span className="text-[13px] text-ink-muted">v{x.template_version}</span>
-                {x.instance_key && (
-                  <bdi dir="ltr" className="text-[13px] text-ink-muted">
-                    {x.instance_key}
-                  </bdi>
-                )}
-                <VersionBadge status={x.version_status} phase={x.support?.phase} />
-                <SupportText support={x.support} />
-                <Chip>{ti(`f0.bind.state.${x.state}`)}</Chip>
-                {/* [infra-S6] f6edc6b: a new binding queued for, or in, its first version check and collection */}
-                {x.first_run && (
-                  <Chip
-                    tone={x.first_run === 'running' ? 'accent' : 'neutral'}
-                    className={
-                      x.first_run === 'waiting'
-                        ? '!bg-status-unknown-soft !text-status-unknown'
-                        : undefined
-                    }
-                  >
-                    <span data-testid="binding-first-run" data-state={x.first_run}>
-                      <span aria-hidden="true">{x.first_run === 'running' ? '◐' : '○'}</span>{' '}
-                      {ti(`f0.bind.firstRun.${x.first_run}`)}
-                    </span>
-                  </Chip>
-                )}
-                <span className="text-[13px] text-ink-muted">{ti(`f0.health.${h.reason}`)}</span>
-                <span className="text-[13px] text-ink-muted">
-                  {ti('f0.bind.sensorCount', { count: x.sensor_count })}
-                </span>
-                {x.upgrade_available !== null && (
-                  <Chip tone="accent">
-                    {ti('f0.upg.available', { version: x.upgrade_available })}
-                  </Chip>
-                )}
-              </div>
-              {x.state === 'paused' && (
-                <p className="m-0 text-[13px] text-ink-muted" data-testid="binding-paused-note">
-                  {ti('f0.bind.pausedNote')}
-                </p>
-              )}
-              {/* [infra-S5] a cap that bit, with the setting to raise (one request per row, when seen) */}
-              <SetCapNotes bindingId={x.id} enabled={x.set_count > 0} />
-              <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
-                {x.queries.map((q) => (
-                  <li key={q.id} data-testid="binding-query" data-status={q.last_status ?? 'none'}>
-                    <bdi dir="ltr">{q.id}</bdi>: {ti(`f0.health.${q.last_status ?? 'none'}`)}
-                  </li>
-                ))}
-              </ul>
-              {isAdmin && (
-                <div className="flex flex-wrap gap-2">
-                  {x.upgrade_available !== null && (
-                    <Button size="sm" onClick={() => setUpgrading(x)} data-testid="upgrade-open">
-                      {ti('f0.upg.open')}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    busy={probe.isPending && probe.variables?.id === x.id}
-                    onClick={() => probe.mutate(x)}
-                    data-testid="probe-version"
-                  >
-                    {ti('f0.probe.open')}
-                  </Button>
-                  <Button size="sm" onClick={() => setEditing(x)} data-testid="params-edit-open">
-                    {ti('s3.olist.editOpen')}
-                  </Button>
-                  <Button size="sm" onClick={() => state.mutate(x)}>
-                    {x.state === 'active' ? ti('f0.bind.pause') : ti('f0.bind.resume')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => setUnbinding(x)}
-                    data-testid="unbind-open"
-                  >
-                    {ti('f0.unbind.open')}
-                  </Button>
-                </div>
-              )}
-            </li>
-          );
-        })}
+        {items.map((x) => (
+          <li
+            key={x.id}
+            className="grid gap-2 rounded-xl bg-surface p-4 shadow-card"
+            data-testid="binding-row"
+          >
+            <BindingControls x={x} deviceId={deviceId} onUnbind={() => setUnbinding(x)} />
+          </li>
+        ))}
       </ul>
       {binding && <BindDialog deviceId={deviceId} onClose={() => setBinding(false)} />}
-      {upgrading && <UpgradeDialog b={upgrading} onClose={() => setUpgrading(null)} />}
       {unbinding && <UnbindDialog b={unbinding} onClose={() => setUnbinding(null)} />}
-      {editing && <ParamsEditDialog b={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
