@@ -5,7 +5,9 @@
   `flows_device_search_enabled`), the rr tool the AWS scope only; with the features OFF the offered
   tools are exactly the earlier ones; the device switch is read again at call time;
 - the cloud 3343 walkthrough through the rr tool (the fixtures of test_flowlogs_rr): "received 900,
-  replied 560 (62%)", the NODATA / SKIPDATA minutes as missing windows, SYN without SYN-ACK;
+  answered 560 (62%)" (the text names the ANSWERED packets, the numerator of the percentage),
+  the NODATA / SKIPDATA minutes as missing windows, SYN without SYN-ACK; both servers of a
+  3343 <-> 3343 heartbeat in the log: the tool's numbers are the page's;
 - the search in both scopes (records / conversations / summaries basis), the row cap, the guard
   (statement timeout, no free slot), the filter check (error position, ambiguous names with their
   candidates), on-prem rr said plainly;
@@ -29,7 +31,7 @@ from netmon.services import settings as settings_svc
 from tests.conftest import requires_db
 from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, feats, poll
 from tests.test_3b_tools import ALL_ON, call
-from tests.test_flowlogs_rr import INST, _caught_up, _iso, _scenario, _source
+from tests.test_flowlogs_rr import INST, _caught_up, _iso, _rr, _scenario, _source, put_both_sides
 
 MINE = {"flow_search", "flow_requests_replies", "flow_filter_check"}
 DEV = "flows_device_search_enabled"
@@ -112,6 +114,36 @@ def test_pointer() -> None:
 
 # ================================================================ cloud: the 3343 walkthrough
 @requires_db
+async def test_rr_tool_both_sides_logged_equals_the_page(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """[1.10.0 real-AWS fix] Both cluster servers in the log, 3343 <-> 3343: the tool's numbers
+    are the page's, each packet counted once, the text names the answered packets."""
+    t0 = put_both_sides(rt, fl_env["mock"], a_to_b=20, b_to_a=40)
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    until = t0 + timedelta(minutes=5)
+    args = {"filter": "port = 3343", "since": t0.isoformat(), "until": until.isoformat()}
+    res = await call(rt, "flow_requests_replies", args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    d = res.envelope["data"]
+    page = (await _rr(admin, "port = 3343", t0, until)).json()
+    req = sum(p["req_packets"] for p in page["points"])
+    rep = sum(p["rep_packets"] for p in page["points"])
+    ans = sum(p["answered_packets"] for p in page["points"])
+    assert d["totals"] == {"received": req, "replied": rep, "answered": ans, "pct": 50}
+    assert (req, rep, ans) == (200, 100, 100)
+    (red,) = d["red_windows"]
+    (span,) = page["spans"]
+    assert (red["received"], red["replied"], red["answered"], red["pct"]) == (
+        span["req_packets"], span["rep_packets"], span["answered_packets"], span["pct"],
+    )  # fmt: skip
+    assert red["text_en"] == "received 200, answered 100 (50%)"
+    assert red["text_he"] == "התקבלו 200, נענו 100 (50%)"
+
+
+@requires_db
 async def test_cloud_3343_through_the_rr_tool(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
@@ -137,7 +169,7 @@ async def test_cloud_3343_through_the_rr_tool(
         "replied": 560,
         "answered": 560,
         "pct": 62,
-        "text_en": "received 900, replied 560 (62%)",
+        "text_en": "received 900, answered 560 (62%)",
         "text_he": "התקבלו 900, נענו 560 (62%)",
     }
     assert d["red_windows_total"] == 1 and res.rows == 1

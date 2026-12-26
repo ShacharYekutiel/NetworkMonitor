@@ -42,6 +42,14 @@ WIDE_S = 90  # a record spanning more than this comes from 10-minute aggregation
 
 # One statement: the matched rows (filter OR its mirror), their conversation key and side, per
 # bucket and K, then per bucket. Only constant SQL; `{cond}` is search.where()'s.
+# `v` [1.10.0 real-AWS fix]: a conversation logged at BOTH ends (two ENIs of the log, e.g. the
+# two cluster servers of 3343 <-> 3343) is counted from ONE observing ENI, else every packet is
+# counted twice: as a request where it arrives and as a reply where it leaves (the whole log
+# read "59%" where each server's own view read 47%). The observer, per conversation (protocol +
+# the two endpoints, unordered) over the range: the ENI where the requests are inbound (the
+# service side), then the one with more request packets (the symmetric case: the side that
+# received more than it answered, i.e. the per-ENI view that shows the deficit), then the
+# lower ENI. A conversation logged at one end only is unchanged.
 BUCKETS_SQL = """
 WITH m AS (
   SELECT date_bin(make_interval(secs => :bs), r.start_ts, {epoch}) AS b,
@@ -61,6 +69,22 @@ WITH m AS (
       ELSE m.lport <= m.rport
     END AS req_in
   FROM m
+), c AS (
+  SELECT o.*,
+    CASE WHEN (lip, lport) <= (rip, rport) THEN lip ELSE rip END AS aip,
+    CASE WHEN (lip, lport) <= (rip, rport) THEN lport ELSE rport END AS aport,
+    CASE WHEN (lip, lport) <= (rip, rport) THEN rip ELSE lip END AS bip,
+    CASE WHEN (lip, lport) <= (rip, rport) THEN rport ELSE lport END AS bport
+  FROM o
+), v AS (
+  SELECT DISTINCT ON (protocol, aip, aport, bip, bport) ck, if_index, protocol, aip, aport,
+    bip, bport
+  FROM (
+    SELECT ck, if_index, protocol, aip, aport, bip, bport, bool_and(req_in) AS ri,
+      coalesce(sum(packets) FILTER (WHERE inbound = req_in AND action <> 2), 0) AS rq
+    FROM c GROUP BY ck, if_index, protocol, aip, aport, bip, bport
+  ) s
+  ORDER BY protocol, aip, aport, bip, bport, ri DESC, rq DESC, ck, if_index
 ), k AS (
   SELECT b, ck, if_index, protocol, lip, lport, rip, rport, bool_and(req_in) AS req_in,
     coalesce(sum(packets) FILTER (WHERE inbound = req_in AND action <> 2), 0) AS req,
@@ -71,7 +95,8 @@ WITH m AS (
       AS syn,
     count(*) FILTER (WHERE inbound <> req_in AND (tcp_flags & 18) = 18) AS syn_ack,
     bool_or(tcp_flags IS NOT NULL) AS flags
-  FROM o GROUP BY b, ck, if_index, protocol, lip, lport, rip, rport
+  FROM c JOIN v USING (ck, if_index, protocol, aip, aport, bip, bport)
+  GROUP BY b, ck, if_index, protocol, lip, lport, rip, rport
 )
 SELECT b, sum(req) AS req, sum(rep) AS rep, sum(least(req, rep)) AS answered,
   sum(req_rej) AS req_rej, sum(rep_rej) AS rep_rej, count(*) AS conversations,

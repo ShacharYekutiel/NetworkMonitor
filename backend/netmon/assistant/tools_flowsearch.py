@@ -505,10 +505,12 @@ class FlowRrArgs(Args):
     orientation: Literal["auto", "in", "out"] = "auto"
 
 
-def _text(orientation: str, req: int, rep: int, pct: int) -> tuple[str, str]:
+def _text(orientation: str, req: int, ans: int, pct: int) -> tuple[str, str]:
+    """`ans` = the ANSWERED packets (Σ min(req_K, rep_K)), the numerator of `pct`: a reply
+    surplus of one conversation never reads as answers to another's requests."""
     if orientation == "out":
-        return f"sent {req}, answered {rep} ({pct}%)", f"נשלחו {req}, נענו {rep} ({pct}%)"
-    return f"received {req}, replied {rep} ({pct}%)", f"התקבלו {req}, נענו {rep} ({pct}%)"
+        return f"sent {req}, answered {ans} ({pct}%)", f"נשלחו {req}, נענו {ans} ({pct}%)"
+    return f"received {req}, answered {ans} ({pct}%)", f"התקבלו {req}, נענו {ans} ({pct}%)"
 
 
 def _runs(points: list[dict[str, Any]], bucket_s: int, key: Any) -> list[list[dict[str, Any]]]:
@@ -579,7 +581,7 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
     reds = []
     for s in out.get("spans") or []:
         sr, sp, sa = _num(s.get("req_packets")), _num(s.get("rep_packets")), _num(s.get("pct"))
-        en, he = _text(orient, sr, sp, sa)
+        en, he = _text(orient, sr, _num(s.get("answered_packets")), sa)
         reds.append(
             {
                 "start": s.get("start"),
