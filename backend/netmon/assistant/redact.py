@@ -115,6 +115,17 @@ _INTERNAL_NETS = tuple(
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
 _IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 PLACEHOLDER = re.compile(r"(?<![\w-])IP-(\d{1,6})(?!\w)")
+# The reverse direction (answers shown to the admin) is more tolerant than the forward one:
+# Hebrew attaches its one-letter prefixes to the next word, with or without a maqaf / hyphen
+# ("ל-IP-2", "לIP-2"), and a model may write a non-ASCII hyphen ("IP‑2"). Only an ASCII word
+# character (or an ASCII word + hyphen, "core-IP-2") before it, or after it, keeps it as text
+# (1.10.0 real-AWS test: an answer printed "IP-2" for 10.77.1.232).
+_HYPHENS = "-\u2010\u2011\u2012\u2013\u05be"
+SHOWN_PLACEHOLDER = re.compile(
+    rf"(?<![A-Za-z0-9_])(?<![A-Za-z0-9_][{_HYPHENS}])IP[{_HYPHENS}](\d{{1,6}})(?![0-9A-Za-z_])"
+)
+# the end of a streamed text that may still grow into a placeholder (held back, `Detokenizer`)
+_PARTIAL_END = re.compile(rf"(?:I|IP|IP[{_HYPHENS}]\d{{0,6}})\Z")
 
 
 def parse_networks(cidrs: Iterable[str]) -> tuple[Any, ...]:
@@ -169,7 +180,34 @@ class IpMap:
         if not text or not self.forward:
             return text
         rev = self.reverse
-        return PLACEHOLDER.sub(lambda m: rev.get(m.group(0), m.group(0)), text)
+        return SHOWN_PLACEHOLDER.sub(lambda m: rev.get(f"IP-{m.group(1)}", m.group(0)), text)
+
+
+class Detokenizer:
+    """Streamed text → the admin's form, delta by delta. A placeholder split across deltas
+    ("IP-" + "2", or "IP-1" + "2" = IP-12) is held back until it is complete, so the live
+    answer never shows an alias (or the wrong address) that the stored answer would not."""
+
+    def __init__(self, ipmap: IpMap) -> None:
+        self.ipmap = ipmap
+        self.raw = ""
+        self.shown = ""
+
+    def _emit(self, upto: int) -> str:
+        # what is shown so far is always a prefix of the longer text's form: a placeholder
+        # depends only on the characters up to one after it, and the end that could still
+        # grow into one is held back
+        full = self.ipmap.detokenize(self.raw[:upto])
+        out, self.shown = full[len(self.shown) :], full
+        return out
+
+    def feed(self, delta: str) -> str:
+        self.raw += delta
+        m = _PARTIAL_END.search(self.raw)
+        return self._emit(m.start() if m else len(self.raw))
+
+    def flush(self) -> str:
+        return self._emit(len(self.raw))
 
 
 def _norm_ip(raw: str) -> str | None:
