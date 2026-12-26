@@ -628,7 +628,7 @@
     "tab": {
       "views": "Views",
       "bindings": "Templates",
-      "logs": "Logs"
+      "winlogs": "Windows event log"
     },
     "tabSelect": "Section",
     "version": {
