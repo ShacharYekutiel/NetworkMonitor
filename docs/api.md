@@ -2573,7 +2573,7 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `find_mac_or_ip` | `{mac?: string, ip?: string}` (exactly one) | 50 | as `MacSearchResult` items: `mac, vendor, ip, hostname (untrusted), device_ref, device_name, port_ref, port_name, vlan, last_seen, is_uplink` |
 | `availability` | `{device_ids?: int[≤100], group_id?: int, since: string, until: string}` | ≤ 92 d, 100 rows | `AvailabilityRow` fields + `ref` |
 | `list_groups` | `{parent_id?: int}` | 500 | `id, ref, name, parent_id, status, device_count` |
-| `get_timeline` | `{device_id: int, kinds?: string[], since?, until?, limit?: 1–100}` | ≤ 7 d | timeline items (`kind, time, summary (≤200, untrusted for trap/syslog), ref`) |
+| `get_timeline` | `{device_id: int, kinds?: string[], since?, until?, limit?: 1–100}` | ≤ 7 d | timeline items (`kind, time, summary (≤200, untrusted for trap/syslog), ref`); [1.10.0] while an infra area is ON and the device has templates / collection state / a Windows server record: `infra {bindings, collection, windows, note}` — `get_infra_status`'s fields for the same range (`changed_since` = changed since `since`; `error`, `os` untrusted) |
 | `search_syslog` | `{device_id?, group_id?, severity_max?: 0–7, program?: string≤50, text?: string≤100, since?, until?, limit?: 1–100}` | ≤ 7 d, 100 | `id, ref, time, device_name, host (untrusted), severity, facility, program, message (≤500, untrusted)` |
 | `syslog_stats` | `{device_id?, group_id?, since?, until?, by: "severity"\|"program"\|"device"\|"hour"}` | ≤ 31 d, 50 buckets | `key, count` |
 | `search_traps` | `{device_id?, trap_oid?: string, text?: string≤100, since?, until?, limit?: 1–100}` | ≤ 7 d, 100 | `id, ref, time, device_name, trap_name, trap_oid, summary (≤300, untrusted)` |

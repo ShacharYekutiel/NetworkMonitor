@@ -242,6 +242,57 @@ async def test_infra_status(rt: Any, admin: httpx.AsyncClient) -> None:
     assert res.error == "not_found"
 
 
+async def test_timeline_of_an_infra_device_carries_templates_and_collection(
+    rt: Any, admin: httpx.AsyncClient
+) -> None:
+    """[1.10.0 real-AWS test] "what changed on dc-test since yesterday": the templates and the
+    collection state come with get_timeline's first answer (they needed a follow-up); a network
+    device, or every infra area OFF, answers exactly as before."""
+    d = await make_device(admin, name="dc-test", host="dc-test.example.test")
+    plain = await make_device(admin, name="sw-1", host="192.0.2.10")
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                "template_source, resolved, resolved_digest) VALUES (:d, 'windows_server', "
+                "3, 'builtin', '{}', repeat('c', 64))"
+            ),
+            {"d": d["id"]},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO infra_collection_state (device_id, source, state, last_attempt_at, "
+                "last_success_at, auth_failures) VALUES (:d, 'winrm', 'ok', now(), now(), 0)"
+            ),
+            {"d": d["id"]},
+        )
+        await s.commit()
+    since = (rt.clock.now() - timedelta(days=1)).isoformat()
+    args = {"device_id": d["id"], "since": since}
+    res = await call(rt, "get_timeline", args, g=gate(**ON))
+    assert res.ok, res.envelope
+    infra = res.envelope["data"]["infra"]
+    (b,) = infra["bindings"]
+    assert (b["template"], b["version"], b["paused"], b["changed_since"]) == (
+        "windows_server", 3, False, True,
+    )  # fmt: skip
+    (c,) = infra["collection"]
+    assert (c["source"], c["state"], c["auth_failures"]) == ("winrm", "ok", 0)
+    assert c["last_success_at"] is not None and infra["windows"] is None
+    assert {"error", "os"} <= set(res.envelope["untrusted_fields"])
+    # the same as get_infra_status for the same range
+    st = await call(rt, "get_infra_status", args, g=gate(**ON))
+    assert st.envelope["data"]["bindings"] == infra["bindings"]
+    assert st.envelope["data"]["collection"] == infra["collection"]
+    # a network device: no `infra` part
+    res = await call(rt, "get_timeline", {"device_id": plain["id"]}, g=gate(**ON))
+    assert res.ok and "infra" not in res.envelope["data"]
+    # every infra area OFF: no `infra` part, the answer as before
+    off = {k: v for k, v in ON.items() if not k.startswith("infra_")}
+    res = await call(rt, "get_timeline", args, g=gate(**off))
+    assert res.ok and set(res.envelope["data"]) == {"device_ref", "since", "until", "items"}
+
+
 async def test_limits_are_settings_defaults_unchanged_changed_value_applies(
     rt: Any, clean: Any, admin: httpx.AsyncClient
 ) -> None:
