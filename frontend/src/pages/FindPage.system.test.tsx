@@ -168,6 +168,28 @@ describe('[idea-S2] Find across the system', () => {
     );
   });
 
+  it("[1.10 T2] ON: the top bar's ?q=<name> searches the system as a name, with no MAC error", async () => {
+    const calls = mockFetch(routes({ infra_servers: true }));
+    wrap('/find?q=web');
+    await screen.findByTestId('find-system');
+    expect(calls.some((c) => c.url === '/api/search/objects?q=web')).toBe(true);
+    expect(calls.some((c) => c.url.startsWith('/api/search/mac'))).toBe(false);
+    expect(screen.queryByText(/must be a MAC/)).toBeNull();
+  });
+
+  it('[1.10 T2] OFF: ?q=<name> goes to the MAC search as before', async () => {
+    const calls = mockFetch(routes({}));
+    wrap('/find?q=web');
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/search/mac'))).toBe(true));
+    expect(calledObjects(calls)).toBe(false);
+  });
+
+  it('[1.10 T2] ON: a ?q=<MAC> is still a MAC search', async () => {
+    const calls = mockFetch(routes({ infra_servers: true }));
+    wrap('/find?q=aabbccddeeff');
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/search/mac'))).toBe(true));
+  });
+
   it('ON: an IP searches the port tables and the system', async () => {
     const calls = mockFetch(routes({ aws_inventory: true }));
     wrap('/find?ip=10.0.1.10');

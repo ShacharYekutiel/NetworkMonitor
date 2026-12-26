@@ -641,7 +641,7 @@
     "tab": {
       "views": "תצוגות",
       "bindings": "תבניות",
-      "logs": "יומנים"
+      "winlogs": "יומן אירועי Windows"
     },
     "tabSelect": "מקטע",
     "version": {
