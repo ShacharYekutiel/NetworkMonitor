@@ -10470,3 +10470,12 @@ process, kept until its next successful write (a restart forgets it). The `syste
 ordinary `events` row (`kind = 'system'`), at most one per sensor per hour; its `sensor_id` / `device_id` /
 `group_id` are null when the blocking lock also blocks their foreign-key check (`sensor_name` / `device_name` are
 always set).
+
+## [1.11 stage A] Template links, discovery rules (migration 0050, PLACEHOLDER `LINKS-BASE`)
+
+- `template_bindings` is the link table for both template schemas: + `schema` smallint (1 | 2, default 2), `parent_link_id` (FK self, SET NULL), `discovery` jsonb; `template_id` widened to 64. 1.10 code keeps seeing `schema = 2` rows only (ORM criteria in `netmon/links/guard.py`, explicit filter in the raw-SQL binding lists).
+- `sensors`: + `link_id` (FK `template_bindings`, SET NULL), `item_key` text, `overrides` jsonb object `{"<field>": true}` (fields the user changed); unique (`link_id`, `item_key`) where `link_id` is set. `origin` is still written.
+- `sensor_channels`: + `follow` bool (default false). `true` = the thresholds follow the template prototype; a user edit of a bound clears it. Migrated channels are `false` (1.10 behaviour).
+- New: `discovery_rules` (incl. `missing_days`, `legacy_source` for the 1:1 mapping), `discovered_objects`, `upgrade_reports`. In stage A they are a snapshot; `infra_instance_sets`, `infra_instances` and `device_template_sync` stay the runtime source (read-only in 1.11) until stage C.
+- Backfill batch size: `NETMON_MIGRATION_BATCH_SIZE` (default 1000).
+- Downgrade: refused while 1.11-only data exists (schema-1 links, rules that are not 1.10 copies, follow channels) unless `NETMON_FORCE_DOWNGRADE=1`; then only what 1.11 added is removed and every 1.10 table returns exactly.

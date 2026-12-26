@@ -8939,3 +8939,19 @@ With `poll_write_timeouts_enabled` false no write gives up: no event and no fiel
 `503 check_not_saved` when the result write gave up (`details: [{"reason": "lock_timeout" | "statement_timeout"}]`);
 nothing of the check is stored. The WARNING log line names the sensor id, the timeout and its setting — never SQL,
 values or secrets.
+
+## [1.11 stage A] Upgrade report
+
+### `GET /api/upgrade-report` — **new** (admin, read-only)
+
+The report of the upgrade to 1.11 (migration 0050). `404` when no report exists (a fresh install, or nothing to report). Viewer `403`, anonymous `401`, other methods `405`.
+
+| Field | Content |
+|---|---|
+| `links_created` | `{count, device_templates, service_templates, items}`: the template links the upgrade created (names and ids only) |
+| `standalone` | `{count, items}`: template sensors left standalone, each with its `reason` (no identity, template missing, duplicate item, detached binding) |
+| `paused_links` | links that are paused, or `feature_off:<area>` |
+| `protection_exceptions` | always empty until stage D |
+| `discovery` | `{rules, objects, sync_not_mapped}`: counts |
+
+Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report.
