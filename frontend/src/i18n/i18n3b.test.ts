@@ -56,6 +56,13 @@ const TOOLS = [
   'config_search',
   'list_notification_channels',
   'search_knowledge',
+  'export_table',
+  // [1.10] the AWS / infrastructure tools
+  'list_aws_connections',
+  'list_cloud_resources',
+  'list_cloud_changes',
+  'list_infra_objects',
+  'get_infra_status',
   // [ש6 flows] the flow-search tools
   'flow_search',
   'flow_requests_replies',
