@@ -302,7 +302,7 @@ for (const [lang, width, choice] of COMBOS) {
     const ids = (await bound()).map((s) => s.id);
     expect(ids.length).toBeGreaterThan(0);
     // [1.11 stage B] Unlink on the link's card: the preview lists every sensor and what happens to it
-    const card = tab.getByTestId('template-link').filter({ has: row });
+    const card = tab.getByTestId('template-link').filter({ has: page.getByTestId('binding-row') });
     await card.getByTestId('unlink-open').click();
     const un = page.getByTestId('unlink-dialog');
     const unlinkChoice = choice === 'delete' ? 'remove' : choice;
