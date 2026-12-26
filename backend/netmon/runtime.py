@@ -195,7 +195,12 @@ class Runtime:
             # [1.5.1] ... and again whenever the lock watchdog finds the database restarted
             # (check_lock): a db image change recreates only the db container
             self._update_extension_on_reconnect = True
-            await run_migrations(self.engine, secret_key=self.secret_key)
+            await run_migrations(
+                self.engine,
+                secret_key=self.secret_key,
+                data_dir=self.settings.data_dir,
+                batch_size=self.settings.netmon_migration_batch_size,
+            )
         await self._secrets_at_rest()
         from netmon.services import security as security_svc
 

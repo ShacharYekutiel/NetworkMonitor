@@ -1174,7 +1174,8 @@ async def list_all_bindings(
         ).first()
         if found is None:
             raise ApiError(404, "not_found", "Group not found")
-    where: list[str] = []
+    # [1.11] schema-2 bindings only: template_bindings also holds the device-template links
+    where: list[str] = ["b.schema = 2"]
     params: dict[str, Any] = {}
     # visibility (the rule of GET /api/views): a signed-in user sees every device today; a
     # principal with a group scope narrows the list here, with no client change

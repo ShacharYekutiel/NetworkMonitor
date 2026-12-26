@@ -138,10 +138,21 @@ async def _migrate(target: str | None = None) -> int:
             if not await lock_available(settings.async_database_url):
                 print("error: stop the NetworkMonitor server first", file=sys.stderr)
                 return 3
-            await run_migrations(engine, secret_key=_existing_secret_key(settings), target=target)
+            await run_migrations(
+                engine,
+                secret_key=_existing_secret_key(settings),
+                target=target,
+                data_dir=settings.data_dir,
+                batch_size=settings.netmon_migration_batch_size,
+            )
             print(f"Database at migration {await db_revision(engine)}.")
             return 0
-        await run_migrations(engine, secret_key=_existing_secret_key(settings))
+        await run_migrations(
+            engine,
+            secret_key=_existing_secret_key(settings),
+            data_dir=settings.data_dir,
+            batch_size=settings.netmon_migration_batch_size,
+        )
         async with make_sessionmaker(engine)() as session:
             days = await settings_svc.get(session, "retention_days")
         enabled = await timescale.bootstrap(

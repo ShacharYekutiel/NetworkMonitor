@@ -71,7 +71,10 @@ def uses_infra(definition: Mapping[str, Any]) -> bool:
 async def load_index(session: Any) -> InfraIndex:
     idx = InfraIndex()
     for r in await session.execute(
-        text("SELECT id, device_id, template_id, instance_key, params FROM template_bindings")
+        text(  # [1.11] schema-2 bindings only (not the device-template links)
+            "SELECT id, device_id, template_id, instance_key, params FROM template_bindings "
+            "WHERE schema = 2"
+        )
     ):
         idx.bindings[r.id] = (r.device_id, r.template_id, r.instance_key)
         lists = _object_lists(r.params)

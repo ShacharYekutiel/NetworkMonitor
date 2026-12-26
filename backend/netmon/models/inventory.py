@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -164,6 +165,16 @@ class Sensor(TimestampMixin, Base):
     )
     noise_debounce_polls: Mapped[int | None] = mapped_column(Integer)
     noise_debounce_min_s: Mapped[int | None] = mapped_column(Integer)
+    # [1.11] (0050) the template link this sensor belongs to (NULL = standalone), the template
+    # item it came from, and the fields the user owns (`{"<field>": true}`); `origin` is still
+    # written beside them
+    link_id: Mapped[int | None] = mapped_column(
+        ForeignKey("template_bindings.id", ondelete="SET NULL"), nullable=True
+    )
+    item_key: Mapped[str | None] = mapped_column(Text)
+    overrides: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'")
+    )
 
     channels: Mapped[list[SensorChannel]] = relationship(
         back_populates="sensor",
@@ -189,6 +200,11 @@ class SensorChannel(Base):
     down_max: Mapped[float | None] = mapped_column(Float)
     last_value: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="unknown")
+    # [1.11] (0050) true: the thresholds follow the template prototype (a template upgrade
+    # updates them); false: they are the sensor's own (every channel before 1.11)
+    follow: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     sensor: Mapped[Sensor] = relationship(back_populates="channels")
 

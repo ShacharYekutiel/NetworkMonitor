@@ -308,7 +308,7 @@ async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
         await ctx.session.execute(
             text(
                 "SELECT id, template_id, template_version, state, created_at, updated_at "
-                "FROM template_bindings WHERE device_id = :d ORDER BY id"
+                "FROM template_bindings WHERE device_id = :d AND schema = 2 ORDER BY id"
             ),
             {"d": dev.id},
         )

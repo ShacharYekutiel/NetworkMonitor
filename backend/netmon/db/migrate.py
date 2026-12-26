@@ -102,6 +102,8 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("aws_flow_records", "aws_flowlog_sources", "raw_store"),
     # [idea-S5] device templates kept in sync
     ("template_sync", "device_template_sync", None),
+    # [1.11 stage A] template links for both schemas
+    ("template_links", "discovery_rules", None),
 )
 
 
@@ -184,7 +186,12 @@ async def db_revision(engine: AsyncEngine) -> str | None:
 
 
 async def run_migrations(
-    engine: AsyncEngine, *, secret_key: str | None = None, target: str | None = None
+    engine: AsyncEngine,
+    *,
+    secret_key: str | None = None,
+    target: str | None = None,
+    data_dir: str | Path | None = None,
+    batch_size: int | None = None,
 ) -> None:
     """Upgrade to this version's head. A database that is ahead of this version is left as it
     is (with a warning) instead of failing with "Can't locate revision": migrations are
@@ -195,12 +202,18 @@ async def run_migrations(
     (0012). `target` (`netmon migrate --to REV`) upgrades or downgrades to that revision.
 
     [infra, 1.8.1 merge] Raises `SchemaRevisionMismatch` (nothing changed) when the recorded
-    revision does not describe the schema (`lineage_mismatch`): start-up fails loudly."""
+    revision does not describe the schema (`lineage_mismatch`): start-up fails loudly.
+
+    [1.11] `data_dir` (the user template directory is `<data_dir>/templates`) and `batch_size`
+    (the setting `NETMON_MIGRATION_BATCH_SIZE`: rows per backfill batch) are handed to the data
+    migrations that need them (0050)."""
     cfg = _alembic_config()
 
     def _upgrade(sync_conn) -> None:  # type: ignore[no-untyped-def]
         cfg.attributes["connection"] = sync_conn
         cfg.attributes["secret_key"] = secret_key
+        cfg.attributes["data_dir"] = str(data_dir) if data_dir is not None else None
+        cfg.attributes["batch_size"] = batch_size
         # [infra, 1.8.1 merge] a database stamped by another numbering of the migrations is
         # refused before anything runs (never half-migrated, never started on silently)
         _refuse_mismatch(sync_conn, cfg)

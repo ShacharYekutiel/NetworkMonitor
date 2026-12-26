@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     netmon_trust_proxy: bool = Field(default=False, alias="NETMON_TRUST_PROXY")
     netmon_dev: bool = Field(default=False, alias="NETMON_DEV")
     netmon_disable_timescale: bool = Field(default=False, alias="NETMON_DISABLE_TIMESCALE")
+    # [1.11] rows per batch of a data migration's backfill (0050 links the sensors in batches)
+    netmon_migration_batch_size: int = Field(
+        default=1000, ge=1, alias="NETMON_MIGRATION_BATCH_SIZE"
+    )
     netmon_telegram_api_base: str = Field(
         default="https://api.telegram.org", alias="NETMON_TELEGRAM_API_BASE"
     )

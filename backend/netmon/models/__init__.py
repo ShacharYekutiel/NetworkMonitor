@@ -49,6 +49,7 @@ from netmon.models.inventory import (
     Sensor,
     SensorChannel,
 )
+from netmon.models.links import DiscoveredObject, DiscoveryRule, UpgradeReport  # [1.11]
 from netmon.models.operations import Operation, OperationFailure, OperationResult  # [ops]
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import (
@@ -75,6 +76,8 @@ __all__ = [
     "DashboardRevision",
     "Device",
     "DeviceTemplateSync",
+    "DiscoveredObject",  # [1.11]
+    "DiscoveryRule",  # [1.11]
     "DeviceIncident",
     "DeviceIncidentMember",
     "DiscoveryKnownHost",
@@ -108,5 +111,9 @@ __all__ = [
     "TopologyLayout",
     "TopologyLink",
     "TopologyNeighbor",
+    "UpgradeReport",  # [1.11]
     "User",
 ]
+
+# [1.11] ORM statements see schema-2 links only unless they opt in (netmon.links.guard)
+from netmon.links import guard as _links_guard  # noqa: E402, F401

@@ -34,11 +34,16 @@ COLLECTION_STATES = ("ok", "failed", "backoff", "disabled", "blocked")  # blocke
 
 
 class TemplateBinding(TimestampMixin, Base):
+    """[infra-F0] A schema-2 binding; [1.11] the template **link** of both schemas (`schema`).
+    ORM statements see schema-2 rows only unless they opt in (`netmon.links.guard`): every
+    1.10 code path that reads bindings keeps seeing exactly the rows it saw in 1.10."""
+
     __tablename__ = "template_bindings"
     __table_args__ = (
-        CheckConstraint(
-            "template_id ~ '^[a-z][a-z0-9_]{1,31}$'", name="template_bindings_template_id_check"
+        CheckConstraint(  # [1.11] widened 32 -> 64 (0050)
+            "template_id ~ '^[a-z][a-z0-9_]{1,63}$'", name="template_bindings_template_id_check"
         ),
+        CheckConstraint("schema IN (1, 2)", name="template_bindings_schema_check"),  # [1.11]
         CheckConstraint("template_version >= 1", name="template_bindings_template_version_check"),
         CheckConstraint(
             "template_source IN ('builtin','user')", name="template_bindings_template_source_check"
@@ -59,7 +64,7 @@ class TemplateBinding(TimestampMixin, Base):
     device_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
     )
-    template_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    template_id: Mapped[str] = mapped_column(String(64), nullable=False)
     template_version: Mapped[int] = mapped_column(Integer, nullable=False)
     template_source: Mapped[str] = mapped_column(Text, nullable=False)
     instance_key: Mapped[str] = mapped_column(
@@ -89,6 +94,14 @@ class TemplateBinding(TimestampMixin, Base):
     created_by: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL")
     )
+    # [1.11] (0050): 1 = device template (YAML schema 1), 2 = service template
+    schema: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=2, server_default=text("2")
+    )
+    parent_link_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("template_bindings.id", ondelete="SET NULL")
+    )
+    discovery: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class InfraInstanceSet(Base):
