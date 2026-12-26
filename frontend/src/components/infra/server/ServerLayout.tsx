@@ -32,8 +32,10 @@ import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
 import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
 
-// [infra-S3] `logs` only for a device with a `winrm` binding (the Windows event-log rows)
-export const SERVER_TABS = ['views', 'bindings', 'logs'] as const;
+// [infra-S3] `winlogs` only for a device with a `winrm` binding (the Windows event-log rows).
+// [1.10 T1] its own id: `logs` is the device page's Syslog/Traps tab, and one id for both showed
+// two "Logs" tabs selected together and hid the device's Syslog/Traps on a server.
+export const SERVER_TABS = ['views', 'bindings', 'winlogs'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
 export const isServerTab = (k: string | null): k is ServerTab =>
   (SERVER_TABS as readonly string[]).includes(k ?? '');
@@ -79,7 +81,7 @@ export function ServerLayout({
   const ti = useInfraT();
   // [infra-S3] the Windows host row (asked only while infra_servers is ON, for a server)
   const win = useWinrmHost(deviceId, kind === 'server');
-  const mine: string[] = SERVER_TABS.filter((k) => k !== 'logs' || !!win.data);
+  const mine: string[] = SERVER_TABS.filter((k) => k !== 'winlogs' || !!win.data);
   const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...mine, ...tabs.slice(tabs.indexOf('sensors') + 1)];
   // the device page's own query (same key: from the cache)
   const device = useQuery({ queryKey: qk.device(deviceId), queryFn: () => endpoints.device(deviceId) });
@@ -138,7 +140,7 @@ export function ServerLayout({
       </div>
       {current === 'views' && <ViewsTab deviceId={deviceId} />}
       {current === 'bindings' && <BindingsTab deviceId={deviceId} />}
-      {current === 'logs' && <LogsTab deviceId={deviceId} />}
+      {current === 'winlogs' && <LogsTab deviceId={deviceId} />}
     </>
   );
 }

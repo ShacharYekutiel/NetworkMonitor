@@ -146,7 +146,13 @@ type Over = (
   body: unknown,
 ) => { status: number; body?: unknown } | undefined;
 function routes(
-  o: { on?: boolean; viewer?: boolean; lang?: 'en' | 'he'; host?: WinrmHost | null },
+  o: {
+    on?: boolean;
+    viewer?: boolean;
+    lang?: 'en' | 'he';
+    host?: WinrmHost | null;
+    logs?: boolean;
+  },
   over?: Over,
 ) {
   return (m: string, url: string, body: unknown) => {
@@ -162,7 +168,13 @@ function routes(
     if (url.startsWith('/api/settings/public'))
       return {
         status: 200,
-        body: { default_language: o.lang ?? 'en', features: { infra_servers: o.on ?? true } },
+        body: {
+          default_language: o.lang ?? 'en',
+          features: {
+            infra_servers: o.on ?? true,
+            ...(o.logs ? { syslog: true, traps: true } : {}),
+          },
+        },
       };
     if (url === '/api/devices/7') return { status: 200, body: device };
     if (url === '/api/infra/servers/7' && m === 'GET')
@@ -389,7 +401,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
 
   it('Logs tab: 24 h by default; level, log and source go into the query; the vendor line', async () => {
     const calls = mockFetch(routes({}));
-    await wrap('/devices/7?tab=logs');
+    await wrap('/devices/7?tab=winlogs');
     const logs = await screen.findByTestId('win-logs');
     await waitFor(() => expect(within(logs).getAllByTestId('win-log-row')).toHaveLength(3));
     const first = params(logCalls(calls)[0]);
@@ -423,14 +435,28 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
       'match only entries written since this version',
     );
     expect(
-      within(screen.getByTestId('server-tabs')).getByRole('tab', { name: 'Logs' }),
+      within(screen.getByTestId('server-tabs')).getByRole('tab', { name: 'Windows event log' }),
     ).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('[1.10 T1] Syslog/Traps ON: two distinct tabs; the device Logs tab shows Syslog/Traps, not the Windows log', async () => {
+    mockFetch(routes({ logs: true }));
+    await wrap('/devices/7?tab=winlogs');
+    await screen.findByTestId('win-logs');
+    const tabs = within(screen.getByTestId('server-tabs'));
+    expect(tabs.getAllByRole('tab', { name: 'Logs' })).toHaveLength(1);
+    expect(tabs.getAllByRole('tab', { name: 'Windows event log' })).toHaveLength(1);
+    expect(tabs.getAllByRole('tab', { selected: true })).toHaveLength(1);
+    fireEvent.click(tabs.getByRole('tab', { name: 'Logs' }));
+    await waitFor(() => expect(screen.queryByTestId('win-logs')).toBeNull());
+    expect(tabs.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Syslog' })).toBeInTheDocument();
   });
 
   it('Hebrew at phone width: the card and the Logs tab in Hebrew', async () => {
     stubViewport(390);
     mockFetch(routes({ lang: 'he', host: excessHost() }));
-    await wrap('/devices/7?tab=logs');
+    await wrap('/devices/7?tab=winlogs');
     await waitFor(() => expect(i18n.language).toBe('he'));
     const card = await screen.findByTestId('win-card');
     expect(screen.getByRole('heading', { name: 'שרת Windows' })).toBeInTheDocument();
@@ -440,6 +466,6 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
     await screen.findByTestId('win-logs');
     expect(screen.getByRole('heading', { name: 'יומני אירועים של Windows' })).toBeInTheDocument();
     const sel = screen.getByTestId('server-tab-select') as HTMLSelectElement;
-    expect([...sel.options].map((o) => o.textContent)).toContain('יומנים');
+    expect([...sel.options].map((o) => o.textContent)).toContain('יומן אירועי Windows');
   });
 });

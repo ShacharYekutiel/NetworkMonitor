@@ -140,7 +140,7 @@ for (const [lang, width] of COMBOS) {
       const u = new URL(r.url());
       if (u.pathname === '/api/events') asked.push(u.search);
     });
-    await page.goto(`/devices/${L.device}?tab=logs`);
+    await page.goto(`/devices/${L.device}?tab=winlogs`);
     const tab = page.getByTestId('win-logs');
     await expect(tab).toBeVisible();
     await expect(tab.getByTestId('win-log-row')).toHaveCount(all.length);

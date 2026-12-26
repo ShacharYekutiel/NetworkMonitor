@@ -88,7 +88,11 @@ function setup(
     if (m === 'GET' && p === '/api/flows/cloud/status')
       return { status: 200, body: opts.status ?? cloudStatus };
     if (m === 'GET' && p === '/api/flows/cloud/records/status')
-      return { status: 200, body: recordsStatus };
+      // the boundary is 72 h before now (a fixed date fell inside the 7-day range once enough days passed)
+      return {
+        status: 200,
+        body: { ...recordsStatus, boundary: new Date(Date.now() - 72 * 3_600_000).toISOString() },
+      };
     if (m === 'GET' && p === '/api/flows/cloud/records')
       return {
         status: 200,
