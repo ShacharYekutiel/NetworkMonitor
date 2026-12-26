@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { linksApi, qkLinks, type TemplateChoice } from '../api/links';
+import { BindDialog } from './infra/bindings/BindingsTab';
+import { DeviceKindLine } from './links/DeviceKindLine';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type {
@@ -23,6 +26,7 @@ import {
   type PortsChoice,
 } from '../lib/templates';
 import { ApplyPortsSection } from './ApplyPorts';
+import { CHECKBOX } from './kit';
 import { ApplyReplacesSection } from './ApplyReplaces';
 import { CheckIcon, TrashIcon } from './icons';
 import {
@@ -295,6 +299,82 @@ export function ApplyOperationResult({ op }: { op: Operation }) {
   );
 }
 
+/**
+ * [1.11 stage B] The templates by kind (`GET /api/devices/{id}/templates`): recommended first, then
+ * the rest that fit, then (with "Show all") the others — both schemas in one list.
+ */
+function ChoiceSelect({
+  items,
+  value,
+  onChange,
+  suggested,
+}: {
+  items: TemplateChoice[];
+  value: string;
+  onChange: (id: string) => void;
+  suggested?: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const name = (x: TemplateChoice) =>
+    typeof x.name === 'string' ? x.name : l10n(x.name, i18n.language);
+  const groups = [
+    { key: 'rec', label: t('links.tpl.groupRecommended'), xs: items.filter((x) => x.recommended) },
+    {
+      key: 'fit',
+      label: t('links.tpl.groupFits'),
+      xs: items.filter((x) => !x.recommended && x.fits),
+    },
+    { key: 'other', label: t('links.tpl.groupOther'), xs: items.filter((x) => !x.fits) },
+  ].filter((g) => g.xs.length);
+  const option = (x: TemplateChoice) => (
+    <option key={x.id} value={x.id}>
+      {name(x)}
+      {x.id === suggested
+        ? ` (${t('templates.suggested')})`
+        : x.recommended
+          ? ` (${t('links.tpl.recommended')})`
+          : ''}
+    </option>
+  );
+  return (
+    <Select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={t('templates.template')}
+      data-testid="tpl-choice"
+    >
+      {!value && (
+        <option value="" disabled>
+          {t('templates.choosePlaceholder')}
+        </option>
+      )}
+      {groups.length === 1
+        ? groups[0].xs.map(option)
+        : groups.map((g) => (
+            <optgroup key={g.key} label={g.label}>
+              {g.xs.map(option)}
+            </optgroup>
+          ))}
+    </Select>
+  );
+}
+
+/** "Why: best match for this device, same vendor" — the reason codes in words. */
+function WhyLine({ choice }: { choice: TemplateChoice }) {
+  const { t } = useTranslation();
+  if (!choice.why.length) return null;
+  return (
+    <p className="m-0 text-xs text-ink-muted" data-testid="tpl-why">
+      {t('links.tpl.why', {
+        reasons: choice.why
+          .map((w) => t(`links.tpl.whyCode.${w}`, { defaultValue: '' }))
+          .filter(Boolean)
+          .join(', '),
+      })}
+    </p>
+  );
+}
+
 export function ApplyTemplateModal({
   open,
   onClose,
@@ -315,9 +395,26 @@ export function ApplyTemplateModal({
   const ti = useInfraT();
   const [id, setId] = useState('');
   const tpl = useMemo(() => templates.data?.find((x) => x.id === id), [templates.data, id]);
+  // [1.11 stage B] the one Templates entry point: the templates by the device's kind, both schemas
+  // (recommended first, "Show all" = ?all=1). A server without the list → the 1.10 list (schema 1).
+  const [showAll, setShowAll] = useState(false);
+  const byKind = useQuery({
+    queryKey: qkLinks.templates(device.id, showAll),
+    queryFn: () => linksApi.templates(device.id, showAll),
+    enabled: open,
+    retry: false,
+    // "Show all" keeps this device's list on screen while the longer one loads
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[2] === device.id ? keepPreviousData(prev) : undefined,
+  });
+  const kindList = !byKind.error && Array.isArray(byKind.data?.items) ? byKind.data!.items : null;
+  const choice = kindList?.find((x) => x.id === id);
+  const service = choice?.schema === 2;
+  // a service template is linked with its parameters and preview: the bind dialog, then
+  const [binding, setBinding] = useState<string | null>(null);
   // [1.3] ports of the template's snmp_interfaces entry
   const withPorts = hasInterfacesEntry(tpl);
-  const [choice, setChoice] = useState<PortsChoice>('important');
+  const [portsChoice, setChoice] = useState<PortsChoice>('important');
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [removeUnselected, setRemoveUnselected] = useState(false);
   // [template-switch] sensors this template replaces, ticked for deletion
@@ -340,6 +437,8 @@ export function ApplyTemplateModal({
     if (!open) return;
     // Each opening starts from the caller's template, else the suggestion / first (below).
     setId(initialTemplate ?? '');
+    setShowAll(false);
+    setBinding(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
@@ -350,6 +449,11 @@ export function ApplyTemplateModal({
     const suggested = templates.data.find((x) => x.id === suggestion);
     if (suggested) setId(suggested.id);
   }, [templates.data, id, suggestion]);
+  // [1.11 stage B] the chosen (caller's / suggested) template does not fit the kind: show all
+  useEffect(() => {
+    if (!open || !id || showAll || !kindList || kindList.some((x) => x.id === id)) return;
+    if (templates.data?.some((x) => x.id === id)) setShowAll(true);
+  }, [open, id, showAll, kindList, templates.data]);
 
   // [ops] one template.apply operation (live progress, "Continue in background"); the old
   // onSuccess invalidations run when it finishes
@@ -359,115 +463,188 @@ export function ApplyTemplateModal({
     void qc.invalidateQueries({ queryKey: qk.tree });
     void qc.invalidateQueries({ queryKey: ['apply-interfaces', device.id] });
     void qc.invalidateQueries({ queryKey: ['apply-replaces', device.id] });
+    void qc.invalidateQueries({ queryKey: ['links'] });
   });
   const start = () => {
     const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
     const opts = {
-      ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
+      ...(withPorts ? applyOptions(portsChoice, picked ?? new Set(), removeUnselected) : {}),
       ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
     };
     apply.run('template.apply', { device_id: device.id, template_id: id, ...opts });
   };
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={apply.op ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
-      wide
-      footer={
-        apply.op ? (
-          <DialogProgressFooter onClose={onClose} />
-        ) : (
-          <>
-            <Button onClick={onClose}>{t('common.cancel')}</Button>
-            <Button
-              variant="primary"
-              busy={apply.pending}
-              disabled={!tpl || (withPorts && choice === 'choose' && picked === null)}
-              onClick={start}
-            >
-              {t('templates.applyButton')}
-            </Button>
-          </>
-        )
-      }
-    >
-      {apply.op ? (
-        <DialogProgress
-          dialog={apply}
-          onClose={onClose}
-          resultText={(op) => <ApplyOperationResult op={op} />}
-        />
-      ) : (
-        <div className="space-y-3">
-          {templates.isLoading && <Loading />}
-          <ErrorBox error={templates.error} />
-          {templates.data && (
-            <Field label={t('templates.template')}>
-              <TemplateSelect
-                templates={templates.data}
-                value={id}
-                onChange={setId}
-                suggested={suggestion}
-                placeholder={t('templates.choosePlaceholder')}
-              />
-            </Field>
-          )}
-          {/* [infra-F0] service templates are listed while an infra area is ON, but bound, not applied */}
-          {hasService && (
-            <p className="m-0 text-xs text-ink-muted" data-testid="apply-service-hint">
-              {ti('f0.applyServiceHint', { tab: ti('f0.tab.bindings'), bind: ti('f0.bind.add') })}
-            </p>
-          )}
-          {tpl && (
-            <div className="rounded-md bg-surface-sunken p-3 text-sm ring-1 ring-inset ring-line">
-              <p className="text-ink">{l10n(tpl.description, i18n.language)}</p>
-              <div className="mt-2 text-xs font-medium text-ink-muted">
-                {t('templates.creates')}
-              </div>
-              <ul className="ms-4 mt-1 list-disc text-xs text-ink-muted">
-                {tpl.entries.map((e, i) => (
-                  <li key={i}>
-                    <bdi dir="auto">{describeEntry(e, i18n.language, t)}</bdi>
-                  </li>
-                ))}
-              </ul>
-              {tpl.requires_snmp && (
-                <p className="mt-2 text-xs text-ink-muted">
-                  {t('sensors.requiresSnmp', {
-                    source: t(`snmp.source.${device.effective_snmp_source}`),
-                  })}
-                </p>
+    <>
+      <Modal
+        open={open && !binding}
+        onClose={onClose}
+        title={apply.op ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
+        wide
+        footer={
+          apply.op ? (
+            <DialogProgressFooter onClose={onClose} />
+          ) : (
+            <>
+              <Button onClick={onClose}>{t('common.cancel')}</Button>
+              {service ? (
+                <Button variant="primary" onClick={() => setBinding(id)} data-testid="tpl-continue">
+                  {t('links.tpl.continue')}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  busy={apply.pending}
+                  disabled={!tpl || (withPorts && portsChoice === 'choose' && picked === null)}
+                  onClick={start}
+                >
+                  {t('templates.applyButton')}
+                </Button>
               )}
-            </div>
-          )}
-          {tpl && withPorts && (
-            <ApplyPortsSection
-              deviceId={device.id}
-              templateId={tpl.id}
-              choice={choice}
-              onChoice={setChoice}
-              picked={picked}
-              onPicked={setPicked}
-              remove={removeUnselected}
-              onRemove={setRemoveUnselected}
-            />
-          )}
-          {tpl && (
-            <ApplyReplacesSection
-              deviceId={device.id}
-              templateId={tpl.id}
-              picked={replacePick}
-              onPicked={setReplacePick}
-              templates={templates.data}
-            />
-          )}
-          <p className="text-xs text-ink-muted">{t('templates.applyHint')}</p>
-          {apply.pending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
-          <ErrorBox error={apply.shownError} />
-        </div>
+            </>
+          )
+        }
+      >
+        {apply.op ? (
+          <DialogProgress
+            dialog={apply}
+            onClose={onClose}
+            resultText={(op) => <ApplyOperationResult op={op} />}
+          />
+        ) : (
+          <div className="space-y-3">
+            {!byKind.error && <DeviceKindLine deviceId={device.id} />}
+            {(templates.isLoading || (byKind.isLoading && !byKind.error)) && <Loading />}
+            <ErrorBox error={templates.error} />
+            {kindList && templates.data && (
+              <div className="grid gap-1.5">
+                <Field label={t('templates.template')}>
+                  <ChoiceSelect
+                    items={kindList}
+                    value={id}
+                    onChange={setId}
+                    suggested={suggestion}
+                  />
+                </Field>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[14px]">
+                  <input
+                    type="checkbox"
+                    className={CHECKBOX}
+                    checked={showAll}
+                    onChange={(e) => setShowAll(e.target.checked)}
+                    data-testid="tpl-show-all"
+                  />
+                  <span>{t('links.tpl.showAll')}</span>
+                </label>
+                {!kindList.length && (
+                  <p className="m-0 text-xs text-ink-muted" data-testid="tpl-none-fit">
+                    {t('links.tpl.noneFit')}
+                  </p>
+                )}
+                {choice && <WhyLine choice={choice} />}
+                {!!choice?.links.length && (
+                  <p className="m-0 text-xs text-ink-muted" data-testid="tpl-already-linked">
+                    {t('links.tpl.alreadyLinked')}
+                  </p>
+                )}
+              </div>
+            )}
+            {service && choice && (
+              <div
+                className="rounded-md bg-surface-sunken p-3 text-sm ring-1 ring-inset ring-line"
+                data-testid="tpl-service"
+              >
+                <div className="mb-1 text-xs font-medium text-ink-muted">
+                  {t('links.tpl.schema.2')}
+                </div>
+                {choice.description && (
+                  <p className="m-0 text-ink">
+                    {typeof choice.description === 'string'
+                      ? choice.description
+                      : l10n(choice.description, i18n.language)}
+                  </p>
+                )}
+                <p className="mt-2 text-xs text-ink-muted">{t('links.tpl.serviceNext')}</p>
+              </div>
+            )}
+            {!kindList && !(byKind.isLoading && !byKind.error) && templates.data && (
+              <Field label={t('templates.template')}>
+                <TemplateSelect
+                  templates={templates.data}
+                  value={id}
+                  onChange={setId}
+                  suggested={suggestion}
+                  placeholder={t('templates.choosePlaceholder')}
+                />
+              </Field>
+            )}
+            {/* [infra-F0] service templates are listed while an infra area is ON, but bound, not applied
+              (the 1.10 list; the list by kind offers them, linked through the bind dialog) */}
+            {!kindList && hasService && (
+              <p className="m-0 text-xs text-ink-muted" data-testid="apply-service-hint">
+                {ti('f0.applyServiceHint', { tab: ti('f0.tab.bindings'), bind: ti('f0.bind.add') })}
+              </p>
+            )}
+            {tpl && !service && (
+              <div className="rounded-md bg-surface-sunken p-3 text-sm ring-1 ring-inset ring-line">
+                <p className="text-ink">{l10n(tpl.description, i18n.language)}</p>
+                <div className="mt-2 text-xs font-medium text-ink-muted">
+                  {t('templates.creates')}
+                </div>
+                <ul className="ms-4 mt-1 list-disc text-xs text-ink-muted">
+                  {tpl.entries.map((e, i) => (
+                    <li key={i}>
+                      <bdi dir="auto">{describeEntry(e, i18n.language, t)}</bdi>
+                    </li>
+                  ))}
+                </ul>
+                {tpl.requires_snmp && (
+                  <p className="mt-2 text-xs text-ink-muted">
+                    {t('sensors.requiresSnmp', {
+                      source: t(`snmp.source.${device.effective_snmp_source}`),
+                    })}
+                  </p>
+                )}
+              </div>
+            )}
+            {tpl && !service && withPorts && (
+              <ApplyPortsSection
+                deviceId={device.id}
+                templateId={tpl.id}
+                choice={portsChoice}
+                onChoice={setChoice}
+                picked={picked}
+                onPicked={setPicked}
+                remove={removeUnselected}
+                onRemove={setRemoveUnselected}
+              />
+            )}
+            {tpl && !service && (
+              <ApplyReplacesSection
+                deviceId={device.id}
+                templateId={tpl.id}
+                picked={replacePick}
+                onPicked={setReplacePick}
+                templates={templates.data}
+              />
+            )}
+            {!service && <p className="text-xs text-ink-muted">{t('templates.applyHint')}</p>}
+            {apply.pending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
+            <ErrorBox error={apply.shownError} />
+          </div>
+        )}
+      </Modal>
+      {binding && (
+        <BindDialog
+          deviceId={device.id}
+          initialTemplate={binding}
+          viaLinks
+          onClose={() => {
+            setBinding(null);
+            onClose();
+          }}
+        />
       )}
-    </Modal>
+    </>
   );
 }
