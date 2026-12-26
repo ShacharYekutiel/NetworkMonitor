@@ -40,6 +40,8 @@ def out(row: Any) -> dict[str, Any]:
             "objects": int(rep.get("discovered_objects") or 0),
             "sync_not_mapped": _part(rep.get("sync_not_mapped")),
         },
+        # [1.11 stage B] migration 0051: devices whose kind could not be decided (unknown)
+        "device_kinds": {"ambiguous": _part(rep.get("kind_ambiguous"))},
     }
 
 

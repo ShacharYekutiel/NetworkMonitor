@@ -119,6 +119,15 @@ class Device(TimestampMixin, Base):
     alert_grouping_window_s: Mapped[int | None] = mapped_column(Integer)
     alert_grouping_join_max_age_h: Mapped[int | None] = mapped_column(Integer)
     infra_kind: Mapped[str | None] = mapped_column(Text)  # [infra-F0] NULL = network device (0033)
+    # [1.11 stage B] the one device-kind field (netmon.links.kind; migration 0051): the kind,
+    # who decided it (discovery | infra | manual) and what discovery itself last found
+    kind: Mapped[str] = mapped_column(
+        Text, nullable=False, default="unknown", server_default="unknown"
+    )
+    kind_source: Mapped[str] = mapped_column(
+        Text, nullable=False, default="discovery", server_default="discovery"
+    )
+    kind_detected: Mapped[str | None] = mapped_column(Text)
 
 
 class Sensor(TimestampMixin, Base):

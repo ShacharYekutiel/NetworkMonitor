@@ -34,6 +34,7 @@ from netmon.api import (  # [3]
     credential_accounts,  # [idea-S9] shared credential accounts
     dashboard,
     device_incidents,  # [grouping]
+    device_kind,  # [1.11 stage B] the one device-kind field
     devices,
     discovery,
     events,
@@ -212,6 +213,7 @@ ROUTERS = (
     connhealth.router,  # [idea-S4] viewer; on while an infra area or aws_inventory is ON
     template_sync.router,  # [idea-S5] admin only
     upgrade_report.router,  # [1.11] admin only, read-only
+    device_kind.router,  # [1.11 stage B] the one device-kind field
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations

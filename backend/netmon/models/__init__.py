@@ -117,3 +117,6 @@ __all__ = [
 
 # [1.11] ORM statements see schema-2 links only unless they opt in (netmon.links.guard)
 from netmon.links import guard as _links_guard  # noqa: E402, F401
+
+# [1.11 stage B] `devices.kind` follows the 1.10 writes of infra_kind / identity (links.kind)
+from netmon.links import kind as _device_kind  # noqa: E402, F401

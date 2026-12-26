@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from netmon.links import kind as kind_svc  # [1.11 stage B]
 from netmon.models import Device
 from netmon.poller.snmp_client import SnmpError, as_text, in_subtree, snmp_get, snmp_getnext
 from netmon.ports import dns
@@ -173,6 +174,16 @@ async def detect_class(rt: Runtime, device_id: int) -> str | None:
                     "detected_class = EXCLUDED.detected_class, detected_at = EXCLUDED.detected_at"
                 ),
                 {"d": device_id, "c": cls, "t": now},
+            )
+            # [1.11 stage B] a device never identified: its discovery kind is this class
+            # (netmon.links.kind; a manual or infra kind is never changed)
+            await session.execute(
+                text(
+                    "UPDATE devices SET kind = :c, kind_detected = :c WHERE id = :d "
+                    "AND identity IS NULL AND kind_source = 'discovery' AND infra_kind IS NULL "
+                    "AND (kind <> :c OR kind_detected IS DISTINCT FROM :c)"
+                ),
+                {"d": device_id, "c": cls if cls in kind_svc.DEVICE_CLASSES else "unknown"},
             )
         await session.commit()
     return cls
