@@ -1005,6 +1005,11 @@ class _Loop:
         self.run.http_streams.add(stream)
         received = False
         cancelled = False
+        detok = (
+            redact.Detokenizer(self.policy.ipmap)
+            if self.policy.redact_ips and self.policy.ipmap
+            else None
+        )
         try:
             async for ev in stream:
                 t = ev.get("type")
@@ -1027,12 +1032,11 @@ class _Loop:
                 delta = asm.feed(ev)
                 if delta:
                     parts.append(delta)
-                    shown = (
-                        self.policy.ipmap.detokenize(delta)
-                        if self.policy.redact_ips and self.policy.ipmap
-                        else delta
-                    )
-                    self.run.emit("delta", {"text": shown})
+                    shown = detok.feed(delta) if detok is not None else delta
+                    if shown:
+                        self.run.emit("delta", {"text": shown})
+            if detok is not None and (rest := detok.flush()):
+                self.run.emit("delta", {"text": rest})
         except asyncio.CancelledError:
             cancelled = True
             raise

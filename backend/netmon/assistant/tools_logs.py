@@ -96,16 +96,26 @@ async def get_timeline(ctx: ToolCtx, a: TimelineArgs) -> ToolOutput:
                 "ref": _timeline_ref(it.get("ref")),
             }
         )
-    return ToolOutput(
-        {
-            "device_ref": f"device/{a.device_id}",
-            "since": iso(start),
-            "until": iso(end),
-            "items": items,
-        },
-        len(items),
-        truncated=bool(res.get("next_cursor")),
-    )
+    data: dict[str, Any] = {
+        "device_ref": f"device/{a.device_id}",
+        "since": iso(start),
+        "until": iso(end),
+        "items": items,
+    }
+    # [1.10.0] "what changed on <server> since yesterday": an infrastructure device's templates
+    # (changed in the range?) and collection state come with the first answer (they used to
+    # need a follow-up get_infra_status). Only while an infra area is ON and the device has any.
+    from netmon.assistant import tools_infra
+
+    if tools_infra._gate_infra(ctx.gate) is None:  # noqa: SLF001
+        infra = await tools_infra.infra_summary(ctx, a.device_id, start)
+        if infra["bindings"] or infra["collection"] or infra["windows"]:
+            data["infra"] = {
+                **infra,
+                "note": "Templates (changed_since: changed in this range) and collection state "
+                "now; get_infra_status gives the same for another range.",
+            }
+    return ToolOutput(data, len(items), truncated=bool(res.get("next_cursor")))
 
 
 # --------------------------------------------------------------------------- search_syslog
@@ -299,7 +309,7 @@ register(
         TimelineArgs,
         get_timeline,
         gate=feature_gate("timeline"),
-        untrusted=("summary",),
+        untrusted=("summary", "error", "os"),
         source_key="timeline",
     )
 )
