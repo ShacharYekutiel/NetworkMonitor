@@ -805,7 +805,7 @@ export function rrSeries(extra: Partial<RrSeries> = {}, tcp = false): RrSeries {
         end: '2026-12-10T14:25:00Z',
         state: 'red',
         req_packets: 900,
-        rep_packets: 560,
+        rep_packets: 610,
         answered_packets: 560,
         ratio: 0.622,
         pct: 62,
