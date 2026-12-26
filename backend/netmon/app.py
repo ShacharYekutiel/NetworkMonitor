@@ -50,6 +50,7 @@ from netmon.api import (  # [3]
     overview,  # [premium]
     ports,
     reports,
+    sensor_catalog,  # [1.11 stage B] add sensor by kind
     sensors,
     severity,  # [severity]
     sso,
@@ -216,6 +217,7 @@ ROUTERS = (
     upgrade_report.router,  # [1.11] admin only, read-only
     device_kind.router,  # [1.11 stage B] the one device-kind field
     template_links.router,  # [1.11 stage B] viewer reads, admin writes
+    sensor_catalog.router,  # [1.11 stage B] admin: add sensor by kind
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations
