@@ -8,6 +8,7 @@ own text and the AWS error code (`aws_type`), never AWS's wording."""
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -144,6 +145,41 @@ def map_exc(exc: BaseException, url: str, cfg: dict[str, Any]) -> AwsError:
     return err
 
 
+class _Inflater:
+    """gzip / deflate decoding bounded by an output cap (`max_length` per step)."""
+
+    def __init__(self, encoding: str) -> None:
+        self.deflate = encoding == "deflate"
+        # gzip: wbits 16+MAX; deflate: a zlib stream, or (some servers) raw deflate
+        self.obj = zlib.decompressobj(zlib.MAX_WBITS if self.deflate else 16 + zlib.MAX_WBITS)
+        self.started = False
+
+    def feed(self, data: bytes, out: bytearray, cap: int) -> None:
+        if self.deflate and not self.started and data:
+            self.started = True
+            try:
+                probe = zlib.decompressobj(zlib.MAX_WBITS)
+                probe.decompress(data[:2])
+            except zlib.error:
+                self.obj = zlib.decompressobj(-zlib.MAX_WBITS)
+        self.started = True
+        while data:
+            room = cap - len(out) + 1  # one byte over the cap is enough to know
+            out += self.obj.decompress(data, room)
+            if len(out) > cap:
+                raise make("aws_response_too_large")
+            data = self.obj.unconsumed_tail
+            if self.obj.eof:
+                return  # trailing bytes after the stream end are ignored, as httpx does
+
+    def flush(self, out: bytearray, cap: int) -> None:
+        out += self.obj.flush()
+        if len(out) > cap:
+            raise make("aws_response_too_large")
+        if not self.obj.eof:
+            raise zlib.error("truncated compressed body")
+
+
 class AwsCaller:
     """One source's signed calls. `creds` is a provider with `async get()`."""
 
@@ -246,10 +282,46 @@ class AwsCaller:
         return await tp.send_retrying_stale(self.http, counted, on_retry=retried)
 
     async def _read_capped(self, resp: httpx.Response) -> bytes:
+        """The response body, DECODED (`Content-Encoding`), capped at `max_page_bytes`.
+
+        EC2 (and other AWS query APIs) answer `Content-Encoding: gzip` to httpx's default
+        `Accept-Encoding`; the raw bytes are not XML (1.10.0 real-AWS test: discovery 502
+        "malformed XML"). The cap applies to BOTH the bytes received and the bytes decoded, and
+        decompression is bounded per chunk (`max_length`), so a decompression bomb never
+        allocates more than the cap. An encoding we do not decode ourselves (br, zstd, when
+        their packages are installed) goes through httpx's decoder with the decoded size
+        capped."""
+        cap = self.max_page_bytes
+        enc = [
+            e.strip().lower()
+            for e in (resp.headers.get("content-encoding") or "").split(",")
+            if e.strip() and e.strip().lower() != "identity"
+        ]
         buf = bytearray()
-        async for chunk in resp.aiter_raw():
+        if not enc:
+            async for chunk in resp.aiter_raw():
+                buf += chunk
+                if len(buf) > cap:
+                    raise make("aws_response_too_large")
+            return bytes(buf)
+        if len(enc) == 1 and enc[0] in ("gzip", "x-gzip", "deflate"):
+            dec = _Inflater(enc[0])
+            received = 0
+            try:
+                async for chunk in resp.aiter_raw():
+                    received += len(chunk)
+                    if received > cap:
+                        raise make("aws_response_too_large")
+                    dec.feed(chunk, buf, cap)
+                dec.flush(buf, cap)
+            except zlib.error:
+                raise make(
+                    "aws_network", host=tp.host_of(str(resp.url)), aws="invalid compressed body"
+                ) from None
+            return bytes(buf)
+        async for chunk in resp.aiter_bytes():
             buf += chunk
-            if len(buf) > self.max_page_bytes:
+            if len(buf) > cap:
                 raise make("aws_response_too_large")
         return bytes(buf)
 
