@@ -8955,3 +8955,136 @@ The report of the upgrade to 1.11 (migration 0050). `404` when no report exists 
 | `discovery` | `{rules, objects, sync_not_mapped}`: counts |
 
 Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report.
+| `device_kinds` | [1.11 stage B] `{ambiguous: {count, items}}`: devices whose two 1.10 fields contradicted each other; migration 0051 set their kind to `unknown`. Each item is `{device_id, device_name, infra_kind, device_class}` |
+
+## [1.11 stage B] Sensor per service, one binding
+
+Every endpoint in this section is **new** and additive. No existing endpoint, response or behaviour changes: the `Device` object does **not** gain `kind`, and `apply-template`, `bindings`, `DELETE /api/bindings/{id}` and `POST /api/sensors` are unchanged. Schema-2 (service) templates and links follow the area toggles exactly as the 1.10 binding routes do. A schema-2 link whose area is OFF is hidden from these reads, and an action on it gets `409 feature_disabled`. With every area OFF, only device templates (schema 1) appear. Anonymous callers get `401`, and a viewer gets `403` on the admin endpoints. No response carries a credential, a community or a secret.
+
+### Device kind
+
+`Kind` is one of: `router`, `switch`, `access_point`, `firewall`, `printer`, `nas`, `server`, `workstation`, `hypervisor`, `vm`, `storage`, `bmc`, `service`, `unknown`.
+
+`DeviceKind` = `{device_id, kind, source, detected, infra_kind, device_class, kinds}`:
+
+- `source` is one of:
+  - `discovery`: derived from what identification found.
+  - `infra`: set by a 1.10 write of `infra_kind`.
+  - `manual`: chosen on this endpoint. A manual kind wins: re-identification keeps it.
+- `detected` is what discovery last found (`null` if never identified). The frontend can show it next to a manual kind.
+- `infra_kind` and `device_class` are the two 1.10 fields, read-only here.
+- `kinds` is the list above, in that order.
+
+| Method, path | Auth | Body / query | Response |
+|---|---|---|---|
+| `GET /api/devices/{id}/kind` | viewer | – | `200 DeviceKind`, or `404` |
+| `PUT /api/devices/{id}/kind` | admin | `{kind: Kind \| null}` (extra keys → `422`) | `200 DeviceKind` |
+
+`PUT` with a kind sets `source = manual` and **dual-writes** both 1.10 fields, so every 1.10 path and a downgrade see the same kind:
+
+| kind | `infra_kind` | identity `device_class` |
+|---|---|---|
+| router, switch, access_point, printer, nas, server, workstation | `null`, except `server` → `server` | the kind |
+| firewall | `null` | `router` |
+| hypervisor | `hypervisor` | `server` |
+| vm | `vm` | `server` |
+| storage | `storage` | `nas` |
+| bmc | `bmc` | `unknown` |
+| service | `service` | `unknown` |
+| unknown | `null` | `unknown` |
+
+The identity's class is written only when the device has an identity. `PUT {kind: null}` hands the kind back to discovery: it is derived again from the fields as they are now. The change is audited as `device.update` (`changes.kind`). A later 1.10 `PATCH /api/devices/{id}` of `infra_kind` still works and becomes the kind (`source = infra`); the latest choice wins.
+
+### Templates by kind
+
+`GET /api/devices/{id}/templates?all=false` (viewer) returns `{device_id, kind, kind_source, items: TemplateChoice[]}`.
+
+- By default, only the templates that fit the kind are returned. `all=true` returns every template that 1.10 would list, with `fits: false` on the ones that do not fit.
+- Items are ordered: recommended first, then the rest that fit, then the others.
+- Schema-2 items appear only where `GET /api/device-templates` lists them today (the same gate).
+
+`TemplateChoice` fields:
+
+| Field | Content |
+|---|---|
+| `id`, `schema` (1 or 2), `name` `{en, he}`, `description`, `vendor`, `version`, `source` | the template |
+| `fits` | the template fits the kind |
+| `recommended` | schema 1: the best match by the 1.10 match rules. Schema 2: the template's `applies_to` names the kind |
+| `why` | reason codes, in this order: `best_match`, `kind`, `vendor`, `vendor_oid`, `system_description`, `open_ports`, `snmp`, `generic`, `any_kind`. Empty when it does not fit |
+| `requires` | `{snmp, source, feature}` |
+| `applies_to` | schema 2: `infra_kind` list, or `null` |
+| `links` | `[{link_id, instance_key, state}]`: the template's existing links on this device |
+| `link` | the part of the link request to fill in: `"apply"` (schema 1) or `"bind"` (schema 2) |
+| `params_required` | schema 2: the keys of the required parameters |
+
+### Link a template (either schema)
+
+`POST /api/devices/{id}/template-links` (admin). Body: `{template_id, apply?, bind?}`.
+
+- **Schema 1**: `apply` is the body of `POST /api/devices/{id}/apply-template` without `template_id`. Response: `201 {schema: 1, link_id, result}`, where `result` is that endpoint's response. Linking an already-linked template again reuses the link.
+- **Schema 2**: `bind` is the body of `POST /api/devices/{id}/bindings` without `template_id`. Response: `201 {schema: 2, link_id, result}`, where `result` is the `Binding`. With `bind.dry_run: true` the response is `200 {schema: 2, link_id: null, dry_run: true, result}` (the preview).
+
+Errors:
+
+- An unknown template, or the wrong part for its schema (`bind` on a schema-1 template, or `apply` on a schema-2 one): `422`.
+- A validation error inside a part: its `loc` starts with `["body", "apply" | "bind", …]`.
+- Other errors are those of the underlying endpoint, unchanged: `409 feature_disabled`, `409 binding_exists`, and so on.
+
+### Templates tab
+
+`GET /api/devices/{id}/template-links` (viewer) returns `{device_id, items: Link[], standalone_sensors, hidden_links}`.
+
+- `hidden_links` counts schema-2 links whose area is OFF. They are not listed.
+- `standalone_sensors` is the number of the device's sensors that are in no link.
+
+`Link` = `{link_id, schema, template_id, template_name, template_available, template_version, latest_version, instance_key, state, feature, parent_link_id, sensors: LinkSensor[], counts: {sensors, linked, overridden, not_linked}}`.
+
+`LinkSensor` = `{id, name, type, enabled, status, item_key, from_template, overridden, thresholds_overridden}`:
+
+- `from_template` is one of:
+  - `linked`: follows the template.
+  - `overridden`: a user changed a field the template sets. `overridden` lists those fields (`name`, `interval_s`, `config`, `impact`), and `thresholds_overridden` lists the channels whose thresholds no longer follow the template.
+  - `not_linked`: schema 2, a sensor that is a member through a set rather than a template item.
+- A `PATCH /api/sensors/{id}` of a linked sensor records the fields it changed as overridden. Nothing else about that endpoint changes.
+
+### Unlink: preview, then apply with the preview's token
+
+`GET /api/template-links/{link_id}/unlink?choice=keep|pause|remove` (admin) returns `200 UnlinkPreview`. A missing link gives `404`. A schema-2 link whose area is OFF gives `409 feature_disabled`.
+
+`UnlinkPreview` = `{link_id, schema, template_id, template_name, device_id, device_name, choice, sensors: [{id, name, type, enabled, action}], status_sensors: [...], counts: {standalone, standalone_paused, delete}, history, keep_in_sync_turned_off, devices_kept, token}`.
+
+- **Every sensor of the link is listed**, with its `action`:
+  - `keep` → `standalone`: the sensor stays and keeps its configuration, but no longer follows the template.
+  - `pause` → `standalone_paused`: as `keep`, and the sensor is also disabled (status `paused`).
+  - `remove` → `delete`.
+- `status_sensors` (schema 2, `remove` only): the link's status sensors, which are also deleted.
+- `history`: `kept` for keep/pause. For remove it is `kept_until_retention`: the measurements stay until the history retention removes them.
+- `keep_in_sync_turned_off`: schema 1. The device's keep-in-sync for this template was ON and will be turned OFF.
+- `devices_kept`: schema 2 (vCenter, ESXi and cluster templates). The devices the link created stay.
+- `token`: 64 hex characters, a hash of exactly this plan.
+
+`POST /api/template-links/{link_id}/unlink` (admin), body `{choice, token}`, returns `200 {link_id, choice, sensors, deleted, event_id}`.
+
+- **The token is required.** If the link or its sensors changed since the preview, or the choice differs, the token no longer matches and the response is `409 preview_changed`. Nothing is changed; preview again.
+- A missing link (already unlinked) gives `404`.
+- **One event per unlink**, of kind `system`, on the device: "Template {name} unlinked from {device}: {n} sensors kept as standalone sensors | … ({k} paused) | deleted (their history is kept until the history retention)."
+- The change is audited as `template_link.delete` for schema 1, and `binding.delete` for schema 2 (as 1.10).
+- Known limitation: for a schema-2 link the token is checked before the 1.10 unbind takes its own locks. A concurrent change in that short window is applied by the unbind as 1.10 does.
+
+### "Add sensor" by kind
+
+`GET /api/devices/{id}/sensor-catalog?all=false` (admin) returns `{device_id, kind, types, instance_sets}`.
+
+- `types`: `[{type, requires_snmp, passive, fits, discovery, exists}]`. These are the sensor types that fit the kind, or with `all=true` every type that `POST /api/sensors` accepts now (a feature-owned type only while its feature is ON; binding-only types never).
+  - `discovery`: the candidates source for that type (`snmp_interfaces` or `snmp_storage`), or `null`.
+  - `exists`: an event sensor that the device already has (one per device).
+- `instance_sets`: only while an infrastructure area is ON, and only for visible links. Each is `{set_id, link_id, template_id, set_key, name, auto_add, last_sync_at}`.
+
+`GET /api/devices/{id}/sensor-catalog/candidates?source=snmp_interfaces|snmp_storage|instance_set&set_id=` (admin) returns `{device_id, source, type, set_id?, link_id?, items}`.
+
+- Read-only toward the device:
+  - `snmp_interfaces` and `snmp_storage` are an SNMP walk with the device's effective credentials, through the same readers as the 1.10 enumerations. A failure gives `502 snmp_error`.
+  - `instance_set` (`set_id` required, otherwise `422`) lists the instances that the set's last sync found. A set of another device gives `404`. Its area OFF gives `409 feature_disabled`.
+- Each item is `{key, label, details, existing_sensor_id, create}`. `create` says how to create it, using only existing paths:
+  - `{via: "sensor", sensor: <body for POST /api/sensors>}`
+  - `{via: "instance", set_id, instance_id}`: monitor it with the existing instance endpoint.

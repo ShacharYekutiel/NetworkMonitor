@@ -10479,3 +10479,71 @@ always set).
 - New: `discovery_rules` (incl. `missing_days`, `legacy_source` for the 1:1 mapping), `discovered_objects`, `upgrade_reports`. In stage A they are a snapshot; `infra_instance_sets`, `infra_instances` and `device_template_sync` stay the runtime source (read-only in 1.11) until stage C.
 - Backfill batch size: `NETMON_MIGRATION_BATCH_SIZE` (default 1000).
 - Downgrade: refused while 1.11-only data exists (schema-1 links, rules that are not 1.10 copies, follow channels) unless `NETMON_FORCE_DOWNGRADE=1`; then only what 1.11 added is removed and every 1.10 table returns exactly.
+
+## [1.11 stage B] Device kind (migration 0051, PLACEHOLDER `DEVICE-KIND`)
+
+### New `devices` columns
+
+`devices` gains three columns. Every 1.10 column is kept and still written.
+
+| Column | Type | Content |
+|---|---|---|
+| `kind` | text NOT NULL, default `unknown`, CHECK in the 14 kinds | the one device kind (owner decision H8) |
+| `kind_source` | text NOT NULL, default `discovery`, CHECK `discovery`, `infra` or `manual` | where the kind came from |
+| `kind_detected` | text NULL, CHECK in the kinds | what discovery last found |
+
+### How the kind is kept up to date
+
+The code is in `netmon.links.kind`. An ORM hook runs on every flush of a `Device`, so every 1.10 writer stays in step without changes:
+
+- **Identification** (`identity` written by identify, a discovery import or a re-identify) sets `kind_detected`. While the source is not `manual`, it also sets the kind.
+- **A 1.10 write of `infra_kind`** sets the kind with source `infra`. Clearing `infra_kind` hands the kind back to discovery.
+- **The port inventory's class detection** (a device with no identity) sets the kind with a SQL update, and only while the source is `discovery` and `infra_kind` is null.
+- **A manual kind** (`PUT /api/devices/{id}/kind`) dual-writes `infra_kind` and `identity.device_class` (table in api.md § [1.11 stage B]). It is kept: a later identification refreshes only `kind_detected` and keeps the identity's class as the kind's.
+
+### Mapping from the 1.10 fields (`derive`, used by the backfill and the hook)
+
+The discovered kind is the identity's `device_class`, or, when the device has no identity, `port_inventory_status.detected_class`. Two changes are made to it:
+
+- `router` from a firewall vendor (fortinet, paloalto, checkpoint, pfsense, opnsense) becomes `firewall`.
+- A class outside the list becomes `unknown`.
+
+| `infra_kind` | discovered class | kind | source |
+|---|---|---|---|
+| null | any | the discovered kind (or `unknown`) | discovery |
+| server | server, workstation, unknown, none | server | infra |
+| hypervisor | server, unknown, none | hypervisor | infra |
+| vm | server, workstation, unknown, none | vm | infra |
+| storage | nas, server, unknown, none | storage | infra |
+| bmc, service | unknown, none | the infra_kind | infra |
+| any | any other class (contradicts) | **unknown** (ambiguous) | discovery |
+
+### Upgrade report
+
+The ambiguous devices go into the upgrade report (`upgrade_reports`, version `1.11`) under two keys:
+
+- `kind_ambiguous`: `[{device_id, device_name, infra_kind, device_class}]`.
+- `kind_event_id`: one `system` event, with counts only.
+
+If there is no report row yet, one is created. The 1.10 fields are only read.
+
+### Downgrade
+
+The downgrade drops only what 0051 added: the three columns, their CHECKs, its report keys and its event.
+
+It is refused while a `manual` kind exists that the 1.10 fields cannot express, that is, one whose derived kind from its dual-written fields differs (e.g. `firewall` reads back as `router`). `NETMON_FORCE_DOWNGRADE=1` overrides the refusal.
+
+After a downgrade, `devices` and the report are byte-for-byte as at 1.10 / 0050. This is tested on TimescaleDB and plain PostgreSQL with the stage A fixture.
+
+### Sensors (stage A columns, now written)
+
+`sensors.overrides` (jsonb) records the overridable fields that a user changed on a linked sensor. An unlink with keep or pause has these effects on each sensor:
+
+- `link_id`, `item_key` and `overrides` are cleared.
+- `origin` becomes `manual`.
+- The channels' `follow` is set to false.
+- Pause also disables the sensor and sets its status to `paused`.
+
+An unlink with remove deletes the sensors but **not** their measurements, which the history retention removes. For a schema-1 link, the link row in `template_bindings` is deleted and `device_template_sync.enabled` is set to false.
+
+No new settings key is added.
