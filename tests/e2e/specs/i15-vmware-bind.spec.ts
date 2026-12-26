@@ -16,7 +16,7 @@
 //   accepting again → bound, collecting, the acceptance recorded.
 // Each test unbinds with `devices=delete` and deletes its vCenter device.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import { VCSIM_SKIP, shimProfile, startVcsim, vcenterDevice, vcsimAvailable, type Vcsim } from '../lib/vcsim';
 
@@ -70,7 +70,7 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 /** Opens the bind dialog for vmware_vcenter and runs the preview. */
 async function preview(page: Page, device: number) {
   await page.goto(`/devices/${device}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, 'vmware_vcenter'); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByTestId('bind-dialog');
   await dlg.getByTestId('bind-template').selectOption('vmware_vcenter');
   await dlg.getByTestId('bind-preview-run').click();

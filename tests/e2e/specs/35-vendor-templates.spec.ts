@@ -148,6 +148,7 @@ test('apply result dialog shows not_applicable (UI, Check Point re-apply)', asyn
   await loginViaApi(page, undefined, `/devices/${cp.id}`);
   await page.getByRole('button', { name: T('templates.apply') }).first().click();
   const dlg = page.getByRole('dialog');
+  await dlg.getByTestId('tpl-show-all').check(); // [1.11 stage B] the list is by kind: every template
   await dlg.getByRole('combobox').first().selectOption('checkpoint_gaia');
   await dlg.getByRole('button', { name: T('templates.applyButton') }).click();
   const res = dlg.getByTestId('apply-result');

@@ -11,7 +11,7 @@
 //   is in no answer.
 // Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import { deleteSqlDevice, expectSqlReadOnly, sqlDevice, startTdsStub, stubLog, type StubOptions, type TdsStub } from '../lib/tdsSim';
 
@@ -74,7 +74,7 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 /** The bind dialog of `dev` with `mssql_instance` previewed. */
 async function preview(page: Page, dev: number) {
   await page.goto(`/devices/${dev}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, 'mssql_instance'); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByRole('dialog');
   await dlg.getByTestId('bind-template').selectOption('mssql_instance');
   await dlg.getByTestId('bind-preview-run').click();

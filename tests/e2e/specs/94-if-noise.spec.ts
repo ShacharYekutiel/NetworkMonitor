@@ -228,6 +228,7 @@ test('apply template: filter out access ports, preview, only the chosen ports ge
     const page = await shotPage(browser, lang, `/devices/${sw.id}`);
     await page.getByRole('button', { name: T('templates.apply', {}, lang) }).click();
     const dlg = page.getByRole('dialog');
+    await dlg.getByTestId('tpl-show-all').check(); // [1.11 stage B] the list is by kind: every template
     await dlg.getByRole('combobox').first().selectOption(TPL);
     const ports = dlg.getByTestId('apply-ports');
     await expect(ports.getByTestId('apply-ports-preview')).toBeVisible({ timeout: 60_000 });

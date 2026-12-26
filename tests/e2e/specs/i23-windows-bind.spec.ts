@@ -14,7 +14,7 @@
 // Steps whose backend has not landed skip with the plan task named (S3-04 connection test / privileges, S3-08
 // servers API, S3-09 bind block); every step is written against the contract.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import {
   clearSimLog,
@@ -93,7 +93,7 @@ const winrmState = async (dev: number): Promise<string | null> =>
 /** The bind dialog of `deviceId` with windows_server previewed (the winrm block shown). */
 async function preview(page: Page, deviceId: number) {
   await page.goto(`/devices/${deviceId}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, 'windows_server'); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByRole('dialog');
   await dlg.getByTestId('bind-template').selectOption('windows_server');
   await dlg.getByTestId('bind-preview-run').click();

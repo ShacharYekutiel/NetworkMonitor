@@ -391,3 +391,29 @@ export async function pickRuleSensor(dlg: Locator, deviceName: string, sensorNam
   await box.press('Escape');
   await expect(dlg.getByTestId('scope-sensors-chip')).toHaveText(`${deviceName} / ${sensorName}`);
 }
+
+// ---------------------------------------------------------------- [1.11 stage B] one Templates entry point
+/**
+ * The bind dialog of a service template, opened the one way the device page offers it: device ›
+ * Templates › "Link a template", the template chosen in the list by kind ("Show all" ticked, so a
+ * template that does not fit the kind is listed too), Continue. The page must be on the device's
+ * Templates tab (`?tab=templates`, or the 1.10 `?tab=bindings`). The dialog links through
+ * `POST /api/devices/{id}/template-links` (`isLinkPost`).
+ */
+export async function openServiceBind(page: Page, templateId: string): Promise<Locator> {
+  await page.getByTestId('templates-tab').getByTestId('tpl-link-open').click();
+  const pick = page.getByRole('dialog');
+  await pick.getByTestId('tpl-show-all').check();
+  await pick.getByTestId('tpl-choice').selectOption(templateId);
+  await pick.getByTestId('tpl-continue').click();
+  const dlg = page.getByTestId('bind-dialog');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByTestId('bind-template')).toHaveValue(templateId);
+  return dlg;
+}
+
+/** The bind dialog's dry run / apply request: `POST /api/devices/{dev}/template-links` (body `{template_id, bind}`). */
+export function isLinkPost(dev: number) {
+  return (r: { method(): string; url(): string }) =>
+    r.method() === 'POST' && new URL(r.url()).pathname === `/api/devices/${dev}/template-links`;
+}

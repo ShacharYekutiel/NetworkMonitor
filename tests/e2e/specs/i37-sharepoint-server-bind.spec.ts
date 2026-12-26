@@ -16,7 +16,7 @@
 //   password in any API answer.
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind, isLinkPost } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import { type WinrmSim } from '../lib/winrmSim';
 import {
@@ -105,15 +105,16 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     devices.add(dev);
     const { page, errors, answers } = await open(browser, lang, width);
     await page.goto(`/devices/${dev}?tab=bindings`);
-    await page.getByTestId('bind-open').click();
+    await openServiceBind(page, 'sharepoint_server'); // [1.11 stage B] the one Templates entry point
     const dlg = page.getByRole('dialog');
     await expect(dlg.getByTestId('bind-template')).toContainText(lang === 'en' ? 'SharePoint server' : 'שרת SharePoint');
     await dlg.getByTestId('bind-template').selectOption('sharepoint_server');
     // the farm's seed picker belongs to the farm template only
     await expect(dlg.getByTestId('sp-seed')).toHaveCount(0);
-    const sent = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/devices/${dev}/bindings`);
+    // [1.11 stage B] the dialog links through POST /api/devices/{id}/template-links (the preview is its `result`)
+    const sent = page.waitForResponse((r) => isLinkPost(dev)(r.request()));
     await dlg.getByTestId('bind-preview-run').click();
-    const pv = await (await sent).json();
+    const pv = (await (await sent).json()).result;
     expect(pv.detected_version).toBe(SE.build);
     expect(pv.version_status).toBe('supported');
     const preview = dlg.getByTestId('bind-preview');

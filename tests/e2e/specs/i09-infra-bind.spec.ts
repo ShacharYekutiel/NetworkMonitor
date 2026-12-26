@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid, openServiceBind } from '../lib/helpers';
 import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type Fixture } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -302,7 +302,7 @@ test('sets: preview and sync agree; the cap bites; attributes-only rows get no s
   try {
     await setLook(page, 'en', 'light');
     await page.goto(`/devices/${dev}?tab=bindings`);
-    await page.getByTestId('bind-open').click();
+    await openServiceBind(page, 'qa_sets'); // [1.11 stage B] the one Templates entry point
     const dlg = page.getByTestId('bind-dialog');
     await dlg.getByTestId('bind-template').selectOption('qa_sets');
     await dlg.locator('#param-port').fill(String(simPort));

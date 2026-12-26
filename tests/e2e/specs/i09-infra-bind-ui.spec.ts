@@ -10,14 +10,16 @@
 //     applying it stores the value;
 //   pause shows the paused note and the binding's sensors read unknown "Template binding paused"; resume;
 //   the unbind dialog offers keep / pause / delete (one choice per combination, all three across the run) and the
-//     API shows the result.
+//     API shows the result. [1.11 stage B] One Templates entry point (device › Templates › "Link a template", the
+//     dialog links through POST template-links) and Unlink with a preview (keep / pause / remove, every sensor
+//     listed) replace the tab's own "Bind a template" and the 1.10 unbind dialog.
 // The browser console stays free of errors. Screenshots (deviceScaleFactor 2) go to $F0_SHOTS (default
 // test-results/screenshots/qa). Turns `infra_applications` on and restores it; removes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADMIN, Api, BASE_URL, SCREENSHOT_DIR, apiAs, loginViaApi, uid } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, SCREENSHOT_DIR, apiAs, loginViaApi, openServiceBind, uid } from '../lib/helpers';
 import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState, type Fixture } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
@@ -198,11 +200,9 @@ for (const [lang, width, choice] of COMBOS) {
 
     // ---------------------------------------------------------------- bind dialog with preview
     await page.goto(`/devices/${d.id}?tab=bindings`);
-    const tab = page.getByTestId('bindings-tab');
+    const tab = page.getByTestId('templates-tab');
     await expect(tab).toBeVisible();
-    await tab.getByTestId('bind-open').click();
-    const dlg = page.getByTestId('bind-dialog');
-    await dlg.getByTestId('bind-template').selectOption('qa_appliance');
+    const dlg = await openServiceBind(page, 'qa_appliance');
     const params = dlg.getByTestId('bind-params');
     await expect(params).toBeVisible();
     const full = await admin.get('/api/device-templates/qa_appliance');
@@ -301,14 +301,19 @@ for (const [lang, width, choice] of COMBOS) {
     // ---------------------------------------------------------------- unbind with the combination's choice
     const ids = (await bound()).map((s) => s.id);
     expect(ids.length).toBeGreaterThan(0);
-    await row.getByTestId('unbind-open').click();
-    const un = page.getByTestId('unbind-dialog');
-    await expect(un).toContainText(tr('infra.f0.unbind.body', { count: b4.sensor_count }, lang));
-    for (const c of ['keep', 'pause', 'delete']) await expect(un.locator(`input[data-choice="${c}"]`)).toBeVisible();
+    // [1.11 stage B] Unlink on the link's card: the preview lists every sensor and what happens to it
+    const card = tab.getByTestId('template-link').filter({ has: row });
+    await card.getByTestId('unlink-open').click();
+    const un = page.getByTestId('unlink-dialog');
+    const unlinkChoice = choice === 'delete' ? 'remove' : choice;
+    for (const c of ['keep', 'pause', 'remove']) await expect(un.locator(`input[data-choice="${c}"]`)).toBeVisible();
     await expect(un.locator('input[data-choice="keep"]'), 'keep is the default').toBeChecked();
-    await un.locator(`input[data-choice="${choice}"]`).check();
+    await un.locator(`input[data-choice="${unlinkChoice}"]`).check();
+    await expect(un.getByTestId('unlink-preview')).toHaveAttribute('data-choice', unlinkChoice);
+    const want = unlinkChoice === 'remove' ? 'delete' : unlinkChoice === 'pause' ? 'standalone_paused' : 'standalone';
+    for (const id of ids) await expect(un.locator(`[data-testid="unlink-sensor"][data-action="${want}"] a[href="/sensors/${id}"]`)).toHaveCount(1);
     await shot(page, `unbind-${choice}`, lang, width);
-    await un.getByTestId('unbind-confirm').click();
+    await un.getByTestId('unlink-confirm').click();
     await expect(un).toHaveCount(0);
     await expect(tab.getByTestId('binding-row')).toHaveCount(0);
     expect((await admin.get(`/api/devices/${d.id}/bindings`)).items).toEqual([]);

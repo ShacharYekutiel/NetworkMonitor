@@ -21,7 +21,7 @@
 //   the `dsn` value, no password in any API answer.
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind, isLinkPost } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import { bindSql, dbCredentials, type TdsStub } from '../lib/tdsSim';
 import { bindServer, serverDevice, startWinrmSim, type WinrmSim } from '../lib/winrmSim';
@@ -116,7 +116,7 @@ const bindings = async (dev: number): Promise<any[]> => (await admin.get(`/api/d
 
 async function bindDialog(page: Page, dev: number) {
   await page.goto(`/devices/${dev}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, 'sharepoint_farm'); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByRole('dialog');
   await dlg.getByTestId('bind-template').selectOption('sharepoint_farm');
   return dlg;
@@ -189,10 +189,14 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
 
     // ---- the dry run: what is sent, the block, nothing requested from a web application, nothing stored
     await spClearLog(h);
-    const dryReq = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/api/devices/${farm}/bindings`);
-    const dryRes = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/devices/${farm}/bindings`);
+    // [1.11 stage B] the dialog links through POST /api/devices/{id}/template-links: `bind` is the 1.10 body
+    // without `template_id`, the response's `result` the 1.10 preview
+    const dryReq = page.waitForRequest(isLinkPost(farm));
+    const dryRes = page.waitForResponse((r) => isLinkPost(farm)(r.request()));
     await dlg.getByTestId('bind-preview-run').click();
-    const body = (await dryReq).postDataJSON();
+    const linkBody = (await dryReq).postDataJSON();
+    expect(linkBody.template_id).toBe('sharepoint_farm');
+    const body = linkBody.bind;
     expect(body.dry_run).toBe(true);
     expect(body.sharepoint).toEqual({ seed_device_id: ids['QA-SPSE-01'], add_by_name: [SE.other.toLowerCase()] });
     expect(body.params.sql_instances).toEqual([sqlBinding]);
@@ -201,7 +205,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       ['teams.example.test', 'http', h.httpPort, '/'],
     ]);
     for (const w of body.params.web_apps) expect(JSON.stringify(w)).not.toMatch(/not-sent|qa-user/);
-    const pv = (await (await dryRes).json()).sharepoint;
+    const pv = (await (await dryRes).json()).result.sharepoint;
     const block = dlg.getByTestId('sp-bind');
     await expect(block).toBeVisible({ timeout: 90_000 });
     await expect(block.getByTestId('sp-bind-seed')).toContainText('QA-SPSE-01');

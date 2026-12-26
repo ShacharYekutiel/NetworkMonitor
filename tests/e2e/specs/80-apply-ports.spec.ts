@@ -55,6 +55,7 @@ test('UI: "Choose ports" preselects important + monitored, "Remove unselected" d
   await loginViaApi(page, undefined, `/devices/${dev.id}`);
   await page.getByRole('button', { name: T('templates.apply') }).click();
   const dlg = page.getByRole('dialog');
+  await dlg.getByTestId('tpl-show-all').check(); // [1.11 stage B] the list is by kind: every template
   await dlg.getByLabel(/Template/).selectOption(TPL);
   const ports = dlg.getByTestId('apply-ports');
   await expect(ports).toBeVisible();

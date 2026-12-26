@@ -4,11 +4,12 @@
 // undefined (reading 'some')" in hasInterfacesEntry: the schema-2 service templates GET
 // /api/device-templates lists while an infra area is ON carry no `entries`, api.md [infra-F0]).
 // In he and en, on a service device (vCenter) and a storage device (ONTAP), opened from the device page
-// header and from the tree's context menu (both are ApplyTemplateModal): the apply dialog lists none of
-// the schema-2 templates the server lists (a service template is bound from device › Templates, never
-// applied); if an old build still offers the one the owner chose, choosing it must not take the page
-// down. No pageerror, no error panel. Real backend, no simulators. Restores the toggles and the account
-// language and deletes the devices it creates.
+// header and from the tree's context menu (both are ApplyTemplateModal): choosing the one the owner chose
+// must not take the page down. [1.11 stage B] The dialog is the one Templates entry point: it lists the
+// templates by kind of both schemas (GET /api/devices/{id}/templates; "Show all" = every one), the
+// service template among them; choosing it shows that it is linked with its parameters in the next step,
+// and Continue opens the bind dialog with it chosen. No pageerror, no error panel. Real backend, no
+// simulators. Restores the toggles and the account language and deletes the devices it creates.
 import { expect, test } from '@playwright/test';
 import { apiAs, createDevice, defaultGroupId, loginViaApi, showTree, treeDevice, uid, type Api } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, tr } from '../lib/dash';
@@ -45,7 +46,7 @@ test.afterAll(async () => {
 for (const lang of ['he', 'en'] as Lang[]) {
   for (const [kind, tplId] of CASES) {
     for (const from of ['header', 'tree'] as const) {
-      test(`${lang}: ${kind} device, apply template from the ${from}: no service template (${tplId}), stays rendered`, async ({ page }) => {
+      test(`${lang}: ${kind} device, apply template from the ${from}: the service template (${tplId}) continues to the bind dialog, stays rendered`, async ({ page }) => {
         const errors: string[] = [];
         page.on('pageerror', (e) => errors.push(`pageerror: ${e.stack ?? e.message}`));
         // the server lists the service template (the precondition of the defect)
@@ -73,13 +74,16 @@ for (const lang of ['he', 'en'] as Lang[]) {
           const dlg = page.getByRole('dialog');
           const select = dlg.getByRole('combobox', { name: tr('templates.template', {}, lang) });
           await expect(select).toBeVisible();
-          await expect(select.locator('option').nth(1)).toBeAttached(); // the list is loaded
-          const values = await select.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-          if (values.includes(tplId)) await select.selectOption(tplId); // what the owner did
-          expect(values.filter((v) => services.some((x) => x.id === v)), 'no service template offered for apply').toEqual([]);
-          // the one-line hint to the bind section
-          await expect(dlg.getByTestId('apply-service-hint')).toContainText(tr('infra.f0.bind.add', {}, lang));
-          await expect(dlg).toBeVisible();
+          await dlg.getByTestId('tpl-show-all').check();
+          await expect(select.locator(`option[value="${tplId}"]`)).toBeAttached(); // the list by kind is loaded
+          await select.selectOption(tplId); // what the owner did
+          // a service template: linked with its parameters and a preview, in the next step
+          await expect(dlg.getByTestId('tpl-service')).toContainText(tr('links.tpl.serviceNext', {}, lang));
+          await expect(dlg.getByTestId('apply-service-hint')).toHaveCount(0);
+          await dlg.getByTestId('tpl-continue').click();
+          const bind = page.getByTestId('bind-dialog');
+          await expect(bind).toBeVisible();
+          await expect(bind.getByTestId('bind-template')).toHaveValue(tplId);
           await expect(page.getByTestId('menu-button')).toBeVisible();
           await expect(page.getByTestId('app-error')).toHaveCount(0);
           expect(errors).toEqual([]);

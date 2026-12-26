@@ -57,6 +57,7 @@ async function openApply(page: Page, deviceId: number, lang: 'en' | 'he' = 'en')
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await page.getByRole('button', { name: T('templates.apply', {}, lang) }).click();
   const dlg = page.getByRole('dialog');
+  await dlg.getByTestId('tpl-show-all').check(); // [1.11 stage B] the list is by kind: every template
   await dlg.getByRole('combobox').first().selectOption(TPL);
   const section = dlg.getByTestId('apply-replaces');
   await expect(section).toBeVisible({ timeout: 30_000 });

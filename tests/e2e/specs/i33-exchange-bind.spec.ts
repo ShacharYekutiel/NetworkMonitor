@@ -18,7 +18,7 @@
 //   no password in any API answer.
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
 import { expectReadOnly as expectWinrmReadOnly, startWinrmSim, winrmCredentials, type WinrmSim } from '../lib/winrmSim';
 import {
@@ -99,7 +99,7 @@ const named = async (name: string): Promise<any[]> =>
 /** The bind dialog of `dev` with `tpl` chosen (and, optionally, the dry run done). */
 async function bindDialog(page: Page, dev: number, tpl: string) {
   await page.goto(`/devices/${dev}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, tpl); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByRole('dialog');
   await dlg.getByTestId('bind-template').selectOption(tpl);
   return dlg;

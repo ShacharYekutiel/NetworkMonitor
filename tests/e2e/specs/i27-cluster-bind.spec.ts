@@ -14,7 +14,7 @@
 // Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
+import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, type AccountState } from '../lib/dash';
 import { bindServer, clusterNodeDevice, clusterScenario, expectClusterReadOnly, startWinrmCluster, type WinrmCluster } from '../lib/winrmSim';
 
@@ -97,7 +97,7 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 /** The bind dialog of the cluster device with the cluster template and `seed` previewed. */
 async function preview(page: Page, seed: number) {
   await page.goto(`/devices/${clu}?tab=bindings`);
-  await page.getByTestId('bind-open').click();
+  await openServiceBind(page, 'windows_failover_cluster'); // [1.11 stage B] the one Templates entry point
   const dlg = page.getByRole('dialog');
   await dlg.getByTestId('bind-template').selectOption('windows_failover_cluster');
   await expect(dlg.getByTestId('cluster-seed')).toBeVisible();
