@@ -9063,7 +9063,7 @@ Errors:
 - `devices_kept`: schema 2 (vCenter, ESXi and cluster templates). The devices the link created stay.
 - `token`: 64 hex characters, a hash of exactly this plan.
 
-`POST /api/template-links/{link_id}/unlink` (admin), body `{choice, token}`, returns `200 {link_id, choice, sensors, deleted, event_id}`.
+`POST /api/template-links/{link_id}/unlink` (admin), body `{choice, token}`, returns `200 {link_id, choice, counts}` (`counts` as in the preview).
 
 - **The token is required.** If the link or its sensors changed since the preview, or the choice differs, the token no longer matches and the response is `409 preview_changed`. Nothing is changed; preview again.
 - A missing link (already unlinked) gives `404`.
