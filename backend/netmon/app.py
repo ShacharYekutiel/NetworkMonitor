@@ -59,6 +59,7 @@ from netmon.api import (  # [3]
     timeline,
     tokens,
     topology,
+    upgrade_report,  # [1.11] the report of the upgrade to 1.11
     ws,
 )
 from netmon.api import (
@@ -210,6 +211,7 @@ ROUTERS = (
     find.router,  # [idea-S2] viewer; on while an infra area or aws_inventory is ON
     connhealth.router,  # [idea-S4] viewer; on while an infra area or aws_inventory is ON
     template_sync.router,  # [idea-S5] admin only
+    upgrade_report.router,  # [1.11] admin only, read-only
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations
