@@ -86,6 +86,13 @@ def _gate_rr(g: GateInfo) -> str | None:
     return None if cloud_on(g) else "feature_off:aws_flow_logs"
 
 
+def _scope_choices(g: GateInfo) -> dict[str, list[str]]:
+    """[1.10.0 real-AWS fix] Only the scopes whose switch is ON are offered: with the on-prem
+    search OFF the model no longer calls `scope = device` into a `feature_disabled` step. The
+    call-time check (`_require_scope`) stays."""
+    return {"scope": [x for x, on in (("cloud", cloud_on(g)), ("device", device_on(g))) if on]}
+
+
 async def _require_scope(ctx: ToolCtx, scope: str) -> None:
     """The scope's own switch, at call time as well (a tool may be offered for the other one)."""
     if scope == "cloud":
@@ -891,6 +898,7 @@ register(
         gate=_gate_search,
         untrusted=UNTRUSTED + ("src_hostname", "dst_hostname"),
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )
 register(
@@ -907,6 +915,7 @@ register(
         gate=_gate_rr,
         untrusted=UNTRUSTED,
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )
 register(
@@ -921,5 +930,6 @@ register(
         gate=_gate_search,
         untrusted=UNTRUSTED,
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )

@@ -106,6 +106,33 @@ def test_gates_and_the_unchanged_tool_list() -> None:
         tools_flowsearch.FlowSearchArgs.model_validate({"scope": "cloud", "limit": 1001})
 
 
+def _scopes(gi: tools.GateInfo) -> dict[str, list[str]]:
+    return {
+        t.name: t.spec(gi)["toolSpec"]["inputSchema"]["json"]["properties"]["scope"]["enum"]
+        for t in tools.available(gi)
+        if t.name in MINE
+    }
+
+
+def test_only_the_scopes_that_are_on_are_offered() -> None:
+    """[1.10.0 real-AWS fix] With the on-prem search OFF the model was offered `scope = device`
+    and its step failed with feature_disabled; now a scope that is OFF is not offered."""
+    assert _scopes(g(**CLOUD)) == {n: ["cloud"] for n in MINE}
+    assert _scopes(g(device=True, **ALL_ON)) == {
+        "flow_search": ["device"],
+        "flow_filter_check": ["device"],
+    }
+    both = g(device=True, **CLOUD)
+    assert _scopes(both) == {n: ["cloud", "device"] for n in MINE}
+    for name in MINE:  # both ON: the schema as before (byte for byte)
+        t = tools.REGISTRY[name]
+        assert t.spec(both)["toolSpec"]["inputSchema"]["json"] == t.schema()
+    # every other tool's schema is unchanged by the gate
+    for t in tools.available(both):
+        if t.name not in MINE and not t.feature_args:
+            assert t.schema(both) == t.schema()
+
+
 def test_pointer() -> None:
     want = "port = 3343 AND\n" + " " * 15 + "^"
     assert tools_flowsearch._pointer("port = 3343 AND", 15, 15) == want
