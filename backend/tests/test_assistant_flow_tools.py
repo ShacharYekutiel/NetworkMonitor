@@ -29,7 +29,7 @@ from netmon.aws.flowlogs import settings as fls
 from netmon.runtime import Runtime
 from netmon.services import settings as settings_svc
 from tests.conftest import requires_db
-from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, feats, poll
+from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, execute, feats, poll
 from tests.test_3b_tools import ALL_ON, call
 from tests.test_flowlogs_rr import INST, _caught_up, _iso, _rr, _scenario, _source, put_both_sides
 
@@ -110,6 +110,58 @@ def test_pointer() -> None:
     want = "port = 3343 AND\n" + " " * 15 + "^"
     assert tools_flowsearch._pointer("port = 3343 AND", 15, 15) == want
     assert tools_flowsearch._pointer("prt = 1", 0, 3) == "prt = 1\n^^^"
+
+
+@requires_db
+async def test_search_tools_say_how_far_back_the_records_go(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """[1.10.0 real-AWS fix] A range that starts before the record retention (or before the
+    first stored records): the answer carries a note telling the model to say how far back the
+    records go; a range inside them carries none."""
+    t0 = put_both_sides(rt, fl_env["mock"])
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    now = rt.clock.now()
+    until = now.isoformat()
+    async with rt.sessionmaker() as session:
+        ret = fls.num(await fls.load(session), "aws_flowlogs_raw_retention_hours")
+    wide = (now - timedelta(hours=ret + 2)).isoformat()
+    s_args = {"scope": "cloud", "filter": "port = 3343", "view": "talkers", "since": wide,
+              "until": until}  # fmt: skip
+    res = await call(rt, "flow_search", s_args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    cov = res.envelope["data"]["coverage"]
+    assert cov["clipped"] is True and cov["retention_h"] == ret
+    note = res.envelope["note"]
+    assert f"reach back only to {cov['records_since']}" in note and f"{ret} h" in note
+    assert "Say in the answer how far back the records go." in note
+    rr_args = {"filter": "port = 3343", "since": wide, "until": until}
+    res = await call(rt, "flow_requests_replies", rr_args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    assert res.envelope["data"]["coverage"]["clipped"] is True
+    assert "how far back the records go" in res.envelope["note"]
+    # a range inside the stored records: no such note
+    inside = {**s_args, "since": t0.isoformat(), "until": (t0 + timedelta(minutes=5)).isoformat()}
+    await execute(  # the source stored its first records before t0
+        rt,
+        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
+        "CAST(:t AS jsonb)) WHERE id = :i",
+        t=json.dumps(_iso(t0 - timedelta(hours=1))),
+        i=sid,
+    )
+    res = await call(rt, "flow_search", inside, g=g(**CLOUD))
+    assert res.envelope["data"]["coverage"]["clipped"] is False
+    assert res.envelope["note"] is None
+    # a range before the first stored records: "may be missing"
+    early = {**inside, "since": (t0 - timedelta(hours=2)).isoformat()}
+    res = await call(rt, "flow_search", early, g=g(**CLOUD))
+    assert "earlier traffic may be missing" in res.envelope["note"]
+    # the description tells the model to say it
+    desc = tools.REGISTRY["flow_search"].description
+    assert "say in the answer how far back the records go" in desc
+    assert "how far back" in tools.REGISTRY["flow_requests_replies"].description
 
 
 # ================================================================ cloud: the 3343 walkthrough
