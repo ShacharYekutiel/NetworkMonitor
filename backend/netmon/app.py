@@ -54,6 +54,7 @@ from netmon.api import (  # [3]
     severity,  # [severity]
     sso,
     syslog_filters,  # [syslog-protection]
+    template_links,  # [1.11 stage B] templates by kind, template links, unlink
     template_sync,  # [idea-S5] keep a device template in sync
     templates,
     testclock,
@@ -214,6 +215,7 @@ ROUTERS = (
     template_sync.router,  # [idea-S5] admin only
     upgrade_report.router,  # [1.11] admin only, read-only
     device_kind.router,  # [1.11 stage B] the one device-kind field
+    template_links.router,  # [1.11 stage B] viewer reads, admin writes
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations

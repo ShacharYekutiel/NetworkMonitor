@@ -554,6 +554,12 @@ async def patch_sensor(
     changes = audit.diff(before, sensor_audit_values(s))
     if changes:
         await audit.record(session, ctx, "sensor.update", sensor_entity(s), changes)
+    if s.link_id is not None:  # [1.11 stage B] a template field the user changed: an override
+        from netmon.links.device_links import OVERRIDABLE
+
+        marked = {f: True for f in OVERRIDABLE if f in changes}
+        if marked and any(not (s.overrides or {}).get(f) for f in marked):
+            s.overrides = {**(s.overrides or {}), **marked}
     await session.commit()
     events_svc.published(rt, evs)
     if {"impact", "severity_down", "severity_warning"} & set(changes):

@@ -805,6 +805,23 @@ async def delete_binding(
     sensors: Annotated[Literal["keep", "pause", "delete"], Query()],
     devices: Annotated[Literal["keep", "pause", "delete"] | None, Query()] = None,
 ) -> Response:
+    await unbind(session, rt, actx, binding_id, sensors, devices)
+    return Response(status_code=204)
+
+
+async def unbind(
+    session: Any,
+    rt: Any,
+    actx: Any,
+    binding_id: int,
+    sensors: str,
+    devices: str | None,
+    *,
+    keep_history: bool = False,
+) -> dict[str, Any]:
+    """The unbind of `DELETE /api/bindings/{id}` ([1.11 stage B] also the unlink of a schema-2
+    link: `keep_history` leaves the measurements of deleted sensors to the history retention).
+    Returns `{template_id, device_id, device_name, sensor_count, deleted}`."""
     # lock order root first: a bounded loop of attempts (infra.inventory.locks.lock_unbind); a
     # plan that moved rolls back every lock and the whole read path restarts from scratch, with a
     # backoff; 409 unbind_plan_changed only once the restarts run out
@@ -866,6 +883,7 @@ async def delete_binding(
                 if ev is not None:
                     evs.append(ev)
     entity = _entity(b, device.name)
+    dev_name = device.name
     dev_gone: list[int] = []
     dev_sensor_ids: list[int] = []
     if devices in ("pause", "delete") and vs.created:  # linked devices are only unlinked
@@ -938,7 +956,8 @@ async def delete_binding(
             await rt.alerts.members_changed([device.id])
         if rt.scheduler:
             rt.scheduler.remove_many(gone)
-        rt.spawn(delete_sensor_measurements(rt, gone))
+        if not keep_history:
+            rt.spawn(delete_sensor_measurements(rt, gone))
     svc.collector_changed(rt, binding_id)
     rt.config_changed("binding", binding_id, "deleted")
     rt.config_changed("device", device.id, "updated")
@@ -946,7 +965,13 @@ async def delete_binding(
     sql_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S5] S5-08
     exchange_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S6]
     sharepoint_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S7]
-    return Response(status_code=204)
+    return {
+        "template_id": template_id,
+        "device_id": device.id,
+        "device_name": dev_name,
+        "sensor_count": len(members) + sum(len(vm) for _vb, vm in via_members),
+        "deleted": gone,
+    }
 
 
 # ---------------------------------------------------------------- [F0-07b] upgrades
