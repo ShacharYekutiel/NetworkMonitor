@@ -57,6 +57,9 @@ import {
   Value,
 } from './ui';
 import { rangeProps } from '../lib/settingsRanges';
+import { linksApi, qkLinks } from '../api/links';
+import { InstanceCandidates } from './links/InstanceCandidates';
+import { useKindName } from './links/DeviceKindLine';
 
 function parseInterval(s: string): number | undefined | 'invalid' {
   const v = s.trim();
@@ -99,6 +102,28 @@ export function AddSensorModal({
       (x !== 'new_mac' || features.new_device_alerts),
   );
   const passive = !!def?.passive || isEventSensor({ type });
+  // [1.11 stage B] "Add sensor" by kind: the types that fit the device's kind first (a server without
+  // the catalog → today's list); an event sensor the device already has cannot be added again
+  const kindName = useKindName();
+  const catalog = useQuery({
+    queryKey: qkLinks.catalog(device.id),
+    queryFn: () => linksApi.catalog(device.id),
+    enabled: open,
+    retry: false,
+  });
+  const cat = !catalog.error && Array.isArray(catalog.data?.types) ? catalog.data! : null;
+  const catOf = (x: string) => cat?.types.find((c) => c.type === x);
+  const fitting = cat ? available.filter((x) => catOf(x)?.fits) : available;
+  const others = cat ? available.filter((x) => !catOf(x)?.fits) : [];
+  const typeOption = (x: SensorType) => {
+    const exists = !!catOf(x)?.exists && x !== type;
+    return (
+      <option key={x} value={x} disabled={exists}>
+        {t(`sensorType.${x}`)}
+        {exists ? ` (${t('links.add.exists')})` : ''}
+      </option>
+    );
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -170,12 +195,21 @@ export function AddSensorModal({
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label={t('sensors.type')} help="help.sensor.type">
-              <Select value={type} onChange={(e) => setType(e.target.value as SensorType)}>
-                {available.map((x) => (
-                  <option key={x} value={x}>
-                    {t(`sensorType.${x}`)}
-                  </option>
-                ))}
+              <Select
+                value={type}
+                onChange={(e) => setType(e.target.value as SensorType)}
+                data-testid="add-sensor-type"
+              >
+                {cat && fitting.length > 0 && others.length > 0 ? (
+                  <>
+                    <optgroup label={t('links.add.groupFits', { kind: kindName(cat.kind) })}>
+                      {fitting.map(typeOption)}
+                    </optgroup>
+                    <optgroup label={t('links.add.groupOther')}>{others.map(typeOption)}</optgroup>
+                  </>
+                ) : (
+                  [...fitting, ...others].map(typeOption)
+                )}
               </Select>
             </Field>
             {type !== 'snmp_interface' && (
@@ -279,6 +313,12 @@ export function AddSensorModal({
               </ModalActions>
             </form>
           )}
+        </div>
+      )}
+      {/* [1.11 stage B] objects a service template's last check found (only while an area is ON) */}
+      {cat && !!cat.instance_sets?.length && (
+        <div className="mt-4">
+          <InstanceCandidates deviceId={device.id} sets={cat.instance_sets} />
         </div>
       )}
     </Modal>
