@@ -284,6 +284,12 @@ async def _write(
             sort += 1
             session.add(s)
             created.append(s)
+        if created:  # [1.11] dual-write: the sensors belong to the device's link of the template
+            from netmon.links.schema1 import attach as attach_link
+            from netmon.templates import registry
+
+            tpl = template or registry.current().by_id.get(template_id)
+            await attach_link(session, device_id, tpl, created)
         for s in d.missing:
             s.enabled = False
             s.status = "paused"

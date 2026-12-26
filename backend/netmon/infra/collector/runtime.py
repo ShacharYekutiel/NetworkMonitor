@@ -722,6 +722,10 @@ class InfraCollector:
         of units that still exist (a reload never makes everything run at once)."""
         from sqlalchemy import select
 
+        from netmon.links.schema2 import link_pending
+
+        await link_pending(self.rt)  # [1.11] dual-write: new binding sensors get their link
+
         from netmon.models import Device, Sensor
         from netmon.models.infra import TemplateBinding
 

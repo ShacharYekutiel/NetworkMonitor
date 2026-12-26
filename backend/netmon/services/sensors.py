@@ -43,13 +43,20 @@ def sync_channel_units(sensor: Sensor) -> None:
 
 
 def apply_channel_overrides(sensor: Sensor, overrides: dict[str, dict[str, float | None]]) -> None:
+    """The user's thresholds. [1.11] A bound whose value changes makes the channel an override:
+    it no longer follows the template (`netmon.links.thresholds`)."""
+    from netmon.links import thresholds
+
     by_key = {c.key: c for c in sensor.channels}
     for key, vals in overrides.items():
         ch = by_key.get(key)
         if ch is None:
             continue
+        before = thresholds.bounds_of(ch)
         for k, v in vals.items():
             setattr(ch, k, v)
+        if ch.follow:
+            ch.follow = thresholds.after_user_edit(True, before, thresholds.bounds_of(ch))
 
 
 def channel_thresholds(sensor: Sensor) -> list[tuple[str, str, dict[str, float | None]]]:

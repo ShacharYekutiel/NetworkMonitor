@@ -184,6 +184,14 @@ async def _after_reload(rt: Runtime) -> None:
             await auto_upgrade(rt)
     except Exception:  # noqa: BLE001
         log.exception("Automatic template upgrades failed")
+    try:  # [1.11] device-template channels that follow their template take its thresholds
+        from netmon.links.schema1 import refresh_followed
+
+        n = await refresh_followed(rt)
+        if n:
+            log.info("Template thresholds updated on %d followed sensor channels", n)
+    except Exception:  # noqa: BLE001
+        log.exception("Updating the followed template thresholds failed")
 
 
 async def user_sql_allowed(rt: Runtime) -> bool:

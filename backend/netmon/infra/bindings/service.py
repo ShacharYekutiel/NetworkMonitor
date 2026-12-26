@@ -254,6 +254,7 @@ def _channels(defs: list[Mapping[str, Any]]) -> list[SensorChannel]:
             status="unknown",
             last_value=None,
             **{b: stored_bound(c, b) for b in BOUNDS},  # [infra-S5] `bounds_from`: NULL
+            follow=True,  # [1.11] the template's bounds (an edit makes it an override)
         )
         for c in ordered
     ]
@@ -661,6 +662,7 @@ async def apply_upgrade(
     checked against the new definitions first — `422` on `body.params.<key>`, nothing applied.
     Returns the preview that was applied and the events to publish (`{"preview", "events"}`)."""
     from netmon.infra.bindings import upgrade as up
+    from netmon.links import thresholds
     from netmon.services.sensors import set_sensor_status
 
     try:
@@ -710,7 +712,11 @@ async def apply_upgrade(
             edited = prev is not None and any(
                 getattr(row, x) != stored_bound(prev, x) for x in BOUNDS
             )
-            if take_new_defaults or not edited:
+            # [1.11] a channel that follows the template always takes it; an override keeps
+            # the 1.10 rule (a bound the user never edited takes the new template value)
+            if thresholds.take_template(
+                bool(row.follow), edited=edited, take_new_defaults=take_new_defaults
+            ):
                 for x in BOUNDS:
                     setattr(row, x, stored_bound(c, x))  # [infra-S5] `bounds_from`: NULL
     b.template_version = int(template["version"])

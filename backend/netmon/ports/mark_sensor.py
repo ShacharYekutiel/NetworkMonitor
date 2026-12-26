@@ -256,6 +256,13 @@ async def apply(
             origin=f"{TEMPLATE_PREFIX}{c['template_id']}" if c["own"] else "auto",
         )
         session.add(created)
+        if c["own"]:  # [1.11] dual-write: the sensor belongs to the device's template link
+            from netmon.links.schema1 import attach as attach_link
+            from netmon.templates import registry
+
+            await attach_link(
+                session, device.id, registry.current().by_id.get(c["template_id"]), [created]
+            )
         await session.flush()
         await audit.record(
             session,

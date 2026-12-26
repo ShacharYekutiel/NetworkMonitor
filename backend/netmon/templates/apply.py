@@ -1015,6 +1015,10 @@ async def _apply_template(
             next_sort += 1
             session.add(s)
             new_sensors.append(s)
+        # [1.11] dual-write: the new sensors belong to the device's link of this template
+        from netmon.links.schema1 import attach as attach_link
+
+        await attach_link(session, device_id, template, new_sensors)
         renamed: list[int] = []
         for sensor_id, new_name, new_label in ctx.renames:
             row = await session.get(Sensor, sensor_id)
