@@ -240,7 +240,8 @@
       "sensors": "Sensors",
       "logs": "Logs",
       "timeline": "Timeline",
-      "config": "Configuration"
+      "config": "Configuration",
+      "templates": "Templates"
     },
     "sourceAddresses": "Additional source addresses",
     "sourceAddressesHint": "Other IPs this device sends traps/syslog from (one per line, up to 16).",
@@ -8061,6 +8062,139 @@
       "net_refused": "The server answered, but nothing accepts connections on this port: check that the service is running and listening, and that the port is right.",
       "net_timeout": "The server did not answer in time: check that it is up and that firewalls between NetworkMonitor and it allow this port.",
       "net_connect": "The server could not be reached: check the address, the network route and the firewalls between NetworkMonitor and it."
+    }
+  },
+  "links": {
+    "kind": {
+      "label": "Device kind",
+      "name": {
+        "router": "Router",
+        "switch": "Switch",
+        "access_point": "Access point",
+        "firewall": "Firewall",
+        "printer": "Printer",
+        "nas": "NAS",
+        "server": "Server",
+        "workstation": "Workstation",
+        "hypervisor": "Hypervisor",
+        "vm": "VM",
+        "storage": "Storage",
+        "bmc": "BMC",
+        "service": "Service",
+        "unknown": "Unknown"
+      },
+      "source": {
+        "discovery": "automatic",
+        "infra": "automatic, from the server type",
+        "manual": "chosen manually"
+      },
+      "detected": "Identification found: {{kind}}",
+      "neverDetected": "Not identified yet",
+      "change": "Change",
+      "auto": "Back to automatic",
+      "save": "Save kind",
+      "saved": "Device kind saved",
+      "hint": "The kind decides which templates and sensor types are offered first."
+    },
+    "tpl": {
+      "showAll": "Show all templates",
+      "recommended": "recommended",
+      "groupRecommended": "Recommended for this device",
+      "groupFits": "Fits this device",
+      "groupOther": "Other templates",
+      "schema": {
+        "1": "Device template",
+        "2": "Service template"
+      },
+      "why": "Why: {{reasons}}",
+      "whyCode": {
+        "best_match": "best match for this device",
+        "kind": "fits the device kind",
+        "vendor": "same vendor",
+        "vendor_oid": "the device's SNMP vendor id",
+        "system_description": "the device's system description",
+        "open_ports": "ports open on the device",
+        "snmp": "the device answers SNMP",
+        "generic": "a general template",
+        "any_kind": "for any kind of device"
+      },
+      "noneFit": "No template fits this device kind. Turn on \"Show all templates\" to choose another one.",
+      "alreadyLinked": "Already linked to this device",
+      "serviceNext": "A service template is linked with its parameters and a preview, in the next step.",
+      "continue": "Continue"
+    },
+    "tab": {
+      "standalone_one": "{{count}} sensor on this device is not from a template.",
+      "standalone_other": "{{count}} sensors on this device are not from a template.",
+      "hidden_one": "{{count}} service template link is hidden while its area is off.",
+      "hidden_other": "{{count}} service template links are hidden while their area is off.",
+      "none": "No template is linked to this device.",
+      "link": "Link a template",
+      "version": "Version {{version}}",
+      "newer": "Version {{version}} available",
+      "unavailable": "This template is no longer installed",
+      "state": {
+        "active": "Active",
+        "paused": "Paused"
+      },
+      "counts": "{{sensors}} sensors · {{linked}} follow the template · {{overridden}} changed",
+      "colSensor": "Sensor",
+      "colType": "Type",
+      "colStatus": "Status",
+      "colFrom": "From template",
+      "from": {
+        "linked": "From template",
+        "overridden": "Changed",
+        "not_linked": "Found by discovery"
+      },
+      "field": {
+        "name": "name",
+        "interval_s": "interval",
+        "config": "settings",
+        "impact": "impact"
+      },
+      "changedFields": "Changed here: {{fields}}",
+      "ownThresholds": "Own thresholds: {{channels}}",
+      "unlink": "Unlink",
+      "noSensors": "This link has no sensors."
+    },
+    "unlink": {
+      "title": "Unlink {{name}}",
+      "intro": "Choose what happens to the sensors of this template. Nothing changes until you confirm.",
+      "choice": {
+        "keep": "Keep the sensors as standalone sensors",
+        "pause": "Keep the sensors, paused",
+        "remove": "Delete the sensors"
+      },
+      "action": {
+        "standalone": "Kept, standalone",
+        "standalone_paused": "Kept, paused",
+        "delete": "Deleted"
+      },
+      "sensors": "What happens to each sensor",
+      "statusSensors": "Collection status sensors, also deleted",
+      "historyKept": "The measurements history is kept.",
+      "historyRetention": "The measurements stay until the history retention removes them.",
+      "syncOff": "Keep in sync for this template will be turned off.",
+      "devicesKept": "The devices this template created stay.",
+      "summary": "{{standalone}} kept · {{paused}} paused · {{deleted}} deleted",
+      "confirm": "Unlink",
+      "changed": "The template or its sensors changed since the preview. The preview was loaded again: check it and confirm again.",
+      "done": "Template unlinked",
+      "loading": "Loading the preview…"
+    },
+    "add": {
+      "groupFits": "Fits this device ({{kind}})",
+      "groupOther": "Other types",
+      "exists": "already on this device",
+      "instances": "From a service template",
+      "instancesHint": "Objects that the template's last check found on this device. Monitoring one creates its sensor now.",
+      "instanceSet": "List",
+      "noCandidates": "Nothing found yet.",
+      "monitor": "Monitor",
+      "monitored": "Monitored",
+      "missing": "not found at the last check",
+      "monitoredToast": "{{name}} is now monitored"
     }
   }
 }
