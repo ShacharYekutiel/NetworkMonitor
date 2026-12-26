@@ -384,7 +384,7 @@ export function FlowRequestsReplies({
                       <span className="font-medium">
                         {t('awsFlow.rr.red', {
                           req: formatCount(w.req_packets),
-                          rep: formatCount(w.rep_packets),
+                          rep: formatCount(w.answered_packets),
                           pct: w.pct,
                         })}
                       </span>

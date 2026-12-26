@@ -3912,6 +3912,16 @@
     "tokens": "{{n}} tokens",
     "stepDone": "{{rows}} rows · {{ms}} ms",
     "stepFailed": "failed: {{error}}",
+    "stepFailedGeneric": "failed",
+    "stepError": {
+      "feature_disabled": "this feature is turned off",
+      "not_found": "not found",
+      "invalid_arguments": "invalid request",
+      "timeout": "timed out",
+      "range_too_large": "range too large",
+      "unknown_tool": "not available",
+      "internal": "internal error"
+    },
     "truncated": "truncated",
     "cancelled": "Stopped. The partial answer was kept.",
     "showRunning": "Show the running answer",
@@ -3976,7 +3986,7 @@
     },
     "tool": {
       "export_table": "Preparing the file…",
-      "generic": "Running {{tool}}…",
+      "generic": "Working…",
       "search_devices": "Searching devices…",
       "get_device": "Reading the device…",
       "list_problems": "Listing alerts…",
@@ -4004,7 +4014,12 @@
       "search_knowledge": "Searching the Knowledge Base…",
       "flow_search": "Searching flows…",
       "flow_requests_replies": "Comparing requests and replies…",
-      "flow_filter_check": "Checking the flow filter…"
+      "flow_filter_check": "Checking the flow filter…",
+      "list_aws_connections": "Reading AWS connections…",
+      "list_cloud_resources": "Searching the AWS inventory…",
+      "list_cloud_changes": "Reading AWS inventory changes…",
+      "list_infra_objects": "Searching virtual machines and hosts…",
+      "get_infra_status": "Reading infrastructure monitoring status…"
     },
     "settings": {
       "section": {

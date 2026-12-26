@@ -17,7 +17,7 @@ import { stubViewport } from '../../../test/dash';
 import type { CredentialAccount } from '../../../api/credentialAccounts';
 import type { ConnectionProfile } from '../../../api/types';
 import { withAccount, withoutLoginErrors } from './accountLogin';
-import { accountFormErrors, CredentialAccountsCard } from './CredentialAccountsCard';
+import { AccountForm, accountFormErrors, CredentialAccountsCard } from './CredentialAccountsCard';
 
 const ACC: CredentialAccount = {
   id: 4,
@@ -337,6 +337,101 @@ describe('[idea-S9] Settings › Shared accounts', () => {
     >;
     expect('password' in body).toBe(false);
     expect(body.username).toBe('svc-netmon@example.test');
+  });
+
+  it('[1.10] typing the moment the edit opens keeps the loaded name / username (no late reset)', async () => {
+    const calls = mockFetch(
+      routes({}, (m, url) =>
+        m === 'PATCH' && url === '/api/credential-accounts/4'
+          ? { status: 200, body: ACC }
+          : undefined,
+      ),
+    );
+    wrap(<CredentialAccountsCard />);
+    const edit = await screen.findByRole('button', { name: 'Edit svc-netmon' });
+    // Script speed, outside act(): the click and the first keystrokes land before React runs any
+    // work it scheduled for later (a reset from loaded data would land after them).
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnv = g.IS_REACT_ACT_ENVIRONMENT;
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      // microtasks only (what runs between two input events of a browser), never a macrotask
+      const micro = async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      };
+      edit.click();
+      await micro();
+      const type = (testId: string, value: string) => {
+        const el = screen.getByTestId(testId) as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      // the loaded values are in the fields at once, and no secret is placed in the form
+      expect((screen.getByTestId('account-name') as HTMLInputElement).value).toBe('svc-netmon');
+      expect((screen.getByTestId('account-password') as HTMLInputElement).value).toBe('');
+      type('account-password', 'n3w-pass');
+      await micro();
+      type('account-name', 'svc-netmon-2');
+      await micro();
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      g.IS_REACT_ACT_ENVIRONMENT = actEnv;
+    }
+    expect((screen.getByTestId('account-name') as HTMLInputElement).value).toBe('svc-netmon-2');
+    expect((screen.getByTestId('account-username') as HTMLInputElement).value).toBe(
+      'svc-netmon@example.test',
+    );
+    expect((screen.getByTestId('account-password') as HTMLInputElement).value).toBe('n3w-pass');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(posted(calls, 'PATCH', '/api/credential-accounts/4')).toBeTruthy());
+    expect(posted(calls, 'PATCH', '/api/credential-accounts/4')).toMatchObject({
+      name: 'svc-netmon-2',
+      username: 'svc-netmon@example.test',
+      description: 'AD reader',
+      password: 'n3w-pass',
+    });
+  });
+
+  it('[1.10] account data arriving after the user typed fills only the fields not edited; never a password', async () => {
+    mockFetch(routes({}));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (account: CredentialAccount | null, open: boolean) => (
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter>
+            <AuthProvider>
+              <AccountForm open={open} account={account} onClose={() => {}} />
+            </AuthProvider>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    const view = render(tree(null, false));
+    const again = (account: CredentialAccount | null, open = true) =>
+      view.rerender(tree(account, open));
+    const val = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
+    again(ACC);
+    expect(val('account-name')).toBe('svc-netmon');
+    fireEvent.change(screen.getByTestId('account-name'), { target: { value: 'typed name' } });
+    fireEvent.change(screen.getByTestId('account-password'), { target: { value: 'typed-pw' } });
+    // the same account loaded again (a refetch) while open, even one carrying a secret
+    again({
+      ...ACC,
+      name: 'server name',
+      username: 'other@example.test',
+      password: 'leak' as never,
+    });
+    expect(val('account-name')).toBe('typed name');
+    expect(val('account-username')).toBe('other@example.test');
+    expect(val('account-password')).toBe('typed-pw');
+    expect(document.body.innerHTML).not.toContain('leak');
+    // closed and opened again: the loaded data, an empty password
+    again(ACC, false);
+    again({ ...ACC, password: 'leak' as never });
+    expect(val('account-name')).toBe('svc-netmon');
+    expect(val('account-username')).toBe('svc-netmon@example.test');
+    expect(val('account-password')).toBe('');
+    expect(document.body.innerHTML).not.toContain('leak');
   });
 
   it('he: the card and the picker in Hebrew', async () => {

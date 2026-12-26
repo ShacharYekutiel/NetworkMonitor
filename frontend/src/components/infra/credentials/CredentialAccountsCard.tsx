@@ -4,7 +4,7 @@
 // while an area whose profiles can use an account is ON (servers: WinRM; applications: LDAP,
 // PowerShell, SQL Server), or while accounts exist (never hidden then); otherwise = as before. The
 // intro names only the protocols of the areas that are ON (nothing of an OFF area shows).
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -36,6 +36,13 @@ import { useCredentialAccounts } from './accountLogin';
 
 type Form = { name: string; description: string; username: string; password: string };
 const EMPTY: Form = { name: '', description: '', username: '', password: '' };
+
+/** The form of an account as loaded; the password stays empty (it is never returned or shown). */
+function fromAccount(a: CredentialAccount | null): Form {
+  return a
+    ? { name: a.name, description: a.description, username: a.username ?? '', password: '' }
+    : EMPTY;
+}
 
 /** The form's problems: a name and a username always; a password for a new account. */
 export function accountFormErrors(f: Form, isNew: boolean): (keyof Form)[] {
@@ -72,7 +79,8 @@ function UsedBy({ uses }: { uses: AccountUse[] }) {
   );
 }
 
-function AccountForm({
+/** The add / edit dialog of a shared account (exported for its tests). */
+export function AccountForm({
   open,
   account,
   onClose,
@@ -84,22 +92,39 @@ function AccountForm({
   const ti = useInfraT();
   const qc = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState<Form>(EMPTY);
+  // [1.10] The form is filled from the account while the dialog opens (during render, so the
+  // first frame already holds it), never by a late effect: a reset that landed after the first
+  // keystrokes emptied the name and username. Data loaded again while open fills only the fields
+  // the user has not edited; the password is never filled (write-only).
+  const [state, setState] = useState<{
+    shown: { open: boolean; account: CredentialAccount | null };
+    form: Form;
+    edited: Partial<Record<keyof Form, true>>;
+  }>(() => ({ shown: { open, account }, form: fromAccount(account), edited: {} }));
   const [tried, setTried] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setForm(
-      account
-        ? {
-            name: account.name,
-            description: account.description,
-            username: account.username ?? '',
-            password: '',
-          }
-        : EMPTY,
-    );
-    setTried(false);
-  }, [open, account]);
+  if (state.shown.open !== open || state.shown.account !== account) {
+    const reopened = open && (!state.shown.open || state.shown.account?.id !== account?.id);
+    const loaded = fromAccount(account);
+    const keep = reopened ? {} : state.edited;
+    setState({
+      shown: { open, account },
+      form: {
+        name: keep.name ? state.form.name : loaded.name,
+        description: keep.description ? state.form.description : loaded.description,
+        username: keep.username ? state.form.username : loaded.username,
+        password: reopened ? '' : state.form.password,
+      },
+      edited: keep,
+    });
+    if (reopened) setTried(false);
+  }
+  const form = state.form;
+  const set = (k: keyof Form, v: string) =>
+    setState((st) => ({
+      ...st,
+      form: { ...st.form, [k]: v },
+      edited: { ...st.edited, [k]: true },
+    }));
   const errs = accountFormErrors(form, !account);
   const save = useMutation({
     mutationFn: () => {
@@ -141,7 +166,7 @@ function AccountForm({
             <Input
               value={form.name}
               maxLength={128}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onChange={(e) => set('name', e.target.value)}
               aria-invalid={bad('name')}
               data-testid="account-name"
             />
@@ -151,7 +176,7 @@ function AccountForm({
               value={form.description}
               maxLength={1000}
               rows={2}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              onChange={(e) => set('description', e.target.value)}
             />
           </Field>
           <Field
@@ -164,7 +189,7 @@ function AccountForm({
               dir="ltr"
               autoComplete="off"
               placeholder="netmon@example.test"
-              onChange={(e) => setForm({ ...form, username: e.target.value })}
+              onChange={(e) => set('username', e.target.value)}
               aria-invalid={bad('username')}
               data-testid="account-username"
             />
@@ -182,7 +207,7 @@ function AccountForm({
               dir="ltr"
               value={form.password}
               placeholder={account?.password_set ? ti('acct.savedHidden') : ''}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              onChange={(e) => set('password', e.target.value)}
               aria-invalid={bad('password')}
               data-testid="account-password"
             />
