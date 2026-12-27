@@ -470,9 +470,11 @@ test.describe('cmdlets on and collected', () => {
       const notPref = await orgSensor('databases_not_preferred');
       expect(notPref.status, notPref.status_message).toBe('warning');
       expect(notPref.status_message).toContain('DB-SE-02');
-      // DEFECT_STALE_BLOCK (reported, 1.11 stage D QA): after the cmdlets test (risk withdrawn while the account
-      // had more commands) the exact profile is checked read-only and the cmdlets collect again (QA-EXSE-02's queues
-      // above), yet the component_state / copy_status rollups keep "Collection blocked: … (5 rights beyond read)"
+      // DEFECT_STALE_BLOCK fixed (1.11 stage D QA): after the cmdlets test (risk withdrawn while the account had
+      // more commands) the exact profile is checked read-only; the job right after the check read the collection
+      // state `blocked` (written by the writer after the forced check-only job) and stopped every cmdlet sensor with
+      // "Collection blocked: … (5 rights beyond read)" until the next check interval. The gate now trusts the stored
+      // read-only report and runs the job (with a fresh check in its session), so the rollups collect again
       const maint = await orgSensor('servers_in_maintenance');
       expect(maint.status, maint.status_message).toBe('warning');
       expect(maint.status_message).toContain('QA-EXSE-02');

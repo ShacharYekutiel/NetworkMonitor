@@ -1567,8 +1567,8 @@ class InfraCollector:
         src = pstate.SOURCES[gk[1]]
         via = "AND b.via_binding_id IS NULL " if src.via else ""
         sql = (
-            "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
-            "FROM template_bindings b "
+            "SELECT s.risk_accepted_digest, s.privileges_excess, s.privilege_state, "
+            "s.privileges_digest, cs.state, cs.error FROM template_bindings b "
             f"JOIN {src.table} s ON s.binding_id = b.id "
             "LEFT JOIN infra_collection_state cs ON cs.device_id = b.device_id "
             "AND cs.source = :src "
@@ -1576,8 +1576,8 @@ class InfraCollector:
         )
         if src.key_column == "device_id":  # [infra-S3] S3-08: one row per server
             sql = (
-                "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
-                f"FROM {src.table} s "
+                "SELECT s.risk_accepted_digest, s.privileges_excess, s.privilege_state, "
+                f"s.privileges_digest, cs.state, cs.error FROM {src.table} s "
                 "LEFT JOIN infra_collection_state cs ON cs.device_id = s.device_id "
                 "AND cs.source = :src WHERE s.device_id = :d"
             )
@@ -1621,6 +1621,19 @@ class InfraCollector:
             facts["by_target"] = by_target
         if row is None or row.state != "blocked":
             return facts, None
+        # [1.11 stage D] DEFECT_STALE_BLOCK: the collection state is written by the writer,
+        # after the job; a check that found the account read only (the link's "Check now", or
+        # the forced check-only job whose `ok` is still queued) is in the source row at once.
+        # A `blocked` state the stored report no longer supports is stale: the job runs, with a
+        # fresh check in its session first (a pooled session may still hold the report of the
+        # blocked account), which blocks it again if the rights are beyond read (nothing weaker)
+        stored = {
+            "state": row.privilege_state,
+            "digest": row.privileges_digest,
+            "excess": row.privileges_excess or [],
+        }
+        if not pstate.blocking(stored, row.risk_accepted_digest, block):
+            return {**facts, "force": True}, None
         now = self.clock()
         if force or now >= self._privilege_due.get(key, 0.0):
             self._privilege_due[key] = now + interval

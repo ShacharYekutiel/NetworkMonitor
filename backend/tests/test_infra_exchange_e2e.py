@@ -884,7 +884,8 @@ async def test_option_b_block_ends_on_every_cmdlet_sensor(
     """[1.11 stage D] DEFECT_STALE_BLOCK: the account had rights beyond read (blocked) and the
     risk was withdrawn meanwhile; back to the exact read list, the risk accepted again and the
     account checked read only, every cmdlet-fed sensor — the rollups included — reads its
-    collected value again, never the old "Collection blocked" text."""
+    collected value again, never the old "Collection blocked" text — even when the job after the
+    check reads the `blocked` collection state the writer has not replaced yet."""
     from tests.test_infra_windows_e2e import sensors
 
     oid, bid = await _bound_org(rt, admin, lab, col, opt_in=True)
@@ -915,13 +916,39 @@ async def test_option_b_block_ends_on_every_cmdlet_sensor(
     await col.cycle(2)
     # the exact read list, the risk accepted again, checked read only
     await _cmdlets_risk(rt, admin, oid, True)
+    await col.c.idle()
     r = await admin.post(chk)
     assert r.status_code == 200, r.text
     assert r.json()["privileges"]["state"] == "read_only", r.text
     assert r.json()["privileges"]["blocking"] is False
+    # e2e i34 (real clock): the forced check-only job ran and its `ok` is still in the writer's
+    # queue when the next job starts ("Retry now" right after "Check now"), which reads the
+    # collection state `blocked`, not forced, its next check a whole interval away
+    from netmon.infra.collector.runtime import _privilege_key
+
+    key = _privilege_key(oid, "psrp")
+    col.c._privilege_force.discard(key)  # noqa: SLF001
+    col.c._privilege_due[key] = col.now[0] + 10**6  # noqa: SLF001
+    async with rt.sessionmaker() as s:
+        st = (
+            await s.execute(
+                text(
+                    "SELECT state FROM infra_collection_state WHERE device_id = :d "
+                    "AND source = 'psrp'"
+                ),
+                {"d": oid},
+            )
+        ).scalar_one()
+    assert st == "blocked"
     lab.stub.clear_log()
-    await col.cycle(3)
-    assert "Get-ServerComponentState" in _cmdlet_runs(lab)
+    col.c.run_device_soon(oid, "psrp")
+    await col.c.run_due()  # the same instant: no check interval passed
+    await col.c.idle()
+    await col.c.writer.flush()
+    await rt.drain()
+    # a fresh check in the session first (the pooled one held the blocked account's report)
+    assert [p["commands"][0]["name"] for p in lab.stub.pipelines()][0] == "Get-Command"
+    assert "Get-ServerComponentState" in _cmdlet_runs(lab), lab.stub.log()[-5:]
     sens = await sensors(rt, oid)
     msgs = {n: (sens[n].status, sens[n].status_message) for n in CMDLET_FED}
     assert not any("blocked" in m.lower() for _st, m in msgs.values()), msgs
