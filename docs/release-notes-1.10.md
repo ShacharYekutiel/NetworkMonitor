@@ -215,6 +215,9 @@ Detail: [api.md "[idea-S2] Find across the system"](api.md#idea-s2-find-across-t
   virtualization, the Windows server mark with servers, AWS with the AWS inventory.
 - **How it matches:** an IP address exactly; a name as a case-insensitive part of the name (at least 2 characters).
   A name that is not a MAC address searches the system; an IP address searches the port tables and the system.
+- **A device monitored by name** (its host is a DNS name) is found by IP through the address its ping check last
+  resolved that name to — no extra DNS lookups. So it needs a ping sensor and one ping check after the upgrade (or
+  after a host change); when an IP finds nothing, the page says so.
 - **Limits:** removed VMs, deleted AWS resources and ENIs by name are not listed (an ENI is found by its address);
   each part shows at most `infra_view_max_rows` results and says when it shows only the first ones.
 - With every infrastructure area and the AWS inventory OFF, *Find* is exactly as before (MAC / IP over the port
@@ -382,6 +385,16 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
 - Flow records: a background CSV export that finishes while you are on the Flows page now shows its finish message
   with *Download*; autocomplete names are never cut (the id and detail are); the record store's size is measured
   right after the first stored batch.
+- **From the run against a real AWS account:** AWS answers sent gzip-encoded are decoded (the page-size limit
+  applies to the decoded size too); requests vs replies counts a conversation logged at both ends once, and the red
+  window names the answered count; the *Discover flow logs* dialog shows long bucket names readably with *Use* in view.
+- **The assistant:** every placeholder form in an answer shows the real address again; a flow scope whose switch is
+  OFF is not offered; flow answers say how far back the records go, naming the earliest record actually stored;
+  "what changed on this server" states the collection status (collecting, stale, failing, not collected); tool steps
+  show a readable label, never the raw tool id.
+- **Find and the server page:** an IP finds a device monitored by name (above); the top-bar search finds a device by
+  name; the Windows server's event-log tab is named *Windows event log*. A shared account being edited keeps what you
+  typed right after opening it. A template sync the device did not answer is a failed sync, not "0 added, 0 gone".
 
 ## Upgrade notes — what moves, no action needed
 <a id="upgrade-notes"></a>
@@ -536,10 +549,13 @@ never deletes configuration silently: each step below is refused while it would 
 
 ## Known issues
 
-- **Not yet fully tested against a real AWS account:** the AWS connections, VPC Flow Logs and the AWS inventory were
-  verified against an AWS simulation that checks request signing. A first run against a real account stopped at a
-  TLS-inspecting proxy (fixed by adding the corporate root CA). Run *Test* on the connection, the flow-log source and
-  the inventory account after the upgrade before relying on them.
+- **Tested against a real AWS account, in part:** on 26–27 December the release ran against a real AWS account in
+  one region (eu-north-1): VPC Flow Logs search, requests vs replies, internet exposure, the AWS inventory and cloud
+  map, and the assistant through Amazon Bedrock. The findings of those runs are fixed in this release (see *Fixes found
+  during the release*). Not yet run against a real account: IAM Roles Anywhere, a CloudWatch Logs flow-log source, and
+  more than one AWS account; those were verified against an AWS simulation that checks request signing. Behind a
+  TLS-inspecting proxy, add the corporate root CA to `deploy/certs`. Run *Test* on the connection, the flow-log source
+  and the inventory account after the upgrade.
 - **Lenovo ENOS driver:** verified against a simulation only, not yet against a real switch.
 
 ---
@@ -556,8 +572,10 @@ CloudWatch, עם **חיפוש** ברשומות, בקשות מול תשובות �
 כשמסד הנתונים מחזיק נעילה (הגנה פעילה כברירת מחדל). לתחומי התשתית: חיפוש בכל המערכת, דף בריאות החיבורים, סנכרון
 תבניות להתקן וחשבונות התחברות משותפים. כפתורי עזרה (i) ליד השדות בכל הטפסים, תמיד דלוקים. גיבוי קונפיג למתגי
 Lenovo ENOS (לא אומת מול מתג אמיתי).
-המערכת רק קוראת מ-AWS ולעולם לא משנה בו דבר. היכולות של AWS נבדקו מול סימולציה, ועדיין לא עד הסוף מול חשבון אמיתי;
-מאחורי פרוקסי שבודק HTTPS יש להוסיף את תעודת ה-CA הארגונית ל-`deploy/certs`.
+המערכת רק קוראת מ-AWS ולעולם לא משנה בו דבר. ב-26 וב-27 בדצמבר הגרסה נבדקה מול חשבון AWS אמיתי
+באזור אחד (eu-north-1): חיפוש ביומני הזרימה, בקשות מול תשובות, חשיפה לאינטרנט, מלאי AWS ומפת הענן, והעוזר דרך Amazon
+Bedrock, והממצאים תוקנו בגרסה. עדיין לא נבדקו מול חשבון אמיתי: IAM Roles Anywhere, מקור יומני זרימה מ-CloudWatch Logs,
+ויותר מחשבון AWS אחד (אלה נבדקו מול סימולציה). מאחורי פרוקסי שבודק HTTPS יש להוסיף את תעודת ה-CA הארגונית ל-`deploy/certs`.
 כולל את תיקוני 1.9.1, ובנוסף: הודעת סיום לא מופיעה יותר מעל החלון שלה, וקובץ ייצוא מציג מתי יפוג.
 שבע מיגרציות למסד הנתונים (0043 עד 0049; מ-0046 עד 0049 הן רק מוסיפות); גיבוי נלקח אוטומטית לפני הפריסה.
 
@@ -674,6 +692,9 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   כל חלק תלוי בתכונה שלו: מכונות וירטואליות ושרתי ESXi עם וירטואליזציה, סימון שרת Windows עם שרתים, AWS עם מלאי AWS.
 - **איך הוא מתאים:** כתובת IP — התאמה מדויקת; שם — חלק מהשם, בלי הבדל בין אותיות גדולות לקטנות (2 תווים לפחות). שם
   שאינו כתובת MAC מחפש במערכת; כתובת IP מחפשת גם בטבלאות הפורטים וגם במערכת.
+- **התקן שמנוטר לפי שם** (הכתובת שלו היא שם DNS) נמצא לפי IP דרך הכתובת שבדיקת ה-ping שלו פתרה בפעם האחרונה, בלי
+  שאילתות DNS נוספות. לכן צריך לו חיישן ping ובדיקת ping אחת אחרי השדרוג (או אחרי שינוי הכתובת); כש-IP לא מוצא דבר,
+  הדף מסביר זאת.
 - **מגבלות:** מכונות וירטואליות שהוסרו, משאבי AWS שנמחקו, ו-ENI לפי שם אינם מוצגים (ENI נמצא לפי הכתובת שלו); כל חלק
   מציג עד `infra_view_max_rows` תוצאות ואומר כשהוא מציג רק את הראשונות.
 - כשכל תחומי התשתית ומלאי AWS כבויים, דף *חיפוש* בדיוק כמו קודם (MAC / IP בטבלאות הפורטים). בלי מיגרציה.
@@ -802,6 +823,15 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
 - **כרטיס החשבונות המשותפים** מוצג רק כשתחום שיכול להשתמש בו (שרתים או יישומים) פעיל, או כשקיימים חשבונות.
 - רשומות תעבורה: ייצוא CSV ברקע שמסתיים כשנמצאים בדף התעבורה מציג את הודעת הסיום עם *הורדה*; שמות בהשלמה האוטומטית
   לא נחתכים; גודל מאגר הרשומות נמדד מיד אחרי השמירה הראשונה.
+- **מהבדיקה מול חשבון AWS אמיתי:** תשובות AWS שנשלחות מכווצות ב-gzip מפוענחות (מגבלת גודל הדף חלה גם על הגודל
+  המפוענח); בקשות מול תשובות סופרות פעם אחת שיחה שנרשמה בשני הקצוות, והחלון האדום מציג את מספר הבקשות שנענו; בחלון
+  *איתור יומני זרימה* שם דלי ארוך קריא והכפתור *שימוש* נראה.
+- **העוזר:** כל צורה של כתובת מוסתרת בתשובה מוצגת שוב ככתובת האמיתית; היקף תעבורה שהמתג שלו כבוי לא מוצע; תשובות
+  על תעבורה אומרות מאיזה זמן יש רשומות, לפי הרשומה המוקדמת ביותר שנשמרה; "מה השתנה בשרת" מציין את מצב האיסוף (נאסף,
+  לא עדכני, נכשל, לא נאסף); שלבי הכלים מוצגים בשם קריא ולא במזהה הפנימי.
+- **חיפוש ודף השרת:** IP מוצא התקן שמנוטר לפי שם (למעלה); החיפוש בסרגל העליון מוצא התקן לפי שם; הלשונית של יומן
+  האירועים בשרת Windows נקראת *יומן אירועי Windows*. חשבון משותף בעריכה שומר את מה שהוקלד מיד אחרי הפתיחה. סנכרון
+  תבנית שההתקן לא ענה לו הוא סנכרון שנכשל, ולא "0 נוספו, 0 נעלמו".
 
 ## הערות שדרוג
 

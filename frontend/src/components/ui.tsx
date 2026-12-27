@@ -408,7 +408,8 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  wide?: boolean;
+  /** 760px; `'xl'` 1080px for dialogs holding a wide table (both capped by the viewport) */
+  wide?: boolean | 'xl';
   /** [2b-2] a click on the backdrop closes the dialog (read-only dialogs; forms keep their data) */
   closeOnBackdrop?: boolean;
   testId?: string;
@@ -517,7 +518,7 @@ export function Modal({
                 // bottom padding): the body scrolls, header and footer stay visible
                 'flex max-h-[calc(100dvh-8vh-1.5rem)] flex-col',
                 'motion-safe:animate-[nm-pop-in_.45s_cubic-bezier(.32,.72,0,1)]',
-                wide ? 'max-w-[760px]' : 'max-w-[560px]',
+                wide === 'xl' ? 'max-w-[1080px]' : wide ? 'max-w-[760px]' : 'max-w-[560px]',
               ),
         )}
       >

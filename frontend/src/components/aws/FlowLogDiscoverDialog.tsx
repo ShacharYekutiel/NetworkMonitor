@@ -1,7 +1,7 @@
 // [1.10.0] *Discover flow logs* (architecture § 15.2.15): connection + access + region → a live
 // DescribeFlowLogs (`POST /api/aws/flowlogs/discover`); unsupported rows greyed with the reason;
 // *Use* opens the source form prefilled.
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints4, qk4 } from '../../api/endpoints4';
@@ -9,7 +9,34 @@ import { endpointsFlowLogs } from '../../api/endpointsFlowLogs';
 import type { FlowLogDestination, FlowLogDiscovered, FlowLogSourceIn } from '../../api/types';
 import { accessErrors, isRegion, normalizeAccess } from '../../lib/aws';
 import { Button, ErrorBox, Field, Input, Modal, Notice, Select, Table, cx, td, th } from '../ui';
+import { CELL_PINNED_END } from '../kitTable';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
+
+/**
+ * The destination column (owner AWS retest, 1.10): an S3 bucket / ARN must never be squeezed to a
+ * couple of letters per line. The column keeps a minimum width, long values wrap to a few lines at
+ * their natural separators first (a <wbr> after each `/` `:` `.` `_`) and only then anywhere, as a
+ * last resort; the full value is always in the title.
+ * NET-255: with that column the table no longer fit the 760px dialog and pushed status and *Use*
+ * out of view. The dialog is now the 1080px one (capped by the viewport), the destination is capped
+ * at 18rem so it wraps instead of widening the table, and the action column is pinned (sticky,
+ * opaque) at the inline-end edge, so *Use* stays visible when the table does scroll (e.g. 400px).
+ */
+const DEST_CELL = 'min-w-[13rem] max-w-[18rem]';
+const DEST_VALUE = 'block font-mono text-[11px] [overflow-wrap:anywhere]';
+
+function breakAtSeparators(value: string) {
+  return value
+    .replace(/([/:._])/g, '$1\n')
+    .split('\n')
+    .filter((part) => part !== '')
+    .map((part, i) => (
+      <Fragment key={i}>
+        {i > 0 && <wbr />}
+        {part}
+      </Fragment>
+    ));
+}
 
 export function FlowLogDiscoverDialog({
   sourceNames,
@@ -65,7 +92,7 @@ export function FlowLogDiscoverDialog({
   return (
     <Modal
       open
-      wide
+      wide="xl"
       title={t('awsFlow.discover.title')}
       onClose={onClose}
       testId="flowlog-discover"
@@ -139,10 +166,10 @@ export function FlowLogDiscoverDialog({
               <tr>
                 <th className={th}>{t('awsFlow.discover.col.flowLog')}</th>
                 <th className={th}>{t('awsFlow.discover.col.resource')}</th>
-                <th className={th}>{t('awsFlow.discover.col.destination')}</th>
+                <th className={cx(th, DEST_CELL)}>{t('awsFlow.discover.col.destination')}</th>
                 <th className={th}>{t('awsFlow.discover.col.format')}</th>
                 <th className={th}>{t('awsFlow.discover.col.status')}</th>
-                <th className={th} />
+                <th className={cx(th, CELL_PINNED_END)} />
               </tr>
             </thead>
             <tbody>
@@ -154,22 +181,22 @@ export function FlowLogDiscoverDialog({
                   className={cx(!x.supported && 'text-ink-subtle')}
                 >
                   <td className={td}>
-                    <bdi dir="ltr" className="font-mono text-xs">
+                    <bdi dir="ltr" className="whitespace-nowrap font-mono text-xs">
                       {x.flow_log_id}
                     </bdi>
                   </td>
                   <td className={td}>
-                    <bdi dir="ltr" className="block font-mono text-xs">
+                    <bdi dir="ltr" className="block whitespace-nowrap font-mono text-xs">
                       {x.resource_id}
                     </bdi>
                     <span className="text-xs">{t(`awsFlow.level.${x.level}`)}</span>
                   </td>
-                  <td className={cx(td, 'max-w-[16rem]')}>
+                  <td className={cx(td, DEST_CELL)} data-testid="discover-destination">
                     <span className="block text-xs">
                       {t(`awsFlow.destination.${x.destination_type}`)}
                     </span>
-                    <bdi dir="ltr" className="block break-all font-mono text-[11px]">
-                      {x.destination}
+                    <bdi dir="ltr" className={DEST_VALUE} title={x.destination}>
+                      {breakAtSeparators(x.destination)}
                     </bdi>
                   </td>
                   <td className={cx(td, 'max-w-[14rem]')}>
@@ -191,13 +218,16 @@ export function FlowLogDiscoverDialog({
                       </span>
                     )}
                   </td>
-                  <td className={cx(td, 'text-end')}>
+                  <td className={cx(td, CELL_PINNED_END)} data-testid="discover-action">
                     {x.supported ? (
                       <Button size="sm" onClick={() => use(x)} data-testid="discover-use">
                         {t('awsFlow.discover.use')}
                       </Button>
                     ) : (
-                      <span className="text-xs" data-testid="unsupported-reason">
+                      <span
+                        className="inline-block max-w-[10rem] whitespace-normal text-xs"
+                        data-testid="unsupported-reason"
+                      >
                         {t(`awsFlow.discover.reason.${x.reason ?? 'other'}`)}
                       </span>
                     )}

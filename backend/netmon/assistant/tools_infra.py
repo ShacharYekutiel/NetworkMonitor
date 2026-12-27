@@ -299,6 +299,116 @@ class InfraStatusArgs(Args):
     since: str | None = Field(default=None, max_length=40)
 
 
+# [1.10 NET-252] the explicit collection status of an infra device: "what changed on server X"
+# gave sensor states but never said whether the server is still being collected. A source whose
+# last success is older than STALE_FACTOR x its shortest sensor interval (at least STALE_MIN_S;
+# DEFAULT_INTERVAL_S without a sensor: a facts-only query runs hourly) is stale.
+STALE_FACTOR = 3
+STALE_MIN_S = 600
+DEFAULT_INTERVAL_S = 3600
+_RANK = {"failing": 3, "stale": 2, "not_collected": 1, "collecting": 0}
+
+
+def _source_status(
+    source: str,
+    row: Any,
+    interval_s: int,
+    paused: bool,
+    now: datetime,
+) -> dict[str, Any]:
+    """One source's `{source, status, reason, since, last_success_at, stale_after_s}`; codes and
+    times only (never the collector's error text)."""
+    last = iso(row.last_success_at) if row is not None else None
+    out: dict[str, Any] = {
+        "source": source,
+        "status": "collecting",
+        "reason": None,
+        "since": None,
+        "last_success_at": last,
+        "stale_after_s": max(STALE_MIN_S, STALE_FACTOR * interval_s),
+    }
+    if paused:
+        out.update(status="not_collected", reason="paused")
+    elif row is None:
+        out.update(status="not_collected", reason="not_collected_yet")
+    elif row.state == "disabled":
+        out.update(status="not_collected", reason="disabled")
+    elif row.state == "blocked":
+        out.update(status="not_collected", reason=row.error_class or "blocked")
+    elif row.state in ("failed", "backoff"):
+        out.update(status="failing", reason=row.error_class or "unknown", since=last)
+        if row.state == "backoff" and row.backoff_until is not None and row.backoff_until > now:
+            out["paused_until"] = iso(row.backoff_until)
+    elif row.last_success_at is None or (
+        (now - row.last_success_at).total_seconds() > out["stale_after_s"]
+    ):
+        out.update(status="stale", since=last)
+    return out
+
+
+def _status_text(s: dict[str, Any]) -> str:
+    st, src = s["status"], s["source"]
+    if st == "collecting":
+        return f"{src} collecting (last success {s['last_success_at']})"
+    if st == "stale":
+        return f"{src} stale since {s['since'] or 'never (no success yet)'}"
+    if st == "failing":
+        text_ = f"{src} failing ({s['reason']}; last success {s['since'] or 'never'}"
+        if s.get("paused_until"):
+            text_ += f"; retry paused until {s['paused_until']}"
+        return text_ + ")"
+    return f"{src} not collected ({s['reason']})"
+
+
+async def collection_status(
+    ctx: ToolCtx, device_id: int, bindings: list[Any], states: list[Any]
+) -> dict[str, Any] | None:
+    """`{status, line, sources}`: collecting / stale since T / failing (reason code) / not
+    collected, per source and overall (the worst), for the model to state; None for a device
+    without bindings and collection state."""
+    if not bindings and not states:
+        return None
+    ivals = {
+        int(r.b): int(r.i)
+        for r in (
+            await ctx.session.execute(
+                text(
+                    "SELECT config->>'binding_id' AS b, min(interval_s) AS i FROM sensors "
+                    "WHERE device_id = :d AND enabled AND jsonb_typeof(config->'binding_id') "
+                    "= 'number' GROUP BY 1"
+                ),
+                {"d": device_id},
+            )
+        ).all()
+    }
+    by_source: dict[str, list[Any]] = {}
+    for b in bindings:
+        for src in b.sources or []:
+            by_source.setdefault(src, []).append(b)
+    rows = {s.source: s for s in states}
+    out = []
+    for src in sorted({*rows, *by_source}):
+        bs = by_source.get(src, [])
+        known = [ivals[b.id] for b in bs if b.id in ivals]
+        paused = bool(bs) and all(b.state == "paused" for b in bs)
+        interval = min(known) if known else DEFAULT_INTERVAL_S
+        out.append(_source_status(src, rows.get(src), interval, paused, ctx.now))
+    if not out:  # bindings whose snapshot names no source, nothing collected yet
+        out.append(
+            {
+                "source": "all",
+                "status": "not_collected",
+                "reason": "not_collected_yet",
+                "since": None,
+                "last_success_at": None,
+                "stale_after_s": None,
+            }
+        )
+    worst = max(out, key=lambda x: _RANK[x["status"]])["status"]
+    line = "Collection status: " + "; ".join(_status_text(x) for x in out) + "."
+    return {"status": worst, "line": line, "sources": out}
+
+
 async def infra_summary(ctx: ToolCtx, device_id: int, since: datetime) -> dict[str, Any]:
     """The templates applied to a device (changed since `since`?), its collection state per
     source and, for a Windows server, its OS and privilege check (`get_infra_status`, and
@@ -306,7 +416,11 @@ async def infra_summary(ctx: ToolCtx, device_id: int, since: datetime) -> dict[s
     bindings = (
         await ctx.session.execute(
             text(
-                "SELECT id, template_id, template_version, state, created_at, updated_at "
+                "SELECT id, template_id, template_version, state, created_at, updated_at, "
+                # [1.10 NET-252] the collector sources its queries use (resolve.sources)
+                "ARRAY(SELECT DISTINCT q->>'source' FROM jsonb_array_elements(CASE WHEN "
+                "jsonb_typeof(resolved->'queries') = 'array' THEN resolved->'queries' ELSE "
+                "'[]'::jsonb END) q WHERE q->>'source' IS NOT NULL) AS sources "
                 "FROM template_bindings WHERE device_id = :d AND schema = 2 ORDER BY id"
             ),
             {"d": device_id},
@@ -365,6 +479,7 @@ async def infra_summary(ctx: ToolCtx, device_id: int, since: datetime) -> dict[s
             if win is not None
             else None
         ),  # fmt: skip
+        "collection_status": await collection_status(ctx, device_id, list(bindings), list(states)),
     }
 
 
@@ -378,7 +493,8 @@ async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
         "device": {"id": dev.id, "name": cap(dev.name)},
         "since": iso(since),
         **summary,
-        "note": "Status changes and alerts in the period: get_timeline / list_events.",
+        "note": "Status changes and alerts in the period: get_timeline / list_events. State "
+        "the collection status (collection_status.line) in the answer.",
     }
     return ToolOutput(data, len(summary["bindings"]) + len(summary["collection"]))
 

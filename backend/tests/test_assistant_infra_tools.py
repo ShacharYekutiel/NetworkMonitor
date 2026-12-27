@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import text
 
 from netmon.assistant import tools
+from netmon.assistant.tools import iso
 from tests.conftest import make_device, requires_db
 from tests.test_3b_tools import ALL_ON, call, gate
 
@@ -291,6 +292,120 @@ async def test_timeline_of_an_infra_device_carries_templates_and_collection(
     off = {k: v for k, v in ON.items() if not k.startswith("infra_")}
     res = await call(rt, "get_timeline", args, g=gate(**off))
     assert res.ok and set(res.envelope["data"]) == {"device_ref", "since", "until", "items"}
+
+
+async def _bind(s: Any, device_id: int, template: str, sources: list[str], paused: bool) -> int:
+    snap = {"queries": [{"id": f"q{i}", "source": src} for i, src in enumerate(sources)]}
+    return int(
+        (
+            await s.execute(
+                text(
+                    "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                    "template_source, instance_key, resolved, resolved_digest, state) VALUES "
+                    "(:d, :t, 1, 'builtin', :t, CAST(:r AS jsonb), repeat('d', 64), :st) "
+                    "RETURNING id"
+                ),
+                {
+                    "d": device_id,
+                    "t": template,
+                    "r": json.dumps(snap),
+                    "st": "paused" if paused else "active",
+                },
+            )
+        ).scalar_one()
+    )
+
+
+async def _state(s: Any, device_id: int, source: str, state: str, last_ok: Any, **kw: Any) -> None:
+    await s.execute(
+        text(
+            "INSERT INTO infra_collection_state (device_id, source, state, last_attempt_at, "
+            "last_success_at, error_class, error, auth_failures, backoff_until) VALUES (:d, :s, "
+            ":st, :t, :ok, :cls, :err, 0, :bo)"
+        ),
+        {
+            "d": device_id,
+            "s": source,
+            "st": state,
+            "t": kw.get("attempt", last_ok),
+            "ok": last_ok,
+            "cls": kw.get("cls"),
+            "err": kw.get("err"),
+            "bo": kw.get("backoff"),
+        },
+    )
+
+
+async def test_timeline_states_the_collection_status(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.10 NET-252] "what changed on server X": the timeline says explicitly whether the server
+    is collected: collecting / stale since T / failing with the reason code / not collected
+    (paused, not yet), per source and overall; never the collector's error text."""
+    from netmon.models import Sensor
+
+    now = rt.clock.now()
+    srv = await make_device(admin, name="app-srv", host="app-srv.example.test")
+    old = await make_device(admin, name="old-srv", host="old-srv.example.test")
+    new = await make_device(admin, name="new-srv", host="new-srv.example.test")
+    secret = "password=hunter2 rejected"
+    async with rt.sessionmaker() as s:
+        b1 = await _bind(s, srv["id"], "windows_server", ["winrm"], False)
+        await _bind(s, srv["id"], "sql_server", ["db"], False)
+        await _bind(s, srv["id"], "iis", ["http_api"], True)  # paused
+        b_old = await _bind(s, old["id"], "windows_server", ["winrm"], False)
+        await _bind(s, new["id"], "windows_server", ["winrm"], False)
+        for dev, b in ((srv["id"], b1), (old["id"], b_old)):
+            s.add(
+                Sensor(
+                    device_id=dev, name="CPU", type="ping", config={"binding_id": b}, interval_s=60
+                )
+            )
+        await _state(s, srv["id"], "winrm", "ok", now - timedelta(minutes=2))
+        await _state(
+            s,
+            srv["id"],
+            "db",
+            "backoff",
+            now - timedelta(hours=3),
+            cls="auth_failed",
+            err=secret,
+            backoff=now + timedelta(minutes=30),
+        )
+        await _state(s, srv["id"], "http_api", "ok", now - timedelta(days=2))
+        # last success 11 minutes ago, sensors every 60 s: stale (after max(3 x 60 s, 10 min))
+        await _state(s, old["id"], "winrm", "ok", now - timedelta(minutes=11), attempt=now)
+        await s.commit()
+    since = (now - timedelta(days=1)).isoformat()
+
+    async def status(device_id: int) -> dict[str, Any]:
+        res = await call(rt, "get_timeline", {"device_id": device_id, "since": since}, g=gate(**ON))
+        assert res.ok, res.envelope
+        assert secret not in json.dumps(res.envelope["data"]["infra"]["collection_status"])
+        assert "collection_status.line" in res.envelope["data"]["infra"]["note"]
+        return res.envelope["data"]["infra"]["collection_status"]
+
+    cs = await status(srv["id"])
+    by = {x["source"]: x for x in cs["sources"]}
+    assert cs["status"] == "failing"
+    assert by["winrm"]["status"] == "collecting" and by["winrm"]["stale_after_s"] == 600
+    assert (by["db"]["status"], by["db"]["reason"]) == ("failing", "auth_failed")
+    assert by["db"]["since"] == iso(now - timedelta(hours=3))
+    assert by["db"]["paused_until"] == iso(now + timedelta(minutes=30))
+    assert (by["http_api"]["status"], by["http_api"]["reason"]) == ("not_collected", "paused")
+    assert cs["line"].startswith("Collection status: ")
+    assert "db failing (auth_failed; last success " in cs["line"]
+    assert "http_api not collected (paused)" in cs["line"]
+    assert "winrm collecting (last success " in cs["line"]
+    cs = await status(old["id"])
+    assert cs["status"] == "stale"
+    assert cs["line"] == (
+        f"Collection status: winrm stale since {iso(now - timedelta(minutes=11))}."
+    )
+    cs = await status(new["id"])  # bound, never collected
+    assert cs["status"] == "not_collected"
+    assert cs["line"] == "Collection status: winrm not collected (not_collected_yet)."
+    # get_infra_status carries the same
+    st = await call(rt, "get_infra_status", {"device_id": old["id"], "since": since}, g=gate(**ON))
+    assert st.envelope["data"]["collection_status"]["status"] == "stale"
 
 
 async def test_limits_are_settings_defaults_unchanged_changed_value_applies(
