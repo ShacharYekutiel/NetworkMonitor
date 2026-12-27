@@ -2039,6 +2039,47 @@ These rules cover the 2b-1 HPE names (`Fan Sensor`, `Power Supply Sensor`, `Over
   `HTTPS_PROXY`), which downloads `oui.csv`, writes the file and prints the entry count. **No runtime
   download.**
 
+## [1.10 fix] Port settings follow a renumbered port
+
+A device can renumber its interfaces (a stack member or module added, a reboot, a stack re-election): the
+ifIndex that keyed what the user set on a port then belongs to another port. The **port inventory run** is
+the one place that re-points (`netmon.ports.renumber`, called from `netmon.ports.runner` in the run's one
+transaction, the device row locked `FOR UPDATE` as before). It compares the previous snapshot (`switch_ports`:
+ifIndex → `name`, i.e. ifName, else ifDescr) with the fresh ifTable / ifXTable walk (ifIndex → ifName,
+ifDescr), with the rule of the interface sensors (§ `snmp_interface`, "follows its port by name"):
+
+- a port **stays** at its ifIndex when it has no name, or the interface now at that ifIndex answers its name
+  (ifName or ifDescr);
+- otherwise it **moved** to the one interface that answers the name (ifName first, then ifDescr), when exactly
+  one does and no other port of the previous snapshot had the same name;
+- a name no interface (or several) answers: today's behaviour (the ifIndex). Nothing moves onto an ifIndex
+  whose own port stays there by name, nor onto one two names resolve to.
+- No re-pointing when the ifXTable read failed in that run (the snapshot keeps the previous names by ifIndex;
+  the next complete run re-points).
+
+The full mapping (old → new ifIndex) is computed first and applied once, so ports that swap indexes or form a
+cycle move once each. Re-pointed in that transaction:
+
+| Data | How |
+|---|---|
+| `port_kind_overrides`, `port_importance_overrides` | the moved ports' rows are taken out, then written at the new ifIndex (a row already at that ifIndex belonged to a port no interface answers any more: the moved port's row replaces it) |
+| `topology_links` | `a_if_index` / `b_if_index` of the device's ends (manual links too; `a_port` / `b_port` already hold the name). A topology refresh would re-derive discovered links only, and only at its next run |
+| `event_conditions` | the `flap` condition (`key` = ifIndex) of the device's `port_flap` sensor and the ifIndex-keyed Link-down conditions (rules with `key_varbind_oid` = ifIndex) of its `trap` sensor: `key` becomes the new ifIndex |
+| `port_flap_episodes` | rows of the old ifIndex recorded under the port's name (`port_name`) get the new ifIndex, so the reports keep its flapping history together; rows of another name at that ifIndex stay |
+| previous snapshot (in memory) | counter deltas and oper up/down transitions (flapping input, `port_change` events) compare each port with its own previous row; an ifIndex a port left has no previous row that run |
+| flapping tracker (in memory, after commit) | the counted transitions, the flapping state, the alert suppression and the open episode follow the port |
+
+`interface_sensors` (the port list's linked sensor), the sensor of a topology link end (`GET /api/topology`,
+`/api/topology/links`), the importance mark's sensor lookup (`netmon.ports.mark_sensor`) and template apply (idempotency key, `remove_unselected_interfaces`) resolve an
+`snmp_interface` sensor to the port it follows by name (`services.if_identity`, against the stored inventory or
+the apply's own walk), so they are right before the sensor's next poll re-points `config.if_index`.
+
+The run logs one INFO line per device with the moved ports. Running again with the same answer moves nothing.
+No schema change: the name comes from the previous snapshot. Limits: a port missing from a snapshot (its
+`switch_ports` row deleted, e.g. a stack member down for a run) and back under a new ifIndex has no previous
+name, so what is stored on it stays at its old ifIndex (today's behaviour); a device without a port inventory
+run re-points nothing (its manual topology links keep their ifIndex).
+
 ## [2b-2] New sensor type `snmp_walk_count`
 Counts the rows of one table column, and the rows whose integer value is in a set (e.g. "APs up", "VPN tunnels
 up", "Wi-Fi clients"). `requires_snmp: true`.
@@ -4496,8 +4537,9 @@ bundled listing.
 | updated_at | timestamptz | NOT NULL DEFAULT now() |
 | updated_by | integer | NULL — user id (no FK, like `audit_log.actor_user_id`) |
 
-Written only by `PUT /api/devices/{id}/ports/{if_index}/connected-kind` (`kind: null` deletes the row). Not tied to
-`switch_ports` rows, so a port that is briefly missing from a snapshot keeps its label.
+Written by `PUT /api/devices/{id}/ports/{if_index}/connected-kind` (`kind: null` deletes the row). Not tied to
+`switch_ports` rows, so a port that is briefly missing from a snapshot keeps its label. **[1.10 fix]** When the
+device renumbers its interfaces the row follows its port by name (§ "Port settings follow a renumbered port").
 
 ## [premium] `topology_neighbors.capabilities`
 `text[] NULL` — the system capabilities of an unmanaged LLDP / CDP neighbour, normalised names: LLDP
@@ -5148,6 +5190,9 @@ shows a notice to clear `critical_sensor`. A fresh install uses the code default
 | important | boolean NOT NULL | true = always important, false = never |
 | updated_at | timestamptz NOT NULL DEFAULT now() | |
 | updated_by | integer NULL | user id (no FK, as `port_kind_overrides`) |
+
+**[1.10 fix]** When the device renumbers its interfaces the row follows its port by name (§ "Port settings
+follow a renumbered port").
 
 ## [if-noise] Settings keys
 | Key | Type | Default | Limits / meaning |

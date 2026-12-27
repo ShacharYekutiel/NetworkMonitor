@@ -3121,6 +3121,9 @@ Old → new values (for clients still on the 2b-2 names): `"none"` → `null`; `
 | `PUT /api/devices/{id}/ports/{if_index}/connected-kind` | admin | `{"kind": ConnectedKind \| null}` (`null` clears the choice) | `200 Port` (the port as the list shows it, with the new kind); `404 not_found` (device, or a port not in the snapshot); `422 validation_error` (`kind` missing or not a `ConnectedKind`) |
 
 - Stored in `port_kind_overrides` (survives every refresh; deleted with the device). Never sent to the device.
+  **[1.10 fix]** When the device renumbers its interfaces, the next port inventory run moves the choice with its
+  port by name (as the interface sensors; data-model § "Port settings follow a renumbered port"), so the
+  `if_index` of later requests is the port's new one.
 - Audited (`switch_port.update`, entity `switch_port` / id = `if_index` / name `"<device> <port>"`, `device_id`
   set, `changes: {"connected_kind": [old, new]}`) when the value changes.
 - A change broadcasts `ports.updated` (`{"device_id": 3, "ok": true, "collected_at": <the port's>,
@@ -4138,7 +4141,11 @@ description pattern matches) and `"marked"` (the user marked it important); it l
 is always important, `false` never (also not for link-down / flapping alerts, whatever the criteria), `null` back
 to the criteria. Stored in `port_importance_overrides`, never sent to the device. Returns the `Port`; `404` unknown
 device or port (needs a port inventory row); `422` a missing or non-boolean value. Audit `switch_port.update`
-(`changes: {"importance_override": [old, new]}`); WebSocket `ports.updated`.
+(`changes: {"importance_override": [old, new]}`); WebSocket `ports.updated`. **[1.10 fix]** When the device
+renumbers its interfaces, the next port inventory run moves the mark with its port by name, together with the
+port's manual / discovered topology link ends, its flap condition and flapping history and its Link-down
+conditions (data-model § "Port settings follow a renumbered port"). The port's linked sensor (`Port.sensor_id`)
+is the sensor that follows it by name, also before that sensor's next poll.
 
 Where importance is used: the link-down / flapping scope `important` (ingest `PortInfo`), the apply-template
 default selection (`interfaces: "important"`) and `/apply-template/interfaces`, and the default impact of a new

@@ -110,9 +110,22 @@ class FlapTracker:
                 out.append(FlapChange("end", port, 0, s.last_t + self.quiet_s))
         return out
 
+    def renumber(self, device_id: int, moves: dict[int, int]) -> None:
+        """[1.10 fix] The device renumbered its interfaces: each moved port keeps its counted
+        transitions and flapping state under its new ifIndex (a swap moves both)."""
+        _rekey(self._ports, device_id, moves)
+
     def next_expiry(self) -> float | None:
         ends = [s.last_t + self.quiet_s for s in self._ports.values() if s.flapping and s.last_t]
         return min(ends) if ends else None
+
+
+def _rekey(d: dict[Port, Any], device_id: int, moves: dict[int, int]) -> None:
+    """Move the (device_id, old) keys of `d` to (device_id, new), all at once (swaps, cycles);
+    an entry already at a new key that is not itself moving is replaced."""
+    taken = {(device_id, o): d.pop((device_id, o)) for o in moves if (device_id, o) in d}
+    for (dev, old), v in taken.items():
+        d[(dev, moves[old])] = v
 
 
 # ------------------------------------------------------------------ I/O (rt.flapping)
@@ -193,6 +206,18 @@ class FlapManager:
 
     def _rebuild_sensor_set(self) -> None:
         self.suppressed_sensors = {s for ids in self.suppressed.values() for s in ids}
+
+    def renumber(self, device_id: int, moves: dict[int, int]) -> None:
+        """[1.10 fix] netmon.ports.renumber (after the stored rows were re-pointed): the
+        tracker, the alert suppression, the port names and the open flap episode follow each
+        moved port to its new ifIndex."""
+        if not moves:
+            return
+        self.tracker.renumber(device_id, moves)
+        _rekey(self.suppressed, device_id, moves)
+        _rekey(self._names, device_id, moves)
+        _rekey(self.episodes.open, device_id, moves)
+        self._rebuild_sensor_set()
 
     def is_flapping(self, device_id: int, if_index: int) -> bool:
         return self.enabled and self.tracker.is_flapping((device_id, if_index))

@@ -419,6 +419,18 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   counters start again so there is no false spike — and the pickers mark only the port a sensor really
   follows. A sensor without a stored name, or whose name is missing or shared by several ports, reads its
   index as before. (Found and tested with a simulated stack.)
+- **What you set on a port stays with the port when the switch renumbers its interfaces:** the connected
+  equipment you chose for a port, the port's importance (important / not important), a topology link drawn to
+  it and its flapping state and history were kept by SNMP index, so after a renumbering they appeared on the
+  port that took over the index: another port was marked important (and got the alerts), the link showed on
+  the wrong port, and a port that kept flapping started counting from zero while the flapping warning stayed on
+  the old index. The next port inventory run now moves each of them with its port by name — only in our
+  database, nothing is written to the switch — including ports that swap indexes. The port list's linked
+  sensor, the importance mark and *Apply template* also find the port's own interface sensor before its next
+  poll. A port without a name, or whose name is missing or shared by several ports, keeps its index as before;
+  a port that was missing from the port list when the switch renumbered (e.g. a stack member that was down)
+  also keeps its index. Nothing changes at the upgrade itself (no database change); a renumbering the port list
+  already showed before the upgrade is not undone. (Found and tested with a simulated stack.)
 - **Traffic on fast ports with 32-bit counters.** An interface sensor that has been reading the 64-bit
   counters no longer drops to the 32-bit counters when one 64-bit request is not answered: the request is
   retried once, then that poll fails and the next one carries on with the 64-bit counters. The counter width
@@ -884,6 +896,16 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   עובר אחריו — אותו חיישן ואותה היסטוריה, השינוי רק במסד הנתונים שלנו, והמונים מתחילים מחדש כך שאין קפיצה שגויה —
   ורשימות הבחירה מסמנות רק את הפורט שחיישן באמת עוקב אחריו. חיישן בלי שם שמור, או ששמו חסר או משותף לכמה פורטים,
   קורא את האינדקס שלו כמו קודם. (נמצא ונבדק עם ערימה מדומה.)
+- **מה שהגדרתם לפורט נשאר עם הפורט כשהמתג ממספר מחדש את הממשקים:** סוג הציוד המחובר שבחרתם לפורט, החשיבות של
+  הפורט (חשוב / לא חשוב), קישור בטופולוגיה שציירתם אליו, וגם מצב ה-flapping וההיסטוריה שלו נשמרו לפי האינדקס
+  ב-SNMP. לכן אחרי מספור מחדש הם הופיעו על הפורט שקיבל את האינדקס: פורט אחר סומן כחשוב (וקיבל את ההתראות), הקישור
+  הוצג על הפורט הלא נכון, ופורט שהמשיך לקפוץ התחיל לספור מאפס בזמן שאזהרת ה-flapping נשארה על האינדקס הישן. עכשיו
+  ריצת מלאי הפורטים הבאה מעבירה כל אחד מהם יחד עם הפורט שלו, לפי השם — רק במסד הנתונים שלנו, שום דבר לא נכתב
+  למתג — גם כששני פורטים מחליפים ביניהם אינדקסים. גם החיישן המקושר ברשימת הפורטים, סימון החשיבות ו*החלת תבנית*
+  מוצאים את חיישן הממשק של הפורט עוד לפני הדגימה הבאה שלו. פורט בלי שם, או ששמו חסר או משותף לכמה פורטים, נשאר
+  לפי האינדקס כמו קודם; כך גם פורט שלא הופיע ברשימת הפורטים בזמן שהמתג מספר מחדש (למשל חבר בערימה שהיה מושבת).
+  השדרוג עצמו לא משנה דבר (אין שינוי במסד הנתונים), ומספור מחדש שכבר הופיע ברשימת הפורטים לפני השדרוג לא מתוקן
+  לאחור. (נמצא ונבדק עם ערימה מדומה.)
 - **תעבורה בפורטים מהירים עם מונים של 32 ביט.** חיישן ממשק שקרא את המונים של 64 ביט כבר לא עובר למונים של
   32 ביט כשבקשה אחת של 64 ביט לא נענתה: הבקשה נשלחת שוב פעם אחת, ואם גם אז אין תשובה הבדיקה הזו נכשלת והבאה
   ממשיכה עם המונים של 64 ביט. רוחב המונים שבשימוש נשמר במצב החיישן. פורט שיש לו רק מונים של 32 ביט (SNMP v1,
