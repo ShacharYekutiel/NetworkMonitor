@@ -242,13 +242,25 @@ describe('[infra-S1] VM list: feature OFF', () => {
     const { calls } = mock({ on: false });
     renderPage();
     expect(await screen.findByTestId('vms-feature-off')).toBeInTheDocument();
-    expect(screen.getByText('Virtualization monitoring is off')).toBeInTheDocument();
-    // admins get the way to the switch
-    expect(screen.getByRole('link', { name: 'Open the feature settings' })).toHaveAttribute(
-      'href',
-      '/settings?tab=features#infra-features',
+    // [1.11 stage D] "not in use yet" and how it starts; no way to an area switch (removed)
+    expect(screen.getByText('Virtual machines are not monitored yet')).toBeInTheDocument();
+    expect(screen.getByTestId('vms-feature-off')).toHaveTextContent(
+      'link the “VMware vCenter Server” template with “Apply template”',
     );
+    expect(screen.getByTestId('vms-feature-off')).not.toHaveTextContent(/feature|Settings/i);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.startsWith('/api/infra/'))).toBe(false);
+  });
+
+  it('he: the same meaning in Hebrew', async () => {
+    await i18n.changeLanguage('he');
+    mock({ on: false, lang: 'he', role: 'viewer' });
+    renderPage();
+    const off = await screen.findByTestId('vms-feature-off');
+    expect(off).toHaveTextContent('מכונות וירטואליות עדיין לא מנוטרות');
+    expect(off).toHaveTextContent('„החלת תבנית”');
+    expect(off).toHaveTextContent('מנהל המערכת יכול לקשר אותה.'); // a viewer
+    expect(off).not.toHaveTextContent(/תכונות|כבוי/);
   });
 
   it('a 409 feature_disabled answer shows the same page (toggle switched off meanwhile)', async () => {

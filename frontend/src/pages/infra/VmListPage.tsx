@@ -4,7 +4,7 @@
 // Filters / sort / hidden columns follow the account (`infra.vms.view`), column order and widths
 // too (`table.infra-vms`). While `infra_virtualization` is OFF the page says so and loads nothing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -23,7 +23,7 @@ import type { WsMessage } from '../../api/types';
 import { Banner, EmptyState } from '../../components/kit';
 import { ColumnsMenu, useColumnLayout } from '../../components/kitTable';
 import { ServerStackIcon } from '../../components/icons';
-import { Button, Card, ErrorBox, Loading, PageHeader, buttonClass } from '../../components/ui';
+import { Button, Card, ErrorBox, Loading, PageHeader } from '../../components/ui';
 import { promoteTarget, type PromoteTarget } from '../../components/infra/vsphere/PromoteEntry';
 import { PromoteDialog } from '../../components/infra/vsphere/PromoteDialog';
 import { VmFilterBar } from '../../components/infra/vsphere/VmFilters';
@@ -56,7 +56,6 @@ import { useMinWidth } from '../../hooks/media';
 import { useAccountPref } from '../../hooks/prefs';
 import { useInfraT } from '../../i18n/infra';
 import { formatNumber } from '../../lib/format';
-import { INFRA_FEATURES_ANCHOR } from '../../lib/infraFeatures';
 
 /** Phone layout (owner rule 6): cards at ≤ 640 px. */
 export const VM_CARDS_MAX_WIDTH = 640;
@@ -64,25 +63,14 @@ const INVENTORY_FRAME = `infra.inventory` as WsMessage['type']; // template lite
 /** Inventory frames are debounced by the server (≥ 5 s per binding); a short local one merges bursts. */
 const LIVE_REFETCH_MS = 1000;
 
+/** [1.11 stage D] no area switch any more: the page says the list is not in use yet and how it
+ * starts (link the vCenter template on the vCenter's device), not where a switch was. */
 export function VmFeatureOff() {
   const ti = useInfraT();
   const { isAdmin } = useAuth();
   return (
     <div data-testid="vms-feature-off">
-      <EmptyState
-        icon={ServerStackIcon}
-        title={ti('s1.vms.off')}
-        actions={
-          isAdmin ? (
-            <Link
-              to={`/settings?tab=features#${INFRA_FEATURES_ANCHOR}`}
-              className={buttonClass('primary')}
-            >
-              {ti('s1.vms.offAdmin')}
-            </Link>
-          ) : undefined
-        }
-      >
+      <EmptyState icon={ServerStackIcon} title={ti('s1.vms.off')}>
         {ti('s1.vms.offBody')}
         {!isAdmin && (
           <>

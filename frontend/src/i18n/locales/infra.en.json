@@ -856,7 +856,7 @@
         "saved": "Template saved",
         "stale": "The file changed after the check — check it again.",
         "needReplace": "Tick “Replace it” to overwrite the existing template.",
-        "off": "Turn on an infrastructure area in Settings › Features to import templates.",
+        "off": "Infrastructure monitoring is not in use yet. To start, open a device and link a service template with “Apply template”; templates can be imported here after that.",
         "again": "Check again",
         "cancel": "Cancel",
         "at": "at",
@@ -1306,10 +1306,9 @@
       "emptyBody": "Bind the vCenter template to a vCenter device; its virtual machines are listed here after the first inventory read.",
       "noMatch": "No virtual machine matches the filters",
       "noMatchBody": "Change or clear the filters to see more.",
-      "off": "Virtualization monitoring is off",
-      "offBody": "The list of virtual machines read from vCenter appears when the Virtualization feature is on.",
-      "offAdmin": "Open the feature settings",
-      "offViewer": "Ask an administrator to turn it on."
+      "off": "Virtual machines are not monitored yet",
+      "offBody": "This list shows the virtual machines read from a vCenter once one is monitored. To start, open the vCenter’s device and link the “VMware vCenter Server” template with “Apply template”.",
+      "offViewer": "An administrator can link it."
     },
     "f": {
       "label": "Filters",
@@ -2202,8 +2201,8 @@
     "servers": {
       "title": "Windows servers: account rights",
       "subtitle": "Servers whose Windows account can change them, or whose rights could not be read.",
-      "off": "Windows server monitoring is off",
-      "offBody": "Turn on “Servers” in Settings › Features to monitor Windows servers.",
+      "off": "Windows servers are not monitored yet",
+      "offBody": "This list shows the Windows servers whose account can change them, once one is monitored. To start, open the server’s device and link the “Windows server” template with “Apply template”.",
       "stateLabel": "Show",
       "state": {
         "blocked": "Blocked",

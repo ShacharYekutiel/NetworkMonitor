@@ -127,7 +127,7 @@ async function noServersAnywhere(page: Page, lang: Lang): Promise<void> {
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('ad-import-entry')).toHaveCount(0);
   await expect(page.getByTestId('ad-import-open')).toHaveCount(0);
-  // /infra/servers (the bulk-accept page): says the feature is off, lists nothing
+  // /infra/servers (the bulk-accept page): says it is not in use yet (how it starts), lists nothing
   await page.goto('/infra/servers');
   await expect(page.getByTestId('servers-feature-off')).toBeVisible();
   await expect(page.getByTestId('srv-list')).toHaveCount(0);

@@ -118,7 +118,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
     const off = page.getByTestId('vms-feature-off');
     await expect(off).toBeVisible();
     await expect(off).toContainText(tr('infra.s1.vms.off', {}, lang));
-    await expect(off.getByRole('link', { name: tr('infra.s1.vms.offAdmin', {}, lang) })).toBeVisible();
+    // [1.11 stage D] "not in use yet" and how it starts (link the vCenter template); no way to a removed switch
+    await expect(off).toContainText(tr('infra.s1.vms.offBody', {}, lang));
+    await expect(off.getByRole('link')).toHaveCount(0);
     await expect(page.getByTestId('vm-list-page')).toHaveCount(0);
     await page.waitForLoadState('networkidle');
     expect(infraRequests, 'no /api/infra request while not in use').toEqual([]);
