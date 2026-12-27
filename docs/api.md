@@ -9102,7 +9102,8 @@ One API for the three kinds of discovery rule a template link can have. Every en
 The rules that hold for every kind:
 
 - **Nothing starts by itself.** An SNMP rule reads nothing until it is ON (`auto_add: "rules"`). Turning one ON runs its first sync at once (as the 1.10 keep-in-sync PUT does).
-- **Gone = paused + kept.** An object no longer found is `present: false` with `missing_since`; its sensor is paused ("No longer present on the device" for SNMP rules, the set's `missing_policy` for instance sets) and **never deleted** by a sync. It is resumed when the object is back (only a sensor the sync paused). `keep_days` is always `0` (keep forever): a PATCH with `keep_days > 0` gets `422 keep_days_not_available` in this version.
+- **Gone = paused + kept**, by default. An object no longer found is `present: false` with `missing_since`; its sensor is paused ("No longer present on the device" for SNMP rules, the set's `missing_policy` for instance sets) and kept. It is resumed when the object is back (only a sensor the sync paused). With `keep_days` `0` (the default) it is kept forever and **never deleted** by a sync.
+- **Optional removal (`keep_days` N, design D3/H3).** An explicit per-rule opt-in, for every kind: N from 1 to the setting `discovery_keep_days_max` (default 365). A sync of the rule removes each object that is gone since more than N days **and** that this sync confirmed gone (SNMP rules: its table / the interface table was walked in full without it; a failed, partial or truncated read removes nothing): the object is deleted, and so is our sensor of it (the link's sensor; for a table row the template's sensor; for an instance the instance sensor), through the one sensor-delete path (audited `sensor.delete`, actor `system`, reason `discovery_keep_days`). The sensor's **history is kept** (it ages out with the normal history retention). Never removed: an object with the user's explicit "never" choice (`monitor` `ignored` / `off`); anything of a rule that is OFF (`auto_add: "off"`). Changing N removes nothing by itself: the rule's next sync applies it (`counts.due_for_removal` and the preview's `due_for_removal` say how many it will remove). A removed object that comes back later is a new object (the rule's auto-add decides). Each sync that removed something writes **one** `infra_sync` event (en / he, `message_l10n`): "Template {name} on {device}: removed after {N} days gone: {count} (sensors deleted: {k}; their history is kept)" (interfaces: "Interfaces of template {name} …", instance sets: "Instance set {set} …"), and its sync's audit row lists them (`removed`). Instance sets: the collector's set sync (1.10) still marks instances gone; the removal is done by the keep-in-sync runner (every minute) in its own transaction, deleting the 1.10 instance row (the mirror removes the object). Nothing is ever written to a device.
 - **Flood protection.** A read that fails, times out or answers nothing is a failed sync (`last_result.error = "no_answer"`): nothing is added, paused or resumed.
 - **One event per sync** (`infra_sync`) when it changed at least the setting's number of sensors, never one per object; automatic changes are audited with actor `system`.
 - Instance-set rules follow the area toggles exactly as the 1.10 set routes: while the link's area is OFF the rule is not listed (counted in `hidden_rules`) and every endpoint on it gives `409 feature_disabled`.
@@ -9118,13 +9119,13 @@ The rules that hold for every kind:
 | `auto_add` | `off` \| `rules` |
 | `rules`, `exclude` | instance sets: the user's rules (null = the template's); SNMP rules: null |
 | `max_objects`, `missing_policy`, `missing_days`, `sync_interval_s` | instance sets: the set's values (`max_objects` = `max_instances`). SNMP rules: `max_objects` null, `missing_policy` `pause`, `sync_interval_s` null = the setting `template_sync_interval_min` |
-| `keep_days` | always `0` (keep forever) |
+| `keep_days` | `0` (keep forever, the default) or N (1 – `discovery_keep_days_max`): gone objects are removed by the sync after N days (see above). A 1.11 field of the rule: no 1.10 row or route has it |
 | `last_sync_at`, `last_result`, `capped` | the last sync. `last_result` is the 1.10 result object of the kind (SNMP: `{at, added, missing, back, capped, present, …}` or `{at, error}`; an interface rule's first sync adds `baseline: true`; instance sets: their `last_sync_result`) |
 | `legacy` | `template_sync`, `instance_set`, or `null` (a rule that exists only in 1.11) |
 | `set_id` | instance sets: the 1.10 set id (for the 1.10 routes); else `null` |
 | `editable` | the fields `PATCH` accepts for this kind |
 | `monitor_choices` | the `monitor` values the object endpoint accepts for this kind |
-| `counts` | `{objects, present, gone, monitored, ignored}`: `monitored` = objects with an enabled sensor, `ignored` = `ignored` or `off` |
+| `counts` | `{objects, present, gone, monitored, ignored, due_for_removal}`: `monitored` = objects with an enabled sensor, `ignored` = `ignored` or `off`, `due_for_removal` = gone objects past `keep_days` that the rule's next sync removes if they are still gone then (`0` with `keep_days` `0` or the rule OFF) |
 
 ### `DiscoveredObject`
 
@@ -9156,15 +9157,17 @@ The rules that hold for every kind:
 
 **PATCH**, per kind (any other field: `422`; `null` where not allowed: `422`):
 
-- `snmp_table`: `auto_add` (ON runs the first sync of the 1.10 keep-in-sync and returns its result in `result`; OFF stops syncing, nothing is resumed or deleted), `keep_days` (`0` only).
-- `snmp_interfaces`: `auto_add` (ON runs the first sync: a **baseline**, see below), `sync_interval_s` (600–86400), `keep_days` (`0` only).
-- `instance_set`: `auto_add`, `rules`, `exclude`, `max_objects`, `missing_policy` (`alert` \| `warning` \| `pause_after_days`), `missing_days`, `sync_interval_s`, `keep_days` (`0` only): the 1.10 `PATCH /api/infra/sets/{set_id}` with its validation and errors (e.g. `422 set_max_follows_setting`), audited `infra_set.update`.
+- `snmp_table`: `auto_add` (ON runs the first sync of the 1.10 keep-in-sync and returns its result in `result`; OFF stops syncing, nothing is resumed or deleted), `keep_days`.
+- `snmp_interfaces`: `auto_add` (ON runs the first sync: a **baseline**, see below), `sync_interval_s` (600–86400), `keep_days`.
+- `instance_set`: `auto_add`, `rules`, `exclude`, `max_objects`, `missing_policy` (`alert` \| `warning` \| `pause_after_days`), `missing_days`, `sync_interval_s`: the 1.10 `PATCH /api/infra/sets/{set_id}` with its validation and errors (e.g. `422 set_max_follows_setting`), audited `infra_set.update`; and `keep_days` (the rule's own field, not the set's).
 
-The other changes are audited `discovery_rule.update`.
+`keep_days`: an integer `0` – `discovery_keep_days_max` (the setting, default 365); anything else is `422 validation_error` with `details[0] = {loc: ["body","keep_days"], msg, message_l10n: {en, he}, min: 0, max, setting: "discovery_keep_days_max"}` (a non-integer, e.g. `"3"` or `true`: `422` too). Storing it removes nothing: the next sync applies it. Lowering the setting does not change the rules that have a larger value (it bounds the next PATCH). `missing_policy` / `missing_days` of an instance set stay the 1.10 concept (what the sensor of a gone instance shows, and `pause_after_days` pausing it): a set's `keep_days` is independent of them, and a set with `keep_days` `0` behaves exactly as in 1.10.
 
-**Preview**: `snmp_table`: the 1.10 keep-in-sync preview (`{rule_id, kind, device_id, template_id, present, new, capped, missing, back, failed_entries, partial_entries, truncated_tables}`). `snmp_interfaces`: `{rule_id, kind, first, present, new: [{name, key}], capped, missing: [{sensor_id, name}], back}` or `{…, error: "no_answer"}`; `first: true` means the next sync is the baseline (nothing is added). Instance sets: `422 no_preview`.
+The other changes (`keep_days` included) are audited `discovery_rule.update`.
 
-**Run**: an SNMP rule that is OFF: `409 sync_off`. `snmp_table`: the 1.10 run's result. `snmp_interfaces`: `{rule_id, kind, added: [{sensor_id, name}], missing: [{sensor_id}], back: [{sensor_id}], capped: [{name, key}], present}` or `{…, error: "no_answer"}`. Instance sets: the 1.10 "sync now".
+**Preview**: `snmp_table`: the 1.10 keep-in-sync preview (`{rule_id, kind, device_id, template_id, present, new, capped, missing, back, failed_entries, partial_entries, truncated_tables}`) and `due_for_removal` (the objects this sync would remove for `keep_days`; the 1.10 preview endpoint itself is unchanged). `snmp_interfaces`: `{rule_id, kind, first, present, new: [{name, key}], capped, missing: [{sensor_id, name}], back, moved, due_for_removal}` or `{…, error: "no_answer", due_for_removal: 0}`; `first: true` means the next sync is the baseline (nothing is added). Instance sets: `422 no_preview` (their `counts.due_for_removal` says it).
+
+**Run**: an SNMP rule that is OFF: `409 sync_off`. `snmp_table`: the 1.10 run's result; with `keep_days` > 0 also `removed: [{key, name, sensor_id}]` (`sensor_id` the deleted sensor, or `null`). `snmp_interfaces`: `{rule_id, kind, added: [{sensor_id, name}], missing: [{sensor_id}], back: [{sensor_id}], capped: [{name, key}], moved, removed: [{key, name, sensor_id}], present}` or `{…, error: "no_answer"}`. `last_result.removed` (a count) is present when the rule has `keep_days` > 0. Instance sets: the 1.10 "sync now".
 
 **Monitor**:
 
@@ -9183,4 +9186,4 @@ The other changes are audited `discovery_rule.update`.
 
 ### The settings group
 
-`GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`). They are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`; **no settings key is added**. `min` / `max` are `null` for a key without a fixed range.
+`GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`), `discovery_keep_days_max` (all three kinds). All but the last are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`. **One settings key is added** (owner decision H3, "every bound is a setting"): `discovery_keep_days_max` (integer, default 365, 1 – 3650), the largest `keep_days` a rule may have; it is a key of `GET /api/settings` / `PUT /api/settings` like the others. `min` / `max` are `null` for a key without a fixed range.

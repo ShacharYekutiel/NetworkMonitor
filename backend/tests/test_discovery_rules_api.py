@@ -7,7 +7,8 @@
   the first sync is a baseline (nothing added); a new interface gets a linked sensor marked "new",
   a gone one is paused and kept (never deleted), and resumed when back; a failed read changes
   nothing; one event per sync; the cap is a setting;
-- gone objects are kept: automatic removal (`keep_days` > 0) is refused in this version;
+- gone objects are kept by default (`keep_days` 0); the opt-in removal after N days is
+  `test_discovery_keep_days.py` (its bound, `discovery_keep_days_max`, is checked here too);
 - instance-set rules follow the area toggles (hidden and 409 while OFF), as the 1.10 routes;
 - the one settings group lists the 1.10 keys; viewers read, admins write; no secret in any answer.
 """
@@ -186,9 +187,9 @@ async def test_interfaces_off_baseline_new_gone_back(
     assert await rt.template_sync.tick() == 0
     r = await admin.post(f"/api/discovery-rules/{rid}/run")
     assert r.status_code == 409 and r.json()["error"]["code"] == "sync_off"
-    # keep_days > 0 is refused (gone = paused + kept), unknown fields too
-    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"keep_days": 30})
-    assert r.status_code == 422 and r.json()["error"]["code"] == "keep_days_not_available"
+    # keep_days past its setting is refused (0 = keep forever, the default), unknown fields too
+    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"keep_days": 366})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error"
     r = await admin.patch(f"/api/discovery-rules/{rid}", json={"missing_policy": "alert"})
     assert r.status_code == 422
     # the preview of the first sync: a baseline (nothing added)
