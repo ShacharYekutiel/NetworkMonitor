@@ -1,18 +1,24 @@
-// [infra-S7] i39 — the SharePoint farm card, the "SharePoint farm" dashboard and the move warning (plan S7-Q4,
-// S7-F2 / S7-F3; api.md § [infra-S7] `SharePointFarm`, § tree-move "[infra-S7] warnings" (NL-V 5); architecture
-// § IT.12.10). Real backend + the SE farm's sims (lib/sharepointSim.ts), the farm bound through the API with three web
-// applications (intranet: https, 503 on QA-SPSE-02; my: https, a certificate 10 days from expiry; teams: http), the
-// farm's SQL instance and its three servers confirmed as members, he / en at 1280 / 390:
-// - the card: version and support (SE, supported), the SE build's release month without the 12-month note (item 37),
-//   the builds with their server counts and no "mixed" note (item 38), the members (role, version), the web
-//   applications (status, ms, health score, the member failing), the certificates with their status from the
-//   settings (item 32), the linked SQL instance, the content databases (count, largest, over the size setting:
-//   item 34), the problem counts; every value as the API computes it, and the API as the sims make it;
+// [infra-S7] i39 — the SharePoint farm: what it stores, its link set-up, the "SharePoint farm" dashboard and the move
+// warning (plan S7-Q4, S7-F2 / S7-F3; api.md § [infra-S7], § tree-move "[infra-S7] warnings" (NL-V 5); architecture
+// § IT.12.10). [1.11 stage D] H1 (api.md § [1.11 stage D] "What is removed"): the farm card and its read
+// GET /api/infra/sharepoint/{id} (404) are removed; the farm's sensors are on the generic device page, its views on
+// the Views tab, the members on the link's set-up (Templates tab). Real backend + the SE farm's sims
+// (lib/sharepointSim.ts), the farm bound through the API with three web applications (intranet: https, 503 on
+// QA-SPSE-02; my: https, a certificate 10 days from expiry; teams: http), the farm's SQL instance and its three servers
+// confirmed as members, he / en at 1280 / 390:
+// - what the sims make, as stored: the members (role, version) in the stored rows and the `servers` view, the web
+//   applications' sensors (up, the certificate status from the settings, item 32: 60 / 14 days), the member failing
+//   (the per-server rollup), the content databases (count, largest) in the `content_dbs` view; no card on the device
+//   page; the link set-up lists the members with their links;
+// - the members' own rollups count the pools not running (DEFECT_POOLS_NOT_RUNNING's member side);
 // - the template's dashboard ("SharePoint farm") copied, the farm chosen as its variable: every widget renders, the
 //   per-server table names the failing member, the content-database table its largest database;
 // - a move that makes an authenticating `http_api` credential reach the farm (it has vhost checks): done, never
 //   refused, with exactly one notice naming the device (vhost_credential_not_sent; FE 747c272), and the farm's next
 //   pass still sends no credential.
+// Removed with H1 (behaviour that no longer exists by decision): the card's display and the values only the card
+// computed (build month / 12-month note (item 37), builds and "mixed" (item 38), the problem counts, the card's
+// pools-not-running count).
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
@@ -30,13 +36,14 @@ import {
   spServerDevice,
   startSpLab,
   startSpTds,
+  viewPage,
   type SpLab,
 } from '../lib/sharepointSim';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_servers', 'dashboards'] as const;
+const FEATURES = ['dashboards'] as const;
 let admin: Api;
 let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
@@ -50,16 +57,21 @@ let farmName = '';
 let binding = 0;
 const devices = new Set<number>();
 
-/** The farm's card as the API computes it (after the passes below). */
-const card = (): Promise<any> => admin.get(`/api/infra/sharepoint/${binding}`);
+const sensorsOf = async (dev: number): Promise<any[]> => (await admin.get(`/api/sensors?device_id=${dev}&page_size=500`)).items ?? [];
+/** [1.11 stage D] The farm link's sensor `key` for a web application's host (the card that summed them is removed). */
+const farmSensor = async (key: string, host: string): Promise<any> =>
+  (await sensorsOf(farm)).find((x) => x.binding?.sensor_key === key && String(x.name).includes(host)) ?? null;
+const failuresRollup = async (): Promise<any> =>
+  (await sensorsOf(farm)).find((x) => x.binding?.kind === 'rollup' && x.binding?.sensor_key === 'web_app_server_failures') ?? null;
+const channel = (sen: any, key: string) => sen?.channels?.find((c: any) => c.key === key)?.last_value ?? null;
 
 test.beforeAll(async () => {
   test.setTimeout(600_000);
   admin = await apiAs();
   const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"); dashboards stays a feature
   was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true, dashboards: true });
+  await setFeatures(admin, { dashboards: true });
   root = await defaultGroupId(admin);
   lab = await startSpLab();
   tds = await startSpTds('se');
@@ -91,11 +103,14 @@ test.beforeAll(async () => {
   for (const s of SE.servers) await collectNow(admin, ids[s], 'winrm');
   for (let i = 0; i < 2; i++) await collectNow(admin, farm, 'http', 180_000);
   await expect
-    .poll(async () => (await card()).web_apps.find((w: any) => w.id === 'intranet')?.members_failing ?? null, {
+    .poll(async () => {
+      const r = await failuresRollup();
+      return [channel(r, 'count'), String(r?.status_message ?? '').includes('QA-SPSE-02')];
+    }, {
       timeout: 120_000,
-      message: 'the farm card: intranet failing on QA-SPSE-02',
+      message: 'the per-server rollup: intranet failing on QA-SPSE-02',
     })
-    .toEqual(['QA-SPSE-02']);
+    .toEqual([1, true]);
 });
 
 test.afterAll(async ({ browser }) => {
@@ -123,41 +138,45 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
   return { page, errors };
 }
 
-/** "2026-11" → the month in the reader's language, as the card writes it (FarmCard.monthText). */
-const monthText = (ym: string, lang: Lang) =>
-  new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1)));
-
-// ------------------------------------------------------------------------------------------------ the API (the sims' farm)
-test('the card API: what the sims make (version, members, web applications, certificates, SQL, content databases, problems)', async () => {
-  const c = await card();
-  expect(c).toMatchObject({
-    binding_id: binding,
-    device_id: farm,
-    farm_id: SE.farmId,
-    version: { build: SE.build, product: 'se', version_status: 'supported' },
-    build_released: '2026-11',
-    build_older_than_12_months: false,
-    mixed_builds: false,
-    member_notices: [],
-    sql_instances: [{ binding_id: sqlBinding, missing: false }],
-    member_checks_capped: null,
-    stale: false,
-  });
-  // item 38: every member's build, counted (builds_seen, refreshed after the members' collections)
-  expect(c.builds).toEqual([{ build: SE.build, servers: 3 }]);
-  expect(c.members.map((m: any) => [m.name, m.server_role, m.version])).toEqual([
-    ['QA-SPSE-01', 'WebFrontEndWithDistributedCache', SE.build],
-    ['QA-SPSE-02', 'WebFrontEndWithDistributedCache', SE.build],
-    ['QA-SPSE-03', 'ApplicationWithSearch', SE.build],
-  ]);
-  const wa = Object.fromEntries(c.web_apps.map((w: any) => [w.id, w]));
-  expect(wa.intranet).toMatchObject({ host: 'intranet.example.test', status: 'up', tls_ok: true, members_failing: ['QA-SPSE-02'] });
-  expect(wa.my).toMatchObject({ host: 'my.example.test', status: 'up', tls_ok: true, members_failing: [] });
-  expect(wa.teams).toMatchObject({ host: 'teams.example.test', status: 'up', tls_ok: null, cert_days_left: null, members_failing: [] });
-  expect(wa.intranet.cert_days_left).toBeGreaterThan(300);
-  expect(wa.my.cert_days_left).toBeLessThanOrEqual(10);
-  expect(c.content_dbs).toEqual({ count: SE.contentDbs.length, hidden: 0, over_warning: 1, over_down: 0, largest: { name: SE.bigDb, size_mb: expect.any(Number) } });
-  expect(c.problems).toMatchObject({ services_stopped: 1, web_apps_down: 0, member_checks_failing: 1, certs_expiring: 1 });
+// ------------------------------------------------------------------------------------------------ the stored farm (the sims' farm)
+test('what the sims make, as stored: members, web applications and certificates, the member failing, content databases', async () => {
+  expect((await admin.ctx.get(`/api/infra/sharepoint/${binding}`)).status(), 'H1: the card read is removed').toBe(404);
+  // the members: all three confirmed, so the stored rows offer none of the farm's servers any more (the preview lists
+  // the servers not yet members); the farm's `servers` view reads the members' setup rows (role, version)
+  const rows = (await admin.get(`/api/infra/sharepoint/${binding}/members/preview`)).items as any[];
+  expect(rows.filter((r) => r.source === 'farm_id').map((r) => r.name)).toEqual([]);
+  const servers = await viewPage(admin, binding, 'servers', 'limit=100');
+  expect(servers.total).toBe(3);
+  const txt = JSON.stringify(servers.rows);
+  for (const n of SE.servers) expect(txt).toContain(n);
+  expect(txt).toContain('ApplicationWithSearch');
+  expect(txt).toContain('WebFrontEndWithDistributedCache');
+  expect(txt).toContain(SE.build);
+  // the web applications: alive, TLS as the sims serve it
+  for (const h of ['intranet.example.test', 'my.example.test', 'teams.example.test']) {
+    const w = await farmSensor('web_app', h);
+    expect(w, h).toBeTruthy();
+    expect(w.status, h).toBe('up');
+    expect(channel(w, 'alive'), h).toBe(1);
+  }
+  expect(channel(await farmSensor('web_app', 'intranet.example.test'), 'tls_ok')).toBe(1);
+  // the certificates: status from the settings (item 32: warning 60 / down 14 days); teams is http (no certificate)
+  const my = await farmSensor('cert', 'my.example.test');
+  expect(channel(my, 'days_left')).toBeLessThanOrEqual(10);
+  expect(my.status).toBe('down');
+  const intra = await farmSensor('cert', 'intranet.example.test');
+  expect(channel(intra, 'days_left')).toBeGreaterThan(300);
+  expect(intra.status).toBe('up');
+  expect(channel(await farmSensor('cert', 'teams.example.test'), 'days_left')).toBeNull();
+  // the member failing: intranet on QA-SPSE-02 only
+  const per = await viewPage(admin, binding, 'web_app_servers', 'limit=100');
+  const down = per.rows.filter((r: any) => r.cells['attr.alive'] === 0 || r.status === 'down').map((r: any) => [r.cells['attr.item'], r.cells['attr.member']]);
+  expect(down).toEqual([['intranet', expect.stringMatching(/^qa-spse-02/i)]]);
+  // the content databases: the farm's own (the config database is not one), the largest named
+  const cdbs = await viewPage(admin, binding, 'content_dbs', 'limit=100');
+  expect(cdbs.total).toBe(SE.contentDbs.length);
+  expect(JSON.stringify(cdbs.rows)).toContain(SE.bigDb);
+  expect(JSON.stringify(cdbs.rows)).not.toContain('SharePoint_Config');
 });
 
 // ------------------------------------------------------------------------------------------------ known defects
@@ -180,69 +199,21 @@ test('the members\' own rollups count one pool not running on QA-SPSE-01 and on 
   expect(per).toEqual({ 'QA-SPSE-01': 1, 'QA-SPSE-02': 1, 'QA-SPSE-03': 0 });
 });
 
-test('the card counts the pools that are not running, as the members\' rollups do (DEFECT_POOLS_NOT_RUNNING fixed)', async () => {
-  expect((await card()).problems.app_pools_not_running).toBe(2);
-});
-
-// ------------------------------------------------------------------------------------------------ the card
+// ------------------------------------------------------------------------------------------------ the device page
 for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]] as const) {
-  test(`the farm card: version / support, build month, members, web applications, certificates, SQL, content databases, problems — ${lang}, ${width} px`, async ({ browser }) => {
-    const c = await card();
+  test(`the farm device: no card, its sensors listed; the link set-up offered — ${lang}, ${width} px`, async ({ browser }) => {
     const { page, errors } = await open(browser, lang, width);
     await page.goto(`/devices/${farm}`);
-    const el = page.getByTestId('sp-card');
+    await expect(page.locator('main h1')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByTestId('sp-card')).toHaveCount(0);
+    const w = await farmSensor('web_app', 'intranet.example.test');
+    await expect(page.locator('main')).toContainText(w.name);
+    // the link set-up (Templates tab): "Confirm servers…" (its member list: the last test below)
+    await page.goto(`/devices/${farm}?tab=templates`);
+    const el = page.getByTestId('link-setup-sharepoint');
     await expect(el).toBeVisible({ timeout: 30_000 });
-    await expect(el).toHaveAttribute('data-binding', String(binding));
-    // version and support; the SE build's month; no 12-month note; builds; not mixed
-    const v = el.getByTestId('sp-version');
-    await expect(v).toContainText(tr('infra.s7.product.se', {}, lang));
-    await expect(v).toContainText(SE.build);
-    await expect(v.getByTestId('version-badge')).toHaveAttribute('data-status', 'supported');
-    await expect(el.getByTestId('sp-build-month')).toHaveText(tr('infra.s7.card.buildReleased', { month: monthText(c.build_released, lang) }, lang));
-    await expect(el.getByTestId('sp-build-old')).toHaveCount(0);
-    await expect(el.getByTestId('sp-mixed')).toHaveCount(0);
-    for (const b of c.builds) {
-      await expect(el.getByTestId('sp-builds')).toContainText(b.build);
-      await expect(el.getByTestId('sp-builds')).toContainText(tr('infra.s6.bind.servers', { count: b.servers, n: String(b.servers) }, lang));
-    }
-    // the problem counts as the API computes them
-    for (const [k, n] of Object.entries(c.problems)) await expect(el.locator(`[data-testid="sp-problem"][data-problem="${k}"]`)).toHaveAttribute('data-n', String(n));
-    // the members: name (a link to the device), role, version; an admin's actions
-    const ms = el.getByTestId('sp-member');
-    await expect(ms).toHaveCount(3);
-    for (const [i, m] of c.members.entries()) {
-      await expect(ms.nth(i).getByRole('link')).toHaveAttribute('href', `/devices/${m.device_id}`);
-      await expect(ms.nth(i)).toContainText(m.name);
-      await expect(ms.nth(i)).toContainText(m.server_role);
-      await expect(ms.nth(i)).toHaveAttribute('data-removed', 'false');
-    }
     await expect(el.getByTestId('sp-members-open')).toBeVisible();
-    await expect(el.getByTestId('sp-manual')).toHaveCount(0); // the identity is known
-    // the web applications: status, ms, the member failing
-    const wa = (id: string) => el.locator(`[data-testid="sp-webapp"][data-id="${id}"]`);
-    for (const w of c.web_apps) {
-      await expect(wa(w.id)).toHaveAttribute('data-status', w.status);
-      await expect(wa(w.id)).toContainText(w.host);
-      await expect(wa(w.id).getByTestId('sp-webapp-ms')).toHaveText(tr('infra.s7.card.ms', { ms: w.ms.toLocaleString(lang === 'he' ? 'he' : 'en') }, lang));
-    }
-    await expect(wa('intranet').getByTestId('sp-webapp-failing')).toContainText('QA-SPSE-02');
-    await expect(wa('my').getByTestId('sp-webapp-failing')).toHaveCount(0);
-    await expect(el.getByTestId('sp-webapps-limits').locator('[data-setting]')).toHaveCount(4);
-    // the certificates: soonest first, status from the settings (60 / 14 days)
-    const certs = el.getByTestId('sp-cert');
-    await expect(certs).toHaveCount(2);
-    await expect(certs.nth(0)).toContainText('my.example.test');
-    await expect(certs.nth(0)).toHaveAttribute('data-status', 'down');
-    await expect(certs.nth(1)).toContainText('intranet.example.test');
-    await expect(certs.nth(1)).toHaveAttribute('data-status', 'up');
-    // the SQL instance; the content databases
-    await expect(el.getByTestId('sp-sql-row')).toHaveAttribute('data-missing', 'false');
-    await expect(el.getByTestId('sp-sql-row')).toContainText(c.sql_instances[0].label);
-    await expect(el.getByTestId('sp-cdb-count')).toContainText(tr('infra.s7.card.cdbCount', { count: c.content_dbs.count, n: String(c.content_dbs.count) }, lang));
-    await expect(el.getByTestId('sp-cdb-hidden')).toHaveCount(0);
-    await expect(el.getByTestId('sp-cdb-largest')).toContainText(SE.bigDb);
-    await expect(el.getByTestId('sp-cdb-over')).toHaveAttribute('data-n', '1');
-    await expect(el.getByTestId('sp-cdb-nored')).toBeVisible(); // content_db_down_gb 0 = no red bound
     // nothing wider than the page at phone width
     if (width < 640) expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     expect(errors).toEqual([]);
@@ -300,7 +271,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       const toasts: string[] = [];
       await page.exposeFunction('qaToast', (t: string) => toasts.push(t));
       await page.goto(`/devices/${farm}`);
-      await expect(page.getByTestId('sp-card')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('main h1')).toBeVisible({ timeout: 30_000 });
       await page.evaluate(() => {
         new MutationObserver((ms) => {
           for (const m of ms)
@@ -336,3 +307,22 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     }
   });
 }
+
+// ------------------------------------------------------------------------------------------------ the farm's members (stage D)
+// DEFECT_SP_MEMBERS_LIST fixed (1.11 stage D QA): the farm link's set-up lists the farm's confirmed members from the
+// `members` of GET …/members/preview (its `items` are the servers not members yet, offered by "Confirm servers…").
+test('the link set-up lists the farm\'s three members, each linked to its device with its role', async ({ browser }) => {
+  const { page, errors } = await open(browser, 'en', 1280);
+  await page.goto(`/devices/${farm}?tab=templates`);
+  const el = page.getByTestId('link-setup-sharepoint');
+  await expect(el).toBeVisible({ timeout: 30_000 });
+  const ms = el.getByTestId('sp-member');
+  await expect(ms).toHaveCount(3);
+  for (const [i, n] of SE.servers.entries()) {
+    await expect(ms.nth(i).getByRole('link')).toHaveAttribute('href', `/devices/${ids[n]}`);
+    await expect(ms.nth(i)).toContainText(n);
+  }
+  await expect(ms.nth(2)).toContainText('ApplicationWithSearch');
+  expect(errors).toEqual([]);
+  await page.context().close();
+});

@@ -281,7 +281,9 @@ async def rt(
     settings = make_settings(databases["main"], data_dir, **ingest_ports())
     runtime = Runtime(settings)
     await runtime.start(run_poller=False, maintenance=False)
+    _SESSION_INFRA_COLLECTOR[id(runtime)] = getattr(runtime, "infra_collector", None)
     yield runtime
+    _SESSION_INFRA_COLLECTOR.pop(id(runtime), None)
     await runtime.stop()
 
 
@@ -294,6 +296,25 @@ async def app(rt: Runtime) -> Any:
 async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     await reset_between_tests(rt, app)
     yield
+
+
+# the runtime's own infrastructure collector as the `rt` fixture started it (None: the suite's
+# runtime runs without the poller), put back between tests
+_SESSION_INFRA_COLLECTOR: dict[int, Any] = {}
+
+
+async def _restore_infra_collector(rt: Runtime) -> None:
+    if id(rt) not in _SESSION_INFRA_COLLECTOR:
+        return
+    own = _SESSION_INFRA_COLLECTOR[id(rt)]
+    stray = getattr(rt, "infra_collector", None)
+    if stray is not own:
+        rt.infra_collector = own
+        end = getattr(stray, "end", None)
+        if end is not None and getattr(stray, "running", False):
+            await end()
+    if own is not None:
+        await own.reload()
 
 
 async def reset_between_tests(rt: Runtime, app: Any) -> None:
@@ -352,6 +373,13 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
     rt.hub.listeners.clear()
     # [2b-3] every feature OFF (fresh install), built-in event rules back, caches empty
     await rt.features.reset()
+    # [1.11 stage D] `infra_in_use` reads `rt.infra_collector.plan` in memory. A test that
+    # installed its own collector as `rt.infra_collector` and failed before restoring it
+    # (test_infra_vmware_e2e without pyVmomi) left that one in place, still `running`: the next
+    # test's links filled its plan, which nothing re-read again, so every later test's fresh
+    # install was "in use" (tree privilege marks, binding-only GET /api/sensor-types). The
+    # runtime's own collector (None in the suite) is put back; a stray one is stopped.
+    await _restore_infra_collector(rt)
     async with rt.sessionmaker() as session:
         from netmon.ingest.builtin import ensure_builtin_rules
 

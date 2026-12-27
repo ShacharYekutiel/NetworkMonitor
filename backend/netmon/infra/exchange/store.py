@@ -8,9 +8,10 @@
   name), databases not on their preferred server (item 26), the option-B state); `cmdlets_out`
   (`ExchangeCmdlets`: `privileges.excess` only for admins). Never a password, a filter value, a
   command line or CLIXML (NL-3): cmdlet names only.
-- **Option B gate** (`cmdlets_allowed`): the area toggle, the cmdlets toggle, the opt-in and a
-  privilege state that does not block — all four, or no cmdlet query (architecture § IT.11.9).
-  Without the toggles or the opt-in no PSRP job at all; while `blocked`, only the shared
+- **Option B gate**: [1.11 stage D] the `mgmt_cmdlets` risk accepted on the device's PowerShell
+  collection sensor (`netmon.infra.exchange.acceptance`; it replaces the 1.10 toggles and
+  opt-in) and a privilege state that does not block, or no cmdlet query (architecture
+  § IT.11.9). Without the acceptance no PSRP job at all; while `blocked`, only the shared
   check-only job (one `Get-Command` per check interval) so the organisation can unblock.
 - **Writer hook** (`apply_result`): member notices after an `ldap` collection, the privilege
   report of a `psrp` job.
@@ -62,30 +63,6 @@ def src() -> pstate.PrivilegeSource:
 
 def applies(template_id: str) -> bool:
     return template_id in TEMPLATES
-
-
-# ------------------------------------------------------------------ option B gate
-def toggles_on(rt: Any) -> bool:
-    f = getattr(rt, "features", None)
-    return f is not None and f.enabled(AREA_FEATURE) and f.enabled(MGMT_FEATURE)
-
-
-def feature_state(rt: Any) -> str:
-    """`ExchangeCmdlets.feature_state`: "on" (both ON), "inactive" (the cmdlets toggle stored ON
-    while `infra_applications` is OFF), else "off"."""
-    f = getattr(rt, "features", None)
-    if f is None or not f.enabled(MGMT_FEATURE):
-        return "off"
-    return "on" if f.enabled(AREA_FEATURE) else "inactive"
-
-
-def cmdlets_allowed(rt: Any, row: Any, protection_on: bool) -> bool:
-    """Option B may run for this organisation: both toggles, the opt-in, and no block."""
-    if row is None or not toggles_on(rt) or not bool(row.cmdlets_opt_in):
-        return False
-    rep = {"state": row.privilege_state, "digest": row.privileges_digest,
-           "excess": row.privileges_excess or []}  # fmt: skip
-    return not pstate.blocking(rep, row.risk_accepted_digest, protection_on)
 
 
 # ------------------------------------------------------------------ texts
@@ -178,8 +155,7 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
 PAGE_SQL = """
 SELECT b.id AS binding_id, b.device_id, b.resolved, b.detected_version, b.version_status,
        b.detected_facts, d.name AS device_name, o.binding_id AS o_id, o.org_name, o.org_guid,
-       o.versions_seen, o.server_order, o.member_notices, o.server_failures, o.cmdlets_opt_in,
-       o.cmdlets_opt_in_at, ou.username AS opt_in_by_name, o.privilege_state,
+       o.versions_seen, o.server_order, o.member_notices, o.server_failures, o.privilege_state,
        o.privileges_excess, o.privilege_notes, o.privileges_digest, o.privileges_checked_at,
        o.privilege_method, o.risk_accepted_digest, o.risk_accepted_at,
        u.username AS accepted_by_name
@@ -187,7 +163,6 @@ FROM template_bindings b
 JOIN devices d ON d.id = b.device_id
 LEFT JOIN infra_exchange_orgs o ON o.binding_id = b.id
 LEFT JOIN users u ON u.id = o.risk_accepted_by
-LEFT JOIN users ou ON ou.id = o.cmdlets_opt_in_by
 WHERE b.template_id = ANY(:t) {where}
 ORDER BY d.name, b.id
 LIMIT :n
@@ -432,8 +407,12 @@ def cmdlets_out(
     admin: bool,
     credential: bool,
     members: Sequence[Mapping[str, Any]],
+    cmdlets_accepted: bool = False,
 ) -> dict[str, Any]:
-    """`ExchangeCmdlets` of a page row (`r` with the `o.*` columns)."""
+    """`ExchangeCmdlets` of a page row (`r` with the `o.*` columns). [1.11 stage D]
+    `cmdlets_accepted`: the `mgmt_cmdlets` risk is accepted on the device's PowerShell
+    collection sensor (`acceptance.accepted_bindings`, the collector's option-B gate; it
+    replaces the 1.10 toggles and opt-in) — only then is a server serving the cmdlets."""
     from netmon.services.serialize import iso
 
     rep = {
@@ -453,11 +432,6 @@ def cmdlets_out(
     ranked = sorted(live, key=lambda d: (order.index(d) if d in order else len(order), d))
     serving = next((d for d in ranked if str(d) not in failures), None)
     return {
-        "feature_on": toggles_on(rt),
-        "feature_state": feature_state(rt),
-        "opt_in": bool(r.cmdlets_opt_in),
-        "opt_in_by": r.opt_in_by_name,
-        "opt_in_at": iso(r.cmdlets_opt_in_at),
         "credential": credential,
         "privileges": privileges_out(rep, blocking_now, admin),
         "risk": {
@@ -469,7 +443,7 @@ def cmdlets_out(
         },
         "serving_server": (
             {"device_id": serving, "name": names.get(serving, "")}
-            if serving is not None and bool(r.cmdlets_opt_in) and toggles_on(rt)
+            if serving is not None and cmdlets_accepted
             else None
         ),
         "server_failures": [
@@ -501,6 +475,7 @@ async def page(
     from netmon.infra import credentials as cr
     from netmon.infra import texts
     from netmon.infra.bindings import version as ver
+    from netmon.infra.exchange import acceptance
     from netmon.services import settings as settings_svc
 
     protection = bool(await settings_svc.get(session, "infra_mgmt_cmdlets_block_excess"))
@@ -543,6 +518,7 @@ async def page(
     cert_warning = await settings_svc.get(session, CERT_WARNING_SETTING) if values else None
     clusters = await _clusters_by_name(session)
     creds = await _psrp_credentials(session, dids)
+    accepted = await acceptance.accepted_bindings(session)  # [1.11 stage D] option B's gate
     labels = await cr.credential_labels(
         session, {st.credential_ref for st in states.values()} - {None}
     )
@@ -588,7 +564,7 @@ async def page(
                 "databases_not_preferred": not_pref,
                 "certificates_expiring": certificates_expiring(mem, values, cert_warning, sets),
                 "queues": queues_out(mem, values, sets.get((bid, CMDLET_QUEUES_SET), [])),
-                "cmdlets": cmdlets_out(r, rt, protection, admin, did in creds, mem)
+                "cmdlets": cmdlets_out(r, rt, protection, admin, did in creds, mem, bid in accepted)
                 if r.o_id is not None
                 else _empty_cmdlets(rt, did in creds),
                 "stale": not on or st is None or st.state != "ok",
@@ -600,8 +576,6 @@ async def page(
 
 def _empty_cmdlets(rt: Any, credential: bool) -> dict[str, Any]:
     return {
-        "feature_on": toggles_on(rt), "feature_state": feature_state(rt), "opt_in": False,
-        "opt_in_by": None, "opt_in_at": None,
         "credential": credential, "privileges": privileges_out({}, False, False),
         "risk": {"accepted": False, "accepted_at": None, "accepted_by": None, "digest": None,
                  "current": False},

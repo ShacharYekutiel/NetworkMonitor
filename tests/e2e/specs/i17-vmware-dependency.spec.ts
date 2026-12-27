@@ -13,15 +13,14 @@
 //   maintenance and has its own device-scoped "Maintenance … started" event (what its availability report rows
 //   are computed from); deleting the window asks with the "will not be opened again" text and it is not
 //   re-opened while the host stays in maintenance;
-// - with the feature OFF the stored "Infrastructure" mode stays visible with the "virtualization is off" note
-//   and a group editor no longer offers it.
-// Restores every toggle / setting it changes; leaves the vCenter and its devices to the throw-away E2E database.
+// [1.11 stage D] no area toggle any more (the 1.10 "feature OFF" case is removed with it).
+// Restores every setting it changes; leaves the vCenter and its devices to the throw-away E2E database.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -82,15 +81,9 @@ test.beforeAll(async () => {
   test.setTimeout(300_000);
   test.skip(!vcsimAvailable(), 'vcsim binary not found: run tests/sim/vcsim/fetch.sh (govmomi v0.56.2) or set VCSIM_BIN');
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_virtualization' in f), 'the backend does not register infra_virtualization');
   const s = await admin.get('/api/settings');
-  was = {
-    infra_virtualization: !!f.infra_virtualization,
-    infra_sessions_per_target: s.infra_sessions_per_target,
-  };
+  was = { infra_sessions_per_target: s.infra_sessions_per_target };
   ready = await startSim();
-  await setFeatures(admin, { infra_virtualization: true });
 
   // the vCenter: a service device with its vsphere credential (CA of this simulator run), bound
   const root = await defaultGroupId(admin);
@@ -154,7 +147,6 @@ test.afterAll(async ({ browser }) => {
   }
   if (admin) {
     await admin.put('/api/settings', { infra_sessions_per_target: was.infra_sessions_per_target ?? 1 }).catch(() => undefined);
-    await setFeatures(admin, { infra_virtualization: !!was.infra_virtualization }).catch(() => undefined);
   }
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
@@ -276,27 +268,6 @@ test('delete ends the follow window early with the "will not be opened again" co
   await page.context().close();
 });
 
-// ------------------------------------------------------------------------------------------------ OFF
-for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
-  test(`feature OFF: stored Infrastructure mode shown with the "off" note; groups no longer offer it — ${lang}, ${width} px`, async ({ browser }) => {
-    await setFeatures(admin, { infra_virtualization: false });
-    try {
-      const { page, errors } = await open(browser, lang, width);
-      const dlg = await editDialog(page, `/devices/${lab.vms[1].device}`, lang);
-      const infra = dlg.locator('label').filter({ hasText: tr('infra.s1.dep.mode', {}, lang) });
-      await expect(infra.locator('input')).toBeChecked();
-      await expect(infra).toContainText(tr('infra.s1.dep.offNote', {}, lang));
-      await page.keyboard.press('Escape');
-      const g = await editDialog(page, `/groups/${lab.vmGroup}`, lang);
-      await expect(g.locator('input[name="dep-mode-group"]')).toHaveCount(3);
-      await expect(g).not.toContainText(tr('infra.s1.dep.mode', {}, lang));
-      await page.keyboard.press('Escape');
-      // OFF: resolves as no parent (data-model "OFF is today")
-      expect((await admin.get(`/api/devices/${lab.vms[1].device}`)).effective_dependency?.source ?? null).not.toBe('infra');
-      expect(errors).toEqual([]);
-      await page.context().close();
-    } finally {
-      await setFeatures(admin, { infra_virtualization: true });
-    }
-  });
-}
+// [1.11 stage D] The 1.10 test "feature OFF: stored Infrastructure mode shown with the 'off' note; groups no longer
+// offer it" is removed: the virtualization area switch is gone (api.md § [1.11 stage D] "What is removed",
+// `dependency.mode = "infra"` is always available), so the mode can no longer be OFF while the vCenter is linked.

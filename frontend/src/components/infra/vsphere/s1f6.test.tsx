@@ -81,7 +81,7 @@ describe('[infra-S1] S1-F6 dependency mode', () => {
     expect(screen.getByTestId('dep-infra-hint')).toHaveTextContent('after a vMotion the new host');
   });
 
-  it('OFF with a stored infra mode: still shown, with the "off" note', async () => {
+  it('not in use with a stored infra mode: still shown, with the "not in use yet" note', async () => {
     mockFetch(withVirt(false));
     render(
       <DashWrap>
@@ -90,7 +90,7 @@ describe('[infra-S1] S1-F6 dependency mode', () => {
     );
     const radio = await screen.findByRole('radio', { name: /Infrastructure/ });
     expect((radio as HTMLInputElement).checked).toBe(true);
-    expect(radio.parentElement).toHaveTextContent('virtualization is off');
+    expect(radio.parentElement).toHaveTextContent('infrastructure monitoring is not in use yet');
   });
 
   it('effective line for an infra parent; Hebrew', async () => {

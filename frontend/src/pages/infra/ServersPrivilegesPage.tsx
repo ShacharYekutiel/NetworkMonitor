@@ -19,7 +19,6 @@ import { StatusGlyph } from '../../components/Status';
 import { PrivilegeBadge, privilegeText } from '../../components/infra/vsphere/PrivilegeReport';
 import {
   Button,
-  buttonClass,
   Card,
   Checkbox,
   cx,
@@ -37,7 +36,6 @@ import { useAuth } from '../../hooks/auth';
 import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useInfraT } from '../../i18n/infra';
 import { formatNumber } from '../../lib/format';
-import { INFRA_FEATURES_ANCHOR } from '../../lib/infraFeatures';
 
 export const SERVER_STATES = ['blocked', 'excess', 'unknown'] as const;
 export type ServerState = (typeof SERVER_STATES)[number];
@@ -67,25 +65,12 @@ export function ServersPrivilegesRoute() {
   return on ? <ServersPrivilegesPage /> : <ServersFeatureOff />;
 }
 
+/** [1.11 stage D] not in use yet: how the list starts (link the Windows server template). */
 function ServersFeatureOff() {
   const ti = useInfraT();
-  const { isAdmin } = useAuth();
   return (
     <div data-testid="servers-feature-off">
-      <EmptyState
-        icon={ServerStackIcon}
-        title={ti('s3.servers.off')}
-        actions={
-          isAdmin ? (
-            <Link
-              to={`/settings?tab=features#${INFRA_FEATURES_ANCHOR}`}
-              className={buttonClass('primary')}
-            >
-              {ti('s1.vms.offAdmin')}
-            </Link>
-          ) : undefined
-        }
-      >
+      <EmptyState icon={ServerStackIcon} title={ti('s3.servers.off')}>
         {ti('s3.servers.offBody')}
       </EmptyState>
     </div>

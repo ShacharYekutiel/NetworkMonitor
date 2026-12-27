@@ -49,9 +49,13 @@ async def sharepoint_members_preview(
     add_by_name: Annotated[list[str] | None, Query(max_length=50)] = None,
 ) -> dict[str, Any]:
     """From the **stored** `setup` rows (same farm id), matched to today's devices, plus the
-    typed names — no remote call."""
+    typed names — no remote call. [1.11 stage D] `members`: the farm's confirmed members (the
+    `items` are the servers that are not members yet)."""
     b = await card.farm_binding(session, binding_id)
-    return {"items": await spfarm.members_preview(session, b.id, b.device_id, add_by_name)}
+    return {
+        "items": await spfarm.members_preview(session, b.id, b.device_id, add_by_name),
+        "members": await spfarm.member_rows(session, b.id, b.device_id),
+    }
 
 
 @router.post("/api/infra/sharepoint/{binding_id}/members")

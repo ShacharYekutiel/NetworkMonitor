@@ -6,9 +6,10 @@ from the KDC sim):
 - members from the stored `servers` set (preview → confirm, `member_of` source `ldap`);
 - the `ldap` connection test (the credential's own DC; search only) and the `psrp` connection
   test (a member server only — NL-1: a non-member → `422 secret_required`, the stub untouched);
-- option B: the opt-in runs the real privilege check (`Get-Command` in the RBAC session):
+- option B: the link's check runs the real privilege check (`Get-Command` in the RBAC session):
   `exact` → read only; `excess` → blocked until accepted (digest), withdraw blocks again;
-  `missing` → unknown, warning only; turning it off sends nothing more;
+  `missing` → unknown, warning only; [1.11 stage D] the cmdlets run only while the risk is
+  accepted on the PowerShell collection sensor (withdrawn: nothing more is sent);
 - NL-4 at every step: only allow-listed `Command` objects reach the stub, no violation, no shell
   left open; NL-3: no secret, no command text with literals, no dropped property in any answer,
   audit row or log line.
@@ -315,13 +316,15 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     }
     lab.assert_clean()
 
-    # ---- option B: the opt-in runs the privilege check (profile exact → read only)
+    # ---- option B: the link's check runs the privilege check (profile exact → read only)
+    # [1.11 stage D] (was the opt-in `PUT …/cmdlets`, removed: the risk is accepted on the
+    # PowerShell collection sensor, test_option_b_risk_withdrawn_sends_nothing_and_resumes)
     lab.stub.clear_log()
-    cm = f"/api/infra/exchange/{bid}/cmdlets"
-    r = await admin.put(cm, json={"enabled": True, "confirm": "enable_cmdlets"})
+    chk = f"/api/infra/exchange/{bid}/privileges/check"
+    r = await admin.post(chk)
     assert r.status_code == 200, r.text
     c = r.json()
-    assert c["opt_in"] is True and c["privileges"]["state"] == "read_only", c
+    assert c["privileges"]["state"] == "read_only", c
     assert c["privileges"]["blocking"] is False and c["privileges"]["excess"] == []
     assert [p["commands"][0]["name"] for p in lab.stub.pipelines()] == ["Get-Command"]
     assert {e["server"] for e in lab.stub.log() if e["op"] == "create"} == {
@@ -331,7 +334,6 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
 
     # ---- excess: blocked until the digest shown is accepted; withdraw blocks again
     lab.stub.set_profile("excess")
-    chk = f"/api/infra/exchange/{bid}/privileges/check"
     r = await admin.post(chk)
     assert r.status_code == 200, r.text
     c = r.json()
@@ -356,22 +358,15 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     assert c["privileges"]["state"] == "unknown" and c["privileges"]["blocking"] is False, c
     lab.assert_clean()
 
-    # ---- off: no confirm needed, nothing is sent any more
+    # ---- the risk not accepted on the PowerShell collection sensor: no serving server
+    assert c["serving_server"] is None
     lab.stub.set_profile("exact")
-    lab.stub.clear_log()
-    r = await admin.put(cm, json={"enabled": False})
-    assert (
-        r.status_code == 200 and r.json()["opt_in"] is False and r.json()["serving_server"] is None
-    )
-    assert lab.stub.log() == []  # turning option B off contacts no server
 
     # ---- NL-3: every answer, audit row and log line
     audit = (await admin.get("/api/audit", params={"page_size": 200})).json()
     actions = {i["action"] for i in audit["items"]}
     assert {
         "infra_exchange.members",
-        "infra_exchange.cmdlets_on",
-        "infra_exchange.cmdlets_off",
         "infra_exchange.risk_accept",
         "infra_exchange.risk_withdraw",
     } <= actions
@@ -426,6 +421,20 @@ async def _org_device(admin: httpx.AsyncClient, lab: Lab) -> int:
     return int(org["id"])
 
 
+async def _cmdlets_risk(rt: Any, admin: httpx.AsyncClient, oid: int, accepted: bool) -> Any:
+    """[1.11 stage D] option B: the `mgmt_cmdlets` risk accepted / withdrawn on the organisation
+    device's PowerShell collection sensor (was `PUT …/cmdlets`, removed)."""
+    from tests.test_infra_windows_e2e import sensors
+
+    ps = (await sensors(rt, oid))["PowerShell collection"].id
+    body: dict[str, Any] = {"accepted": accepted}
+    if accepted:
+        body["confirm"] = "accept_risk"
+    r = await admin.put(f"/api/sensors/{ps}/risk-acceptance", json=body)
+    assert r.status_code == 200 and r.json()["accepted"] is accepted, r.text
+    return r.json()
+
+
 async def _bound_org(
     rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, *, opt_in: bool
 ) -> tuple[int, int]:
@@ -446,11 +455,7 @@ async def _bound_org(
     )
     assert r.status_code == 200, r.text
     if opt_in:
-        r = await admin.put(
-            f"/api/infra/exchange/{bid}/cmdlets",
-            json={"enabled": True, "confirm": "enable_cmdlets"},
-        )
-        assert r.status_code == 200, r.text
+        await _cmdlets_risk(rt, admin, oid, True)
     return oid, bid
 
 
@@ -545,9 +550,8 @@ async def test_exchange_org_template_option_a_then_b(
         f"/api/devices/{oid}/node-credentials/psrp", json={"credentials": lab.psrp_credentials()}
     )
     assert r.status_code == 200, r.text
-    r = await admin.put(
-        f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": True, "confirm": "enable_cmdlets"}
-    )
+    await _cmdlets_risk(rt, admin, oid, True)  # [1.11 stage D] was the opt-in PUT …/cmdlets
+    r = await admin.post(f"/api/infra/exchange/{bid}/privileges/check")
     assert r.status_code == 200 and r.json()["privileges"]["state"] == "read_only", r.text
     await col.cycle(3)
     lab.assert_clean()
@@ -834,18 +838,23 @@ async def test_bind_preview_names_each_servers_dag(  # the defect fixed by d6d13
 
 
 @requires_db
-async def test_option_b_off_three_ways_sends_nothing_and_resumes(
+async def test_option_b_risk_withdrawn_sends_nothing_and_resumes(
     rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any
 ) -> None:
-    """A real collection cycle of a bound exchange_org with (1) the opt-in OFF, (2)
-    infra_mgmt_cmdlets OFF, (3) infra_applications OFF sends nothing to any PSRP server; the LDAP
-    collection goes on in (1) and (2) and stops in (3) (the binding is inactive). Turning
-    applications back ON resumes both (the network lead's round-trip condition)."""
+    """[1.11 stage D] (was "off three ways": the two toggles are retired) a real collection cycle
+    of a bound exchange_org with the management-cmdlets risk withdrawn sends nothing to any PSRP
+    server while the LDAP collection goes on; accepting it again resumes the cmdlet runs. While
+    accepted the organisation names its serving server (DEFECT_SERVING_SERVER: it read the 1.10
+    opt-in column, which stage D no longer writes)."""
     from tests.test_infra_windows_e2e import sensors
 
     oid, bid = await _bound_org(rt, admin, lab, col, opt_in=True)
     await col.cycle(2)
     assert "Get-MailboxDatabase" in _cmdlet_runs(lab)  # option B runs
+    first = await _member_id(rt, "QA-EXSE-01")
+    order = f"/api/infra/exchange/{bid}/server-order"
+    o = (await admin.put(order, json={"device_ids": []})).json()
+    assert o["cmdlets"]["serving_server"] == {"device_id": first, "name": "QA-EXSE-01"}, o
 
     async def cycle_and_count() -> tuple[int, int]:
         lab.stub.clear_log()
@@ -853,40 +862,109 @@ async def test_option_b_off_three_ways_sends_nothing_and_resumes(
         await col.cycle(2)
         return len(lab.stub.log()), len(lab.ad.searches) - before
 
-    async def setting(**kw: bool) -> None:
-        r = await admin.put(
-            "/api/settings", json={f"feature_{k}_enabled": v for k, v in kw.items()}
-        )
-        assert r.status_code == 200, r.text
-
-    # (1) the organisation's opt-in OFF
-    r = await admin.put(f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": False})
-    assert r.status_code == 200, r.text
+    await _cmdlets_risk(rt, admin, oid, False)
     stub_ops, ldap_searches = await cycle_and_count()
     assert stub_ops == 0 and ldap_searches > 0
     sens = await sensors(rt, oid)
     assert all(sens[n].status_message == "Management cmdlets are off" for n in CMDLET_FED)
-    # (2) opt-in ON again, the infra_mgmt_cmdlets toggle OFF
-    r = await admin.put(
-        f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": True, "confirm": "enable_cmdlets"}
-    )
-    assert r.status_code == 200, r.text
-    await setting(infra_mgmt_cmdlets=False)
-    stub_ops, ldap_searches = await cycle_and_count()
-    assert stub_ops == 0 and ldap_searches > 0
-    # (3) the cmdlets toggle back ON, infra_applications OFF: the binding is inactive
-    await setting(infra_mgmt_cmdlets=True)
-    await setting(infra_applications=False)
-    stub_ops, ldap_searches = await cycle_and_count()
-    assert stub_ops == 0 and ldap_searches == 0
-    # applications back ON: the LDAP collection and the cmdlet runs resume
-    await setting(infra_applications=True, infra_mgmt_cmdlets=True)
+    o = (await admin.put(order, json={"device_ids": []})).json()
+    assert o["cmdlets"]["serving_server"] is None
+    # accepted again: the cmdlet runs resume
+    await _cmdlets_risk(rt, admin, oid, True)
     lab.stub.clear_log()
-    before = len(lab.ad.searches)
     await col.cycle(3)
-    assert len(lab.ad.searches) > before
     assert "Get-MailboxDatabase" in _cmdlet_runs(lab), lab.stub.log()[-5:]
     lab.assert_clean()
+
+
+@requires_db
+async def test_option_b_block_ends_on_every_cmdlet_sensor(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any
+) -> None:
+    """[1.11 stage D] DEFECT_STALE_BLOCK: the account had rights beyond read (blocked) and the
+    risk was withdrawn meanwhile; back to the exact read list, the risk accepted again and the
+    account checked read only, every cmdlet-fed sensor — the rollups included — reads its
+    collected value again, never the old "Collection blocked" text — even when the job after the
+    check reads the `blocked` collection state the writer has not replaced yet."""
+    from tests.test_infra_windows_e2e import sensors
+
+    oid, bid = await _bound_org(rt, admin, lab, col, opt_in=True)
+    await col.cycle(3)
+    sens = await sensors(rt, oid)
+    assert sens["Servers in maintenance"].status == "warning"
+    # excess rights: blocked
+    lab.stub.set_profile("excess")
+    chk = f"/api/infra/exchange/{bid}/privileges/check"
+    r = await admin.post(chk)
+    assert r.status_code == 200 and r.json()["privileges"]["blocking"] is True, r.text
+    await col.cycle(2)
+    sens = await sensors(rt, oid)
+    assert all("Collection blocked" in sens[n].status_message for n in CMDLET_FED), [
+        sens[n].status_message for n in CMDLET_FED
+    ]
+    # the excess accepted, then withdrawn: blocked again at once
+    acc = f"/api/infra/exchange/{bid}/privileges/accept"
+    digest = r.json()["privileges"]["digest"]
+    r = await admin.post(acc, json={"digest": digest, "confirm": "accept_risk"})
+    assert r.status_code == 200, r.text
+    await col.cycle(1)
+    r = await admin.delete(acc)
+    assert r.status_code == 200 and r.json()["privileges"]["blocking"] is True, r.text
+    # the risk withdrawn while blocked
+    lab.stub.set_profile("exact")
+    await _cmdlets_risk(rt, admin, oid, False)
+    await col.cycle(2)
+    # the exact read list, the risk accepted again, checked read only
+    await _cmdlets_risk(rt, admin, oid, True)
+    await col.c.idle()
+    r = await admin.post(chk)
+    assert r.status_code == 200, r.text
+    assert r.json()["privileges"]["state"] == "read_only", r.text
+    assert r.json()["privileges"]["blocking"] is False
+    # e2e i34 (real clock): the forced check-only job ran and its `ok` is still in the writer's
+    # queue when the next job starts ("Retry now" right after "Check now"), which reads the
+    # collection state `blocked`, not forced, its next check a whole interval away
+    from netmon.infra.collector.runtime import _privilege_key
+
+    key = _privilege_key(oid, "psrp")
+    col.c._privilege_force.discard(key)  # noqa: SLF001
+    col.c._privilege_due[key] = col.now[0] + 10**6  # noqa: SLF001
+    async with rt.sessionmaker() as s:
+        st = (
+            await s.execute(
+                text(
+                    "SELECT state FROM infra_collection_state WHERE device_id = :d "
+                    "AND source = 'psrp'"
+                ),
+                {"d": oid},
+            )
+        ).scalar_one()
+    assert st == "blocked"
+    lab.stub.clear_log()
+    col.c.run_device_soon(oid, "psrp")
+    await col.c.run_due()  # the same instant: no check interval passed
+    await col.c.idle()
+    await col.c.writer.flush()
+    await rt.drain()
+    # a fresh check in the session first (the pooled one held the blocked account's report)
+    assert [p["commands"][0]["name"] for p in lab.stub.pipelines()][0] == "Get-Command"
+    assert "Get-ServerComponentState" in _cmdlet_runs(lab), lab.stub.log()[-5:]
+    sens = await sensors(rt, oid)
+    msgs = {n: (sens[n].status, sens[n].status_message) for n in CMDLET_FED}
+    assert not any("blocked" in m.lower() for _st, m in msgs.values()), msgs
+    assert msgs["Servers in maintenance"][0] == "warning", msgs
+    assert "QA-EXSE-02" in msgs["Servers in maintenance"][1], msgs
+    assert msgs["Database copies not healthy"][0] == "up", msgs
+    lab.assert_clean()
+
+
+async def _member_id(rt: Any, name: str) -> int:
+    async with rt.sessionmaker() as s:
+        return int(
+            (
+                await s.execute(text("SELECT id FROM devices WHERE name = :n"), {"n": name})
+            ).scalar_one()
+        )
 
 
 # ----------------------------------------------------------- part 2b: the exchange_server template

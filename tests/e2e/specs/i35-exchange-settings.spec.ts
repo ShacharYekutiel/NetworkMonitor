@@ -1,15 +1,18 @@
 // [infra-S6] i35 — the Exchange settings rows, owner items 24–28 (plan S6-Q2; architecture § IT.11.13; data-model
 // § [infra-S6] Settings keys; api.md § [infra-S5] "Setting-backed bound" and the [infra-S6] `status_from` choice).
 // Real backend + the S6 simulators (lib/exchangeSim.ts), he / en at 1280 / 390:
-// - Settings › Features with Applications ON: the protections "cmdlet account with more commands blocks" and
-//   "Exchange cmdlets over HTTPS only" (item 28) ON by default; the limits of item 24 (transport / poison queues) and
-//   item 25 (certificate warning / down days) with their defaults; the status choices of items 26 / 27 (warning /
-//   down / off), "warning" by default;
-// - item 24: a down bound below the warning bound is refused in the form; a saved warning bound is the queue sensor's
-//   effective bound "from setting" (API and sensor page) after the next collection, without a rebind;
-// - items 26 / 27 "off": saved from the form; the database not on its preferred server and the server in maintenance
-//   are still shown (card row, sensor message) but no longer drive the status (the rollups are not warning); the
-//   sensor page says "off — shown only, never drives the status"; back to "warning" → warning again;
+// - Settings › Features while the organisation is linked: the merged protections "Block over-privileged accounts"
+//   (was the cmdlet account's "more commands blocks") and "Encrypted transport only" (was "Exchange cmdlets over HTTPS
+//   only", item 28) ON by default; the keys of item 24 (transport / poison queues), item 25 (certificate warning / down
+//   days) and items 26 / 27 (warning / down / off, "warning") with their defaults in GET /api/settings;
+//   [1.11 stage D] H1: their rows and the Exchange section are no longer shown in Settings (the keys stay settings);
+// - item 24: a saved warning bound (PUT /api/settings) is the queue sensor's effective bound "from setting" (API and
+//   sensor page) after the next collection, without a rebind;
+// - items 26 / 27 "off" (PUT /api/settings): the database not on its preferred server and the server in maintenance
+//   are still shown (sensor message) but no longer drive the status (the rollups are not warning); the sensor page
+//   says "off — shown only, never drives the status"; back to "warning" → warning again;
+// - the management cmdlets run because the risk is accepted on the organisation's PowerShell collection sensor
+//   ([1.11 stage D], replaces the 1.10 opt-in);
 // - Kerberos names the host as entered (network lead, 2026-12-04): the lab's members are entered by their FQDN and
 //   the keytab holds exactly `HTTP/<fqdn>`; a member entered by a short name gets the PSRP test's `spn_unknown`
 //   naming the principal krb5 asked for (`HTTP/<short>@REALM`), never the generic `auth_failed`, and the
@@ -17,7 +20,7 @@
 // Restores every toggle / preference / setting it changes and deletes what it creates. No global-empty assertion.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import {
   SE_HOSTS,
   SHORT_HOSTS,
@@ -27,16 +30,18 @@ import {
   expectProbesReadOnly,
   expectPsrpReadOnly,
   orgLab,
+  orgRead,
   psrpCredentials,
   psrpProfile,
+  setCmdletsRisk,
   type OrgLab,
 } from '../lib/exchangeSim';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_mgmt_cmdlets', 'infra_servers'] as const;
-const PROTECTIONS = ['infra_mgmt_cmdlets_block_excess', 'infra_exchange_psrp_https_only'];
+// [1.11 stage D] H2: the merged keys (were infra_mgmt_cmdlets_block_excess, infra_exchange_psrp_https_only)
+const PROTECTIONS = ['infra_block_excess_privileges', 'infra_encrypted_transport_only'];
 const LIMITS: Record<string, number> = {
   infra_exchange_queue_warning: 100,
   infra_exchange_queue_down: 500,
@@ -47,7 +52,6 @@ const LIMITS: Record<string, number> = {
 const STATUS_KEYS = ['infra_exchange_db_not_preferred_status', 'infra_exchange_maintenance_status'];
 const KEYS = [...PROTECTIONS, ...Object.keys(LIMITS), ...STATUS_KEYS];
 let admin: Api;
-let was: Record<string, boolean> = {};
 let before: Record<string, unknown> = {};
 let state: AccountState | null = null;
 let lab: OrgLab | null = null;
@@ -55,18 +59,15 @@ let lab: OrgLab | null = null;
 test.beforeAll(async () => {
   test.setTimeout(900_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_mgmt_cmdlets' in f), 'the backend does not register infra_mgmt_cmdlets');
   test.skip(!process.env.KDC_DIR, 'no KDC (krb5kdc not installed): the PSRP stub is Kerberos only');
-  was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true });
-  await setFeatures(admin, { infra_mgmt_cmdlets: true });
+  // [1.11 stage D] no area / cmdlets toggle any more (api.md § [1.11 stage D] "What is removed")
   const s = await admin.get('/api/settings');
   before = Object.fromEntries(KEYS.filter((k) => k in s).map((k) => [k, s[k]]));
   lab = await orgLab(admin, await defaultGroupId(admin), 'qa-i35-org');
   // option B on and collected: the database not on its preferred server, the server in maintenance (items 26 / 27)
   await psrpProfile(lab.psrp, 'exact');
-  await admin.put(`/api/infra/exchange/${lab.binding}/cmdlets`, { enabled: true, confirm: 'enable_cmdlets' });
+  // [1.11 stage D] the risk accepted on the organisation's PowerShell collection sensor (was PUT …/cmdlets, removed)
+  expect((await setCmdletsRisk(admin, lab.org, true)).accepted).toBe(true);
   await expect
     .poll(
       async () => {
@@ -82,10 +83,6 @@ test.beforeAll(async () => {
 test.afterAll(async ({ browser }) => {
   if (Object.keys(before).length) await admin.put('/api/settings', before).catch(() => undefined);
   if (admin) await dropOrgLab(admin, lab);
-  if (Object.keys(was).length) {
-    await setFeatures(admin, { infra_mgmt_cmdlets: was.infra_mgmt_cmdlets }).catch(() => undefined);
-    await setFeatures(admin, { infra_applications: was.infra_applications, infra_servers: was.infra_servers });
-  }
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -135,7 +132,7 @@ async function proofs(answers: string[]): Promise<void> {
 
 // ------------------------------------------------------------------------------------------------ the rows
 for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]] as const) {
-  test(`the rows of items 24–28 with their defaults — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`items 24–28: their defaults; the merged protections shown ON, the Exchange rows no longer shown — ${lang}, ${width} px`, async ({ browser }) => {
     const s = await admin.get('/api/settings');
     for (const k of PROTECTIONS) expect(s[k], k).toBe(true);
     for (const [k, v] of Object.entries(LIMITS)) expect(s[k], k).toBe(v);
@@ -148,21 +145,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
       await expect(row.getByRole('switch')).toBeChecked();
       await expect(row).toContainText(tr(`infra.protect.name.${k}`, {}, lang));
     }
-    for (const [k, v] of Object.entries(LIMITS)) {
-      const row = limits.locator(`[data-limit="${k}"]`);
-      await expect(row, k).toBeVisible();
-      await expect(row).toContainText(tr(`infra.limits.name.${k}`, {}, lang));
-      await expect(row.locator('input')).toHaveValue(String(v));
-    }
-    const ex = limits.getByTestId('exchange-settings');
-    await expect(ex).toBeVisible();
-    for (const k of STATUS_KEYS) {
-      const sel = ex.getByTestId(`ex-status-${k}`);
-      await expect(sel).toHaveValue('warning');
-      await expect(sel.locator('option')).toHaveText(['warning', 'down', 'off'].map((x) => tr(`infra.s6.settings.status.${x}`, {}, lang)));
-      await expect(ex.locator(`[data-limit="${k}"]`)).toContainText(tr(`infra.limits.why.${k}`, {}, lang));
-    }
-    await expect(ex.getByTestId('ex-settings-save')).toBeDisabled();
+    // [1.11 stage D] H1: the Exchange rows / section are not shown any more (their keys stay settings, above)
+    for (const k of [...Object.keys(LIMITS), ...STATUS_KEYS]) await expect(page.locator(`[data-limit="${k}"]`), k).toHaveCount(0);
+    await expect(limits.getByTestId('exchange-settings')).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -170,24 +155,15 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
 
 // ------------------------------------------------------------------------------------------------ item 24
 for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
-  test(`item 24: down below warning refused; a saved warning bound is the queue sensor's bound "from setting" — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`item 24: a saved warning bound is the queue sensor's bound "from setting" — ${lang}, ${width} px`, async ({ browser }) => {
     test.setTimeout(300_000);
     const value = lang === 'en' ? 7 : 9;
     const { page, errors, answers } = await open(browser, lang, width);
     try {
-      const limits = await features(page);
-      const warn = limits.locator('[data-limit="infra_exchange_queue_warning"] input');
-      const down = limits.locator('[data-limit="infra_exchange_queue_down"] input');
-      await warn.fill('600');
-      await expect(limits.locator('[data-limit="infra_exchange_queue_down"]').getByTestId('limit-error')).toBeVisible();
-      await expect(limits.getByTestId('limits-save')).toBeDisabled();
-      await warn.fill(String(value));
-      await expect(limits.getByTestId('limit-error')).toHaveCount(0);
-      await expect(down).toHaveValue('500');
-      const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/api/settings');
-      await limits.getByTestId('limits-save').click();
-      expect((await saved).status()).toBe(200);
+      // [1.11 stage D] H1: the row is no longer shown; the key is saved through the API
+      await admin.put('/api/settings', { infra_exchange_queue_warning: value });
       expect((await admin.get('/api/settings')).infra_exchange_queue_warning).toBe(value);
+      expect((await admin.get('/api/settings')).infra_exchange_queue_down).toBe(LIMITS.infra_exchange_queue_down);
       // the next collection evaluates the queue channels with the new bound (no rebind)
       let ch: any = null;
       await expect
@@ -219,16 +195,12 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
 
 // ------------------------------------------------------------------------------------------------ items 26 / 27 off
 for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
-  test(`items 26 / 27 "off": still shown, never drive the status; back to warning — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`items 26 / 27 "off": still named, never drive the status; back to warning — ${lang}, ${width} px`, async ({ browser }) => {
     test.setTimeout(420_000);
     const { page, errors, answers } = await open(browser, lang, width);
     try {
-      let limits = await features(page);
-      let ex = limits.getByTestId('exchange-settings');
-      for (const k of STATUS_KEYS) await ex.getByTestId(`ex-status-${k}`).selectOption('off');
-      let saved = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/api/settings');
-      await ex.getByTestId('ex-settings-save').click();
-      expect((await saved).request().postDataJSON()).toEqual(Object.fromEntries(STATUS_KEYS.map((k) => [k, 'off'])));
+      // [1.11 stage D] H1: the Exchange section is no longer shown; the keys are saved through the API
+      await admin.put('/api/settings', Object.fromEntries(STATUS_KEYS.map((k) => [k, 'off'])));
       const s = await admin.get('/api/settings');
       for (const k of STATUS_KEYS) expect(s[k]).toBe('off');
       // the next collection: shown (named in the message), not driving the status
@@ -247,10 +219,8 @@ for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
       const mt = await rollup('servers_in_maintenance');
       expect(np.status_message ?? '').toContain('DB-SE-02');
       expect(mt.status_message ?? '').toContain('QA-EXSE-02');
-      // the card still lists the database (item 26 is shown)
-      await page.goto(`/devices/${lab!.org}`);
-      const card = page.locator(`[data-testid="ex-card"][data-binding="${lab!.binding}"]`);
-      await expect(card.getByTestId('ex-notpreferred-row').filter({ hasText: 'DB-SE-02' })).toBeVisible({ timeout: 60_000 });
+      // item 26 is still read (the organisation's kept server-order answer; the card that listed it is removed, H1)
+      expect((await orgRead(admin, lab!.binding)).databases_not_preferred.map((d: any) => d.database)).toContain('DB-SE-02');
       // the sensor page: "off — shown only, never drives the status", linked to the setting
       for (const [sen, key] of [[np, 'infra_exchange_db_not_preferred_status'], [mt, 'infra_exchange_maintenance_status']] as const) {
         await page.goto(`/sensors/${sen.id}`);
@@ -259,14 +229,8 @@ for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
         await expect(st).toContainText(tr('infra.s6.bound.statusValue.off', {}, lang));
         await expect(st).toContainText(tr(`infra.limits.name.${key}`, {}, lang));
       }
-      // back to warning from the form
-      limits = await features(page);
-      ex = limits.getByTestId('exchange-settings');
-      for (const k of STATUS_KEYS) await expect(ex.getByTestId(`ex-status-${k}`)).toHaveValue('off');
-      for (const k of STATUS_KEYS) await ex.getByTestId(`ex-status-${k}`).selectOption('warning');
-      saved = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/api/settings');
-      await ex.getByTestId('ex-settings-save').click();
-      expect((await saved).status()).toBe(200);
+      // back to warning
+      await admin.put('/api/settings', Object.fromEntries(STATUS_KEYS.map((k) => [k, 'warning'])));
       await expect
         .poll(
           async () => {

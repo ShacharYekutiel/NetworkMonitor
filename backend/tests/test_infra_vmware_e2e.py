@@ -606,9 +606,11 @@ async def test_part_b_poweroff_vmotion_maintenance_follow(
     r = await admin.put("/api/settings", json={"infra_object_change_debounce_s": 0})
     assert r.status_code == 200, r.text
     vc = vcsim_factory(version="8.0.3", shim="read_only")
+    # the pyVmomi session first: a failure here (no pyVmomi, vcsim down) must not leave the Lab
+    # collector installed as `rt.infra_collector` for the rest of the session
+    si = await asyncio.to_thread(vim_si, vc)
     coll = Lab(rt)
     await coll.start(monkeypatch)
-    si = await asyncio.to_thread(vim_si, vc)
     try:
         lab = await setup_through_promote(rt, admin, vc, coll)
         objs = lab["objs"]
@@ -750,10 +752,10 @@ async def test_part_b_poweroff_vmotion_maintenance_follow(
         r = await admin.get(f"/api/devices/{v2.device_id}")
         assert r.json()["in_maintenance"] is False
     finally:
+        await coll.end()
         from pyVim.connect import Disconnect
 
         await asyncio.to_thread(Disconnect, si)
-        await coll.end()
 
 
 async def test_part_b_privilege_block_accept_withdraw(

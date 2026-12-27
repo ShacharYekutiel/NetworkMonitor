@@ -14,13 +14,14 @@
 //     dialog links through POST template-links) and Unlink with a preview (keep / pause / remove, every sensor
 //     listed) replace the tab's own "Bind a template" and the 1.10 unbind dialog.
 // The browser console stays free of errors. Screenshots (deviceScaleFactor 2) go to $F0_SHOTS (default
-// test-results/screenshots/qa). Turns `infra_applications` on and restores it; removes what it creates.
+// test-results/screenshots/qa). [1.11 stage D] No area toggle: infrastructure is put in use by a scratch link (lib/dash.ts
+// useInfra; Templates › Import is shown once infrastructure is in use); removes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, SCREENSHOT_DIR, apiAs, loginViaApi, openServiceBind, uid } from '../lib/helpers';
-import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState, type Fixture } from '../lib/dash';
+import { fixtureInventory, restoreAccount, saveAccount, setLook, tr, useInfra, type AccountState, type Fixture, type InfraUse } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(240_000);
@@ -31,7 +32,7 @@ const SHOTS = process.env.F0_SHOTS ?? join(SCREENSHOT_DIR, 'qa');
 
 let admin: Api;
 let fx: Fixture | null = null;
-let was = false;
+let inUse: InfraUse | null = null;
 let sim: ChildProcess | null = null;
 let simPort = 0;
 let ctlPort = 0;
@@ -73,7 +74,6 @@ async function importApi(content: string, replace: boolean): Promise<void> {
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  was = !!(await publicFeatures(admin)).infra_applications;
   mkdirSync(SHOTS, { recursive: true });
   const py = process.env.PY ?? 'python3';
   const simDir = process.env.SIM_DIR ?? join(__dirname, '..', '..', 'sim');
@@ -92,7 +92,7 @@ test.beforeAll(async () => {
     });
   });
   fx = await fixtureInventory(admin, 'qa-i09u');
-  await setFeatures(admin, { infra_applications: true });
+  inUse = await useInfra(admin, 'qa-i09u-inuse');
 });
 
 test.afterAll(async ({ browser }) => {
@@ -110,7 +110,7 @@ test.afterAll(async ({ browser }) => {
     await restoreAccount(p, state);
     await ctx.close();
   }
-  await setFeatures(admin, { infra_applications: was });
+  await inUse?.cleanup();
   sim?.kill();
 });
 

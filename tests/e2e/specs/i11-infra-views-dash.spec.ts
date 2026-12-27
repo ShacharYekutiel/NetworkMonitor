@@ -16,7 +16,7 @@
 //     (`import-binding-find`, bindings listed directly); warnings in the session's language (`import-warning`); a
 //     mapping to a foreign id is refused; after apply every widget shows its state (ok / not_found /
 //     misconfigured variable_unset). he / en, 1280 / 390 px; browser console free of errors.
-// Turns `infra_applications`, `dashboards` and `noc` on and restores them; removes what it creates.
+// Turns `dashboards` and `noc` on and restores them ([1.11 stage D] no area toggle any more); removes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -84,7 +84,7 @@ async function saveDef(d: any, definition: any): Promise<void> {
 test.beforeAll(async () => {
   admin = await apiAs();
   const f = await publicFeatures(admin);
-  was = { infra_applications: !!f.infra_applications, dashboards: !!f.dashboards, noc: !!f.noc };
+  was = { dashboards: !!f.dashboards, noc: !!f.noc };
   mkdirSync(SHOTS, { recursive: true });
   const py = process.env.PY ?? 'python3';
   const simDir = process.env.SIM_DIR ?? join(__dirname, '..', '..', 'sim');
@@ -103,7 +103,7 @@ test.beforeAll(async () => {
     });
   });
   fx = await fixtureInventory(admin, 'qa-i11');
-  await setFeatures(admin, { infra_applications: true, dashboards: true, noc: true });
+  await setFeatures(admin, { dashboards: true, noc: true });
   const content = readFileSync(join(FIX, 'v1', 'qa_appliance.yaml'), 'utf8');
   const dry = await admin.post('/api/device-templates/import', { file_name: 'qa_appliance.yaml', content, dry_run: true });
   expect(dry.ok, JSON.stringify(dry.errors)).toBe(true);

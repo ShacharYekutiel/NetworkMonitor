@@ -14,15 +14,16 @@
 //   their requests per pass against `infra_each_member_requests_max`, the SQL instance with its content databases;
 //   no web-application request and nothing stored before apply;
 // - apply with the choices made on screen: the binding, then the member confirm with exactly those rows and the typed
-//   names; the members as chosen; a second device of the same farm is refused (409 sharepoint_farm_bound) naming the
-//   device that has it;
+//   names; the members as chosen (the confirm's answer, the farm link's stored params and the stored rows of
+//   `members/preview`: [1.11 stage D] H1 removed the farm read GET /api/infra/sharepoint/{id}); a second device of the
+//   same farm is refused (409 sharepoint_farm_bound) naming the device that has it;
 // - a seed with no SharePoint (a plain Windows server): 422 seed_not_sharepoint_server, said at the seed picker;
 // - the read-only proofs: no Authorization / Cookie / non-GET at the mock, only read-only WS-Man operations and never
 //   the `dsn` value, no password in any API answer.
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind, isLinkPost } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { bindSql, dbCredentials, type TdsStub } from '../lib/tdsSim';
 import { bindServer, serverDevice, startWinrmSim, type WinrmSim } from '../lib/winrmSim';
 import {
@@ -43,9 +44,7 @@ import {
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_servers'] as const;
 let admin: Api;
-let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
 let root = 0;
 let lab: SpLab | null = null;
@@ -59,10 +58,7 @@ const devices = new Set<number>();
 test.beforeAll(async () => {
   test.setTimeout(420_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
-  was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   root = await defaultGroupId(admin);
   lab = await startSpLab({ other: true });
   tds = await startSpTds('se');
@@ -87,7 +83,6 @@ test.afterAll(async ({ browser }) => {
   lab?.stop();
   tds?.stop();
   plain?.stop();
-  if (Object.keys(was).length) await setFeatures(admin, was);
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -260,7 +255,11 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await expect(block.getByTestId('sp-counts')).toHaveText(tr('infra.s6.bind.counts', { link: '2', create: '0', skip: '2' }, lang));
     const sent = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/infra\/sharepoint\/\d+\/members$/.test(new URL(r.url()).pathname));
     await dlg.getByTestId('bind-apply').click();
-    const confirm = (await sent).postDataJSON();
+    const req = await sent;
+    const confirm = req.postDataJSON();
+    const answered = await req.response();
+    expect(answered?.status()).toBe(200);
+    expect(await answered!.json()).toMatchObject({ linked: 2, created: 0, bound: 0, skipped: 2 });
     await expect(dlg).toHaveCount(0, { timeout: 60_000 });
     const by = Object.fromEntries(confirm.items.map((i: any) => [i.server, i]));
     expect(by['QA-SPSE-01']).toEqual({ server: 'QA-SPSE-01', action: 'link', device_id: ids['QA-SPSE-01'], bind: [] });
@@ -270,10 +269,19 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     expect(confirm.add_by_name).toEqual([SE.other.toLowerCase()]);
     const bs = await bindings(farm);
     expect(bs.map((b) => b.template_id)).toEqual(['sharepoint_farm']);
-    const card = await admin.get(`/api/infra/sharepoint/${bs[0].id}`);
-    expect(card.farm_id).toBe(SE.farmId);
-    expect(card.members.map((m: any) => m.name).sort()).toEqual(['QA-SPSE-01', 'QA-SPSE-02']);
-    expect(card.sql_instances).toEqual([{ binding_id: sqlBinding, label: expect.any(String), missing: false }]);
+    // [1.11 stage D] H1: the farm read is removed (404); the stored rows and the link's params say the same
+    expect((await admin.ctx.get(`/api/infra/sharepoint/${bs[0].id}`)).status()).toBe(404);
+    // the stored rows offer the farm's servers that are not members yet (backend farm.members_preview): the skipped
+    // QA-SPSE-03 only, never the two linked, never the other farm's server
+    const rows = (await admin.get(`/api/infra/sharepoint/${bs[0].id}/members/preview`)).items as any[];
+    const offered = rows.filter((r) => r.source === 'farm_id');
+    for (const r of offered) expect(r.farm_id, r.name).toBe(SE.farmId);
+    expect(offered.map((r) => [r.name, r.device_id])).toEqual([['QA-SPSE-03', ids['QA-SPSE-03']]]);
+    // the farm's `servers` view reads its members' setup rows
+    const servers = JSON.stringify((await admin.get(`/api/bindings/${bs[0].id}/views/servers?limit=100`)).rows);
+    for (const s of ['QA-SPSE-01', 'QA-SPSE-02']) expect(servers).toContain(s);
+    expect(servers).not.toContain(SE.other);
+    expect(bs[0].params.sql_instances).toEqual([sqlBinding]);
     // the linked servers kept exactly their own binding (nothing new bound)
     for (const s of ['QA-SPSE-01', 'QA-SPSE-02']) expect((await bindings(ids[s])).map((b) => b.template_id)).toEqual(['sharepoint_server']);
 

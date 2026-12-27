@@ -15,14 +15,13 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, type AccountState } from '../lib/dash';
 import { bindServer, clusterNodeDevice, clusterScenario, expectClusterReadOnly, startWinrmCluster, type WinrmCluster } from '../lib/winrmSim';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
 let admin: Api;
-let was: boolean | undefined;
 let cl: WinrmCluster | null = null;
 let root = 0;
 let group = 0;
@@ -35,10 +34,7 @@ const N = (i: number) => `${cl!.name.replace(/-01$/, '')}-N${i}`;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_servers' in f), 'the backend does not register infra_servers');
-  was = !!f.infra_servers;
-  await setFeatures(admin, { infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   // four nodes, the fourth evicted from the cluster (a seed that is not a member); a name prefix of this run
   cl = await startWinrmCluster({ prefix: `Q27${randomBytes(2).toString('hex')}`, nodes: 4, base: '127.0.0.150' });
   await clusterScenario(cl, 'evict', { node: N(4) });
@@ -57,7 +53,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async ({ browser }) => {
   for (const c of cleanup.reverse()) await c().catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_servers: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

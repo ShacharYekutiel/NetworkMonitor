@@ -11,15 +11,10 @@ import { Api, HTTP_TARGET_URL, defaultGroupId, getPrefs, setPrefs, uid } from '.
 
 // ---------------------------------------------------------------- toggles (data-model § [teams-T],
 // § [dash-D1] Feature toggle, § [infra-F0] Settings keys) — all OFF by default
-export const INFRA_FEATURES = [
-  'user_teams',
-  'dashboards',
-  'infra_servers',
-  'infra_virtualization',
-  'infra_storage',
-  'infra_hardware',
-  'infra_applications',
-] as const;
+// [1.11 stage D] (api.md § [1.11 stage D] "What is removed") the five area toggles (infra_servers, _virtualization,
+// _storage, _hardware, _applications) and infra_mgmt_cmdlets are no longer toggles: PUT /api/settings ignores them and
+// every infra route is available. Infrastructure is "in use" once a schema-2 link exists (`useInfra` below).
+export const INFRA_FEATURES = ['user_teams', 'dashboards'] as const;
 export type InfraFeature = (typeof INFRA_FEATURES)[number];
 
 export async function publicFeatures(api: Api): Promise<Record<string, boolean>> {
@@ -31,6 +26,45 @@ export async function featureRegistered(api: Api, name: string): Promise<boolean
 }
 export async function setFeatures(api: Api, map: Record<string, boolean>): Promise<void> {
   await api.put('/api/settings', Object.fromEntries(Object.entries(map).map(([k, v]) => [`feature_${k}_enabled`, v])));
+}
+/** [1.11 stage D] A binding-only sensor type is listed: the backend's "infrastructure in use" (api.md § [1.11 stage D]). */
+export async function infraInUse(api: Api): Promise<boolean> {
+  const types = (await api.get('/api/sensor-types')).items as any[];
+  return types.some((t) => 'binding_only' in t || 'source' in t);
+}
+export type InfraUse = { deviceId: number; bindingId: number; cleanup: () => Promise<void> };
+/**
+ * [1.11 stage D] Puts infrastructure "in use" the stage-D way (no area toggle any more): a scratch server device
+ * linked to the built-in `http_paths` template (one plain HTTP GET of the HTTP simulator, no credential), then waits
+ * until the backend lists the binding-only sensor types (what the SPA reads as "in use"). `cleanup` removes the link,
+ * its sensors and the device, and waits until the install is network-only again unless another link keeps it in use.
+ * Replaces the 1.10 `setFeatures({ infra_<area>: true })` of the specs that need the infrastructure UI before they
+ * link anything themselves (e.g. Templates › Import, Settings › Features protections / limits).
+ */
+export async function useInfra(api: Api, prefix = 'qa-inuse'): Promise<InfraUse> {
+  const group_id = await defaultGroupId(api);
+  const port = Number(new URL(HTTP_TARGET_URL).port || 80);
+  const d = await api.post('/api/devices', { group_id, name: uid(prefix), host: '127.0.0.1', auto_sensors: [], infra_kind: 'server' });
+  let bindingId = 0;
+  const cleanup = async () => {
+    if (bindingId) await api.call('DELETE', `/api/bindings/${bindingId}?sensors=delete`, undefined, [204, 404]).catch(() => undefined);
+    await api.call('DELETE', `/api/devices/${d.id}`, undefined, [204, 404]).catch(() => undefined);
+    const others = ((await api.get('/api/bindings').catch(() => ({ items: [] }))).items ?? []) as unknown[];
+    if (!others.length) await expect.poll(() => infraInUse(api), { timeout: 30_000, message: 'network-only again' }).toBe(false);
+  };
+  try {
+    const b = await api.post(`/api/devices/${d.id}/bindings`, {
+      template_id: 'http_paths',
+      params: { paths: [{ id: 'qa', path: '/', scheme: 'http', port, expect_status: 200, keyword: '' }] },
+      dry_run: false,
+    });
+    bindingId = b.id;
+    await expect.poll(() => infraInUse(api), { timeout: 30_000, message: 'infrastructure in use (a schema-2 link)' }).toBe(true);
+  } catch (e) {
+    await cleanup().catch(() => undefined);
+    throw e;
+  }
+  return { deviceId: d.id, bindingId, cleanup };
 }
 /** Every infra toggle the backend knows is OFF (the precondition of the OFF specs). */
 export async function expectInfraOff(api: Api): Promise<void> {

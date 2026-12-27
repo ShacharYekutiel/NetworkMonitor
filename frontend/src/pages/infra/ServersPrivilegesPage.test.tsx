@@ -135,7 +135,12 @@ describe('[infra-S3] S3-F4 servers page', () => {
   it('OFF: the feature-off page and no request', async () => {
     const calls = setup({ on: false });
     show();
-    await screen.findByTestId('servers-feature-off');
+    const off = await screen.findByTestId('servers-feature-off');
+    // [1.11 stage D] "not in use yet" and how it starts; no way to an area switch (removed)
+    expect(off).toHaveTextContent('Windows servers are not monitored yet');
+    expect(off).toHaveTextContent('link the “Windows server” template with “Apply template”');
+    expect(off).not.toHaveTextContent(/feature|Settings/i);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.startsWith('/api/infra/servers'))).toBe(false);
   });
 

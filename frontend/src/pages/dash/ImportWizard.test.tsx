@@ -493,7 +493,7 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
       'CPU: shows “Not found — edit or remove”',
       'Table “vols”: asks to choose Appliance',
       'VMs: shows “Not found — edit or remove”',
-      'Databases: unavailable until its infrastructure feature is turned on',
+      'Databases: unavailable until the feature it needs is on',
     ]);
   });
 

@@ -791,7 +791,8 @@ def test_cli_help_names_winrm_and_the_free_text_switch(capsys: pytest.CaptureFix
 async def test_capture_binding_of_a_winrm_binding(rt: Any, admin: Any, winrm_sim: WinrmSim) -> None:
     """The database path (`netmon infra-capture --binding`): a windows_server binding on the
     simulator with its winrm credential → the capture document (the device's name / host and the
-    credential's user name masked, no password); refused while infra_servers is OFF."""
+    credential's user name masked, no password); [1.11 stage D] infra_servers is retired: a
+    stored OFF no longer refuses it."""
     from netmon.services import conn_profiles
     from tests.test_infra_windows_e2e import basic_cred, bind, server_device
 
@@ -819,8 +820,9 @@ async def test_capture_binding_of_a_winrm_binding(rt: Any, admin: Any, winrm_sim
         assert "Win32_OperatingSystem" in doc["classes"]["root/cimv2"]
         r = await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
         assert r.status_code == 200, r.text
-        with pytest.raises(cap.CaptureError, match="the feature infra_servers is turned off"):
-            await cap.capture_binding(rt.sessionmaker, int(b["id"]))
+        # [1.11 stage D] infra_servers is a retired toggle: always available, the capture runs
+        again = await cap.capture_binding(rt.sessionmaker, int(b["id"]), today="2026-12-04")
+        assert again["source"] == "winrm"
     finally:
         await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
         rt.features.values.pop("infra_servers", None)

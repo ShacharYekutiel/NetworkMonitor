@@ -468,14 +468,14 @@
       "tplState": {
         "available": "Installed",
         "not_installed": "Not installed here",
-        "feature_off": "Installed; its infrastructure feature is OFF"
+        "feature_off": "Installed; a feature it needs is off"
       },
       "afterTitle": "After the import",
       "afterHint": "These widgets will not show data yet. Nothing is hidden: you can fix or remove them later.",
       "after": {
         "not_found": "shows “Not found — edit or remove”",
         "variable_unset": "asks to choose {{label}}",
-        "feature_off": "unavailable until its infrastructure feature is turned on"
+        "feature_off": "unavailable until the feature it needs is on"
       }
     },
     "kiosk": {
@@ -519,7 +519,7 @@
   },
   "features": {
     "title": "Infrastructure and dashboards",
-    "intro": "Features of infrastructure monitoring. Each is off by default; turning one off keeps its data.",
+    "intro": "Each feature here is off by default; turning one off keeps its data. Infrastructure monitoring has no switch: it is in use once a service template is linked on a device with “Apply template”.",
     "name": {
       "dashboards": "Dashboards",
       "user_teams": "User teams",
@@ -856,7 +856,7 @@
         "saved": "Template saved",
         "stale": "The file changed after the check — check it again.",
         "needReplace": "Tick “Replace it” to overwrite the existing template.",
-        "off": "Turn on an infrastructure area in Settings › Features to import templates.",
+        "off": "Infrastructure monitoring is not in use yet. To start, open a device and link a service template with “Apply template”; templates can be imported here after that.",
         "again": "Check again",
         "cancel": "Cancel",
         "at": "at",
@@ -1306,10 +1306,9 @@
       "emptyBody": "Bind the vCenter template to a vCenter device; its virtual machines are listed here after the first inventory read.",
       "noMatch": "No virtual machine matches the filters",
       "noMatchBody": "Change or clear the filters to see more.",
-      "off": "Virtualization monitoring is off",
-      "offBody": "The list of virtual machines read from vCenter appears when the Virtualization feature is on.",
-      "offAdmin": "Open the feature settings",
-      "offViewer": "Ask an administrator to turn it on."
+      "off": "Virtual machines are not monitored yet",
+      "offBody": "This list shows the virtual machines read from a vCenter once one is monitored. To start, open the vCenter’s device and link the “VMware vCenter Server” template with “Apply template”.",
+      "offViewer": "An administrator can link it."
     },
     "f": {
       "label": "Filters",
@@ -1666,7 +1665,7 @@
       "mode": "Infrastructure: each VM follows its current host",
       "hint": "A VM from vCenter depends on the ESXi host it runs on now; after a vMotion the new host is used. A device that is not such a VM has no parent.",
       "effective": "current host from vCenter",
-      "offNote": "(virtualization is off: treated as no parent)"
+      "offNote": "(infrastructure monitoring is not in use yet: treated as no parent)"
     },
     "mw": {
       "label": "Opened by VMware maintenance follow",
@@ -2202,8 +2201,8 @@
     "servers": {
       "title": "Windows servers: account rights",
       "subtitle": "Servers whose Windows account can change them, or whose rights could not be read.",
-      "off": "Windows server monitoring is off",
-      "offBody": "Turn on “Servers” in Settings › Features to monitor Windows servers.",
+      "off": "Windows servers are not monitored yet",
+      "offBody": "This list shows the Windows servers whose account can change them, once one is monitored. To start, open the server’s device and link the “Windows server” template with “Apply template”.",
       "stateLabel": "Show",
       "state": {
         "blocked": "Blocked",
@@ -2788,8 +2787,6 @@
       "certDays_one": "expires in {{n}} day",
       "certDays_other": "expires in {{n}} days",
       "cmdletsTitle": "Management cmdlets (option B)",
-      "featureOff": "Off: the management cmdlets are turned off for this NetworkMonitor. Queue, copy and certificate details come from the directory and the probes only.",
-      "featureLink": "Settings › Features",
       "notOpted": "Not used for this organisation.",
       "optionA": "Without them, monitoring uses the directory (LDAP) and the probes only. With them, NetworkMonitor also reads copy status, database mounts, queues, certificates and server components with 7 approved read-only commands.",
       "noCredential": "An Exchange PowerShell credential is needed first (on this device or its group).",

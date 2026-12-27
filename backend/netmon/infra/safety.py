@@ -89,6 +89,10 @@ def summary(
     if not template.get("verified"):
         warnings.append("not verified on real equipment")
     requires = template.get("requires") or {}
+    # [1.11 stage D] a retired area toggle (RETIRED_FEATURES) is no longer required: always on
+    from netmon.services.features import RETIRED_FEATURES
+
+    feature = requires.get("feature")
     return {
         "template_id": tid,
         "schema": 2,
@@ -100,6 +104,6 @@ def summary(
         "hosts": "bound_device_only",
         "by_reference": by_reference,
         "user_sql": user_sql,
-        "features_required": [requires["feature"]] if requires.get("feature") else [],
+        "features_required": [feature] if feature and feature not in RETIRED_FEATURES else [],
         "warnings": warnings,
     }

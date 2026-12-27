@@ -547,6 +547,22 @@ async def members(session: Any, binding_id: int, farm_device_id: int) -> list[An
     )
 
 
+async def member_rows(session: Any, binding_id: int, farm_device_id: int) -> list[dict[str, Any]]:
+    """`SharePointMemberRow[]`: the farm's confirmed members (its `member_of` rows), each with
+    the role / version its stored `setup` row holds (`null` when it has none). No remote call."""
+    ms = await members(session, binding_id, farm_device_id)
+    if not ms:
+        return []
+    stored = await setup_rows(session, device_ids=[int(m.id) for m in ms])
+    setup = {r["device_id"]: r for r in stored}
+    out = []
+    for m in ms:
+        r = setup.get(int(m.id)) or {}
+        out.append({"device_id": int(m.id), "name": m.name, "server_role": r.get("server_role"),
+                    "version": r.get("version")})  # fmt: skip
+    return out
+
+
 async def members_preview(
     session: Any, binding_id: int, farm_device_id: int, add_by_name: Sequence[str] | None = None
 ) -> list[dict[str, Any]]:

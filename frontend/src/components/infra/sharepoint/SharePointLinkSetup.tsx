@@ -4,8 +4,9 @@
 // link in the device's Templates tab (admins): "Confirm servers…" — the stored member rows
 // (GET …/members/preview, typed names added with `add_by_name`, no remote call), the shared editor,
 // then POST …/members (new devices go to the farm device's group) —, and removing a membership
-// (DELETE …/members/{device_id}; never the device, never its bindings) for a server the stored rows
-// already hold as a device.
+// (DELETE …/members/{device_id}; never the device, never its bindings) for a confirmed member. The
+// members listed are the preview answer's `members`; its `items` (the servers not members yet)
+// are what "Confirm servers…" offers.
 import { useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -179,7 +180,7 @@ function RemoveDialog({
   );
 }
 
-/** The servers the stored rows hold as devices (the farm's members), with "Remove from the farm". */
+/** The farm's confirmed members (the preview answer's `members`), with "Remove from the farm". */
 function Members({
   farm,
   onRemove,
@@ -192,9 +193,8 @@ function Members({
     queryKey: qkSharePoint.membersPreview(farm.bindingId, []),
     queryFn: () => sharePointApi.membersPreview(farm.bindingId, []),
   });
-  const members = (pv.data?.items ?? []).filter(
-    (r): r is typeof r & { device_id: number } => r.device_id !== null && r.source === 'farm_id',
-  );
+  // `members`: the confirmed ones (the preview's `items` are the servers not members yet)
+  const members = pv.data?.members ?? [];
   if (pv.isLoading) return <Loading />;
   return (
     <>

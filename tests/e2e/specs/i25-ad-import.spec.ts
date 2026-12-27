@@ -18,7 +18,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, useInfra, type AccountState } from '../lib/dash';
 import { windowsBackendMissing } from '../lib/winrmSim';
 
 test.describe.configure({ mode: 'serial' });
@@ -62,12 +62,12 @@ async function startAd(): Promise<{ proc: ChildProcess; ldaps: number; ca: strin
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_servers' in f), 'the backend does not register infra_servers');
-  was = { infra_servers: !!f.infra_servers };
-  await setFeatures(admin, { infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"); the Discovery entry is shown
+  // once infrastructure is in use (a link exists): a scratch link, removed in afterAll
   const missing = await windowsBackendMissing(admin, ['credential', 'ad_import']);
   test.skip(!!missing, `S3 backend not complete: ${missing}`);
+  const inUse = await useInfra(admin, 'qa-i25-inuse');
+  cleanup.push(() => inUse.cleanup());
   ad = await startAd();
   const settings = await admin.get('/api/settings');
   was.infra_ad_import_max = settings.infra_ad_import_max;
@@ -83,7 +83,6 @@ test.beforeAll(async () => {
 test.afterAll(async ({ browser }) => {
   for (const c of cleanup.reverse()) await c().catch(() => undefined);
   if (was.infra_ad_import_max !== undefined) await admin.put('/api/settings', { infra_ad_import_max: was.infra_ad_import_max }).catch(() => undefined);
-  if (was.infra_servers !== undefined) await setFeatures(admin, { infra_servers: !!was.infra_servers });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

@@ -193,6 +193,40 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     ).toEqual([true]);
   });
 
+  it('import: a 409 feature_disabled says "not in use yet" and how to start (en / he)', async () => {
+    for (const lang of ['en', 'he'] as const) {
+      await i18n.changeLanguage(lang);
+      mockFetch(
+        routes({
+          areas: true,
+          lang,
+          more: (m, u) =>
+            m === 'POST' && u === '/api/device-templates/import'
+              ? {
+                  status: 409,
+                  body: { error: { code: 'feature_disabled', message: 'off', details: [] } },
+                }
+              : undefined,
+        }),
+      );
+      const { unmount } = show();
+      fireEvent.click(await screen.findByTestId('tpl-import-open'));
+      const dlg = await screen.findByTestId('tpl-import');
+      fireEvent.change(within(dlg).getByTestId('tpl-import-file'), {
+        target: { files: [new File(['schema: 2'], 'x.yaml')] },
+      });
+      // [1.11 stage D] no area switch to point at: the meaning is "not in use yet"
+      const want =
+        lang === 'en'
+          ? 'Infrastructure monitoring is not in use yet. To start, open a device and link a service template with “Apply template”'
+          : 'ניטור התשתיות עדיין לא בשימוש. כדי להתחיל, פותחים התקן ומקשרים אליו תבנית שירות דרך „החלת תבנית”';
+      expect(await within(dlg).findByText(new RegExp(`^${want}`))).toBeInTheDocument();
+      expect(dlg).not.toHaveTextContent(lang === 'en' ? /Settings › Features/ : /הגדרות › תכונות/);
+      unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('import: summary, an existing user template needs "Replace it", save sends digest + replace', async () => {
     const ok: TemplateImportPreview = {
       ok: true,

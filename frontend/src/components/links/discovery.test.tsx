@@ -263,7 +263,7 @@ describe('[1.11 stage C] discovery rules on the Templates tab', () => {
     expect(within(set).getByTestId('rule-state')).toHaveTextContent('Checked at every collection');
     expect(within(set).getByTestId('rule-result')).toHaveTextContent('4 wait for room');
     expect(screen.getByTestId('discovery-hidden')).toHaveTextContent(
-      '2 discovery rules are hidden while their area is off.',
+      '2 discovery rules are hidden: a feature their links need is off.',
     );
     // the (i) of the new controls
     expect(document.querySelector('[data-helptip="help.discovery.on"]')).not.toBeNull();

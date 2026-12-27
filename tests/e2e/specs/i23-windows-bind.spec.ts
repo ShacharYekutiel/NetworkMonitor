@@ -15,7 +15,7 @@
 // servers API, S3-09 bind block); every step is written against the contract.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import {
   clearSimLog,
   expectReadOnly,
@@ -31,7 +31,6 @@ test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
 let admin: Api;
-let was: boolean | undefined;
 let sim: WinrmSim | null = null;
 let root = 0;
 let state: AccountState | null = null;
@@ -40,10 +39,7 @@ const cleanup: (() => Promise<unknown>)[] = [];
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_servers' in f), 'the backend does not register infra_servers');
-  was = !!f.infra_servers;
-  await setFeatures(admin, { infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   const missing = await windowsBackendMissing(admin, ['credential']);
   test.skip(!!missing, `S3 backend not complete: ${missing}`);
   sim = await startWinrmSim({ version: '2022' });
@@ -52,7 +48,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async ({ browser }) => {
   for (const c of cleanup.reverse()) await c().catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_servers: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

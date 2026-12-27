@@ -220,6 +220,29 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
   }
 });
 
+// STAGE_D_ADDITIONS templates-service (1.8.0 side): mark the 1.8.0 Templates page's card (<section>) of each
+// given template id — the id is the exact text of the card title's <code> — and return how many cards each id
+// marked. Only cards whose id is in `ids` are marked; nothing is matched by name or text pattern.
+const SERVICE_CARD_MARK = 'data-e2e-stage-d-service';
+async function markServiceCards(page: Page, ids: string[]): Promise<Record<string, number>> {
+  return page.locator('main').first().evaluate(
+    (main, [ids, mark]) => {
+      const hits: Record<string, number> = {};
+      for (const sec of main.querySelectorAll(`[${mark}]`)) sec.removeAttribute(mark);
+      // a card is a <section> with no <section> inside it
+      for (const sec of main.querySelectorAll('section')) {
+        if (sec.querySelector('section')) continue;
+        const id = sec.querySelector('code')?.textContent?.trim() ?? '';
+        if (!ids.includes(id)) continue;
+        sec.setAttribute(mark, '');
+        hits[id] = (hits[id] ?? 0) + 1;
+      }
+      return hits;
+    },
+    [ids, SERVICE_CARD_MARK] as [string[], string],
+  );
+}
+
 // Direct comparison with 1.8.0: the SPA of the branch point with main, served to a second browser against
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
 // toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
@@ -234,6 +257,11 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
   try {
     if (!nocWas) await setFeatures(admin, { noc: true });
     await admin.patch(`/api/devices/${dev}`, { infra_kind: 'server' });
+    // STAGE_D_ADDITIONS templates-service: the schema-2 (service) templates as the API lists them now
+    const serviceTplIds = ((await admin.get('/api/device-templates')).items as { id: string; schema?: number }[])
+      .filter((x) => x.schema === 2)
+      .map((x) => x.id);
+    expect(serviceTplIds.length, 'stage D lists the service templates on every install').toBeGreaterThan(0);
     const routes = [
       '/', `/devices/${dev}`, `/devices/${fx!.deviceIds[1]}`, `/sensors/${fx!.up}`, '/events', '/topology', '/find', '/maintenance',
       '/templates', '/users', '/users?tab=teams', '/settings?tab=features', '/settings?tab=noc', '/tokens',
@@ -266,11 +294,26 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
             expect(await now.locator('li[data-feature="aws_flow_logs"]').evaluate((li) => li.previousElementSibling?.getAttribute('data-feature'))).toBe('lag');
             lagRow = (await bodyDump(today, [], 'li[data-feature="lag"]')).map(relTime).map(as190).map(asNav190); // as `a`
           }
+          // STAGE_D_ADDITIONS templates-service (1.8.0 side): the 1.8.0 page, served against this backend, renders
+          // the same schema-2 cards (one <section> per template, its id in the title's <code>). Exactly those cards
+          // are dropped from its capture: matched by the exact template id from GET /api/device-templates
+          // (`schema: 2`), and the number dropped must equal the number of schema-2 templates (each id one card).
+          let oldSide: string[] = [];
+          if (route === '/templates') {
+            await expect
+              .poll(() => markServiceCards(today, serviceTplIds), { message: `${lang} ${width}px /templates (1.8.0): one card per schema-2 template id` })
+              .toEqual(Object.fromEntries(serviceTplIds.map((id) => [id, 1])));
+            oldSide = [`[${SERVICE_CARD_MARK}]`];
+            await expect(now.locator('main [data-testid=service-template]'), 'this SPA: the same schema-2 cards').toHaveCount(serviceTplIds.length);
+            expect(await today.locator(`main [${SERVICE_CARD_MARK}]`).count(), 'cards stripped (1.8.0) = schema-2 templates').toBe(serviceTplIds.length);
+          }
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
-          a = (await bodyDump(today)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
+          a = (await bodyDump(today, oldSide)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
           // STAGE_D_ADDITIONS templates-service: [1.11 stage D] the area switches are removed, so the backend lists the
           // schema-2 (service) templates on every install (api.md § [1.11 stage D] "What is removed"); /templates
-          // gains their cards and the all / service filter with its count. Nothing else on the page changes.
+          // gains their cards and the all / service filter with its count. Nothing else on the page changes. The 1.8.0
+          // page shows the same cards (it lists what the API returns): they are dropped from its side above, by exact
+          // template id, with the count asserted — see markServiceCards.
           const stageD = route === '/templates' ? ['[data-testid=service-template]', '[data-testid=tpl-filter]', '[data-testid=tpl-service-count]'] : [];
           b = withoutHelpTips(await bodyDump(now, ['[data-testid=infra-features]', ...stageD])).map(relTime); // HELP_ADDITIONS help-tips
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;

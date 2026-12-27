@@ -401,8 +401,22 @@ export async function pickRuleSensor(dlg: Locator, deviceName: string, sensorNam
  * `POST /api/devices/{id}/template-links` (`isLinkPost`).
  */
 export async function openServiceBind(page: Page, templateId: string): Promise<Locator> {
-  await page.getByTestId('templates-tab').getByTestId('tpl-link-open').click();
+  // [1.11 stage D] the device's Templates tab is shown only once it has data (a link) or infrastructure is in use
+  // (`GET /api/devices/{id}/sections`); before that the same dialog opens from the header's "Apply template"
+  const inTab = page.getByTestId('templates-tab').getByTestId('tpl-link-open');
+  const inHeader = page
+    .locator('main')
+    .getByRole('button', { name: /^(Apply template|החלת תבנית)$/ })
+    .filter({ visible: true });
   const pick = page.getByRole('dialog');
+  // the page may switch between the two while its answers arrive (the header button is not on a server page)
+  await expect(async () => {
+    if (!(await pick.getByTestId('tpl-choice').isVisible())) {
+      if (await inTab.isVisible()) await inTab.click({ timeout: 2_000 });
+      else await inHeader.first().click({ timeout: 2_000 });
+    }
+    await expect(pick.getByTestId('tpl-choice')).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await pick.getByTestId('tpl-show-all').check();
   await pick.getByTestId('tpl-choice').selectOption(templateId);
   await pick.getByTestId('tpl-continue').click();

@@ -3,44 +3,56 @@
 // area ON, turning on a second one, e.g. virtualization, blanked the whole page until a reload —
 // "TypeError: Cannot read properties of undefined (reading 'trim')" in InfraLimits, whose fields were
 // seeded once from the first settings answer, so the rows a later area adds had no value).
-// In he and en (and one sequence at phone width): each sequence starts with every infra toggle OFF, then
-// clicks the switches through the UI; after each click the switch reads ON, the section and its
-// "Limits and tuning" are rendered, no section shows a contained error, and the page raised no pageerror.
-// Real backend, no simulators. Restores every toggle and the account language it changes.
+// [1.11 stage D] The five area switches are removed (api.md § [1.11 stage D] "What is removed"): once infrastructure
+// is in use (a scratch link, lib/dash.ts useInfra) the protections card shows the 8 protections and "Limits and
+// tuning" every area's rows at once. The sequences now click the remaining switches of the section (dashboards,
+// teams) with infrastructure in use; after each click the switch reads ON, the section, its 8 protections and its
+// "Limits and tuning" with every area's rows are rendered, no section shows a contained error,
+// and the page raised no pageerror. Removed with the area switches (behaviour that no longer exists by decision):
+// the sequences through infra_servers / _virtualization / _storage / _hardware / _applications.
+// In he and en (and one sequence at phone width). Real backend, no simulators. Restores every toggle and the account
+// language it changes; removes the scratch link.
 import { expect, test, type Page } from '@playwright/test';
 import { apiAs, loginViaApi, type Api } from '../lib/helpers';
-import { INFRA_FEATURES, publicFeatures, restoreAccount, saveAccount, setFeatures, tr, type AccountState } from '../lib/dash';
+import { INFRA_FEATURES, publicFeatures, restoreAccount, saveAccount, setFeatures, tr, useInfra, type AccountState, type InfraUse } from '../lib/dash';
 
 // not serial: every case starts from all-OFF on its own, so one failure does not hide the others
 type Lang = 'en' | 'he';
 const SEQUENCES: string[][] = [
-  ['infra_servers', 'infra_virtualization'],
-  ['infra_virtualization', 'infra_servers'],
-  ['infra_storage', 'infra_virtualization'],
-  ['infra_hardware', 'infra_virtualization'],
-  ['infra_applications', 'infra_virtualization', 'infra_storage', 'infra_servers'],
-  ['dashboards', 'infra_virtualization', 'infra_applications'],
+  ['dashboards', 'user_teams'],
+  ['user_teams', 'dashboards'],
 ];
-/** A "Limits and tuning" row each area adds (hardware adds none). */
-const AREA_ROW: Record<string, string> = {
-  infra_servers: 'infra_collect_threads_winrm',
-  infra_virtualization: 'infra_vsphere_update_interval_s',
-  infra_storage: 'infra_rest_page_size',
-  infra_applications: 'infra_sql_statement_timeout_s',
-};
+/** A "Limits and tuning" row of each area (1.10: added by its switch; [1.11 stage D] all shown while in use; the SQL
+ *  Server / Exchange / SharePoint rows are no longer shown, H1 — their keys stay settings). */
+const AREA_ROWS = ['infra_collect_threads_winrm', 'infra_vsphere_update_interval_s', 'infra_rest_page_size', 'infra_each_member_requests_max'];
+const H1_HIDDEN_ROWS = ['infra_sql_statement_timeout_s', 'infra_exchange_queue_warning', 'infra_sharepoint_cert_warning_days'];
+/** [1.11 stage D] the 8 protections (api.md § [1.11 stage D] Protections), in the order of the table. */
+const PROTECTIONS = [
+  'infra_user_sql_allowed',
+  'templates_auto_upgrade',
+  'infra_auth_backoff_enabled',
+  'infra_unknown_on_collection_failure',
+  'infra_maintenance_follows_host',
+  'infra_block_excess_privileges',
+  'infra_encrypted_transport_only',
+  'infra_ntlm_allowed',
+];
 
 let admin: Api;
 let was: Record<string, boolean> = {};
 let known: string[] = [];
+let inUse: InfraUse | null = null;
 
 test.beforeAll(async () => {
   admin = await apiAs();
   const f = await publicFeatures(admin);
   known = INFRA_FEATURES.filter((n) => n in f);
   was = Object.fromEntries(known.map((n) => [n, !!f[n]]));
+  inUse = await useInfra(admin, 'qa-i42-inuse');
 });
 test.afterAll(async () => {
   if (admin) await setFeatures(admin, was);
+  await inUse?.cleanup();
 });
 
 async function allOff() {
@@ -73,14 +85,16 @@ async function turnOn(page: Page, name: string, lang: Lang, errors: string[]) {
   }
 }
 
-async function expectRendered(page: Page, on: string[], errors: string[]) {
+async function expectRendered(page: Page, errors: string[]) {
   await expect(page.getByTestId('infra-features')).toBeVisible();
   await expect(page.getByTestId('menu-button')).toBeVisible();
-  if (on.some((n) => n.startsWith('infra_'))) {
-    await expect(page.getByTestId('infra-protections')).toBeVisible();
-    await expect(page.getByTestId('infra-limits')).toBeVisible();
-  }
-  for (const n of on) if (AREA_ROW[n]) await expect(page.locator(`[data-limit="${AREA_ROW[n]}"]`)).toHaveCount(1);
+  // infrastructure in use: the 8 protections and every area's limits rows
+  await expect(page.getByTestId('infra-protections')).toBeVisible();
+  await expect(page.getByTestId('infra-protections').locator('[data-protection]')).toHaveCount(PROTECTIONS.length);
+  for (const k of PROTECTIONS) await expect(page.locator(`[data-protection="${k}"]`), k).toHaveCount(1);
+  await expect(page.getByTestId('infra-limits')).toBeVisible();
+  for (const k of AREA_ROWS) await expect(page.locator(`[data-limit="${k}"]`), k).toHaveCount(1);
+  for (const k of H1_HIDDEN_ROWS) await expect(page.locator(`[data-limit="${k}"]`), k).toHaveCount(0);
   await expect(page.getByTestId('section-error')).toHaveCount(0);
   expect(errors).toEqual([]);
 }
@@ -93,7 +107,7 @@ for (const [lang, width] of [['he', 1280], ['en', 1280], ['he', 390]] as [Lang, 
       account = null;
     });
 
-    const seqs = width < 640 ? SEQUENCES.slice(0, 2) : SEQUENCES;
+    const seqs = width < 640 ? SEQUENCES.slice(0, 1) : SEQUENCES;
     for (const seq of seqs) {
       test(`${seq.join(' → ')}: no reload, the page stays rendered`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
@@ -106,16 +120,15 @@ for (const [lang, width] of [['he', 1280], ['en', 1280], ['he', 390]] as [Lang, 
         await page.goto('/settings?tab=features');
         await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
         await expect(page.getByTestId('infra-features')).toBeVisible();
-        const on: string[] = [];
+        await expectRendered(page, errors);
         for (const n of seq) {
           await turnOn(page, n, lang, errors);
-          on.push(n);
-          await expectRendered(page, on, errors);
+          await expectRendered(page, errors);
         }
         // a later refetch of the settings (as a window focus does) keeps it rendered too
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
         await page.waitForLoadState('networkidle');
-        await expectRendered(page, on, errors);
+        await expectRendered(page, errors);
         await allOff();
       });
     }

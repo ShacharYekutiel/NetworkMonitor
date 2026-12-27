@@ -6463,7 +6463,8 @@ type SafetySummary = { template_id: string; schema: 2; version: number; source: 
   hosts: "bound_device_only";                                     // constant: no kind has a host field
   by_reference: string[];                                         // shipped command / cmdlet ids referenced
   user_sql: number;                                               // sql_query statements (needs infra_user_sql_allowed)
-  features_required: string[]; warnings: string[] };
+  features_required: string[];                                    // [1.11 stage D] the template's `requires.feature` unless it is a retired area toggle (`infra_servers`, `infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications`, `infra_mgmt_cmdlets`: always available), so `[]` for every shipped infrastructure template
+  warnings: string[] };
 type ServiceTemplateListItem = {                   // GET /api/device-templates, schema-2 items (summary only:
   id: string; schema: 2; version: number; vendor: string | null;   //   size matters on a large library, rule (a))
   name: L10n; description: L10n; verified: boolean; verified_note: string;
@@ -6479,7 +6480,11 @@ type ServiceTemplateListItem = {                   // GET /api/device-templates,
   coverage_note: L10n | null;
   counts: { params: number; queries: number; sensors: number; instance_sets: number; rollups: number;
             views: number; dashboards: number };
-  safety: SafetySummary; bound_count: number; upgrade_available_count: number };
+  safety: SafetySummary; bound_count: number; upgrade_available_count: number;
+  // [1.11 stage D] old-SPA compatibility, additive: always [] (the list now carries the schema-2 items on every
+  // install, and an older SPA's Templates page maps `entries` / `match` of every item); a client tells the two
+  // kinds apart by `schema`, never by these
+  entries: []; match: [] };
 // GET /api/device-templates/{id} for a schema-2 template: the item above plus the full normalised template
 // (params with labels, queries with names and variants incl. `when` / `verified` — the version-coverage table —,
 // sensors, instance_sets, rollups, views, dashboards, version_probe, priority_class, instance_param).
@@ -7497,13 +7502,14 @@ type ExchangePreview = {
   versions: { version: string; servers: number; version_status: Binding["version_status"]; support: Binding["support"] }[];
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
 type ExchangeCmdlets = {
-  feature_on: boolean;                 // feature_state == "on"
-  feature_state: "on" | "off" | "inactive";  // inactive: infra_mgmt_cmdlets stored ON, infra_applications OFF
-  opt_in: boolean; opt_in_by: string | null; opt_in_at: string | null;
+  // [1.11 stage D] removed: feature_on, feature_state, opt_in, opt_in_by, opt_in_at (the toggles and the
+  // organisation opt-in are gone; option B is the risk accepted on the PowerShell collection sensor, see
+  // "Management cmdlets: risk acceptance"); every answer carrying ExchangeCmdlets follows (privileges check /
+  // accept / withdraw, and the ExchangeOrg of PUT …/server-order)
   credential: boolean;                 // a psrp credential resolves for the organisation device
   privileges: PrivilegeReport;
   risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
-  serving_server: { device_id: number; name: string } | null;
+  serving_server: { device_id: number; name: string } | null;   // [1.11 stage D] only while the `mgmt_cmdlets` risk is accepted on the device's PowerShell collection sensor (was: the toggles and the opt-in); the first member in the server order not in its retry pause
   server_failures: { device_id: number; name: string; reason: string; at: string }[] };
 type ExchangeOrg = {
   binding_id: number; device_id: number; device_name: string;
@@ -7651,6 +7657,8 @@ type SharePointServerRow = { device_id: number | null; name: string; farm_id: st
   version: string | null; server_role: string | null;
   action: "link" | "create" | "skip"; source: "farm_id" | "by_name";
   candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates; a typed name with no device → skip (the Exchange unmatched default; create only when chosen)
+type SharePointMemberRow = { device_id: number; name: string; server_role: string | null;
+  version: string | null };                                      // [1.11 stage D] a confirmed member (GET …/members/preview `members`)
 type SharePointPreview = {
   seed: { device_id: number; name: string } | null;
   farm_id: string | null;                       // null: not readable → membership by hand only
@@ -7703,7 +7711,7 @@ of devices the reader may not see, never names.
 | `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
 | `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
 | `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
-| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **no remote call**; `404`; `422 not_sharepoint_binding` |
+| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[], "members": SharePointMemberRow[]}`: `items` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`) that are **not members yet**, matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **[1.11 stage D]** `members`: the farm's confirmed members (its `member_of` rows, by name), each with the role / version of its stored `setup` row (`null` without one) — what the link set-up lists with "Remove from the farm"; **no remote call**; `404`; `422 not_sharepoint_binding` |
 | `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}], "add_by_name"?: string[] (≤ 50, the typed names of the preview)}` (≤ 100 items); a `create` item's device goes to its `group_id`, **omitted = the farm device's group** (never any other group; lead's decision 2 below) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_sharepoint.members` (counts) |
 | `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
 
@@ -9212,7 +9220,7 @@ Owner decisions of 2026-12-27: H1 (the SQL Server, Exchange and SharePoint cards
 
 - **The five area toggles and the management-cmdlets toggle**: `feature_infra_servers_enabled`, `feature_infra_virtualization_enabled`, `feature_infra_storage_enabled`, `feature_infra_hardware_enabled`, `feature_infra_applications_enabled`, `feature_infra_mgmt_cmdlets_enabled` are no longer keys of `GET /api/settings`, no longer in `GET /api/settings/public` `features`, and `PUT /api/settings` ignores them as any unknown key. No endpoint answers `409 feature_disabled` with one of them any more: the infra routes, the schema-2 templates in `GET /api/device-templates`, the credential kinds (`winrm`, `storage_api`, `vsphere`, `db`, `ldap`, `psrp`), `dependency.mode = "infra"`, the `log` / `source` filters of `GET /api/events`, `GET /api/infra/kinds` and the instance-set discovery rules are always available. `dashboards`, `user_teams`, `aws_inventory` and `aws_flow_logs` are unchanged.
 - **The 7 per-area protection keys** (`infra_vsphere_block_excess_privileges`, `infra_storage_block_excess_privileges`, `infra_winrm_block_excess_privileges`, `infra_sql_block_excess_privileges`, `infra_mgmt_cmdlets_block_excess`, `infra_winrm_https_only`, `infra_exchange_psrp_https_only`) are no longer keys of `GET /api/settings` (ignored by `PUT`). They are replaced by two keys (below).
-- **H1 routes** (`404`): the card and page reads `GET /api/infra/sql`, `GET /api/infra/sql/{binding_id}`, `GET /api/infra/exchange`, `GET /api/infra/exchange/{binding_id}`, `GET /api/infra/sharepoint`, `GET /api/infra/sharepoint/{binding_id}`, and the Exchange opt-in `PUT /api/infra/exchange/{binding_id}/cmdlets` (replaced by the risk acceptance below). **Kept** (they set up or unblock collection; without them a new organisation or farm would get no members, an instance blocked for excess privileges could not be resumed): `POST /api/infra/{sql|exchange}/{binding_id}/privileges/check`, `POST` / `DELETE …/privileges/accept`, `POST /api/infra/sql/{binding_id}/ag/{ag}/device`, `GET /api/infra/exchange/{binding_id}/members/preview`, `POST …/members`, `PUT …/server-order` (its answer is still the 1.10 `ExchangeOrg` object), `GET /api/infra/sharepoint/{binding_id}/members/preview`, `POST …/members`, `DELETE …/members/{device_id}`. The frontend shows these actions on the link (Templates tab) instead of the removed cards. The collection settings of the three applications (`infra_sql_*`, `infra_exchange_*`, `infra_sharepoint_*`, `infra_ldap_*`, `infra_psrp_*`) stay keys of `GET /api/settings`; the frontend no longer shows their sections.
+- **H1 routes** (`404`): the card and page reads `GET /api/infra/sql`, `GET /api/infra/sql/{binding_id}`, `GET /api/infra/exchange`, `GET /api/infra/exchange/{binding_id}`, `GET /api/infra/sharepoint`, `GET /api/infra/sharepoint/{binding_id}`, and the Exchange opt-in `PUT /api/infra/exchange/{binding_id}/cmdlets` (replaced by the risk acceptance below). **Kept** (they set up or unblock collection; without them a new organisation or farm would get no members, an instance blocked for excess privileges could not be resumed): `POST /api/infra/{sql|exchange}/{binding_id}/privileges/check`, `POST` / `DELETE …/privileges/accept`, `POST /api/infra/sql/{binding_id}/ag/{ag}/device`, `GET /api/infra/exchange/{binding_id}/members/preview`, `POST …/members`, `PUT …/server-order` (its answer is still the 1.10 `ExchangeOrg` object, except that its `cmdlets` no longer carries `feature_on` / `feature_state` / `opt_in` / `opt_in_by` / `opt_in_at`; the SharePoint members preview also answers `members`, the confirmed ones), `GET /api/infra/sharepoint/{binding_id}/members/preview`, `POST …/members`, `DELETE …/members/{device_id}`. The frontend shows these actions on the link (Templates tab) instead of the removed cards. The collection settings of the three applications (`infra_sql_*`, `infra_exchange_*`, `infra_sharepoint_*`, `infra_ldap_*`, `infra_psrp_*`) stay keys of `GET /api/settings`; the frontend no longer shows their sections.
 - **Infrastructure in use** replaces "an area is ON" where a network-only install must see exactly 1.10 (no area toggle could keep it so any more). It is true while the collector's plan has a device (a schema-2 link or a detached sensor, in memory) — or, where the request reads the database anyway, while a schema-2 link exists:
   - `GET /api/sensor-types` lists the binding-only types only while in use (else exactly the 1.10 network types);
   - `GET /api/search/objects` answers `409 feature_disabled` (`details: [{"feature": "aws_inventory"}]`) while not in use and `aws_inventory` is OFF (the Find page keeps its MAC / IP search);

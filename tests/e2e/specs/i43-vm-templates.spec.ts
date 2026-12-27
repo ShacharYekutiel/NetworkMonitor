@@ -9,7 +9,7 @@
 // the `vm_kind` facet counts.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, setPrefs } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { VCSIM_SKIP, startVcsim, vcenterDevice, vcsimAvailable, vim, waitInventory, type Vcsim } from '../lib/vcsim';
 
 test.describe.configure({ mode: 'serial' });
@@ -17,7 +17,6 @@ test.describe.configure({ mode: 'serial' });
 type Lang = 'en' | 'he';
 const TPL = 'DC0_H0_VM1';
 let admin: Api;
-let was: boolean | undefined;
 let state: AccountState | null = null;
 let sim: Vcsim | null = null;
 const A = { device: 0, binding: 0 };
@@ -31,10 +30,7 @@ test.beforeAll(async () => {
   test.skip(!vcsimAvailable(), VCSIM_SKIP);
   test.setTimeout(300_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_virtualization' in f), 'the backend does not register infra_virtualization');
-  was = !!f.infra_virtualization;
-  await setFeatures(admin, { infra_virtualization: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   // the list shows every vCenter's VMs: a vCenter another spec left behind goes first
   for (const s of (await admin.get('/api/infra/vsphere')).items)
     await admin.call('DELETE', `/api/bindings/${s.binding_id}?sensors=delete&devices=delete`, undefined, [204, 404]);
@@ -54,7 +50,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async ({ browser }) => {
   if (A.binding) await admin.call('DELETE', `/api/bindings/${A.binding}?sensors=delete&devices=delete`, undefined, [204, 404]).catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_virtualization: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

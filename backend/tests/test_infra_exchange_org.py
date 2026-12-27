@@ -451,6 +451,13 @@ async def test_cmdlets_privilege_flow(
     assert c["privileges"]["excess"] == [{"privilege": "Set-Mailbox"}]
     assert c["privileges"]["notes"] == ["missing: Get-Queue"]
     assert [x["device_id"] for x in calls] == [o["ex1"]["id"]]  # the member only (NL-1)
+    # [1.11 stage D] the 1.10 toggle / opt-in fields are gone from ExchangeCmdlets, here and in
+    # the ExchangeOrg answer of PUT …/server-order
+    gone = {"feature_on", "feature_state", "opt_in", "opt_in_by", "opt_in_at"}
+    assert set(c) == {"credential", "privileges", "risk", "serving_server", "server_failures"}
+    r = await infra.put(f"/api/infra/exchange/{bid}/server-order", json={"device_ids": []})
+    assert r.status_code == 200, r.text
+    assert not gone & set(r.json()["cmdlets"]), r.json()["cmdlets"]
     assert (await viewer.post(f"/api/infra/exchange/{bid}/privileges/check")).status_code == 403
     # accept: the digest shown
     acc = f"/api/infra/exchange/{bid}/privileges/accept"

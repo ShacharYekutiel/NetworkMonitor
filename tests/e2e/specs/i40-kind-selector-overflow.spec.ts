@@ -2,33 +2,24 @@
 // segmented control sat in one half of a two-column row and scrolled sideways with a hidden scrollbar, so
 // with the infra areas ON the later kinds ("Storage API" cut in half, WinRM, SQL Server, LDAP (Exchange),
 // Exchange PowerShell) could not be seen or reached. The control now wraps (ModeRadios) and the kind row
-// spans the dialog. This spec checks, with every infra feature ON, in he (RTL) and en (LTR), at a 1280px
+// spans the dialog. This spec checks, with every infra kind offered ([1.11 stage D] no area switch any more: every
+// kind is offered while infrastructure is in use, lib/dash.ts useInfra), in he (RTL) and en (LTR), at a 1280px
 // viewport and at the narrowest viewport where the dialog uses its two-column grid (640px, Tailwind `sm`;
 // the dialog is then 592px wide, its minimum in that layout):
 // - every kind radio of the new-profile dialog is visible, lies inside the dialog's box and is the element
 //   hit at its own centre without any scrolling (nothing is clipped by an overflow container);
 // - a real mouse click on the last kind selects it; the arrow keys move the selection in reading order;
 // - the same for the kind filter above the profiles list (one more option: "All").
-// The account language and the features are restored afterwards.
+// The account language is restored and the scratch link removed afterwards.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { SCREENSHOT_DIR, apiAs, loginViaApi, type Api } from '../lib/helpers';
-import { publicFeatures } from '../lib/dash';
-import { setFeatures } from '../lib/lab3';
+import { useInfra, type InfraUse } from '../lib/dash';
 
 test.use({ deviceScaleFactor: 1 });
 
 const SHOTS = process.env.KIND_OVERFLOW_SHOTS ?? join(SCREENSHOT_DIR, 'kind-overflow');
-// every switch that adds a profile kind (useProfileKinds); infra_hardware is ON too ("all infra features")
-const ON = {
-  infra_servers: true,
-  infra_virtualization: true,
-  infra_storage: true,
-  infra_hardware: true,
-  infra_applications: true,
-  infra_mgmt_cmdlets: true,
-};
 const KINDS = {
   en: ['SNMP', 'SSH', 'HTTPS API', 'vSphere', 'Storage API', 'WinRM', 'SQL Server', 'LDAP (Exchange)', 'Exchange PowerShell'],
   he: ['SNMP', 'SSH', 'API ב-HTTPS', 'vSphere', 'API אחסון', 'WinRM', 'SQL Server', 'LDAP ‏(Exchange)', 'PowerShell של Exchange'],
@@ -39,24 +30,17 @@ const ADD = { en: 'Add profile', he: 'הוספת פרופיל' } as const;
 const WIDTHS = [1280, 640] as const;
 
 let admin: Api;
-let was: Record<string, boolean> = {};
+let inUse: InfraUse | null = null;
 let language: string | undefined;
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  for (const k of Object.keys(ON)) test.skip(!(k in f), `the backend does not register ${k}`);
-  was = Object.fromEntries(Object.keys(ON).map((k) => [k, !!f[k]]));
   language = (await admin.get('/api/auth/me')).user.language;
-  await setFeatures(admin, ON);
+  inUse = await useInfra(admin, 'qa-i40-inuse');
 });
 
 test.afterAll(async () => {
-  if (Object.keys(was).length) {
-    // the dependent switch first (infra_mgmt_cmdlets needs infra_applications)
-    await setFeatures(admin, { infra_mgmt_cmdlets: was.infra_mgmt_cmdlets }).catch(() => undefined);
-    await setFeatures(admin, was).catch(() => undefined);
-  }
+  await inUse?.cleanup().catch(() => undefined);
   if (language) await admin.patch('/api/auth/me', { language }).catch(() => undefined);
 });
 

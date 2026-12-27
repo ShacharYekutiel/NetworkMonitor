@@ -3062,6 +3062,8 @@ async def capture_binding(
         snap = dict(b.resolved or {})
         values = await settings_svc.get_all(session)
         features = {n: bool(values.get(feat.setting_key(n), False)) for n in feat.FEATURES}
+        # [1.11 stage D] the retired area toggles are always available (FeatureManager.enabled)
+        features.update(dict.fromkeys(feat.RETIRED_FEATURES, True))
         why = refusal(snap, features)
         if why:
             raise CaptureError(why)
@@ -3090,21 +3092,12 @@ async def capture_binding(
                 psrp_max_objects="infra_psrp_max_objects",
                 exchange_psrp_https_only="infra_exchange_psrp_https_only",
             )
-            # option B only as the runtime runs it: both toggles and the organisation's opt-in ON
-            if features.get("infra_mgmt_cmdlets"):
-                from sqlalchemy import text as sa_text
+            # option B only as the runtime runs it: [1.11 stage D] the `mgmt_cmdlets` risk
+            # accepted on the device's PowerShell collection sensor (was two toggles and the
+            # organisation's opt-in)
+            from netmon.infra.exchange import acceptance
 
-                cmdlets_on = bool(
-                    (
-                        await session.execute(
-                            sa_text(
-                                "SELECT cmdlets_opt_in FROM infra_exchange_orgs "
-                                "WHERE binding_id = :b"
-                            ),
-                            {"b": binding_id},
-                        )
-                    ).scalar_one_or_none()
-                )
+            cmdlets_on = int(binding_id) in await acceptance.accepted_bindings(session)
             if cmdlets_on:  # NL-1: the organisation's enabled member servers, in its order
                 rows = await cr.psrp_members(session, dev.id)
                 psrp_servers = [

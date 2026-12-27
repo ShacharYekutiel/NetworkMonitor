@@ -18,14 +18,14 @@
 // The appliance turns authentication on after the bind, so a bind-time defect cannot mask the collection checks.
 // No real secret anywhere: the passwords are generated (node:crypto); no response, WebSocket frame, page text or
 // screenshot (masked password fields only) carries them. Browser console free of errors.
-// Turns `infra_applications` on and restores it; removes what it creates.
+// [1.11 stage D] No area toggle (the binding endpoints are always available); removes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { X509Certificate, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, SCREENSHOT_DIR, apiAs, loginViaApi, uid } from '../lib/helpers';
-import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState, type Fixture } from '../lib/dash';
+import { fixtureInventory, restoreAccount, saveAccount, setLook, tr, type AccountState, type Fixture } from '../lib/dash';
 import { allRule, deleteRule, hooksFor, incidentHooks, incidents, sensorHooks, webhookChannel } from '../lib/labGrouping';
 
 test.describe.configure({ mode: 'serial' });
@@ -41,7 +41,6 @@ const PAUSED_RE = new RegExp(`^${PAUSED.source}$`);
 type Sim = { proc: ChildProcess; port: number; ctl: number };
 let admin: Api;
 let fx: Fixture | null = null;
-let was = false;
 let sim: Sim | null = null;
 let tls: Sim | null = null;
 let state: AccountState | null = null;
@@ -114,7 +113,6 @@ const noSecret = (where: string, text: string) => {
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  was = !!(await publicFeatures(admin)).infra_applications;
   mkdirSync(SHOTS, { recursive: true });
   sim = await startSim();
   expect(CERTS && existsSync(join(CERTS, 'wrong.pem')), 'the test PKI of run.sh (CERTS_DIR)').toBeTruthy();
@@ -122,7 +120,6 @@ test.beforeAll(async () => {
   tls = await startSim(['--cert', join(CERTS, 'wrong.pem'), '--key', join(CERTS, 'wrong.key')]);
   await ctl(tls, '/auth', { mode: 'basic', username: user, password: good, protect_about: true });
   fx = await fixtureInventory(admin, 'qa-i10');
-  await setFeatures(admin, { infra_applications: true });
   const content = readFileSync(join(FIX, 'v1', 'qa_appliance.yaml'), 'utf8');
   const dry = await admin.post('/api/device-templates/import', { file_name: 'qa_appliance.yaml', content, dry_run: true });
   expect(dry.ok, JSON.stringify(dry.errors)).toBe(true);
@@ -167,7 +164,6 @@ test.afterAll(async ({ browser }) => {
     await restoreAccount(p, state);
     await ctx.close();
   }
-  await setFeatures(admin, { infra_applications: was });
   sim?.proc.kill();
   tls?.proc.kill();
 });
