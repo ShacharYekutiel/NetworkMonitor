@@ -76,6 +76,21 @@ def identity(type_: str, config: dict[str, Any]) -> tuple[Any, ...] | None:
     return None
 
 
+def _follow_ports(ctx: _Ctx, items: list[dict[str, Any]]) -> None:
+    """[1.10 fix] An interface sensor "exists" for the port it follows by name (the device may
+    have renumbered its interfaces since the sensor's last poll; services.if_identity): its
+    idempotency key and the unselected-sensor removal use that ifIndex."""
+    from netmon.services.if_identity import target_index
+
+    names = {int(it["if_index"]): (it.get("name") or "", it.get("descr") or "") for it in items}
+    ctx.existing -= {k for k in ctx.existing if k and k[0] == "snmp_interface"}
+    for sid, cfg in ctx.ifaces:
+        idx = target_index(cfg, names)
+        if idx is not None:
+            ctx.iface_target[sid] = idx
+            ctx.existing.add(("snmp_interface", idx))
+
+
 @dataclass
 class _Candidate:
     type: str
@@ -112,6 +127,10 @@ class _Ctx:
     renames: list[tuple[int, str, str]] = field(default_factory=list)
     entity: dict[str, str] | None = None  # entPhysicalIndex -> stack unit label (cached)
     selection: Any = None  # [1.3] templates.selection.Selection
+    # [1.10 fix] (sensor id, config) of the device's interface sensors and, once the interfaces
+    # were walked, the ifIndex each one follows (services.if_identity)
+    ifaces: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+    iface_target: dict[int, int] = field(default_factory=dict)
     # [next] rows read per table column (setting snmp_template_table_max_rows) and the
     # columns that had more (ApplyTemplateResult.truncated_tables)
     table_max_rows: int = MAX_TABLE_ROWS
@@ -223,6 +242,7 @@ async def _interface_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> lis
         return [_Slot(skip=_skip(label, "snmp_interface", "no_rows", "No interfaces found"))]
     overrides = validate_channel_overrides("snmp_interface", entry.get("channels") or [])
     by_index = {int(it["if_index"]): it for it in items}
+    _follow_ports(ctx, items)
     passing = [it for it in sorted(items, key=lambda x: x["if_index"]) if entry_passes(entry, it)]
     if sel.selected is not None and not isinstance(sel.mode, list):
         if sel.mode == "important" and not sel.legacy():
@@ -982,6 +1002,7 @@ async def _apply_template(
     ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
     ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
     ctx.existing_names = existing_names
+    ctx.ifaces = [(s.id, dict(s.config or {})) for s in sensors if s.type == "snmp_interface"]
     ctx.selection = selection
     iface_entries = 0
     iface_failed = False
@@ -1122,6 +1143,8 @@ async def _apply_template(
                     if r.id in new_ids:
                         continue
                     key = identity(r.type, r.config)
+                    if key is not None and r.id in ctx.iface_target:  # [1.10 fix] by name
+                        key = (key[0], ctx.iface_target[r.id])
                     if key is None or key[1] in sel_set:
                         continue
                     if key[1] in marked:

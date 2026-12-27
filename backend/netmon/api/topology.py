@@ -66,10 +66,25 @@ async def _iface_data(session: DB) -> dict[tuple[int, int], dict[str, Any]]:
             "WHERE s.type = 'snmp_interface' GROUP BY s.id ORDER BY s.id"
         )
     )
+    rows = rows.all()
+    # [1.10 fix] a sensor belongs to the port it follows by name (services.if_identity, against
+    # the stored port inventory), also before its next poll re-points it after a renumbering
+    from netmon.services.if_identity import target_index
+
+    devs = sorted({r.device_id for r in rows if (r.config or {}).get("if_name")})
+    names: dict[int, dict[int, tuple[str, str]]] = {}
+    if devs:
+        for p in await session.execute(
+            text(
+                "SELECT device_id, if_index, name, descr FROM switch_ports "
+                "WHERE device_id = ANY(:d)"
+            ),
+            {"d": devs},
+        ):
+            names.setdefault(p.device_id, {})[p.if_index] = (p.name or "", p.descr or "")
     for r in rows:
-        try:
-            idx = int((r.config or {}).get("if_index"))
-        except (TypeError, ValueError):
+        idx = target_index(r.config, names.get(r.device_id, {}))
+        if idx is None:
             continue
         out.setdefault((r.device_id, idx), {"id": r.id, "status": r.status, "vals": r.vals or {}})
     return out
