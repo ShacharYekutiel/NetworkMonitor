@@ -3974,9 +3974,9 @@ gone stops being a sensor stuck in `down`.
 | Method | Path | Body / answer |
 |---|---|---|
 | GET | `/api/devices/{id}/template-sync` | `{items: [{template_id, name, syncable, enabled, last_sync_at, last_result, ignored, new: [{sensor_id, name}], missing: [{sensor_id, name}]}]}`: the templates the device's sensors came from (`origin = template:<id>`) and those kept in sync |
-| POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables}`; read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
+| POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables, repointed: [{sensor_id, name, from_oid, to_oid}]}` ([1.10.0] `repointed` added); read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
 | PUT | `/api/devices/{id}/template-sync/{template_id}` | `{enabled: bool, ignored?: [key, ...]}` → `{template_id, enabled, result}`: ON runs the first sync at once (the preview's changes, no event); OFF stops syncing (nothing deleted or resumed). `ignored`: rows (preview keys) never added |
-| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries}`; [1.10.0] plus `error: "no_answer"` when no table was read (a failed sync, nothing changed) |
+| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries, repointed: [{sensor_id, name, from_oid, to_oid}]}` ([1.10.0] `repointed` added; `last_result` gains the count `repointed`); [1.10.0] plus `error: "no_answer"` when no table was read (a failed sync, nothing changed) |
 | POST | `/api/devices/{id}/template-sync/{template_id}/acknowledge` | clears the "new" marks → `{acknowledged: n}` |
 
 Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
@@ -3992,6 +3992,22 @@ Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
   skipped by a `when` or answers no rows (`failed_entries`), or is cut at `snmp_template_table_max_rows`, marks
   nothing missing. `failed_entries` / `partial_entries` name the table by its walked column (`walk_oid`), so an
   edit of the template's entry list never points them at another table.
+- [1.10.0] **A row is identified by its label, not by its SNMP index.** A row's key (`key` in the preview,
+  the entries of `ignored` and of the stored known rows) is `["row", walk_oid, percent column | null, label]`
+  when its plain label (with the second label column: `"HomeWiFi (na)"` — an SSID appears once per radio band)
+  is unique among the rows the walk answered; otherwise (no label, or a label several rows share) it is the
+  index key `["snmp_custom", oid, percent_of_oid | null]` as before. When the device renumbers its rows (a row
+  inserted or removed in the middle of the table), a template sensor whose stored label (`config.label`) is now
+  the unique label of another index is **re-pointed** to it: its `oid` (and `percent_of_oid`) in our database
+  only, the device is only read; it keeps its id, name, history and channels (the counter baseline is reset, as a
+  PATCH of the oid). A row is new, and a sensor gone, only when the label really appears / disappears (gone by
+  label: the label was a known row's, no row has it now, and its old index is gone or holds another labelled
+  row). A shared or missing label keeps the index behaviour; a re-point onto an index another sensor keeps is
+  not done; a label column that answers empty pauses nothing. Re-points are listed in `repointed`, counted in
+  the sync's one event ("N followed their renumbered row (names)") and audited. Upgrade: index keys stored by
+  an earlier version are mapped once, at the first sync, to the label key of the row at that index (nothing
+  added, paused or re-pointed by the mapping itself). Without sync the sensors keep polling their index as
+  before (the poller does not resolve labels); a re-apply after a renumbering still matches by index.
 - [1.10.0] **A sync with no table read** (the device does not answer SNMP: every table of the template failed or
   timed out) is a **failed sync**: nothing is added, paused or resumed and the known rows are kept;
   `last_result = {at, error: "no_answer", failed_entries}` (no `added` / `missing` counts), the same for "Sync now"

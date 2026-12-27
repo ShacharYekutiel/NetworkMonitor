@@ -119,6 +119,9 @@ class _Ctx:
     # [idea-S5] when set (the read-only `plan_table_rows` only): walked column -> every row
     # suffix the walk answered, before `skip_zero`, `filters` and `max`
     walked: dict[str, set[str]] | None = None
+    # [1.10.0] with `walked`: walked column -> row suffix -> the row's plain label (as
+    # `_row_text`, "" when the row has none), for every row the walk answered
+    row_texts: dict[str, dict[str, str]] | None = None
 
 
 def _l10n(name: Any, lang: str) -> str:
@@ -368,6 +371,19 @@ def _legacy_name(name: str, entry: dict[str, Any], s: str, labels: dict[str, Any
     return False
 
 
+def _row_text(
+    entry: dict[str, Any], lang: str, labels: dict[str, Any], labels2: dict[str, Any], s: str
+) -> str:
+    """The plain label of row `s` (label_format, " (label2)"), "" when the row has no label."""
+    text = as_text(labels.get(s)) if s in labels else ""
+    text2 = as_text(labels2.get(s)) if s in labels2 else ""
+    if text and entry.get("label_format"):  # [1.3.1] e.g. member "1" -> "Unit 1"
+        text = _l10n(entry["label_format"], lang).replace("{label}", text)
+    if text and text2:
+        text = f"{text} ({text2})"
+    return text[:64]
+
+
 async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_Slot]:
     name_tpl = _l10n(entry["name"], ctx.lang)
     label = re.sub(r"\s+", " ", name_tpl.replace("{label}", "").replace("{index}", "")).strip()
@@ -404,6 +420,10 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
         return [_Slot(skip=_skip(label, "snmp_custom", "no_rows", "The table has no rows"))]
     if ctx.walked is not None:
         ctx.walked[walk_oid] = set(values)
+    if ctx.row_texts is not None:
+        ctx.row_texts[walk_oid] = {
+            x: _row_text(entry, ctx.lang, labels, labels2, x) for x in values
+        }
     suffixes = sorted(values, key=_suffix_key)
     if entry.get("skip_zero"):
         suffixes = [x for x in suffixes if _nonzero_number(values[x])]
@@ -422,14 +442,7 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
     slots = []
     base: list[tuple[str, str]] = []
     for s in suffixes[:max_n]:
-        text = as_text(labels.get(s)) if s in labels else ""
-        text2 = as_text(labels2.get(s)) if s in labels2 else ""
-        if text and entry.get("label_format"):  # [1.3.1] e.g. member "1" -> "Unit 1"
-            text = _l10n(entry["label_format"], ctx.lang).replace("{label}", text)
-        row_label = text or s
-        if text and text2:
-            row_label = f"{text} ({text2})"
-        base.append((s, row_label[:64]))
+        base.append((s, (_row_text(entry, ctx.lang, labels, labels2, s) or s)[:64]))
     unique = await _unique_labels(rt, ctx, entry, base)
     for s, plain in base:
         row_label = unique[s]
@@ -647,6 +660,10 @@ class TableRow:
     overrides: dict[str, dict[str, float | None]]
     interval_s: int | None
     column: str  # the entry's walked column (`walk_oid`): stable when the template is edited
+    # [1.10.0] the row's identity for the sync: ("row", column, percent column | None, plain
+    # label) when the label is unique in the column (a row keeps it when the device renumbers
+    # its rows), else `key` (no label, or the label is shared by several rows)
+    row_key: tuple[Any, ...] = ()
 
 
 @dataclass
@@ -663,6 +680,11 @@ class TablePlan:
     present: dict[str, frozenset[str]]
     capped: list[dict[str, Any]]  # entries with more rows than their `max`
     truncated: list[str]  # columns past snmp_template_table_max_rows
+    # [1.10.0] column read in full (as `present`) -> plain row label -> the row suffix that has it,
+    # None when several rows share it (ambiguous); rows without a label are not here
+    names: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    # [1.10.0] column read in full -> row suffix -> plain label ("" = the row has none)
+    texts: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 async def plan_table_rows(
@@ -690,7 +712,9 @@ async def plan_table_rows(
     ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
     ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
     ctx.walked = {}
+    ctx.row_texts = {}
     out = TablePlan([], {}, {}, [], [])
+    texts_of: dict[int, dict[str, str]] = {}  # id(TableRow) -> its entry's row texts
     for entry in template["entries"]:
         if entry["kind"] != "snmp_table":
             continue
@@ -702,6 +726,7 @@ async def plan_table_rows(
         partial = False
         rows: list[TableRow] = []
         ctx.walked.pop(column, None)  # a column of two entries: this entry's own walk
+        ctx.row_texts.pop(column, None)
         for slot in await _table_slots(rt, entry, ctx):
             if slot.skip is not None:
                 reason = slot.skip["reason"]
@@ -718,6 +743,9 @@ async def plan_table_rows(
                 continue
             rows.append(TableRow(key, cand.type, cand.name, cand.config, cand.overrides,
                                  cand.interval_s, column))  # fmt: skip
+        entry_texts = ctx.row_texts.get(column) or {}
+        for r in rows:
+            texts_of[id(r)] = entry_texts
         cut = column in ctx.truncated
         if state == "ok" and (partial or cut):
             state = "partial"
@@ -729,13 +757,57 @@ async def plan_table_rows(
         walked = ctx.walked.get(column)
         if state != "failed" and walked and not cut:
             out.present[column] = frozenset(walked) | out.present.get(column, frozenset())
+            _merge_names(out, column, entry_texts)
         if state in ("ok", "partial"):
             out.rows.extend(rows)
     for column, st in out.entries.items():
         if st == "failed":  # any failed entry on a column: nothing on it may be called gone
             out.present.pop(column, None)
+            out.names.pop(column, None)
+            out.texts.pop(column, None)
+    for r in out.rows:
+        r.row_key = _row_key(out, r, texts_of.get(id(r)) or {})
     out.truncated = list(ctx.truncated)
     return out
+
+
+ROW_KEY = "row"
+
+
+def _merge_names(out: TablePlan, column: str, texts: dict[str, str]) -> None:
+    """[1.10.0] Add one entry's row labels to the column's name map (two entries on one column:
+    a label two rows have, in either entry, is ambiguous)."""
+    names = out.names.setdefault(column, {})
+    at = out.texts.setdefault(column, {})
+    for suffix, text in texts.items():
+        if text and not at.get(suffix):
+            at[suffix] = text
+        elif suffix not in at:
+            at[suffix] = ""
+        if not text:
+            continue
+        if text in names and names[text] != suffix:
+            names[text] = None
+        else:
+            names.setdefault(text, suffix)
+
+
+def _row_key(out: TablePlan, r: TableRow, texts: dict[str, str]) -> tuple[Any, ...]:
+    """[1.10.0] `TableRow.row_key`: the row's unique label in its column, else its index key."""
+    oid = str(r.config.get("oid") or "").strip(".")
+    if not oid.startswith(r.column + "."):
+        return r.key
+    suffix = oid[len(r.column) + 1 :]
+    text = texts.get(suffix) or ""
+    if not text or (out.names.get(r.column) or {}).get(text) != suffix:
+        return r.key
+    pct = str(r.config.get("percent_of_oid") or "").strip(".")
+    pct_col: str | None = None
+    if pct:
+        if not pct.endswith("." + suffix):
+            return r.key
+        pct_col = pct[: -len(suffix) - 1]
+    return (ROW_KEY, r.column, pct_col, text)
 
 
 async def apply_template(

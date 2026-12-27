@@ -395,6 +395,15 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
 - **Find and the server page:** an IP finds a device monitored by name (above); the top-bar search finds a device by
   name; the Windows server's event-log tab is named *Windows event log*. A shared account being edited keeps what you
   typed right after opening it. A template sync the device did not answer is a failed sync, not "0 added, 0 gone".
+- **Template sync follows renumbered rows:** a table row is now identified by its name (for a UniFi access point the
+  SSID with its radio band, e.g. "HomeWiFi (na)"), not by its SNMP index. When a new SSID appears in the middle of
+  the table and the rows after it get new indexes, each sensor stays with its network (it is re-pointed to the new
+  index in NetworkMonitor's database; nothing is written to the device), only the new SSID is added, and the sync's
+  one event names the re-pointed sensors. Before, the existing sensors showed another SSID's clients and a duplicate
+  sensor was added. A row whose name is missing or shared by several rows keeps the index as before. After the
+  upgrade the first sync maps the stored rows (and the rows you excluded) to their names, without adding or pausing
+  anything. Without keep-in-sync, sensors still read their index (found in a simulator; how a real U7 numbers its
+  rows is not known).
 
 ## Upgrade notes — what moves, no action needed
 <a id="upgrade-notes"></a>
@@ -832,6 +841,13 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
 - **חיפוש ודף השרת:** IP מוצא התקן שמנוטר לפי שם (למעלה); החיפוש בסרגל העליון מוצא התקן לפי שם; הלשונית של יומן
   האירועים בשרת Windows נקראת *יומן אירועי Windows*. חשבון משותף בעריכה שומר את מה שהוקלד מיד אחרי הפתיחה. סנכרון
   תבנית שההתקן לא ענה לו הוא סנכרון שנכשל, ולא "0 נוספו, 0 נעלמו".
+- **סנכרון תבנית עוקב אחרי שורות שמספורן השתנה:** שורה בטבלה מזוהה עכשיו לפי השם שלה (בנקודת גישה UniFi: ה-SSID עם פס
+  הרדיו, למשל "HomeWiFi (na)") ולא לפי האינדקס ב-SNMP. כש-SSID חדש מופיע באמצע הטבלה והשורות שאחריו מקבלות אינדקס חדש,
+  כל חיישן נשאר עם הרשת שלו (הוא מופנה לאינדקס החדש במסד הנתונים של NetworkMonitor; שום דבר לא נכתב להתקן), רק ה-SSID
+  החדש מתווסף, והאירוע האחד של הסנכרון מציין את החיישנים שהופנו מחדש. לפני כן החיישנים הקיימים הציגו לקוחות של SSID אחר
+  ונוסף חיישן כפול. שורה בלי שם, או ששמה משותף לכמה שורות, נשארת לפי האינדקס כמו קודם. אחרי השדרוג הסנכרון הראשון ממפה
+  את השורות השמורות (ואת השורות שהוחרגו) לשמות שלהן, בלי להוסיף או להשהות דבר. בלי סנכרון, החיישנים עדיין קוראים את
+  האינדקס שלהם (נמצא בסימולטור; לא ידוע איך U7 אמיתי ממספר את השורות).
 
 ## הערות שדרוג
 
