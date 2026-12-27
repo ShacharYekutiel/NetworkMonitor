@@ -9,8 +9,9 @@ bounded concurrency, and hands the results to the bounded result queue of `write
   poller never runs binding sensors (poller/scheduler.py `UNSCHEDULED_TYPES`), and nothing here
   touches network sensors: stretching and back-pressure apply to binding sensors only.
 - The collector reads each binding's snapshot (`template_bindings.resolved`), never the
-  template registry. A paused binding, a disabled device or a binding whose template feature is
-  OFF is not collected; the sensors of the latter read `unknown` "Feature off: <feature>".
+  template registry. A paused binding or a disabled device is not collected. [1.11 stage D] The
+  area toggles are removed: a link paused by the upgrade because its area was OFF reads
+  `unknown` "{HELD_MESSAGE}" (netmon.infra.holds) until an admin resumes it.
 - Back-pressure: a job holds its concurrency slot until its result is enqueued; a full queue
   makes it wait, so the next jobs start later — visible as lag (`lag_s` stats), never a lost
   result.
@@ -48,10 +49,8 @@ from sqlalchemy import text as sa_text
 
 from netmon.infra.bindings import resolve
 from netmon.infra.bindings.service import (
-    AREA_FEATURES,
     PAUSED_MESSAGE,
     STATUS_QUERY,
-    feature_of,
 )
 from netmon.infra.collector.cache import ResultCache, SingleFlight
 from netmon.infra.collector.cluster import ClusterPlan
@@ -179,7 +178,9 @@ EXCH_CTX_KEYS = {
     "psrp_max_objects": "infra_psrp_max_objects",
     "exchange_psrp_https_only": "infra_exchange_psrp_https_only",
 }
-# [infra-S6] S6-09 the text of a cmdlet-fed sensor while option B is off (api.md `Sensor`)
+# [infra-S6] S6-09 the text of a cmdlet-fed sensor while option B is off (api.md `Sensor`);
+# [1.11 stage D] option B runs only where the risk is accepted on the device's PowerShell
+# collection sensor (netmon.infra.exchange.acceptance)
 CMDLETS_OFF_MESSAGE = "Management cmdlets are off"
 PSRP_SOURCE = "psrp"
 
@@ -269,15 +270,13 @@ def _interval(sensors: list[Any], default: int) -> int:
 
 
 async def _cmdlets_bindings(session: Any, rt: Any) -> set[int]:
-    """[infra-S6] S6-09 the `exchange_org` bindings whose option B may run: both toggles ON and
-    the organisation's opt-in ON (the privilege block is the shared gate of `_collect`)."""
-    f = getattr(rt, "features", None)
-    if f is None or not (f.enabled("infra_applications") and f.enabled("infra_mgmt_cmdlets")):
-        return set()
-    rows = await session.execute(
-        sa_text("SELECT binding_id FROM infra_exchange_orgs WHERE cmdlets_opt_in")
-    )
-    return {int(r.binding_id) for r in rows.all()}
+    """[infra-S6] S6-09 the bindings whose option B may run (the privilege block is the shared
+    gate of `_collect`). [1.11 stage D] The two toggles and the organisation opt-in are
+    replaced by the risk acceptance on the device's PowerShell collection sensor: the bindings
+    of a device whose `psrp` collection sensor has an accepted `mgmt_cmdlets` risk."""
+    from netmon.infra.exchange import acceptance
+
+    return await acceptance.accepted_bindings(session)
 
 
 def plan_binding(
@@ -450,7 +449,7 @@ def plan_detached(s: Any, device: DeviceRef) -> Unit | None:
 class InfraCollector:
     """Runtime component (features manager): runs while at least one infra area is ON."""
 
-    features = AREA_FEATURES
+    features: tuple[str, ...] = ()  # [1.11 stage D] no area toggle any more
 
     def __init__(self, rt: Any, clock: Callable[[], float] = time.monotonic) -> None:
         self.rt = rt
@@ -658,14 +657,16 @@ class InfraCollector:
 
     # ---------------------------------------------------------------- lifecycle
     def _any_on(self) -> bool:
-        return any(self.rt.features.enabled(f) for f in AREA_FEATURES)
+        """[1.11 stage D] no area toggle any more: the collector always runs (what it collects
+        is decided by the links: a paused link, held or not, collects nothing)."""
+        return True
 
     async def start(self, snapshot: Mapping[str, bool] | None = None) -> None:
         if self._any_on():
             await self.begin()
 
     async def feature_changed(self, name: str, on: bool) -> None:
-        if self._any_on():
+        if self._any_on():  # [1.11 stage D] always (no area toggle reaches here any more)
             await self.begin()
         else:
             # QA D1: the last area went OFF — once the collector has stopped (its writer has
@@ -731,12 +732,15 @@ class InfraCollector:
 
         plan = Plan()
         feature_off_sensors: list[tuple[int, str]] = []
-        # (device, source) -> collected by an active binding / why not (paused, feature off)
+        # (device, source) -> collected by an active binding / why not (paused)
         active_sources: set[tuple[int, str]] = set()
-        # IT-X23: (device, source) -> [features ON, features OFF] of its bindings (paused
-        # ones included), for the status sensor's reason when nothing there is collected
-        source_feats: dict[tuple[int, str], tuple[set[str], set[str]]] = {}
+        # IT-X23: (device, source) -> the ids of its bindings (paused ones included), for the
+        # status sensor's reason when nothing there is collected
+        source_bindings: dict[tuple[int, str], set[int]] = {}
+        from netmon.infra import holds
+
         async with self.rt.sessionmaker() as session:
+            held = await holds.held_bindings(session)  # [1.11 stage D]
             devices = {
                 d.id: d
                 for d in (
@@ -793,20 +797,12 @@ class InfraCollector:
                 d = devices.get(b.device_id)
                 if d is None or not d.enabled:
                     continue
-                feat = feature_of(b.resolved)
-                feat_on = self.rt.features.enabled(feat)
                 for src in resolve.sources(b.resolved):
-                    on, off = source_feats.setdefault((b.device_id, src), (set(), set()))
-                    (on if feat_on else off).add(feat)
+                    source_bindings.setdefault((b.device_id, src), set()).add(b.id)
                 if b.state != "active":  # IT-X8: paused -> its sensors read unknown
+                    msg = holds.HELD_MESSAGE if b.id in held else PAUSED_MESSAGE
                     feature_off_sensors += [
-                        (s.id, PAUSED_MESSAGE) for s in by_binding.get(b.id, []) if s.enabled
-                    ]
-                    continue
-                if not feat_on:
-                    plan.feature_off[b.id] = feat
-                    feature_off_sensors += [
-                        (s.id, f"Feature off: {feat}") for s in by_binding.get(b.id, [])
+                        (s.id, msg) for s in by_binding.get(b.id, []) if s.enabled
                     ]
                     continue
                 if b.resolved["template"].get("version_probe"):
@@ -848,19 +844,19 @@ class InfraCollector:
                 await self._plan_clusters(session, plan)
                 feature_off_sensors += self._drop_memberless_clusters(plan, by_binding)
         # IT-X23 (data-model § Collection status sensor): the collection-status sensor of a
-        # (device, source) where nothing is collected (no active binding with its feature ON,
-        # no detached sensor) reads unknown instead of keeping its last outcome: "Feature off:
-        # <features>" when no binding of the source has its feature ON, else "Template binding
-        # paused". While something is collected it reports those collections only (a paused
-        # binding's queries are not run, so they are never "failed")
+        # (device, source) where nothing is collected (no active binding, no detached sensor)
+        # reads unknown instead of keeping its last outcome: "Template binding paused" ([1.11
+        # stage D] the hold's text when every binding of the source is held by the upgrade).
+        # While something is collected it reports those collections only (a paused binding's
+        # queries are not run, so they are never "failed")
         for (dev_id, src), sid in plan.status_sensors.items():
-            if (dev_id, src) in active_sources or (dev_id, src) not in source_feats:
+            if (dev_id, src) in active_sources or (dev_id, src) not in source_bindings:
                 continue
             d = devices.get(dev_id)
             if d is None or not d.enabled:
                 continue
-            on, off = source_feats[(dev_id, src)]
-            reason = PAUSED_MESSAGE if on else f"Feature off: {', '.join(sorted(off))}"
+            ids = source_bindings[(dev_id, src)]
+            reason = holds.HELD_MESSAGE if ids and ids <= held else PAUSED_MESSAGE
             feature_off_sensors.append((sid, reason))
         self.install_plan(plan)
         # no unit before the first probe chose its variants: probe once, at the next pass

@@ -634,18 +634,15 @@ async def record_settings(
         return
     others_old: dict[str, Any] = {}
     others_new: dict[str, Any] = {}
+    from netmon.services.settings import MERGED_PROTECTIONS  # [1.11 stage D] read only
+
     for key in dict.fromkeys([*before, *after]):
         old, new = before.get(key), after.get(key)
-        if _jsonable(old) == _jsonable(new):
+        if _jsonable(old) == _jsonable(new) or key in MERGED_PROTECTIONS:
             continue
         if key.startswith(FEATURE_PREFIX) and key.endswith(FEATURE_SUFFIX):
             feature = key[len(FEATURE_PREFIX) : -len(FEATURE_SUFFIX)]
             changes = {key: [bool(old), bool(new)]}
-            from netmon.services.features import dependents_of  # [infra-S6]
-
-            deps = dependents_of(feature, after)  # stored ON features that need this one
-            if deps:
-                changes["reactivated" if new else "inactive"] = [None, deps]
             await record(
                 session,
                 ctx.with_enabled(True) if feature == "audit" else ctx,

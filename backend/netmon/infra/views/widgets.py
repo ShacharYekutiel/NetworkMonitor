@@ -199,8 +199,6 @@ def _feature_problem(ctx: WidgetCtx, template: str) -> dict[str, Any] | None:
     feature = svc.feature_of(t) if t is not None else ""
     if feature and not ctx.rt.features.enabled(feature):
         return result("unavailable", reason="feature_off", detail=feature)
-    if not svc.infra_on(ctx.rt):  # a template no longer in the registry: any infra area
-        return result("unavailable", reason="feature_off", detail=svc.AREA_FEATURES[0])
     return None
 
 

@@ -30,11 +30,12 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12
     "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05
 }
+# [1.11 stage D] infra_winrm_https_only / infra_winrm_block_excess_privileges are merged into
+# infra_encrypted_transport_only / infra_block_excess_privileges (test_fewer_toggles_api)
 FLAGS_CONTRACT = {
-    "infra_winrm_https_only": True,
     "infra_ntlm_allowed": False,
-    "infra_winrm_block_excess_privileges": True,
 }
+MERGED_REASONS = {"infra_winrm_https_only", "infra_winrm_block_excess_privileges"}
 
 
 def _threads() -> int:
@@ -50,7 +51,7 @@ def test_registry_matches_the_contract() -> None:
     assert s.SERVERS_FLAGS == FLAGS_CONTRACT
     assert "infra_collect_threads_winrm" in s.ADAPTIVE_KEYS
     assert s.ADAPTIVE["infra_collect_threads_winrm"]() == _threads()
-    assert set(s.SERVERS_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT)
+    assert set(s.SERVERS_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | MERGED_REASONS
     assert all(20 < len(r) <= 160 for r in s.SERVERS_REASONS.values())
     for other in (s.INFRA_LIMITS, s.VSPHERE_LIMITS, s.STORAGE_LIMITS):
         assert not set(other) & set(LIMITS_CONTRACT)
@@ -113,7 +114,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
         "infra_winrm_max_elements": 42,
         "infra_eventlog_lookback_s": 300,
         "infra_winrm_perf_timeout_s": 90,  # [win-preview]
-        "infra_winrm_https_only": False,
+        "infra_encrypted_transport_only": False,  # [1.11 stage D] read as infra_winrm_https_only
         "infra_ntlm_allowed": True,
         "infra_collect_threads_winrm": 3,
     }
@@ -123,8 +124,11 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
         c = InfraCollector(rt, clock=lambda: 1000.0)
         await c.load_settings()
         ctx = c.exec_ctx()
+        from netmon.services.settings import MERGED_PROTECTIONS
+
         for field, key in SOURCE_CTX_KEYS.items():
-            assert getattr(ctx, field) == vals[key], field
+            want = vals[MERGED_PROTECTIONS[key][0]] if key in MERGED_PROTECTIONS else vals[key]
+            assert getattr(ctx, field) == want, field
         assert winrm_auth._THREADS == 3  # noqa: SLF001
         await c.end()
     finally:
@@ -139,7 +143,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
                 "infra_winrm_max_elements": 100,
                 "infra_eventlog_lookback_s": 900,
                 "infra_winrm_perf_timeout_s": 60,
-                "infra_winrm_https_only": True,
+                "infra_encrypted_transport_only": True,
                 "infra_ntlm_allowed": False,
             },
         )
@@ -225,8 +229,8 @@ async def test_kinds_capabilities(
     rt.features.values["infra_storage"] = True
     try:
         r = await admin.get("/api/infra/kinds")
-        assert r.status_code == 200 and r.json()["capabilities"] == {}  # servers OFF
-        rt.features.values["infra_servers"] = True
+        # [1.11 stage D] no infra_servers toggle: the capabilities are always listed
+        assert r.status_code == 200 and "winrm_service_identity" in r.json()["capabilities"]
         stub(ident=caps.Identity("CORP\\netmon$", "S-1-5-21-9", True))
         got = (await admin.get("/api/infra/kinds")).json()["capabilities"]
         assert got["winrm_service_identity"] == {

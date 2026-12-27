@@ -31,8 +31,9 @@ from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
 
 SCHEMA_VERSION = 2
 
-# requires.feature: the infrastructure area toggles (data-model § [infra-F0] Settings keys)
-INFRA_AREA_FEATURES = (
+# requires.feature: the infrastructure area a template belongs to (data-model § [infra-F0]); [1.11
+# stage D] a label only: the area toggles are removed, every area is always available
+INFRA_AREAS = (
     "infra_servers",
     "infra_virtualization",
     "infra_storage",
@@ -2792,7 +2793,7 @@ def _requires(v: Any) -> dict[str, str]:
     lib._keys(d, "requires", ("source", "feature"), ("source", "feature"))
     if not isinstance(d["source"], str) or d["source"] not in SOURCES:
         raise TemplateError("requires.source", f"unknown source: {d['source']}")
-    if not isinstance(d["feature"], str) or d["feature"] not in INFRA_AREA_FEATURES:
+    if not isinstance(d["feature"], str) or d["feature"] not in INFRA_AREAS:
         raise TemplateError(
             "requires.feature",
             f"the requires.feature {d['feature']} is not an infrastructure feature",

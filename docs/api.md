@@ -9184,3 +9184,82 @@ The other changes are audited `discovery_rule.update`.
 ### The settings group
 
 `GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`). They are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`; **no settings key is added**. `min` / `max` are `null` for a key without a fixed range.
+
+## [1.11 stage D] Fewer toggles, only what the device needs
+
+Owner decisions of 2026-12-27: H1 (the SQL Server, Exchange and SharePoint cards and pages are removed; their 7 templates stay ordinary linked templates and their collection is unchanged), H2 (protections 13 → 8), H6 (two toggles). Design: docs/design-1.11.md §3 rules 4–5, §5, §7 row D. Data: data-model.md § [1.11 stage D]. No response carries a credential or a secret.
+
+### What is removed
+
+- **The five area toggles and the management-cmdlets toggle**: `feature_infra_servers_enabled`, `feature_infra_virtualization_enabled`, `feature_infra_storage_enabled`, `feature_infra_hardware_enabled`, `feature_infra_applications_enabled`, `feature_infra_mgmt_cmdlets_enabled` are no longer keys of `GET /api/settings`, no longer in `GET /api/settings/public` `features`, and `PUT /api/settings` ignores them as any unknown key. No endpoint answers `409 feature_disabled` with one of them any more: the infra routes, the schema-2 templates in `GET /api/device-templates`, the credential kinds (`winrm`, `storage_api`, `vsphere`, `db`, `ldap`, `psrp`), `dependency.mode = "infra"`, the `log` / `source` filters of `GET /api/events`, `GET /api/infra/kinds` and the instance-set discovery rules are always available. `dashboards`, `user_teams`, `aws_inventory` and `aws_flow_logs` are unchanged.
+- **The 7 per-area protection keys** (`infra_vsphere_block_excess_privileges`, `infra_storage_block_excess_privileges`, `infra_winrm_block_excess_privileges`, `infra_sql_block_excess_privileges`, `infra_mgmt_cmdlets_block_excess`, `infra_winrm_https_only`, `infra_exchange_psrp_https_only`) are no longer keys of `GET /api/settings` (ignored by `PUT`). They are replaced by two keys (below).
+- **H1 routes** (`404`): the card and page reads `GET /api/infra/sql`, `GET /api/infra/sql/{binding_id}`, `GET /api/infra/exchange`, `GET /api/infra/exchange/{binding_id}`, `GET /api/infra/sharepoint`, `GET /api/infra/sharepoint/{binding_id}`, and the Exchange opt-in `PUT /api/infra/exchange/{binding_id}/cmdlets` (replaced by the risk acceptance below). **Kept** (they set up or unblock collection; without them a new organisation or farm would get no members, an instance blocked for excess privileges could not be resumed): `POST /api/infra/{sql|exchange}/{binding_id}/privileges/check`, `POST` / `DELETE …/privileges/accept`, `POST /api/infra/sql/{binding_id}/ag/{ag}/device`, `GET /api/infra/exchange/{binding_id}/members/preview`, `POST …/members`, `PUT …/server-order` (its answer is still the 1.10 `ExchangeOrg` object), `GET /api/infra/sharepoint/{binding_id}/members/preview`, `POST …/members`, `DELETE …/members/{device_id}`. The frontend shows these actions on the link (Templates tab) instead of the removed cards. The collection settings of the three applications (`infra_sql_*`, `infra_exchange_*`, `infra_sharepoint_*`, `infra_ldap_*`, `infra_psrp_*`) stay keys of `GET /api/settings`; the frontend no longer shows their sections.
+- **Infrastructure in use** replaces "an area is ON" where a network-only install must see exactly 1.10 (no area toggle could keep it so any more). It is true while the collector's plan has a device (a schema-2 link or a detached sensor, in memory) — or, where the request reads the database anyway, while a schema-2 link exists:
+  - `GET /api/sensor-types` lists the binding-only types only while in use (else exactly the 1.10 network types);
+  - `GET /api/search/objects` answers `409 feature_disabled` (`details: [{"feature": "aws_inventory"}]`) while not in use and `aws_inventory` is OFF (the Find page keeps its MAC / IP search);
+  - `GET /api/connection-health` likewise (`409` while not in use and `aws_inventory` OFF), and its `infra` / `paused_credentials` parts only while in use;
+  - `GET /api/events` `log` / `source` filters and `Event.vendor` only while in use (from memory: no extra statement; otherwise the parameters are ignored with `filters_ignored`, today's statements and answer);
+  - `GET /api/tree` `infra_warnings` only while in use (from memory: a network-only tree is byte-identical, no extra statement);
+  - the load monitor's events, `infra.load` frames and the `infra_load` key of `GET /api/health/details` only while in use.
+- Refusal texts that named a merged key now name the merged key: `422 https_required` (`details[].setting: "infra_encrypted_transport_only"`), the WinRM `http_not_allowed` text and the PowerShell connection test step.
+
+**"26 → 10 toggles"**: what an admin switches on or off is now the 8 protections below plus `aws_inventory` and `aws_flow_logs` (H6: two toggles for the cloud line). The other feature toggles of `GET /api/settings/public` (`noc`, `audit`, `dashboards`, `user_teams`, …) are product features, not part of this count.
+
+### Protections (8)
+
+| # | Key | Default | Merged from |
+|---|---|---|---|
+| 1 | `infra_user_sql_allowed` | OFF | – |
+| 2 | `templates_auto_upgrade` | OFF | – |
+| 3 | `infra_auth_backoff_enabled` | ON | – |
+| 4 | `infra_unknown_on_collection_failure` | ON | – |
+| 5 | `infra_maintenance_follows_host` | ON | – |
+| 6 | `infra_block_excess_privileges` **new key** | ON | vSphere, storage, WinRM, SQL Server, Exchange cmdlets (areas `vsphere`, `storage`, `winrm`, `sql`, `exchange_cmdlets`) |
+| 7 | `infra_encrypted_transport_only` **new key** | ON | WinRM HTTPS only, Exchange PowerShell HTTPS only (areas `winrm`, `exchange_psrp`) |
+| 8 | `infra_ntlm_allowed` | OFF | – |
+
+Both new keys are booleans of `GET` / `PUT /api/settings` (strict bool). For an area, the merged protection is ON when the merged key is ON **and** the area has no exception. An **exception** exists only where a 1.10 install had turned that area's protection off: the upgrade keeps that area's 1.10 behaviour (nothing stops or starts). An exception can only be ended, never created.
+
+#### `GET /api/infra/protections` — **new** (admin)
+
+`200 {items: [{key, value, default, merged_from: [old key], areas: [area], exceptions: [{area, from_key, since}]}]}` in the order of the table. `merged_from` / `areas` are empty for the kept keys. Viewer `403`.
+
+#### `DELETE /api/infra/protections/{key}/exceptions/{area}` — **new** (admin)
+
+Ends one exception: the merged value applies to the area from now on (the collector applies it at once). `200 {items}` (as the GET); `404` when there is no such exception. Audited `protection_exception.delete` (entity `setting` `{key}`, changes `{area, from_key}`); one `system` event.
+
+### Exchange management cmdlets: a risk accepted on a sensor
+
+In 1.10 option B needed the area toggle, the global `infra_mgmt_cmdlets` toggle and the organisation's opt-in on the Exchange card. Now it is one decision on the sensor where the risk is taken: the device's **PowerShell collection** sensor (the collection-status sensor `{binding_id: null, query: "collector.status", source: "psrp"}`) of a device with an `exchange_org` link. While accepted, the organisation's cmdlet queries run (still behind the privilege check and `infra_block_excess_privileges`, area `exchange_cmdlets`); otherwise their sensors read "Management cmdlets are off" as in 1.10. The upgrade accepted it (`origin: "upgrade"`) exactly where option B ran in 1.10.
+
+#### `GET /api/sensors/{id}/risk-acceptance` — **new** (viewer)
+
+`200 RiskAcceptance` `{sensor_id, risk: "mgmt_cmdlets", applies, accepted, origin: "upgrade" | "user" | null, accepted_at, accepted_by}` (`accepted_by` a user name or null). `applies` is false for any other sensor. `404` unknown sensor.
+
+#### `PUT /api/sensors/{id}/risk-acceptance` — **new** (admin)
+
+Body `{accepted: true, confirm: "accept_risk"}` or `{accepted: false}`. `200 RiskAcceptance`. `422 confirm_required` (accept without the confirm), `422 risk_not_applicable` (not the PowerShell collection sensor of a device with an `exchange_org` link), `422` validation. Audited `sensor.risk_accept` / `sensor.risk_withdraw` (only when something changed); the collector re-reads the link's plan.
+
+### `GET /api/devices/{id}/sections` — **new** (viewer)
+
+What the device page shows: a tab or a row only when the device has matching data, server cards by link (not by kind), and what the upgrade paused.
+
+```
+{device_id,
+ tabs: {ports, logs, config, templates, discovery, views, winlogs},   // booleans
+ cards: [{card, link_id, template_id, state, paused_reason}],
+ holds: [{kind: "binding" | "sensor", id, reason: "area_switch_removed", message_l10n: {en, he}, since}],
+ risk_acceptances: [RiskAcceptance + {sensor_name}]}
+```
+
+- `tabs`: `ports` the device has switch ports; `logs` syslog messages or traps; `config` a config backup version; `templates` any template link; `discovery` a discovery rule on one of its links; `views` a schema-2 link whose template has views; `winlogs` a WinRM host row (Windows event logs). The sensors, events and timeline tabs are always shown.
+- `cards`: one per schema-2 link with a server card: `windows_server` → `windows`, `windows_failover_cluster` → `failover_cluster`, `vmware_vcenter` / `vmware_esxi_host` → `vmware`, `netapp_ontap` → `ontap`. SQL Server, Exchange and SharePoint links have no card (H1): their sensors are on the generic device page.
+- `holds`: links the upgrade paused that are still paused, and detached sensors it disabled that are still disabled. `404` unknown device.
+
+### Links the upgrade paused
+
+`TemplateBinding` (the binding objects of `/api/devices/{id}/bindings`, `/api/bindings`) gains **`paused_reason`**: `"area_switch_removed"` for a link the upgrade paused because its area switch was removed (it collected nothing in 1.10), else `null`. Its sensors read `unknown` "Paused: the area switch was removed in 1.11. Resume to collect". Any state change by an admin (`PATCH /api/bindings/{id} {state}`) ends the hold; the audit row of that change carries `paused_reason: ["area_switch_removed", null]`. A detached sensor the upgrade disabled is resumed by enabling it.
+
+### Upgrade report
+
+`GET /api/upgrade-report` gains `area_holds` `{count, items}` (each `{kind: "link", link_id, device_id, device_name, template_id, area}` or `{kind: "sensor", sensor_id, sensor_name, device_id, device_name}`) and `cmdlets_accepted` `{count, items: [{device_id, sensor_id}]}`; `protection_exceptions` now lists `{key, area, from_key}`.

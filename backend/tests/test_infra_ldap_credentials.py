@@ -277,48 +277,28 @@ async def test_save_time_refusals(infra: httpx.AsyncClient) -> None:
     # owner item 28: HTTP only while the protection is OFF
     r = await infra.put(f"{url}/psrp", json={"credentials": {**BASE_PSRP, "transport": "http"}})
     assert r.status_code == 422 and r.json()["error"]["code"] == "https_required", r.text
-    assert r.json()["error"]["details"][0]["setting"] == "infra_exchange_psrp_https_only"
-    await infra.put("/api/settings", json={"infra_exchange_psrp_https_only": False})
+    # [1.11 stage D] owner H2: the merged protection is named
+    assert r.json()["error"]["details"][0]["setting"] == "infra_encrypted_transport_only"
+    await infra.put("/api/settings", json={"infra_encrypted_transport_only": False})
     try:
         r = await infra.put(f"{url}/psrp", json={"credentials": {**BASE_PSRP, "transport": "http"}})
         assert r.status_code == 200, r.text
         _no_secret(r.json())
     finally:
-        await infra.put("/api/settings", json={"infra_exchange_psrp_https_only": True})
+        await infra.put("/api/settings", json={"infra_encrypted_transport_only": True})
 
 
 @requires_db
-async def test_gates(rt: Any, admin: httpx.AsyncClient) -> None:
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] the area toggles (infra_applications, infra_mgmt_cmdlets) are removed:
+    both kinds are saved with no feature ON (the cmdlets run only where the risk is accepted
+    on the device's PowerShell collection sensor)."""
     d = await make_device(admin, name="org-gate")
-    rt.features.values["infra_servers"] = True  # another area ON is not enough
-    try:
-        for kind, creds, feature in (
-            ("ldap", BASE_LDAP, "infra_applications"),
-            ("psrp", BASE_PSRP, "infra_applications"),  # both OFF: the area is named
-        ):
-            for method, url, body in (
-                ("PUT", f"/api/devices/{d['id']}/node-credentials/{kind}", {"credentials": creds}),
-                ("POST", "/api/connection-profiles", {"kind": kind, "name": "X",
-                                                      "credentials": creds}),
-                ("POST", "/api/connection-profiles/test", {"kind": kind, "device_id": d["id"],
-                                                           "credentials": creds}),
-            ):  # fmt: skip
-                r = await admin.request(method, url, json=body)
-                assert r.status_code == 409, (kind, url, r.text)
-                assert r.json()["error"]["details"] == [{"feature": feature}]
-        rt.features.values["infra_applications"] = True  # only the cmdlets toggle OFF
+    for kind, creds in (("ldap", BASE_LDAP), ("psrp", BASE_PSRP)):
         r = await admin.put(
-            f"/api/devices/{d['id']}/node-credentials/psrp", json={"credentials": BASE_PSRP}
+            f"/api/devices/{d['id']}/node-credentials/{kind}", json={"credentials": creds}
         )
-        assert r.status_code == 409
-        assert r.json()["error"]["details"] == [{"feature": "infra_mgmt_cmdlets"}]
-        r = await admin.put(
-            f"/api/devices/{d['id']}/node-credentials/ldap", json={"credentials": BASE_LDAP}
-        )
-        assert r.status_code == 200, r.text
-    finally:
-        rt.features.values.pop("infra_servers", None)
-        rt.features.values.pop("infra_applications", None)
+        assert r.status_code == 200, (kind, r.text)
 
 
 async def _member(rt: Any, server_id: int, org_id: int) -> None:
@@ -563,7 +543,9 @@ LIMITS_CONTRACT = {  # key: (default, minimum, maximum)
     "infra_first_run_concurrency": (4, 1, 1024),  # QA8 DEFECT_CONFIRM_BIND (B13)
     "infra_soon_queue_max": (1000, 1, 100_000),  # run_soon while the collector starts
 }
-FLAGS_CONTRACT = {"infra_mgmt_cmdlets_block_excess": True, "infra_exchange_psrp_https_only": True}
+# [1.11 stage D] owner H2: both flags merged (infra_block_excess_privileges,
+# infra_encrypted_transport_only; tests/test_fewer_toggles_api.py)
+FLAGS_CONTRACT: dict[str, bool] = {}
 OTHER_CONTRACT = {
     "infra_exchange_db_not_preferred_status": "warning",
     "infra_exchange_maintenance_status": "warning",
@@ -576,7 +558,8 @@ def test_settings_registry_matches_the_contract() -> None:
     assert s.EXCH_LIMITS == LIMITS_CONTRACT
     assert s.EXCH_FLAGS == FLAGS_CONTRACT
     assert s.EXCH_OTHER == OTHER_CONTRACT
-    assert set(s.EXCH_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | set(OTHER_CONTRACT)
+    merged = {"infra_mgmt_cmdlets_block_excess", "infra_exchange_psrp_https_only"}  # reasons kept
+    assert set(s.EXCH_REASONS) == set(LIMITS_CONTRACT) | set(OTHER_CONTRACT) | merged
     assert all(20 < len(r) <= 160 for r in s.EXCH_REASONS.values())
     for other in (s.INFRA_LIMITS, s.VSPHERE_LIMITS, s.STORAGE_LIMITS, s.SERVERS_LIMITS,
                   s.SQL_LIMITS):  # fmt: skip
@@ -596,7 +579,6 @@ async def test_settings_defaults_and_ranges(admin: httpx.AsyncClient) -> None:
         assert got[key] == default, key
     for key, default in {**FLAGS_CONTRACT, **OTHER_CONTRACT}.items():
         assert got[key] == default, key
-    assert got["feature_infra_mgmt_cmdlets_enabled"] is False
     try:
         for key, (_d, lo, hi) in LIMITS_CONTRACT.items():
             if key in (
@@ -657,8 +639,11 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
 
     vals = {"infra_ldap_page_size": 250, "infra_ldap_timeout_s": 12, "infra_probe_timeout_s": 4,
             "infra_psrp_operation_timeout_s": 90, "infra_psrp_max_objects": 700,
-            "infra_exchange_psrp_https_only": False}  # fmt: skip
-    assert set(EXCH_CTX_KEYS.values()) == set(vals)
+            "infra_encrypted_transport_only": False}  # fmt: skip
+    # [1.11 stage D] the context key reads the merged protection's effective value
+    assert set(EXCH_CTX_KEYS.values()) == set(vals) - {"infra_encrypted_transport_only"} | {
+        "infra_exchange_psrp_https_only"
+    }
     c = InfraCollector(rt, clock=lambda: 1000.0)
     try:
         await c.load_settings()
@@ -673,55 +658,10 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
         async with rt.sessionmaker() as s:
             pctx = await api_bindings._exec_ctx(s)  # noqa: SLF001
         for field, key in EXCH_CTX_KEYS.items():
-            assert getattr(ctx, field) == vals[key], field
-            assert getattr(pctx, field) == vals[key], field
+            want = vals.get(key, vals["infra_encrypted_transport_only"])
+            assert getattr(ctx, field) == want, field
+            assert getattr(pctx, field) == want, field
     finally:
         await c.end()
         back = {k: LIMITS_CONTRACT[k][0] for k in vals if k in LIMITS_CONTRACT}
-        await admin.put("/api/settings", json={**back, "infra_exchange_psrp_https_only": True})
-
-
-def test_mgmt_cmdlets_on_needs_both() -> None:
-    from types import SimpleNamespace
-
-    from netmon import kerberos_conf as kc
-
-    def rt(**v: bool) -> Any:
-        return SimpleNamespace(features=SimpleNamespace(enabled=lambda n: v.get(n, False)))
-
-    assert kc.mgmt_cmdlets_on(rt(infra_applications=True, infra_mgmt_cmdlets=True))
-    assert not kc.mgmt_cmdlets_on(rt(infra_mgmt_cmdlets=True))
-    assert not kc.mgmt_cmdlets_on(rt(infra_applications=True))
-
-
-@requires_db
-async def test_mgmt_cmdlets_needs_applications(rt: Any, admin: httpx.AsyncClient) -> None:
-    """Turning the cmdlets ON while the area is OFF → 422 feature_dependency (nothing applied);
-    turning the area OFF while the cmdlets are ON is allowed and makes option B inactive (the
-    psrp kind answers for the area; the cmdlets state reports `feature_on: false`)."""
-    from netmon.infra.exchange import store as xstore
-
-    m, a = "feature_infra_mgmt_cmdlets_enabled", "feature_infra_applications_enabled"
-    try:
-        r = await admin.put("/api/settings", json={m: True})
-        assert r.status_code == 422 and r.json()["error"]["code"] == "feature_dependency"
-        assert r.json()["error"]["details"] == [
-            {"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}
-        ]
-        assert (await admin.get("/api/settings")).json()[m] is False
-        r = await admin.put("/api/settings", json={m: True, a: False})
-        assert r.status_code == 422
-        r = await admin.put("/api/settings", json={m: True, a: True})
-        assert r.status_code == 200, r.text
-        assert xstore.toggles_on(rt)
-        r = await admin.put("/api/settings", json={a: False})  # the other direction: allowed
-        assert r.status_code == 200 and r.json()[m] is True, r.text
-        assert not xstore.toggles_on(rt)  # inactive: no PSRP job, sensors unknown
-        d = await make_device(admin, name="dep-psrp")
-        r = await admin.put(
-            f"/api/devices/{d['id']}/node-credentials/psrp", json={"credentials": BASE_PSRP}
-        )
-        assert r.status_code == 409  # every area OFF: the area list names applications
-        assert {"feature": "infra_applications"} in r.json()["error"]["details"]
-    finally:
-        await admin.put("/api/settings", json={m: False, a: False})
+        await admin.put("/api/settings", json={**back, "infra_encrypted_transport_only": True})

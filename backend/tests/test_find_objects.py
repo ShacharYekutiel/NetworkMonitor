@@ -9,6 +9,7 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from sqlalchemy import text
 
 from netmon.runtime import Runtime
@@ -112,11 +113,13 @@ def _features(rt: Runtime, **on: bool) -> None:
 
 
 async def test_off_is_409_and_nothing_read(rt: Runtime, viewer: httpx.AsyncClient) -> None:
+    """No infrastructure in use and `aws_inventory` OFF ([1.11 stage D]: no area toggle):
+    `409` naming `aws_inventory`; the Find page searches MAC / IP as before."""
     _features(rt)
     r = await viewer.get(URL, params={"q": "web"})
     assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
     feats = {d["feature"] for d in r.json()["error"]["details"]}
-    assert "aws_inventory" in feats and "infra_virtualization" in feats
+    assert feats == {"aws_inventory"}
 
 
 async def test_ip_finds_every_kind(
@@ -154,18 +157,24 @@ async def test_ip_finds_every_kind(
 
 
 async def test_name_and_each_part_under_its_feature(
-    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+    rt: Runtime,
+    admin: httpx.AsyncClient,
+    viewer: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from netmon.infra.bindings import service as svc
+
     await _vsphere(rt, admin)
     await _aws(rt)
     try:
-        _features(rt, aws_inventory=True)  # vCenter OFF: no vsphere part
+        _features(rt, aws_inventory=True)  # [1.11 stage D] the vsphere part is always there
         r = await viewer.get(URL, params={"q": "WEB"})
         assert r.status_code == 200, r.text
         p = r.json()["parts"]
-        assert "vsphere" not in p
+        assert [o["name"] for o in p["vsphere"]["items"]] == ["web-1"]
         assert [(c["type"], c["name"]) for c in p["cloud"]["items"]] == [("instance", "web-1")]
-        _features(rt, infra_virtualization=True)  # AWS OFF: no cloud part
+        _features(rt)  # AWS OFF, infrastructure in use: no cloud part
+        monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
         p = (await viewer.get(URL, params={"q": "web"})).json()["parts"]
         assert "cloud" not in p
         # VMs and hosts only (the datastore "web-ds" is not searched), removed ones never
@@ -188,12 +197,10 @@ async def test_windows_server_mark(
         )
         await s.commit()
     try:
-        _features(rt, infra_servers=True)
+        # [1.11 stage D] no infra_servers toggle: the mark is always read
+        _features(rt, aws_inventory=True)
         items = (await viewer.get(URL, params={"q": "win01"})).json()["parts"]["devices"]["items"]
         assert items[0]["windows_server"] is True and "2022" in items[0]["os"]
-        _features(rt, aws_inventory=True)  # servers OFF: the device, without the mark
-        items = (await viewer.get(URL, params={"q": "win01"})).json()["parts"]["devices"]["items"]
-        assert items[0]["windows_server"] is False and items[0]["os"] is None
     finally:
         _features(rt)
 

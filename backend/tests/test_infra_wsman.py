@@ -635,7 +635,7 @@ OPEN = auth_mod.Policy(https_only=False, ntlm_allowed=True)
         ({}, STRICT, "auth", "no_credentials", "No WinRM credentials"),
         ({"auth": "basic"}, STRICT, "auth", "no_credentials", "No WinRM credentials"),
         ({"auth": "basic", "username": "u", "password": "p", "transport": "http"}, STRICT, "connect", "protocol",
-         "WinRM over HTTP is turned off (setting infra_winrm_https_only)"),
+         "WinRM over HTTP is turned off (setting infra_encrypted_transport_only)"),
         ({"auth": "basic", "username": "u", "password": "p", "transport": "http"}, OPEN, "connect", "protocol",
          "basic authentication needs HTTPS"),
         ({"auth": "certificate", "client_cert_pem": "x", "client_key_pem": "y", "transport": "http"}, OPEN, "connect",

@@ -305,6 +305,26 @@ async def _confirm(
     return r.json()
 
 
+class _Card:
+    """[1.11 stage D] owner H1: the organisation card route is removed; the tests read what it
+    answered (`store.one`, still the answer of `PUT …/server-order`) directly."""
+
+    status_code = 200
+
+    def __init__(self, body: dict[str, Any]) -> None:
+        self._body, self.text = body, json.dumps(body, default=str)
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+async def _card(rt: Any, binding_id: int) -> _Card:
+    from netmon.infra.exchange import store as xs
+
+    async with rt.sessionmaker() as s:
+        return _Card(await xs.one(s, rt, binding_id))
+
+
 async def _psrp(rt: Any, org_device_id: int) -> tuple[list[int], bool]:
     from netmon.infra import credentials as cr
 
@@ -354,7 +374,7 @@ async def test_exchange_server_on_a_device_not_in_the_org_is_no_member(
     await tl._bind(rt, oid, "exchange_server")
     await _servers(rt, o["org"]["id"], "sm9", which=(2,))  # only the other server
     assert await _psrp(rt, oid) == ([], False)
-    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    r = await _card(rt, o["org"]["id"])
     assert oid not in [m["device_id"] for m in r.json()["members"]]
 
 
@@ -381,7 +401,7 @@ async def test_self_member_everywhere(rt: Any, infra: httpx.AsyncClient) -> None
         tl._queues_item(srv, {"delivery": 5, "submission": 1, "unreachable": 0, "poison": 1}),
         tl._certs_item(ep, {"smtp_25": 9}),
     ])  # fmt: skip
-    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    r = await _card(rt, o["org"]["id"])
     assert r.status_code == 200, r.text
     org = r.json()
     members = {m["device_id"]: m for m in org["members"]}
@@ -394,7 +414,7 @@ async def test_self_member_everywhere(rt: Any, infra: httpx.AsyncClient) -> None
     assert r.status_code == 200, r.text
     assert await _psrp(rt, oid) == ([other, oid], True)
     await _confirm(infra, o["org"]["id"], "sm1")  # again: no duplicate
-    r = await infra.get(f"/api/infra/exchange/{o['org']['id']}")
+    r = await _card(rt, o["org"]["id"])
     assert sorted(m["device_id"] for m in r.json()["members"]) == sorted([oid, other])
     # member notices: matched like any member (never "new"); its server gone → removed (a row
     # kept with present = false keeps it a member, as the relation keeps any member)
@@ -432,7 +452,7 @@ async def test_self_member_unbind_and_rebind(rt: Any, infra: httpx.AsyncClient) 
     await tl._x(rt, "INSERT INTO infra_exchange_orgs (binding_id, org_name) VALUES (:b, 'QA')",
                 b=org2["id"])  # fmt: skip
     await _servers(rt, org2["id"], "sm2")
-    r = await infra.get(f"/api/infra/exchange/{org2['id']}")
+    r = await _card(rt, org2["id"])
     ms = [m for m in r.json()["members"] if m["device_id"] == oid]
     assert len(ms) == 1 and ms[0]["self"] is True
     assert (await _psrp(rt, oid))[0].count(oid) == 1

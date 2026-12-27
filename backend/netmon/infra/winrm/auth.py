@@ -231,7 +231,7 @@ def plan(
         if policy.https_only:
             raise AuthRefused(
                 "connect", "protocol", "http_not_allowed",
-                "WinRM over HTTP is turned off (setting infra_winrm_https_only)",
+                "WinRM over HTTP is turned off (setting infra_encrypted_transport_only)",
             )  # fmt: skip
         if method in ("basic", "certificate"):
             raise AuthRefused(

@@ -168,8 +168,9 @@ async def close_all(session: Any, now: datetime) -> list[int]:
 
 
 async def after_settings_change(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> None:
-    """`PUT /api/settings` hook: the feature or the protection switched OFF → `close_all`."""
-    keys = ("feature_infra_virtualization_enabled", "infra_maintenance_follows_host")
+    """`PUT /api/settings` hook: the protection switched OFF → `close_all` ([1.11 stage D] the
+    `infra_virtualization` toggle is removed)."""
+    keys = ("infra_maintenance_follows_host",)
     turned_off = any(bool(before.get(k, False)) and not bool(after.get(k, False)) for k in keys)
     if not turned_off:
         return

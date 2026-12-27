@@ -152,17 +152,3 @@ async def test_event_log_rows_and_fields_in_one_insert(rt: Any, servers: httpx.A
     summary = [g for g in got if "more events" in g.message]
     assert len(summary) == 1 and (summary[0].channel, summary[0].level) == ("System", "info")
     assert all(g.event_id is not None for g in got)
-
-
-@requires_db
-async def test_nothing_while_servers_off(rt: Any, servers: httpx.AsyncClient) -> None:
-    ids = await _bind(rt, servers)
-    rt.features.values["infra_servers"] = False
-    await _feed(rt, ids, [_ev(0)], 1000)
-    assert await _rows(rt, ids["device"]) == []
-    async with rt.sessionmaker() as s:
-        n = (await s.execute(text("SELECT count(*) FROM infra_query_cursors"))).scalar_one()
-    assert n == 0  # the cursor never advanced while OFF
-    rt.features.values["infra_servers"] = True
-    await _feed(rt, ids, [_ev(0)], 1000)
-    assert len(await _rows(rt, ids["device"])) == 1

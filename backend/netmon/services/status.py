@@ -316,10 +316,7 @@ async def load_inventory(session: AsyncSession) -> Inventory:
 
 # [infra-S1] the feature as stored (the API toggle writes the row before it applies it); used
 # where the inventory is loaded without the runtime
-INFRA_VIRT_ON_SQL = (
-    "EXISTS (SELECT 1 FROM settings WHERE key = 'feature_infra_virtualization_enabled' "
-    "AND value = 'true'::jsonb)"
-)
+INFRA_VIRT_ON_SQL = "TRUE"  # [1.11 stage D] the area toggle is removed: always available
 # a host device's binding availability sensor (schema-2 `sensors[].availability: true`): the
 # enabled binding sensor whose snapshot definition is marked, lowest (sort_order, id) first
 AVAILABILITY_SQL = """

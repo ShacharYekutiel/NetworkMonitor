@@ -719,25 +719,6 @@ async def test_api_instances_monitor_and_patch(
 
 
 @requires_db
-async def test_set_endpoints_off(
-    rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
-) -> None:
-    b = await _bind(admin)
-    await _feed(rt, coll, b, _rows(1), T0)
-    sid = (await _sets(admin, b))["svc"]["id"]
-    rt.features.values["infra_servers"] = False
-    for method, path in (
-        ("GET", f"/api/bindings/{b['id']}/sets"),
-        ("POST", f"/api/bindings/{b['id']}/sync"),
-        ("PATCH", f"/api/infra/sets/{sid}"),
-        ("GET", f"/api/infra/sets/{sid}/instances"),
-    ):
-        r = await admin.request(method, path, json={} if method != "GET" else None)
-        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled", path
-    assert (await admin.get("/api/infra/sets/999999/instances")).status_code == 409
-
-
-@requires_db
 async def test_infra_instances_frame_debounced(
     rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
 ) -> None:

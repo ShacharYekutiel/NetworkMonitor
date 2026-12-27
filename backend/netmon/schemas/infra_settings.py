@@ -70,19 +70,16 @@ def _limit(key: str) -> Any:
 class InfraSettingsPut(BaseModel):
     feature_dashboards_enabled: bool | None = None
     feature_user_teams_enabled: bool | None = None  # [teams-T] (not the legacy 2b-3 key)
-    # [infra-F0] the area toggles (written by the feature loop) and the boolean settings
-    feature_infra_servers_enabled: bool | None = None
-    feature_infra_virtualization_enabled: bool | None = None
-    feature_infra_storage_enabled: bool | None = None
-    feature_infra_hardware_enabled: bool | None = None
-    feature_infra_applications_enabled: bool | None = None
-    feature_infra_mgmt_cmdlets_enabled: bool | None = None  # [infra-S6] option B
+    # [infra-F0] the boolean settings ([1.11 stage D] the area toggles are removed)
     feature_aws_inventory_enabled: bool | None = None  # [1.10] AWS inventory
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)
     infra_auth_backoff_enabled: bool | None = Field(default=None, strict=True)
     infra_unknown_on_collection_failure: bool | None = Field(default=None, strict=True)
+    # [1.11 stage D] the two merged protections (the 7 old keys are no longer fields: ignored)
+    infra_block_excess_privileges: bool | None = Field(default=None, strict=True)
+    infra_encrypted_transport_only: bool | None = Field(default=None, strict=True)
     infra_auth_backoff_failures: int | None = _limit("infra_auth_backoff_failures")
     infra_auth_backoff_initial_s: int | None = _limit("infra_auth_backoff_initial_s")
     infra_auth_backoff_max_s: int | None = _limit("infra_auth_backoff_max_s")
@@ -123,7 +120,6 @@ class InfraSettingsPut(BaseModel):
     teams_ldap_max_groups_per_login: int | None = _limit("teams_ldap_max_groups_per_login")
     # [infra-S1] data-model § [infra-S1] Settings keys (protections, then limits)
     infra_maintenance_follows_host: bool | None = Field(default=None, strict=True)
-    infra_vsphere_block_excess_privileges: bool | None = Field(default=None, strict=True)
     infra_collect_threads_vsphere: int | None = _limit("infra_collect_threads_vsphere")
     infra_vsphere_update_interval_s: int | None = _limit("infra_vsphere_update_interval_s")
     infra_vsphere_resync_interval_s: int | None = _limit("infra_vsphere_resync_interval_s")
@@ -150,7 +146,6 @@ class InfraSettingsPut(BaseModel):
     infra_forecast_min_r2_pct: int | None = _limit("infra_forecast_min_r2_pct")
     infra_forecast_max_days: int | None = _limit("infra_forecast_max_days")
     # [infra-S2] data-model § [infra-S2] Settings keys
-    infra_storage_block_excess_privileges: bool | None = Field(default=None, strict=True)
     infra_storage_privilege_check_interval_s: int | None = _limit(
         "infra_storage_privilege_check_interval_s"
     )
@@ -159,9 +154,7 @@ class InfraSettingsPut(BaseModel):
     infra_rest_cursor_lookback_s: int | None = _limit("infra_rest_cursor_lookback_s")
     infra_vendor_events_max_per_poll: int | None = _limit("infra_vendor_events_max_per_poll")
     # [infra-S3] data-model § [infra-S3] Settings keys
-    infra_winrm_https_only: bool | None = Field(default=None, strict=True)
     infra_ntlm_allowed: bool | None = Field(default=None, strict=True)
-    infra_winrm_block_excess_privileges: bool | None = Field(default=None, strict=True)
     infra_collect_threads_winrm: int | None = _limit("infra_collect_threads_winrm")
     infra_winrm_max_envelope_bytes: int | None = _limit("infra_winrm_max_envelope_bytes")
     infra_winrm_max_elements: int | None = _limit("infra_winrm_max_elements")
@@ -175,7 +168,6 @@ class InfraSettingsPut(BaseModel):
     infra_param_list_max_items: int | None = _limit("infra_param_list_max_items")  # [infra-S3]
     infra_cluster_node_retry_s: int | None = _limit("infra_cluster_node_retry_s")  # [infra-S4]
     # [infra-S5] architecture § IT.10.11 (owner items 19-22 as settings)
-    infra_sql_block_excess_privileges: bool | None = Field(default=None, strict=True)
     infra_sql_ag_device_auto: bool | None = Field(default=None, strict=True)
     infra_sql_statement_timeout_s: int | None = _limit("infra_sql_statement_timeout_s")
     infra_sql_lock_timeout_ms: int | None = _limit("infra_sql_lock_timeout_ms")
@@ -197,8 +189,6 @@ class InfraSettingsPut(BaseModel):
         default=None, max_length=SQL_PRIVILEGE_SKIP_MAX
     )
     # [infra-S6] architecture § IT.11.13 (owner items 24-28 as settings)
-    infra_mgmt_cmdlets_block_excess: bool | None = Field(default=None, strict=True)
-    infra_exchange_psrp_https_only: bool | None = Field(default=None, strict=True)
     infra_ldap_page_size: int | None = _limit("infra_ldap_page_size")
     infra_ldap_timeout_s: int | None = _limit("infra_ldap_timeout_s")
     infra_probe_timeout_s: int | None = _limit("infra_probe_timeout_s")
@@ -329,7 +319,6 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
 
     await _check_lag_pair(body, fields, session)
     await _check_sql_backup_pairs(body, fields, session)  # [infra-S5]
-    await _check_mgmt_cmdlets_dependency(body, fields, session)  # [infra-S6]
     await _check_exchange_pairs(body, fields, session)  # [infra-S6]
     await _check_sharepoint_pairs(body, fields, session)  # [infra-S7]
     for key in (
@@ -367,35 +356,6 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     for key in SP_OTHER:  # [infra-S7] the pool name list and the status choice (item 36)
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
-
-
-async def _check_mgmt_cmdlets_dependency(
-    body: Any, fields: set[str], session: AsyncSession
-) -> None:
-    """[infra-S6] `infra_mgmt_cmdlets` (option B) needs `infra_applications`: turning it ON
-    while the area is (or turns) OFF → `422 feature_dependency`, nothing applied. Turning the
-    area OFF while the cmdlets toggle is ON is allowed: option B is then inactive (no PSRP
-    connection; its sensors unknown "Management cmdlets are off")."""
-    from netmon.api.errors import ApiError
-    from netmon.services import settings as settings_svc
-
-    def wanted(key: str) -> bool | None:
-        v = getattr(body, key, None) if key in fields else None
-        return None if v is None else bool(v)
-
-    mgmt_key, area_key = "feature_infra_mgmt_cmdlets_enabled", "feature_infra_applications_enabled"
-    if wanted(mgmt_key) is not True:
-        return
-    area = wanted(area_key)
-    if area is None:
-        area = bool(await settings_svc.get(session, area_key))
-    if not area:
-        raise ApiError(
-            422,
-            "feature_dependency",
-            "Turn on Applications before the management cmdlets",
-            [{"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}],
-        )
 
 
 async def _check_exchange_pairs(body: Any, fields: set[str], session: AsyncSession) -> None:

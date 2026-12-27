@@ -194,21 +194,14 @@ async def test_paging_with_ties_and_foreign_cursors(
     assert [i["id"] for i in junk["items"]] == [i["id"] for i in page1["items"]]
 
 
-async def test_feature_off_listed_and_every_area_off(
+async def test_listed_without_area_toggles_and_kiosk_refused(
     rt: Any, admin: httpx.AsyncClient, app: Any, list_template: None, on: None
 ) -> None:
     b = await _bind(admin, "fx", "10.2.0.1")
-    # the template's feature OFF while another area is ON: listed, feature_on false
-    rt.features.values.pop("infra_servers", None)
-    rt.features.values["infra_storage"] = True
+    # [1.11 stage D] no area toggle: always listed, `feature_on` always true
     body = await _list(admin)
-    assert [(i["id"], i["feature_on"]) for i in body["items"]] == [(b["id"], False)]
-    # every area OFF: 409 feature_disabled
-    rt.features.values.pop("infra_storage", None)
-    r = await admin.get("/api/bindings")
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    assert [(i["id"], i["feature_on"]) for i in body["items"]] == [(b["id"], True)]
     # a kiosk screen's credential is refused as on GET /api/devices/{id}/bindings
-    rt.features.values["infra_servers"] = True
     rt.features.values["noc"] = True  # kiosk screens are a NOC feature
     try:
         screen = await make_screen(admin)

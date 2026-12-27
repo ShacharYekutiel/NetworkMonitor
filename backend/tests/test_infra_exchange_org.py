@@ -197,6 +197,15 @@ async def _org(rt: Any, infra: httpx.AsyncClient, name: str) -> dict[str, Any]:
     return {"org": org, "ex1": ex1, "binding": int(bid), "name": name}
 
 
+async def _card(rt: Any, binding_id: int) -> dict[str, Any]:
+    """[1.11 stage D] owner H1: the organisation card route is removed; what it answered
+    (`store.one`, still the answer of `PUT …/server-order`) is read directly."""
+    from netmon.infra.exchange import store as xs
+
+    async with rt.sessionmaker() as s:
+        return await xs.one(s, rt, binding_id)
+
+
 # ---------------------------------------------------------------- members
 @requires_db
 async def test_members_preview_and_confirm(
@@ -256,7 +265,7 @@ async def test_members_preview_and_confirm(
         )
     assert len(rel) == 2 and o["ex1"]["id"] in rel and len(created) == 1
     assert set(kinds) == {"server"}
-    org = (await infra.get(f"/api/infra/exchange/{o['binding']}")).json()
+    org = await _card(rt, o["binding"])
     assert {m["name"] for m in org["members"]} == {o["ex1"]["name"], "EX2-m1"}
     rows = (await infra.get("/api/audit", params={"page_size": 50})).json()
     assert "infra_exchange.members" in {i["action"] for i in rows["items"]}
@@ -374,48 +383,43 @@ async def test_members_create_unknown_group_is_422(
 
 
 @requires_db
-async def test_gates_and_not_exchange(rt: Any, admin: httpx.AsyncClient) -> None:
+async def test_card_routes_gone_and_not_exchange(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] owner H1: the organisation list / card and the opt-in are removed (404);
+    the members preview stays, with no area toggle, and refuses another template's binding."""
     d = await make_device(admin, name="gate-x")
     for method, path in (("GET", "/api/infra/exchange"), ("GET", "/api/infra/exchange/1"),
-                         ("GET", "/api/infra/exchange/1/members/preview"),
                          ("PUT", "/api/infra/exchange/1/cmdlets")):  # fmt: skip
         r = await admin.request(method, path, json={} if method == "PUT" else None)
-        assert r.status_code == 409, (path, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_applications"}]
-    rt.features.values["infra_applications"] = True
-    try:
-        async with rt.sessionmaker() as s:
-            bid = (
-                await s.execute(
-                    text(
-                        "INSERT INTO template_bindings (device_id, template_id, "
-                        "template_version, template_source, resolved, resolved_digest) "
-                        "VALUES (:d, 'mssql_instance', 1, 'builtin', '{}', repeat('a', 64)) "
-                        "RETURNING id"
-                    ),
-                    {"d": d["id"]},
-                )
-            ).scalar_one()
-            await s.commit()
-        for path in (f"/api/infra/exchange/{bid}", f"/api/infra/exchange/{bid}/members/preview"):
-            r = await admin.get(path)
-            assert r.status_code == 422 and r.json()["error"]["code"] == "not_exchange_binding"
-        assert (await admin.get("/api/infra/exchange/999999")).status_code == 404
-        # cmdlets toggle OFF: enabling names it
-        r = await admin.put(f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": True})
-        assert r.status_code in (409, 422)
-    finally:
-        rt.features.values.pop("infra_applications", None)
+        assert r.status_code in (404, 405), (path, r.text)
+    async with rt.sessionmaker() as s:
+        bid = (
+            await s.execute(
+                text(
+                    "INSERT INTO template_bindings (device_id, template_id, "
+                    "template_version, template_source, resolved, resolved_digest) "
+                    "VALUES (:d, 'mssql_instance', 1, 'builtin', '{}', repeat('a', 64)) "
+                    "RETURNING id"
+                ),
+                {"d": d["id"]},
+            )
+        ).scalar_one()
+        await s.commit()
+    for path in (f"/api/infra/exchange/{bid}/members/preview",):
+        r = await admin.get(path)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "not_exchange_binding"
+    assert (await admin.get("/api/infra/exchange/999999/members/preview")).status_code == 404
 
 
 # ---------------------------------------------------------------- option B
 @requires_db
-async def test_cmdlets_opt_in_flow(
+async def test_cmdlets_privilege_flow(
     rt: Any, infra: httpx.AsyncClient, viewer: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """[1.11 stage D] the opt-in is replaced by the sensor's risk acceptance
+    (tests/test_fewer_toggles_api.py); the cmdlet account's privilege check / accept / withdraw
+    stay, with no area toggle."""
     o = await _org(rt, infra, "c1")
     bid = o["binding"]
-    url = f"/api/infra/exchange/{bid}/cmdlets"
     calls: list[Any] = []
     rep = {"state": "excess", "method": "exchange_rbac", "excess": [{"privilege": "Set-Mailbox"}],
            "digest": DIGEST, "notes": ["missing: Get-Queue"]}  # fmt: skip
@@ -425,16 +429,6 @@ async def test_cmdlets_opt_in_flow(
         return {"ok": True, "kind": "psrp", "privileges": dict(rep)}
 
     monkeypatch.setattr(conntest, "psrp_test", psrp_test)
-    rt.features.values["infra_mgmt_cmdlets"] = False
-    r = await infra.put(url, json={"enabled": True, "confirm": "enable_cmdlets"})
-    assert r.status_code == 409 and r.json()["error"]["details"] == [
-        {"feature": "infra_mgmt_cmdlets"}
-    ]
-    rt.features.values["infra_mgmt_cmdlets"] = True
-    r = await infra.put(url, json={"enabled": True})
-    assert r.status_code == 422 and r.json()["error"]["code"] == "confirm_required"
-    r = await infra.put(url, json={"enabled": True, "confirm": "enable_cmdlets"})
-    assert r.status_code == 422 and r.json()["error"]["code"] == "no_psrp_credential"
     r = await infra.put(
         f"/api/devices/{o['org']['id']}/node-credentials/psrp", json={"credentials": PSRP}
     )
@@ -449,18 +443,15 @@ async def test_cmdlets_opt_in_flow(
         )
         await s.commit()
     assert calls == []
-    r = await infra.put(url, json={"enabled": True, "confirm": "enable_cmdlets"})
+    r = await infra.post(f"/api/infra/exchange/{bid}/privileges/check")
     assert r.status_code == 200, r.text
     c = r.json()
-    assert c["opt_in"] is True and c["feature_on"] is True and c["credential"] is True
+    assert c["credential"] is True
     assert c["privileges"]["state"] == "excess" and c["privileges"]["blocking"] is True
     assert c["privileges"]["excess"] == [{"privilege": "Set-Mailbox"}]
     assert c["privileges"]["notes"] == ["missing: Get-Queue"]
-    assert c["serving_server"] == {"device_id": o["ex1"]["id"], "name": o["ex1"]["name"]}
     assert [x["device_id"] for x in calls] == [o["ex1"]["id"]]  # the member only (NL-1)
-    # viewers read without the excess list
-    vo = (await viewer.get(f"/api/infra/exchange/{bid}")).json()
-    assert vo["cmdlets"]["privileges"]["excess"] == []
+    assert (await viewer.post(f"/api/infra/exchange/{bid}/privileges/check")).status_code == 403
     # accept: the digest shown
     acc = f"/api/infra/exchange/{bid}/privileges/accept"
     r = await infra.post(acc, json={"digest": "f" * 64, "confirm": "accept_risk"})
@@ -470,24 +461,20 @@ async def test_cmdlets_opt_in_flow(
     assert r.json()["privileges"]["blocking"] is False
     r = await infra.delete(acc)
     assert r.status_code == 200 and r.json()["risk"]["accepted"] is False
-    # off: no confirm needed, stops at once
-    r = await infra.put(url, json={"enabled": False})
-    assert r.status_code == 200 and r.json()["opt_in"] is False
-    assert r.json()["serving_server"] is None
     rows = (await infra.get("/api/audit", params={"page_size": 100})).json()
     actions = {i["action"] for i in rows["items"]}
-    assert {"infra_exchange.cmdlets_on", "infra_exchange.cmdlets_off",
-            "infra_exchange.risk_accept", "infra_exchange.risk_withdraw"} <= actions  # fmt: skip
+    assert {"infra_exchange.risk_accept", "infra_exchange.risk_withdraw"} <= actions
     # NL-3: no secret anywhere we answered or audited
-    blob = json.dumps([rows, c, vo, (await infra.get("/api/infra/exchange")).json()])
+    blob = json.dumps([rows, c])
     assert PW not in blob and "svc@CORP.EXAMPLE" not in blob
 
 
 @requires_db
 async def test_runtime_option_b_gate_and_members(rt: Any, infra: httpx.AsyncClient) -> None:
-    """The runtime plans PSRP only for opted-in organisations with both toggles ON; the job's
-    members come in server order without those inside their retry pause; failures are stored
-    for display and start the pause."""
+    """The runtime plans PSRP only where the risk is accepted on the organisation device's
+    PowerShell collection sensor ([1.11 stage D]: no toggle, no opt-in); the job's members come
+    in server order without those inside their retry pause; failures are stored for display
+    and start the pause."""
     from netmon.infra.collector import runtime as rmod
 
     o = await _org(rt, infra, "r1")
@@ -507,19 +494,35 @@ async def test_runtime_option_b_gate_and_members(rt: Any, infra: httpx.AsyncClie
             {"o": json.dumps([ex2["id"], o["ex1"]["id"]]), "b": o["binding"]},
         )  # fmt: skip
         await s.commit()
-        assert await rmod._cmdlets_bindings(s, rt) == set()  # opt-in OFF
+        assert await rmod._cmdlets_bindings(s, rt) == set()  # not accepted
+        # the 1.10 opt-in column alone does nothing any more
         await s.execute(
             text("UPDATE infra_exchange_orgs SET cmdlets_opt_in = true WHERE binding_id = :b"),
             {"b": o["binding"]},
         )
         await s.commit()
-        assert o["binding"] in await rmod._cmdlets_bindings(s, rt)
-        rt.features.values["infra_mgmt_cmdlets"] = False
-        assert await rmod._cmdlets_bindings(s, rt) == set()  # toggle OFF
-        rt.features.values["infra_mgmt_cmdlets"] = True
-        rt.features.values["infra_applications"] = False
-        assert await rmod._cmdlets_bindings(s, rt) == set()  # area OFF
-        rt.features.values["infra_applications"] = True
+        assert await rmod._cmdlets_bindings(s, rt) == set()
+        ps = (
+            await s.execute(
+                text(
+                    "INSERT INTO sensors (device_id, name, type, config, enabled, status, "
+                    "status_message, state, origin, interval_s) VALUES (:d, "
+                    "'PowerShell collection', 'win_query', CAST(:c AS jsonb), true, "
+                    "'unknown', '', '{}', 'auto', 60) RETURNING id"
+                ),
+                {"d": o["org"]["id"], "c": json.dumps(
+                    {"binding_id": None, "query": "collector.status", "source": "psrp"})},
+            )
+        ).scalar_one()  # fmt: skip
+        await s.execute(
+            text(
+                "INSERT INTO sensor_risk_acceptances (sensor_id, risk, origin) "
+                "VALUES (:s, 'mgmt_cmdlets', 'user')"
+            ),
+            {"s": ps},
+        )
+        await s.commit()
+        assert o["binding"] in await rmod._cmdlets_bindings(s, rt)  # accepted
     now = [1000.0]
     c = rmod.InfraCollector(rt, clock=lambda: now[0])
     try:
@@ -535,51 +538,8 @@ async def test_runtime_option_b_gate_and_members(rt: Any, infra: httpx.AsyncClie
         now[0] += 301
         servers = await c._psrp_servers(o["org"]["id"])  # noqa: SLF001
         assert [x["device_id"] for x in servers] == [ex2["id"], o["ex1"]["id"]]
-        org = (await infra.get(f"/api/infra/exchange/{o['binding']}")).json()
+        org = await _card(rt, o["binding"])
         assert org["cmdlets"]["server_failures"][0]["device_id"] == ex2["id"]
         assert org["cmdlets"]["server_failures"][0]["reason"] == "timeout"
     finally:
         await c.end()
-
-
-@requires_db
-async def test_cmdlets_inactive_round_trip(rt: Any, admin: httpx.AsyncClient) -> None:
-    """Network lead's condition on 58d6ccb: `infra_applications` OFF while the cmdlets stay
-    stored ON → `feature_state: "inactive"`, no PSRP planned, audit `inactive`; ON again →
-    audit `reactivated`, `"on"`, PSRP planned again for the opted-in organisation."""
-    from netmon.infra.collector import runtime as rmod
-    from netmon.infra.exchange import store as xstore
-
-    m, a = "feature_infra_mgmt_cmdlets_enabled", "feature_infra_applications_enabled"
-    await admin.put("/api/settings", json={"feature_audit_enabled": True})
-    try:
-        assert xstore.feature_state(rt) == "off"
-        r = await admin.put("/api/settings", json={a: True, m: True})
-        assert r.status_code == 200, r.text
-        o = await _org(rt, admin, "rt1")
-        async with rt.sessionmaker() as s:
-            await s.execute(
-                text("UPDATE infra_exchange_orgs SET cmdlets_opt_in = true WHERE binding_id = :b"),
-                {"b": o["binding"]},
-            )
-            await s.commit()
-        org = (await admin.get(f"/api/infra/exchange/{o['binding']}")).json()
-        assert org["cmdlets"]["feature_state"] == "on" and org["cmdlets"]["feature_on"] is True
-        async with rt.sessionmaker() as s:
-            assert o["binding"] in await rmod._cmdlets_bindings(s, rt)
-        assert (await admin.put("/api/settings", json={a: False})).status_code == 200
-        assert xstore.feature_state(rt) == "inactive"
-        async with rt.sessionmaker() as s:
-            assert await rmod._cmdlets_bindings(s, rt) == set()  # no cmdlet runs
-        assert (await admin.put("/api/settings", json={a: True})).status_code == 200
-        assert xstore.feature_state(rt) == "on"
-        async with rt.sessionmaker() as s:
-            assert o["binding"] in await rmod._cmdlets_bindings(s, rt)  # runs again
-        rows = (
-            await admin.get("/api/audit", params={"entity_type": "feature", "page_size": 50})
-        ).json()
-        mine = [i for i in rows["items"] if i.get("entity_name") == "infra_applications"]
-        blob = json.dumps(mine)
-        assert '"inactive"' in blob and '"reactivated"' in blob and "infra_mgmt_cmdlets" in blob
-    finally:
-        await admin.put("/api/settings", json={m: False, a: False})

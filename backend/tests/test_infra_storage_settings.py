@@ -19,7 +19,10 @@ LIMITS_CONTRACT = {  # key: (default, minimum, maximum)
     "infra_rest_cursor_lookback_s": (900, 60, 86_400),
     "infra_vendor_events_max_per_poll": (100, 0, 10_000),
 }
-FLAGS_CONTRACT = {"infra_storage_block_excess_privileges": True}
+# [1.11 stage D] infra_storage_block_excess_privileges is merged into
+# infra_block_excess_privileges (area `storage`; tests/test_fewer_toggles_api.py)
+FLAGS_CONTRACT: dict[str, bool] = {}
+MERGED = "infra_storage_block_excess_privileges"
 
 
 def test_registry_matches_the_contract() -> None:
@@ -27,14 +30,14 @@ def test_registry_matches_the_contract() -> None:
 
     assert s.STORAGE_LIMITS == LIMITS_CONTRACT
     assert s.STORAGE_FLAGS == FLAGS_CONTRACT
-    assert set(s.STORAGE_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT)
+    assert set(s.STORAGE_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | {MERGED}
     assert all(20 < len(r) <= 160 for r in s.STORAGE_REASONS.values())
     # the F0 / S1 registries are unchanged by S2
     for other in (s.INFRA_LIMITS, s.VSPHERE_LIMITS, s.INFRA_FLAGS, s.VSPHERE_FLAGS):
         assert not set(other) & (set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT))
     for k, (default, _lo, _hi) in LIMITS_CONTRACT.items():
         assert s.DEFAULTS[k] == default
-    assert s.DEFAULTS["infra_storage_block_excess_privileges"] is True
+    assert s.DEFAULTS[MERGED] is True  # read-only: the effective value of the merged key
 
 
 @requires_db
@@ -42,7 +45,7 @@ async def test_defaults(admin: httpx.AsyncClient) -> None:
     got = (await admin.get("/api/settings")).json()
     for key, (default, _lo, _hi) in LIMITS_CONTRACT.items():
         assert got[key] == default, key
-    assert got["infra_storage_block_excess_privileges"] is True
+    assert MERGED not in got and got["infra_block_excess_privileges"] is True
 
 
 @requires_db
@@ -65,7 +68,7 @@ async def test_limit_ranges(admin: httpx.AsyncClient, key: str) -> None:
 
 @requires_db
 async def test_protection_strict(admin: httpx.AsyncClient) -> None:
-    key = "infra_storage_block_excess_privileges"
+    key = "infra_block_excess_privileges"
     for bad in (1, 0, "true", "no"):
         r = await admin.put("/api/settings", json={key: bad})
         assert r.status_code == 422, (key, bad)

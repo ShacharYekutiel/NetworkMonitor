@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from netmon.api.deps import DB, RT, Viewer
-from netmon.infra.bindings.service import AREA_FEATURES, infra_on
+from netmon.infra.bindings.service import infra_used
 from netmon.services import connhealth
 from netmon.services.features import feature_error
 
@@ -19,6 +19,7 @@ router = APIRouter()
 
 @router.get("/api/connection-health")
 async def connection_health(_: Viewer, rt: RT, session: DB) -> dict[str, Any]:
-    if not (infra_on(rt) or rt.features.enabled("aws_inventory")):
-        raise feature_error(*AREA_FEATURES, "aws_inventory")
+    # [1.11 stage D] infrastructure in use (no area toggle any more) or aws_inventory ON
+    if not (rt.features.enabled("aws_inventory") or await infra_used(rt, session)):
+        raise feature_error("aws_inventory")
     return await connhealth.overview(rt, session)

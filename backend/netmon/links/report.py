@@ -42,6 +42,11 @@ def out(row: Any) -> dict[str, Any]:
         },
         # [1.11 stage B] migration 0051: devices whose kind could not be decided (unknown)
         "device_kinds": {"ambiguous": _part(rep.get("kind_ambiguous"))},
+        # [1.11 stage D] migration 0053: links / detached sensors paused because their area
+        # switch was removed (`kind` link | sensor), and the Exchange management cmdlets accepted
+        # on the PowerShell collection sensor where they ran in 1.10
+        "area_holds": _part(rep.get("area_holds")),
+        "cmdlets_accepted": _part(rep.get("cmdlets_accepted")),
     }
 
 

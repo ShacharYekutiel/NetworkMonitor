@@ -420,7 +420,7 @@ async def test_one_job_serves_many_sensors(
 
 
 @requires_db
-async def test_feature_off_and_paused_not_collected(
+async def test_paused_not_collected(
     rt: Any,
     admin: httpx.AsyncClient,
     syn_templates: None,
@@ -438,13 +438,10 @@ async def test_feature_off_and_paused_not_collected(
     assert coll.plan.units == {} and await _collect(coll, rt) == 0
     await admin.patch(f"/api/bindings/{b['id']}", json={"state": "active"})
     await _collect(coll, rt)
-    rt.features.values["infra_servers"] = False
-    await coll.idle()  # the bind's run_soon reload
+    # [1.11 stage D] no area toggle: an active link is never "Feature off" any more
+    await coll.idle()
     await coll.reload()
-    assert coll.plan.feature_off == {b["id"]: "infra_servers"} and coll.plan.units == {}
-    s = await _sensors(rt, d["id"])
-    assert s["First"]["status"] == "unknown"
-    assert s["First"]["status_message"] == "Feature off: infra_servers"
+    assert coll.plan.feature_off == {} and coll.plan.units
 
 
 @pytest.fixture(scope="module")
@@ -906,37 +903,6 @@ async def test_soon_requests_while_starting_are_deduplicated_and_bounded(
         assert due[a] == due[b] == due[d] == 1000.0
         assert 1000.0 < due[e] < 1060.0  # in the plan, spread within its first interval
         assert c._soon_pending == {}  # noqa: SLF001
-    finally:
-        await c.end()
-
-
-async def test_soon_requests_dropped_when_the_feature_goes_off(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    plan = _spread_plan(0)
-    c, gate, reloads = _starting_collector(plan)
-    gate.set()  # no wait: the collector is simply not running (start timed out, or not yet)
-    bid = _late_binding(7)
-    plan.units.update(_spread_plan(1, first_binding=bid).units)
-    c.run_binding_soon(bid)
-    assert c._soon_pending == {bid: True}  # noqa: SLF001
-    c.rt.on["infra_servers"] = False  # the last area OFF
-    with caplog.at_level(logging.INFO, "netmon.infra.collector"):
-        await c.feature_changed("infra_servers", False)
-        assert c._soon_pending == {}  # noqa: SLF001
-        assert "Dropped the immediate collection of 1 binding(s)" in caplog.text
-        assert f"[{bid}]" in caplog.text
-        c.run_binding_soon(bid)  # everything OFF: nothing to queue for (logged)
-    assert c._soon_pending == {}  # noqa: SLF001
-    assert "every infrastructure area is OFF" in caplog.text
-    # ON again: the binding gets the start's spread, not a stale "at once"
-    c.rt.on["infra_servers"] = True
-    n = len(reloads)
-    await c.feature_changed("infra_servers", True)
-    await c.idle()
-    try:
-        assert len(reloads) == n + 1  # the start's reload only
-        assert 1000.0 < _first_due(c)[bid] < 1060.0
     finally:
         await c.end()
 

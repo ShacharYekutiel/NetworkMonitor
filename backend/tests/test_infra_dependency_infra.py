@@ -139,16 +139,14 @@ async def _eff(admin: httpx.AsyncClient, did: int) -> Any:
 
 
 @requires_db
-async def test_api_validation_and_off(rt: Runtime, admin: httpx.AsyncClient) -> None:
+async def test_api_validation(rt: Runtime, admin: httpx.AsyncClient) -> None:
     d = await make_device(admin, name="vm-val")
     gid = await default_group_id(admin)
     body = {"dependency": {"mode": "infra"}}
+    # [1.11 stage D] no area toggle: `infra` is accepted on devices and groups
     for url in (f"/api/devices/{d['id']}", f"/api/groups/{gid}"):
         r = await admin.patch(url, json=body)
-        assert r.status_code == 409, r.text
-        err = r.json()["error"]
-        assert err["code"] == "feature_disabled"
-        assert err["details"] == [{"feature": "infra_virtualization"}]
+        assert r.status_code == 200, r.text
     await admin.put("/api/settings", json={"feature_infra_virtualization_enabled": True})
     try:
         r = await admin.patch(
@@ -252,12 +250,7 @@ async def test_vm_follows_its_host(rt: Runtime, virt: httpx.AsyncClient, clock: 
     async with rt.sessionmaker() as sess:
         inv = await load_inventory(sess)
     assert inv.runs_on[vm["id"]] == h2["id"] and inv.availability[h2["id"]] == ids["state"]
-    # feature OFF: infra resolves as none (no suppression from stale data)
-    await admin.put("/api/settings", json={"feature_infra_virtualization_enabled": False})
-    assert await _eff(admin, vm["id"]) is None
-    async with rt.sessionmaker() as sess:
-        assert (await load_inventory(sess)).runs_on == {}
-    await admin.put("/api/settings", json={"feature_infra_virtualization_enabled": True})
+    # ([1.11 stage D] no area toggle that could turn the relation off any more)
 
 
 @requires_db

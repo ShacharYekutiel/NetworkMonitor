@@ -145,11 +145,3 @@ async def test_only_ok_untruncated_advances_and_restart(
     assert await _stored(rt, bid) is None
     await _feed(rt, d["id"], _r(bid, cursor={"value": "t5"}))  # a late result: no row, no error
     assert await _stored(rt, bid) is None
-
-
-@requires_db
-async def test_nothing_stored_while_off(rt: Any, admin: httpx.AsyncClient) -> None:
-    d = await make_device(admin, name="nas2")
-    bid = await _binding(rt, d["id"])
-    await _feed(rt, d["id"], _r(bid, cursor={"value": "t1"}))
-    assert await _stored(rt, bid) is None

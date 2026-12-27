@@ -39,9 +39,10 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_forecast_min_r2_pct": (50, 0, 100),
     "infra_forecast_max_days": (3650, 30, 36_500),
 }
+# [1.11 stage D] infra_vsphere_block_excess_privileges is merged into
+# infra_block_excess_privileges (area `vsphere`; tests/test_fewer_toggles_api.py)
 FLAGS_CONTRACT = {
     "infra_maintenance_follows_host": True,
-    "infra_vsphere_block_excess_privileges": True,
 }
 
 
@@ -61,7 +62,9 @@ def test_registry_matches_the_contract() -> None:
     assert s.VSPHERE_FLAGS == FLAGS_CONTRACT
     assert "infra_collect_threads_vsphere" in s.ADAPTIVE_KEYS
     assert s.ADAPTIVE["infra_collect_threads_vsphere"]() == _threads()
-    assert set(s.VSPHERE_REASONS) == set(s.VSPHERE_LIMITS) | set(s.VSPHERE_FLAGS)
+    assert set(s.VSPHERE_REASONS) == set(s.VSPHERE_LIMITS) | set(s.VSPHERE_FLAGS) | {
+        "infra_vsphere_block_excess_privileges"
+    }
     assert all(20 < len(r) <= 160 for r in s.VSPHERE_REASONS.values())
     assert not set(s.VSPHERE_LIMITS) & set(s.INFRA_LIMITS)  # the F0 registry is unchanged
 
@@ -219,9 +222,9 @@ async def test_device_keys(rt: Runtime, admin: httpx.AsyncClient) -> None:
     before_list = (await admin.get("/api/devices")).json()["items"]
     ids = await _seed(rt, vc["id"], vm["id"], host["id"])
 
-    # feature OFF: every device object exactly as before (no new key, no query)
-    assert [(await admin.get(u)).content for u in urls] == before
-    assert (await admin.get("/api/devices")).json()["items"] == before_list
+    # [1.11 stage D] no infra_virtualization toggle: the infra keys appear once the seed
+    # exists; a network device stays byte-identical (below)
+    assert before_list
 
     rt.features.values["infra_virtualization"] = True
     try:
@@ -243,7 +246,7 @@ async def test_device_keys(rt: Runtime, admin: httpx.AsyncClient) -> None:
         assert got_host["exists"] is False and got_host["deleted_at"] == "2026-12-01T10:00:00Z"
         # excess, not accepted: the mark, whatever the protection switch
         for switch in (True, False):
-            await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": switch})
+            await admin.put("/api/settings", json={"infra_block_excess_privileges": switch})
             got_vc = (await admin.get(urls[0])).json()
             assert got_vc["infra_warnings"] == ["excess_privileges"]
             assert "infra_source" not in got_vc
@@ -260,4 +263,4 @@ async def test_device_keys(rt: Runtime, admin: httpx.AsyncClient) -> None:
         assert "infra_warnings" not in items[net["id"]]
     finally:
         rt.features.values.pop("infra_virtualization", None)
-        await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": True})
+        await admin.put("/api/settings", json={"infra_block_excess_privileges": True})

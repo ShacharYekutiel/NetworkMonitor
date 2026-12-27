@@ -389,23 +389,19 @@ def caps_stub(monkeypatch: pytest.MonkeyPatch) -> Any:
 async def test_kinds_db_service_identity(
     rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, caps_stub: Any
 ) -> None:
-    """`capabilities.db_service_identity` (same shape and condition as winrm's) while
-    `infra_applications` is ON; absent while it is OFF."""
+    """`capabilities.db_service_identity` (same shape and condition as winrm's); [1.11 stage D]
+    no area toggle: always there, with `winrm_service_identity` beside it."""
     from netmon.infra.servers import capabilities as caps
 
-    rt.features.values["infra_storage"] = True  # some infra area ON, applications OFF
     try:
         caps_stub(ident=caps.Identity("CORP\\netmon$", "S-1-5-21-9", True))
-        r = await admin.get("/api/infra/kinds")
-        assert r.status_code == 200 and "db_service_identity" not in r.json()["capabilities"]
-        rt.features.values["infra_applications"] = True
         body = (await admin.get("/api/infra/kinds")).json()
         assert body["capabilities"]["db_service_identity"] == {
             "available": True,
             "reason": None,
             "identity": "CORP\\netmon$",
         }
-        assert "winrm_service_identity" not in body["capabilities"]  # servers OFF
+        assert "winrm_service_identity" in body["capabilities"]
         item = next(i for i in body["items"] if i["kind"] == "sql_query")
         assert (item["source"], item["safety_class"], item["user_authorable"]) == (
             "db", "R2", "switch",

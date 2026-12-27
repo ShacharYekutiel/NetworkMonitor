@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 
 from netmon.infra.sharepoint import farm as spfarm
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 from tests.test_infra_sharepoint_farm import F1, SE_NEW, _binding, _server
 
@@ -86,7 +87,7 @@ async def test_dry_run_and_apply(rt: Any, apps: httpx.AsyncClient) -> None:
     assert r.status_code == 409 and r.json()["error"]["code"] == "sharepoint_farm_bound"
     assert r.json()["error"]["details"] == [{"device_id": farm["id"]}]
     # the card answers for it
-    f = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
+    f = (await h1.get(rt, f"/api/infra/sharepoint/{bid}")).json()
     assert f["farm_id"] == F1 and f["members"] == []
 
 
@@ -137,6 +138,6 @@ async def test_sql_instances_binding_list(rt: Any, apps: httpx.AsyncClient) -> N
     r = await apps.patch(f"/api/bindings/{bid}", json={"params": {"sql_instances": [999_999]}})
     assert r.status_code == 422
     assert r.json()["error"]["details"][0]["loc"] == ["body", "params", "sql_instances", 0]
-    f = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
+    f = (await h1.get(rt, f"/api/infra/sharepoint/{bid}")).json()
     assert f["farm_id"] is None  # unreadable seed: membership by hand
     assert f["sql_instances"] == [{"binding_id": good, "label": "sql-bf4", "missing": False}]

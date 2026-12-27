@@ -64,19 +64,20 @@ async def test_device_infra_kind_audited(rt: Any, admin: httpx.AsyncClient) -> N
     assert rows and "infra_kind" in rows[0]["changes"]
 
 
-async def test_sensor_types_list(rt: Any, admin: httpx.AsyncClient) -> None:
+async def test_sensor_types_list(
+    rt: Any, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra.bindings import service as svc
+
     items = (await admin.get("/api/sensor-types")).json()["items"]
-    # every infrastructure area OFF: exactly today's list
+    # no infrastructure in use ([1.11 stage D]: no area toggle): exactly today's list
     assert [i["type"] for i in items] == [
         t for t in SENSOR_TYPES_ORDER if t not in BINDING_ONLY_SOURCES and t not in FEATURE_TYPES
     ]
     assert all("binding_only" not in i and "source" not in i for i in items)
-    # an infrastructure area ON lists them with the flag (the add-sensor UI hides them)
-    rt.features.values["infra_servers"] = True
-    try:
-        items = (await admin.get("/api/sensor-types")).json()["items"]
-    finally:
-        rt.features.values.pop("infra_servers", None)
+    # infrastructure in use lists them with the flag (the add-sensor UI hides them)
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
+    items = (await admin.get("/api/sensor-types")).json()["items"]
     by = {i["type"]: i for i in items}
     # [1.10] a feature-owned type stays hidden while its own feature is OFF
     assert [i["type"] for i in items] == [t for t in SENSOR_TYPES_ORDER if t not in FEATURE_TYPES]

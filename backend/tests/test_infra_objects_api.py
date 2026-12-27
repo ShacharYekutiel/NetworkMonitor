@@ -214,12 +214,10 @@ def _names(page: dict[str, Any]) -> list[str]:
     return [o["name"] for o in page["items"]]
 
 
-async def test_feature_off_and_validation(rt: Runtime, admin: httpx.AsyncClient) -> None:
-    r = await admin.get("/api/infra/objects")
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-    assert r.json()["error"]["details"] == [{"feature": "infra_virtualization"}]
-    r = await admin.get("/api/infra/objects/1")
-    assert r.status_code == 409
+async def test_validation_without_area_toggle(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    # [1.11 stage D] no area toggle: the routes answer with no feature ON
+    assert (await admin.get("/api/infra/objects")).status_code == 200
+    assert (await admin.get("/api/infra/objects/999999")).status_code == 404
     rt.features.values["infra_virtualization"] = True
     try:
         for params, loc in (

@@ -500,7 +500,8 @@ async def _collecting(c: asyncpg.Connection) -> dict[str, Any]:
 @pytest.mark.parametrize("db", MODES, indirect=True)
 async def test_nothing_starts_or_stops(db: tuple[str, Any, str], tmp_path: Path) -> None:
     """Paused, "Feature off" and disabled sensors stay so; running ones keep running — after
-    the migration and after the upgraded install started (template reload included)."""
+    the migration and after the upgraded install started (template reload included; the start
+    runs 0053 too: [1.11 stage D] what did not collect is held, see below)."""
     url, engine, mode = db
     rev, _before = await _to_before(engine, mode)
     c = await asyncpg.connect(_plain(url))
@@ -527,7 +528,26 @@ async def test_nothing_starts_or_stops(db: tuple[str, Any, str], tmp_path: Path)
                 "states": {k: (e, st == "paused", msg) for k, (e, st, msg) in x["states"].items()},
             }
 
-        assert run_state(got) == run_state(before)
+        # [1.11 stage D] 0053: the detached sensor did not collect in 1.10 (no area ON: the
+        # collector did not run); the area toggles are removed, so it is disabled and held
+        # (netmon.infra.holds) instead of starting. Nothing else changes.
+        want = run_state(before)
+        e, p, msg = want["states"]["detached"]
+        want["states"]["detached"] = (False, p, msg)
+        assert run_state(got) == want
+        held = {
+            (r[0], r[1])
+            for r in await c.fetch("SELECT kind, ref_id FROM upgrade_records ORDER BY 1, 2")
+        }
+        det = await c.fetchval("SELECT id FROM sensors WHERE name = 'detached'")
+        b_active = await c.fetchval(
+            "SELECT id FROM template_bindings WHERE instance_key = 'b_active'"
+        )
+        assert held == {("sensor", det), ("binding", b_active)}, held
+        assert (
+            await c.fetchval("SELECT state FROM template_bindings WHERE id = $1", b_active)
+            == "paused"
+        )
         assert await c.fetchval("SELECT count(*) FROM sensor_channels WHERE follow") == 0
     finally:
         if runtime is not None:

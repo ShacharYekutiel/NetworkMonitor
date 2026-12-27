@@ -58,7 +58,7 @@ async def storage(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.Asyn
         yield admin
     finally:
         rt.features.values.pop("infra_storage", None)
-        await admin.put("/api/settings", json={"infra_storage_block_excess_privileges": True})
+        await admin.put("/api/settings", json={"infra_block_excess_privileges": True})
 
 
 async def _bind(rt: Any, admin: httpx.AsyncClient, name: str) -> dict[str, int]:
@@ -116,17 +116,17 @@ async def _audit(admin: httpx.AsyncClient) -> list[str]:
     return [r["action"] for r in rows]
 
 
-async def test_off_is_409_before_validation(rt: Any, admin: httpx.AsyncClient) -> None:
-    for method, path, body in (
-        ("GET", "/api/infra/storage", None),
-        ("GET", "/api/infra/storage/not-an-int", None),
-        ("POST", "/api/infra/storage/999999/privileges/check", None),
-        ("POST", "/api/infra/storage/x/privileges/accept", {"digest": "nope"}),
-        ("DELETE", "/api/infra/storage/999999/privileges/accept", None),
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] no area toggle: the routes reach their own validation."""
+    for method, path, body, code in (
+        ("GET", "/api/infra/storage", None, 200),
+        ("GET", "/api/infra/storage/not-an-int", None, 422),
+        ("POST", "/api/infra/storage/999999/privileges/check", None, 404),
+        ("POST", "/api/infra/storage/x/privileges/accept", {"digest": "nope"}, 422),
+        ("DELETE", "/api/infra/storage/999999/privileges/accept", None, 404),
     ):
         r = await admin.request(method, path, json=body)
-        assert r.status_code == 409, (method, path, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_storage"}]
+        assert r.status_code == code, (method, path, r.text)
 
 
 async def test_block_accept_subset_new_right_withdraw(
@@ -184,7 +184,7 @@ async def test_block_accept_subset_new_right_withdraw(
 async def test_protection_off_unknown_and_notes(rt: Any, storage: httpx.AsyncClient) -> None:
     admin = storage
     ids = await _bind(rt, admin, "ontap2")
-    await admin.put("/api/settings", json={"infra_storage_block_excess_privileges": False})
+    await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     rt.storage_protection = False
     await _feed(rt, ids, _report("excess", "role admin (predefined)"), None)
     src = await _src(admin, ids["binding"])
@@ -312,8 +312,15 @@ async def test_accept_during_a_writer_report_is_kept(
     assert src["risk"]["current"] is True and src["privileges"]["blocking"] is False
 
 
-async def test_tree_statement_count_unchanged(rt: Any, storage: httpx.AsyncClient) -> None:
+async def test_tree_statement_count_unchanged(
+    rt: Any, storage: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra.bindings import service as svc
+
     admin = storage
+    # [1.11 stage D] the tree reads the marks while infrastructure is in use (the collector's
+    # plan, which this test does not run)
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
     ids = await _bind(rt, admin, "ontap5")
     rt.storage_protection = True
     await _feed(rt, ids, _report("excess", "role admin (predefined)"), None)

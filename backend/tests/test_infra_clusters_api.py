@@ -54,7 +54,8 @@ async def _bind(admin: httpx.AsyncClient, dev: int, tid: str, **body: Any) -> ht
 
 
 @requires_db
-async def test_off_is_409(rt: Any, admin: httpx.AsyncClient) -> None:
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] no area toggle: the routes reach their own validation or lookup."""
     rt.features.values["infra_servers"] = False
     for method, url in (("get", "/api/infra/clusters"), ("get", "/api/infra/clusters/1"),
                         ("get", "/api/infra/clusters/1/nodes/preview"),
@@ -62,8 +63,7 @@ async def test_off_is_409(rt: Any, admin: httpx.AsyncClient) -> None:
                         ("post", "/api/infra/clusters/1/nodes/2/unlink"),
                         ("put", "/api/infra/clusters/1/node-order")):  # fmt: skip
         r = await getattr(admin, method)(url, **({} if method == "get" else {"json": {}}))
-        assert r.status_code == 409, (url, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_servers"}]
+        assert r.status_code != 409 and r.status_code < 500, (url, r.text)
     rt.features.values.pop("infra_servers", None)
 
 

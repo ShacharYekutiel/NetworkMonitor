@@ -183,7 +183,7 @@ async def test_https_only_off_reaches_bind_and_check_now(
 
     admin = servers
     r = await admin.put(
-        "/api/settings", json={"infra_winrm_https_only": False, "infra_ntlm_allowed": True}
+        "/api/settings", json={"infra_encrypted_transport_only": False, "infra_ntlm_allowed": True}
     )
     assert r.status_code == 200, r.text
     try:
@@ -217,7 +217,7 @@ async def test_https_only_off_reaches_bind_and_check_now(
         assert r.status_code == 200, r.text
         assert r.json()["privileges"]["state"] == "excess"
         # HTTPS only back ON: still refused at connect, with the step said in en / he
-        r = await admin.put("/api/settings", json={"infra_winrm_https_only": True})
+        r = await admin.put("/api/settings", json={"infra_encrypted_transport_only": True})
         assert r.status_code == 200, r.text
         r = await admin.post(f"/api/infra/servers/{d['id']}/privileges/check")
         assert r.status_code == 502, r.text
@@ -226,12 +226,13 @@ async def test_https_only_off_reaches_bind_and_check_now(
         # the step and the cause in words, en / he (never a raw key)
         l10n = err["details"][0]["message_l10n"]
         assert l10n["en"].startswith("The privilege check failed at the step “connection”:"), l10n
-        assert "infra_winrm_https_only" in l10n["en"] and "HTTPS" in l10n["en"]
+        assert "infra_encrypted_transport_only" in l10n["en"] and "HTTPS" in l10n["en"]
         assert l10n["he"].startswith("בדיקת ההרשאות נכשלה בשלב „חיבור”:"), l10n
-        assert "infra_winrm_https_only" in l10n["he"]
+        assert "infra_encrypted_transport_only" in l10n["he"]
     finally:
         await admin.put(
-            "/api/settings", json={"infra_winrm_https_only": True, "infra_ntlm_allowed": False}
+            "/api/settings",
+            json={"infra_encrypted_transport_only": True, "infra_ntlm_allowed": False},
         )
 
 

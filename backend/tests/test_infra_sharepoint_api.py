@@ -1,13 +1,10 @@
-"""[infra-S7] S7-08 `/api/infra/sharepoint/...` and `binding_list` values (api.md § [infra-S7]).
+"""[infra-S7] S7-08 `/api/infra/sharepoint/{id}/members...` and `binding_list` values (api.md
+§ [infra-S7]). [1.11 stage D] owner H1: the farm list / card routes and the area gate are
+removed (their tests with them); the members routes, the farm's collection and its template stay.
 
-- The area gate: every route `409 feature_disabled` while `infra_applications` is OFF.
-- `SharePointFarm`: members (role, version, removed mark, collection), lowest build → SE, the
-  build month and the 12-month note, mixed builds, notices, web applications (sensor status and
-  channels, members failing from `web_app_servers`), SQL instances (missing marked), content
-  databases (RE2 pattern, sizes against the settings), problems, the member cap of the last
-  pass; list paging with a cursor; `404`, `422 not_sharepoint_binding`.
+- Pure rules of the farm data (pools not running, certificates expiring).
 - Members: preview from stored rows + `add_by_name`, confirm (audit counts), remove (the
-  relation only, audit, notices leave), `422 unknown_server`, `404` for a non-member.
+  relation only, audit), `422 unknown_server`, `404` for a non-member.
 - `binding_list`: at bind and params change, an id of another template or of no binding →
   `422` at `["body","params",key,i]` with the same text.
 - `infra_sharepoint_member_auto` defaults OFF (owner item 35): a new server is offered."""
@@ -26,7 +23,6 @@ from tests.conftest import make_device, requires_db
 from tests.test_infra_sharepoint_farm import (
     F1,
     SE_NEW,
-    SE_OLD,
     _binding,
     _bound_farm,
     _collect,
@@ -160,158 +156,20 @@ async def _member(rt: Any, sid: int, farm: int, bid: int) -> None:
 
 
 # ---------------------------------------------------------------- gate
-@requires_db
-async def test_gate(rt: Any, admin: httpx.AsyncClient) -> None:
-    for method, path in (("GET", "/api/infra/sharepoint"), ("GET", "/api/infra/sharepoint/1"),
-                         ("GET", "/api/infra/sharepoint/1/members/preview"),
-                         ("POST", "/api/infra/sharepoint/1/members"),
-                         ("DELETE", "/api/infra/sharepoint/1/members/2")):  # fmt: skip
-        r = await admin.request(method, path, json={} if method == "POST" else None)
-        assert r.status_code == 409, (path, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_applications"}]
 
 
 # ---------------------------------------------------------------- the card
-@requires_db
-async def test_farm_card(rt: Any, apps: httpx.AsyncClient, viewer: httpx.AsyncClient) -> None:
-    farm, bid = await _bound_farm(rt, apps, "c1", F1)
-    a = await _server(rt, apps, "sp-c1a", F1, version=SE_NEW)
-    b = await _server(rt, apps, "sp-c1b", F1, version=SE_OLD)
-    await _x(rt, "UPDATE infra_instances SET attributes = attributes || "
-                 "'{\"build_month\": \"2025-05\"}' WHERE label = :v AND set_id IN (SELECT id "
-                 "FROM infra_instance_sets WHERE device_id = :d)", v=SE_OLD, d=b["id"])  # fmt: skip
-    for m in (a, b):
-        await _member(rt, m["id"], farm["id"], bid)
-    await _x(rt, "UPDATE infra_sharepoint_farms SET member_notices = CAST(:n AS jsonb) "
-                 "WHERE binding_id = :b", b=bid, n=json.dumps([
-                     {"server": "sp-c1b", "device_id": b["id"], "change": "removed",
-                      "at": "2026-12-04T10:00:00Z"}]))  # fmt: skip
-    # members' own sets: one stopped auto-start service, one pool down
-    await _set(rt, a["binding"], a["id"], "services", [
-        ("SPTimerV4", {"State": "Stopped", "StartMode": "Auto"}),
-        ("W3SVC", {"State": "Running", "StartMode": "Auto"}),
-        ("Disabled1", {"State": "Stopped", "StartMode": "Disabled"})])  # fmt: skip
-    # the set's own attribute (template); SharePoint Web Services Root is ignored (item 36)
-    await _set(rt, a["binding"], a["id"], "app_pools", [
-        ("SharePoint - 80", {"CurrentApplicationPoolState": 3}),
-        ("Broken", {"CurrentApplicationPoolState": 1}),
-        ("SharePoint Web Services Root", {"CurrentApplicationPoolState": 6})])  # fmt: skip
-    # the farm's web applications
-    params = {"web_apps": [{"id": "intranet", "host": "intranet.corp.example", "path": "/"},
-                           {"id": "hr", "host": "hr.corp.example", "path": "/sites/hr"}],
-              "sql_instances": [], "content_db_pattern": "(?i)content"}  # fmt: skip
-    sql = await make_device(apps, name="sql-c1", host="sql-c1.corp.example")
-    sql_bid = await _binding(rt, sql["id"], "mssql_instance")
-    params["sql_instances"] = [sql_bid, 999_999]
-    await _x(rt, "UPDATE template_bindings SET params = CAST(:p AS jsonb) WHERE id = :b",
-             p=json.dumps(params), b=bid)  # fmt: skip
-    await _set(rt, sql_bid, sql["id"], "databases", [
-        ("WSS_Content", {"size_mb": 300 * 1024}), ("WSS_Content_HR", {"size_mb": 1024}),
-        ("SharePoint_Config", {"size_mb": 900 * 1024})])  # fmt: skip
-    await _sensor(rt, farm["id"], bid, "web_app__intranet", "up",
-                  {"alive": 1, "ms": 120, "health_score": 2, "tls_ok": 1})  # fmt: skip
-    await _sensor(rt, farm["id"], bid, "web_app__hr", "down", {"alive": 0, "tls_ok": 0})
-    await _sensor(rt, farm["id"], bid, "cert__intranet", "warning", {"days_left": 20})
-    await _set(rt, bid, farm["id"], "web_app_servers", [
-        ("intranet/sp-c1a", {"item": "intranet", "member": "sp-c1a", "alive": 1}),
-        ("intranet/sp-c1b", {"item": "intranet", "member": "sp-c1b", "alive": 0}),
-        ("hr/sp-c1b", {"item": "hr", "member": "sp-c1b", "alive": 0})])  # fmt: skip
-    await _x(rt, "INSERT INTO infra_collection_state (device_id, source, state) VALUES "
-                 "(:d, 'http', 'ok'), (:m, 'winrm', 'ok')", d=farm["id"], m=a["id"])  # fmt: skip
-    r = await viewer.get(f"/api/infra/sharepoint/{bid}")
-    assert r.status_code == 200, r.text  # viewers read the card
-    r = await apps.get(f"/api/infra/sharepoint/{bid}")
-    assert r.status_code == 200, r.text
-    f = r.json()
-    assert f["farm_id"] == F1 and f["device_name"] == "farm-c1"
-    assert f["version"]["build"] == SE_OLD and f["version"]["product"] == "se"
-    assert f["build_released"] == "2025-05" and f["build_older_than_12_months"] is True
-    assert f["mixed_builds"] is True
-    mem = {m["name"]: m for m in f["members"]}
-    assert mem["sp-c1a"]["removed"] is False and mem["sp-c1b"]["removed"] is True
-    assert mem["sp-c1a"]["server_role"] == "WebFrontEnd" and mem["sp-c1b"]["version"] == SE_OLD
-    assert mem["sp-c1a"]["collection"]["state"] == "ok" and mem["sp-c1b"]["collection"] is None
-    wa = {w["id"]: w for w in f["web_apps"]}
-    assert wa["intranet"] == {"id": "intranet", "host": "intranet.corp.example", "path": "/",
-                              "status": "up", "ms": 120.0, "health_score": 2.0,
-                              "sp_version": None, "tls_ok": True,
-                              "members_failing": ["sp-c1b"], "cert_days_left": 20}  # fmt: skip
-    assert wa["hr"]["status"] == "down" and wa["hr"]["tls_ok"] is False
-    assert f["sql_instances"] == [
-        {"binding_id": sql_bid, "label": "sql-c1", "missing": False},
-        {"binding_id": 999_999, "label": None, "missing": True},
-    ]
-    largest = {"name": "WSS_Content", "size_mb": 300 * 1024}
-    assert f["content_dbs"] == {
-        "count": 2,
-        "hidden": 0,
-        "over_warning": 1,
-        "over_down": 0,
-        "largest": largest,
-    }
-    assert f["problems"] == {"services_stopped": 1, "app_pools_not_running": 1,
-                             "web_apps_down": 1, "member_checks_failing": 2,
-                             "certs_expiring": 1, "certs_invalid": 0}  # fmt: skip
-    assert f["member_checks_capped"] is None
-    assert f["stale"] is False and f["collection"]["state"] == "ok"
-    assert len(f["member_notices"]) == 1
-    # the content-db red (0 = none, else above it)
-    r = await apps.put("/api/settings", json={"infra_sharepoint_content_db_down_gb": 250})
-    assert r.status_code == 200, r.text
-    try:
-        f2 = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
-        assert f2["content_dbs"]["over_down"] == 1
-    finally:
-        await apps.put("/api/settings", json={"infra_sharepoint_content_db_down_gb": 0})
-    # a reader that sees only the farm's group: the SQL device's databases are hidden (counted,
-    # never named), and so are the members outside that group
-    grp = (await apps.post("/api/groups", json={"name": "sql-hidden-c1"})).json()
-    await _x(rt, "UPDATE devices SET group_id = :g WHERE id = ANY(:d)", g=grp["id"],
-             d=[sql["id"], b["id"]])  # fmt: skip
-    fg = (await _x(rt, "SELECT group_id FROM devices WHERE id = :d", d=farm["id"]))[0][0]
-    async with rt.sessionmaker() as s:
-        got = await card.one(s, rt, bid, groups=frozenset({int(fg)}))
-    assert got["content_dbs"]["count"] == 0 and got["content_dbs"]["hidden"] == 2
-    assert got["content_dbs"]["largest"] is None
-    assert [m["name"] for m in got["members"]] == ["sp-c1a"]
-    assert got["web_apps"][0]["members_failing"] == []  # sp-c1b is not visible
-    assert "sp-c1b" not in json.dumps(got["web_apps"])
-    # list, cursor, errors
-    farm2, _bid2 = await _bound_farm(rt, apps, "c2", None)
-    page = (await apps.get("/api/infra/sharepoint", params={"limit": 1, "q": "farm-c"})).json()
-    assert [i["device_name"] for i in page["items"]] == ["farm-c1"] and page["next_cursor"]
-    page2 = (await apps.get("/api/infra/sharepoint", params={
-        "limit": 1, "q": "farm-c", "cursor": page["next_cursor"]})).json()  # fmt: skip
-    assert [i["device_name"] for i in page2["items"]] == ["farm-c2"]
-    assert page2["items"][0]["farm_id"] is None and page2["items"][0]["members"] == []
-    assert (await apps.get("/api/infra/sharepoint/999999")).status_code == 404
-    r = await apps.get(f"/api/infra/sharepoint/{sql_bid}")
-    assert r.status_code == 422 and r.json()["error"]["code"] == "not_sharepoint_binding"
-    assert farm2["id"] != farm["id"]
-
-
-@requires_db
-async def test_member_cap_on_the_card(rt: Any, apps: httpx.AsyncClient) -> None:
-    from types import SimpleNamespace
-
-    from netmon.infra.sharepoint import checks
-
-    _farm, bid = await _bound_farm(rt, apps, "cap1", F1)
-    coll = SimpleNamespace()
-    keys = [(bid, "web_app_members__a"), (bid, "web_app_members__b")]
-    checks.note_caps(coll, keys, {1: [keys[0]], 2: [keys[0]]}, {keys[0]: 1, keys[1]: 3})
-    old = getattr(rt, "infra_collector", None)
-    rt.infra_collector = coll
-    try:
-        f = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
-    finally:
-        rt.infra_collector = old
-    assert f["member_checks_capped"] == {"checked": 2, "skipped": 4}
-    checks.note_caps(coll, keys, {1: keys}, {})
-    assert coll.member_caps[bid] is None
 
 
 # ---------------------------------------------------------------- members
+async def _members(rt: Any, bid: int, farm_device_id: int) -> set[str]:
+    """[1.11 stage D] the farm's members as stored (the farm card that listed them is removed)."""
+    from netmon.infra.sharepoint import farm as spfarm
+
+    async with rt.sessionmaker() as s:
+        return {m.name for m in await spfarm.members(s, bid, farm_device_id)}
+
+
 @requires_db
 async def test_members_endpoints(
     rt: Any, apps: httpx.AsyncClient, viewer: httpx.AsyncClient
@@ -333,15 +191,13 @@ async def test_members_endpoints(
                                    "add_by_name": ["new-e1.corp.example"]})  # fmt: skip
     assert r.status_code == 200, r.text
     assert r.json() == {"linked": 1, "created": 1, "bound": 0, "skipped": 0}
-    f = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
-    assert {m["name"] for m in f["members"]} == {"sp-e1a", "new-e1.corp.example"}
+    assert await _members(rt, bid, farm["id"]) == {"sp-e1a", "new-e1.corp.example"}
     # remove: the relation only
     r = await apps.delete(f"{url}/{a['id']}")
     assert r.status_code == 204
     assert (await apps.delete(f"{url}/{a['id']}")).status_code == 404
     assert (await _x(rt, "SELECT count(*) FROM devices WHERE id = :d", d=a["id"]))[0][0] == 1
-    f = (await apps.get(f"/api/infra/sharepoint/{bid}")).json()
-    assert {m["name"] for m in f["members"]} == {"new-e1.corp.example"}
+    assert await _members(rt, bid, farm["id"]) == {"new-e1.corp.example"}
     rows = (await apps.get("/api/audit", params={"page_size": 50})).json()["items"]
     acts = {i["action"]: i for i in rows}
     assert {"infra_sharepoint.members", "infra_sharepoint.member_remove"} <= set(acts)

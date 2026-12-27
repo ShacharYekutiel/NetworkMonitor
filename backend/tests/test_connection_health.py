@@ -45,13 +45,15 @@ async def test_anonymous(client: httpx.AsyncClient) -> None:
     assert (await client.get(URL)).status_code in (401, 403)
 
 
-async def test_on_with_nothing(rt: Runtime, viewer: httpx.AsyncClient, health: None) -> None:
+async def test_on_with_nothing(
+    rt: Runtime, viewer: httpx.AsyncClient, health: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra.bindings import service as svc
+
     rt.features.values.pop("aws_inventory", None)
-    rt.features.values["infra_storage"] = True  # an infra area alone turns it on too
-    try:
-        r = await viewer.get(URL)
-    finally:
-        rt.features.values.pop("infra_storage", None)
+    # infrastructure in use alone turns it on too ([1.11 stage D]: no area toggle)
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
+    r = await viewer.get(URL)
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["aws_connections"] == [] and "aws_accounts" not in got
@@ -139,9 +141,16 @@ async def _seed(rt: Runtime, admin: httpx.AsyncClient) -> dict[str, Any]:
 
 
 async def test_every_part(
-    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, health: None
+    rt: Runtime,
+    admin: httpx.AsyncClient,
+    viewer: httpx.AsyncClient,
+    health: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from netmon.infra.bindings import service as svc
+
     ids = await _seed(rt, admin)
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)  # [1.11 stage D] in use
     rt.features.values["aws_inventory"] = True
     r = await viewer.get(URL)
     assert r.status_code == 200, r.text
@@ -180,7 +189,8 @@ async def test_parts_follow_their_features(
     rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, health: None
 ) -> None:
     await _seed(rt, admin)
-    rt.features.values.pop("infra_servers", None)  # every infra area OFF, aws_inventory ON
+    # [1.11 stage D] no infrastructure in use (no link, no detached sensor), aws_inventory ON
+    rt.features.values.pop("infra_servers", None)
     got = (await viewer.get(URL)).json()
     assert "infra" not in got and "paused_credentials" not in got
     assert len(got["aws_connections"]) == 1 and len(got["aws_accounts"]) == 3

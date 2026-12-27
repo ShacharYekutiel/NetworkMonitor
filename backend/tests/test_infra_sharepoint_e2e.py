@@ -48,6 +48,7 @@ import httpx
 import pytest
 
 from netmon.runtime import Runtime
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 from tests.conftest_sharepoint import SharePointHttp, sharepoint_farm_model, sharepoint_tds
 from tests.conftest_tds import TdsStub, mssql_catalog
@@ -603,7 +604,7 @@ async def test_certs_expiring_counts_expiring_certificates_only(
                       {"days_left": 364, "chain_ok": 1, "name_ok": 0})  # fmt: skip
         await _sensor(rt, farm["id"], bid, "cert__my", "warning",
                       {"days_left": 20, "chain_ok": 1, "name_ok": 1})  # fmt: skip
-        r = await admin.get(f"/api/infra/sharepoint/{bid}")
+        r = await h1.get(rt, f"/api/infra/sharepoint/{bid}")
         assert r.status_code == 200, r.text
         assert r.json()["problems"]["certs_expiring"] == 1
         assert r.json()["problems"]["certs_invalid"] == 1  # the wrong name: never dropped

@@ -304,9 +304,12 @@ _state = _State()
 
 
 def reset() -> None:
-    """Tests: forget the process state (the file is left alone)."""
+    """Tests: forget the process state (the file is left alone). The refresh generations stay
+    monotonic: a refresh still running from before the reset (its database read takes longer
+    now that the area toggles are gone, [1.11 stage D]) never applies its older read after it."""
     global _state
-    _state = _State()
+    gen = _state.started + 1
+    _state = _State(started=gen, applied=gen)
 
 
 def current() -> Composed | None:

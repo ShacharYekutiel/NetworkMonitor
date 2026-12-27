@@ -127,6 +127,9 @@ INFRA_FLAGS_CONTRACT = {
     "templates_auto_upgrade": False,
     "infra_auth_backoff_enabled": True,
     "infra_unknown_on_collection_failure": True,
+    # [1.11 stage D] merged protections (design §5; tests/test_fewer_toggles_api.py)
+    "infra_block_excess_privileges": True,
+    "infra_encrypted_transport_only": True,
 }
 
 

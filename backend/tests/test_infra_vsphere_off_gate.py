@@ -1,7 +1,8 @@
-"""[infra-S1] every [infra-S1] vSphere route answers `409 feature_disabled` while
-`infra_virtualization` is OFF, before any validation: an invalid body, an invalid path
-parameter or an invalid query never turns it into a 422 (CI defect on e520db3,
-i14-vmware-off.spec.ts: `POST .../promotion-rules/preview` answered 422)."""
+"""[infra-S1] the vSphere routes and their area gate. In 1.10 every route answered `409
+feature_disabled` while `infra_virtualization` was OFF, before any validation (CI defect on
+e520db3). [1.11 stage D] the area toggle is removed: every route now reaches its own
+validation or lookup, never `feature_disabled` and never a server error, for any invalid body,
+path parameter or query."""
 
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ def s1_routes(app: Any) -> list[tuple[str, str]]:
     return sorted(out)
 
 
-async def test_every_s1_route_off_is_409_before_validation(
+async def test_every_s1_route_validates_without_area_gate(
     app: Any, admin: httpx.AsyncClient
 ) -> None:
     routes = s1_routes(app)
@@ -51,7 +52,6 @@ async def test_every_s1_route_off_is_409_before_validation(
             url = re.sub(r"\{[^}]+\}", fill, path) + "?limit=bad&page=-1"
             body = BAD_BODY if method in ("POST", "PUT", "PATCH") else None
             r = await admin.request(method, url, json=body)
-            assert r.status_code == 409, (method, url, r.status_code, r.text)
-            err = r.json()["error"]
-            assert err["code"] == "feature_disabled", (method, url, err)
-            assert {"feature": "infra_virtualization"} in err["details"], (method, url, err)
+            assert r.status_code < 500, (method, url, r.status_code, r.text)
+            err = r.json().get("error") if r.status_code >= 400 else None
+            assert not err or err["code"] != "feature_disabled", (method, url, err)

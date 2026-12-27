@@ -187,13 +187,6 @@ async def test_cap_summary_and_no_duplicates(rt: Any, storage: httpx.AsyncClient
     assert "xyz" not in last and "abc123" not in last and last.startswith("EMS warning")
 
 
-@requires_db
-async def test_nothing_written_while_off(rt: Any, admin: httpx.AsyncClient) -> None:
-    ids = await _setup(rt, admin, "nas2")
-    await _feed(rt, ids, [_row(1, "emergency")], "c1")
-    assert await _vendor(rt, ids["device"]) == []
-
-
 @pytest.fixture
 async def box(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[tuple[Box, FakeClock]]:
     old = rt.clock

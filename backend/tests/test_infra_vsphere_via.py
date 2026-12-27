@@ -79,7 +79,7 @@ async def test_via_binding_sees_only_its_host(
     old = rt.infra_collector
     rt.infra_collector = c
     try:
-        r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+        r = await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
         assert r.status_code == 200, r.text  # vcsim gives every account the Admin role
         # "localhost": vcsim reports every host at 127.0.0.1, which S1-10 would match to the
         # vCenter device by address (reported to B2)

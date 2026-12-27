@@ -423,8 +423,14 @@ async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
             assert r.json()["user"]["username"] == "jdoe"
             r = await c.get("/api/auth/sso/kerberos", headers=neg(f"jdoe@{realm}"))
             assert r.status_code == 401  # a WinRM realm is never an SSO realm
-        # infra OFF: back to SSO's file exactly
-        feats(infra_servers=False)
+        # [1.11 stage D] no infra_servers toggle: the WinRM realm stays while its credential
+        # exists; once the credential is gone the file is SSO's exactly
+        pid = next(
+            p["id"]
+            for p in (await admin.get("/api/connection-profiles")).json()["items"]
+            if p["name"] == "corp"
+        )
+        assert (await admin.delete(f"/api/connection-profiles/{pid}")).status_code == 204
         await kc.refresh(rt)
         assert _read(conf) == kp.krb5_conf("EXAMPLE.NET")
     finally:

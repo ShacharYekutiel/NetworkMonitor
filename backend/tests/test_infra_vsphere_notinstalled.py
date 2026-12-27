@@ -302,8 +302,9 @@ def test_never_counts_for_backoff_and_texts() -> None:
 async def test_kinds_endpoint_installed_false(
     rt: Any, admin: httpx.AsyncClient, hidden: None
 ) -> None:
+    # [1.11 stage D] no area toggle: answered with no feature ON (test_infra_off.py)
     r = await admin.get("/api/infra/kinds")
-    assert r.status_code == 409, r.text  # every infra area OFF (test_infra_off.py)
+    assert r.status_code == 200, r.text
     rt.features.values["infra_virtualization"] = True
     try:
         r = await admin.get("/api/infra/kinds")

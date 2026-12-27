@@ -212,10 +212,12 @@ async def list_events(
     log: list[str] | None = Query(default=None),  # [infra-S3] repeatable
     source: list[str] | None = Query(default=None),  # [infra-S3] repeatable
 ) -> dict:
-    from netmon.infra.servers import servers_on
-    from netmon.infra.storage import storage_on
+    from netmon.infra.bindings.service import infra_in_use
 
-    infra_on = storage_on(rt) or servers_on(rt)
+    # [1.11 stage D] the areas are removed: the filters (and the vendor fields) are there while
+    # infrastructure is in use (the collector's plan, read in memory: no extra statement); a
+    # network-only installation gets today's statements and answer exactly
+    infra_on = infra_in_use(rt)
     out = await list_events_impl(
         session,
         pg,
@@ -236,7 +238,7 @@ async def list_events(
         log=log,
         source=source,
     )
-    if not infra_on:  # [infra-S3] both areas OFF: the parameters are ignored (today's answer)
+    if not infra_on:  # [infra-S3] not in use: the parameters are ignored (today's answer)
         ignored = [k for k, v in (("log", log), ("source", source)) if v]
         if ignored:
             out["filters_ignored"] = ignored

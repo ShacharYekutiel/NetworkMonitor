@@ -223,6 +223,10 @@ async def test_switch_starts_and_stops_nothing(ddb: tuple[str, Any, str], tmp_pa
         assert len(due_110) == 2  # cisco_ios on sw1, the missing template on sw2
         before = await _collecting(c)
         await _migrate(engine, "upgrade", migration_head())
+        # [1.11 stage D] 0053 holds the detached sensor that did not collect in 1.10 (no area
+        # ON): disabled instead of starting (tests/test_fewer_toggles_migration.py)
+        e, st, msg = before["states"]["detached"]
+        before["states"]["detached"] = (False, st, msg)
         assert await _collecting(c) == before
         from netmon.services.template_sync import DUE_SQL
 

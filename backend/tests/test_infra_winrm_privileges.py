@@ -382,7 +382,7 @@ async def test_unsaved_values_never_weaken_the_stored_secret(
     from tests.conftest import make_device
 
     r = await servers.put(
-        "/api/settings", json={"infra_ntlm_allowed": True, "infra_winrm_https_only": False}
+        "/api/settings", json={"infra_ntlm_allowed": True, "infra_encrypted_transport_only": False}
     )
     assert r.status_code == 200, r.text
     stored = {"auth": "ntlm", "username": winrm_sim.username(), "password": winrm_sim.password,

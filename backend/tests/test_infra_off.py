@@ -88,14 +88,18 @@ BASE_1_8_0 = down_revision_of("infra_teams")
 NEW_FEATURES = (
     "user_teams",
     "dashboards",
+    # [1.11 stage D] the five infra area toggles and `infra_mgmt_cmdlets` are removed (owner H1,
+    # design §3.4): no feature, no setting key, no API gate (RETIRED below)
+    "aws_inventory",  # [1.10] AWS inventory
+    "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
+)
+RETIRED_FEATURES = (
     "infra_servers",
     "infra_virtualization",
     "infra_storage",
     "infra_hardware",
     "infra_applications",
-    "infra_mgmt_cmdlets",  # [infra-S6] option B
-    "aws_inventory",  # [1.10] AWS inventory
-    "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
+    "infra_mgmt_cmdlets",
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.
 NEW_SETTINGS: dict[str, Any] = {
@@ -187,7 +191,11 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_unbind_backoff_ms": 50,
     # [infra-S1] data-model § [infra-S1] Settings keys (S1-07)
     "infra_maintenance_follows_host": True,
-    "infra_vsphere_block_excess_privileges": True,
+    # [1.11 stage D] protections 13 -> 8 (owner H2, design §5): the per-area keys
+    # infra_{vsphere,storage,winrm,sql}_block_excess_privileges, infra_mgmt_cmdlets_block_excess,
+    # infra_winrm_https_only and infra_exchange_psrp_https_only are merged into these two, ON
+    "infra_block_excess_privileges": True,
+    "infra_encrypted_transport_only": True,
     "infra_collect_threads_vsphere": lambda v: type(v) is int and 2 <= v <= 8,  # automatic
     "infra_vsphere_update_interval_s": 15,
     "infra_vsphere_resync_interval_s": 86_400,
@@ -209,16 +217,13 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_forecast_min_r2_pct": 50,
     "infra_forecast_max_days": 3650,
     # [infra-S2] S2-05 (data-model § [infra-S2] Settings keys)
-    "infra_storage_block_excess_privileges": True,
     "infra_storage_privilege_check_interval_s": 86_400,
     "infra_rest_page_size": 1000,
     "infra_rest_server_timeout_s": 15,
     "infra_rest_cursor_lookback_s": 900,
     "infra_vendor_events_max_per_poll": 100,
     # [infra-S3] S3-06 (data-model § [infra-S3] Settings keys; threads: automatic)
-    "infra_winrm_https_only": True,
     "infra_ntlm_allowed": False,
-    "infra_winrm_block_excess_privileges": True,
     "infra_collect_threads_winrm": lambda v: type(v) is int and 2 <= v <= 8,
     "infra_winrm_max_envelope_bytes": 512_000,
     "infra_winrm_max_elements": 100,
@@ -230,7 +235,6 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_param_list_max_items": 64,  # [infra-S3] S3-12
     "infra_cluster_node_retry_s": 300,  # [infra-S4] S4-05
     # [infra-S5] S5-07 (architecture § IT.10.11; owner items 19-22 as settings)
-    "infra_sql_block_excess_privileges": True,
     "infra_sql_ag_device_auto": False,
     "infra_sql_statement_timeout_s": 30,
     "infra_sql_lock_timeout_ms": 5000,
@@ -246,8 +250,6 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sql_job_failed_status": "warning",
     "infra_sql_privilege_skip_dbs": "",  # owner item 40
     # [infra-S6] S6-03 (architecture § IT.11.13; owner items 24-28 as settings)
-    "infra_mgmt_cmdlets_block_excess": True,
-    "infra_exchange_psrp_https_only": True,
     "infra_ldap_page_size": 500,
     "infra_ldap_timeout_s": 30,
     "infra_probe_timeout_s": 10,
@@ -378,60 +380,47 @@ ADDITIVE_SUBSCRIBED = {
     "binding_ids": 0,
     "overflow": False,
 }
-# Endpoint families of the contract that answer 409 feature_disabled while OFF.
+# Endpoint families of the contract that answer 409 feature_disabled while OFF. [1.11 stage D] the
+# infra families are no longer gated (the area toggles are removed): STAGE_D_OPEN below.
 OFF_ENDPOINTS = (
     ("GET", "/api/dashboards", "dashboards"),
     ("POST", "/api/dashboards/data-preview", "dashboards"),
     ("GET", "/api/teams", "user_teams"),
-    ("GET", "/api/infra/kinds", None),  # None: any infra area feature
-    # [infra-S2] api.md § [infra-S2] Endpoints: every one 409 while infra_storage is OFF
-    ("GET", "/api/infra/storage", "infra_storage"),
-    ("GET", "/api/infra/storage/1", "infra_storage"),
-    ("POST", "/api/infra/storage/1/privileges/check", "infra_storage"),
-    ("POST", "/api/infra/storage/1/privileges/accept", "infra_storage"),
-    ("DELETE", "/api/infra/storage/1/privileges/accept", "infra_storage"),
-    ("PUT", "/api/devices/1/node-credentials/storage_api", "infra_storage"),
-    ("PUT", "/api/groups/1/node-credentials/storage_api", "infra_storage"),
-    # [infra-S3] api.md § [infra-S3] Endpoints: every one 409 while infra_servers is OFF
-    ("GET", "/api/infra/servers", "infra_servers"),
-    ("GET", "/api/infra/servers/1", "infra_servers"),
-    ("POST", "/api/infra/servers/1/privileges/check", "infra_servers"),
-    ("POST", "/api/infra/servers/1/privileges/accept", "infra_servers"),
-    ("DELETE", "/api/infra/servers/1/privileges/accept", "infra_servers"),
-    ("POST", "/api/infra/servers/privileges/accept-bulk", "infra_servers"),
-    ("GET", "/api/discovery/ad-import/sources", "infra_servers"),
-    ("POST", "/api/discovery/ad-import/ou-tree", "infra_servers"),
-    ("POST", "/api/discovery/ad-import/preview", "infra_servers"),
-    ("POST", "/api/discovery/ad-import", "infra_servers"),
-    ("PUT", "/api/devices/1/node-credentials/winrm", "infra_servers"),
-    ("PUT", "/api/groups/1/node-credentials/winrm", "infra_servers"),
-    # [infra-S4] api.md § [infra-S4] Endpoints: every one 409 while infra_servers is OFF
-    ("GET", "/api/infra/clusters", "infra_servers"),
-    ("GET", "/api/infra/clusters/1", "infra_servers"),
-    ("GET", "/api/infra/clusters/1/nodes/preview", "infra_servers"),
-    ("POST", "/api/infra/clusters/1/nodes/confirm", "infra_servers"),
-    ("POST", "/api/infra/clusters/1/nodes/2/unlink", "infra_servers"),
-    ("PUT", "/api/infra/clusters/1/node-order", "infra_servers"),
-    # [infra-S6] api.md § [infra-S6] Endpoints: every one 409 while infra_applications is OFF
-    ("GET", "/api/infra/exchange", "infra_applications"),
-    ("GET", "/api/infra/exchange/1", "infra_applications"),
-    ("GET", "/api/infra/exchange/1/members/preview", "infra_applications"),
-    ("POST", "/api/infra/exchange/1/members", "infra_applications"),
-    ("PUT", "/api/infra/exchange/1/server-order", "infra_applications"),
-    ("PUT", "/api/infra/exchange/1/cmdlets", "infra_applications"),
-    ("POST", "/api/infra/exchange/1/privileges/check", "infra_applications"),
-    ("POST", "/api/infra/exchange/1/privileges/accept", "infra_applications"),
-    ("DELETE", "/api/infra/exchange/1/privileges/accept", "infra_applications"),
-    ("PUT", "/api/devices/1/node-credentials/ldap", "infra_applications"),
-    ("PUT", "/api/groups/1/node-credentials/ldap", "infra_applications"),
-    ("PUT", "/api/devices/1/node-credentials/psrp", "infra_applications"),
-    ("PUT", "/api/groups/1/node-credentials/psrp", "infra_applications"),
-    # [infra-S7] api.md § [infra-S7] Endpoints: every one 409 while infra_applications is OFF
-    ("GET", "/api/infra/sharepoint", "infra_applications"),
-    ("GET", "/api/infra/sharepoint/1", "infra_applications"),
-    ("GET", "/api/infra/sharepoint/1/members/preview", "infra_applications"),
-    ("POST", "/api/infra/sharepoint/1/members", "infra_applications"),
-    ("DELETE", "/api/infra/sharepoint/1/members/2", "infra_applications"),
+)
+# [1.11 stage D] the routes the area toggles gated: no `feature_disabled` any more (owner H1/H2,
+# design §3.4). Each answers what it answers with the feature ON (an empty list, 404 for id 1,
+# 422 for an empty body), never 409 feature_disabled.
+STAGE_D_OPEN = (
+    ("GET", "/api/infra/kinds"),
+    ("GET", "/api/infra/storage"),
+    ("GET", "/api/infra/storage/1"),
+    ("POST", "/api/infra/storage/1/privileges/check"),
+    ("GET", "/api/infra/servers"),
+    ("GET", "/api/infra/servers/1"),
+    ("GET", "/api/discovery/ad-import/sources"),
+    ("GET", "/api/infra/clusters"),
+    ("GET", "/api/infra/clusters/1"),
+    ("POST", "/api/infra/sql/1/privileges/check"),
+    ("POST", "/api/infra/sql/1/ag/ag1/device"),
+    ("POST", "/api/infra/exchange/1/privileges/check"),
+    ("DELETE", "/api/infra/exchange/1/privileges/accept"),
+    ("GET", "/api/infra/exchange/1/members/preview"),
+    ("PUT", "/api/infra/exchange/1/server-order"),
+    ("GET", "/api/infra/sharepoint/1/members/preview"),
+    ("DELETE", "/api/infra/sharepoint/1/members/2"),
+)
+# [1.11 stage D] owner H1: the SQL Server / Exchange / SharePoint card and page routes (list and
+# detail; the Exchange opt-in, replaced by a sensor's risk acceptance) are removed. Their
+# templates stay ordinary links and collection is unchanged; the routes that set up or unblock
+# collection (privileges, members, server order, AG device) stay (STAGE_D_OPEN).
+H1_REMOVED = (
+    ("GET", "/api/infra/sql"),
+    ("GET", "/api/infra/sql/1"),
+    ("GET", "/api/infra/exchange"),
+    ("GET", "/api/infra/exchange/1"),
+    ("PUT", "/api/infra/exchange/1/cmdlets"),
+    ("GET", "/api/infra/sharepoint"),
+    ("GET", "/api/infra/sharepoint/1"),
 )
 
 
@@ -800,17 +789,34 @@ async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
         body = r.json()
         assert body["error"]["code"] == "feature_disabled", body
         names = {d.get("feature") for d in body["error"].get("details") or []}
-        if feature is None:
-            # the area toggles ([infra-S6] `infra_mgmt_cmdlets` is not an area)
-            areas = {n for n in NEW_FEATURES if n.startswith("infra_")} - {"infra_mgmt_cmdlets"}
-            assert areas <= names, body
-        else:
-            assert feature in names, body
+        assert feature in names, body
     r = await admin.get("/api/teams/mine")
     if _route_exists(app, "GET", "/api/teams/mine"):
         assert r.status_code == 200 and r.json() == {"items": []}, r.text
     else:
         assert r.status_code == 404, r.text
+
+
+async def test_stage_d_area_routes_open_and_h1_routes_gone(
+    app: Any, admin: httpx.AsyncClient
+) -> None:
+    """[1.11 stage D] the infra routes are never `409 feature_disabled` (area toggles removed);
+    the H1 card / page routes do not exist (404 / 405); the lists answer empty on a network-only
+    install (nothing was created)."""
+    for method, path in STAGE_D_OPEN:
+        assert _route_exists(app, method, path), (method, path)
+        r = await admin.request(method, path, json={} if method in ("POST", "PUT") else None)
+        assert r.status_code != 409 or r.json()["error"]["code"] != "feature_disabled", (
+            path, r.text,
+        )  # fmt: skip
+        assert r.status_code < 500, (path, r.status_code, r.text)
+    for path in ("/api/infra/storage", "/api/infra/servers", "/api/infra/clusters"):
+        r = await admin.get(path)
+        assert r.status_code == 200 and r.json()["items"] == [], (path, r.text)
+    for method, path in H1_REMOVED:
+        assert not _route_exists(app, method, path), (method, path)
+        r = await admin.request(method, path, json={} if method in ("POST", "PUT") else None)
+        assert r.status_code in (404, 405), (path, r.status_code, r.text)
 
 
 # [infra-S1] S1-12: the 2b-1 `MaintenanceWindow` keys (api.md § Maintenance windows); a window
@@ -825,8 +831,9 @@ MAINTENANCE_WINDOW_KEYS = {
 
 async def test_infra_s1_network_paths_off(admin: httpx.AsyncClient) -> None:
     """[infra-S1] OFF: a maintenance window object has exactly today's keys (list and detail),
-    its edit works as today, and `dependency.mode = "infra"` is refused (409 feature_disabled)
-    on devices and groups while the old modes keep working."""
+    its edit works as today; [1.11 stage D] `dependency.mode = "infra"` is accepted (it was
+    refused while infra_virtualization was OFF: the toggle is removed) and the old modes keep
+    working."""
     from datetime import UTC, datetime, timedelta
 
     start = datetime.now(UTC) + timedelta(days=2)
@@ -850,7 +857,7 @@ async def test_infra_s1_network_paths_off(admin: httpx.AsyncClient) -> None:
     assert (await admin.delete(f"/api/maintenance-windows/{wid}")).status_code == 204
     d = await make_device(admin, name="off-dep", host="10.9.9.9")
     r = await admin.patch(f"/api/devices/{d['id']}", json={"dependency": {"mode": "infra"}})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    assert r.status_code == 200 and r.json()["dependency"]["mode"] == "infra", r.text
     r = await admin.patch(f"/api/devices/{d['id']}", json={"dependency": {"mode": "none"}})
     assert r.status_code == 200 and r.json()["dependency"]["mode"] == "none"
     await admin.delete(f"/api/devices/{d['id']}")
@@ -864,59 +871,31 @@ STORAGE_PROFILE = {
 }
 
 
-async def test_infra_s2_storage_off(rt: Runtime, admin: httpx.AsyncClient) -> None:
-    """[infra-S2] infra_storage OFF — also while another infra area is ON: every [infra-S2]
-    endpoint answers 409 feature_disabled (infra_storage), a storage_api profile too (node
-    credentials with another area ON: the test below);
-    the event list accepts the new kind value and shows nothing; no netapp_ontap template is
-    listed; nothing is stored in the new tables."""
-    for others_on in (False, True):
-        if others_on:
-            rt.features.values["infra_virtualization"] = True
-        try:
-            # a node-table kind is written only while its own area is ON (lead ruling, 0f3ddbb)
-            r = await admin.post("/api/connection-profiles", json=STORAGE_PROFILE)
-            assert r.status_code == 409, (others_on, r.status_code, r.text)
-            assert {"feature": "infra_storage"} in r.json()["error"]["details"], r.text
-            if not others_on:
-                d = await make_device(admin, name="off-ontap", host="192.0.2.50")
-                r = await admin.put(
-                    f"/api/devices/{d['id']}/node-credentials/storage_api",
-                    json={"credentials": STORAGE_PROFILE["credentials"]},
-                )
-                assert r.status_code == 409, (others_on, r.status_code, r.text)
-            r = await admin.get("/api/infra/storage")
-            if r.status_code != 404:  # the route lands with S2-07
-                assert r.status_code == 409, r.text
-                assert r.json()["error"]["details"] == [{"feature": "infra_storage"}], r.text
-            r = await admin.get("/api/events", params={"kind": "infra_vendor_event"})
-            assert r.status_code == 200 and r.json()["items"] == [], r.text
-            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
-            assert "netapp_ontap" not in ids, ids
-        finally:
-            rt.features.values.pop("infra_virtualization", None)
+async def test_infra_s2_storage_no_area_gate(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    """[infra-S2] [1.11 stage D] the infra_storage toggle is removed: the storage_api credential
+    kind is accepted (profile and node credentials), `GET /api/infra/storage` lists nothing on a
+    network-only install, `netapp_ontap` is listed as an ordinary template; nothing is stored in
+    the storage tables until a link exists and no vendor event exists."""
+    r = await admin.post("/api/connection-profiles", json=STORAGE_PROFILE)
+    assert r.status_code == 201, r.text
+    assert (await admin.delete(f"/api/connection-profiles/{r.json()['id']}")).status_code == 204
+    d = await make_device(admin, name="off-ontap", host="192.0.2.50")
+    r = await admin.put(
+        f"/api/devices/{d['id']}/node-credentials/storage_api",
+        json={"credentials": STORAGE_PROFILE["credentials"]},
+    )
+    assert r.status_code == 200, r.text
+    r = await admin.get("/api/infra/storage")
+    assert r.status_code == 200 and r.json()["items"] == [], r.text
+    r = await admin.get("/api/events", params={"kind": "infra_vendor_event"})
+    assert r.status_code == 200 and r.json()["items"] == [], r.text
+    ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+    assert "netapp_ontap" in ids, ids
     for table in ("infra_storage_sources", "infra_query_cursors"):
         assert (await sql(rt, f"SELECT count(*) FROM {table}"))[0][0] == 0, table
     q = "SELECT count(*) FROM events WHERE kind = 'infra_vendor_event'"
     assert (await sql(rt, q))[0][0] == 0
-    n = "SELECT count(*) FROM node_credentials WHERE kind = 'storage_api'"
-    assert (await sql(rt, n))[0][0] == 0
-
-
-async def test_infra_s2_storage_credential_needs_infra_storage(
-    rt: Runtime, admin: httpx.AsyncClient
-) -> None:
-    rt.features.values["infra_virtualization"] = True
-    try:
-        d = await make_device(admin, name="off-ontap-virt", host="192.0.2.51")
-        r = await admin.put(
-            f"/api/devices/{d['id']}/node-credentials/storage_api",
-            json={"credentials": STORAGE_PROFILE["credentials"]},
-        )
-        assert r.status_code == 409, (r.status_code, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_storage"}], r.text
-    finally:
-        rt.features.values.pop("infra_virtualization", None)
+    await admin.delete(f"/api/devices/{d['id']}")
 
 
 # [infra-S3] data-model § [infra-S3] "OFF is today" (S3-Q2)
@@ -935,131 +914,8 @@ def _winrm_profile() -> dict[str, Any]:
     }
 
 
-async def test_infra_s3_servers_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
-    """[infra-S3] infra_servers OFF — also while another infra area is ON: the winrm credential
-    kind is refused (409 naming infra_servers, profile and node credentials); every [infra-S3]
-    route answers 409 once it exists; `GET /api/events` ignores `log` / `source` while
-    infra_servers and infra_storage are both OFF (no 422, today's rows) and no `Event` carries
-    `vendor`; the Windows templates are neither listed nor bindable; `GET /api/infra/kinds` has
-    no winrm capability while infra_servers is OFF; nothing is stored in the S3 tables."""
-    prof = _winrm_profile()
-    d = await make_device(admin, name="off-win", host="192.0.2.60")
-    for others_on in (False, True):
-        if others_on:
-            rt.features.values["infra_virtualization"] = True
-        try:
-            r = await admin.post("/api/connection-profiles", json=prof)
-            assert r.status_code == 409, (others_on, r.status_code, r.text)
-            assert {"feature": "infra_servers"} in r.json()["error"]["details"], r.text
-            for node in (f"/api/devices/{d['id']}", "/api/groups/1"):
-                r = await admin.put(
-                    f"{node}/node-credentials/winrm", json={"credentials": prof["credentials"]}
-                )
-                assert r.status_code == 409, (others_on, node, r.status_code, r.text)
-                assert {"feature": "infra_servers"} in r.json()["error"]["details"], r.text
-            for method, path in (
-                ("GET", "/api/infra/servers"),
-                ("GET", "/api/discovery/ad-import/sources"),
-            ):
-                if _route_exists(app, method, path):
-                    r = await admin.request(method, path)
-                    assert r.status_code == 409, (path, r.text)
-                    assert r.json()["error"]["details"] == [{"feature": "infra_servers"}], r.text
-            # the events list: log / source ignored (no 422 without device_id), the same rows
-            plain = (await admin.get("/api/events", params={"page_size": 50})).json()["items"]
-            for params in ({"log": "System"}, {"source": "Service Control Manager"},
-                           {"log": ["System", "Application"], "source": "x"}):  # fmt: skip
-                r = await admin.get("/api/events", params={"page_size": 50, **params})
-                assert r.status_code == 200, (params, r.text)
-                assert [e["id"] for e in r.json()["items"]] == [e["id"] for e in plain], params
-            assert all("vendor" not in e for e in plain), [e for e in plain if "vendor" in e][:1]
-            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
-            assert "windows_server" not in ids and "windows_app_generic" not in ids, ids
-            r = await admin.post(
-                f"/api/devices/{d['id']}/bindings",
-                json={"template_id": "windows_server", "dry_run": True},
-            )
-            assert r.status_code in (404, 409, 422), (others_on, r.status_code, r.text)
-            if others_on:
-                caps = (await admin.get("/api/infra/kinds")).json().get("capabilities") or {}
-                assert not {k for k in caps if k.startswith("winrm")}, caps
-        finally:
-            rt.features.values.pop("infra_virtualization", None)
-    for table in ("infra_winrm_hosts", "infra_vendor_event_fields"):
-        exists = (await sql(rt, "SELECT to_regclass($1) IS NOT NULL", table))[0][0]
-        if exists:
-            assert (await sql(rt, f"SELECT count(*) FROM {table}"))[0][0] == 0, table
-    n = "SELECT count(*) FROM node_credentials WHERE kind = 'winrm'"
-    assert (await sql(rt, n))[0][0] == 0
-    n = "SELECT count(*) FROM connection_profiles WHERE kind = 'winrm'"
-    assert (await sql(rt, n))[0][0] == 0
-    await admin.delete(f"/api/devices/{d['id']}")
-
-
-# [infra-S4] data-model § [infra-S4] / api.md § [infra-S4]: OFF is today (S4-Q2)
-async def test_infra_s4_clusters_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
-    """[infra-S4] infra_servers OFF — also while another infra area is ON: every cluster route
-    answers 409 naming infra_servers; `windows_failover_cluster` is neither listed nor bindable
-    (with or without the `cluster` body, dry run or not); the servers list with the S4 filter /
-    sort is refused as the list is; nothing is stored in `infra_cluster_sources` and no
-    `member_of` relation with source `winrm` exists."""
-    clu = await make_device(admin, name="off-cluster", host="192.0.2.70", infra_kind="service")
-    seed = await make_device(admin, name="off-node1", host="192.0.2.71", infra_kind="server")
-    body = {"template_id": "windows_failover_cluster", "cluster": {"seed_device_id": seed["id"]}}
-    for others_on in (False, True):
-        if others_on:
-            rt.features.values["infra_virtualization"] = True
-        try:
-            for method, path in (
-                ("GET", "/api/infra/clusters"),
-                ("GET", "/api/infra/clusters/1"),
-                ("GET", "/api/infra/clusters/1/nodes/preview"),
-                ("POST", "/api/infra/clusters/1/nodes/confirm"),
-                ("POST", "/api/infra/clusters/1/nodes/2/unlink"),
-                ("PUT", "/api/infra/clusters/1/node-order"),
-            ):
-                if not _route_exists(app, method, path):
-                    continue
-                r = await admin.request(
-                    method, path, json={} if method in ("POST", "PUT") else None
-                )
-                assert r.status_code == 409, (others_on, path, r.status_code, r.text)
-                assert r.json()["error"]["details"] == [{"feature": "infra_servers"}], r.text
-            for params in ({"cluster_member": "true"}, {"sort": "cluster_member"}):
-                r = await admin.get("/api/infra/servers", params=params)
-                assert r.status_code == 409, (params, r.text)
-            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
-            assert "windows_failover_cluster" not in ids, ids
-            for dry in (True, False):
-                for b in (body, {"template_id": "windows_failover_cluster"}):
-                    r = await admin.post(
-                        f"/api/devices/{clu['id']}/bindings", json={**b, "dry_run": dry}
-                    )
-                    assert r.status_code in (404, 409, 422), (others_on, dry, r.text)
-        finally:
-            rt.features.values.pop("infra_virtualization", None)
-    assert (await sql(rt, "SELECT count(*) FROM infra_cluster_sources"))[0][0] == 0
-    q = "SELECT count(*) FROM infra_relations WHERE source = 'winrm'"
-    assert (await sql(rt, q))[0][0] == 0
-    q = "SELECT count(*) FROM template_bindings WHERE device_id = $1"
-    assert (await sql(rt, q, clu["id"]))[0][0] == 0
-    for d in (clu, seed):
-        await admin.delete(f"/api/devices/{d['id']}")
-
-
-# [infra-S6] data-model § [infra-S6] / api.md § [infra-S6]: OFF is today (S6-Q2)
 EXCHANGE_TEMPLATES = ("exchange_server", "exchange_endpoints", "exchange_org")
-EXCHANGE_ROUTES = (
-    ("GET", "/api/infra/exchange"),
-    ("GET", "/api/infra/exchange/1"),
-    ("GET", "/api/infra/exchange/1/members/preview"),
-    ("POST", "/api/infra/exchange/1/members"),
-    ("PUT", "/api/infra/exchange/1/server-order"),
-    ("PUT", "/api/infra/exchange/1/cmdlets"),
-    ("POST", "/api/infra/exchange/1/privileges/check"),
-    ("POST", "/api/infra/exchange/1/privileges/accept"),
-    ("DELETE", "/api/infra/exchange/1/privileges/accept"),
-)
+SHAREPOINT_TEMPLATES = ("sharepoint_server", "sharepoint_farm")
 
 
 def _exchange_credentials() -> dict[str, dict[str, Any]]:
@@ -1074,159 +930,45 @@ def _exchange_credentials() -> dict[str, dict[str, Any]]:
     }  # fmt: skip
 
 
-async def test_infra_s6_exchange_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
-    """[infra-S6] infra_applications OFF — alone, while another infra area is ON, and while
-    `infra_mgmt_cmdlets` is stored ON (option B inactive): every [infra-S6] route answers 409
-    naming infra_applications; the `ldap` and `psrp` credential kinds are refused (profiles, node
-    credentials, connection tests); the Exchange templates are neither listed nor bindable (dry
-    run or not); the kinds list has no `mgmt_cmdlet` while the cmdlets toggle is OFF; turning the
-    cmdlets ON while the area is OFF is refused (`422 feature_dependency`, nothing applied);
-    nothing is stored: no `infra_exchange_orgs` row, no ldap / psrp credential, no `member_of`
-    relation with source `ldap`, no `infra_exchange.*` audit row."""
+async def test_infra_s3_to_s7_no_area_gate(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
+    """[infra-S3] .. [infra-S7] [1.11 stage D] no area toggle: the winrm / ldap / psrp kinds are
+    accepted, the Windows, failover cluster, Exchange and SharePoint templates are listed as
+    ordinary templates (owner H1: no card or page of their own), a dry run binds nothing, and a
+    network-only install stores nothing in the S3-S7 tables (nothing starts by itself)."""
+    prof = _winrm_profile()
     creds = _exchange_credentials()
-    org = await make_device(admin, name="off-exorg", host="192.0.2.80", infra_kind="service")
-    srv = await make_device(admin, name="off-exsrv", host="192.0.2.81", infra_kind="server")
-
-    def body_of(r: httpx.Response) -> dict[str, Any]:
-        return r.json()["error"]
-
-    for state in ("all_off", "servers_on", "cmdlets_stored_on"):
-        if state == "servers_on":
-            rt.features.values["infra_servers"] = True
-        if state == "cmdlets_stored_on":
-            rt.features.values["infra_mgmt_cmdlets"] = True
-        try:
-            for method, path in EXCHANGE_ROUTES:
-                if not _route_exists(app, method, path):
-                    continue
-                r = await admin.request(
-                    method, path, json={} if method in ("POST", "PUT") else None
-                )
-                assert r.status_code == 409, (state, path, r.status_code, r.text)
-                assert body_of(r)["details"] == [{"feature": "infra_applications"}], (state, r.text)
-            for kind in ("ldap", "psrp"):
-                r = await admin.post(
-                    "/api/connection-profiles",
-                    json={"kind": kind, "name": f"off-{kind}", "credentials": creds[kind]},
-                )
-                assert r.status_code == 409, (state, kind, r.status_code, r.text)
-                assert {"feature": "infra_applications"} in body_of(r)["details"], r.text
-                for node in (f"/api/devices/{org['id']}", "/api/groups/1"):
-                    r = await admin.put(
-                        f"{node}/node-credentials/{kind}", json={"credentials": creds[kind]}
-                    )
-                    assert r.status_code == 409, (state, node, kind, r.status_code, r.text)
-                    assert {"feature": "infra_applications"} in body_of(r)["details"], r.text
-                r = await admin.post(
-                    "/api/connection-profiles/test",
-                    json={"kind": kind, "device_id": org["id"], "credentials": creds[kind]},
-                )
-                assert r.status_code == 409, (state, kind, r.status_code, r.text)
-            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
-            assert not set(EXCHANGE_TEMPLATES) & set(ids), ids
-            for tpl, dev in (("exchange_org", org), ("exchange_server", srv),
-                             ("exchange_endpoints", srv)):  # fmt: skip
-                for dry in (True, False):
-                    r = await admin.post(
-                        f"/api/devices/{dev['id']}/bindings",
-                        json={"template_id": tpl, "dry_run": dry},
-                    )
-                    assert r.status_code in (404, 409, 422), (state, tpl, dry, r.text)
-            if state == "servers_on":
-                kinds = {k["kind"] for k in (await admin.get("/api/infra/kinds")).json()["items"]}
-                assert "mgmt_cmdlet" not in kinds, kinds
-        finally:
-            rt.features.values.pop("infra_servers", None)
-            rt.features.values.pop("infra_mgmt_cmdlets", None)
-    # the dependency: infra_mgmt_cmdlets cannot be turned ON while infra_applications is OFF
-    before = (await admin.get("/api/settings")).json()
-    r = await admin.put("/api/settings", json={"feature_infra_mgmt_cmdlets_enabled": True})
-    assert r.status_code == 422, r.text
-    assert body_of(r)["code"] == "feature_dependency", r.text
-    assert body_of(r)["details"] == [
-        {"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}
-    ], r.text
-    assert (await admin.get("/api/settings")).json() == before
-    # nothing stored
-    assert (await sql(rt, "SELECT count(*) FROM infra_exchange_orgs"))[0][0] == 0
-    for kind in ("ldap", "psrp"):
-        n = "SELECT count(*) FROM node_credentials WHERE kind = $1"
-        assert (await sql(rt, n, kind))[0][0] == 0, kind
-        n = "SELECT count(*) FROM connection_profiles WHERE kind = $1"
-        assert (await sql(rt, n, kind))[0][0] == 0, kind
-    q = "SELECT count(*) FROM infra_relations WHERE source = 'ldap'"
+    d = await make_device(admin, name="off-win", host="192.0.2.60")
+    made = []
+    for kind, c in (("winrm", prof["credentials"]), ("ldap", creds["ldap"]),
+                    ("psrp", creds["psrp"])):  # fmt: skip
+        r = await admin.post(
+            "/api/connection-profiles", json={"kind": kind, "name": f"off-{kind}", "credentials": c}
+        )
+        assert r.status_code == 201, (kind, r.text)
+        made.append(r.json()["id"])
+    for pid in made:
+        assert (await admin.delete(f"/api/connection-profiles/{pid}")).status_code == 204
+    ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+    want = {"windows_server", "windows_failover_cluster", *EXCHANGE_TEMPLATES,
+            *SHAREPOINT_TEMPLATES}  # fmt: skip
+    assert want <= set(ids), sorted(want - set(ids))
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings", json={"template_id": "windows_server", "dry_run": True}
+    )
+    assert r.status_code in (200, 422), r.text
+    for path in ("/api/infra/servers", "/api/infra/clusters"):
+        r = await admin.get(path)
+        assert r.status_code == 200 and r.json()["items"] == [], (path, r.text)
+    for table in ("infra_winrm_hosts", "infra_vendor_event_fields", "infra_cluster_sources",
+                  "infra_exchange_orgs", "infra_sharepoint_farms", "infra_sql_sources",
+                  "infra_relations", "template_bindings"):  # fmt: skip
+        assert (await sql(rt, f"SELECT count(*) FROM {table}"))[0][0] == 0, table
+    q = (
+        "SELECT count(*) FROM audit_log "
+        "WHERE action LIKE 'infra_exchange.%' OR action LIKE 'infra_sharepoint.%'"
+    )
     assert (await sql(rt, q))[0][0] == 0
-    q = "SELECT count(*) FROM template_bindings WHERE device_id = ANY($1::int[])"
-    assert (await sql(rt, q, [org["id"], srv["id"]]))[0][0] == 0
-    q = "SELECT count(*) FROM audit_log WHERE action LIKE 'infra_exchange.%'"
-    assert (await sql(rt, q))[0][0] == 0
-    for d in (org, srv):
-        await admin.delete(f"/api/devices/{d['id']}")
-
-
-# [infra-S7] data-model § [infra-S7] / api.md § [infra-S7]: OFF is today (S7-Q4). S7 adds no toggle,
-# no credential kind and no table read while OFF: `infra_applications` gates all of it.
-SHAREPOINT_TEMPLATES = ("sharepoint_server", "sharepoint_farm")
-SHAREPOINT_ROUTES = (
-    ("GET", "/api/infra/sharepoint"),
-    ("GET", "/api/infra/sharepoint/1"),
-    ("GET", "/api/infra/sharepoint/1/members/preview"),
-    ("POST", "/api/infra/sharepoint/1/members"),
-    ("DELETE", "/api/infra/sharepoint/1/members/2"),
-)
-
-
-async def test_infra_s7_sharepoint_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
-    """[infra-S7] infra_applications OFF — alone and while `infra_servers` is ON: every [infra-S7]
-    route answers 409 naming infra_applications; the SharePoint templates are neither listed nor
-    bindable (dry run or not, with a `sharepoint` seed body); the S7 settings keys read their
-    defaults (NEW_SETTINGS); nothing is stored: no `infra_sharepoint_farms` row,
-    no binding, no `member_of` relation, no `infra_sharepoint.*` audit row."""
-    farm = await make_device(admin, name="off-spfarm", host="192.0.2.82", infra_kind="service")
-    srv = await make_device(admin, name="off-spsrv", host="192.0.2.83", infra_kind="server")
-    s = (await admin.get("/api/settings")).json()
-    for k, v in NEW_SETTINGS.items():
-        if k.startswith(("infra_sharepoint_", "infra_each_member_")):
-            assert s.get(k) == v, (k, s.get(k))
-    web_apps = [{"id": "intranet", "host": "intranet.example.test"}]
-    for state in ("all_off", "servers_on"):
-        if state == "servers_on":
-            rt.features.values["infra_servers"] = True
-        try:
-            for method, path in SHAREPOINT_ROUTES:
-                if not _route_exists(app, method, path):
-                    continue
-                r = await admin.request(
-                    method, path, json={"items": []} if method == "POST" else None
-                )
-                assert r.status_code == 409, (state, path, r.status_code, r.text)
-                e = r.json()["error"]
-                assert e["code"] == "feature_disabled", (state, r.text)
-                assert e["details"] == [{"feature": "infra_applications"}], (state, r.text)
-            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
-            assert not set(SHAREPOINT_TEMPLATES) & set(ids), ids
-            bodies = (
-                (srv, {"template_id": "sharepoint_server"}),
-                (farm, {"template_id": "sharepoint_farm", "params": {"web_apps": web_apps},
-                        "sharepoint": {"seed_device_id": srv["id"]}}),
-            )  # fmt: skip
-            for dev, body in bodies:
-                for dry in (True, False):
-                    r = await admin.post(
-                        f"/api/devices/{dev['id']}/bindings", json={**body, "dry_run": dry}
-                    )
-                    assert r.status_code in (404, 409, 422), (state, body, dry, r.text)
-        finally:
-            rt.features.values.pop("infra_servers", None)
-    assert (await sql(rt, "SELECT count(*) FROM infra_sharepoint_farms"))[0][0] == 0
-    q = "SELECT count(*) FROM template_bindings WHERE device_id = ANY($1::int[])"
-    assert (await sql(rt, q, [farm["id"], srv["id"]]))[0][0] == 0
-    q = "SELECT count(*) FROM infra_relations WHERE from_device_id = ANY($1::int[])"
-    assert (await sql(rt, q, [farm["id"], srv["id"]]))[0][0] == 0
-    q = "SELECT count(*) FROM audit_log WHERE action LIKE 'infra_sharepoint.%'"
-    assert (await sql(rt, q))[0][0] == 0
-    for d in (farm, srv):
-        await admin.delete(f"/api/devices/{d['id']}")
+    await admin.delete(f"/api/devices/{d['id']}")
 
 
 # ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)
@@ -1291,7 +1033,7 @@ async def _network_objects(admin: httpx.AsyncClient, lb: Labels) -> dict[str, An
     return out
 
 
-async def test_golden_network_objects(rt: Runtime, admin: httpx.AsyncClient, feats: Any) -> None:
+async def test_golden_network_objects(rt: Runtime, admin: httpx.AsyncClient) -> None:
     """[infra-F0] additive-key rule (api.md § [infra-F0] Type changes): with every infra toggle
     OFF, `Device`, `Sensor`, the tree, groups, `GET /api/sensor-types` (binding-only types not
     listed) and `GET /api/device-templates` (no schema-2 item) are byte-identical to 1.8.0 after
@@ -1304,25 +1046,42 @@ async def test_golden_network_objects(rt: Runtime, admin: httpx.AsyncClient, fea
         compare("network_objects", objects)
         return
     want = golden()["network_objects"]
+    # [1.11 stage D] the area toggles are removed: the schema-2 templates are listed as ordinary
+    # templates (an admin links them without a switch); the schema-1 items are byte-identical
+    tpl = objects["device_templates"]
+    s2 = [i for i in tpl["items"] if i.get("schema") == 2]
+    assert s2 and all(i.get("requires", {}).get("feature") for i in s2), s2[:1]
+    objects["device_templates"] = {
+        **tpl,
+        "items": [i for i in tpl["items"] if i.get("schema") != 2],
+    }
     for part, value in objects.items():
         assert value == want[part], f"{part} differs from 1.8.0 (golden): see the assertion diff"
-    from netmon.services.features import FEATURES
-
-    if "infra_applications" not in FEATURES:  # before F0 registered the areas
-        return
-    feats(infra_applications=True)
-    r = await admin.get("/api/sensor-types")
-    assert r.status_code == 200, r.text
-    items_on = normalise_objects(r.json(), lb)["items"]
+    # [1.11 stage D] binding-only sensor types are listed once a schema-2 link exists (only what
+    # the install needs): a link makes them appear with exactly `binding_only: true` + `source`
+    d = lb.by_kind["device"]
+    dev_id = next(k for k, v in d.items() if v == "device:srv-web")
+    await sql(
+        rt,
+        "INSERT INTO template_bindings (device_id, template_id, template_version, "
+        "template_source, schema, state, resolved, resolved_digest) "
+        "VALUES ($1, 'windows_server', 1, 'builtin', 2, 'paused', '{}', repeat('0', 64))",
+        dev_id,
+    )
+    try:
+        r = await admin.get("/api/sensor-types")
+        assert r.status_code == 200, r.text
+        items_on = normalise_objects(r.json(), lb)["items"]
+    finally:
+        await sql(rt, "DELETE FROM template_bindings WHERE device_id = $1", dev_id)
     items_off = want["sensor_types"]["items"]
     extra = [t for t in items_on if t not in items_off]
-    assert extra, "infra_applications ON lists no binding-only sensor type"
+    assert extra, "a schema-2 link lists no binding-only sensor type"
     for t in extra:
         assert t.get("binding_only") is True and isinstance(t.get("source"), str), t
-    assert [t for t in items_on if t in items_off] == items_off, "ON changed a network sensor type"
-    feats(infra_applications=False)
+    assert [t for t in items_on if t in items_off] == items_off, "changed a network sensor type"
     r = await admin.get("/api/sensor-types")
-    assert normalise_objects(r.json(), lb) == want["sensor_types"], "OFF again: not the 1.8.0 list"
+    assert normalise_objects(r.json(), lb) == want["sensor_types"], "no link: not the 1.8.0 list"
 
 
 # ---------------------------------------------------------------- WebSocket: unsubscribed sockets
@@ -1577,6 +1336,14 @@ async def test_upgrade_from_1_8_0_changes_nothing_and_everything_new_is_off(
         await runtime.start(run_poller=False, maintenance=False)
         for n in NEW_FEATURES:
             assert not runtime.features.enabled(n), f"{n} is ON after the upgrade"
+        # [1.11 stage D] the area toggles are removed: no setting row was written for them and
+        # 0053 recorded nothing on a 1.8.0 install (it had no link and no detached sensor)
+        c = await asyncpg.connect(url)
+        try:
+            for t in ("protection_exceptions", "upgrade_records", "sensor_risk_acceptances"):
+                assert await c.fetchval(f"SELECT count(*) FROM {t}") == 0, t
+        finally:
+            await c.close()
         app = create_app(runtime.settings, runtime=runtime, manage_runtime=False)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as a:

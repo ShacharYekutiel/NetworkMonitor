@@ -35,6 +35,7 @@ from netmon.infra.collector import writer as fw
 from netmon.infra.collector.interface import CollectError, CollectResult, QueryResult
 from netmon.infra.privileges import state as pstate
 from netmon.infra.sql import store as sql
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 
 PW = "sql-api-pw-for-tests-only"  # test credential, never a real one
@@ -161,7 +162,7 @@ async def apps(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.AsyncCl
         yield admin
     finally:
         rt.features.values.pop("infra_applications", None)
-        await admin.put("/api/settings", json={"infra_sql_block_excess_privileges": True})
+        await admin.put("/api/settings", json={"infra_block_excess_privileges": True})
 
 
 async def _bind(rt: Any, admin: httpx.AsyncClient, name: str, tid: str = "mssql_instance") -> dict:
@@ -222,7 +223,7 @@ async def _feed(
 
 
 async def _src(c: httpx.AsyncClient, bid: int) -> dict[str, Any]:
-    r = await c.get(f"/api/infra/sql/{bid}")
+    r = await h1.get(c, f"/api/infra/sql/{bid}")  # [1.11 stage D] H1: the card is removed
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -232,23 +233,18 @@ async def _marks(c: httpx.AsyncClient, device_id: int) -> list[str]:
 
 
 @requires_db
-async def test_off_is_409_before_validation(rt: Any, admin: httpx.AsyncClient) -> None:
-    rt.features.values["infra_servers"] = True  # another area ON is not enough
-    try:
-        for method, path, body in (
-            ("GET", "/api/infra/sql", None),
-            ("GET", "/api/infra/sql?limit=0", None),
-            ("GET", "/api/infra/sql/not-an-int", None),
-            ("POST", "/api/infra/sql/999999/privileges/check", None),
-            ("POST", "/api/infra/sql/x/privileges/accept", {"digest": "nope"}),
-            ("DELETE", "/api/infra/sql/999999/privileges/accept", None),
-            ("POST", "/api/infra/sql/1/ag/AG1/device", {}),
-        ):
-            r = await admin.request(method, path, json=body)
-            assert r.status_code == 409, (method, path, r.text)
-            assert r.json()["error"]["details"] == [{"feature": "infra_applications"}]
-    finally:
-        rt.features.values.pop("infra_servers", None)
+async def test_card_routes_gone_and_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] owner H1: the instance list and card are removed (404); the privilege
+    and AG routes stay, with no area toggle (they reach their own validation)."""
+    for path in ("/api/infra/sql", "/api/infra/sql/1"):
+        assert (await admin.get(path)).status_code == 404, path
+    for method, path, body, code in (
+        ("POST", "/api/infra/sql/999999/privileges/check", None, 404),
+        ("POST", "/api/infra/sql/x/privileges/accept", {"digest": "nope"}, 422),
+        ("DELETE", "/api/infra/sql/999999/privileges/accept", None, 404),
+    ):
+        r = await admin.request(method, path, json=body)
+        assert r.status_code == code, (method, path, r.text)
 
 
 @requires_db
@@ -298,11 +294,11 @@ async def test_facts_block_accept_withdraw(
     src = await _src(admin, bid)
     assert src["privileges"]["blocking"] is True and src["collection"]["state"] == "blocked"
     assert src["stale"] is True and await _marks(admin, ids["device"]) == ["excess_privileges"]
-    v = (await viewer.get(f"/api/infra/sql/{bid}")).json()
+    v = (await h1.get(viewer, f"/api/infra/sql/{bid}", admin=False)).json()
     assert v["privileges"]["excess"] == [] and v["privileges"]["state"] == "excess"
     # list filters
     for state, n in (("blocked", 1), ("excess", 1), ("unknown", 0)):
-        r = await admin.get("/api/infra/sql", params={"state": state})
+        r = await h1.get(admin, "/api/infra/sql", state=state)
         assert r.status_code == 200 and len(r.json()["items"]) == n, (state, r.text)
     # accept: the literal is required, a wrong digest is refused
     url = f"/api/infra/sql/{bid}/privileges/accept"
@@ -321,37 +317,23 @@ async def test_facts_block_accept_withdraw(
     acts = {i["action"] for i in rows}
     assert {"infra_sql.blocked", "infra_sql.risk_accept", "infra_sql.risk_withdraw"} <= acts
     # protection OFF: warning only
-    await admin.put("/api/settings", json={"infra_sql_block_excess_privileges": False})
+    await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     await _feed(rt, ids, rep, None, protection=False)
     src = await _src(admin, bid)
     assert src["privileges"]["blocking"] is False
     assert await _marks(admin, ids["device"]) == ["excess_privileges"]
-    assert (await admin.get("/api/infra/sql", params={"state": "blocked"})).json()["items"] == []
+    assert (await h1.get(admin, "/api/infra/sql", state="blocked")).json()["items"] == []
 
 
 @requires_db
-async def test_list_cursor_and_not_sql_binding(rt: Any, apps: httpx.AsyncClient) -> None:
+async def test_not_sql_binding(rt: Any, apps: httpx.AsyncClient) -> None:
+    """[1.11 stage D] H1: the list and its cursor are removed with the card; the kept routes
+    still refuse another template's binding."""
     admin = apps
-    made = [await _bind(rt, admin, f"sqlc{i}") for i in range(3)]
     other = await _bind(rt, admin, "ontap-x", "netapp_ontap")
-    r = await admin.get(f"/api/infra/sql/{other['binding']}")
+    r = await admin.post(f"/api/infra/sql/{other['binding']}/privileges/check")
     assert r.status_code == 422 and r.json()["error"]["code"] == "not_sql_binding"
-    assert (await admin.get("/api/infra/sql/999999")).status_code == 404
-    seen: list[int] = []
-    cursor = None
-    while True:
-        params: dict[str, Any] = {"limit": 2}
-        if cursor:
-            params["cursor"] = cursor
-        page = (await admin.get("/api/infra/sql", params=params)).json()
-        seen += [i["binding_id"] for i in page["items"]]
-        cursor = page["next_cursor"]
-        if cursor is None:
-            break
-    assert seen == [m["binding"] for m in made]
-    r = await admin.get("/api/infra/sql", params={"q": "sqlc1"})
-    assert [i["binding_id"] for i in r.json()["items"]] == [made[1]["binding"]]
-    assert (await admin.get("/api/infra/sql", params={"cursor": "!!"})).status_code == 400
+    assert (await admin.post("/api/infra/sql/999999/privileges/check")).status_code == 404
 
 
 @requires_db

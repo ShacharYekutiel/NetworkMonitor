@@ -130,10 +130,7 @@ async def test_profile_sealed_write_only_and_username_not_audited(
         "name": "VC read-only",
         "credentials": {"username": USER, "password": PW},
     }
-    rt.features.values.pop("infra_virtualization", None)
-    r = await admin.post("/api/connection-profiles", json=body)
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-    rt.features.values["infra_virtualization"] = True
+    # [1.11 stage D] no area toggle: saved with no feature ON
     r = await infra.post("/api/connection-profiles", json=body)
     assert r.status_code == 201, r.text
     p = r.json()

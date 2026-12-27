@@ -94,12 +94,11 @@ async def test_instance_sets_through_the_rule_api(
         f"/api/discovery-rules/{rid}/objects/{obj['id']}/monitor", json={"monitor": "ignored"}
     )
     assert r.status_code == 422
-    # the area OFF: hidden from the device list, 409 on the rule (as the 1.10 set routes)
+    # [1.11 stage D] no area toggle: the rule stays listed with no feature ON
     rt.features.values["infra_applications"] = False
     try:
         v = (await viewer.get(url)).json()
-        assert v["rules"] == [] and v["hidden_rules"] == len(rules)
-        r = await viewer.get(f"/api/discovery-rules/{rid}")
-        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+        assert len(v["rules"]) == len(rules) and v["hidden_rules"] == 0
+        assert (await viewer.get(f"/api/discovery-rules/{rid}")).status_code == 200
     finally:
         rt.features.values["infra_applications"] = True

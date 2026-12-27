@@ -123,7 +123,7 @@ async def test_snmp_candidates_and_create(
     r = await admin.get(url, params={"source": "instance_set"})
     assert r.status_code == 422  # set_id required
     r = await admin.get(url, params={"source": "instance_set", "set_id": 1})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    assert r.status_code == 404  # [1.11 stage D] no area gate first: no such set
 
 
 @requires_db
@@ -165,10 +165,11 @@ async def test_instance_set_candidates(rt: Any, infra: httpx.AsyncClient, applia
         params={"source": "instance_set", "set_id": iset["set_id"]},
     )
     assert r.status_code == 404  # a set of another device
+    # [1.11 stage D] no area toggle: the set stays offered with no feature ON
     rt.features.values["infra_applications"] = False
     try:
-        assert (await _catalog(infra, d["id"]))["instance_sets"] == []
+        assert (await _catalog(infra, d["id"]))["instance_sets"] != []
         r = await infra.get(url, params={"source": "instance_set", "set_id": iset["set_id"]})
-        assert r.status_code == 409
+        assert r.status_code == 200
     finally:
         rt.features.values["infra_applications"] = True

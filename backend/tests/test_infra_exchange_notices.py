@@ -21,6 +21,7 @@ import pytest
 from sqlalchemy import text
 
 from netmon.infra.exchange import org as xorg
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 
 GUIDS = {
@@ -202,8 +203,6 @@ async def test_new_server_one_event_and_notice(rt: Any, infra: httpx.AsyncClient
     async with rt.sessionmaker() as s:
         n = (await s.execute(text("SELECT count(*) FROM devices WHERE name = 'EX3-n1'"))).scalar()
     assert n == 0
-    org = (await infra.get(f"/api/infra/exchange/{o['binding']}")).json()
-    assert org["member_notices"] == notes
 
 
 @requires_db
@@ -214,9 +213,8 @@ async def test_removed_server_one_event_and_mark(rt: Any, infra: httpx.AsyncClie
     assert len(evs) == 1 and "EX2-n2" in evs[0] and "no longer" in evs[0]
     notes = await _notices(rt, o["binding"])
     assert [(n["server"], n["change"]) for n in notes] == [("EX2-n2", "removed")]
-    org = (await infra.get(f"/api/infra/exchange/{o['binding']}")).json()
-    removed = {m["name"]: m["removed"] for m in org["members"]}
-    assert removed == {"EX1-n2": False, "EX2-n2": True}
+    # ([1.11 stage D] H1: the organisation card that showed the mark is removed; the notice
+    # above is what is stored)
     assert await _relations(rt, o["org"]["id"]) == 2  # nothing deleted
     async with rt.sessionmaker() as s:
         en = (
@@ -360,6 +358,6 @@ async def test_blocked_org_check_only_get_command(
             )
         ).scalar_one()
     assert (st, ps) == ("ok", "read_only")
-    org = (await infra.get(f"/api/infra/exchange/{bid}")).json()
+    org = (await h1.get(rt, f"/api/infra/exchange/{bid}")).json()
     assert org["cmdlets"]["privileges"]["blocking"] is False
     assert PASSWORD not in json.dumps(org)

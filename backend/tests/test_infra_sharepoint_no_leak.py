@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import event, text
 
 from netmon.infra.sharepoint import card
+from tests import h1_cards as h1
 from tests.conftest import requires_db
 from tests.test_infra_sharepoint_api import _member, _set
 from tests.test_infra_sharepoint_farm import F1, _bound_farm, _collect, _row, _server
@@ -66,8 +67,10 @@ async def test_no_secret_or_server_output_anywhere(rt: Any, apps: httpx.AsyncCli
     await _collect(rt, b, {**_row(F1), "dsn": DSN, "body": BODY})  # a new server: event + notice
     url = f"/api/infra/sharepoint/{bid}"
     answers = [
-        (await apps.get("/api/infra/sharepoint")).text,
-        (await apps.get(url)).text,
+        # [1.11 stage D] H1: the farm list / card routes are removed; their answers are still
+        # what the members and notices are built from (tests/h1_cards.py)
+        (await h1.get(rt, "/api/infra/sharepoint")).text,
+        (await h1.get(rt, url)).text,
         (await apps.get(f"{url}/members/preview", params={"add_by_name": ["x.corp.example"]})).text,
     ]
     r = await apps.post(f"{url}/members", json={"items": [{"server": "sp-nl1b",

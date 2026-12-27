@@ -58,6 +58,24 @@ INFRA_FLAGS: dict[str, bool] = {
     "templates_auto_upgrade": False,  # IT-X6
     "infra_auth_backoff_enabled": True,  # IT-X6 (protection, ON)
     "infra_unknown_on_collection_failure": True,  # IT-X6 (protection, ON)
+    # [1.11 stage D] the two merged protections (docs/design-1.11.md §5, owner H2 2026-12-27)
+    "infra_block_excess_privileges": True,  # was 5 keys (MERGED_PROTECTIONS)
+    "infra_encrypted_transport_only": True,  # was 2 keys (MERGED_PROTECTIONS)
+}
+# [1.11 stage D] protections 13 -> 8: each old key of a merged group -> (merged key, area). The
+# old keys are no longer settings (not in GET, ignored by PUT); their 1.10 rows stay untouched
+# for a downgrade. Reading an old key (`get`, `get_all`) answers its **effective** value for its
+# area: the merged key, unless the area has a recorded exception (table protection_exceptions,
+# written once by migration 0053 where the old key was OFF; an admin can only end one), which
+# keeps the area's 1.10 behaviour (unprotected). Every reader of an old key is thereby correct.
+MERGED_PROTECTIONS: dict[str, tuple[str, str]] = {
+    "infra_vsphere_block_excess_privileges": ("infra_block_excess_privileges", "vsphere"),
+    "infra_storage_block_excess_privileges": ("infra_block_excess_privileges", "storage"),
+    "infra_winrm_block_excess_privileges": ("infra_block_excess_privileges", "winrm"),
+    "infra_sql_block_excess_privileges": ("infra_block_excess_privileges", "sql"),
+    "infra_mgmt_cmdlets_block_excess": ("infra_block_excess_privileges", "exchange_cmdlets"),
+    "infra_winrm_https_only": ("infra_encrypted_transport_only", "winrm"),
+    "infra_exchange_psrp_https_only": ("infra_encrypted_transport_only", "exchange_psrp"),
 }
 
 
@@ -122,7 +140,7 @@ from netmon.infra.sets.forecast import SETTINGS as _FORECAST_SETTINGS  # noqa: E
 
 VSPHERE_FLAGS: dict[str, bool] = {
     "infra_maintenance_follows_host": True,  # protection, ON
-    "infra_vsphere_block_excess_privileges": True,  # protection, ON (owner decision 4)
+    # [1.11 stage D] infra_vsphere_block_excess_privileges: MERGED_PROTECTIONS
 }
 # ... and limits -> (default, minimum, maximum); `infra_collect_threads_vsphere` is automatic
 VSPHERE_LIMITS: dict[str, tuple[int, int, int]] = {
@@ -182,9 +200,8 @@ VSPHERE_REASONS: dict[str, str] = {
 }
 # [infra-S3] data-model § [infra-S3] Settings keys (append-only): protections -> default ...
 SERVERS_FLAGS: dict[str, bool] = {
-    "infra_winrm_https_only": True,  # protection, ON
     "infra_ntlm_allowed": False,  # protection: NTLM refused while OFF
-    "infra_winrm_block_excess_privileges": True,  # protection, ON (S1 decision 4 on Windows)
+    # [1.11 stage D] infra_winrm_https_only, infra_winrm_block_excess_privileges: merged
 }
 # ... and limits -> (default, minimum, maximum); `infra_collect_threads_winrm` is automatic
 SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
@@ -229,7 +246,7 @@ SERVERS_REASONS: dict[str, str] = {
 # [infra-S5] architecture § IT.10.11 (append-only): booleans -> default (a protection, and the
 # owner item 22 switch) ...
 SQL_FLAGS: dict[str, bool] = {
-    "infra_sql_block_excess_privileges": True,  # protection, ON (S1 decision 4 on SQL logins)
+    # [1.11 stage D] infra_sql_block_excess_privileges: MERGED_PROTECTIONS
     "infra_sql_ag_device_auto": False,  # owner item 22: an AG device is only offered
 }
 # ... integer limits -> (default, minimum, maximum) (owner items 19 / 20 as settings) ...
@@ -289,8 +306,7 @@ SQL_REASONS: dict[str, str] = {
 }
 # [infra-S6] architecture § IT.11.13 (append-only): protections -> default ...
 EXCH_FLAGS: dict[str, bool] = {
-    "infra_mgmt_cmdlets_block_excess": True,  # protection, ON (S1 decision 4 on the cmdlets)
-    "infra_exchange_psrp_https_only": True,  # protection, ON (owner item 28 default)
+    # [1.11 stage D] infra_mgmt_cmdlets_block_excess, infra_exchange_psrp_https_only: merged
 }
 # ... integer limits -> (default, minimum, maximum) (owner items 24 / 25 as settings) ...
 EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
@@ -422,7 +438,7 @@ SP_REASONS: dict[str, str] = {
 }
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {
-    "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
+    # [1.11 stage D] infra_storage_block_excess_privileges: MERGED_PROTECTIONS
 }
 # ... and limits -> (default, minimum, maximum)
 STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
@@ -504,6 +520,11 @@ INFRA_REASONS: dict[str, str] = {
     "account is not locked out (protection, ON)",
     "infra_unknown_on_collection_failure": "when a collection fails, its sensors read unknown "
     "instead of down, so only the collection-status sensor alerts (protection, ON)",
+    # [1.11 stage D] the merged protections (design §5)
+    "infra_block_excess_privileges": "stop collecting from an account that can do more than "
+    "read, until an admin accepts it (vSphere, storage, WinRM, SQL, cmdlets; protection, ON)",
+    "infra_encrypted_transport_only": "connect to Windows and Exchange over HTTPS only, never "
+    "plain HTTP (protection, ON)",
     "infra_auth_backoff_failures": "consecutive authentication failures before backing off",
     "infra_auth_backoff_initial_s": "first back-off after repeated authentication failures "
     "(doubles up to the maximum)",
@@ -692,6 +713,7 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
     **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
     **INFRA_FLAGS,  # [infra-F0]
+    **dict.fromkeys(MERGED_PROTECTIONS, True),  # [1.11 stage D] read only, never in GET
     **{k: v[0] for k, v in INFRA_LIMITS.items()},  # [infra-F0] IT-X6
     **VSPHERE_FLAGS,  # [infra-S1]
     **{k: v[0] for k, v in VSPHERE_LIMITS.items()},  # [infra-S1]
@@ -791,12 +813,36 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
             out[row.key] = {**out[row.key], **value}
         elif row.key in ADAPTIVE_KEYS and value is None:
             continue  # [infra-F0] automatic
-        elif row.key in out:
+        elif row.key in out and row.key not in MERGED_PROTECTIONS:
             out[row.key] = value
+    exceptions = await protection_exceptions(session)  # [1.11 stage D]
+    for key, (merged, area) in MERGED_PROTECTIONS.items():
+        out[key] = _effective(out[merged], merged, area, exceptions)
     return out
 
 
+async def protection_exceptions(session: AsyncSession) -> set[tuple[str, str]]:
+    """[1.11 stage D] the recorded (merged key, area) exceptions (empty before migration 0053)."""
+    from sqlalchemy import text
+
+    if not (
+        await session.execute(text("SELECT to_regclass('protection_exceptions') IS NOT NULL"))
+    ).scalar():
+        return set()
+    rows = await session.execute(text("SELECT key, area FROM protection_exceptions"))
+    return {(str(r.key), str(r.area)) for r in rows}
+
+
+def _effective(merged_on: bool, merged: str, area: str, exceptions: set[tuple[str, str]]) -> bool:
+    return bool(merged_on) and (merged, area) not in exceptions
+
+
 async def get(session: AsyncSession, key: str) -> Any:
+    if key in MERGED_PROTECTIONS:  # [1.11 stage D] the old key's effective value
+        merged, area = MERGED_PROTECTIONS[key]
+        return _effective(
+            await get(session, merged), merged, area, await protection_exceptions(session)
+        )
     row = await session.get(Setting, key)
     if row is None or (key in ADAPTIVE_KEYS and row.value is None):
         return defaults()[key]
@@ -824,6 +870,8 @@ async def reset(session: AsyncSession, key: str) -> None:
 async def ensure_defaults(session: AsyncSession) -> None:
     existing = set((await session.execute(select(Setting.key))).scalars())
     for key, value in defaults().items():
+        if key in MERGED_PROTECTIONS:  # [1.11 stage D] read only: never a new row
+            continue
         if key not in existing and key not in ADAPTIVE_KEYS:  # [infra-F0] adaptive: no row
             await put(session, key, copy.deepcopy(value))
 

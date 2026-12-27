@@ -588,9 +588,14 @@ async def patch_binding(
     if body.state is not None:
         if body.state == "paused" and b.state != "paused":
             paused_events += await svc.mark_paused(session, rt, b)  # IT-X8
+        from netmon.infra import holds  # [1.11 stage D] an admin's choice ends the hold
+
+        hold_ended = await holds.release_binding(session, b.id)
         b.state = body.state
     after = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
     changes = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+    if body.state is not None and hold_ended:  # [1.11 stage D] audited with the state
+        changes["paused_reason"] = ["area_switch_removed", None]
     if item_diff:  # [infra-S3] S3-12 the audit lists the item ids
         changes["items_added"] = [None, {k: a for k, (a, _r) in item_diff.items() if a}]
         changes["items_removed"] = [None, {k: r for k, (_a, r) in item_diff.items() if r}]

@@ -850,9 +850,10 @@ def test_registry_user_sql_switch(tmp_path: Path, fake_kinds: None) -> None:
 
 
 def test_area_features_match_the_registry() -> None:
-    from netmon.services.features import INFRA_AREA_FEATURES
+    """[1.11 stage D] the areas are labels of `requires.feature` (the toggles are retired)."""
+    from netmon.services.features import RETIRED_FEATURES
 
-    assert schema2.INFRA_AREA_FEATURES == INFRA_AREA_FEATURES
+    assert tuple(schema2.INFRA_AREAS) == RETIRED_FEATURES[:5]
 
 
 # ------------------------------------------------------------------ [infra-S1] S1-16 support phases

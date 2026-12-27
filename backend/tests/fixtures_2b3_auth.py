@@ -18,7 +18,7 @@ LDAP_SIM = REPO / "tests" / "sim" / "ldap"
 async def feats(rt: Any, clean: None) -> AsyncIterator[Callable[..., None]]:
     """Turn features on/off directly on the runtime's FeatureManager (no settings write);
     everything is OFF again afterwards."""
-    from netmon.services.features import FEATURES, FeatureManager
+    from netmon.services.features import FEATURES, RETIRED_FEATURES, FeatureManager
 
     if getattr(rt, "features", None) is None:  # before the runtime wires one
         rt.features = FeatureManager(rt)
@@ -26,6 +26,8 @@ async def feats(rt: Any, clean: None) -> AsyncIterator[Callable[..., None]]:
 
     def set_(**kw: bool) -> None:
         for k, v in kw.items():
+            if k in RETIRED_FEATURES:  # [1.11 stage D] removed toggles: always available
+                continue
             assert k in FEATURES, k
             rt.features.values[k] = bool(v)
 

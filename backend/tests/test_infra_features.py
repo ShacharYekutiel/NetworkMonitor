@@ -5,16 +5,19 @@ from __future__ import annotations
 
 from netmon.services.features import FEATURES, INFRA_FEATURES, SETTING_KEYS, setting_key
 
+# [1.11 stage D] the five area toggles and `infra_mgmt_cmdlets` are removed (RETIRED_FEATURES)
 EXPECTED = (
     "dashboards",
     "user_teams",
+    "aws_inventory",  # [1.10] AWS inventory
+)
+RETIRED = (
     "infra_servers",
     "infra_virtualization",
     "infra_storage",
     "infra_hardware",
     "infra_applications",
-    "infra_mgmt_cmdlets",  # [infra-S6] option B (not an area)
-    "aws_inventory",  # [1.10] AWS inventory (not a template area)
+    "infra_mgmt_cmdlets",
 )
 
 
@@ -31,20 +34,22 @@ def test_infra_features_registered_after_the_network_ones() -> None:
         assert SETTING_KEYS[setting_key(f)] == f
 
 
-def test_mgmt_cmdlets_is_not_an_area() -> None:
-    """[infra-S6] `infra_mgmt_cmdlets` gates option B inside the applications area: a template's
-    `requires.feature` can never name it, and it does not count as "an infra area is ON"."""
-    from netmon.api import sensors
-    from netmon.services.features import INFRA_AREA_FEATURES
+def test_area_toggles_are_retired() -> None:
+    """[1.11 stage D] the area toggles are no longer features (no setting, no API gate); a 1.10
+    code path that still asks reads "available"; a template's `requires.feature` names an area
+    (a label) and the copies never drift."""
+    from types import SimpleNamespace
+
+    from netmon.services.features import RETIRED_FEATURES, FeatureManager, require
     from netmon.templates import schema2
 
-    assert INFRA_AREA_FEATURES == (
-        "infra_servers", "infra_virtualization", "infra_storage", "infra_hardware",
-        "infra_applications",
-    )  # fmt: skip
-    # the hard-coded copies can never drift from the registry
-    assert tuple(sensors.INFRA_AREA_FEATURES) == INFRA_AREA_FEATURES
-    assert tuple(schema2.INFRA_AREA_FEATURES) == INFRA_AREA_FEATURES
+    assert RETIRED_FEATURES == RETIRED
+    assert not set(RETIRED) & set(FEATURES)
+    assert tuple(schema2.INFRA_AREAS) == RETIRED[:5]
+    fm = FeatureManager(SimpleNamespace())
+    assert all(fm.enabled(n) for n in RETIRED)
+    assert not any(setting_key(n) in SETTING_KEYS for n in RETIRED)
+    require(SimpleNamespace(features=fm), "infra_servers")  # never 409
 
 
 def test_no_legacy_teams_feature_name() -> None:

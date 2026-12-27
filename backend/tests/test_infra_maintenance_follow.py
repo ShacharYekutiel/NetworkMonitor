@@ -245,14 +245,9 @@ async def test_horizon_expiry_and_switches(
     # with the protection OFF nothing opens
     assert not await _sync(rt, lab, clock.now(), True, on=False)
     await admin.put("/api/settings", json={"infra_maintenance_follows_host": True})
-    # ON again: a new window; then the feature OFF ends it
+    # ON again: a new window ([1.11 stage D] no area toggle that could end it any more)
     assert await _sync(rt, lab, clock.now(), True)
     assert rt.maintenance.in_maintenance(lab["host"])
-    r = await admin.put("/api/settings", json={"feature_infra_virtualization_enabled": False})
-    assert r.status_code == 200
-    clock.advance(1)
-    await rt.maintenance.evaluate()
-    assert not rt.maintenance.in_maintenance(lab["host"])
     # a host without a device opens no window
     facts = follow.HostFacts(lab["obj"], None, "esx1", True, None, None)
     async with rt.sessionmaker() as s:
@@ -342,10 +337,10 @@ async def _last_event_id(rt: Runtime) -> int:
 async def test_off_ordinary_windows_events_unchanged(
     rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock
 ) -> None:
-    """Network-lead condition (1): infra OFF, only ordinary windows (a `runs_on` relation in
-    the table changes nothing) → exactly the 2b-1 maintenance events: one started / ended per
-    window, scope fields as before, no device-level event for a device a window covers."""
-    assert not rt.features.enabled("infra_virtualization")
+    """Network-lead condition (1): only ordinary windows (a `runs_on` relation in the table
+    changes nothing; [1.11 stage D] no area toggle any more) → exactly the 2b-1 maintenance
+    events: one started / ended per window, scope fields as before, no device-level event for
+    a device a window covers."""
     lab = await _lab(rt, admin)  # vc, host, vm (runs_on host), other
     root = (await admin.get("/api/groups", params={"parent_id": "root"})).json()["items"][0]
     t0 = clock.now()

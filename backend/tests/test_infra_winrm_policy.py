@@ -45,7 +45,7 @@ async def _version(s: session.WinrmSession, ctx: ExecCtx) -> str:
         (lambda sim: _ntlm(sim), None, "auth", "protocol", "NTLM is turned off (setting infra_ntlm_allowed)"),
         (lambda sim: _ntlm(sim), ExecCtx(), "auth", "protocol", "NTLM is turned off (setting infra_ntlm_allowed)"),
         (lambda sim: _ntlm(sim, "http"), ExecCtx(winrm_ntlm_allowed=True), "connect", "protocol",
-         "WinRM over HTTP is turned off (setting infra_winrm_https_only)"),
+         "WinRM over HTTP is turned off (setting infra_encrypted_transport_only)"),
     ],
     ids=["nothing-given", "defaults", "http-at-default"],
 )  # fmt: skip

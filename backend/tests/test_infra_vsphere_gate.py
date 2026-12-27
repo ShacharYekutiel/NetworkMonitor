@@ -167,7 +167,7 @@ async def test_protection_off_normal_job_with_the_mark(
     rt: Runtime, admin: httpx.AsyncClient, lab: Lab
 ) -> None:
     await _state(rt, lab.device_id, "ok")
-    await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     rt.features.values["infra_virtualization"] = True
     try:
         await _collect(lab)
@@ -180,7 +180,7 @@ async def test_protection_off_normal_job_with_the_mark(
         assert got["infra_warnings"] == ["excess_privileges"]
     finally:
         rt.features.values.pop("infra_virtualization", None)
-        await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": True})
+        await admin.put("/api/settings", json={"infra_block_excess_privileges": True})
 
 
 async def test_other_sources_untouched(rt: Runtime, lab: Lab) -> None:

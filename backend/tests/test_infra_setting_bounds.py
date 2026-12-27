@@ -229,7 +229,9 @@ async def test_reads_once_per_batch(rt: Any, admin: httpx.AsyncClient) -> None:
         await _feed(rt, tg, 200)
     nb1, nb6, np1, np6 = [await _count(rt, tg) for tg in (b1, b6, p1, p6)]
     assert nb6 - nb1 == np6 - np1, (nb1, nb6, np1, np6)
-    assert 0 < nb1 - np1 <= 2, (nb1, np1)  # the settings, the params
+    # the settings, the params; [1.11 stage D] + the protection exceptions read with the
+    # settings (`settings.get_all`: its table check and its rows), once per batch too
+    assert 0 < nb1 - np1 <= 4, (nb1, np1)
     # plain thresholds: the channel shape is unchanged (no `effective_thresholds`)
     r = await admin.get(f"/api/sensors/{p1[0][0]}")
     assert "effective_thresholds" not in r.json()["channels"][0]

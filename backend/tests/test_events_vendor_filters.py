@@ -1,10 +1,11 @@
 """[infra-S3] S3-09 `GET /api/events` `log` / `source` filters and `Event.vendor` (api.md
-§ [infra-S3] Type changes; network lead's conditions): with infra_storage and infra_servers both
-OFF the statements and the answer are today's (no join, no extra query; the parameters ignored
-with `filters_ignored`); ON without filters one LEFT JOIN on the side table's primary key in the
-page statement only (the count statement stays join-free; EXPLAIN: same events index, no seq scan
-of the side table); filters bounded (device / sensor required, <= 20 values, <= 256 characters),
-case-insensitive, OR within a parameter and AND across; vendor values cleaned on the way out."""
+§ [infra-S3] Type changes; network lead's conditions): with no infrastructure in use ([1.11
+stage D]: the area toggles are removed) the statements and the answer are today's (no join,
+no extra query; the parameters ignored with `filters_ignored`); in use without filters one
+LEFT JOIN on the side table's primary key in the page statement only (the count statement
+stays join-free; EXPLAIN: same events index, no seq scan of the side table); filters bounded
+(device / sensor required, <= 20 values, <= 256 characters), case-insensitive, OR within a
+parameter and AND across; vendor values cleaned on the way out."""
 
 from __future__ import annotations
 
@@ -77,12 +78,23 @@ async def dev(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[int]:
     yield did
 
 
+@pytest.fixture(autouse=True)
+def _keep_collector(rt: Any) -> Iterator[None]:
+    had = hasattr(rt, "infra_collector")
+    before = getattr(rt, "infra_collector", None)
+    yield
+    if had:
+        rt.infra_collector = before
+    elif hasattr(rt, "infra_collector"):
+        del rt.infra_collector
+
+
 def _areas(rt: Any, on: bool) -> None:
-    for f in ("infra_servers", "infra_storage"):
-        if on and f == "infra_servers":
-            rt.features.values[f] = True
-        else:
-            rt.features.values.pop(f, None)
+    """[1.11 stage D] no area toggle: "ON" is infrastructure in use (the collector's plan has a
+    device), "OFF" a network-only installation."""
+    from types import SimpleNamespace
+
+    rt.infra_collector = SimpleNamespace(plan=SimpleNamespace(devices={1: object()} if on else {}))
 
 
 async def test_off_is_today(rt: Any, admin: httpx.AsyncClient, dev: int) -> None:

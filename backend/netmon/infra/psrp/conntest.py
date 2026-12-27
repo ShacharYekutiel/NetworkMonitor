@@ -27,8 +27,8 @@ STEPS = ("resolve", "connect", "tls", "auth", "runspace", "commands")
 # (sanitised) English detail after it
 HE: dict[str, str] = {
     "the PSRP library is not installed": "ספריית PSRP אינה מותקנת",
-    "the cmdlet connection must use HTTPS (setting infra_exchange_psrp_https_only)":
-        "חיבור פקודות הניהול חייב להשתמש ב-HTTPS (ההגדרה infra_exchange_psrp_https_only)",
+    "the cmdlet connection must use HTTPS (setting infra_encrypted_transport_only)":
+        "חיבור פקודות הניהול חייב להשתמש ב-HTTPS (ההגדרה infra_encrypted_transport_only)",
     "no member server to connect to": "אין שרת חבר שאפשר להתחבר אליו",
     "the server did not open a session in time": "השרת לא פתח סשן בזמן",
     "the server refused the session": "השרת דחה את הסשן",
@@ -117,7 +117,7 @@ async def run(
     if str(secret.get("transport") or "https") == "http" and lim.https_only:
         raise PsrpTestError(
             "tls", "https_required",
-            "the cmdlet connection must use HTTPS (setting infra_exchange_psrp_https_only)", steps,
+            "the cmdlet connection must use HTTPS (setting infra_encrypted_transport_only)", steps,
         )  # fmt: skip
     t = time.monotonic()
     try:

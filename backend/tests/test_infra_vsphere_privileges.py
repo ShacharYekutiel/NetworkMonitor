@@ -239,12 +239,12 @@ async def test_acceptance_subset_new_privilege(rt: Runtime, admin: httpx.AsyncCl
     out = await _apply(rt, bid, dev, _rep([*sub, "Datastore.Delete"]))
     assert out["blocking"] is True
     # protection OFF: warning only (still checked, still marked)
-    await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     try:
         out = await _apply(rt, bid, dev, _rep([*sub, "Datastore.Delete"]))
         assert out["blocking"] is False
     finally:
-        await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": True})
+        await admin.put("/api/settings", json={"infra_block_excess_privileges": True})
     # unknown: never blocks
     out = await _apply(rt, bid, dev, privileges.unknown())
     assert out["blocking"] is False and (await _row(rt, bid)).privilege_method == "none"
@@ -255,10 +255,7 @@ async def test_endpoints(rt: Runtime, admin: httpx.AsyncClient) -> None:
     await admin.put("/api/settings", json={"feature_audit_enabled": True})
     bid, dev = await _vc(rt, admin, "vc-api")
     url = f"/api/infra/vsphere/{bid}/privileges/accept"
-    r = await admin.post(url, json={"digest": "a" * 64, "confirm": "accept_risk"})
-    assert r.status_code == 409 and r.json()["error"]["details"] == [
-        {"feature": "infra_virtualization"}
-    ]
+    # [1.11 stage D] no area toggle: no `feature_disabled` first
     rt.features.values["infra_virtualization"] = True
     try:
         r = await admin.post(url, json={"digest": "a" * 64, "confirm": "accept_risk"})

@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import func, select
 
 from netmon.api.errors import ApiError, validation_error
+from netmon.infra import holds
 from netmon.infra.bindings import resolve
 from netmon.infra.collector.bounds import stored_bound  # [infra-S5]
 from netmon.models import Device, Sensor, SensorChannel
@@ -29,7 +30,6 @@ from netmon.services.features import feature_error
 from netmon.templates import registry, schema2
 from netmon.templates.library import BOUNDS
 
-AREA_FEATURES: tuple[str, ...] = tuple(schema2.INFRA_AREA_FEATURES)
 STATUS_QUERY = "collector.status"
 SOURCE_LABELS = {
     "http": "HTTP",
@@ -58,12 +58,33 @@ UNBIND_CHOICES = ("keep", "pause", "delete")
 
 # ------------------------------------------------------------------ feature / settings
 def infra_on(rt: Any) -> bool:
-    return any(rt.features.enabled(f) for f in AREA_FEATURES)
+    """[1.11 stage D] the area toggles are removed: infrastructure is always available."""
+    return True
+
+
+def infra_in_use(rt: Any) -> bool:
+    """[1.11 stage D] infrastructure is in use: the collector's plan has a device (a schema-2
+    link or a detached sensor). Where 1.10 asked "is an area ON" for something a network-only
+    installation must not see (the Find object search, the load events), this is the question
+    now: such an installation stays exactly as before."""
+    c = getattr(rt, "infra_collector", None)
+    plan = getattr(c, "plan", None)
+    return bool(getattr(plan, "devices", None))
+
+
+async def infra_used(rt: Any, session: Any) -> bool:
+    """[1.11 stage D] `infra_in_use`, or a schema-2 link exists (read where a request has a
+    session, so the answer does not wait for the collector's first plan)."""
+    if infra_in_use(rt):
+        return True
+    from sqlalchemy import text
+
+    q = "SELECT EXISTS (SELECT 1 FROM template_bindings WHERE schema = 2)"
+    return bool((await session.execute(text(q))).scalar())
 
 
 def require_infra(rt: Any) -> None:
-    if not infra_on(rt):
-        raise feature_error(*AREA_FEATURES)
+    """[1.11 stage D] nothing to check (no area toggle any more)."""
 
 
 def feature_of(snapshot_or_template: Mapping[str, Any]) -> str:
@@ -475,6 +496,13 @@ async def binding_out(
         "instance_key": b.instance_key,
         "params": b.params,
         "state": b.state,
+        # [1.11 stage D] why a paused link is paused: `area_switch_removed` (held by the upgrade,
+        # netmon.infra.holds) or null (paused by an admin)
+        "paused_reason": (
+            holds.HELD_REASON
+            if b.state == "paused" and await holds.is_held(session, b.id)
+            else None
+        ),
         "feature_on": bool(rt.features.enabled(feature_of(snap))),
         "detected_version": b.detected_version,
         "detected_facts": b.detected_facts,

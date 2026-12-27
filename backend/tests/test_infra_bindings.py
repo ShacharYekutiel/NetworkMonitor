@@ -197,31 +197,23 @@ async def _bind(c: httpx.AsyncClient, device_id: int, app: Appliance, **kw: Any)
 
 # ---------------------------------------------------------------- feature gating
 @requires_db
-async def test_feature_off_409(rt: Any, admin: httpx.AsyncClient, templates: None) -> None:
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient, templates: None) -> None:
+    """[1.11 stage D] the area toggles are removed: the binding routes never answer
+    `409 feature_disabled` (an unknown binding is 404; a list is empty; nothing is created)."""
     d = await make_device(admin)
-    calls = [
-        ("GET", f"/api/devices/{d['id']}/bindings", None),
-        ("POST", f"/api/devices/{d['id']}/bindings", {"template_id": TID, "dry_run": True}),
-        ("PATCH", "/api/bindings/1", {"state": "paused"}),
-        ("DELETE", "/api/bindings/1?sensors=keep", None),
-    ]
-    for method, url, body in calls:
+    r = await admin.get(f"/api/devices/{d['id']}/bindings")
+    assert r.status_code == 200 and r.json() == {"items": []}, r.text
+    for method, url, body in (
+        ("PATCH", "/api/bindings/999999", {"state": "paused"}),
+        ("DELETE", "/api/bindings/999999?sensors=keep", None),
+    ):
         r = await admin.request(method, url, json=body)
-        assert r.status_code == 409, (url, r.text)
-        err = r.json()["error"]
-        assert err["code"] == "feature_disabled"
-        assert [x["feature"] for x in err["details"]] == AREAS
-    # another area ON, the template's own feature OFF: 409 naming it
-    rt.features.values["infra_servers"] = True
-    try:
-        r = await admin.post(
-            f"/api/devices/{d['id']}/bindings", json={"template_id": TID, "dry_run": True}
-        )
-        assert r.status_code == 409
-        assert r.json()["error"]["details"] == [{"feature": "infra_applications"}]
-        assert (await admin.get(f"/api/devices/{d['id']}/bindings")).json() == {"items": []}
-    finally:
-        rt.features.values.pop("infra_servers", None)
+        assert r.status_code == 404, (url, r.text)
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings", json={"template_id": TID, "dry_run": True}
+    )
+    assert r.status_code != 409, r.text
+    assert (await admin.get(f"/api/devices/{d['id']}/bindings")).json() == {"items": []}
 
 
 # ---------------------------------------------------------------- preview
@@ -429,6 +421,7 @@ async def test_bind_creates_previewed_sensors(
         "instance_key",
         "params",
         "state",
+        "paused_reason",  # [1.11 stage D] the upgrade's hold (null)
         "feature_on",
         "detected_version",
         "detected_facts",

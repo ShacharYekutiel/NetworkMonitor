@@ -243,7 +243,7 @@ async def test_vcenter_stopped_goes_failed_and_stale(
         await rt.drain()
 
     try:
-        r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+        r = await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
         assert r.status_code == 200, r.text
         d = await make_device(admin, name="vc-lost", host="localhost", infra_kind="service")
         r = await admin.put(

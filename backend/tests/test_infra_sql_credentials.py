@@ -258,23 +258,12 @@ async def test_profile_write_only_sealed_and_rekey(rt: Any, infra: httpx.AsyncCl
 
 
 @requires_db
-async def test_gated_on_infra_applications(rt: Any, admin: httpx.AsyncClient) -> None:
-    rt.features.values["infra_servers"] = True  # another area ON is not enough
-    try:
-        d = await make_device(admin, name="sql-gate")
-        creds = {"username": USER, "password": PW}
-        for method, url, body in (
-            ("PUT", f"/api/devices/{d['id']}/node-credentials/db", {"credentials": creds}),
-            ("POST", "/api/connection-profiles", {"kind": "db", "name": "D",
-                                                  "credentials": creds}),
-            ("POST", "/api/connection-profiles/test", {"kind": "db", "host": "192.0.2.1",
-                                                       "credentials": creds}),
-        ):  # fmt: skip
-            r = await admin.request(method, url, json=body)
-            assert r.status_code == 409, r.text
-            assert r.json()["error"]["details"] == [{"feature": "infra_applications"}]
-    finally:
-        rt.features.values.pop("infra_servers", None)
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] no area toggle: a `db` credential is saved with no feature ON."""
+    d = await make_device(admin, name="sql-gate")
+    creds = {"username": USER, "password": PW}
+    r = await admin.put(f"/api/devices/{d['id']}/node-credentials/db", json={"credentials": creds})
+    assert r.status_code == 200, r.text
 
 
 # ---------------------------------------------------------------- settings (§ IT.10.11)
@@ -290,7 +279,8 @@ LIMITS_CONTRACT = {  # key: (default, minimum, maximum)
     "infra_sql_backup_log_down_h": (24, 1, 8760),
     "infra_sql_database_sensor_max": (500, 1, 100_000),
 }
-FLAGS_CONTRACT = {"infra_sql_block_excess_privileges": True, "infra_sql_ag_device_auto": False}
+# [1.11 stage D] owner H2: the SQL block flag merged into infra_block_excess_privileges
+FLAGS_CONTRACT = {"infra_sql_ag_device_auto": False}
 OTHER_CONTRACT = {
     "infra_sql_backup_skip_databases": ["model", "tempdb"],
     "infra_sql_job_failed_status": "warning",
@@ -304,7 +294,10 @@ def test_settings_registry_matches_the_contract() -> None:
     assert s.SQL_LIMITS == LIMITS_CONTRACT
     assert s.SQL_FLAGS == FLAGS_CONTRACT
     assert s.SQL_OTHER == OTHER_CONTRACT
-    assert set(s.SQL_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | set(OTHER_CONTRACT)
+    merged = {"infra_sql_block_excess_privileges"}  # [1.11 stage D] its reason is kept
+    assert set(s.SQL_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | set(
+        OTHER_CONTRACT
+    ) | (merged)
     assert all(20 < len(r) <= 160 for r in s.SQL_REASONS.values())
     for other in (s.INFRA_LIMITS, s.VSPHERE_LIMITS, s.STORAGE_LIMITS, s.SERVERS_LIMITS):
         assert not set(other) & set(LIMITS_CONTRACT)

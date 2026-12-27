@@ -118,19 +118,10 @@ async def test_row_lifecycle_and_gate(rt: Any, servers: httpx.AsyncClient) -> No
     assert r.status_code == 204, r.text
     assert await _q(rt, "SELECT 1 FROM infra_winrm_hosts") == []
     assert (await admin.get(f"/api/infra/servers/{dev}")).status_code == 404
-    # OFF: every route 409 before validation
+    # [1.11 stage D] no area toggle: validation answers with no feature ON
     rt.features.values["infra_servers"] = False
-    for method, url, body in (
-        ("GET", "/api/infra/servers?limit=0", None),
-        ("GET", f"/api/infra/servers/{dev}", None),
-        ("POST", f"/api/infra/servers/{dev}/privileges/check", None),
-        ("POST", f"/api/infra/servers/{dev}/privileges/accept", {"bad": 1}),
-        ("DELETE", f"/api/infra/servers/{dev}/privileges/accept", None),
-        ("POST", "/api/infra/servers/privileges/accept-bulk", {}),
-    ):
-        r = await admin.request(method, url, json=body)
-        assert r.status_code == 409, (url, r.text)
-        assert r.json()["error"]["details"] == [{"feature": "infra_servers"}]
+    r = await admin.get("/api/infra/servers?limit=0")
+    assert r.status_code == 422, r.text
 
 
 # ---------------------------------------------------------------- header fields

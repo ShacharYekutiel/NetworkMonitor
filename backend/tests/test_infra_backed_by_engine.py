@@ -379,18 +379,6 @@ async def test_vmfs_columns_and_status(
 
 
 @requires_db
-async def test_target_feature_off_gives_null(
-    rt: Any, viewer: httpx.AsyncClient, lab: dict[str, Any]
-) -> None:
-    rt.features.values["infra_storage"] = False
-    rows = _by_label((await _page(viewer, lab, "nfs")).json())
-    assert all(r["cells"]["backed_by.label"] is None for r in rows.values())
-    assert all(r["backed_by_ambiguous"] is False for r in rows.values())
-    rows = _by_label((await _page(viewer, lab, "vmfs")).json())
-    assert all(r["cells"]["backed_by.device"] is None for r in rows.values())
-
-
-@requires_db
 async def test_sort_422_and_search_ignores_backing(
     viewer: httpx.AsyncClient, lab: dict[str, Any]
 ) -> None:

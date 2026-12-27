@@ -261,7 +261,7 @@ async def test_standalone_esxi(
         },
     )
     assert r.status_code == 422, r.text
-    r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    r = await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     assert r.status_code == 200, r.text
     r = await admin.post(
         f"/api/devices/{d['id']}/bindings", json={"template_id": "vmware_esxi_host"}
@@ -303,7 +303,7 @@ async def test_delete_at_each_point_of_bind_and_first_collection(
     from netmon.infra.collector.runtime import InfraCollector
 
     admin = virt
-    r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    r = await admin.put("/api/settings", json={"infra_block_excess_privileges": False})
     assert r.status_code == 200, r.text
     vc = vcsim_factory(version="8.0.3")
     d = await _device(admin, vc, f"vc-del-{point}")

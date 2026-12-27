@@ -79,52 +79,31 @@ FEATURES: tuple[str, ...] = (
     "aws_flow_logs",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
-    # [infra-F0] infrastructure areas: a schema-2 template's `requires.feature` names one
-    "infra_servers",
-    "infra_virtualization",
-    "infra_storage",
-    "infra_hardware",
-    "infra_applications",
-    # [infra-S6] option B of the applications area (management cmdlets, design § 9.1): not an
-    # area of its own; it needs `infra_applications` and a per-organisation opt-in as well
-    "infra_mgmt_cmdlets",
     # [1.10] AWS inventory and the cloud map (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md)
     "aws_inventory",
 )
-# [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
-# tests count `FEATURES` without these, so neither line's additions break the other's count.
+# [infra] the infrastructure line's features (architecture § IT.4, IT-X1). Network tests count
+# `FEATURES` without these, so neither line's additions break the other's count.
 INFRA_FEATURES: tuple[str, ...] = (
     "dashboards",
     "user_teams",
+    "aws_inventory",  # [1.10]
+)
+# [1.11 stage D] (docs/design-1.11.md §3 rule 4, §7 row D) the five infrastructure area toggles
+# and the management-cmdlets toggle are removed: no setting, no API gate, no runtime switch. An
+# area is always available; what decides collection is the link (a paused link collects nothing)
+# and, for the Exchange management cmdlets, the per-sensor risk acceptance
+# (netmon.infra.exchange.acceptance). Their `feature_<name>_enabled` rows stay in `settings`
+# untouched (migration 0053 reads them once; a downgrade to 1.10 finds them as they were).
+# `enabled(<name>)` answers True for these names, so a 1.10 code path that still asks reads
+# "available"; `feature_disabled(<name>)` gates nothing.
+RETIRED_FEATURES: tuple[str, ...] = (
     "infra_servers",
     "infra_virtualization",
     "infra_storage",
     "infra_hardware",
     "infra_applications",
-    "infra_mgmt_cmdlets",  # [infra-S6] not an area (NON_AREA_FEATURES); needs infra_applications
-    "aws_inventory",  # [1.10] not a template area (NON_AREA_FEATURES)
-)
-# [infra-S6] a feature that runs only while another is ON: stored ON with that one OFF it is
-# "inactive" (nothing runs; the setting is kept and comes back with the other one)
-FEATURE_REQUIRES: dict[str, str] = {"infra_mgmt_cmdlets": "infra_applications"}
-
-
-def dependents_of(feature: str, values: Any) -> list[str]:
-    """The features stored ON that require `feature`."""
-    return [
-        n
-        for n, req in FEATURE_REQUIRES.items()
-        if req == feature and bool(values.get(f"feature_{n}_enabled"))
-    ]
-
-
-# [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
-# [infra-S6] explicit exclusion: an area appended later is never dropped silently
-NON_AREA_FEATURES: tuple[str, ...] = (
-    "dashboards", "user_teams", "infra_mgmt_cmdlets", "aws_inventory",
-)  # fmt: skip
-INFRA_AREA_FEATURES: tuple[str, ...] = tuple(
-    f for f in INFRA_FEATURES if f not in NON_AREA_FEATURES
+    "infra_mgmt_cmdlets",
 )
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1
@@ -160,6 +139,8 @@ def feature_error(*names: str) -> ApiError:
 
 def require(rt: Any, *names: str) -> None:
     """Raise 409 feature_disabled unless at least one of `names` is ON."""
+    if any(n in RETIRED_FEATURES for n in names):  # [1.11 stage D] no longer a toggle
+        return
     features = getattr(rt, "features", None)
     if features is None or not any(features.enabled(n) for n in names):
         raise feature_error(*names)
@@ -176,7 +157,7 @@ def feature_disabled(*names: str) -> Callable[..., Any]:
     from netmon.api.deps import current_user
 
     for n in names:
-        if n not in FEATURES:
+        if n not in FEATURES and n not in RETIRED_FEATURES:
             raise ValueError(f"unknown feature {n!r}")
 
     async def dependency(request: Request, _user: Any = Depends(current_user)) -> None:
@@ -197,6 +178,8 @@ class FeatureManager:
 
     # ---------------------------------------------------------------- read
     def enabled(self, name: str) -> bool:
+        if name in RETIRED_FEATURES:  # [1.11 stage D] removed toggles: always available
+            return True
         return bool(self.values.get(name, False))
 
     def snapshot(self) -> dict[str, bool]:

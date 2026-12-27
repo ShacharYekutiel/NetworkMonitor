@@ -592,25 +592,19 @@ async def test_fixed_statements_per_page_at_5000_instances(
 
 
 @requires_db
-async def test_off_and_not_found(rt: Any, admin: httpx.AsyncClient, views_template: None) -> None:
+async def test_no_area_gate_and_not_found(
+    rt: Any, admin: httpx.AsyncClient, views_template: None
+) -> None:
     rt.features.values["infra_servers"] = True
     b = await _bind(admin, "srv1")
     assert (await _view(admin, b, "nope")).status_code == 404
     assert (await admin.get("/api/bindings/999999/views/copies")).status_code == 404
     assert (await _view(admin, b, scope="service")).status_code == 200  # no members before S1
+    # [1.11 stage D] no area toggle: the view answers with no feature ON
     rt.features.values.pop("infra_servers", None)
-    r = await _view(admin, b)
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    assert (await _view(admin, b)).status_code == 200
     r = await admin.get("/api/views", params={"template": "qa_views", "view": "copies"})
-    assert r.status_code == 409
-    rt.features.values["infra_applications"] = True  # infra ON, the template's feature OFF
-    try:
-        r = await _view(admin, b)
-        assert r.status_code == 409 and "infra_servers" in r.text
-        r = await admin.get("/api/views", params={"template": "qa_views", "view": "copies"})
-        assert r.status_code == 409 and "infra_servers" in r.text
-    finally:
-        rt.features.values.pop("infra_applications", None)
+    assert r.status_code == 200, r.text
 
 
 # ---------------------------------------------------------------- dashboard bindings
@@ -666,17 +660,14 @@ async def test_template_dashboard_copy_saves_and_its_widgets_have_data(
         )
         rows = r.json()["widgets"]["table"]["data"]["rows"]
         assert [x["cells"]["label"] for x in rows] == ["Copy c001"]
-        # the template's feature OFF: unavailable / feature_off (never data)
+        # [1.11 stage D] no area toggle: the widgets keep their data with no feature ON
         rt.features.values.pop("infra_servers", None)
-        rt.features.values["infra_applications"] = True
         from netmon.dashboards.data.engine import cache_of
 
-        cache_of(rt).clear()  # a toggle change reaches a cached widget after dashboards_cache_s
+        cache_of(rt).clear()
         r = await viewer.post(f"/api/dashboards/{dash['id']}/data", json={})
         w = r.json()["widgets"]
-        assert w["table"]["state"] == "unavailable" and w["table"]["reason"] == "feature_off"
-        assert w["table"]["reason_detail"] == "infra_servers" and w["table"]["data"] is None
-        assert w["hot"]["state"] == "unavailable"
+        assert w["table"]["state"] == "ok" and w["hot"]["state"] != "unavailable"
     finally:
         for f in ("dashboards", "infra_applications"):
             rt.features.values.pop(f, None)

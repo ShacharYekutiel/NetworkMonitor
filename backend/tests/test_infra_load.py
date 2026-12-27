@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import heapq
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -306,6 +308,19 @@ async def test_get_infra_load_shape_roles_and_off(
     assert (await viewer.get("/api/infra/load")).status_code == 403
 
 
+@contextmanager
+def _in_use(rt: Any) -> Iterator[None]:
+    """[1.11 stage D] infrastructure in use (the collector's plan has a device)."""
+    from netmon.infra.bindings import service as svc
+
+    real = svc.infra_in_use
+    svc.infra_in_use = lambda _rt: True  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        svc.infra_in_use = real  # type: ignore[assignment]
+
+
 async def _events(rt: Any) -> list[str]:
     async with rt.sessionmaker() as session:
         rows = await session.execute(
@@ -332,14 +347,12 @@ async def test_state_change_events_and_frames_only_while_infra_on(
         assert mon.state == "degraded"
         assert await _events(rt) == before
         assert not [m for m in _drain(q) if m["type"] == "infra.load"]
-        # ON: the next change writes one system event and one admins-only frame
-        rt.features.values["infra_applications"] = True
-        try:
+        # in use ([1.11 stage D] no area toggle: the collector's plan has a device): the next
+        # change writes one system event and one admins-only frame
+        with _in_use(rt):
             mon.observe(1, 150.0)
             fc.advance(60)
             assert await mon.tick() == ["overloaded"]
-        finally:
-            rt.features.values.pop("infra_applications", None)
         after = await _events(rt)
         assert after[len(before) :] == ["Monitoring is overloaded: p95 delay 150 s"]
         frames = [m for m in _drain(q) if m["type"] == "infra.load"]
@@ -552,12 +565,11 @@ async def test_health_details_infra_load_word(
     dev = await make_device(admin, name="health-secret-dev")
     s = await make_sensor(admin, dev["id"], "ping", name="Health secret sensor", interval_s=60)
     mon.observe(s["id"], 500.0)  # a slow sensor the answer must not name
-    # every area OFF: exactly the keys of before
+    # no infrastructure in use: exactly the keys of before
     body = (await viewer.get("/api/health/details")).json()
     assert set(body) == HEALTH_KEYS_BEFORE
-    # one area ON: the state word, following the state; `status` unchanged
-    rt.features.values["infra_servers"] = True
-    try:
+    # in use ([1.11 stage D]): the state word, following the state; `status` unchanged
+    with _in_use(rt):
         for state in ("ok", "degraded", "overloaded"):
             mon.st = ld.LoadState(state)
             r = await viewer.get("/api/health/details")
@@ -565,6 +577,4 @@ async def test_health_details_infra_load_word(
             assert set(body) == HEALTH_KEYS_BEFORE | {"infra_load"}
             assert body["infra_load"] == state and body["status"] == "ok"
             assert "secret" not in r.text
-    finally:
-        rt.features.values.pop("infra_servers", None)
     assert "infra_load" not in (await viewer.get("/api/health/details")).json()

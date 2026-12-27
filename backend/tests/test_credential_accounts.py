@@ -238,12 +238,6 @@ async def test_profiles_without_account_unchanged(rt: Any, infra: httpx.AsyncCli
     assert (await infra.get(f"{URL}/{a['id']}")).json()["used_by"] == []
 
 
-async def test_writes_need_an_infra_area(rt: Any, admin: httpx.AsyncClient) -> None:
-    r = await admin.post(URL, json={"name": "a", "username": UPN, "password": PW})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-    assert (await admin.get(URL)).status_code == 200
-
-
 async def test_viewer_refused(viewer: httpx.AsyncClient) -> None:
     assert (await viewer.get(URL)).status_code == 403
 
@@ -350,16 +344,3 @@ async def test_no_sealed_material_in_audit_or_responses(rt: Any, infra: httpx.As
     assert acc["password"] is None and acc["password_set"] is True
     prof = answers[2]["credentials"]
     assert prof["password"] is None and prof["password_set"] is True
-
-
-async def test_infra_off_like_other_infra_routes(rt: Any, admin: httpx.AsyncClient) -> None:
-    """With every infra area OFF and no account: writes answer exactly as the infra credential
-    kinds do (409 feature_disabled naming the areas); reading lists nothing."""
-    r = await admin.post(URL, json={"name": "a", "username": UPN, "password": PW})
-    other = await admin.post(
-        PROFILES, json={"kind": "http_api", "name": "h", "credentials": {"auth": "none"}}
-    )
-    assert r.status_code == other.status_code == 409
-    assert r.json()["error"]["code"] == other.json()["error"]["code"] == "feature_disabled"
-    assert r.json()["error"]["details"] == other.json()["error"]["details"]
-    assert (await admin.get(URL)).json() == {"items": [], "total": 0}

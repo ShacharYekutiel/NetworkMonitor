@@ -1013,7 +1013,7 @@ async def test_kerberos_over_http_with_encryption_when_https_only_is_off(
     rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_kdc: WinrmKdc,
     winrm_sim_factory: Callable[..., WinrmSim], guard: SecretGuard,
 ) -> None:  # fmt: skip
-    """HTTP with MS-WSMV encryption while infra_winrm_https_only is OFF (regression test of the QA
+    """HTTP with MS-WSMV encryption while infra_encrypted_transport_only is OFF (regression test of the QA
     defect of 2026-12-04: the session opened under the default protections; fixed in 6ee48d1)."""
     need_credential_kind()
     need(
@@ -1024,8 +1024,8 @@ async def test_kerberos_over_http_with_encryption_when_https_only_is_off(
     admin = servers
     winrm_kdc.ensure_up()  # the module's KDC still answers (restarted on its port if not)
     sim = winrm_sim_factory(kdc=winrm_kdc.dir, kerberos_users={winrm_kdc.user: "nonadmin"})
-    r = await admin.put("/api/settings", json={"infra_winrm_https_only": False})
-    assert r.status_code == 200 and r.json()["infra_winrm_https_only"] is False, r.text
+    r = await admin.put("/api/settings", json={"infra_encrypted_transport_only": False})
+    assert r.status_code == 200 and r.json()["infra_encrypted_transport_only"] is False, r.text
     dev = await server_device(admin, sim, "win-krb-http", krb_cred(winrm_kdc, sim, "http"))
     await bind(admin, dev)
     await lab.cycle(2)

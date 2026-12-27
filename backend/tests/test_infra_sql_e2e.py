@@ -40,6 +40,7 @@ import pytest
 
 from netmon.runtime import Runtime
 from netmon.util import egress
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 from tests.conftest_tds import TdsStub, mssql_catalog
 from tests.test_infra_vmware_e2e import q, scalar
@@ -177,7 +178,7 @@ async def assert_nothing_leaked(
 async def source(
     admin: httpx.AsyncClient, bid: int, answers: list[str] | None = None
 ) -> dict[str, Any]:
-    r = await admin.get(f"/api/infra/sql/{bid}")
+    r = await h1.get(admin, f"/api/infra/sql/{bid}")
     assert r.status_code == 200, r.text
     if answers is not None:
         answers.append(r.text)
@@ -755,6 +756,6 @@ async def test_two_instances_one_device_and_unbind(
     r = await admin.delete(f"/api/bindings/{ba['id']}", params={"sensors": "delete"})
     assert r.status_code == 204, r.text
     assert await scalar(rt, "SELECT count(*) FROM infra_sql_sources") == 0
-    assert (await admin.get(f"/api/infra/sql/{ba['id']}")).status_code == 404
+    assert (await h1.get(rt, f"/api/infra/sql/{ba['id']}")).status_code == 404
     assert_read_only(a, b)
     await assert_nothing_leaked(rt, guard, answers, a, b)

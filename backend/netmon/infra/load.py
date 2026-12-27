@@ -165,9 +165,7 @@ class LoadMonitor:
     `GET /api/infra/load` measures every sensor's lag)."""
 
     def __init__(self, rt: Any, clock: Callable[[], float] = time.time) -> None:
-        from netmon.infra.bindings.service import AREA_FEATURES
-
-        self.features = AREA_FEATURES
+        self.features: tuple[str, ...] = ()  # [1.11 stage D] no area toggle any more
         self.rt = rt
         self.clock = clock
         self.started_at = clock()
@@ -265,10 +263,12 @@ class LoadMonitor:
         return self._infra_on()
 
     def _infra_on(self) -> bool:
-        feats = getattr(self.rt, "features", None)
-        if feats is None:
-            return False
-        return any(feats.enabled(f) for f in self.features)
+        """[1.11 stage D] infrastructure is in use: the collector's plan has a device (a link or
+        a detached sensor). The area toggles are gone; a network-only installation stays
+        exactly as before (no load events, frames or health key)."""
+        from netmon.infra.bindings.service import infra_in_use
+
+        return infra_in_use(self.rt)
 
     async def _thresholds(self) -> tuple[float, float]:
         from netmon.services import settings as settings_svc

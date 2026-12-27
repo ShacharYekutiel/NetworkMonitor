@@ -159,10 +159,7 @@ async def test_owner_node_follows_the_role(rt: Any, admin: httpx.AsyncClient) ->
             narrow = engine.Reader.of([root], rt.features.enabled)
             assert await engine.fci_owner_nodes(session, {11: "SQLVNN1"}, narrow) == {}
             assert await engine.fci_owner_nodes(session, {}, everyone) == {}
-        # the cluster feature OFF: null
-        rt.features.values["infra_servers"] = False
-        async with rt.sessionmaker() as session:
-            assert await engine.fci_owner_nodes(session, {11: "SQLVNN1"}, everyone) == {}
+        # ([1.11 stage D] no area toggle: the owner node no longer goes null with one)
     finally:
         rt.features.values.pop("infra_servers", None)
 

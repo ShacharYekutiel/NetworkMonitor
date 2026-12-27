@@ -19,7 +19,7 @@ from sqlalchemy import text
 from netmon.infra import kinds, safety
 from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
 from netmon.runtime import Runtime
-from netmon.services.features import INFRA_AREA_FEATURES
+from netmon.services.features import RETIRED_FEATURES
 from netmon.templates import registry, schema2
 from tests.conftest import make_device, requires_db
 
@@ -109,23 +109,19 @@ async def _audit(rt: Runtime, action: str) -> list[dict[str, Any]]:
 
 
 # ------------------------------------------------------------------ OFF is today
-async def test_off_nothing_new(admin: httpx.AsyncClient, rt: Runtime, lib: Path) -> None:
-    before = (await admin.get("/api/device-templates")).json()["items"]
+async def test_no_area_gate(admin: httpx.AsyncClient, rt: Runtime, lib: Path) -> None:
+    """[1.11 stage D] the area toggles are removed: a schema-2 file is listed and exported, the
+    import is never `409 feature_disabled`."""
     (lib / "qa_appliance.yaml").write_text(V1, encoding="utf-8")
     await registry.reload(rt, broadcast=False)
-    after = (await admin.get("/api/device-templates")).json()["items"]
-    assert after == before  # a schema-2 file adds nothing while its area is OFF
-    assert all("safety" not in t and "schema" not in t for t in after)  # schema-1 items unchanged
-    assert (await admin.get("/api/device-templates/qa_appliance")).status_code == 404
+    ids = [t["id"] for t in (await admin.get("/api/device-templates")).json()["items"]]
+    assert "qa_appliance" in ids
     for r in (
         await _import(admin, V1),
         await admin.get("/api/device-templates/qa_appliance/export"),
         await admin.get("/api/device-templates/generic_ping/export"),
     ):
-        assert r.status_code == 409
-        err = r.json()["error"]
-        assert err["code"] == "feature_disabled"
-        assert [d["feature"] for d in err["details"]] == list(INFRA_AREA_FEATURES)
+        assert r.status_code == 200, r.text
 
 
 # ------------------------------------------------------------------ import
@@ -298,13 +294,8 @@ async def test_export_builtin_and_visibility(
     assert r.content == (registry.BUILTIN_DIR / t["file"]).read_bytes()
     assert 'attachment; filename="generic_ping.yaml"' == r.headers["content-disposition"]
     assert (await admin.get("/api/device-templates/nope/export")).status_code == 404
-    # qa_appliance requires infra_applications: imported (another area ON), then invisible
+    # qa_appliance names infra_applications: [1.11 stage D] no area toggle, visible at once
     assert (await _apply(admin, V1)).status_code == 201
-    items = (await admin.get("/api/device-templates")).json()["items"]
-    assert "qa_appliance" not in [t["id"] for t in items]
-    assert (await admin.get("/api/device-templates/qa_appliance")).status_code == 404
-    assert (await admin.get("/api/device-templates/qa_appliance/export")).status_code == 404
-    await _on(rt, "infra_applications")
     r = await admin.get("/api/device-templates/qa_appliance/export")
     assert r.status_code == 200 and r.content == V1.encode("utf-8")
     items = (await admin.get("/api/device-templates")).json()["items"]
@@ -436,14 +427,13 @@ async def test_settings_toggles_and_user_sql_switch(
     admin: httpx.AsyncClient, rt: Runtime, lib: Path, fake_kinds: None
 ) -> None:
     s = (await admin.get("/api/settings")).json()
-    for n in INFRA_AREA_FEATURES:
-        assert s[f"feature_{n}_enabled"] is False
+    # [1.11 stage D] the area toggles are no longer settings keys or public features
+    for n in RETIRED_FEATURES:
+        assert f"feature_{n}_enabled" not in s
     assert s["infra_user_sql_allowed"] is False
     pub = (await admin.get("/api/settings/public")).json()["features"]
-    assert all(pub[n] is False for n in INFRA_AREA_FEATURES)
+    assert not set(RETIRED_FEATURES) & set(pub)
     assert (await admin.put("/api/settings", json={"infra_user_sql_allowed": 1})).status_code == 422
-    r = await admin.put("/api/settings", json={"feature_infra_applications_enabled": True})
-    assert r.status_code == 200 and r.json()["feature_infra_applications_enabled"] is True
     assert rt.features.enabled("infra_applications")
     # a user SQL template is an error while the switch is OFF and loads once it is ON
     content = yaml.safe_dump(_template({"kind": "sql_query", "statement": "SELECT 1"}))

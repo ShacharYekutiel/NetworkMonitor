@@ -252,18 +252,11 @@ async def test_profile_write_only_sealed_and_rekey(rt: Any, infra: httpx.AsyncCl
 
 
 @requires_db
-async def test_gated_on_infra_servers(rt: Any, admin: httpx.AsyncClient) -> None:
-    rt.features.values["infra_storage"] = True
-    try:
-        d = await make_device(admin, name="srv-gate")
-        creds = {"username": USER, "password": PW}
-        for method, url, body in (
-            ("PUT", f"/api/devices/{d['id']}/node-credentials/winrm", {"credentials": creds}),
-            ("POST", "/api/connection-profiles", {"kind": "winrm", "name": "W",
-                                                  "credentials": creds}),
-        ):  # fmt: skip
-            r = await admin.request(method, url, json=body)
-            assert r.status_code == 409, r.text
-            assert r.json()["error"]["details"] == [{"feature": "infra_servers"}]
-    finally:
-        rt.features.values.pop("infra_storage", None)
+async def test_no_area_gate(rt: Any, admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] no area toggle: a `winrm` credential is saved with no feature ON."""
+    d = await make_device(admin, name="srv-gate")
+    creds = {"username": USER, "password": PW}
+    r = await admin.put(
+        f"/api/devices/{d['id']}/node-credentials/winrm", json={"credentials": creds}
+    )
+    assert r.status_code == 200, r.text

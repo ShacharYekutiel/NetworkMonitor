@@ -245,7 +245,7 @@ async def test_dashboard_renders_data_for_a_vcenter(
     vc = vcsim_factory(version="8.0.3")
     # vcsim grants every account the Admin role: the excess-privilege block (S1-09) would hold
     # the collection; this test is about the template, so the protection is switched off
-    r = await virt.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    r = await virt.put("/api/settings", json={"infra_block_excess_privileges": False})
     assert r.status_code == 200, r.text
     dev = await _vcenter_device(virt, vc, "vc-dash")
     r = await virt.post(

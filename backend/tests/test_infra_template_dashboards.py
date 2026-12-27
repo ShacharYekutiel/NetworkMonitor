@@ -48,9 +48,7 @@ async def test_feature_gates(rt: Any, admin: httpx.AsyncClient, env: Path) -> No
     r = await admin.post(f"{URL}/overview/copy", json={})
     assert r.status_code == 409
     rt.features.values["dashboards"] = True
-    # the template's own feature OFF: not listed, not found
-    assert (await admin.get(URL)).status_code == 404
-    rt.features.values["infra_applications"] = True
+    # [1.11 stage D] the template's area toggle is removed: listed with no area ON
     r = await admin.get(URL)
     assert r.status_code == 200
     assert r.json() == {

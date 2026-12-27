@@ -62,19 +62,21 @@ async def _preview(c: httpx.AsyncClient, link_id: int, choice: str) -> dict[str,
 
 
 # ------------------------------------------------------------------ templates by kind
-async def test_templates_by_kind_toggles_off(admin: httpx.AsyncClient) -> None:
+async def test_templates_by_kind(admin: httpx.AsyncClient) -> None:
+    """[1.11 stage D] no area toggle: the service templates (schema 2) are listed too; the
+    recommendation for a switch is still the network template of 1.10."""
     d = await _switch(admin)
     r = await admin.get(f"/api/devices/{d['id']}/templates")
     assert r.status_code == 200, r.text
     body = r.json()
     assert (body["kind"], body["kind_source"]) == ("switch", "manual")
     items = body["items"]
-    assert items and all(i["schema"] == 1 for i in items)
-    assert all(i["fits"] for i in items)
+    assert items and all(i["fits"] for i in items)
     ids = [i["id"] for i in items]
     assert "generic_ping" in ids and "printer" not in ids
     rec = [i for i in items if i["recommended"]]
     assert len(rec) == 1 and items[0] is not None and items[0]["recommended"]
+    assert rec[0]["schema"] == 1
     assert rec[0]["why"][0] == "best_match"
     assert set(items[0]) == {
         "id", "schema", "name", "description", "vendor", "version", "source", "fits",
@@ -83,7 +85,7 @@ async def test_templates_by_kind_toggles_off(admin: httpx.AsyncClient) -> None:
     every = (await admin.get(f"/api/devices/{d['id']}/templates", params={"all": "true"})).json()
     all_items = every["items"]
     assert len(all_items) > len(items)
-    assert all(i["schema"] == 1 for i in all_items)  # toggles OFF: no service template at all
+    assert {i["schema"] for i in all_items} == {1, 2}  # [1.11 stage D] no area toggle
     printer = next(i for i in all_items if i["id"] == "printer")
     assert printer["fits"] is False and printer["why"] == []
     # the order: recommended, fitting, the rest
@@ -92,9 +94,11 @@ async def test_templates_by_kind_toggles_off(admin: httpx.AsyncClient) -> None:
     assert SECRET not in r.text + json.dumps(every)
 
 
-async def test_service_templates_follow_the_area_toggles(
-    rt: Any, admin: httpx.AsyncClient, feats: Any
+async def test_service_templates_listed_without_area_toggles(
+    rt: Any, admin: httpx.AsyncClient
 ) -> None:
+    """[1.11 stage D] the area toggles are removed: the service templates are always offered
+    (the only way to start collecting), with the same list as `GET /api/device-templates`."""
     d = await make_device(admin, name="srv-b", infra_kind="server")
 
     async def schema2(params: dict[str, str] | None = None) -> list[dict[str, Any]]:
@@ -102,11 +106,9 @@ async def test_service_templates_follow_the_area_toggles(
         assert r.status_code == 200, r.text
         return [i for i in r.json()["items"] if i["schema"] == 2]
 
-    assert await schema2({"all": "true"}) == []
-    feats(infra_servers=True)
     items = {i["id"]: i for i in await schema2({"all": "true"})}
     listed = (await admin.get("/api/device-templates")).json()["items"]
-    assert set(items) == {t["id"] for t in listed if t.get("schema") == 2}  # the same gate
+    assert set(items) == {t["id"] for t in listed if t.get("schema") == 2}  # the same list
     win = items["windows_server"]
     assert (win["fits"], win["recommended"], win["why"], win["link"]) == (
         True, True, ["kind"], "bind",
@@ -114,8 +116,6 @@ async def test_service_templates_follow_the_area_toggles(
     assert win["requires"] == {"snmp": False, "source": "winrm", "feature": "infra_servers"}
     fitting = {i["id"] for i in await schema2()}
     assert "windows_server" in fitting and "vmware_esxi_host" not in fitting
-    feats(infra_servers=False)
-    assert await schema2({"all": "true"}) == []
 
 
 # ------------------------------------------------------------------ link, tab, overrides
@@ -239,9 +239,7 @@ async def test_unlink_token_follows_the_plan(rt: Any, admin: httpx.AsyncClient) 
 
 
 # ------------------------------------------------------------------ schema 2
-async def test_schema2_link_tab_unlink_and_toggles(
-    rt: Any, infra: httpx.AsyncClient, appliance: Any
-) -> None:
+async def test_schema2_link_tab_unlink(rt: Any, infra: httpx.AsyncClient, appliance: Any) -> None:
     d = await make_device(infra, name="app-b", infra_kind="service")
     url = f"/api/devices/{d['id']}/template-links"
     body = {"template_id": _ib.TID, "bind": {"params": {"port": appliance.port}}}
@@ -262,21 +260,7 @@ async def test_schema2_link_tab_unlink_and_toggles(
     t = (await infra.get(f"/api/devices/{d['id']}/templates")).json()["items"]
     qa = next(i for i in t if i["id"] == _ib.TID)
     assert qa["recommended"] is True and qa["links"][0]["link_id"] == link_id
-    # area OFF: hidden from the tab, refused exactly as the 1.10 binding routes
-    rt.features.values["infra_applications"] = False
-    try:
-        off = await _tab(infra, d["id"])
-        assert (off["items"], off["hidden_links"]) == ([], 1)
-        r = await infra.get(f"/api/template-links/{link_id}/unlink", params={"choice": "keep"})
-        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-        r = await infra.post(
-            f"/api/template-links/{link_id}/unlink", json={"choice": "keep", "token": "0" * 64}
-        )
-        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-        t = (await infra.get(f"/api/devices/{d['id']}/templates", params={"all": "true"})).json()
-        assert all(i["schema"] == 1 for i in t["items"])
-    finally:
-        rt.features.values["infra_applications"] = True
+    # [1.11 stage D] no area toggle that could hide the link or refuse its routes
     await _ib._add_history(rt, ids)
     view = await _preview(infra, link_id, "remove")
     assert {s["id"] for s in view["sensors"]} == set(ids)

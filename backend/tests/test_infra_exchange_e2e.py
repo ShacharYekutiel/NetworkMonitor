@@ -35,6 +35,7 @@ import yaml
 from sqlalchemy import text
 
 from netmon.util import egress
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 from tests.conftest_psrp import PsrpKdc, PsrpStub
 from tests.test_infra_windows_e2e import guard  # noqa: F401 - the log-capture fixture by name
@@ -254,7 +255,7 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     r = await admin.post(url, json={"items": [{"server": n, "action": "create"} for n in ADDRS]})
     assert r.status_code == 200 and r.json()["created"] == 2, r.text
     members = {
-        m["name"]: m for m in (await admin.get(f"/api/infra/exchange/{bid}")).json()["members"]
+        m["name"]: m for m in (await h1.get(rt, f"/api/infra/exchange/{bid}")).json()["members"]
     }
     assert set(members) == set(ADDRS)
     assert lab.stub.log() == []  # nothing was contacted
@@ -338,7 +339,7 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     excess = {x["privilege"] for x in c["privileges"]["excess"]}
     assert {"Set-Mailbox", "New-MailboxExportRequest", "Remove-MailboxDatabase"} <= excess
     assert not excess & ALLOWED  # neither the allow-list nor the proxy set is excess
-    vo = (await viewer.get(f"/api/infra/exchange/{bid}")).json()
+    vo = (await h1.get(rt, f"/api/infra/exchange/{bid}", admin=False)).json()
     assert vo["cmdlets"]["privileges"]["excess"] == []  # viewers do not see the list
     digest = c["privileges"]["digest"]
     acc = f"/api/infra/exchange/{bid}/privileges/accept"
@@ -374,7 +375,7 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
         "infra_exchange.risk_accept",
         "infra_exchange.risk_withdraw",
     } <= actions
-    org_api = (await admin.get(f"/api/infra/exchange/{bid}")).json()
+    org_api = (await h1.get(rt, f"/api/infra/exchange/{bid}")).json()
     creds = [
         (await admin.get(f"/api/devices/{oid}/node-credentials/{k}")).json()
         for k in ("ldap", "psrp")
@@ -670,7 +671,7 @@ async def test_members_confirm_right_after_the_apply(
     assert sorted(i["name"] for i in prev) == sorted(s.name for s in O.ORGANISATION.servers)
     r = await admin.post(url, json={"items": [{"server": n, "action": "create"} for n in ADDRS]})
     assert r.status_code == 200 and r.json()["created"] == 2, r.text
-    members = (await admin.get(f"/api/infra/exchange/{bid}")).json()["members"]
+    members = (await h1.get(rt, f"/api/infra/exchange/{bid}")).json()["members"]
     assert {m["name"] for m in members} == set(ADDRS)
     await col.cycle(2)
     assert await _set_rows(rt, bid, "servers") == seeded  # the collection wrote the same rows

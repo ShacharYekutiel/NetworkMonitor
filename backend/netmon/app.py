@@ -73,6 +73,9 @@ from netmon.api import (
     dashboards as dashboards_api,  # [dash-D1] D1-B9
 )
 from netmon.api import (
+    fewer_toggles as fewer_toggles_api,  # [1.11 stage D]
+)
+from netmon.api import (
     infra as infra_api,  # [infra-F0] F0-08
 )
 from netmon.api import (
@@ -173,16 +176,20 @@ ROUTERS = (
     dashboard.router,
     dashboards_api.router,  # [dash-D1] 409 feature_disabled while OFF
     teams_api.router,  # [teams-T] 409 feature_disabled while OFF (except /mine)
-    bindings_api.router,  # [infra-F0] 409 feature_disabled while every infra area is OFF
-    infra_sets_api.router,  # [infra-F0] F0-05 sets and instances (same rule)
-    infra_api.router,  # [infra-F0] F0-08 node credentials, collection state (same rule)
-    infra_vsphere_api.router,  # [infra-S1] 409 feature_disabled while infra_virtualization OFF
-    infra_storage_api.router,  # [infra-S2] 409 feature_disabled while infra_storage OFF
-    infra_servers_api.router,  # [infra-S3] 409 feature_disabled while infra_servers OFF
-    infra_clusters_api.router,  # [infra-S4] 409 feature_disabled while infra_servers OFF
-    infra_sql_api.router,  # [infra-S5] 409 feature_disabled while infra_applications OFF
-    infra_exchange_api.router,  # [infra-S6] 409 feature_disabled while infra_applications OFF
-    infra_sharepoint_api.router,  # [infra-S7] 409 feature_disabled while infra_applications OFF
+    # [infra-F0] .. [infra-S6]; [1.11 stage D] no area toggle gates them any more
+    bindings_api.router,
+    infra_sets_api.router,  # [infra-F0] F0-05 sets and instances
+    infra_api.router,  # [infra-F0] F0-08 node credentials, collection state
+    infra_vsphere_api.router,  # [infra-S1]
+    infra_storage_api.router,  # [infra-S2]
+    infra_servers_api.router,  # [infra-S3]
+    infra_clusters_api.router,  # [infra-S4]
+    # [1.11 stage D] owner H1: no card / page (list, detail) routes; the actions that set up
+    # collection (privileges, members, server order, AG device) stay
+    infra_sql_api.router,  # [infra-S5]
+    infra_exchange_api.router,  # [infra-S6]
+    infra_sharepoint_api.router,  # [infra-S7]
+    fewer_toggles_api.router,  # [1.11 stage D] protections, risk acceptance, device sections
     infra_objects_api.router,  # [infra-S1] S1-05 the inventory object list (same rule)
     alerting.router,
     notification_log_api.router,  # [notif-log]

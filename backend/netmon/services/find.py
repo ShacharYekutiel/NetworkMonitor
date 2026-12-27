@@ -26,10 +26,12 @@ Q_MAX = 256
 LIMIT_DEFAULT = 25
 
 
-def enabled(rt: Any) -> bool:
-    from netmon.infra.bindings.service import infra_on
+async def enabled(rt: Any, session: Any) -> bool:
+    """[1.11 stage D] infrastructure in use (`infra_used`: the area toggles are removed) or
+    `aws_inventory` ON; otherwise `409` and the Find page searches MAC / IP exactly as before."""
+    from netmon.infra.bindings.service import infra_used
 
-    return infra_on(rt) or rt.features.enabled("aws_inventory")
+    return rt.features.enabled("aws_inventory") or await infra_used(rt, session)
 
 
 def parse(q: str) -> tuple[str | None, str]:

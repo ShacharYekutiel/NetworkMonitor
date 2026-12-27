@@ -131,7 +131,8 @@ async def apply_template_interfaces(
 
 # ---------------------------------------------------------------- [infra-F0] F0-04b
 def _listed(rt: Any, template: dict[str, Any]) -> bool:
-    """A schema-2 template is visible only while its `requires.feature` is ON."""
+    """A schema-2 template is visible only while its `requires.feature` is ON ([1.11 stage D]
+    always: the area toggles are removed)."""
     features = getattr(rt, "features", None)
     return features is not None and features.enabled(template["requires"]["feature"])
 
@@ -275,9 +276,7 @@ AdminSession = Annotated[Any, Depends(_admin_session)]
 
 
 def _require_infra(rt: Any) -> None:
-    from netmon.services.features import INFRA_AREA_FEATURES, require
-
-    require(rt, *INFRA_AREA_FEATURES)
+    """[1.11 stage D] the area toggles are removed: nothing to check."""
 
 
 # ---- paths built from request data: validated components only, then contained (realpath of the

@@ -1,7 +1,8 @@
 """[infra-S1] S1-07c `TreeDevice.infra_warnings` in `GET /api/tree` (api.md § [infra-S1] Type
 changes, lead ruling on S1-F4 and S1-07c): present only when not empty and only while
-`infra_virtualization` is ON; the tree is byte-identical otherwise; one statement more with the
-feature ON, none OFF; live tree frames never carry the list."""
+infrastructure is in use ([1.11 stage D]: `infra_in_use`, the area toggle is removed); the tree
+is byte-identical otherwise; one statement more in use, none otherwise; live tree frames never
+carry the list."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import asyncio
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import text
 
 from netmon.runtime import Runtime
@@ -62,7 +64,11 @@ async def _measured(rt: Runtime, admin: httpx.AsyncClient) -> tuple[bytes, int]:
     return r.content, len(stmts)
 
 
-async def test_tree_marks(rt: Runtime, admin: httpx.AsyncClient) -> None:
+async def test_tree_marks(
+    rt: Runtime, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra.bindings import service as svc
+
     vc1 = await make_device(admin, name="vc-blocked")
     vc2 = await make_device(admin, name="vc-accepted")
     vc3 = await make_device(admin, name="vc-unknown")
@@ -74,11 +80,11 @@ async def test_tree_marks(rt: Runtime, admin: httpx.AsyncClient) -> None:
     await _source(rt, vc3["id"], "unknown", False)
     await _source(rt, ok["id"], "read_only", False)
 
-    # OFF: byte-identical, no extra statement
+    # not in use: byte-identical, no extra statement
     off, n_off = await _measured(rt, admin)
     assert off == before and n_off == n_before
 
-    rt.features.values["infra_virtualization"] = True
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
     try:
         on, n_on = await _measured(rt, admin)
         assert n_on == n_before + 1  # one statement for every device of the tree

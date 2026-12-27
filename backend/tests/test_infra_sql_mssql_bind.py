@@ -26,6 +26,7 @@ import pytest
 
 from netmon.runtime import Runtime
 from netmon.util import egress
+from tests import h1_cards as h1
 from tests.conftest import make_device, requires_db
 from tests.conftest_mssql import MssqlServer
 from tests.test_infra_windows_e2e import (
@@ -127,7 +128,7 @@ async def test_bind_and_collect_on_the_real_server(
         dbs = {n for n in s if n.startswith("Database ") and n != "Database collection"}
         assert {"Database master", "Database msdb"} <= dbs, dbs
         assert s["Databases not online"].status == "up"
-        r = await admin.get(f"/api/infra/sql/{bid}")
+        r = await h1.get(rt, f"/api/infra/sql/{bid}")
         assert r.status_code == 200, r.text
         answers.append(r.text)
         src = r.json()

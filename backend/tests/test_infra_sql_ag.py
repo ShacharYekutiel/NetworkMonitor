@@ -31,6 +31,7 @@ from sqlalchemy import text
 from netmon.infra.collector import writer as fw
 from netmon.infra.collector.interface import CollectResult, QueryResult
 from netmon.infra.sql import ag as sql_ag
+from tests import h1_cards as h1
 from tests.conftest import default_group_id, make_device, requires_db
 
 pytestmark = requires_db
@@ -137,7 +138,7 @@ async def test_offer_confirm_join_and_gone(
     r2 = await _replica(rt, admin, "sqln2", "192.0.2.42")
     for r in (r1, r2):
         await _feed(rt, r, {"AG1": "ag1.corp.test"})
-    src = (await admin.get(f"/api/infra/sql/{r1['binding']}")).json()
+    src = (await h1.get(rt, f"/api/infra/sql/{r1['binding']}")).json()
     assert src["ag"] == [{"ag": "AG1", "device_id": None, "listener": "ag1.corp.test"}]
     async with rt.sessionmaker() as s:  # item 22 default: offered, nothing created
         n = await s.execute(text("SELECT count(*) FROM devices WHERE infra_kind = 'service'"))
@@ -157,7 +158,7 @@ async def test_offer_confirm_join_and_gone(
     assert (dev["name"], dev["host"], dev["infra_kind"]) == ("AG1", "ag1.corp.test", "service")
     assert await _members(rt, agd) == {r1["device"], r2["device"]}
     for r in (r1, r2):
-        src = (await admin.get(f"/api/infra/sql/{r['binding']}")).json()
+        src = (await h1.get(rt, f"/api/infra/sql/{r['binding']}")).json()
         assert src["ag"] == [{"ag": "AG1", "device_id": agd, "listener": "ag1.corp.test"}]
     assert (await admin.post(url, json={"group_id": gid})).status_code == 409
     rows = (await admin.get("/api/audit", params={"entity_type": "device"})).json()["items"]
@@ -177,7 +178,7 @@ async def test_offer_confirm_join_and_gone(
     r3 = await _replica(rt, admin, "sqln3", "192.0.2.43")
     await _feed(rt, r3, {"AG1": "ag1.corp.test"})
     assert await _members(rt, agd) == {r1["device"], r2["device"], r3["device"]}
-    src = (await admin.get(f"/api/infra/sql/{r3['binding']}")).json()
+    src = (await h1.get(rt, f"/api/infra/sql/{r3['binding']}")).json()
     assert src["ag"] == [{"ag": "AG1", "device_id": agd, "listener": "ag1.corp.test"}]
     # the AG leaves replicas one by one; the last one leaving: one event, the device kept
     for r in (r1, r2):
@@ -198,7 +199,7 @@ async def test_auto_create(rt: Any, apps: tuple[httpx.AsyncClient, list[Any]]) -
     assert r.status_code == 200
     r1 = await _replica(rt, admin, "sqla1", "192.0.2.51")
     await _feed(rt, r1, {"AG2": "ag2.corp.test", "AG3": None})
-    src = (await admin.get(f"/api/infra/sql/{r1['binding']}")).json()
+    src = (await h1.get(rt, f"/api/infra/sql/{r1['binding']}")).json()
     ags = {a["ag"]: a for a in src["ag"]}
     assert ags["AG2"]["device_id"] is not None and ags["AG2"]["listener"] == "ag2.corp.test"
     # an AG without a listener cannot become a device on its own: it stays offered

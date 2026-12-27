@@ -199,7 +199,9 @@ async def _writes_keep_141_form(rt: Any, admin: Any) -> None:
         f"/api/notification-channels/{ids['telegram']}",
         f"/api/notification-channels/{ids['teams']}",
     ):
-        body = (await admin.get(path)).text
+        # [1.11 stage D] the protection key `infra_encrypted_transport_only` is a name, not a
+        # ciphertext field
+        body = (await admin.get(path)).text.replace('"infra_encrypted_transport_only"', "")
         assert "v1:" not in body and "_enc" not in body, path
         assert not [s for s in ALL if s in body], path
 

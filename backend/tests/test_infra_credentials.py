@@ -206,10 +206,7 @@ async def test_http_api_profile_off_and_write_only(
         "name": "API",
         "credentials": {"auth": "basic", "username": "mon", "password": PW},
     }
-    rt.features.values.pop("infra_servers", None)
-    r = await admin.post("/api/connection-profiles", json=body)
-    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
-    rt.features.values["infra_servers"] = True
+    # [1.11 stage D] no area toggle: saved with no feature ON
     r = await infra.post("/api/connection-profiles", json=body)
     assert r.status_code == 201, r.text
     p = r.json()
@@ -324,10 +321,10 @@ async def test_node_credentials_modes_and_resolver(rt: Any, infra: httpx.AsyncCl
     assert r.status_code == 422 and r.json()["error"]["code"] == "profile_kind_mismatch"
     audit_rows = (await infra.get("/api/audit", params={"entity_type": "device"})).json()
     _no_secret(audit_rows)
-    # OFF: every route 409
+    # [1.11 stage D] no area toggle: the routes answer with no feature ON
     rt.features.values.pop("infra_servers", None)
-    assert (await infra.get(url_d)).status_code == 409
-    assert (await infra.get(f"/api/devices/{d['id']}/infra/collection")).status_code == 409
+    assert (await infra.get(url_d)).status_code == 200
+    assert (await infra.get(f"/api/devices/{d['id']}/infra/collection")).status_code == 200
 
 
 @requires_db

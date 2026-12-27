@@ -10,8 +10,8 @@
 
 The device kind is `netmon.api.device_kind`, "Add sensor" by kind `netmon.api.sensor_catalog`.
 
-Every existing endpoint is unchanged; these are additive. Schema-2 templates and links follow
-the area toggles exactly as the 1.10 routes. No response carries a credential or a secret."""
+Every existing endpoint is unchanged; these are additive. [1.11 stage D] no area toggle hides a
+schema-2 template or link any more. No response carries a credential or a secret."""
 
 from __future__ import annotations
 

@@ -101,8 +101,15 @@ async def tree_warnings(session: Any, rt: Any) -> dict[int, list[str]]:
     """[S1-07c] `TreeDevice.infra_warnings` of `GET /api/tree`: device id → non-empty list, for
     every device in one statement; `{}` without a query while the feature is OFF. Live tree
     frames never carry the list: a change of it (a privilege check or an acceptance, S1-09)
-    sends the existing `config.changed` device frame, which makes the tree reload."""
-    return await _warnings(session, None, rt)  # no statement while every source is OFF
+    sends the existing `config.changed` device frame, which makes the tree reload.
+
+    [1.11 stage D] the area toggles are removed: no statement while no infrastructure is in
+    use (`infra_in_use`, read in memory), so a network-only tree is byte-identical as before."""
+    from netmon.infra.bindings.service import infra_in_use
+
+    if not infra_in_use(rt):
+        return {}
+    return await _warnings(session, None, rt)
 
 
 # ------------------------------------------------------------------ [S1-09] privilege state

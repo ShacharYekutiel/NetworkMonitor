@@ -1,8 +1,8 @@
-"""[infra-S7] S7-08 `/api/infra/sharepoint/...` (api.md § [infra-S7] Endpoints): the farm cards
-(`SharePointFarm`, viewer) and the members preview / confirm / remove (admin).
+"""[infra-S7] S7-08 `/api/infra/sharepoint/{binding_id}/members...` (api.md § [infra-S7]
+Endpoints, § [1.11 stage D]): the members preview / confirm / remove (admin).
 
-Every route answers `409 feature_disabled` (`details: [{"feature": "infra_applications"}]`)
-while the area is OFF, before any validation (router dependency). A `{binding_id}` that is not a
+[1.11 stage D] owner H1: the farm list and card routes are removed; the members routes set up
+collection, so they stay; no area toggle gates them any more. A `{binding_id}` that is not a
 `sharepoint_farm` binding → `422 not_sharepoint_binding`. Audit values carry ids, counts and
 server names only (NL-3); one `config.changed` `{"entity": "infra_sharepoint_farm", "id",
 "action"}` frame per change. Nothing here contacts a server."""
@@ -39,30 +39,6 @@ async def _device(session: Any, device_id: int) -> Any:
     from netmon.models import Device
 
     return await session.get(Device, device_id)
-
-
-@router.get("/api/infra/sharepoint")
-async def sharepoint_list(
-    _: Viewer,
-    rt: RT,
-    session: DB,
-    q: Annotated[str | None, Query(max_length=256)] = None,
-    cursor: Annotated[str | None, Query(max_length=1024)] = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-) -> dict[str, Any]:
-    after = card.decode_cursor(cursor) if cursor else None
-    items = await card.page(session, rt, q=q or None, after=after, limit=limit + 1)
-    nxt = None
-    if len(items) > limit:
-        items = items[:limit]
-        nxt = card.encode_cursor(items[-1]["device_name"], items[-1]["binding_id"])
-    return {"items": items, "next_cursor": nxt}
-
-
-@router.get("/api/infra/sharepoint/{binding_id}")
-async def sharepoint_get(binding_id: int, _: Viewer, rt: RT, session: DB) -> dict[str, Any]:
-    b = await card.farm_binding(session, binding_id)
-    return await card.one(session, rt, b.id)
 
 
 @router.get("/api/infra/sharepoint/{binding_id}/members/preview")

@@ -60,16 +60,6 @@ from netmon.services.status import load_inventory
 router = APIRouter()
 
 
-# [infra-F0] the five infrastructure area toggles (data-model § [infra-F0] Settings keys)
-INFRA_AREA_FEATURES = (
-    "infra_servers",
-    "infra_virtualization",
-    "infra_storage",
-    "infra_hardware",
-    "infra_applications",
-)
-
-
 def _binding_channel_overrides(s: Sensor, channels: Any) -> dict[str, dict[str, float | None]]:
     """[infra-F0] Threshold overrides of a binding sensor: its channel rows (created from the
     binding's snapshot) are its channels; same rules and messages as the fixed types."""
@@ -130,12 +120,14 @@ def _require_type_on(rt: Any, type_: str) -> None:
 
 
 @router.get("/api/sensor-types")
-async def sensor_types(_: Viewer, rt: RT) -> dict:
+async def sensor_types(_: Viewer, rt: RT, session: DB) -> dict:
+    from netmon.infra.bindings.service import infra_used
     from netmon.poller.value_maps import api_value_maps
 
-    # [infra-F0] binding-only types are listed only while an infrastructure area is ON: with
-    # every area OFF the list is exactly today's (they cannot exist then)
-    infra_on = any(rt.features.enabled(f) for f in INFRA_AREA_FEATURES)
+    # [infra-F0] binding-only types are listed (with `binding_only: true`) only where they can
+    # exist; [1.11 stage D] the area toggles are removed: "can exist" is "a schema-2 link
+    # exists" (only what the install needs; an install without one lists exactly today's types)
+    infra_on = await infra_used(rt, session)
     return {
         "items": [
             SENSOR_TYPES[t].to_api()

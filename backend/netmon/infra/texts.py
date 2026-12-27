@@ -415,9 +415,9 @@ WINRM_REASONS: dict[str, L10n] = {
         "he": "‏NTLM כבוי בהגדרות (infra_ntlm_allowed): יש להשתמש ב-Kerberos, או להפעיל את NTLM",
     },
     "http_not_allowed": {
-        "en": "WinRM over HTTP is turned off in the settings (infra_winrm_https_only): use "
+        "en": "WinRM over HTTP is turned off in the settings (infra_encrypted_transport_only): use "
         "HTTPS (port 5986)",
-        "he": "‏WinRM על גבי HTTP כבוי בהגדרות (infra_winrm_https_only): יש להשתמש ב-HTTPS "
+        "he": "‏WinRM על גבי HTTP כבוי בהגדרות (infra_encrypted_transport_only): יש להשתמש ב-HTTPS "
         "(פורט 5986)",
     },
     "basic_needs_https": {

@@ -141,7 +141,7 @@ async def open_transport(server: Server, secret: Mapping[str, Any], limits: Psrp
     if transport == "http" and limits.https_only:
         raise PsrpError("tls", "https_required",
                         "the cmdlet connection must use HTTPS (setting "
-                        "infra_exchange_psrp_https_only)")  # fmt: skip
+                        "infra_encrypted_transport_only)")  # fmt: skip
     s["auth"] = "kerberos"  # Kerberos only (no NTLM, Basic or certificate)
     s["port"] = int(s.get("port") or tr.DEFAULT_PORT.get(transport, 443))
     s.pop("spn_host", None)

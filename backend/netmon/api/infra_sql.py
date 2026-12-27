@@ -1,18 +1,22 @@
-"""[infra-S5] S5-08 / S5-09 `/api/infra/sql/...` (api.md § [infra-S5] Endpoints): the SQL Server
-instances (`SqlSource`, viewer), their privilege state (check / accept / withdraw, admin) and the
-AG device of owner item 22 (admin). Every route answers `409 feature_disabled` (`details:
-[{"feature": "infra_applications"}]`) while the feature is OFF, before any validation (router
-dependency, the S1 gate lesson); a `{binding_id}` that is not an `mssql_instance` binding is
-`422 not_sql_binding`. Audit values carry ids, digests and privilege names only (NL-3); one
-`config.changed` `{"entity": "infra_sql_source", "id": <binding id>}` frame per change."""
+"""[infra-S5] S5-08 / S5-09 `/api/infra/sql/{binding_id}/...` (api.md § [infra-S5] Endpoints,
+§ [1.11 stage D]): the SQL Server instance's privilege state (check / accept / withdraw, admin)
+and the AG device of owner item 22 (admin).
+
+[1.11 stage D] owner H1: the instance list and card routes (`GET /api/infra/sql`,
+`GET /api/infra/sql/{binding_id}`) are removed; the `mssql_instance` / `mssql_ag` templates stay
+ordinary links. The routes here set up or unblock collection, so they stay. No area toggle gates
+them any more (the retired feature names read available). A `{binding_id}` that is not an
+`mssql_instance` binding is `422 not_sql_binding`. Audit values carry ids, digests and privilege
+names only (NL-3); one `config.changed` `{"entity": "infra_sql_source", "id": <binding id>}`
+frame per change."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -63,36 +67,6 @@ def _entity(b: Any, name: str) -> Any:
     from netmon.services import audit
 
     return audit.entity("device", b.device_id, name, device_id=b.device_id)
-
-
-@router.get("/api/infra/sql")
-async def sql_list(
-    user: Viewer,
-    rt: RT,
-    session: DB,
-    q: Annotated[str | None, Query(max_length=256)] = None,
-    cursor: Annotated[str | None, Query(max_length=1024)] = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    state: Annotated[Literal["blocked", "excess", "unknown"] | None, Query()] = None,
-) -> dict[str, Any]:
-    """Every `mssql_instance` binding, ordered by device name and binding id; `state` filters
-    by the privilege state (`blocked`: blocking now). `privileges.excess` only for admins."""
-    after = sql.decode_cursor(cursor) if cursor else None
-    items = await sql.page(
-        session, rt, admin=user.role == "admin", q=q or None, state=state, after=after,
-        limit=limit + 1,
-    )  # fmt: skip
-    nxt = None
-    if len(items) > limit:
-        items = items[:limit]
-        nxt = sql.encode_cursor(items[-1]["device_name"], items[-1]["binding_id"])
-    return {"items": items, "next_cursor": nxt}
-
-
-@router.get("/api/infra/sql/{binding_id}")
-async def sql_get(binding_id: int, user: Viewer, rt: RT, session: DB) -> dict[str, Any]:
-    b = await sql.sql_binding(session, binding_id)
-    return await sql.one(session, rt, b.id, admin=user.role == "admin")
 
 
 @router.post("/api/infra/sql/{binding_id}/privileges/check")

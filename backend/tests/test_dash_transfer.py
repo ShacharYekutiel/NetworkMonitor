@@ -555,30 +555,13 @@ async def test_binding_refs_unmatched_templates_and_states(
         assert (w["w5"]["state"], w["w5"]["reason"]) == ("misconfigured", "variable_unset")
         assert w["w3"]["state"] == "ok", w["w3"]
 
-        # every infra feature OFF: still matched (the binding exists), `feature_off`, and the
-        # import stores the dashboard; its widgets render unavailable / feature_off
-        rt.features.values.pop("infra_servers", None)
-        from netmon.dashboards.data.engine import cache_of
-
-        cache_of(rt).clear()
+        # [1.11 stage D] no area toggle: a template is never `feature_off` any more (the 1.10
+        # "every infra feature OFF" leg of this test is gone with the toggles)
         prev = (await _import(admin, file, mapping={"r4": tb1})).json()
         assert {t["template"]: t["state"] for t in prev["templates"]} == {
             "qa_gone": "not_installed",
-            "qa_xfer": "feature_off",
+            "qa_xfer": "available",
         }
-        assert {x["ref"]: x["status"] for x in prev["refs"]}["r4"] == "ambiguous"
-        assert prev["warnings"] == [
-            "3 widgets use bindings that could not be matched",
-            "1 widget uses templates not installed here",
-            "4 widgets need an infrastructure feature that is OFF",
-        ]
-        assert [w["en"] for w in prev["warnings_l10n"]] == prev["warnings"]
-        assert prev["warnings_l10n"][2]["he"] == "4 רכיבים דורשים תכונת תשתית כבויה"
-        r = await _import(admin, file, dry_run=False, digest=prev["digest"], mapping={"r4": tb1})
-        assert r.status_code == 201, r.text
-        data = (await admin.post(f"/api/dashboards/{r.json()['id']}/data", json={})).json()
-        w3 = data["widgets"]["w3"]
-        assert (w3["state"], w3["reason"]) == ("unavailable", "feature_off")
     finally:
         rt.features.values.pop("infra_servers", None)
 

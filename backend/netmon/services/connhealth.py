@@ -207,14 +207,14 @@ async def _paused(session: Any) -> list[dict[str, Any]]:
 
 
 async def overview(rt: Any, session: Any) -> dict[str, Any]:
-    from netmon.infra.bindings.service import infra_on
+    from netmon.infra.bindings.service import infra_used
 
     now = datetime.now(UTC)
     out: dict[str, Any] = {"generated_at": iso(now)}
     out["aws_connections"] = await _aws_connections(rt, session, now)
     if rt.features.enabled("aws_inventory"):
         out["aws_accounts"] = await _aws_accounts(session)
-    if infra_on(rt):
+    if await infra_used(rt, session):  # [1.11 stage D]
         out["infra"] = await _infra(session)
         out["paused_credentials"] = await _paused(session)
     summary = dict.fromkeys(HEALTHS, 0)

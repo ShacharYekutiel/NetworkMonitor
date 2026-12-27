@@ -10582,3 +10582,39 @@ Code: `netmon.links.discovery` (`store`, `interfaces`, `runner`, `settings`); AP
 ### New audit actions
 
 `discovery_rule.create`, `discovery_rule.update`, `discovery_rule.sync` (actor `system`), `discovery_object.monitor`; entity types `discovery_rule`, `discovery_object`. A change of an `snmp_table` rule made through the rule API is audited `discovery_rule.update` / `discovery_object.monitor` (through the 1.10 endpoint it stays `device.template_sync_set`); its syncs keep `device.template_sync`. Writes of instance sets keep theirs (`infra_set.update`, `infra_instance.monitor`).
+
+## [1.11 stage D] Fewer toggles (migration 0053, PLACEHOLDER `FEWER-TOGGLES`)
+
+Code: `netmon.services.features` (`RETIRED_FEATURES`), `netmon.services.settings` (`MERGED_PROTECTIONS`, `protection_exceptions`), `netmon.infra.holds`, `netmon.infra.exchange.acceptance`, `netmon.api.fewer_toggles`; API: api.md § [1.11 stage D].
+
+### Settings keys
+
+- **Added**: `infra_block_excess_privileges` (bool, default `true`), `infra_encrypted_transport_only` (bool, default `true`). No row until an admin writes one.
+- **No longer API keys** (rows kept, never written, read only by a downgrade): `feature_infra_{servers,virtualization,storage,hardware,applications,mgmt_cmdlets}_enabled` and the 7 per-area protection keys. Inside the server the old protection keys are still read by the collectors; `settings.get` / `get_all` answer their **effective** value: the merged key AND no exception for the area (`MERGED_PROTECTIONS`: old key → (merged key, area)). A stored 1.10 row of an old key is ignored. The retired feature names read as available (`FeatureManager.enabled` → true; `require` never refuses them).
+
+### New tables
+
+| Table | Columns | Notes |
+|---|---|---|
+| `protection_exceptions` | `key` (CHECK one of the two merged keys), `area`, `from_key` (the 1.10 key), `created_at`; PK (`key`, `area`) | written only by 0053, deleted by `DELETE /api/infra/protections/{key}/exceptions/{area}` |
+| `upgrade_records` | `kind` (CHECK `binding` \| `sensor` \| `accepted` \| `created`), `ref_id`, `reason`, `created_at`; PK (`kind`, `ref_id`) | what 0053 did, so a downgrade undoes exactly that: `binding` a link paused (reason `area_switch_removed`; deleted when an admin changes the link's state), `sensor` a detached sensor disabled, `accepted` an acceptance given by the upgrade, `created` a PowerShell collection sensor the upgrade created |
+| `sensor_risk_acceptances` | `sensor_id` (FK sensors ON DELETE CASCADE), `risk` (CHECK `mgmt_cmdlets`), `accepted_by` (FK users ON DELETE SET NULL), `accepted_by_name`, `origin` (CHECK `upgrade` \| `user`), `accepted_at`; PK (`sensor_id`, `risk`) | the option-B gate of the collector |
+
+`infra_exchange_orgs.cmdlets_opt_in{,_by,_at}` are no longer read or written (kept for a downgrade).
+
+### Migration 0053 (nothing starts or stops)
+
+1. **Exceptions**: each old protection key stored `false` → one `protection_exceptions` row (its merged key, its area). Old rows untouched; no merged-key row.
+2. **Area holds**: an active schema-2 link whose template's area (`resolved.template.requires.feature`) was not ON collected nothing in 1.10 ("Feature off") → `state = 'paused'` + `upgrade_records ('binding')`. When no area was ON, the 1.10 collector did not run at all → each enabled detached sensor (`config.detached_snapshot`, no binding) is disabled + `upgrade_records ('sensor')`. Links of an area that was ON, and links already paused, are unchanged.
+3. **Cmdlets**: when `infra_applications` and `infra_mgmt_cmdlets` were both ON, each organisation with `cmdlets_opt_in` gets the risk accepted (`origin 'upgrade'`) on its device's PowerShell collection sensor (created, with channels `ok` / `duration_ms`, when an admin had deleted it).
+4. **Report and events**: the 1.11 `upgrade_reports` row gains `protection_exceptions` (`{key, area, from_key}`), `area_holds`, `cmdlets_accepted` and `stage_d_event_ids`; one `system` event for the exceptions, one per device for its holds.
+
+**Downgrade** of 0053: refused (`RuntimeError`, "0053 downgrade refused …") unless `NETMON_FORCE_DOWNGRADE=1` while 1.11 changed something going back would lose or weaken: a merged key stored (any value but `true`), an exception an admin ended (1.10 would turn that area's protection off again), an acceptance an admin gave or withdrew. Then: held links still paused → `active`; held sensors still disabled → enabled; created sensors deleted; the stage D events deleted and the report keys removed (`protection_exceptions` back to `[]`); the merged keys' rows deleted; the three tables dropped. Every 1.10 table comes back exactly (tested byte for byte from the head down to 1.10 with the stage A fixture plus Exchange organisations, on TimescaleDB and plain PostgreSQL).
+
+### New audit actions
+
+`protection_exception.delete` (entity `setting`), `sensor.risk_accept`, `sensor.risk_withdraw` (entity `sensor`). A binding state change that ends a hold carries `paused_reason` in its changes.
+
+### Supersedes
+
+The "OFF is today" rules of [infra-F0]…[infra-S7] for the area toggles (409 `feature_disabled` while an area is OFF, hidden templates, refused credential kinds) and stage C's "instance-set rules follow the area toggles" no longer apply: there is no area toggle. `dashboards`, `user_teams`, `aws_inventory`, `aws_flow_logs` keep their OFF-is-today rules.

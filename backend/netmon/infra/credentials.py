@@ -589,7 +589,7 @@ async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> Non
                     "https_required",
                     l10n["en"],
                     [{"loc": ["body", "credentials", "transport"], "msg": l10n["en"],
-                      "message_l10n": l10n, "setting": "infra_exchange_psrp_https_only"}],
+                      "message_l10n": l10n, "setting": "infra_encrypted_transport_only"}],
                 )  # fmt: skip
         return
     if kind not in (DB, WINRM) or plain.get("auth") != "ntlm":
@@ -1157,9 +1157,9 @@ def prepare_psrp(
 
 HTTPS_REQUIRED_L10N = {
     "en": "The management cmdlets connection must use HTTPS: allow HTTP with Kerberos message "
-    "encryption under Settings › Features › Protections (infra_exchange_psrp_https_only)",
+    "encryption under Settings › Features › Protections (infra_encrypted_transport_only)",
     "he": "חיבור פקודות הניהול חייב להשתמש ב-HTTPS: ניתן לאפשר HTTP עם הצפנת Kerberos בהגדרות "
-    "› תכונות › הגנות (infra_exchange_psrp_https_only)",
+    "› תכונות › הגנות (infra_encrypted_transport_only)",
 }
 
 
