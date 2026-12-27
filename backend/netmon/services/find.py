@@ -3,9 +3,10 @@ inventory (VMs and ESXi hosts), the Windows servers and the AWS inventory that m
 
 Read only (the stored inventory: nothing is asked of a monitored system). Each part follows its own
 feature: devices always (once the search is on), VMs / hosts with `infra_virtualization`, the
-Windows server mark with `infra_servers`, AWS with `aws_inventory`. The search itself is on while
-any of those features is ON; with all of them OFF the endpoint answers `409 feature_disabled` and
-the Find page is exactly as before (MAC / IP over the port tables only).
+Windows server mark with `infra_servers`, AWS with `aws_inventory` ([1.11 stage D]: the two infra
+areas are no longer toggles and always answer ON). The search itself is on while infrastructure is
+in use or `aws_inventory` is ON (`enabled`); otherwise the endpoint answers `409 feature_disabled`
+and the Find page is exactly as before (MAC / IP over the port tables only).
 
 An IP is matched exactly (devices.host or, for a device monitored by name, the address its ping
 check last resolved the name to [1.10], a VM's guest addresses, an ESXi host's management address,

@@ -338,12 +338,22 @@ async def test_instance_sets_removed_after_keep_days(
     assert await retention.tick_sets(rt) == 0
     clock[0] = datetime.now(UTC) + timedelta(days=2)
     assert (await viewer.get(url)).json()["counts"]["due_for_removal"] == 1  # `off` is kept
-    # the area OFF: nothing is removed; auto-add OFF: nothing either
-    rt.features.values["infra_applications"] = False
-    try:
-        assert await retention.tick_sets(rt) == 0
-    finally:
-        rt.features.values["infra_applications"] = True
+    # [1.11 stage D] no area toggle any more: a paused link (here one the upgrade held,
+    # `area_switch_removed`) removes nothing; auto-add OFF: nothing either
+    async with rt.sessionmaker() as s:
+        await s.execute(text("UPDATE template_bindings SET state = 'paused' WHERE id = :b"),
+                        {"b": b["id"]})  # fmt: skip
+        await s.execute(
+            text("INSERT INTO upgrade_records (kind, ref_id, reason) "
+                 "VALUES ('binding', :b, 'area_switch_removed')"),
+            {"b": b["id"]},
+        )  # fmt: skip
+        await s.commit()
+    assert await retention.tick_sets(rt) == 0
+    assert gone in await _volumes(rt)
+    r = await admin.patch(f"/api/bindings/{b['id']}", json={"state": "active"})  # ends the hold
+    assert r.status_code == 200, r.text
+    assert r.json()["paused_reason"] is None
     r = await admin.patch(url, json={"auto_add": "off"})
     assert r.status_code == 200, r.text
     assert r.json()["rule"]["counts"]["due_for_removal"] == 0

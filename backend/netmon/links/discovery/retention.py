@@ -15,7 +15,10 @@ What is removed (`removable`):
   sync, never at the PATCH);
 - the object does not carry the user's explicit "never" choice (`monitor` `ignored` for SNMP
   rules, `off` for instance sets): that record is kept;
-- the rule is ON (`auto_add <> 'off'`): a rule turned OFF removes nothing.
+- the rule is ON (`auto_add <> 'off'`): a rule turned OFF removes nothing;
+- instance sets: the link is active ([1.11 stage D]: the area toggles are removed, so "the area
+  is OFF" of 1.10 is now a paused link, e.g. one the upgrade held with `area_switch_removed`;
+  a paused link removes nothing).
 
 Only our own sensor of the object is deleted: SNMP rules the link's sensor (its `link_id`, or
 the template's `origin` for a table row), instance sets the instance sensor. A removed object
@@ -156,6 +159,7 @@ JOIN template_bindings b ON b.id = r.link_id AND b.schema = 2
 JOIN devices d ON d.id = b.device_id
 JOIN infra_instances i ON i.set_id = r.legacy_set_id
 WHERE r.kind = 'instance_set' AND r.keep_days > 0 AND r.auto_add <> 'off' AND d.enabled
+  AND b.state = 'active'
   AND NOT i.present AND i.monitor <> 'off'
   AND i.missing_since <= CAST(:now AS timestamptz) - make_interval(days => r.keep_days)
 ORDER BY r.id LIMIT 50
@@ -170,7 +174,8 @@ ORDER BY i.id FOR UPDATE
 
 async def tick_sets(rt: Any) -> int:
     """The instance-set rules with `keep_days` whose gone instances are due: removed, one rule
-    at a time (its own transaction). A rule whose area is OFF is skipped (the 1.10 rule)."""
+    at a time (its own transaction). A rule whose link is paused is skipped ([1.11 stage D]:
+    no area toggle any more; a link held by the upgrade is paused)."""
     at = now()
     async with rt.sessionmaker() as session:
         ids = [int(r[0]) for r in await session.execute(text(SETS_DUE_SQL), {"now": at})]
@@ -200,7 +205,7 @@ async def remove_set_gone(rt: Any, rule_id: int, at: datetime) -> dict[str, Any]
         if rule is None or rule.kind != "instance_set" or rule.legacy_set_id is None:
             return None
         link = await dl.get_link(session, int(rule.link_id))
-        if link is None or not dl.visible(rt, link):
+        if link is None or not dl.visible(rt, link) or link.state != "active":
             return None
         device_id = int(link.device_id)
         candidates = await candidate_sensors(session, rule_id, at)
@@ -212,7 +217,15 @@ async def remove_set_gone(rt: Any, rule_id: int, at: datetime) -> dict[str, Any]
             )
         ).first()
         rule = await session.get(DiscoveryRule, rule_id, populate_existing=True)
-        if set_row is None or rule is None or rule.auto_add == "off" or rule.keep_days <= 0:
+        link = await dl.get_link(session, int(link.id))  # re-read after the locks
+        if (
+            set_row is None
+            or rule is None
+            or rule.auto_add == "off"
+            or rule.keep_days <= 0
+            or link is None
+            or link.state != "active"
+        ):
             await session.rollback()
             return None
         keep = int(rule.keep_days)
