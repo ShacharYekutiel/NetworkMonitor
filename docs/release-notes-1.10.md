@@ -404,6 +404,12 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   upgrade the first sync maps the stored rows (and the rows you excluded) to their names, without adding or pausing
   anything. Without keep-in-sync, sensors still read their index (found in a simulator; how a real U7 numbers its
   rows is not known).
+- **Switch ports of a stacked switch with extra modules:** the front panel drew ports of different modules that
+  share a port number in one place, so some ports were missing (e.g. two members with 48 × 1G and two 4 × 10G
+  modules each: 104 of 112 ports drawn, 1/2/1–4 and 2/2/1–4 missing). Uplink ports of each module now get their
+  own block, and every physical port is drawn exactly once; an ordinary switch looks as before. The port list,
+  the interface list of *Add sensor* and the port list of *Apply template* are now sorted by port name
+  (member / module / port: 1/1/2 before 1/1/10, 1/1/48 before 1/2/1), not by SNMP index.
 
 ## Upgrade notes — what moves, no action needed
 <a id="upgrade-notes"></a>
@@ -848,6 +854,12 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   ונוסף חיישן כפול. שורה בלי שם, או ששמה משותף לכמה שורות, נשארת לפי האינדקס כמו קודם. אחרי השדרוג הסנכרון הראשון ממפה
   את השורות השמורות (ואת השורות שהוחרגו) לשמות שלהן, בלי להוסיף או להשהות דבר. בלי סנכרון, החיישנים עדיין קוראים את
   האינדקס שלהם (נמצא בסימולטור; לא ידוע איך U7 אמיתי ממספר את השורות).
+- **פורטים של מתג בערימה (stack) עם מודולים נוספים:** הפאנל הקדמי צייר באותו מקום פורטים של מודולים שונים שיש להם
+  אותו מספר פורט, ולכן חלק מהפורטים לא הופיעו (למשל שני חברים בערימה, בכל אחד 48 פורטים של 1G ושני מודולים של
+  4 × 10G: צוירו 104 מתוך 112 פורטים, ו-1/2/1–4 ו-2/2/1–4 חסרו). עכשיו לפורטי ה-uplink של כל מודול יש בלוק משלהם,
+  וכל פורט פיזי מצויר פעם אחת בדיוק; מתג רגיל נראה כמו קודם. רשימת הפורטים, רשימת הממשקים ב*הוספת חיישן* ורשימת
+  הפורטים ב*החלת תבנית* ממוינות עכשיו לפי שם הפורט (חבר / מודול / פורט: 1/1/2 לפני 1/1/10, ו-1/1/48 לפני 1/2/1)
+  ולא לפי האינדקס ב-SNMP.
 
 ## הערות שדרוג
 

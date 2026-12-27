@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type { ApplyInterface } from '../api/types';
 import { formatSpeed } from '../lib/ports';
+import { sortByPortName } from '../lib/portOrder';
 import {
   coveredPorts,
   filterInterfaces,
@@ -299,7 +300,8 @@ export function ApplyPortsSection({
     staleTime: 30_000,
   });
   const q = need || full.data ? full : light;
-  const items = useMemo(() => q.data?.items ?? [], [q.data]);
+  // [1.10 fix] natural port-name order (the API answers in ifIndex order)
+  const items = useMemo(() => sortByPortName(q.data?.items ?? []), [q.data]);
   useEffect(() => {
     if (q.data && picked === null) onPicked(new Set(initialPortPick(q.data.items)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
