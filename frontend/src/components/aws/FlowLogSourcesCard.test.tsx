@@ -207,10 +207,12 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     const destTh = within(screen.getByTestId('flowlog-discover'))
       .getAllByRole('columnheader')
       .find((h) => h.textContent === 'Destination')!;
-    expect(destTh.className).toContain('min-w-[14rem]');
+    expect(destTh.className).toContain('min-w-[13rem]');
+    expect(destTh.className).toContain('max-w-[18rem]');
     const destCells = screen.getAllByTestId('discover-destination');
     for (const c of destCells) {
-      expect(c.className).toContain('min-w-[14rem]');
+      expect(c.className).toContain('min-w-[13rem]');
+      expect(c.className).toContain('max-w-[18rem]');
       const v = c.querySelector('bdi')!;
       expect(v.className).not.toContain('break-all');
       expect(v.className).toContain('[overflow-wrap:anywhere]');
@@ -221,6 +223,14 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     )!;
     expect(s3.textContent).toBe('example-flow-logs/central/');
     expect(s3.querySelectorAll('wbr').length).toBe(1);
+    // NET-255: the wide dialog, and the action column pinned at the inline-end edge (never
+    // pushed out of view by the destination column)
+    expect(screen.getByTestId('flowlog-discover').className).toContain('max-w-[1080px]');
+    for (const a of screen.getAllByTestId('discover-action')) {
+      expect(a.className).toContain('sticky');
+      expect(a.className).toContain('end-0');
+      expect(a.className).toContain('whitespace-nowrap');
+    }
     fireEvent.click(screen.getByTestId('discover-use'));
     const form = await screen.findByTestId('flowlog-source-form');
     expect((within(form).getByTestId('flowlog-bucket') as HTMLInputElement).value).toBe(

@@ -71,7 +71,7 @@ const RESULT: FindResult = {
   },
 };
 
-function routes(features: Record<string, boolean>, lang = 'en') {
+function routes(features: Record<string, boolean>, lang = 'en', objects: FindResult = RESULT) {
   return (_m: string, url: string) => {
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
@@ -79,7 +79,7 @@ function routes(features: Record<string, boolean>, lang = 'en') {
       return { status: 200, body: { user: { ...adminUser, language: lang } } };
     if (url.startsWith('/api/settings/public'))
       return { status: 200, body: { default_language: lang, features } };
-    if (url.startsWith('/api/search/objects')) return { status: 200, body: RESULT };
+    if (url.startsWith('/api/search/objects')) return { status: 200, body: objects };
     if (url.startsWith('/api/search/mac'))
       return {
         status: 200,
@@ -196,6 +196,48 @@ describe('[idea-S2] Find across the system', () => {
     await screen.findByTestId('find-system');
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/search/mac'))).toBe(true));
     expect(calls.some((c) => c.url === '/api/search/objects?q=10.0.1.10')).toBe(true);
+    expect(screen.queryByTestId('find-ip-hint')).toBeNull();
+  });
+
+  // 1.10: an IP that finds nothing says how a device monitored by name is found by IP
+  const nothing = (ip: string | null, q: string): FindResult => ({
+    query: { q, ip },
+    parts: { devices: { items: [], truncated: false } },
+  });
+  const HINT_EN =
+    'A device monitored by name is found by IP only if it has a ping sensor, after its first ping check.';
+  const HINT_HE = 'מכשיר שמנוטר לפי שם יימצא לפי IP רק אם יש לו חיישן ping, ואחרי בדיקת ping אחת.';
+
+  it('ON: an IP with no result shows the ping-sensor hint under the empty state (en)', async () => {
+    mockFetch(routes({ infra_servers: true }, 'en', nothing('10.0.9.9', '10.0.9.9')));
+    wrap('/find?ip=10.0.9.9');
+    const hint = await screen.findByTestId('find-ip-hint');
+    expect(hint.textContent).toBe(HINT_EN);
+    expect(within(screen.getByTestId('find-system')).getByText(/Nothing else in the system/)).toBe(
+      hint.parentElement,
+    );
+  });
+
+  it('ON: an IPv6 with no result shows the hint (he)', async () => {
+    await i18n.changeLanguage('he');
+    mockFetch(routes({ infra_servers: true }, 'he', nothing('2001:db8::9', '2001:db8::9')));
+    wrap('/find?q=2001:db8::9');
+    expect((await screen.findByTestId('find-ip-hint')).textContent).toBe(HINT_HE);
+  });
+
+  it('ON: a name with no result has no hint', async () => {
+    mockFetch(routes({ infra_servers: true }, 'en', nothing(null, 'nosuch')));
+    wrap('/find?name=nosuch');
+    await screen.findByText('Nothing else in the system matches.');
+    expect(screen.queryByTestId('find-ip-hint')).toBeNull();
+  });
+
+  it('OFF: an IP with no result is the page as before (no hint)', async () => {
+    const calls = mockFetch(routes({}));
+    wrap('/find?ip=10.0.9.9');
+    await screen.findByText('Nothing found.');
+    expect(screen.queryByTestId('find-ip-hint')).toBeNull();
+    expect(calledObjects(calls)).toBe(false);
   });
 
   it('he: the section titles', async () => {

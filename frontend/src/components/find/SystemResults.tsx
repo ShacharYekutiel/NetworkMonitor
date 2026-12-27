@@ -13,6 +13,7 @@ import {
   type FindVsphere,
 } from '../../api/find';
 import { useInfraT } from '../../i18n/infra';
+import { isIp } from '../../lib/logs';
 import { Card, cx, Empty, ErrorBox, Loading, TAG, TAG_TONE } from '../ui';
 
 const ROW = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2';
@@ -154,10 +155,25 @@ export function SystemResults({ term }: { term: string }) {
   if (!q.data) return null;
   const { devices, vsphere, cloud } = q.data.parts;
   const total = devices.items.length + (vsphere?.items.length ?? 0) + (cloud?.items.length ?? 0);
+  const isIpQuery = !!q.data.query.ip || isIp(term);
   return (
     <Card title={ti('find2.title')}>
       <div className="space-y-4" data-testid="find-system">
-        {total === 0 && <Empty>{ti('find2.none')}</Empty>}
+        {total === 0 && (
+          <Empty>
+            {ti('find2.none')}
+            {/* 1.10: a device monitored by name matches an IP only through its ping sensor's
+                last resolved address (api.md NET-251) — say so when an IP finds nothing */}
+            {isIpQuery && (
+              <p
+                className="mx-auto mb-0 mt-2 max-w-[36rem] text-[13px] text-ink-subtle"
+                data-testid="find-ip-hint"
+              >
+                {ti('find2.noneIpHint')}
+              </p>
+            )}
+          </Empty>
+        )}
         <Section
           title={ti('find2.devices')}
           count={devices.items.length}
