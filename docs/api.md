@@ -9088,3 +9088,98 @@ Errors:
 - Each item is `{key, label, details, existing_sensor_id, create}`. `create` says how to create it, using only existing paths:
   - `{via: "sensor", sensor: <body for POST /api/sensors>}`
   - `{via: "instance", set_id, instance_id}`: monitor it with the existing instance endpoint.
+
+## [1.11 stage C] Discovery rules
+
+One API for the three kinds of discovery rule a template link can have. Every endpoint here is **new** and additive. No existing endpoint, response or behaviour changes: `/api/devices/{id}/template-sync*` ([idea-S5]) and the instance-set routes (`/api/bindings/{id}/sets`, `/api/bindings/{id}/sync`, `/api/infra/sets/*`) answer exactly as in 1.10, and always agree with these (each write here goes through the 1.10 service or route of its kind). Anonymous callers get `401`; a viewer gets `403` on the admin endpoints. No response carries a credential, a community or a secret.
+
+| `kind` | What it finds | Its sensors | Where it comes from |
+|---|---|---|---|
+| `snmp_table` | the rows of a device template's `snmp_table` entries | `snmp_custom`, one per row | the 1.10 keep-in-sync of the (device, template): one rule per pair ever turned on, or created here |
+| `snmp_interfaces` | the device's interfaces (ifTable) chosen by the template's `snmp_interfaces` entries | `snmp_interface`, one per interface | **new**: only created here, OFF until turned on |
+| `instance_set` | the instances of a service template's instance set | the set's instance sensor | every 1.10 instance set (one rule per set), kept in step by the server |
+
+The rules that hold for every kind:
+
+- **Nothing starts by itself.** An SNMP rule reads nothing until it is ON (`auto_add: "rules"`). Turning one ON runs its first sync at once (as the 1.10 keep-in-sync PUT does).
+- **Gone = paused + kept.** An object no longer found is `present: false` with `missing_since`; its sensor is paused ("No longer present on the device" for SNMP rules, the set's `missing_policy` for instance sets) and **never deleted** by a sync. It is resumed when the object is back (only a sensor the sync paused). `keep_days` is always `0` (keep forever): a PATCH with `keep_days > 0` gets `422 keep_days_not_available` in this version.
+- **Flood protection.** A read that fails, times out or answers nothing is a failed sync (`last_result.error = "no_answer"`): nothing is added, paused or resumed.
+- **One event per sync** (`infra_sync`) when it changed at least the setting's number of sensors, never one per object; automatic changes are audited with actor `system`.
+- Instance-set rules follow the area toggles exactly as the 1.10 set routes: while the link's area is OFF the rule is not listed (counted in `hidden_rules`) and every endpoint on it gives `409 feature_disabled`.
+
+### `Rule`
+
+| Field | Content |
+|---|---|
+| `rule_id`, `link_id`, `schema` (1 or 2), `device_id`, `template_id`, `template_name` `{en, he}` | the rule and its link |
+| `kind`, `item_key` | see the table above; `item_key` is `snmp_table` / `snmp_interfaces`, or the set's key |
+| `name` `{en, he}` | "Tables" / "Interfaces", or the set's name |
+| `on` | SNMP rules: `auto_add == "rules"`. Instance sets: always `true` (synced at every collection) |
+| `auto_add` | `off` \| `rules` |
+| `rules`, `exclude` | instance sets: the user's rules (null = the template's); SNMP rules: null |
+| `max_objects`, `missing_policy`, `missing_days`, `sync_interval_s` | instance sets: the set's values (`max_objects` = `max_instances`). SNMP rules: `max_objects` null, `missing_policy` `pause`, `sync_interval_s` null = the setting `template_sync_interval_min` |
+| `keep_days` | always `0` (keep forever) |
+| `last_sync_at`, `last_result`, `capped` | the last sync. `last_result` is the 1.10 result object of the kind (SNMP: `{at, added, missing, back, capped, present, …}` or `{at, error}`; an interface rule's first sync adds `baseline: true`; instance sets: their `last_sync_result`) |
+| `legacy` | `template_sync`, `instance_set`, or `null` (a rule that exists only in 1.11) |
+| `set_id` | instance sets: the 1.10 set id (for the 1.10 routes); else `null` |
+| `editable` | the fields `PATCH` accepts for this kind |
+| `monitor_choices` | the `monitor` values the object endpoint accepts for this kind |
+| `counts` | `{objects, present, gone, monitored, ignored}`: `monitored` = objects with an enabled sensor, `ignored` = `ignored` or `off` |
+
+### `DiscoveredObject`
+
+`{id, key, label, attributes, present, first_seen, last_seen, missing_since, monitor, sensor_id, sensor_status, sensor_enabled}`
+
+- `key`: SNMP rules: the sensor's item key, e.g. `["snmp_interface",3]`, `["snmp_custom","1.3.6.1.4.1.9.9.13.1.3.1.3.2",null]`. Instance sets: the instance key.
+- `monitor`: `auto` (the rule decides), `on`, `off` (instance sets: never add / paused), `ignored` (SNMP rules: never added).
+- `attributes`: instance sets: the instance's attributes; interfaces: `{descr, type}`; tables: `{}`.
+- `last_seen`: SNMP rules: the last sync that found it. Instance sets: the last change of the instance (the per-collection refresh of `last_seen` alone is not copied; the 1.10 instance list has the live value).
+- `sensor_status`, `sensor_enabled`: of `sensor_id`, or `null`.
+
+### Endpoints
+
+| Method, path | Auth | Body / query | Response |
+|---|---|---|---|
+| `GET /api/devices/{id}/discovery-rules` | viewer | – | `200 {device_id, rules: Rule[], hidden_rules, available: [{link_id, template_id, template_name, kind, name}]}`; `404` |
+| `POST /api/devices/{id}/discovery-rules` | admin | `{link_id, kind: "snmp_table" \| "snmp_interfaces"}` | `201 Rule` (OFF) |
+| `GET /api/discovery-rules/{id}` | viewer | – | `200 Rule`; `404`; `409 feature_disabled` |
+| `PATCH /api/discovery-rules/{id}` | admin | the rule's `editable` fields | `200 {rule: Rule, result}` |
+| `POST /api/discovery-rules/{id}/preview` | admin | – | `200` what a sync would do now (SNMP rules) |
+| `POST /api/discovery-rules/{id}/run` | admin | – | `200` the sync's result (SNMP rules); `202 {rule_id, queued: true}` (instance sets) |
+| `GET /api/discovery-rules/{id}/objects` | viewer | `state=all\|present\|gone`, `q` (label or key, ≤ 200), `cursor`, `limit` (1–500, default 100) | `200 {rule_id, items: DiscoveredObject[], next_cursor}` ordered by label |
+| `POST /api/discovery-rules/{id}/objects/{object_id}/monitor` | admin | `{monitor}` (one of the rule's `monitor_choices`) | `200 DiscoveredObject` |
+| `GET /api/settings/discovery-rules` | admin | – | `200 {items: [{key, value, default, min, max, reason, applies_to}]}` |
+
+**`available`** lists, per device-template link, the SNMP rule kinds its template offers (`snmp_table` entries / `snmp_interfaces` entries) that the link does not have yet. Service-template links get their rules from their instance sets (never created here).
+
+**Create** (`POST`): `404` when the link is not the device's; `422` for a service-template link or a kind the template does not offer (`nothing_to_discover`); `409 rule_exists`. An `snmp_table` rule is the 1.10 keep-in-sync turned OFF (`PUT …/template-sync/{template_id} {enabled: false}` writes the same). Audited `discovery_rule.create`.
+
+**PATCH**, per kind (any other field: `422`; `null` where not allowed: `422`):
+
+- `snmp_table`: `auto_add` (ON runs the first sync of the 1.10 keep-in-sync and returns its result in `result`; OFF stops syncing, nothing is resumed or deleted), `keep_days` (`0` only).
+- `snmp_interfaces`: `auto_add` (ON runs the first sync: a **baseline**, see below), `sync_interval_s` (600–86400), `keep_days` (`0` only).
+- `instance_set`: `auto_add`, `rules`, `exclude`, `max_objects`, `missing_policy` (`alert` \| `warning` \| `pause_after_days`), `missing_days`, `sync_interval_s`, `keep_days` (`0` only): the 1.10 `PATCH /api/infra/sets/{set_id}` with its validation and errors (e.g. `422 set_max_follows_setting`), audited `infra_set.update`.
+
+The other changes are audited `discovery_rule.update`.
+
+**Preview**: `snmp_table`: the 1.10 keep-in-sync preview (`{rule_id, kind, device_id, template_id, present, new, capped, missing, back, failed_entries, partial_entries, truncated_tables}`). `snmp_interfaces`: `{rule_id, kind, first, present, new: [{name, key}], capped, missing: [{sensor_id, name}], back}` or `{…, error: "no_answer"}`; `first: true` means the next sync is the baseline (nothing is added). Instance sets: `422 no_preview`.
+
+**Run**: an SNMP rule that is OFF: `409 sync_off`. `snmp_table`: the 1.10 run's result. `snmp_interfaces`: `{rule_id, kind, added: [{sensor_id, name}], missing: [{sensor_id}], back: [{sensor_id}], capped: [{name, key}], present}` or `{…, error: "no_answer"}`. Instance sets: the 1.10 "sync now".
+
+**Monitor**:
+
+- `snmp_table`: `ignored` adds the key to the keep-in-sync's `ignored` list (never added), `auto` removes it. Audited `discovery_object.monitor`.
+- `snmp_interfaces`: `ignored`, `auto`, and `on`: the interface's sensor is created now exactly as the template creates it (linked, marked "new"), unless the device already has one for that interface.
+- `instance_set`: `auto` \| `on` \| `off`: the 1.10 `POST /api/infra/sets/{set_id}/instances/{instance_id}/monitor` (`409` for a set without instance sensors), audited `infra_instance.monitor`.
+
+### Interface rules (`snmp_interfaces`)
+
+- Read-only: the SNMP walks of the 1.10 interface enumeration with the device's effective credentials.
+- **The first sync is a baseline**: every interface present now is recorded, none is added (the interfaces chosen at apply stay the choice).
+- A later sync adds a sensor for an interface **first seen** by it, chosen by one of the template's `snmp_interfaces` entries (type and name filters, `oper_up_only`), not ignored, and without a sensor of that interface on the device. At most `template_sync_max_new` per sync, and never more interface sensors on the link than the largest `max` of the entries; the rest are `capped` and added by a later sync when there is room. An interface recorded once is never added by itself later (an admin uses `monitor: on`).
+- A linked interface sensor whose ifIndex the walk no longer answers is paused ("No longer present on the device"), resumed when back.
+- Scheduled by the keep-in-sync runner: due after `sync_interval_s`, else `template_sync_interval_min`. Event text: "Interfaces of template {name} on {device}: {n} added, {k} no longer present (paused), {m} present again". Audited `discovery_rule.sync`.
+
+### The settings group
+
+`GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`). They are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`; **no settings key is added**. `min` / `max` are `null` for a key without a fixed range.

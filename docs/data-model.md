@@ -10547,3 +10547,38 @@ After a downgrade, `devices` and the report are byte-for-byte as at 1.10 / 0050.
 An unlink with remove deletes the sensors but **not** their measurements, which the history retention removes. For a schema-1 link, the link row in `template_bindings` is deleted and `device_template_sync.enabled` is set to false.
 
 No new settings key is added.
+
+## [1.11 stage C] Discovery rules are the runtime record (migration 0052, PLACEHOLDER `DISCOVERY-RUNTIME`)
+
+Code: `netmon.links.discovery` (`store`, `interfaces`, `runner`, `settings`); API: api.md § [1.11 stage C].
+
+### What is read and written where
+
+| Kind | Runtime record | The 1.10 table beside it |
+|---|---|---|
+| `snmp_table` (the keep-in-sync, ש5) | the rule (`auto_add` = on/off, `last_sync_at`, `last_result`, `capped`) and its objects: `known` = objects with `attributes.known = true`, `ignored` = objects with `monitor = 'ignored'`; the objects are exactly the keys of both lists, with what the last sync saw (`present`, `missing_since`, `sensor_id`, `label`) | `device_template_sync`: written in the same transaction exactly as 1.10 writes it (`enabled`, `known`, `ignored`, `last_sync_at`, `last_result`), so the 1.10 endpoints read it unchanged and a downgrade gets it back |
+| `snmp_interfaces` | the rule and its objects (one per ifIndex, key `["snmp_interface",N]`) | none (exists only in 1.11) |
+| `instance_set` | the rule and its objects, kept in step by triggers | `infra_instance_sets` / `infra_instances`: still written by the collector's set sync, the bind / unbind and the 1.10 routes, and still read by the 1.10 readers |
+
+- A keep-in-sync pair gets its rule (and, when missing, the device's schema-1 link of the template, as an apply creates it) the first time the 1.10 service writes it; the rule is seeded from the 1.10 row. A pair whose rule cannot exist (template unknown, or its id taken by a service-template binding on the device) keeps the 1.10 row as its only record, exactly as in 1.10; the runner still syncs it.
+- The pairs due are read from the rules (`auto_add = 'rules'`, `last_sync_at` older than `template_sync_interval_min`) plus the 1.10 rows without a rule: the same pairs, in the same order (`last_sync_at` NULLS FIRST, page of 50), as the 1.10 query. Interface rules are due after their `sync_interval_s`, else the same setting, and run by the same runner after the pairs.
+- An unlink of a schema-1 link (stage B) deletes the link; its rules and objects go with it (`ON DELETE CASCADE`), and the 1.10 row is turned OFF as in stage B.
+
+### Migration 0052
+
+- **Triggers** (statement level, transition tables; one per table and event): `netmon_dr_sets_{ins,upd,del}` on `infra_instance_sets` and `netmon_dr_inst_{ins,upd,del}` on `infra_instances`, each with a function of the same name. They copy every write into `discovery_rules` (by `legacy_set_id`) / `discovered_objects` (by `legacy_instance_id`) in the same transaction, foreign-key actions included. An instance update that changes only `last_seen` is not copied (the attribute refresh of every collection would otherwise double the write load): an instance-set object's `last_seen` is the time of its last change.
+- New unique index `ux_discovered_objects_legacy` on `discovered_objects (legacy_instance_id)` where set.
+- A one-time resync of the instance-set copies (added, refreshed, or removed when their 1.10 row is gone).
+- `attributes.known = true` on the keep-in-sync objects whose key is in the 1.10 `known` list.
+- No 1.10 table is altered; no settings key is added.
+
+**Downgrade** of 0052: drops the triggers, their functions and the index, and removes the `known` marks. Further down, 0050's refusal still applies to what exists only in 1.11 (e.g. an interface rule: a rule with `legacy_source` null; device-template links) unless `NETMON_FORCE_DOWNGRADE=1`. Every 1.10 table comes back exactly; tested from the head down to 1.10 with the stage A fixture on TimescaleDB and plain PostgreSQL.
+
+### Gone objects
+
+- `present = false`, `missing_since` set; the sensor is paused (SNMP rules: `status_message` "No longer present on the device", `state.template_sync_missing`; instance sets: the set's 1.10 `missing_policy`) and kept. Resumed when back (only a sensor the sync paused).
+- `keep_days` stays `0` (keep forever). Automatic removal after N days (design D3, opt-in per rule) needs a settings key for its bound, which would be a new key of `GET /api/settings`; it is not built in stage C, and the API refuses `keep_days > 0` (`422 keep_days_not_available`).
+
+### New audit actions
+
+`discovery_rule.create`, `discovery_rule.update`, `discovery_rule.sync` (actor `system`), `discovery_object.monitor`; entity types `discovery_rule`, `discovery_object`. A change of an `snmp_table` rule made through the rule API is audited `discovery_rule.update` / `discovery_object.monitor` (through the 1.10 endpoint it stays `device.template_sync_set`); its syncs keep `device.template_sync`. Writes of instance sets keep theirs (`infra_set.update`, `infra_instance.monitor`).
