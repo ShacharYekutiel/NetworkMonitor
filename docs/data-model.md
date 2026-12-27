@@ -442,13 +442,31 @@ Channels (primary: `in_bps`):
 Counter handling:
 
 - The previous counters and their timestamp are kept in `sensors.state`:
-  `{"t": epoch_float, "in_octets": int, "out_octets": int, "in_errors": int, "out_errors": int, "hc": bool}`.
+  `{"t": epoch_float, "in_octets": int, "out_octets": int, "in_errors": int, "out_errors": int, "hc": bool,
+  "counter_bits": 64 | 32}` (**[1.10 fix]** `counter_bits`: the octet-counter width in use, 64 = ifHC*; a state
+  written before 1.10 has no `counter_bits` and is read as before, from `hc`).
 - The first poll after creation or a restart with an empty state stores the counters and writes only
   `oper_status`.
 - When a 32-bit counter wraps (Δ < 0 with `hc` false), the delta becomes Δ + 2³². A negative Δ on 64-bit
   counters is treated as a counter reset: skip that rate and store the new baseline.
 - If the device has no ifHC* (SNMP v1 or an old agent), the check falls back to ifInOctets/ifOutOctets
   (`hc: false`).
+- **[1.10 fix] A failed ifHC* request is a failed poll, not a switch to 32-bit.** The ifXTable GET is retried
+  once; when it still fails (timeout, error status) and the stored state has `hc: true`, the poll fails with
+  `SNMP: 64-bit counters (ifHC*) not answered: …` and the state (the 64-bit baseline) is kept, so the next
+  answered poll reports the rate over the whole gap. Only a sensor that has never had 64-bit counters (no
+  state, or `hc: false`) falls back to ifInOctets/ifOutOctets when the request fails; a device that answers
+  the request without ifHC* values still falls back as before.
+- **[1.10 fix] Genuine 32-bit counters on a fast port.** With `hc: false` (SNMP v1, or an agent without
+  ifHC*), when the line rate (`speed_bps_override`, else ifHighSpeed × 10⁶, else ifSpeed) / 8 × Δt exceeds
+  2³² octets, a counter may have wrapped more than once between the two polls and the delta cannot tell how
+  often. The poll then writes no `in_bps` / `out_bps` / `in_util_pct` / `out_util_pct` (they stay empty,
+  no wrong number), keeps `oper_status` and the error rates, moves the baseline on, and stays `ok` with the
+  status message `32-bit counters wrap faster than the poll interval at this speed, so no traffic rate is
+  shown; use SNMP v2c/v3 (64-bit counters) or a shorter interval`. The bound is the line rate, not the
+  measured traffic: 10 Gbit/s (or v1's capped ifSpeed 4294967295) wraps in ~3.4 s, 1 Gbit/s in ~34 s,
+  100 Mbit/s in ~344 s. Below the bound, or with no known speed, nothing changes (one wrap is corrected as
+  above). No setting: the bound follows from the counter width.
 
 **[1.10 fix] The sensor follows its port by name** (a device renumbers its interfaces when a stack member or
 module is added, after a reboot or a stack re-election). Each poll also reads ifName and ifDescr at

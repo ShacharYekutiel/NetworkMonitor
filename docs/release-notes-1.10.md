@@ -419,6 +419,14 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   counters start again so there is no false spike — and the pickers mark only the port a sensor really
   follows. A sensor without a stored name, or whose name is missing or shared by several ports, reads its
   index as before. (Found and tested with a simulated stack.)
+- **Traffic on fast ports with 32-bit counters.** An interface sensor that has been reading the 64-bit
+  counters no longer drops to the 32-bit counters when one 64-bit request is not answered: the request is
+  retried once, then that poll fails and the next one carries on with the 64-bit counters. The counter width
+  in use is kept in the sensor's state. A port that only has 32-bit counters (SNMP v1, or an agent without
+  the 64-bit ones) and is fast enough for them to wrap more than once between polls (for example 10 Gbit/s)
+  no longer shows a wrong traffic number: the traffic and utilization channels stay empty and the sensor's
+  message says "32-bit counters wrap faster than the poll interval at this speed…; use SNMP v2c/v3". Slower
+  ports are unchanged. (Tested with simulated agents.)
 
 ## Upgrade notes — what moves, no action needed
 <a id="upgrade-notes"></a>
@@ -876,6 +884,13 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   עובר אחריו — אותו חיישן ואותה היסטוריה, השינוי רק במסד הנתונים שלנו, והמונים מתחילים מחדש כך שאין קפיצה שגויה —
   ורשימות הבחירה מסמנות רק את הפורט שחיישן באמת עוקב אחריו. חיישן בלי שם שמור, או ששמו חסר או משותף לכמה פורטים,
   קורא את האינדקס שלו כמו קודם. (נמצא ונבדק עם ערימה מדומה.)
+- **תעבורה בפורטים מהירים עם מונים של 32 ביט.** חיישן ממשק שקרא את המונים של 64 ביט כבר לא עובר למונים של
+  32 ביט כשבקשה אחת של 64 ביט לא נענתה: הבקשה נשלחת שוב פעם אחת, ואם גם אז אין תשובה הבדיקה הזו נכשלת והבאה
+  ממשיכה עם המונים של 64 ביט. רוחב המונים שבשימוש נשמר במצב החיישן. פורט שיש לו רק מונים של 32 ביט (SNMP v1,
+  או סוכן בלי מוני 64 ביט) ומהיר מספיק כדי שהמונים יתאפסו יותר מפעם אחת בין שתי בדיקות (למשל 10 Gbit/s) כבר
+  לא מציג מספר תעבורה שגוי: ערוצי התעבורה והניצולת נשארים ריקים והודעת החיישן אומרת שמוני 32 ביט מתאפסים מהר
+  יותר ממרווח הבדיקה במהירות הזו ושכדאי להשתמש ב-SNMP v2c/v3. פורטים איטיים יותר לא השתנו. (נבדק עם סוכנים
+  מדומים.)
 
 ## הערות שדרוג
 

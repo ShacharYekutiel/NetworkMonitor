@@ -21,6 +21,18 @@ IF_HC_OUT = "1.3.6.1.2.1.31.1.1.1.10"
 IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
 
 WRAP32 = 2**32
+# [1.10 fix] the status message of a 32-bit poll whose rate may hide more than one wrap
+WRAP_MESSAGE = (
+    "32-bit counters wrap faster than the poll interval at this speed, so no traffic rate is "
+    "shown; use SNMP v2c/v3 (64-bit counters) or a shorter interval"
+)
+
+
+def wrap_unsafe(speed_bps: float | None, dt: float) -> bool:
+    """[1.10 fix] A 32-bit octet counter can wrap more than once in `dt` seconds at this speed
+    (line rate x dt > 2^32 octets): a delta then cannot tell how often it wrapped. Unknown
+    speed: False (today's behaviour)."""
+    return bool(speed_bps) and dt > 0 and float(speed_bps) / 8.0 * dt > WRAP32  # type: ignore[arg-type]
 
 
 def counter_delta(prev: int, cur: int, hc: bool) -> int | None:
@@ -41,7 +53,8 @@ def compute_rates(
     speed_bps: float | None,
 ) -> tuple[dict[str, float | None], dict[str, Any]]:
     """counters: in_octets, out_octets, in_errors, out_errors. Returns (values, new_state)."""
-    new_state = {"t": now, "hc": hc, **counters}
+    # [1.10 fix] counter_bits: the counter width in use, visible in the state (64 = ifHC*)
+    new_state = {"t": now, "hc": hc, "counter_bits": 64 if hc else 32, **counters}
     values: dict[str, float | None] = {}
     if not state or "t" not in state or state.get("hc") != hc:
         return values, new_state
@@ -80,8 +93,11 @@ MISS_KEY = "if_name_miss"
 log = logging.getLogger("netmon.poller.snmp_interface")
 
 
-async def _read(ctx: CheckContext, idx: int) -> tuple[dict[str, Any], dict[str, Any]]:
-    """(ifTable values incl. ifDescr, ifXTable values incl. ifName; {} on v1 / no ifXTable)."""
+async def _read(
+    ctx: CheckContext, idx: int
+) -> tuple[dict[str, Any], dict[str, Any], SnmpError | None]:
+    """(ifTable values incl. ifDescr, ifXTable values incl. ifName ({} on v1 / no ifXTable),
+    the error of the ifXTable request when it failed twice)."""
     vals = await snmp_get(
         ctx.host,
         ctx.snmp,
@@ -94,21 +110,17 @@ async def _read(ctx: CheckContext, idx: int) -> tuple[dict[str, Any], dict[str, 
         ],
     )
     hc_vals: dict[str, Any] = {}
+    hc_error: SnmpError | None = None
     if vals.get(f"{IF_OPER}.{idx}") is not None and ctx.snmp.get("version") != "v1":
-        try:
-            hc_vals = await snmp_get(
-                ctx.host,
-                ctx.snmp,
-                [
-                    f"{IF_HC_IN}.{idx}",
-                    f"{IF_HC_OUT}.{idx}",
-                    f"{IF_HIGH_SPEED}.{idx}",
-                    f"{IF_NAME}.{idx}",
-                ],
-            )
-        except SnmpError:
-            hc_vals = {}
-    return vals, hc_vals
+        oids = [f"{IF_HC_IN}.{idx}", f"{IF_HC_OUT}.{idx}", f"{IF_HIGH_SPEED}.{idx}"]
+        for _ in range(2):  # [1.10 fix] one retry: a lost answer must not mean "32-bit"
+            try:
+                hc_vals = await snmp_get(ctx.host, ctx.snmp, [*oids, f"{IF_NAME}.{idx}"])
+                hc_error = None
+                break
+            except SnmpError as exc:
+                hc_vals, hc_error = {}, exc
+    return vals, hc_vals, hc_error
 
 
 async def _names(ctx: CheckContext) -> dict[int, tuple[str, str]]:
@@ -137,7 +149,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     state = ctx.state or {}
     new_index: int | None = None
     try:
-        vals, hc_vals = await _read(ctx, idx)
+        vals, hc_vals, hc_error = await _read(ctx, idx)
         present = vals.get(f"{IF_OPER}.{idx}") is not None
         here = (as_text(hc_vals.get(f"{IF_NAME}.{idx}")), as_text(vals.get(f"{IF_DESCR}.{idx}")))
         # [1.10 fix] the port at the stored ifIndex is not the sensor's port any more (renumbered
@@ -161,11 +173,15 @@ async def run(ctx: CheckContext) -> CheckResult:
                     )
                     new_index, idx = found, found
                     state = {}  # another counter: a new baseline (no bogus rate)
-                    vals, hc_vals = await _read(ctx, idx)
+                    vals, hc_vals, hc_error = await _read(ctx, idx)
                 else:
                     state = {**state, MISS_KEY: seen}
         if vals.get(f"{IF_OPER}.{idx}") is None:
             return CheckResult(False, f"Interface {idx} not found")
+        if hc_error is not None and state.get("hc") is True:
+            # [1.10 fix] a sensor on 64-bit counters stays on them: a failed ifHC* request is a
+            # failed poll (the baseline is kept), never a silent switch to 32-bit counters
+            return CheckResult(False, f"SNMP: 64-bit counters (ifHC*) not answered: {hc_error}")
         hc_in, hc_out = hc_vals.get(f"{IF_HC_IN}.{idx}"), hc_vals.get(f"{IF_HC_OUT}.{idx}")
         hc = False
         if isinstance(hc_in, int) and isinstance(hc_out, int):
@@ -201,6 +217,13 @@ async def run(ctx: CheckContext) -> CheckResult:
         if isinstance(v, int):
             counters[key] = v
     values, new_state = compute_rates(state, now, counters, hc, speed)
+    message = ""
+    if not hc and state.get("hc") is False and "t" in state:
+        if wrap_unsafe(speed, now - float(state["t"])):
+            # [1.10 fix] the delta may hide several wraps: no rate rather than a wrong one
+            for k in ("in_bps", "out_bps", "in_util_pct", "out_util_pct"):
+                values.pop(k, None)
+            message = WRAP_MESSAGE
     if MISS_KEY in state:
         new_state[MISS_KEY] = state[MISS_KEY]
     if isinstance(oper, int):
@@ -213,4 +236,4 @@ async def run(ctx: CheckContext) -> CheckResult:
             new_state=new_state,
             config_update={"if_index": new_index},
         )
-    return CheckResult(True, "", values, new_state=new_state)
+    return CheckResult(True, message, values, new_state=new_state)
