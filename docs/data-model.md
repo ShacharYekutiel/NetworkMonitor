@@ -4828,8 +4828,8 @@ A device template kept in sync (migration `TEMPLATE-SYNC`, `0049_template_sync`;
 | device_id | integer | PK part; FK devices ON DELETE CASCADE |
 | template_id | varchar(64) | PK part; the device template's id |
 | enabled | boolean | NOT NULL DEFAULT false |
-| known | jsonb | NOT NULL DEFAULT '[]': identity keys the sync has seen (a sensor the user deleted is never re-added) |
-| ignored | jsonb | NOT NULL DEFAULT '[]': identity keys the user excluded |
+| known | jsonb | NOT NULL DEFAULT '[]': row keys the sync has seen (a sensor the user deleted is never re-added); [1.10.0] a row key is `["row", walk_oid, percent column \| null, label]` for a row with a unique label, else the index identity key; the first element `["#row-keys", 1]` marks keys already in this form (without it, index keys of an earlier version, mapped once at the next sync; no migration) |
+| ignored | jsonb | NOT NULL DEFAULT '[]': row keys the user excluded (same form) |
 | last_sync_at, last_result | timestamptz / jsonb | NULL until the first sync |
 | created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
 
@@ -10562,6 +10562,7 @@ Code: `netmon.links.discovery` (`store`, `interfaces`, `runner`, `settings`); AP
 
 - A keep-in-sync pair gets its rule (and, when missing, the device's schema-1 link of the template, as an apply creates it) the first time the 1.10 service writes it; the rule is seeded from the 1.10 row. A pair whose rule cannot exist (template unknown, or its id taken by a service-template binding on the device) keeps the 1.10 row as its only record, exactly as in 1.10; the runner still syncs it.
 - The pairs due are read from the rules (`auto_add = 'rules'`, `last_sync_at` older than `template_sync_interval_min`) plus the 1.10 rows without a rule: the same pairs, in the same order (`last_sync_at` NULLS FIRST, page of 50), as the 1.10 query. Interface rules are due after their `sync_interval_s`, else the same setting, and run by the same runner after the pairs.
+- [1.10.0 row identity, merged into 1.11] An `snmp_table` object's key is the row key of the 1.10 sync: `["row", walk_oid, percent column | null, label]` for a row whose plain label is unique in its column, else the index identity key; a row renumbered by the device keeps its object (and its sensor is re-pointed: `config.oid` / `percent_of_oid` and its `item_key`; a paused sensor still holding the new oid's item key gets a key of its own, `["snmp_custom_gone",<sensor id>]`, until its row returns). A label key is gone when its column was walked in full, answered labels, and no row has the label (it is not decided while its sensor is still held by its index). The 1.10 row-keys mark `["#row-keys", 1]` stays on the 1.10 row's `known` only (never an object; 0050 skips it). Until the 1.10 row carries the mark, the first sync maps the index keys of an earlier version to the rows' label keys once, on the 1.10 lists and on the objects alike: the objects are renamed in place (first seen, gone since, sensor and choice kept; two old keys of one row become one object), so 0052's `attributes.known` marks (set from the 1.10 `known` index keys) follow their keys.
 - An unlink of a schema-1 link (stage B) deletes the link; its rules and objects go with it (`ON DELETE CASCADE`), and the 1.10 row is turned OFF as in stage B.
 
 ### Migration 0052

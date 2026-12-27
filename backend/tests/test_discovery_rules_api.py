@@ -23,6 +23,7 @@ import httpx
 import pytest
 from sqlalchemy import select, text
 
+from netmon.links.discovery import store
 from netmon.models import DeviceTemplateSync, Sensor
 from netmon.services import template_sync as ts
 from netmon.templates import registry
@@ -441,7 +442,11 @@ async def test_keep_in_sync_is_the_table_rule(
             return row.enabled, row.known, row.ignored, row.last_sync_at
 
     on, known, ignored, _at = await legacy()
-    assert on and len(known) == 3 and ignored == []
+    # [1.10.0] the 1.10 row as release-1.10 writes it: the row-keys mark, then the label keys
+    assert on and ignored == []
+    assert known == [["#row-keys", 1]] + [["row", COL, None, f"PSU {i}"] for i in (1, 2, 3)]
+    objs = (await viewer.get(f"/api/discovery-rules/{rid}/objects")).json()["items"]
+    assert sorted(o["key"] for o in objs) == sorted(store.key_text(k) for k in known[1:])
     # gone: the 1.10 sync pauses PSU 2; its object is gone, the sensor kept
     await psubox.serve([1, 3])
     out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
@@ -457,7 +462,7 @@ async def test_keep_in_sync_is_the_table_rule(
     )
     assert r.status_code == 200, r.text and r.json()["monitor"] == "ignored"
     on, known2, ignored, _at = await legacy()
-    assert on and known2 == known and ignored == [["snmp_custom", f"{COL}.3", None]]
+    assert on and known2 == known and ignored == [["row", COL, None, "PSU 3"]]
     item = (await admin.get(f"/api/devices/{dev['id']}/template-sync")).json()["items"][0]
     assert item["ignored"] == 1 and item["enabled"]
     # OFF from the rule API: the 1.10 row is OFF too, nothing is resumed or deleted

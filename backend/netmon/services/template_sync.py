@@ -20,6 +20,15 @@ is compared with the device's sensors:
   0 with `skip_zero`, dropped by `filters`, past `max`) is "present, not selected": never created
   by the sync, never paused. A table that fails, times out, is skipped by a `when`, is cut at the
   row ceiling or answers no rows at all is a collection failure, not "every row missing".
+- [1.10.0] **Row identity by name**: a row is identified by its label (with the second label
+  column, e.g. "HomeWiFi (na)") when that label is unique in its table, else by its SNMP index (no
+  label, or a label several rows share). When the device renumbers its rows (a row inserted or
+  removed in the middle), a template sensor whose stored label (`config.label`) is the unique
+  label of another row now is re-pointed to it (its `oid` / `percent_of_oid` in our database; the
+  device is only read), so it stays with its row; a row is new / a sensor gone only when the
+  label really appears / disappears. A re-point onto an index another sensor keeps is not done
+  (old behaviour). `known` / `ignored` keys of an earlier version (index keys) are mapped once to
+  the rows' label keys at the first sync after the upgrade (`KEYS_MARK` in `known`).
 - One `infra_sync` event per sync when it changed at least `template_sync_event_min` sensors,
   never one event per sensor (the pause / resume write no status-change event of their own);
   every automatic change is audited with actor `system`.
@@ -65,6 +74,10 @@ def _name(template: dict[str, Any] | None, template_id: str) -> str:
 
 BACK_MESSAGE = "Present on the device again"
 TICK_S = 60.0
+# [1.10.0] in `known`: its keys are row keys (label keys); without it, index keys of an earlier
+# version, mapped to the rows' label keys at the next sync
+KEYS_MARK = ("#row-keys", 1)
+ROW_KEY = "row"  # as netmon.templates.apply.ROW_KEY (first element of a label key)
 
 
 def key_json(key: Sequence[Any]) -> list[Any]:
@@ -90,21 +103,53 @@ class Diff:
     partial: list[str] = field(default_factory=list)  # columns read in part
     truncated: list[str] = field(default_factory=list)
     known_now: set[tuple[Any, ...]] = field(default_factory=set)
+    # [1.10.0] (sensor, new oid, new percent_of_oid | None): the row was renumbered
+    moves: list[tuple[Sensor, str, str | None]] = field(default_factory=list)
+    # [1.11] the sensors whose row is gone by its label, and the label keys of sensors still held
+    # by their index (their label answered nowhere, their index still answered: not decided)
+    gone: set[int] = field(default_factory=set)
+    unsure: set[tuple[Any, ...]] = field(default_factory=set)
 
     def changes(self) -> int:
-        return len(self.new) + len(self.missing) + len(self.back)
+        return len(self.new) + len(self.missing) + len(self.back) + len(self.moves)
 
     def summary(self) -> dict[str, Any]:
         return {
             "present": self.present,
-            "new": [{"name": r.name, "key": key_json(r.key)} for r in self.new],
-            "capped": [{"name": r.name, "key": key_json(r.key)} for r in self.capped],
+            "new": [{"name": r.name, "key": key_json(row_key(r))} for r in self.new],
+            "capped": [{"name": r.name, "key": key_json(row_key(r))} for r in self.capped],
             "missing": [{"sensor_id": s.id, "name": s.name} for s in self.missing],
             "back": [{"sensor_id": s.id, "name": s.name} for s in self.back],
             "failed_entries": list(self.failed),
             "partial_entries": list(self.partial),
             "truncated_tables": list(self.truncated),
+            "repointed": [
+                {
+                    "sensor_id": s.id,
+                    "name": s.name,
+                    "from_oid": str((s.config or {}).get("oid")),
+                    "to_oid": oid,
+                }
+                for s, oid, _pct in self.moves
+            ],
         }
+
+
+def row_key(r: Any) -> tuple[Any, ...]:
+    """[1.10.0] The key `known` / `ignored` / the preview use for a plan row."""
+    return tuple(getattr(r, "row_key", None) or r.key)
+
+
+def upgrade_map(plan: Any) -> dict[tuple[Any, ...], tuple[Any, ...]]:
+    """[1.10.0] index key -> the label key of the row at that index now (rows keyed by label)."""
+    return {tuple(r.key): rk for r in plan.rows if (rk := row_key(r)) != tuple(r.key)}
+
+
+def upgrade_keys(plan: Any, keys: set[tuple[Any, ...]]) -> set[tuple[Any, ...]]:
+    """[1.10.0] Index keys of an earlier version -> the label key of the row at that index now
+    (one time, at the first sync after the upgrade); keys of no current row are kept."""
+    by_index = upgrade_map(plan)
+    return {by_index.get(k, k) for k in keys}
 
 
 def row_of(oid: str, columns: Iterable[str]) -> tuple[str, str] | None:
@@ -112,6 +157,21 @@ def row_of(oid: str, columns: Iterable[str]) -> tuple[str, str] | None:
     oid = oid.strip(".")
     best = max((c for c in columns if oid.startswith(c + ".")), key=len, default=None)
     return None if best is None else (best, oid[len(best) + 1 :])
+
+
+def _label_of(s: Sensor, column: str, suffix: str) -> tuple[str, str | None] | None:
+    """(stored plain label, percent column | None) of a template table sensor, None when it has
+    no usable label (empty, the row index itself, or a percent oid of another row)."""
+    cfg = s.config or {}
+    label = str(cfg.get("label") or "")
+    if not label or label == suffix:
+        return None
+    pct = str(cfg.get("percent_of_oid") or "").strip(".")
+    if not pct:
+        return label, None
+    if not pct.endswith("." + suffix):
+        return None
+    return label, pct[: -len(suffix) - 1]
 
 
 def diff(
@@ -123,38 +183,111 @@ def diff(
     max_new: int,
 ) -> Diff:
     """Pure: the plan (`TablePlan`) against the device's sensors."""
+    from collections import Counter
+
     from netmon.templates.apply import identity
 
     out = Diff(present=len(plan.rows), truncated=list(plan.truncated))
     out.failed = sorted(i for i, st in plan.entries.items() if st in ("failed", "empty"))
     out.partial = sorted(i for i, st in plan.entries.items() if st == "partial")
+    names: dict[str, dict[str, str | None]] = getattr(plan, "names", None) or {}
+    texts: dict[str, dict[str, str]] = getattr(plan, "texts", None) or {}
+    mine = origin(template_id)
+    sensors = list(sensors)
+    ours = [s for s in sensors if s.origin == mine and s.type == "snmp_custom"]
+    # [1.10.0] the template's table sensors resolved by their stored label
+    named: set[int] = set()  # its label is the unique label of a row now
+    gone: set[int] = set()  # its label was a known row's and no row has it now
+    moves: dict[int, tuple[str, str | None]] = {}
+    for s in ours:
+        at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
+        if at is None or not names.get(at[0]):
+            continue  # not read in full, or no row of the column has a label: by index
+        column, suffix = at
+        lab = _label_of(s, column, suffix)
+        if lab is None:
+            continue
+        label, pct_col = lab
+        if label in names[column]:
+            target = names[column][label]
+            if target is None:
+                continue  # several rows have it now: by index
+            named.add(s.id)
+            if target != suffix:
+                moves[s.id] = (f"{column}.{target}", f"{pct_col}.{target}" if pct_col else None)
+        elif (ROW_KEY, column, pct_col, label) in known:
+            here = (texts.get(column) or {}).get(suffix, "")
+            # gone by its label only when its index is gone too or another row's label is there
+            # (a row whose label is empty now stays "by index": never a flood of missing)
+            if suffix not in plan.present[column] or here:
+                gone.add(s.id)
+        if label not in names[column] and s.id not in gone:
+            out.unsure.add((ROW_KEY, column, pct_col, label))
+
+    def ident(s: Sensor) -> tuple[Any, ...] | None:
+        cfg = s.config or {}
+        if s.id in moves:
+            oid, pct = moves[s.id]
+            cfg = {**cfg, "oid": oid, **({"percent_of_oid": pct} if pct else {})}
+        return identity(s.type, cfg)
+
+    # a re-point onto an index another sensor keeps (or two onto one) is not done: old behaviour
+    while True:
+        staying = Counter(ident(s) for s in sensors if s.id not in moves and s.id not in gone)
+        targets = Counter(ident(s) for s in sensors if s.id in moves)
+        blocked = [s.id for s in ours if s.id in moves and (k := ident(s)) is not None
+                   and (staying[k] or targets[k] > 1)]  # fmt: skip
+        if not blocked:
+            break
+        for i in blocked:
+            moves.pop(i, None)
     by_key: dict[tuple[Any, ...], Sensor] = {}
     for s in sensors:
-        k = identity(s.type, s.config or {})
+        if s.id in gone:
+            continue  # its row is gone: its old index is not its row
+        k = ident(s)
         if k is not None:
             by_key.setdefault(k, s)
     for r in plan.rows:
-        out.known_now.add(r.key)
-        if r.key in by_key or r.key in known or r.key in ignored:
+        rk = row_key(r)
+        out.known_now.add(rk)
+        if r.key in by_key or rk in known or rk in ignored:
             continue
         if max_new and len(out.new) >= max_new:
             out.capped.append(r)
         else:
             out.new.append(r)
-    mine = origin(template_id)
-    for s in by_key.values():
-        if s.origin != mine or s.type != "snmp_custom":
+    out.gone = set(gone)
+    for s in ours:
+        flagged = bool((s.state or {}).get(MISSING_FLAG))
+        if s.id in moves:
+            oid, pct = moves[s.id]
+            out.moves.append((s, oid, pct))
+        if s.id in gone:
+            if not flagged and s.enabled:
+                out.missing.append(s)
+            continue
+        if s.id in named:
+            if flagged:
+                out.back.append(s)
             continue
         at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
         if at is None:
             continue  # its table was not read in full: never called missing, never resumed
-        flagged = bool((s.state or {}).get(MISSING_FLAG))
         if at[1] in plan.present[at[0]]:  # the walk answered its row (selected or not)
-            if flagged:
+            if flagged and not _other_row(s, at, texts):
                 out.back.append(s)
         elif not flagged and s.enabled:
             out.missing.append(s)
     return out
+
+
+def _other_row(s: Sensor, at: tuple[str, str], texts: dict[str, dict[str, str]]) -> bool:
+    """[1.10.0] A paused sensor's index now holds a row with another label: not its row, never
+    resumed there (a label with a " #n" / " · unit" suffix of its plain label is its row)."""
+    lab = _label_of(s, at[0], at[1])
+    here = (texts.get(at[0]) or {}).get(at[1], "")
+    return lab is not None and bool(here) and not lab[0].startswith(here)
 
 
 async def _plan(rt: Any, device_id: int, template_id: str) -> Any:
@@ -197,7 +330,7 @@ async def preview(
     extra: dict[str, Any] = {}
     async with rt.sessionmaker() as session:
         row = await session.get(DeviceTemplateSync, (device_id, template_id))
-        known, ignored = await _lists(session, device_id, template_id, row)
+        known, ignored, _renamed = await _lists(session, device_id, template_id, row, plan)
         max_new = await _setting(session, "template_sync_max_new")
         sensors = await _sensors(session, device_id)
         d = diff(plan, sensors, template_id, known, ignored, max_new)
@@ -215,18 +348,28 @@ async def preview(
 
 
 async def _lists(
-    session: Any, device_id: int, template_id: str, row: Any, rule: Any = None
-) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
-    """[1.11 stage C] (known, ignored): from the rule's objects, else from the 1.10 row."""
+    session: Any, device_id: int, template_id: str, row: Any, plan: Any, rule: Any = None
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]], dict[tuple[Any, ...], tuple[Any, ...]]]:
+    """[1.11 stage C] (known, ignored, renamed): from the rule's objects, else from the 1.10
+    row. [1.10.0] Until the 1.10 row carries `KEYS_MARK` (written beside the objects in the same
+    transaction), index keys of an earlier version are mapped to the rows' label keys, once:
+    `renamed` (old key -> row key) is what the rule's objects must follow."""
     from netmon.links.discovery import store
 
     if rule is None:
         rule = await store.sync_rule(session, device_id, template_id)
-    if rule is not None:
-        return await store.lists(session, rule.id)
-    return {key_of(k) for k in (row.known if row else [])}, {
-        key_of(k) for k in (row.ignored if row else [])
-    }
+    if rule is None:
+        known, ignored = keys_of(plan, row)
+        return known, ignored, {}
+    known, ignored = await store.lists(session, rule.id)
+    if row is not None and KEYS_MARK in {key_of(k) for k in row.known or []}:
+        return known, ignored, {}
+    renamed = {k: v for k, v in upgrade_map(plan).items() if k in known | ignored}
+    return (
+        {renamed.get(k, k) for k in known},
+        {renamed.get(k, k) for k in ignored},
+        renamed,
+    )
 
 
 async def _rule(session: Any, device_id: int, template_id: str, row: Any) -> Any:
@@ -239,13 +382,20 @@ async def _rule(session: Any, device_id: int, template_id: str, row: Any) -> Any
     )
 
 
-def _found(plan: Any, known_now: set[tuple[Any, ...]]) -> Any:
+def _found(plan: Any, d: Diff) -> Any:
     """[1.11 stage C] key -> True (selected now, or its row answered: present, not selected),
-    False (its column was walked in full and no longer answers it), None (not read in full)."""
+    False (its column was walked in full and no longer answers it), None (not read in full).
+    [1.10.0] A label key: its label answered in its column (unique or shared now) or not; None
+    when the column answered no labels, or while its sensor is still held by its index."""
+    names: dict[str, dict[str, str | None]] = getattr(plan, "names", None) or {}
 
     def found(key: tuple[Any, ...]) -> bool | None:
-        if key in known_now:
+        if key in d.known_now:
             return True
+        if len(key) == 4 and key[0] == ROW_KEY:
+            if key in d.unsure or key[1] not in plan.present or not names.get(key[1]):
+                return None
+            return key[3] in names[key[1]]
         if len(key) >= 2 and key[0] == "snmp_custom":
             at = row_of(str(key[1] or ""), plan.present)
             if at is not None:
@@ -253,6 +403,25 @@ def _found(plan: Any, known_now: set[tuple[Any, ...]]) -> Any:
         return None
 
     return found
+
+
+def label_key(s: Sensor, plan: Any) -> tuple[Any, ...] | None:
+    """[1.10.0] The label key a table sensor of the template was created for (its stored label),
+    None when its table was not read in full or it has no usable label."""
+    at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
+    lab = None if at is None else _label_of(s, at[0], at[1])
+    return None if at is None or lab is None else (ROW_KEY, at[0], lab[1], lab[0])
+
+
+def keys_of(plan: Any, row: DeviceTemplateSync | None) -> tuple[set[Any], set[Any]]:
+    """(known, ignored) of the row, as row keys ([1.10.0] index keys of an earlier version are
+    mapped to the rows' label keys; `KEYS_MARK` is not in the result)."""
+    known = {key_of(k) for k in (row.known if row else None) or []}
+    ignored = {key_of(k) for k in (row.ignored if row else None) or []}
+    if KEYS_MARK not in known:
+        known, ignored = upgrade_keys(plan, known), upgrade_keys(plan, ignored)
+    known.discard(KEYS_MARK)
+    return known, ignored
 
 
 def _new_sensor(device: Device, r: Any, template_id: str, sort: int, interval: int) -> Sensor:
@@ -313,6 +482,7 @@ async def _write(
     created: list[Sensor] = []
     paused: list[int] = []
     resumed: list[int] = []
+    moved: list[dict[str, Any]] = []
     events: list[Any] = []
     deleted: list[Sensor] = []
     removed: list[dict[str, Any]] = []
@@ -343,9 +513,14 @@ async def _write(
                 rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
             await session.commit()
             return {"device_id": device_id, "template_id": template_id, "error": NO_ANSWER,
-                    "added": [], "missing": [], "back": [], "capped": [],
+                    "added": [], "missing": [], "back": [], "repointed": [], "capped": [],
                     "failed_entries": failed}  # fmt: skip
-        known, ignored = await _lists(session, device_id, template_id, row, rule)
+        upgraded = KEYS_MARK not in {key_of(k) for k in row.known or []}
+        known, ignored, renamed = await _lists(session, device_id, template_id, row, plan, rule)
+        if upgraded:
+            row.ignored = [key_json(k) for k in sorted(ignored, key=repr)]
+        if renamed and rule is not None:  # [1.10.0] in 1.11: the rule's objects follow the keys
+            await dstore.rename_keys(session, rule.id, renamed)
         max_new = await _setting(session, "template_sync_max_new")
         sensors = await _sensors(session, device_id)
         d = diff(plan, sensors, template_id, known, ignored, max_new)
@@ -357,8 +532,10 @@ async def _write(
             await retention.lock_sensors(session, gone_ids)
             d.missing = [s for s in d.missing if s.id not in gone_ids]
             d.back = [s for s in d.back if s.id not in gone_ids]
+            d.moves = [m for m in d.moves if m[0].id not in gone_ids]
             sensors = [s for s in sensors if s.id not in gone_ids]
             known -= {tuple(x["key"]) for x in removed}
+        old_oids = {s.id: str((s.config or {}).get("oid") or "") for s, _o, _p in d.moves}
         sort = max((s.sort_order for s in sensors), default=-1) + 1
         interval = await _setting(session, "default_interval_s")
         for r in d.new:
@@ -366,6 +543,17 @@ async def _write(
             sort += 1
             session.add(s)
             created.append(s)
+        for s, oid, pct in d.moves:  # [1.10.0] the device renumbered the row: follow it
+            cfg = {**(s.config or {}), "oid": oid}
+            if pct:
+                cfg["percent_of_oid"] = pct
+            s.config = cfg
+            # a value of another row is no baseline (as a PATCH of the oid); the sync's marks stay
+            s.state = {k: v for k, v in (s.state or {}).items() if k.startswith("template_sync_")}
+            moved.append({"sensor_id": s.id, "name": s.name, "from_oid": old_oids[s.id],
+                          "to_oid": oid})  # fmt: skip
+        await _move_items(session, [s for s, _o, _p in d.moves])
+        await _restore_items(session, [s for s in d.back if s.id not in {m[0].id for m in d.moves}])
         if created:  # [1.11] dual-write: the sensors belong to the device's link of the template
             from netmon.links.schema1 import attach as attach_link
             from netmon.templates import registry
@@ -388,10 +576,10 @@ async def _write(
             resumed.append(s.id)
         # known: every row seen now and every sensor created (a sensor the user deletes later
         # is never re-added); capped rows stay unknown so a later sync (or a raised cap) adds them
-        added_keys = {r.key for r in d.new}
-        capped_keys = {r.key for r in d.capped}
+        added_keys = {row_key(r) for r in d.new}
+        capped_keys = {row_key(r) for r in d.capped}
         known |= (d.known_now - capped_keys) | added_keys
-        row.known = [key_json(k) for k in sorted(known, key=repr)]
+        row.known = [key_json(KEYS_MARK)] + [key_json(k) for k in sorted(known, key=repr)]
         row.last_sync_at = now
         summary = d.summary()
         row.last_result = {
@@ -399,6 +587,7 @@ async def _write(
             "added": len(created),
             "missing": len(paused),
             "back": len(resumed),
+            "repointed": len(moved),
             "capped": len(d.capped),
             "present": d.present,
             "failed_entries": summary["failed_entries"],
@@ -411,13 +600,23 @@ async def _write(
             from netmon.links.discovery import store
             from netmon.templates.apply import identity
 
+            # [1.10.0] the objects follow the row keys: a sensor by its identity, the row key of
+            # the plan row of that identity, and the label key it was created for
+            row_keys = {tuple(r.key): row_key(r) for r in plan.rows}
             by_key: dict[tuple[Any, ...], Sensor] = {}
             for s in [*sensors, *created]:
-                if s.origin == origin(template_id) and (k := identity(s.type, s.config or {})):
+                if s.origin != origin(template_id):
+                    continue
+                k = identity(s.type, s.config or {})
+                if k and s.id not in d.gone:
                     by_key.setdefault(k, s)
+                    if k in row_keys:
+                        by_key.setdefault(row_keys[k], s)
+                if lk := label_key(s, plan):
+                    by_key.setdefault(lk, s)
             await store.reconcile(session, rule.id, known, ignored, now,
-                                  found=_found(plan, d.known_now),
-                                  labels={r.key: r.name for r in plan.rows},
+                                  found=_found(plan, d),
+                                  labels={row_key(r): r.name for r in plan.rows},
                                   sensors=by_key)  # fmt: skip
             rule.auto_add = "rules" if row.enabled else "off"
             rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
@@ -450,6 +649,10 @@ async def _write(
                 parts.append(f"{len(paused)} no longer present (paused)")
             if resumed:
                 parts.append(f"{len(resumed)} present again")
+            if moved:
+                more = ", ..." if len(moved) > 10 else ""
+                shown = ", ".join(m["name"] for m in moved[:10]) + more
+                parts.append(f"{len(moved)} followed their renumbered row ({shown})")
             events.append(
                 await events_svc.add_event(
                     session,
@@ -474,6 +677,20 @@ async def _write(
                     "added": [None, [f"{s.name} (#{s.id})" for s in created]],
                     "paused": [None, paused],
                     "resumed": [None, resumed],
+                    **(
+                        {
+                            "repointed": [
+                                None,
+                                [
+                                    f"{m['name']} (#{m['sensor_id']}): {m['from_oid']} -> "
+                                    f"{m['to_oid']}"
+                                    for m in moved
+                                ],
+                            ]
+                        }
+                        if moved
+                        else {}
+                    ),
                     "capped": [None, len(d.capped)],
                     **(
                         {
@@ -499,6 +716,7 @@ async def _write(
             "added": [{"sensor_id": s.id, "name": s.name} for s in created],
             "missing": [{"sensor_id": i} for i in paused],
             "back": [{"sensor_id": i} for i in resumed],
+            "repointed": moved,
             "capped": summary["capped"],
             "failed_entries": summary["failed_entries"],
             **({"removed": removed} if keep else {}),  # [1.11 D3/H3]
@@ -509,13 +727,64 @@ async def _write(
             await rt.scheduler.upsert(s.id)
         for i in resumed:
             await rt.scheduler.upsert(i)
+        for m in moved:
+            await rt.scheduler.upsert(m["sensor_id"])
         for i in paused:
             rt.scheduler.remove(i)
-    if created or paused or resumed or removed:
+    if created or paused or resumed or moved or removed:
         rt.config_changed("device", device_id, "updated")
     if events:
         events_svc.published(rt, events)
     return result
+
+
+async def _move_items(session: Any, sensors: list[Sensor]) -> None:
+    """[1.11] A re-pointed sensor of the link takes the item key of its new oid. Two steps
+    through a temporary key, so a swap of two rows never meets the unique key halfway."""
+    from netmon.links import keys
+
+    linked = [s for s in sensors if s.link_id is not None]
+    if not linked:
+        return
+    want = {s.id: keys.schema1_item_key(s.type, s.config or {}) for s in linked}
+    # a sensor whose row is gone (paused) may still hold the item of the new oid: its row is not
+    # that item any more, it keeps a key of its own (it takes its item again if its row returns)
+    held = (
+        await session.execute(
+            select(Sensor).where(
+                Sensor.link_id.in_({s.link_id for s in linked}),
+                Sensor.item_key.in_([k for k in want.values() if k]),
+                Sensor.id.not_in(list(want)),
+            )
+        )
+    ).scalars()
+    for s in held:
+        s.item_key = f'["snmp_custom_gone",{s.id}]'
+    for s in linked:
+        s.item_key = f'["snmp_custom_moving",{s.id}]'
+    await session.flush()
+    for s in linked:
+        s.item_key = want[s.id]
+    await session.flush()
+
+
+async def _restore_items(session: Any, sensors: list[Sensor]) -> None:
+    """[1.11] A sensor present again takes back the item `_move_items` took from it, unless
+    another sensor of the link holds it now."""
+    from netmon.links import keys
+
+    for s in sensors:
+        if s.link_id is None or not str(s.item_key or "").startswith('["snmp_custom_gone",'):
+            continue
+        k = keys.schema1_item_key(s.type, s.config or {})
+        taken = (
+            await session.execute(
+                select(Sensor.id).where(Sensor.link_id == s.link_id, Sensor.item_key == k)
+            )
+        ).first()
+        if k is not None and taken is None:
+            s.item_key = k
+            await session.flush()
 
 
 async def _removals(
@@ -535,7 +804,7 @@ async def _removals(
     from netmon.links.discovery import retention, store
     from netmon.models.links import DiscoveredObject
 
-    found = _found(plan, d.known_now)
+    found = _found(plan, d)
     by_id = {s.id: s for s in sensors}
     mine = origin(template_id)
     removed: list[dict[str, Any]] = []

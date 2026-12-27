@@ -277,14 +277,15 @@ async def test_table_rows_removed_after_keep_days(
     pv110 = (await admin.post(f"/api/devices/{dev['id']}/template-sync/{TID}/preview")).json()
     assert "due_for_removal" not in pv110
     out = (await admin.post(f"{url}/run")).json()
-    key2 = ["snmp_custom", f"{COL}.2", None]
+    key2 = ["row", COL, None, "PSU 2"]  # [1.10.0] a row is keyed by its unique label
     assert out["removed"] == [{"key": key2, "name": "PSU 2", "sensor_id": psus["PSU 2"].id}]
     now_psus = await _psus(rt, dev["id"])
     assert "PSU 2" not in now_psus and "PSU 3" in now_psus  # the ignored row is kept
     async with rt.sessionmaker() as s:
         row = await s.get(DeviceTemplateSync, (dev["id"], TID))
         assert row is not None
-        assert key2 not in row.known and ["snmp_custom", f"{COL}.3", None] in row.ignored
+        assert key2 not in row.known and ["row", COL, None, "PSU 3"] in row.ignored
+        assert row.known[0] == ["#row-keys", 1]
         assert row.last_result["removed"] == 1
     [ev] = await _removal_events(rt, dev["id"])
     assert ev == retention.message("snmp_table", "QA power supplies", "kd-psu", 1, 1, 1)

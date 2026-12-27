@@ -555,7 +555,9 @@ def _sync_rule(bind: Any, link_id: int, r: Any) -> None:
         )
     }
     ignored = {item_key_of(k if isinstance(k, list) else [k]) for k in (r.ignored or [])}
-    keys = [item_key_of(k if isinstance(k, list) else [k]) for k in (r.known or [])]
+    # [1.10.0] the row-keys mark `["#row-keys", 1]` of `known` is no key: it stays on the row
+    keys = [item_key_of(k if isinstance(k, list) else [k]) for k in (r.known or [])
+            if k != ["#row-keys", 1]]  # fmt: skip
     keys += [k for k in sorted(ignored) if k not in set(keys)]
     rows = []
     for key in dict.fromkeys(keys):

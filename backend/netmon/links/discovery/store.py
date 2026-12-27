@@ -116,17 +116,20 @@ async def ensure_sync_rule(
     session.add(rule)
     await session.flush()
     if legacy is not None:
-        from netmon.services.template_sync import key_of
+        from netmon.services.template_sync import KEYS_MARK, key_of
 
-        known = {key_of(k) for k in legacy.known or []}
-        ignored = {key_of(k) for k in legacy.ignored or []}
+        # [1.10.0] the row-keys mark of the 1.10 row is no object (it stays on the 1.10 row)
+        known = {key_of(k) for k in legacy.known or []} - {KEYS_MARK}
+        ignored = {key_of(k) for k in legacy.ignored or []} - {KEYS_MARK}
         seen = legacy.last_sync_at or legacy.created_at or datetime.now(UTC)
         await reconcile(session, rule.id, known, ignored, seen)
     return rule
 
 
 async def lists(session: Any, rule_id: int) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
-    """(known, ignored) of a keep-in-sync rule, from its objects."""
+    """(known, ignored) of a keep-in-sync rule, from its objects (never the 1.10 row-keys mark)."""
+    from netmon.services.template_sync import KEYS_MARK
+
     known: set[tuple[Any, ...]] = set()
     ignored: set[tuple[Any, ...]] = set()
     rows = await session.execute(
@@ -140,7 +143,40 @@ async def lists(session: Any, rule_id: int) -> tuple[set[tuple[Any, ...]], set[t
             known.add(k)
         if monitor == "ignored":
             ignored.add(k)
+    known.discard(KEYS_MARK)
+    ignored.discard(KEYS_MARK)
     return known, ignored
+
+
+async def rename_keys(
+    session: Any, rule_id: int, renamed: Mapping[tuple[Any, ...], tuple[Any, ...]]
+) -> None:
+    """[1.10.0 in 1.11] The objects of index keys of an earlier version take the rows' label
+    keys (once, with the 1.10 `known` / `ignored`), keeping what they carry (first seen, gone
+    since, sensor, choice). An object whose new key is already an object is merged into it."""
+    if not renamed:
+        return
+    stored = {
+        o.key: o
+        for o in (
+            await session.execute(
+                select(DiscoveredObject).where(DiscoveredObject.rule_id == rule_id)
+            )
+        ).scalars()
+    }
+    for old, new in sorted(renamed.items(), key=repr):
+        o = stored.pop(key_text(old), None)
+        if o is None:
+            continue
+        t = key_text(new)
+        if t in stored:  # two index keys of one row (or already renamed): one object
+            await session.delete(o)
+            continue
+        if o.label == key_text(old)[:256]:
+            o.label = t[:256]
+        o.key = t
+        stored[t] = o
+    await session.flush()
 
 
 async def reconcile(
@@ -159,7 +195,7 @@ async def reconcile(
     None when nothing was read (an admin's change of the lists). `labels`: names of the rows
     found now. `sensors`: the device's sensors by key (a sensor paused as gone,
     `template_sync_missing`, makes its object gone)."""
-    from netmon.services.template_sync import MISSING_FLAG
+    from netmon.services.template_sync import KEYS_MARK, MISSING_FLAG
 
     stored = {
         o.key: o
@@ -169,7 +205,7 @@ async def reconcile(
             )
         ).scalars()
     }
-    want = {key_text(k): k for k in known | ignored}
+    want = {key_text(k): k for k in known | ignored if k != KEYS_MARK}
     gone = [k for k in stored if k not in want]
     if gone:
         await session.execute(
