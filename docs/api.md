@@ -9187,7 +9187,7 @@ The other changes are audited `discovery_rule.update`.
 
 ## [1.11 stage D] Fewer toggles, only what the device needs
 
-Owner decisions of 2026-12-27: H1 (the SQL Server, Exchange and SharePoint cards and pages are removed; their 7 templates stay ordinary linked templates and their collection is unchanged), H2 (protections 13 → 8), H6 (two toggles). Design: docs/design-1.11.md §3 rules 4–5, §5, §7 row D. Data: data-model.md § [1.11 stage D]. No response carries a credential or a secret.
+Owner decisions of 2026-12-27: H1 (the SQL Server, Exchange and SharePoint cards and pages are removed; their 7 templates stay ordinary linked templates and their collection is unchanged), H2 (protections 13 → 8), H6 (dashboards and teams stay two separate toggles, `dashboards` and `user_teams`; not merged, so nothing starts by itself). Design: docs/design-1.11.md §3 rules 4–5, §5, §7 row D. Data: data-model.md § [1.11 stage D]. No response carries a credential or a secret.
 
 ### What is removed
 
@@ -9203,7 +9203,7 @@ Owner decisions of 2026-12-27: H1 (the SQL Server, Exchange and SharePoint cards
   - the load monitor's events, `infra.load` frames and the `infra_load` key of `GET /api/health/details` only while in use.
 - Refusal texts that named a merged key now name the merged key: `422 https_required` (`details[].setting: "infra_encrypted_transport_only"`), the WinRM `http_not_allowed` text and the PowerShell connection test step.
 
-**"26 → 10 toggles"**: what an admin switches on or off is now the 8 protections below plus `aws_inventory` and `aws_flow_logs` (H6: two toggles for the cloud line). The other feature toggles of `GET /api/settings/public` (`noc`, `audit`, `dashboards`, `user_teams`, …) are product features, not part of this count.
+**"26 → 10 toggles"**: what an admin switches on or off is now the 8 protections below plus `aws_inventory` and `aws_flow_logs` (two toggles for the cloud line until stage I, H13). The product-feature toggles of `GET /api/settings/public` (`noc`, `audit`, `dashboards`, `user_teams`, …) are unchanged and not part of this count; per H6, `dashboards` and `user_teams` stay two toggles.
 
 ### Protections (8)
 
