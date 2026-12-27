@@ -187,15 +187,31 @@ async def _setting(session: Any, key: str) -> int:
     return int(await settings_svc.get(session, key))
 
 
-async def preview(rt: Any, device_id: int, template_id: str) -> dict[str, Any]:
-    """What the next sync would do now (nothing is written)."""
+async def preview(
+    rt: Any, device_id: int, template_id: str, *, removal: bool = False
+) -> dict[str, Any]:
+    """What the next sync would do now (nothing is written). [1.11 D3/H3] `removal` (the rule
+    API's preview only; the 1.10 answer is unchanged): `due_for_removal`, the objects the sync
+    would remove (`keep_days`)."""
     _template, plan = await _plan(rt, device_id, template_id)
+    extra: dict[str, Any] = {}
     async with rt.sessionmaker() as session:
         row = await session.get(DeviceTemplateSync, (device_id, template_id))
         known, ignored = await _lists(session, device_id, template_id, row)
         max_new = await _setting(session, "template_sync_max_new")
-        d = diff(plan, await _sensors(session, device_id), template_id, known, ignored, max_new)
-    return {"device_id": device_id, "template_id": template_id, **d.summary()}
+        sensors = await _sensors(session, device_id)
+        d = diff(plan, sensors, template_id, known, ignored, max_new)
+        if removal:
+            from netmon.links.discovery import retention, store
+
+            rule = await store.sync_rule(session, device_id, template_id)
+            keep = int(rule.keep_days or 0) if rule is not None else 0
+            due: list[dict[str, Any]] = []
+            if keep and not no_answer(plan):
+                due, _ = await _removals(session, rule, plan, d, sensors, template_id, keep,
+                                         retention.now(), {s.id for s in sensors})  # fmt: skip
+            extra["due_for_removal"] = len(due)
+    return {"device_id": device_id, "template_id": template_id, **d.summary(), **extra}
 
 
 async def _lists(
@@ -289,15 +305,19 @@ async def _write(
     first: bool,
     template: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    from netmon.links.discovery import retention
     from netmon.services import audit
     from netmon.services import events as events_svc
 
-    now = datetime.now(UTC)
+    now = retention.now()
     created: list[Sensor] = []
     paused: list[int] = []
     resumed: list[int] = []
     events: list[Any] = []
+    deleted: list[Sensor] = []
+    removed: list[dict[str, Any]] = []
     async with rt.sessionmaker() as session:
+        from netmon.links.discovery import store as dstore
         from netmon.services.sensors import lock_device_roots
 
         device = await session.get(Device, device_id)
@@ -305,7 +325,10 @@ async def _write(
             from netmon.api.errors import not_found
 
             raise not_found("Device")
-        await lock_device_roots(session, [device_id])
+        # [1.11 D3/H3] the sensors keep_days may delete: their dependents locked with the roots
+        pre = await dstore.sync_rule(session, device_id, template_id)
+        candidates = set(await retention.candidate_sensors(session, pre and pre.id, now))
+        await lock_device_roots(session, [device_id], dependents_of=candidates)
         row = await session.get(DeviceTemplateSync, (device_id, template_id), with_for_update=True)
         if row is None:
             row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
@@ -326,6 +349,16 @@ async def _write(
         max_new = await _setting(session, "template_sync_max_new")
         sensors = await _sensors(session, device_id)
         d = diff(plan, sensors, template_id, known, ignored, max_new)
+        keep = int(rule.keep_days or 0) if rule is not None and row.enabled else 0
+        if keep:  # [1.11 D3/H3] gone past keep_days, confirmed gone by this walk
+            removed, deleted = await _removals(session, rule, plan, d, sensors, template_id,
+                                               keep, now, candidates)  # fmt: skip
+            gone_ids = {s.id for s in deleted}
+            await retention.lock_sensors(session, gone_ids)
+            d.missing = [s for s in d.missing if s.id not in gone_ids]
+            d.back = [s for s in d.back if s.id not in gone_ids]
+            sensors = [s for s in sensors if s.id not in gone_ids]
+            known -= {tuple(x["key"]) for x in removed}
         sort = max((s.sort_order for s in sensors), default=-1) + 1
         interval = await _setting(session, "default_interval_s")
         for r in d.new:
@@ -370,7 +403,9 @@ async def _write(
             "present": d.present,
             "failed_entries": summary["failed_entries"],
             "truncated_tables": summary["truncated_tables"],
+            **({"removed": len(removed)} if keep else {}),  # [1.11 D3/H3]
         }
+        await retention.delete_sensors(session, rt, deleted)
         await session.flush()
         if rule is not None:  # [1.11 stage C] the rule and its objects, beside the 1.10 row
             from netmon.links.discovery import store
@@ -387,6 +422,24 @@ async def _write(
             rule.auto_add = "rules" if row.enabled else "off"
             rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
             rule.capped = bool(d.capped)
+        if removed:  # [1.11 D3/H3] one event per sync that removed something
+            events.append(
+                await events_svc.add_event(
+                    session,
+                    "infra_sync",
+                    retention.message(
+                        "snmp_table",
+                        _name(template, template_id),
+                        device.name,
+                        len(removed),
+                        keep,
+                        len(deleted),
+                    ),  # fmt: skip
+                    device_id=device.id,
+                    device_name=device.name,
+                    group_id=device.group_id,
+                )
+            )
         changes = d.changes()
         event_min = await _setting(session, "template_sync_event_min")
         if changes and changes >= event_min and not first:
@@ -409,7 +462,7 @@ async def _write(
                     group_id=device.group_id,
                 )
             )
-        if changes:
+        if changes or removed:
             ctx = audit.AuditCtx.system(rt)
             await audit.record(
                 session,
@@ -422,6 +475,21 @@ async def _write(
                     "paused": [None, paused],
                     "resumed": [None, resumed],
                     "capped": [None, len(d.capped)],
+                    **(
+                        {
+                            "removed": [
+                                None,
+                                [
+                                    f"{x['name']} (#{x['sensor_id']})"
+                                    if x["sensor_id"]
+                                    else x["name"]
+                                    for x in removed
+                                ],
+                            ]
+                        }
+                        if removed
+                        else {}
+                    ),  # fmt: skip
                 },
             )
         await session.commit()
@@ -433,7 +501,9 @@ async def _write(
             "back": [{"sensor_id": i} for i in resumed],
             "capped": summary["capped"],
             "failed_entries": summary["failed_entries"],
+            **({"removed": removed} if keep else {}),  # [1.11 D3/H3]
         }
+    await retention.after_commit(rt, [device_id], [s.id for s in deleted])
     if rt.scheduler:
         for s in created:
             await rt.scheduler.upsert(s.id)
@@ -441,11 +511,51 @@ async def _write(
             await rt.scheduler.upsert(i)
         for i in paused:
             rt.scheduler.remove(i)
-    if created or paused or resumed:
+    if created or paused or resumed or removed:
         rt.config_changed("device", device_id, "updated")
     if events:
         events_svc.published(rt, events)
     return result
+
+
+async def _removals(
+    session: Any,
+    rule: Any,
+    plan: Any,
+    d: Diff,
+    sensors: list[Sensor],
+    template_id: str,
+    keep: int,
+    now: datetime,
+    candidates: set[int],
+) -> tuple[list[dict[str, Any]], list[Sensor]]:
+    """[1.11 D3/H3] The rule's objects this sync removes (gone past `keep_days` and confirmed
+    gone by this walk: their column read in full without them), and our sensors of them (the
+    template's, locked with the roots). Objects first: `[{key, name, sensor_id}]`."""
+    from netmon.links.discovery import retention, store
+    from netmon.models.links import DiscoveredObject
+
+    found = _found(plan, d.known_now)
+    by_id = {s.id: s for s in sensors}
+    mine = origin(template_id)
+    removed: list[dict[str, Any]] = []
+    deleted: list[Sensor] = []
+    rows = await session.execute(
+        select(DiscoveredObject).where(DiscoveredObject.rule_id == rule.id)
+    )
+    for o in rows.scalars():
+        k = store.key_tuple(o.key)
+        if not retention.removable(o, keep, now) or found(k) is not False:
+            continue
+        s = by_id.get(o.sensor_id) if o.sensor_id is not None else None
+        if s is not None and (s.id not in candidates or s.origin != mine):
+            if s.id not in candidates:
+                continue  # not locked with the roots: a later sync
+            s = None  # not the template's sensor: kept
+        removed.append({"key": list(k), "name": o.label, "sensor_id": s.id if s else None})
+        if s is not None:
+            deleted.append(s)
+    return removed, deleted
 
 
 async def set_enabled(

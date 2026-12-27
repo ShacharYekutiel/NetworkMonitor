@@ -681,12 +681,18 @@ def _finish(bind: Any, report: dict[str, Any]) -> None:
 # ------------------------------------------------------------------ downgrade
 def _made_in_111(bind: Any) -> dict[str, int]:
     """What a downgrade would lose: device-template links, discovery rules that are not a copy
-    of a 1.10 row, channels that follow their template."""
+    of a 1.10 row, rules (copies of a 1.10 row) with `keep_days` > 0, channels that follow
+    their template."""
     if not bind.execute(sa.text("SELECT to_regclass('discovery_rules')")).scalar():
         return {}
     got = {
         "device template links": "SELECT count(*) FROM template_bindings WHERE schema <> 2",
         "discovery rules": "SELECT count(*) FROM discovery_rules WHERE legacy_source IS NULL",
+        # [1.11 D3/H3] a copy of a 1.10 row that removes its gone objects after `keep_days`:
+        # 1.10 has no such concept (it would silently keep them forever again)
+        "discovery rules with automatic removal of gone objects (keep_days)": (
+            "SELECT count(*) FROM discovery_rules WHERE legacy_source IS NOT NULL AND keep_days > 0"
+        ),
         "channels following their template": "SELECT count(*) FROM sensor_channels WHERE follow",
     }
     out = {k: int(bind.execute(sa.text(q)).scalar_one()) for k, q in got.items()}

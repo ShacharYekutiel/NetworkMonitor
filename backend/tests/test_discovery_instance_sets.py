@@ -78,8 +78,12 @@ async def test_instance_sets_through_the_rule_api(
         if s["set_key"] == "volumes"
     )
     assert st2["missing_policy"] == "warning"
-    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"keep_days": 3})
+    # keep_days: the rule's own field (bounded by discovery_keep_days_max), not the set's
+    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"keep_days": 366})
     assert r.status_code == 422
+    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"keep_days": 3})
+    assert r.status_code == 200 and r.json()["rule"]["keep_days"] == 3
+    assert r.json()["rule"]["missing_policy"] == "warning"  # the 1.10 fields are unchanged
     # monitor off from the rule API: the 1.10 instance endpoint's effect
     keep = next(k for k, x in vols.items() if x["sensor_id"] is not None and k != gone)
     obj = next(o for o in objs if o["key"] == keep)

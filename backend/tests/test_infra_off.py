@@ -293,6 +293,8 @@ NEW_SETTINGS: dict[str, Any] = {
     "template_sync_interval_min": 60,
     "template_sync_max_new": 32,
     "template_sync_event_min": 1,
+    # [1.11 stage C] D3/H3 (owner 2026-12-27): the bound of a discovery rule's opt-in keep_days
+    "discovery_keep_days_max": 365,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

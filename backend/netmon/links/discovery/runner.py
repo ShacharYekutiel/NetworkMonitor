@@ -1,6 +1,8 @@
-"""[1.11 stage C] The scheduled syncs of the 1.11-only rules (`snmp_interfaces`). The runtime
-component is the 1.10 keep-in-sync runner (`services.template_sync.TemplateSyncRunner`), which
-runs these after its own pairs at every tick: one runner, one interval setting
+"""[1.11 stage C] The scheduled syncs of the 1.11-only rules (`snmp_interfaces`), and the
+removal of the gone instances of instance-set rules with `keep_days` (`retention.tick_sets`).
+The runtime component is the 1.10 keep-in-sync runner
+(`services.template_sync.TemplateSyncRunner`), which runs these after its own pairs at every
+tick: one runner, one interval setting
 (`template_sync_interval_min`, or the rule's own `sync_interval_s`)."""
 
 from __future__ import annotations
@@ -49,4 +51,7 @@ async def tick(rt: Any, interval_min: int) -> int:
                     rule.last_sync_at = at
                     rule.last_result = {"at": at.isoformat(), "error": type(exc).__name__}
                     await session.commit()
-    return len(ids)
+    # [1.11 D3/H3] the instance-set rules with keep_days: their gone instances past it
+    from netmon.links.discovery import retention
+
+    return len(ids) + await retention.tick_sets(rt)

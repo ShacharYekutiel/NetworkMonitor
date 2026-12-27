@@ -465,6 +465,8 @@ SYNC_LIMITS: dict[str, tuple[int, int, int]] = {
     "template_sync_interval_min": (60, 10, 10_080),
     "template_sync_max_new": (32, 0, 100_000),  # 0 = no limit
     "template_sync_event_min": (1, 1, 100_000),
+    # [1.11 stage C, D3/H3] the bound of a discovery rule's opt-in `keep_days` (0 = keep forever)
+    "discovery_keep_days_max": (365, 1, 3650),
 }
 SYNC_REASONS: dict[str, str] = {
     "template_sync_interval_min": "minutes between two syncs of a device template kept in sync",
@@ -472,6 +474,8 @@ SYNC_REASONS: dict[str, str] = {
     "listed, not added; 0 = no limit",
     "template_sync_event_min": "changes (added, missing, back) in one sync before it writes its "
     "one event; never one event per sensor",
+    "discovery_keep_days_max": "the most days a discovery rule may keep a gone object before its "
+    "sync removes it (keep_days, opt-in per rule; 0 = kept forever, the default)",
 }
 # ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
 # the listed keys are ever stored, never all tags)

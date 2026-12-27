@@ -245,6 +245,26 @@ SYNC_TEMPLATES: dict[str, dict[str, str]] = {
         "membership are kept)",
         "he": "שרת SharePoint {server} כבר לא בחווה {farm} (ההתקן והחברות שלו נשמרים)",
     },
+    # [1.11 stage C, D3/H3] a discovery rule's `keep_days`: the gone objects it removed in one
+    # sync (links/discovery/retention.py `message`), one event per sync
+    "removed_table": {
+        "en": "Template {template} on {device}: removed after {days} days gone: {count} "
+        "(sensors deleted: {sensors}; their history is kept)",
+        "he": "תבנית {template} ב-{device}: הוסרו אחרי {days} ימים שבהם לא נמצאו: {count} "
+        "(חיישנים שנמחקו: {sensors}; ההיסטוריה שלהם נשמרת)",
+    },
+    "removed_interfaces": {
+        "en": "Interfaces of template {template} on {device}: removed after {days} days gone: "
+        "{count} (sensors deleted: {sensors}; their history is kept)",
+        "he": "ממשקים של תבנית {template} ב-{device}: הוסרו אחרי {days} ימים שבהם לא נמצאו: "
+        "{count} (חיישנים שנמחקו: {sensors}; ההיסטוריה שלהם נשמרת)",
+    },
+    "removed_set": {
+        "en": "Instance set {set} on {device}: removed after {days} days gone: {count} "
+        "(sensors deleted: {sensors}; their history is kept)",
+        "he": "קבוצת המופעים {set} ב-{device}: הוסרו אחרי {days} ימים שבהם לא נמצאו: {count} "
+        "(חיישנים שנמחקו: {sensors}; ההיסטוריה שלהם נשמרת)",
+    },
 }
 # instance-set sync (sets/sync.py `_message`): the parts present, in this order, ", "-joined
 SYNC_PARTS: dict[str, tuple[str, str]] = {
@@ -297,6 +317,8 @@ def _sync() -> Family:
             "paused": COUNT,
             "capped": COUNT,
             "max": COUNT,
+            "days": COUNT,  # [1.11 stage C] removed_*
+            "sensors": COUNT,
             "setting": Slot(r"[a-z][a-z0-9_]*", None, "infra_set_max_instances"),
             "rule": Slot(r".+?", None, "web VMs"),
             "set": Slot(r".+?", None, "Windows services"),

@@ -38,7 +38,6 @@ import asyncio
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -332,12 +331,23 @@ async def preview(rt: Any, rule_id: int) -> dict[str, Any]:
     items = await read(rt, device_id)
     if items is None:
         return {"rule_id": rule_id, "first": first, "error": NO_ANSWER, "present": 0,
-                "new": [], "capped": [], "missing": [], "back": [], "moved": []}  # fmt: skip
+                "new": [], "capped": [], "missing": [], "back": [], "moved": [],
+                "due_for_removal": 0}  # fmt: skip
+    from netmon.links.discovery import retention
+
     async with rt.sessionmaker() as session:
-        d = diff(items, template or {}, await _objects(session, rule_id),
+        stored = await _objects(session, rule_id)
+        d = diff(items, template or {}, stored,
                  await _sensors(session, device_id), int(link.id), first=first,
                  max_new=await _setting(session, "template_sync_max_new"))  # fmt: skip
-    return {"rule_id": rule_id, "first": first, **d.summary()}
+    keep = int(rule.keep_days or 0)
+    at, moving = retention.now(), {m["key"] for m in d.moved}
+    due = sum(
+        1
+        for t, o in stored.items()
+        if t not in moving and store.key_tuple(t) not in d.seen and retention.removable(o, keep, at)
+    )
+    return {"rule_id": rule_id, "first": first, **d.summary(), "due_for_removal": due}
 
 
 def _new_sensor(device: Device, x: Mapping[str, Any], template_id: str, sort: int,
@@ -414,6 +424,7 @@ async def run(rt: Any, rule_id: int, *, first: bool = False) -> dict[str, Any]:
 async def _write(
     rt: Any, rule_id: int, items: list[dict[str, Any]] | None, *, first: bool
 ) -> dict[str, Any]:
+    from netmon.links.discovery import retention
     from netmon.links.schema1 import attach
     from netmon.services import audit
     from netmon.services import events as events_svc
@@ -427,11 +438,12 @@ async def _write(
     )
     from netmon.services.template_sync import _name as template_name
 
-    now = datetime.now(UTC)
+    now = retention.now()
     created: list[Sensor] = []
     paused: list[int] = []
     resumed: list[int] = []
     events: list[Any] = []
+    deleted: list[Sensor] = []
     async with rt.sessionmaker() as session:
         rule, link, template = await _context(session, rule_id)
         device = await session.get(Device, int(link.device_id))
@@ -439,7 +451,9 @@ async def _write(
             from netmon.api.errors import not_found
 
             raise not_found("Device")
-        await lock_device_roots(session, [device.id])
+        # [D3/H3] the sensors keep_days may delete: their dependents are locked with the roots
+        candidates = set(await retention.candidate_sensors(session, rule_id, now))
+        await lock_device_roots(session, [device.id], dependents_of=candidates)
         rule = await session.get(
             DiscoveryRule, rule_id, with_for_update=True, populate_existing=True
         )
@@ -448,11 +462,40 @@ async def _write(
             rule.last_result = {"at": now.isoformat(), "error": NO_ANSWER}
             await session.commit()
             return {"rule_id": rule_id, "error": NO_ANSWER, "added": [], "missing": [],
-                    "back": [], "capped": [], "moved": []}  # fmt: skip
+                    "back": [], "capped": [], "moved": [], "removed": []}  # fmt: skip
         stored = await _objects(session, rule_id)
         sensors = await _sensors(session, device.id)
         max_new = await _setting(session, "template_sync_max_new")
         d = diff(items, template, stored, sensors, int(link.id), first=first, max_new=max_new)
+        # [D3/H3] gone past keep_days (this walk answered the whole table without them)
+        keep = int(rule.keep_days or 0) if rule.auto_add == "rules" else 0
+        moving = {m["key"] for m in d.moved}
+        removed = [
+            t
+            for t, o in stored.items()
+            if t not in moving
+            and store.key_tuple(t) not in d.seen
+            and retention.removable(o, keep, now)
+            and (o.sensor_id is None or o.sensor_id in candidates)
+        ]
+        by_id = {s.id: s for s in sensors}
+        deleted = [
+            by_id[stored[t].sensor_id]
+            for t in removed
+            if stored[t].sensor_id in by_id
+            and by_id[stored[t].sensor_id].link_id == int(link.id)
+            and by_id[stored[t].sensor_id].type == "snmp_interface"
+        ]
+        gone_ids = {s.id for s in deleted}
+        await retention.lock_sensors(session, gone_ids)
+        removed_out = [
+            {"key": list(store.key_tuple(t)), "name": stored[t].label,
+             "sensor_id": stored[t].sensor_id if stored[t].sensor_id in gone_ids else None}
+            for t in removed
+        ]  # fmt: skip
+        d.missing = [s for s in d.missing if s.id not in gone_ids]
+        d.back = [s for s in d.back if s.id not in gone_ids]
+        sensors = [s for s in sensors if s.id not in gone_ids]
         sort = max((s.sort_order for s in sensors), default=-1) + 1
         interval = await _setting(session, "default_interval_s")
         await _move(session, d, stored)
@@ -507,11 +550,15 @@ async def _write(
         for t, o in stored.items():
             if store.key_tuple(t) not in d.seen and o.present:
                 o.present, o.missing_since = False, now
+        for t in removed:  # [D3/H3] the object, and our sensor of it (history kept)
+            await session.delete(stored.pop(t))
+        await retention.delete_sensors(session, rt, deleted)
         rule.last_sync_at = now
         rule.capped = bool(d.capped)
         rule.last_result = {"at": now.isoformat(), "added": len(created), "missing": len(paused),
                             "back": len(resumed), "capped": len(d.capped), "present": d.present,
                             "moved": len(d.repointed()),
+                            **({"removed": len(removed)} if keep else {}),
                             **({"baseline": True} if first else {})}  # fmt: skip
         await session.flush()
         changes = d.changes()
@@ -538,9 +585,28 @@ async def _write(
                     group_id=device.group_id,
                 )
             )
-        if changes:
+        if removed:  # [D3/H3] one event per sync that removed something
+            events.append(
+                await events_svc.add_event(
+                    session,
+                    "infra_sync",
+                    retention.message(
+                        store.KIND_INTERFACES, tname, device.name, len(removed), keep, len(deleted)
+                    ),  # fmt: skip
+                    device_id=device.id,
+                    device_name=device.name,
+                    group_id=device.group_id,
+                )
+            )
+        if changes or removed:
             repointed = [f"#{m['sensor'].id} ifIndex {m['from']} -> {m['to']}"
                          for m in d.repointed()]  # fmt: skip
+            gone_out = (
+                {"removed": [None, [f"{x['name']} (#{x['sensor_id']})" if x["sensor_id"]
+                                    else str(x["name"]) for x in removed_out]]}
+                if removed
+                else {}
+            )  # fmt: skip
             await audit.record(
                 session,
                 audit.AuditCtx.system(rt),
@@ -558,6 +624,7 @@ async def _write(
                     "resumed": [None, resumed],
                     "capped": [None, len(d.capped)],
                     "repointed": [None, repointed],
+                    **gone_out,
                 },
             )
         summary = d.summary()
@@ -570,7 +637,9 @@ async def _write(
             "capped": summary["capped"],
             "moved": summary["moved"],
             "present": d.present,
+            "removed": removed_out,
         }
+    await retention.after_commit(rt, [device.id], [s.id for s in deleted])
     if rt.scheduler:
         for s in created:
             await rt.scheduler.upsert(s.id)
@@ -580,7 +649,7 @@ async def _write(
             await rt.scheduler.upsert(m["sensor"].id)
         for i in paused:
             rt.scheduler.remove(i)
-    if created or paused or resumed or d.repointed():
+    if created or paused or resumed or d.repointed() or removed:
         rt.config_changed("device", device.id, "updated")
     if events:
         events_svc.published(rt, events)

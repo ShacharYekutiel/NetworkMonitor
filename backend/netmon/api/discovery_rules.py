@@ -69,11 +69,10 @@ MONITOR = {
     store.KIND_INTERFACES: ("auto", "ignored", "on"),
     store.KIND_SET: ("auto", "on", "off"),
 }
+# [1.11 D3/H3] `keep_days` out of range (0 = keep forever .. the setting `discovery_keep_days_max`)
 KEEP_DAYS_L10N = {
-    "en": "Gone objects are kept (their sensors paused); automatic removal after a number of days "
-    "is not available in this version",
-    "he": "אובייקטים שנעלמו נשמרים (החיישנים שלהם מושהים); הסרה אוטומטית אחרי מספר ימים אינה "
-    "זמינה בגרסה זו",
+    "en": "Days to keep a gone object: 0 (keep forever) to {max} (setting discovery_keep_days_max)",
+    "he": "ימים לשמירת אובייקט שנעלם: 0 (לשמור לתמיד) עד {max} (ההגדרה discovery_keep_days_max)",
 }
 
 
@@ -94,7 +93,8 @@ class RulePatch(_In):
     missing_policy: Literal["alert", "warning", "pause_after_days"] | None = None
     missing_days: int | None = Field(default=None, ge=1, le=365)
     sync_interval_s: int | None = Field(default=None, ge=600, le=86_400)
-    keep_days: int | None = Field(default=None, ge=0)
+    # [1.11 D3/H3] 0 .. discovery_keep_days_max (the bound is a setting: checked with it)
+    keep_days: int | None = Field(default=None, strict=True)
 
 
 class MonitorIn(_In):
@@ -210,15 +210,44 @@ def _like(q: str) -> str:
     return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def _keep_days(value: int | None) -> None:
-    if value:
+async def _keep_days(session: Any, value: int | None) -> None:
+    """[1.11 D3/H3] 0 (keep forever, the default) or 1 .. `discovery_keep_days_max`."""
+    from netmon.links.discovery import retention
+    from netmon.services import settings as settings_svc
+
+    if value is None:
+        return
+    hi = int(await settings_svc.get(session, retention.SETTING))
+    if isinstance(value, bool) or not 0 <= int(value) <= hi:
+        l10n = {k: v.format(max=hi) for k, v in KEEP_DAYS_L10N.items()}
         raise ApiError(
             422,
-            "keep_days_not_available",
-            KEEP_DAYS_L10N["en"],
-            [{"loc": ["body", "keep_days"], "msg": KEEP_DAYS_L10N["en"],
-              "message_l10n": KEEP_DAYS_L10N}],
+            "validation_error",
+            l10n["en"],
+            [{"loc": ["body", "keep_days"], "msg": l10n["en"], "message_l10n": l10n,
+              "min": 0, "max": hi, "setting": retention.SETTING}],
         )  # fmt: skip
+
+
+async def _set_keep_days(
+    rt: Any, rule_id: int, value: int, name: str, device_id: int, ctx: Any
+) -> None:
+    """Store a rule's `keep_days` (a 1.11 field of the rule only: no 1.10 row has it); audited
+    `discovery_rule.update`. Nothing is removed now: the rule's next sync applies it."""
+    async with rt.sessionmaker() as s2:
+        rule = await s2.get(DiscoveryRule, rule_id, with_for_update=True)
+        if rule is None:
+            raise not_found("Discovery rule")
+        before = int(rule.keep_days)
+        if before == value:
+            return
+        rule.keep_days = value
+        await audit.record(
+            s2, ctx, "discovery_rule.update",
+            audit.entity("discovery_rule", rule_id, name, device_id=device_id),
+            {"keep_days": [before, value]},
+        )  # fmt: skip
+        await s2.commit()
 
 
 # ---------------------------------------------------------------- device
@@ -332,8 +361,12 @@ async def patch_rule(
     for key in given - {"rules", "exclude"}:
         if getattr(body, key) is None:
             raise validation_error(["body", key], "must not be null")
-    _keep_days(body.keep_days)
+    await _keep_days(session, body.keep_days)
     result = None
+    keep_name = f"{link.template_id} {kind} on {link.device_id}"
+    if "keep_days" in given:
+        device = await session.get(Device, int(link.device_id))
+        keep_name = f"{link.template_id} {kind} on {device.name if device else link.device_id}"
     if kind == store.KIND_SET:
         from netmon.api import infra_sets
 
@@ -341,11 +374,18 @@ async def patch_rule(
         if "max_objects" in fields:
             fields["max_instances"] = fields.pop("max_objects")
         set_id = rule.legacy_set_id
-        if fields and set_id is not None:
+        if fields and set_id is not None:  # the 1.10 PATCH first: its 422 leaves keep_days as is
             await infra_sets.patch_set(
                 int(set_id), infra_sets.SetPatch(**fields), user, rt, session, ctx
             )
+        if "keep_days" in given:
+            await _set_keep_days(rt, rule_id, int(body.keep_days or 0), keep_name,
+                                 int(link.device_id), ctx)  # fmt: skip
         return {"rule": await _view(session, rt, rule_id), "result": None}
+    if "keep_days" in given:  # before the sync this PATCH may run (which then applies it)
+        await _set_keep_days(rt, rule_id, int(body.keep_days or 0), keep_name,
+                             int(link.device_id), ctx)  # fmt: skip
+        rule, link = await _rule(session, rt, rule_id)
     if "auto_add" not in given and "sync_interval_s" not in given:
         return {"rule": await _view(session, rt, rule_id), "result": None}
     was_on = rule.auto_add == "rules"
@@ -389,7 +429,8 @@ async def preview_rule(rule_id: int, _: Admin, rt: RT, session: DB) -> dict[str,
     tid, device_id = str(link.template_id), int(link.device_id)
     await session.rollback()
     if kind == store.KIND_TABLE:
-        return {"rule_id": rule_id, "kind": kind, **await ts.preview(rt, device_id, tid)}
+        return {"rule_id": rule_id, "kind": kind,
+                **await ts.preview(rt, device_id, tid, removal=True)}  # fmt: skip
     if kind == store.KIND_INTERFACES:
         return {"kind": kind, **await interfaces.preview(rt, rule_id)}
     raise ApiError(

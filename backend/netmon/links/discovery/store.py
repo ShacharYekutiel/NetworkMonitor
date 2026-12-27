@@ -216,8 +216,12 @@ async def reconcile(
 
 
 async def counts(session: Any, rule_ids: list[int]) -> dict[int, dict[str, int]]:
-    """Per rule: objects, present, gone, monitored (with an enabled sensor), ignored."""
-    zero = {"objects": 0, "present": 0, "gone": 0, "monitored": 0, "ignored": 0}
+    """Per rule: objects, present, gone, monitored (with an enabled sensor), ignored, and
+    `due_for_removal` (gone past the rule's `keep_days`: its next sync removes them)."""
+    from netmon.links.discovery import retention
+
+    zero = {"objects": 0, "present": 0, "gone": 0, "monitored": 0, "ignored": 0,
+            "due_for_removal": 0}  # fmt: skip
     out = {i: dict(zero) for i in rule_ids}
     if not rule_ids:
         return out
@@ -234,5 +238,8 @@ async def counts(session: Any, rule_ids: list[int]) -> dict[int, dict[str, int]]
     )
     for rid, n, present, gone, monitored, ignored in rows:
         out[int(rid)] = {"objects": int(n), "present": int(present), "gone": int(gone),
-                         "monitored": int(monitored), "ignored": int(ignored)}  # fmt: skip
+                         "monitored": int(monitored), "ignored": int(ignored),
+                         "due_for_removal": 0}  # fmt: skip
+    for rid, n in (await retention.due_counts(session, rule_ids)).items():
+        out[rid]["due_for_removal"] = n
     return out

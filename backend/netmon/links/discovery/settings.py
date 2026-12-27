@@ -1,6 +1,7 @@
 """[1.11 stage C] The one settings group of discovery (design dup 3): the settings that bound every
-kind of discovery rule, listed together. No new key: these are the 1.10 keys, each read where it
-was read in 1.10, now shown (and edited with `PUT /api/settings`) as one group."""
+kind of discovery rule, listed together: the 1.10 keys, each read where it was read in 1.10, and
+the one key 1.11 adds (`discovery_keep_days_max`, the bound of a rule's `keep_days`), shown (and
+edited with `PUT /api/settings`) as one group."""
 
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ GROUP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("infra_instance_event_threshold", ("instance_set",)),
     ("infra_query_max_rows", ("instance_set",)),
     ("infra_inventory_removed_retention_days", ("instance_set",)),
+    # [1.11 stage C, D3/H3] the one key added in 1.11: the bound of `keep_days`
+    ("discovery_keep_days_max", ("snmp_table", "snmp_interfaces", "instance_set")),
 )
 REASONS = {
     "snmp_template_table_max_rows": "rows read per SNMP table column when a device template is "
