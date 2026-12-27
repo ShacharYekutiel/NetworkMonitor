@@ -293,6 +293,122 @@ async def test_interface_cap_is_the_setting(
     assert [a["name"] for a in out["added"]] == ["eth3"]
 
 
+async def _if_rule(admin: httpx.AsyncClient, dev: dict[str, Any]) -> int:
+    """The device's interface rule, created and turned on (the baseline sync)."""
+    url = f"/api/devices/{dev['id']}/discovery-rules"
+    link_id = (await admin.get(url)).json()["available"][0]["link_id"]
+    r = await admin.post(url, json={"link_id": link_id, "kind": "snmp_interfaces"})
+    assert r.status_code == 201, r.text
+    rid = int(r.json()["rule_id"])
+    r = await admin.patch(f"/api/discovery-rules/{rid}", json={"auto_add": "rules"})
+    assert r.status_code == 200, r.text
+    return rid
+
+
+async def test_interface_renumbered_is_the_same_sensor(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, if_template: Any, ifbox: IfBox
+) -> None:
+    """A reboot renumbers ifIndex: the interface (same ifName) keeps its sensor, re-pointed to
+    the new ifIndex (our config only), enabled, neither gone nor new; one event says so."""
+    await ifbox.serve([(1, "eth1", ETH, UP), (2, "eth2", ETH, UP), (9, "lo", LOOP, UP)])
+    dev = await _if_device(admin, ifbox, "if-renum")
+    s1 = (await _ifs(rt, dev["id"]))[1]
+    rid = await _if_rule(admin, dev)
+    async with rt.sessionmaker() as s:  # counters of the old ifIndex
+        await s.execute(
+            text("UPDATE sensors SET state = CAST(:st AS jsonb) WHERE id = :i"),
+            {"i": s1.id, "st": '{"t": 1.0, "hc": true, "in_octets": 5, "out_octets": 7}'},
+        )
+        await s.commit()
+    # eth1 1 -> 12, eth2 2 -> 1 (the index eth1 left), lo 9 -> 19
+    await ifbox.serve([(1, "eth2", ETH, UP), (12, "eth1", ETH, UP), (19, "lo", LOOP, UP)])
+    pv = (await admin.post(f"/api/discovery-rules/{rid}/preview")).json()
+    assert pv["moved"] == [{"sensor_id": s1.id, "name": "eth1", "from": 1, "to": 12}]
+    assert (pv["new"], pv["missing"]) == ([], [])
+    out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
+    assert out["moved"] == [{"sensor_id": s1.id, "name": "eth1", "from": 1, "to": 12}]
+    assert (out["added"], out["missing"], out["back"]) == ([], [], [])
+    ifs = await _ifs(rt, dev["id"])
+    assert set(ifs) == {12}
+    s = ifs[12]
+    assert s.id == s1.id and s.enabled and s.status != "paused"
+    assert s.item_key == '["snmp_interface",12]' and s.link_id == s1.link_id
+    assert s.config["if_name"] == "eth1"
+    assert not {"t", "hc", "in_octets", "out_octets"} & set(s.state or {})
+    objs = (await viewer.get(f"/api/discovery-rules/{rid}/objects")).json()["items"]
+    assert sorted((o["label"], o["present"], o["sensor_id"]) for o in objs) == [
+        ("eth1", True, s1.id), ("eth2", True, None), ("lo", True, None),
+    ]  # fmt: skip
+    ev = await _events(rt, dev["id"])
+    assert len(ev) == 1 and "1 renumbered by the device" in ev[0]
+    rule = (await viewer.get(f"/api/discovery-rules/{rid}")).json()
+    assert rule["last_result"]["moved"] == 1
+    # stable: the next sync changes nothing
+    out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
+    assert (out["moved"], out["added"], out["missing"]) == ([], [], [])
+    assert len(await _events(rt, dev["id"])) == 1
+    # a swap of two monitored ports: both sensors move, nothing gone or new
+    r = await admin.post(
+        f"/api/devices/{dev['id']}/apply-template",
+        json={"template_id": TID_IF, "interfaces": [1]},
+    )
+    assert r.status_code == 200, r.text
+    s2 = (await _ifs(rt, dev["id"]))[1]
+    await ifbox.serve([(1, "eth1", ETH, UP), (12, "eth2", ETH, UP), (19, "lo", LOOP, UP)])
+    out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
+    assert sorted((m["sensor_id"], m["from"], m["to"]) for m in out["moved"]) == sorted(
+        [(s1.id, 12, 1), (s2.id, 1, 12)]
+    )
+    assert (out["added"], out["missing"]) == ([], [])
+    ifs = await _ifs(rt, dev["id"])
+    assert (ifs[1].id, ifs[12].id) == (s1.id, s2.id)
+    assert ifs[1].item_key == '["snmp_interface",1]' and ifs[12].item_key == '["snmp_interface",12]'
+    _no_secret(out)
+
+
+async def test_interface_duplicate_names_keep_ifindex_identity(
+    rt: Any, admin: httpx.AsyncClient, if_template: Any, ifbox: IfBox
+) -> None:
+    """Ambiguous names (twice on the device, or on two of the rule's objects): ifIndex identity,
+    exactly as before (gone + new)."""
+    await ifbox.serve([(1, "eth1", ETH, UP), (2, "eth2", ETH, UP)])
+    dev = await _if_device(admin, ifbox, "if-dup")
+    s1 = (await _ifs(rt, dev["id"]))[1]
+    rid = await _if_rule(admin, dev)
+    # eth1 now answered twice: not a renumbering
+    await ifbox.serve([(2, "eth2", ETH, UP), (5, "eth1", ETH, UP), (6, "eth1", ETH, UP)])
+    out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
+    assert out["moved"] == []
+    assert [m["sensor_id"] for m in out["missing"]] == [s1.id]
+    assert sorted(a["name"] for a in out["added"]) == ["eth1", "eth1"]
+    ifs = await _ifs(rt, dev["id"])
+    assert set(ifs) == {1, 5, 6} and not ifs[1].enabled
+    # two recorded objects named "mgmt": the name the device answers once is still ambiguous
+    await ifbox.serve([(3, "mgmt", ETH, DOWN), (4, "mgmt", ETH, DOWN)])
+    dev2 = await _if_device(admin, ifbox, "if-dup2")
+    rid2 = await _if_rule(admin, dev2)
+    await ifbox.serve([(7, "mgmt", ETH, UP)])
+    out = (await admin.post(f"/api/discovery-rules/{rid2}/run")).json()
+    assert out["moved"] == [] and [a["name"] for a in out["added"]] == ["mgmt"]
+
+
+async def test_interface_renamed_same_index_is_the_same_object(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, if_template: Any, ifbox: IfBox
+) -> None:
+    await ifbox.serve([(1, "eth1", ETH, UP), (2, "eth2", ETH, UP)])
+    dev = await _if_device(admin, ifbox, "if-rename")
+    s1 = (await _ifs(rt, dev["id"]))[1]
+    rid = await _if_rule(admin, dev)
+    await ifbox.serve([(1, "uplink", ETH, UP), (2, "eth2", ETH, UP)])
+    out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
+    assert (out["moved"], out["added"], out["missing"], out["back"]) == ([], [], [], [])
+    ifs = await _ifs(rt, dev["id"])
+    assert set(ifs) == {1} and ifs[1].id == s1.id and ifs[1].enabled
+    objs = (await viewer.get(f"/api/discovery-rules/{rid}/objects")).json()["items"]
+    assert sorted((o["label"], o["present"]) for o in objs) == [("eth2", True), ("uplink", True)]
+    assert await _events(rt, dev["id"]) == []
+
+
 # ---------------------------------------------------------------- ש5 folded in
 async def test_keep_in_sync_is_the_table_rule(
     rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, psu_template: Any,
