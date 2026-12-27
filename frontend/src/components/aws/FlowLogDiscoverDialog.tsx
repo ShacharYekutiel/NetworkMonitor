@@ -9,16 +9,20 @@ import { endpointsFlowLogs } from '../../api/endpointsFlowLogs';
 import type { FlowLogDestination, FlowLogDiscovered, FlowLogSourceIn } from '../../api/types';
 import { accessErrors, isRegion, normalizeAccess } from '../../lib/aws';
 import { Button, ErrorBox, Field, Input, Modal, Notice, Select, Table, cx, td, th } from '../ui';
+import { CELL_PINNED_END } from '../kitTable';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
 
 /**
  * The destination column (owner AWS retest, 1.10): an S3 bucket / ARN must never be squeezed to a
- * couple of letters per line. The column keeps a minimum width (the table's own overflow-x wrapper
- * scrolls when the dialog is narrower, e.g. at 400px), long values break at their natural
- * separators first (a <wbr> after each `/` `:` `.` `_`) and only then anywhere, as a last resort;
- * the full value is always in the title.
+ * couple of letters per line. The column keeps a minimum width, long values wrap to a few lines at
+ * their natural separators first (a <wbr> after each `/` `:` `.` `_`) and only then anywhere, as a
+ * last resort; the full value is always in the title.
+ * NET-255: with that column the table no longer fit the 760px dialog and pushed status and *Use*
+ * out of view. The dialog is now the 1080px one (capped by the viewport), the destination is capped
+ * at 18rem so it wraps instead of widening the table, and the action column is pinned (sticky,
+ * opaque) at the inline-end edge, so *Use* stays visible when the table does scroll (e.g. 400px).
  */
-const DEST_CELL = 'min-w-[14rem] max-w-[22rem]';
+const DEST_CELL = 'min-w-[13rem] max-w-[18rem]';
 const DEST_VALUE = 'block font-mono text-[11px] [overflow-wrap:anywhere]';
 
 function breakAtSeparators(value: string) {
@@ -88,7 +92,7 @@ export function FlowLogDiscoverDialog({
   return (
     <Modal
       open
-      wide
+      wide="xl"
       title={t('awsFlow.discover.title')}
       onClose={onClose}
       testId="flowlog-discover"
@@ -165,7 +169,7 @@ export function FlowLogDiscoverDialog({
                 <th className={cx(th, DEST_CELL)}>{t('awsFlow.discover.col.destination')}</th>
                 <th className={th}>{t('awsFlow.discover.col.format')}</th>
                 <th className={th}>{t('awsFlow.discover.col.status')}</th>
-                <th className={th} />
+                <th className={cx(th, CELL_PINNED_END)} />
               </tr>
             </thead>
             <tbody>
@@ -177,12 +181,12 @@ export function FlowLogDiscoverDialog({
                   className={cx(!x.supported && 'text-ink-subtle')}
                 >
                   <td className={td}>
-                    <bdi dir="ltr" className="font-mono text-xs">
+                    <bdi dir="ltr" className="whitespace-nowrap font-mono text-xs">
                       {x.flow_log_id}
                     </bdi>
                   </td>
                   <td className={td}>
-                    <bdi dir="ltr" className="block font-mono text-xs">
+                    <bdi dir="ltr" className="block whitespace-nowrap font-mono text-xs">
                       {x.resource_id}
                     </bdi>
                     <span className="text-xs">{t(`awsFlow.level.${x.level}`)}</span>
@@ -214,13 +218,16 @@ export function FlowLogDiscoverDialog({
                       </span>
                     )}
                   </td>
-                  <td className={cx(td, 'text-end')}>
+                  <td className={cx(td, CELL_PINNED_END)} data-testid="discover-action">
                     {x.supported ? (
                       <Button size="sm" onClick={() => use(x)} data-testid="discover-use">
                         {t('awsFlow.discover.use')}
                       </Button>
                     ) : (
-                      <span className="text-xs" data-testid="unsupported-reason">
+                      <span
+                        className="inline-block max-w-[10rem] whitespace-normal text-xs"
+                        data-testid="unsupported-reason"
+                      >
                         {t(`awsFlow.discover.reason.${x.reason ?? 'other'}`)}
                       </span>
                     )}

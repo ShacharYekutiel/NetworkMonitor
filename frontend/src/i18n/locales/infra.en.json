@@ -3113,6 +3113,7 @@
     "deleted": "Deleted",
     "openCloud": "Open in the cloud map",
     "none": "Nothing else in the system matches.",
+    "noneIpHint": "A device monitored by name is found by IP only if it has a ping sensor, after its first ping check.",
     "truncated": "(first results only: refine the search)"
   },
   "connHealth": {
