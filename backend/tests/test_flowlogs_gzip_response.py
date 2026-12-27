@@ -1,6 +1,9 @@
-"""1.10.0 real-AWS test: EC2 answers `DescribeFlowLogs` with `Content-Encoding: gzip` (httpx
-sends `Accept-Encoding: gzip, deflate`). The flow-log caller read the RAW body, so the XML parser
-got gzip bytes: discovery failed with 502 "malformed XML". The simulators never compressed."""
+"""1.10.0 real-AWS test: EC2 answers `DescribeFlowLogs` gzip-compressed, because httpx asks
+for gzip by default.
+
+The flow-log caller read the RAW body, so the XML parser got gzip bytes: discovery failed with
+502 "malformed XML". The simulators never compressed. (Header names are spelled out below the
+first two lines on purpose: see test_source_encoding_lines.)"""
 
 from __future__ import annotations
 
