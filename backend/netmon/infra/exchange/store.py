@@ -65,21 +65,6 @@ def applies(template_id: str) -> bool:
     return template_id in TEMPLATES
 
 
-# ------------------------------------------------------------------ option B gate
-def toggles_on(rt: Any) -> bool:
-    f = getattr(rt, "features", None)
-    return f is not None and f.enabled(AREA_FEATURE) and f.enabled(MGMT_FEATURE)
-
-
-def feature_state(rt: Any) -> str:
-    """`ExchangeCmdlets.feature_state`: "on" (both ON), "inactive" (the cmdlets toggle stored ON
-    while `infra_applications` is OFF), else "off"."""
-    f = getattr(rt, "features", None)
-    if f is None or not f.enabled(MGMT_FEATURE):
-        return "off"
-    return "on" if f.enabled(AREA_FEATURE) else "inactive"
-
-
 # ------------------------------------------------------------------ texts
 def excess_names(rep: Mapping[str, Any]) -> list[str]:
     return pstate.excess_ids(rep)
@@ -170,8 +155,7 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
 PAGE_SQL = """
 SELECT b.id AS binding_id, b.device_id, b.resolved, b.detected_version, b.version_status,
        b.detected_facts, d.name AS device_name, o.binding_id AS o_id, o.org_name, o.org_guid,
-       o.versions_seen, o.server_order, o.member_notices, o.server_failures, o.cmdlets_opt_in,
-       o.cmdlets_opt_in_at, ou.username AS opt_in_by_name, o.privilege_state,
+       o.versions_seen, o.server_order, o.member_notices, o.server_failures, o.privilege_state,
        o.privileges_excess, o.privilege_notes, o.privileges_digest, o.privileges_checked_at,
        o.privilege_method, o.risk_accepted_digest, o.risk_accepted_at,
        u.username AS accepted_by_name
@@ -179,7 +163,6 @@ FROM template_bindings b
 JOIN devices d ON d.id = b.device_id
 LEFT JOIN infra_exchange_orgs o ON o.binding_id = b.id
 LEFT JOIN users u ON u.id = o.risk_accepted_by
-LEFT JOIN users ou ON ou.id = o.cmdlets_opt_in_by
 WHERE b.template_id = ANY(:t) {where}
 ORDER BY d.name, b.id
 LIMIT :n
@@ -449,11 +432,6 @@ def cmdlets_out(
     ranked = sorted(live, key=lambda d: (order.index(d) if d in order else len(order), d))
     serving = next((d for d in ranked if str(d) not in failures), None)
     return {
-        "feature_on": toggles_on(rt),
-        "feature_state": feature_state(rt),
-        "opt_in": bool(r.cmdlets_opt_in),
-        "opt_in_by": r.opt_in_by_name,
-        "opt_in_at": iso(r.cmdlets_opt_in_at),
         "credential": credential,
         "privileges": privileges_out(rep, blocking_now, admin),
         "risk": {
@@ -598,8 +576,6 @@ async def page(
 
 def _empty_cmdlets(rt: Any, credential: bool) -> dict[str, Any]:
     return {
-        "feature_on": toggles_on(rt), "feature_state": feature_state(rt), "opt_in": False,
-        "opt_in_by": None, "opt_in_at": None,
         "credential": credential, "privileges": privileges_out({}, False, False),
         "risk": {"accepted": False, "accepted_at": None, "accepted_by": None, "digest": None,
                  "current": False},

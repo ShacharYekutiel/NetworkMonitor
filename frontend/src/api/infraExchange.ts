@@ -207,14 +207,9 @@ export type ExchangeRisk = {
   digest: string | null;
   current: boolean;
 };
+// [1.11 stage D] `feature_on` / `feature_state` / `opt_in` / `opt_in_by` / `opt_in_at` are removed (the
+// toggles and the opt-in are gone; option B is the risk accepted on the PowerShell collection sensor)
 export type ExchangeCmdlets = {
-  /** effective: true only when `feature_state` is "on" */
-  feature_on: boolean;
-  /** lead ruling (B8): "inactive" = stored ON while infra_applications is OFF; absent on an older server */
-  feature_state?: 'on' | 'off' | 'inactive';
-  opt_in: boolean;
-  opt_in_by: string | null;
-  opt_in_at: string | null;
   credential: boolean;
   privileges: PrivilegeReport;
   risk: ExchangeRisk;
