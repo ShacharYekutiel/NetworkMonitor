@@ -468,14 +468,14 @@
       "tplState": {
         "available": "Installed",
         "not_installed": "Not installed here",
-        "feature_off": "Installed; its infrastructure feature is OFF"
+        "feature_off": "Installed; a feature it needs is off"
       },
       "afterTitle": "After the import",
       "afterHint": "These widgets will not show data yet. Nothing is hidden: you can fix or remove them later.",
       "after": {
         "not_found": "shows “Not found — edit or remove”",
         "variable_unset": "asks to choose {{label}}",
-        "feature_off": "unavailable until its infrastructure feature is turned on"
+        "feature_off": "unavailable until the feature it needs is on"
       }
     },
     "kiosk": {
@@ -519,7 +519,7 @@
   },
   "features": {
     "title": "Infrastructure and dashboards",
-    "intro": "Features of infrastructure monitoring. Each is off by default; turning one off keeps its data.",
+    "intro": "Each feature here is off by default; turning one off keeps its data. Infrastructure monitoring has no switch: it is in use once a service template is linked on a device with “Apply template”.",
     "name": {
       "dashboards": "Dashboards",
       "user_teams": "User teams",
@@ -1665,7 +1665,7 @@
       "mode": "Infrastructure: each VM follows its current host",
       "hint": "A VM from vCenter depends on the ESXi host it runs on now; after a vMotion the new host is used. A device that is not such a VM has no parent.",
       "effective": "current host from vCenter",
-      "offNote": "(virtualization is off: treated as no parent)"
+      "offNote": "(infrastructure monitoring is not in use yet: treated as no parent)"
     },
     "mw": {
       "label": "Opened by VMware maintenance follow",
@@ -2787,8 +2787,6 @@
       "certDays_one": "expires in {{n}} day",
       "certDays_other": "expires in {{n}} days",
       "cmdletsTitle": "Management cmdlets (option B)",
-      "featureOff": "Off: the management cmdlets are turned off for this NetworkMonitor. Queue, copy and certificate details come from the directory and the probes only.",
-      "featureLink": "Settings › Features",
       "notOpted": "Not used for this organisation.",
       "optionA": "Without them, monitoring uses the directory (LDAP) and the probes only. With them, NetworkMonitor also reads copy status, database mounts, queues, certificates and server components with 7 approved read-only commands.",
       "noCredential": "An Exchange PowerShell credential is needed first (on this device or its group).",

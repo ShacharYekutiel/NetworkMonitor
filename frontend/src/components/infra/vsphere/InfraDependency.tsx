@@ -1,7 +1,8 @@
 // [infra-S1] S1-F6: the dependency mode "Infrastructure: each VM follows its current host" (api.md
 // § [infra-S1] `Dependency.mode = "infra"`, `EffectiveDependency.source = "infra"`) in the shared
-// device / group dependency editor: offered only while `infra_virtualization` is ON (a stored `infra`
-// value stays visible with a note while OFF, where it resolves as no parent).
+// device / group dependency editor: offered once infrastructure is in use ([1.11 stage D]: the retired
+// `infra_virtualization` toggle reads "in use"); a stored `infra` value stays visible with a note while
+// not in use, where it resolves as no parent.
 import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 
