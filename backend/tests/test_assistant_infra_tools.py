@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from sqlalchemy import text
 
-from netmon.assistant import tools
+from netmon.assistant import tools, tools_infra
 from netmon.assistant.tools import iso
 from tests.conftest import make_device, requires_db
 from tests.test_3b_tools import ALL_ON, call, gate
@@ -98,6 +98,25 @@ async def test_gates() -> None:
         "list_cloud_resources",
         "list_cloud_changes",
     }
+
+
+async def test_agent_gate_follows_infrastructure_in_use(rt: Any, monkeypatch: Any) -> None:
+    """[1.11 stage D] no area toggle any more: the agent's gate offers the infra tools while
+    infrastructure is in use, and a network-only install exactly the 1.10 tools."""
+    from netmon.assistant import agent
+    from netmon.infra.bindings import service as svc
+
+    monkeypatch.setitem(rt.features.values, "assistant", True)
+    monkeypatch.setitem(rt.features.values, "aws_inventory", False)
+    infra = {"list_infra_objects", "get_infra_status"}
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: False)
+    g = agent.gate_info(rt, {}, "ask")
+    assert {t.name for t in tools.available(g)} & MINE == set()
+    assert tools_infra._gate_infra(g) == "feature_off:infra"  # noqa: SLF001 - get_timeline's
+    monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
+    g = agent.gate_info(rt, {}, "ask")
+    assert {t.name for t in tools.available(g)} & MINE == infra
+    assert tools_infra._gate_infra(g) is None  # noqa: SLF001
 
 
 async def test_added_to_a_vpc_this_week(rt: Any, clean: Any) -> None:

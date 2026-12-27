@@ -431,6 +431,18 @@ def _features(rt: Any) -> dict[str, bool]:
     for name in ("assistant", "ai_knowledge"):
         with contextlib.suppress(Exception):
             snap[name] = bool(f.enabled(name))
+    # [1.11 stage D] the area toggles are removed: the infra tools' gates (`get_infra_status`,
+    # `list_infra_objects`, the `infra` part of `get_timeline`) asked "an area is ON"; that is
+    # now "infrastructure in use" (in memory), so a network-only install is offered exactly the
+    # 1.10 tools and an install with infrastructure gets them (no toggle could turn them on).
+    from netmon.infra.bindings.service import infra_in_use
+    from netmon.services.features import RETIRED_FEATURES
+
+    in_use = False
+    with contextlib.suppress(Exception):
+        in_use = bool(infra_in_use(rt))
+    for name in RETIRED_FEATURES:
+        snap[name] = in_use
     return snap
 
 
