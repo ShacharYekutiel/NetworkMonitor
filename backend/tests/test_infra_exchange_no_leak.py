@@ -24,6 +24,7 @@ import pytest
 from sqlalchemy import text
 
 from netmon.infra.harness import capture as cap
+from tests import h1_cards as h1
 from tests.conftest import requires_db
 from tests.test_infra_exchange_e2e import (  # noqa: F401 - fixtures by name
     LEAK,
@@ -123,9 +124,14 @@ async def test_full_option_a_and_b_flow_leaks_nothing(
     )
     api: list[Any] = []
     for client in (admin, viewer):
+        # [1.11 stage D] H1: the list and card reads are removed (404); their answer is still
+        # built by the store (the kept PUT …/server-order answers it), read through h1_cards
+        for path in ("/api/infra/exchange", f"/api/infra/exchange/{bid}"):
+            r = await client.get(path)
+            assert r.status_code == 404, (path, r.status_code)
+            a = await h1.get(rt, path, admin=client is admin)
+            api.append([path, client is admin, a.status_code, a.text])
         for path in (
-            "/api/infra/exchange",
-            f"/api/infra/exchange/{bid}",
             f"/api/infra/exchange/{bid}/members/preview",
             f"/api/devices/{oid}/bindings",
             f"/api/devices/{sdev}/bindings",

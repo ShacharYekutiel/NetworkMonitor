@@ -7487,7 +7487,7 @@ type ExchangeCmdlets = {
   credential: boolean;                 // a psrp credential resolves for the organisation device
   privileges: PrivilegeReport;
   risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
-  serving_server: { device_id: number; name: string } | null;
+  serving_server: { device_id: number; name: string } | null;   // [1.11 stage D] only while the `mgmt_cmdlets` risk is accepted on the device's PowerShell collection sensor (was: the toggles and the opt-in); the first member in the server order not in its retry pause
   server_failures: { device_id: number; name: string; reason: string; at: string }[] };
 type ExchangeOrg = {
   binding_id: number; device_id: number; device_name: string;

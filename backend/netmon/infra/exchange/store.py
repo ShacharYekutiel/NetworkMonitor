@@ -8,9 +8,10 @@
   name), databases not on their preferred server (item 26), the option-B state); `cmdlets_out`
   (`ExchangeCmdlets`: `privileges.excess` only for admins). Never a password, a filter value, a
   command line or CLIXML (NL-3): cmdlet names only.
-- **Option B gate** (`cmdlets_allowed`): the area toggle, the cmdlets toggle, the opt-in and a
-  privilege state that does not block — all four, or no cmdlet query (architecture § IT.11.9).
-  Without the toggles or the opt-in no PSRP job at all; while `blocked`, only the shared
+- **Option B gate**: [1.11 stage D] the `mgmt_cmdlets` risk accepted on the device's PowerShell
+  collection sensor (`netmon.infra.exchange.acceptance`; it replaces the 1.10 toggles and
+  opt-in) and a privilege state that does not block, or no cmdlet query (architecture
+  § IT.11.9). Without the acceptance no PSRP job at all; while `blocked`, only the shared
   check-only job (one `Get-Command` per check interval) so the organisation can unblock.
 - **Writer hook** (`apply_result`): member notices after an `ldap` collection, the privilege
   report of a `psrp` job.
@@ -77,15 +78,6 @@ def feature_state(rt: Any) -> str:
     if f is None or not f.enabled(MGMT_FEATURE):
         return "off"
     return "on" if f.enabled(AREA_FEATURE) else "inactive"
-
-
-def cmdlets_allowed(rt: Any, row: Any, protection_on: bool) -> bool:
-    """Option B may run for this organisation: both toggles, the opt-in, and no block."""
-    if row is None or not toggles_on(rt) or not bool(row.cmdlets_opt_in):
-        return False
-    rep = {"state": row.privilege_state, "digest": row.privileges_digest,
-           "excess": row.privileges_excess or []}  # fmt: skip
-    return not pstate.blocking(rep, row.risk_accepted_digest, protection_on)
 
 
 # ------------------------------------------------------------------ texts
@@ -432,8 +424,12 @@ def cmdlets_out(
     admin: bool,
     credential: bool,
     members: Sequence[Mapping[str, Any]],
+    cmdlets_accepted: bool = False,
 ) -> dict[str, Any]:
-    """`ExchangeCmdlets` of a page row (`r` with the `o.*` columns)."""
+    """`ExchangeCmdlets` of a page row (`r` with the `o.*` columns). [1.11 stage D]
+    `cmdlets_accepted`: the `mgmt_cmdlets` risk is accepted on the device's PowerShell
+    collection sensor (`acceptance.accepted_bindings`, the collector's option-B gate; it
+    replaces the 1.10 toggles and opt-in) — only then is a server serving the cmdlets."""
     from netmon.services.serialize import iso
 
     rep = {
@@ -469,7 +465,7 @@ def cmdlets_out(
         },
         "serving_server": (
             {"device_id": serving, "name": names.get(serving, "")}
-            if serving is not None and bool(r.cmdlets_opt_in) and toggles_on(rt)
+            if serving is not None and cmdlets_accepted
             else None
         ),
         "server_failures": [
@@ -501,6 +497,7 @@ async def page(
     from netmon.infra import credentials as cr
     from netmon.infra import texts
     from netmon.infra.bindings import version as ver
+    from netmon.infra.exchange import acceptance
     from netmon.services import settings as settings_svc
 
     protection = bool(await settings_svc.get(session, "infra_mgmt_cmdlets_block_excess"))
@@ -543,6 +540,7 @@ async def page(
     cert_warning = await settings_svc.get(session, CERT_WARNING_SETTING) if values else None
     clusters = await _clusters_by_name(session)
     creds = await _psrp_credentials(session, dids)
+    accepted = await acceptance.accepted_bindings(session)  # [1.11 stage D] option B's gate
     labels = await cr.credential_labels(
         session, {st.credential_ref for st in states.values()} - {None}
     )
@@ -588,7 +586,7 @@ async def page(
                 "databases_not_preferred": not_pref,
                 "certificates_expiring": certificates_expiring(mem, values, cert_warning, sets),
                 "queues": queues_out(mem, values, sets.get((bid, CMDLET_QUEUES_SET), [])),
-                "cmdlets": cmdlets_out(r, rt, protection, admin, did in creds, mem)
+                "cmdlets": cmdlets_out(r, rt, protection, admin, did in creds, mem, bid in accepted)
                 if r.o_id is not None
                 else _empty_cmdlets(rt, did in creds),
                 "stale": not on or st is None or st.state != "ok",

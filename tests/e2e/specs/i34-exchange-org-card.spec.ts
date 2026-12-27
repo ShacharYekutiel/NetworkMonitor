@@ -459,7 +459,7 @@ test.describe('cmdlets on and collected', () => {
       const q2 = o.queues.find((q: any) => q.device_id === ex2);
       expect(q2).toBeTruthy();
       const { page, errors, answers } = await open(browser, lang, width);
-      // the link's check: not blocked (the serving server: DEFECT_SERVING_SERVER below; the card's queue /
+      // the link's check: not blocked (the serving server: the last test below; the card's queue /
       // not-preferred rows are removed, H1)
       const c = await setup(page);
       const cm = c.getByTestId('ex-cmdlets');
@@ -482,11 +482,9 @@ test.describe('cmdlets on and collected', () => {
     });
   }
 
-  // DEFECT_SERVING_SERVER (reported, 1.11 stage D QA): with the risk accepted and the cmdlets collected, the
-  // organisation names no serving server: backend exchange/store.py `cmdlets_out` still requires the 1.10 opt-in
-  // column (`cmdlets_opt_in`), which stage D no longer writes (exchange/acceptance.py), so `serving_server` is null
-  // and the link's "Check now" says no server serves the cmdlets.
-  test('the serving server is named: QA-EXSE-01, in the API and on the link (DEFECT_SERVING_SERVER)', async ({ browser }) => {
+  // DEFECT_SERVING_SERVER fixed (1.11 stage D QA): with the risk accepted and the cmdlets collected, the organisation
+  // names its serving server (it read the 1.10 opt-in column, which stage D no longer writes).
+  test('the serving server is named: QA-EXSE-01, in the API and on the link', async ({ browser }) => {
     expect((await org()).cmdlets.serving_server).toEqual({ device_id: lab!.members['QA-EXSE-01'], name: 'QA-EXSE-01' });
     const { page, errors } = await open(browser, 'en', 1280);
     const cm = (await setup(page)).getByTestId('ex-cmdlets');
