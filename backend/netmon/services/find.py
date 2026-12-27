@@ -7,7 +7,8 @@ Windows server mark with `infra_servers`, AWS with `aws_inventory`. The search i
 any of those features is ON; with all of them OFF the endpoint answers `409 feature_disabled` and
 the Find page is exactly as before (MAC / IP over the port tables only).
 
-An IP is matched exactly (devices.host, a VM's guest addresses, an ESXi host's management address,
+An IP is matched exactly (devices.host or, for a device monitored by name, the address its ping
+check last resolved the name to [1.10], a VM's guest addresses, an ESXi host's management address,
 the AWS IP index); anything else is a case-insensitive substring of a name (device name / host,
 object name, AWS Name tag / resource id). Each part returns at most `limit` rows (the request's,
 at most the `infra_view_max_rows` setting) and says when it was cut.
@@ -41,12 +42,25 @@ def parse(q: str) -> tuple[str | None, str]:
         return None, s
 
 
+# [1.10 NET-251] a device monitored by NAME is found by the address its ping check last resolved
+# the name to (the ping sensor's `state`, netmon.poller.checks.ping.resolved_state: no lookup of
+# its own); only while that name is still the device's host
+RESOLVED = (
+    "EXISTS (SELECT 1 FROM sensors rs WHERE rs.device_id = d.id AND rs.type = 'ping' "
+    "AND rs.state->>'resolved_address' = :ip AND rs.state->>'resolved_from' = d.host)"
+)
+
+
 def _like(value: str) -> str:
     return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 async def _devices(session: Any, ip: str | None, q: str, limit: int, servers: bool) -> list[Any]:
-    where = "d.host = :ip" if ip else "(d.name ILIKE :q ESCAPE '\\' OR d.host ILIKE :q ESCAPE '\\')"
+    where = (
+        f"(d.host = :ip OR {RESOLVED})"
+        if ip
+        else "(d.name ILIKE :q ESCAPE '\\' OR d.host ILIKE :q ESCAPE '\\')"
+    )
     win = (
         "EXISTS (SELECT 1 FROM infra_winrm_hosts w WHERE w.device_id = d.id)"
         if servers
