@@ -835,7 +835,12 @@
     "flowlog_no_data": "No flow-log data was found.",
     "cwl_slice_too_large": "A CloudWatch Logs time slice has too many pages even at 10 seconds.",
     "aws_throttled": "AWS throttled the request; it is retried later.",
-    "check_not_saved": "The check ran, but its result could not be saved because the sensor is locked by another database change. Try again shortly."
+    "check_not_saved": "The check ran, but its result could not be saved because the sensor is locked by another database change. Try again shortly.",
+    "rule_exists": "This link already has a rule of this kind.",
+    "sync_off": "The rule is off. Turn it on to run it.",
+    "nothing_to_discover": "The template has nothing of this kind to discover.",
+    "keep_days_not_available": "Removing gone objects after a number of days is not available in this version: they are kept forever.",
+    "no_preview": "A preview is not available for this rule."
   },
   "sensorType": {
     "ping": "Ping",
@@ -8210,6 +8215,136 @@
       "monitored": "Monitored",
       "missing": "not found at the last check",
       "monitoredToast": "{{name}} is now monitored"
+    },
+    "disc": {
+      "title": "Discovery rules",
+      "kind": {
+        "snmp_table": "Table rows",
+        "snmp_interfaces": "Interfaces",
+        "instance_set": "Object list"
+      },
+      "on": "On",
+      "off": "Off",
+      "everyCollection": "Checked at every collection",
+      "capped": "Limit reached",
+      "legacy": {
+        "template_sync": "From \"Keep templates in sync\"",
+        "instance_set": "From the template's object list"
+      },
+      "switchOn": "Keep in sync",
+      "switchAutoAdd": "Add sensors for new objects",
+      "run": "Run now",
+      "objects": "Objects",
+      "counts": "{{present}} present · {{gone}} gone · {{monitored}} monitored · {{ignored}} ignored",
+      "lastSync": "Last check {{when}}",
+      "neverSynced": "Not checked yet",
+      "turnedOff": "Discovery rule turned off. Nothing was removed.",
+      "saved": "Discovery rule saved",
+      "added": "Discovery rule added. It is off until you turn it on.",
+      "add": "Add rule: {{name}}",
+      "hidden_one": "{{count}} discovery rule is hidden while its area is off.",
+      "hidden_other": "{{count}} discovery rules are hidden while their area is off.",
+      "close": "Close",
+      "cancel": "Cancel",
+      "save": "Save",
+      "result": {
+        "queued": "Queued: the list is checked at its next collection.",
+        "noAnswer": "The device did not answer. Nothing was added, paused or resumed.",
+        "error": "The check failed ({{error}}). Nothing was changed.",
+        "baseline_one": "Baseline: {{count}} object recorded, nothing added.",
+        "baseline_other": "Baseline: {{count}} objects recorded, nothing added.",
+        "summary": "{{added}} added · {{missing}} no longer present (paused) · {{back}} present again",
+        "capped_one": "{{count}} waits for room under the limit",
+        "capped_other": "{{count}} wait for room under the limit"
+      },
+      "preview": {
+        "button": "Preview",
+        "baseline": "The next check is the baseline: every interface found now is recorded and none is added.",
+        "present_one": "{{count}} object found on the device now.",
+        "present_other": "{{count}} objects found on the device now.",
+        "willAdd_one": "{{count}} sensor would be added:",
+        "willAdd_other": "{{count}} sensors would be added:",
+        "nothingNew": "No sensor would be added.",
+        "willPause_one": "{{count}} sensor would be paused (no longer present):",
+        "willPause_other": "{{count}} sensors would be paused (no longer present):",
+        "back_one": "{{count}} sensor would be resumed (present again).",
+        "back_other": "{{count}} sensors would be resumed (present again).",
+        "partial": "Part of the device did not answer: those rows are left as they are."
+      },
+      "turnOn": {
+        "title": "Turn on {{name}}",
+        "intro": "Turning the rule on runs its first check now. Objects no longer found are paused and kept, never deleted.",
+        "baseline": "The first check of interfaces is a baseline: it records the interfaces present now and adds nothing. Later checks add sensors for interfaces seen for the first time.",
+        "confirm": "Turn on and check now",
+        "done": "The rule is on.",
+        "baselineDone_one": "Baseline recorded: {{count}} interface, nothing added.",
+        "baselineDone_other": "Baseline recorded: {{count}} interfaces, nothing added."
+      },
+      "dialogTitle": "{{name}} · {{template}}",
+      "field": {
+        "max_objects": "Objects with sensors, at most",
+        "missing_policy": "When an object is no longer found",
+        "missing_days": "Days before pausing",
+        "sync_interval_s": "Check every (seconds)",
+        "intervalDefault": "The keep-in-sync interval setting",
+        "keep_days": "Objects no longer found",
+        "rules": "Which objects"
+      },
+      "keepForever": "Kept forever",
+      "rulesTemplate": "The template's rules",
+      "rulesOwn": "Own rules for this device",
+      "policy": {
+        "pause": "Pause the sensor and keep it",
+        "alert": "Alert",
+        "warning": "Warning",
+        "pause_after_days": "Pause after a number of days"
+      },
+      "state": {
+        "label": "Show",
+        "all": "All",
+        "present": "Present",
+        "gone": "Gone"
+      },
+      "search": "Search by name or key",
+      "noObjects": "No objects.",
+      "more": "Show more",
+      "col": {
+        "object": "Object",
+        "state": "State",
+        "firstSeen": "First seen",
+        "lastSeen": "Last seen",
+        "missingSince": "Missing since",
+        "sensor": "Sensor",
+        "monitor": "Monitor"
+      },
+      "monitor": {
+        "auto": "By the rule",
+        "on": "Monitor",
+        "off": "Do not monitor",
+        "ignored": "Ignore"
+      },
+      "sensorLink": "Open sensor",
+      "sensorOff": "paused",
+      "noSensor": "No sensor",
+      "setting": {
+        "title": "Discovery limits",
+        "intro": "The settings that bound every discovery rule. Read-only here.",
+        "name": {
+          "template_sync_interval_min": "Keep-in-sync interval (minutes)",
+          "template_sync_max_new": "New sensors per sync, at most",
+          "template_sync_event_min": "Sensors changed before an event is written",
+          "snmp_template_table_max_rows": "Rows read per table, at most",
+          "infra_set_max_instances": "Objects per list, at most",
+          "infra_instance_event_threshold": "Objects changed before an event is written",
+          "infra_query_max_rows": "Rows read per query, at most",
+          "infra_inventory_removed_retention_days": "Days a removed object stays in the inventory"
+        },
+        "default": "default {{value}}",
+        "range": "{{min}}–{{max}}",
+        "appliesTo": "Applies to: {{kinds}}",
+        "editFeatures": "Edit in Settings › Features",
+        "editApi": "No settings screen yet: set with the settings API"
+      }
     }
   }
 }

@@ -479,5 +479,15 @@
     "public": "A source is public unless it is private (RFC 1918, CGNAT, IPv6 unique-local), link-local, loopback, multicast or unspecified, or inside the named CIDR blocks of Settings › AWS › VPC Flow Logs. Traffic through a load balancer may show the balancer's address instead of the client.",
     "sensitive": "Rows on the sensitive ports of the setting (remote access, file sharing, databases) come first, marked with a sign and the word. Then the rows with the most public sources, then the most bytes.",
     "search": "Open in search puts the row's exact filter in the search bar with the same range, so the records table shows exactly the records counted here. Save filter keeps it in your saved filters."
+  },
+  "discovery": {
+    "on": "On: the rule checks the device on a schedule and adds sensors for new objects. Objects no longer found are paused and kept.",
+    "autoAdd": "On: new objects of this list get their sensor automatically. Off: they are listed and you choose.",
+    "add": "Adds the rule, turned off. Nothing is read from the device until you turn it on.",
+    "maxObjects": "The most objects of this list that get a sensor. The rest wait for room.",
+    "missingPolicy": "What happens to the sensor of an object the device no longer reports. Its history is kept.",
+    "missingDays": "With \"Pause after a number of days\": how long an object may be missing before its sensor is paused.",
+    "interval": "How often the rule checks the device. Empty: the keep-in-sync interval setting.",
+    "keepDays": "Gone objects and their sensors are kept until you remove them. Automatic removal is not available in this version."
   }
 }

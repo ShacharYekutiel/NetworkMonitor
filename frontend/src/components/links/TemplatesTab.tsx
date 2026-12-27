@@ -3,6 +3,8 @@
 // and which fields / found by discovery), Unlink with a preview, and (admin) the one "Link a template"
 // entry point. A service (schema-2) link also shows its 1.10 binding controls (version, health,
 // parameters, pause), read from `GET /api/devices/{id}/bindings`.
+// [1.11 stage C] Each link also lists its discovery rules (api.md § [1.11 stage C] Discovery rules),
+// read only while the device has links; a link without rules shows nothing new.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +20,11 @@ import { ApplyTemplateModal } from '../Templates';
 import { Button, Chip, Empty, ErrorBox, Loading, TAG, TAG_TONE, cx } from '../ui';
 import { DeviceKindLine } from './DeviceKindLine';
 import { linkName, UnlinkDialog } from './UnlinkDialog';
+import { HiddenRulesNote, LinkRules, useDeviceRules } from './DiscoveryRules';
+import { DiscoverySettings } from './DiscoverySettings';
+import { RuleErrorBox } from './DiscoveryParts';
+import { isApiError } from '../../api/client';
+import type { DeviceRules } from '../../api/discoveryRules';
 
 export function useTemplateLinks(deviceId: number, enabled = true) {
   return useQuery({
@@ -67,11 +74,13 @@ function LinkCard({
   deviceId,
   binding,
   onUnlink,
+  rules,
 }: {
   link: TemplateLink;
   deviceId: number;
   binding: Parameters<typeof BindingControls>[0]['x'] | undefined;
   onUnlink?: () => void;
+  rules?: DeviceRules;
 }) {
   const { t, i18n } = useTranslation();
   const newer =
@@ -130,6 +139,7 @@ function LinkCard({
           <BindingControls x={binding} deviceId={deviceId} />
         </div>
       )}
+      <LinkRules linkId={link.link_id} data={rules} deviceId={deviceId} />
       {link.sensors.length === 0 ? (
         <p className="m-0 text-[13px] text-ink-muted">{t('links.tab.noSensors')}</p>
       ) : (
@@ -175,6 +185,8 @@ export function TemplatesTab({ device }: { device: Device }) {
   const bindings = useBindings(device.id, hasService);
   const bindingOf = (l: TemplateLink) =>
     hasService && l.schema === 2 ? bindings.data?.items.find((b) => b.id === l.link_id) : undefined;
+  const rulesQ = useDeviceRules(device.id, items.length > 0);
+  const rules = rulesQ.data;
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState<TemplateLink | null>(null);
   return (
@@ -205,6 +217,7 @@ export function TemplatesTab({ device }: { device: Device }) {
                 deviceId={device.id}
                 binding={bindingOf(l)}
                 onUnlink={isAdmin ? () => setUnlinking(l) : undefined}
+                rules={rules}
               />
             ))}
           </ul>
@@ -213,6 +226,11 @@ export function TemplatesTab({ device }: { device: Device }) {
               {t('links.tab.standalone', { count: q.data.standalone_sensors })}
             </p>
           )}
+          {rules && <HiddenRulesNote count={rules.hidden_rules} />}
+          {!(isApiError(rulesQ.error) && rulesQ.error.status === 404) && (
+            <RuleErrorBox error={rulesQ.error} />
+          )}
+          {isAdmin && rules && rules.rules.length > 0 && <DiscoverySettings />}
         </>
       )}
       {isAdmin && (
