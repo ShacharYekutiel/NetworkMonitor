@@ -529,14 +529,20 @@ describe('[infra-S2] S2-F1 connection test', () => {
 });
 
 describe('[infra-S2] S2-F1 profile kind and node section', () => {
-  it('OFF: the kind is not offered (virtualization ON does not offer it either)', async () => {
+  it('[1.11 stage D] not in use: the kind is not offered; in use (any area): offered', async () => {
+    mockFetch(routes({}));
+    const v = wrap(<ProfileForm open onClose={() => undefined} />);
+    const kinds = await screen.findByTestId('profile-kind');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(kinds).queryByRole('radio', { name: 'Storage API' })).toBeNull();
+    v.unmount();
+    vi.unstubAllGlobals();
     mockFetch(routes({ infra_virtualization: true }));
     wrap(<ProfileForm open onClose={() => undefined} />);
-    const kinds = await screen.findByTestId('profile-kind');
+    const k2 = await screen.findByTestId('profile-kind');
     await waitFor(() =>
-      expect(within(kinds).getByRole('radio', { name: 'vSphere' })).toBeInTheDocument(),
+      expect(within(k2).getByRole('radio', { name: 'Storage API' })).toBeInTheDocument(),
     );
-    expect(within(kinds).queryByRole('radio', { name: 'Storage API' })).toBeNull();
   });
 
   it('ON: a new storage_api profile; the request carries auth basic and the typed password', async () => {
@@ -616,9 +622,11 @@ describe('[infra-S2] S2-F1 profile kind and node section', () => {
   });
 
   it('device form: OFF no storage section; ON manual credentials PUT after the PATCH', async () => {
-    let calls = mockFetch(routes({ infra_applications: true }));
+    // [1.11 stage D] "OFF" = infrastructure not in use
+    let calls = mockFetch(routes({}));
     const { unmount } = wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
-    await screen.findByTestId('http-api-section');
+    await screen.findByRole('button', { name: 'Save' });
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('storage-section')).toBeNull();
     expect(calls.some((c) => c.url.includes('storage'))).toBe(false);
     unmount();

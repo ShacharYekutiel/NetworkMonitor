@@ -25,6 +25,7 @@ import { DiscoverySettings } from './DiscoverySettings';
 import { RuleErrorBox } from './DiscoveryParts';
 import { isApiError } from '../../api/client';
 import type { DeviceRules } from '../../api/discoveryRules';
+import { AppLinkSetup } from './AppLinkSetup';
 
 export function useTemplateLinks(deviceId: number, enabled = true) {
   return useQuery({
@@ -72,12 +73,14 @@ function FromTemplateBadge({ s }: { s: LinkSensor }) {
 function LinkCard({
   link,
   deviceId,
+  deviceName,
   binding,
   onUnlink,
   rules,
 }: {
   link: TemplateLink;
   deviceId: number;
+  deviceName: string;
   binding: Parameters<typeof BindingControls>[0]['x'] | undefined;
   onUnlink?: () => void;
   rules?: DeviceRules;
@@ -139,6 +142,8 @@ function LinkCard({
           <BindingControls x={binding} deviceId={deviceId} />
         </div>
       )}
+      {/* [1.11 stage D] H1: the SQL Server / Exchange / SharePoint setup actions of the removed cards */}
+      <AppLinkSetup link={link} deviceId={deviceId} deviceName={deviceName} />
       <LinkRules linkId={link.link_id} data={rules} deviceId={deviceId} />
       {link.sensors.length === 0 ? (
         <p className="m-0 text-[13px] text-ink-muted">{t('links.tab.noSensors')}</p>
@@ -215,6 +220,7 @@ export function TemplatesTab({ device }: { device: Device }) {
                 key={l.link_id}
                 link={l}
                 deviceId={device.id}
+                deviceName={device.name}
                 binding={bindingOf(l)}
                 onUnlink={isAdmin ? () => setUnlinking(l) : undefined}
                 rules={rules}

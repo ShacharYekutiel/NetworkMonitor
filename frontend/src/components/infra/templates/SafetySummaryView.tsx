@@ -2,7 +2,7 @@
 // shown on the template card and in the import dialog before anything is saved: the query kinds with
 // their safety class (R1 / R2 / X), the hosts it contacts (only the bound device), what it reads,
 // shipped commands used by reference, user SQL, the features it needs and the warnings.
-import type { SafetyClass, SafetySummary } from '../../../api/infra';
+import { isRetiredInfraFeature, type SafetyClass, type SafetySummary } from '../../../api/infra';
 import { useInfraT } from '../../../i18n/infra';
 import { cx, TAG, TAG_TONE } from '../../ui';
 
@@ -15,7 +15,11 @@ const CLASS_TONE: Record<SafetyClass, string> = {
 export function SafetyClassBadge({ cls }: { cls: SafetyClass }) {
   const ti = useInfraT();
   return (
-    <span data-testid="safety-class" data-class={cls} className={cx(TAG, CLASS_TONE[cls] ?? TAG_TONE.neutral)}>
+    <span
+      data-testid="safety-class"
+      data-class={cls}
+      className={cx(TAG, CLASS_TONE[cls] ?? TAG_TONE.neutral)}
+    >
       {ti(`f0.tpl.safety.class.${cls}`)}
     </span>
   );
@@ -32,13 +36,21 @@ export function SafetySummaryView({ s }: { s: SafetySummary }) {
         </p>
       )}
       <section>
-        <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.safety.kinds')}</h4>
+        <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">
+          {ti('f0.tpl.safety.kinds')}
+        </h4>
         <ul className="m-0 grid list-none gap-1 p-0">
           {s.kinds.map((k) => (
-            <li key={k.kind} className="flex flex-wrap items-center gap-2" data-testid="safety-kind">
+            <li
+              key={k.kind}
+              className="flex flex-wrap items-center gap-2"
+              data-testid="safety-kind"
+            >
               <code dir="ltr">{k.kind}</code>
               <SafetyClassBadge cls={k.safety_class} />
-              <span className="text-ink-muted">{ti('f0.tpl.safety.queries', { count: k.queries })}</span>
+              <span className="text-ink-muted">
+                {ti('f0.tpl.safety.queries', { count: k.queries })}
+              </span>
             </li>
           ))}
         </ul>
@@ -48,7 +60,9 @@ export function SafetySummaryView({ s }: { s: SafetySummary }) {
       </p>
       {s.reads.length > 0 && (
         <section>
-          <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.safety.reads')}</h4>
+          <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">
+            {ti('f0.tpl.safety.reads')}
+          </h4>
           <ul className="m-0 grid list-none gap-1 p-0">
             {s.reads.map((r, i) => (
               <li key={i} className="min-w-0 break-words" data-testid="safety-read">
@@ -74,14 +88,21 @@ export function SafetySummaryView({ s }: { s: SafetySummary }) {
           {ti('f0.tpl.safety.userSql', { count: s.user_sql })}
         </p>
       )}
-      {s.features_required.length > 0 && (
+      {/* [1.11 stage D] the removed area switches are not "needed" any more */}
+      {s.features_required.some((f) => !isRetiredInfraFeature(f)) && (
         <p className="m-0">
-          {ti('f0.tpl.safety.features')}: {s.features_required.map(feature).join(', ')}
+          {ti('f0.tpl.safety.features')}:{' '}
+          {s.features_required
+            .filter((f) => !isRetiredInfraFeature(f))
+            .map(feature)
+            .join(', ')}
         </p>
       )}
       {s.warnings.length > 0 && (
         <section data-testid="safety-warnings">
-          <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.safety.warnings')}</h4>
+          <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">
+            {ti('f0.tpl.safety.warnings')}
+          </h4>
           <ul className="m-0 ps-5">
             {s.warnings.map((w, i) => (
               <li key={i}>

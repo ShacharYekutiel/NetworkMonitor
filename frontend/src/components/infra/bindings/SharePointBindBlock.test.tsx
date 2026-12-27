@@ -72,7 +72,9 @@ const spPreview = (extra: Partial<SharePointPreview> = {}): SharePointPreview =>
     support: null,
   },
   sql_instances: [{ binding_id: 61, label: 'SQL1 / SQL Server (MSSQLSERVER)', content_dbs: 2 }],
-  web_apps: [{ id: 'intranet_example_test', host: 'intranet.example.test', checks: 4, member_checks: 2 }],
+  web_apps: [
+    { id: 'intranet_example_test', host: 'intranet.example.test', checks: 4, member_checks: 2 },
+  ],
   counts: {},
   ...extra,
 });
@@ -109,7 +111,14 @@ const FARM_TEMPLATE = {
         { key: 'id', type: 'string', label: 'Id', required: true },
         { key: 'host', type: 'string', label: 'Host', required: true, max_len: 253 },
         { key: 'path', type: 'string', label: 'Path', default: '/' },
-        { key: 'scheme', type: 'enum', label: 'Scheme', values: ['https', 'http'], default: 'https', required: true },
+        {
+          key: 'scheme',
+          type: 'enum',
+          label: 'Scheme',
+          values: ['https', 'http'],
+          default: 'https',
+          required: true,
+        },
         { key: 'port', type: 'integer', label: 'Port', min: 1, max: 65535 },
         { key: 'via_farm', type: 'boolean', label: 'Through the farm address', default: true },
         { key: 'via_members', type: 'boolean', label: 'On each member', default: true },
@@ -158,15 +167,24 @@ const dbRow = (label: string, i: number) => ({
   since: null,
 });
 
-type Over = (m: string, url: string, body: unknown) => { status: number; body?: unknown } | undefined;
+type Over = (
+  m: string,
+  url: string,
+  body: unknown,
+) => { status: number; body?: unknown } | undefined;
 function routes(
   over: Over,
-  { lang = 'en', on = true, settings = {} }: { lang?: 'en' | 'he'; on?: boolean; settings?: object } = {},
+  {
+    lang = 'en',
+    on = true,
+    settings = {},
+  }: { lang?: 'en' | 'he'; on?: boolean; settings?: object } = {},
 ) {
   return (m: string, url: string, body: unknown) => {
     const o = over(m, url, body);
     if (o) return o;
-    if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
+    if (url.startsWith('/api/setup/status'))
+      return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
       return { status: 200, body: { user: { ...adminUser, language: lang } } };
     if (url.startsWith('/api/settings/public'))
@@ -174,19 +192,37 @@ function routes(
         status: 200,
         body: { default_language: lang, features: { infra_applications: on, infra_servers: on } },
       };
-    if (url === '/api/settings') return { status: 200, body: { infra_param_list_max_items: 64, ...settings } };
+    if (url === '/api/settings')
+      return { status: 200, body: { infra_param_list_max_items: 64, ...settings } };
     if (url === '/api/devices/8' && m === 'GET')
       return { status: 200, body: { id: 8, group_id: 4, name: 'spfarm' } };
-    if (url.startsWith('/api/devices/8/bindings') && m === 'GET') return { status: 200, body: { items: [] } };
-    if (url === '/api/device-templates/sharepoint_farm') return { status: 200, body: FARM_TEMPLATE };
+    if (url.startsWith('/api/devices/8/bindings') && m === 'GET')
+      return { status: 200, body: { items: [] } };
+    if (url === '/api/device-templates/sharepoint_farm')
+      return { status: 200, body: FARM_TEMPLATE };
     if (url.startsWith('/api/device-templates'))
       return {
         status: 200,
         body: {
           items: [
-            { id: 'sharepoint_farm', name: 'SharePoint farm', schema: 2, requires: { feature: 'infra_applications' } },
-            { id: 'sharepoint_server', name: 'SharePoint server', schema: 2, requires: { feature: 'infra_applications' } },
-            { id: 'mssql_instance', name: 'SQL Server', schema: 2, requires: { feature: 'infra_applications' } },
+            {
+              id: 'sharepoint_farm',
+              name: 'SharePoint farm',
+              schema: 2,
+              requires: { feature: 'infra_applications' },
+            },
+            {
+              id: 'sharepoint_server',
+              name: 'SharePoint server',
+              schema: 2,
+              requires: { feature: 'infra_applications' },
+            },
+            {
+              id: 'mssql_instance',
+              name: 'SQL Server',
+              schema: 2,
+              requires: { feature: 'infra_applications' },
+            },
           ],
         },
       };
@@ -194,7 +230,14 @@ function routes(
       return {
         status: 200,
         body: {
-          items: [{ ...MSSQL_BINDING, id: 51, device: { id: 21, name: 'SP-APP1', host: 'h' }, template_id: 'sharepoint_server' }],
+          items: [
+            {
+              ...MSSQL_BINDING,
+              id: 51,
+              device: { id: 21, name: 'SP-APP1', host: 'h' },
+              template_id: 'sharepoint_server',
+            },
+          ],
           total: 1,
           next_cursor: null,
         },
@@ -210,7 +253,10 @@ function routes(
           next_cursor: null,
         },
       };
-    if (url.startsWith('/api/bindings?template=mssql_instance') || url.startsWith('/api/bindings?ids=61'))
+    if (
+      url.startsWith('/api/bindings?template=mssql_instance') ||
+      url.startsWith('/api/bindings?ids=61')
+    )
       return { status: 200, body: { items: [MSSQL_BINDING], total: 1, next_cursor: null } };
     if (url.startsWith('/api/bindings/61/views/databases'))
       return {
@@ -226,9 +272,13 @@ function routes(
   };
 }
 const isDry = (c: Call) =>
-  c.method === 'POST' && c.url === '/api/devices/8/bindings' && (c.body as { dry_run: boolean }).dry_run;
+  c.method === 'POST' &&
+  c.url === '/api/devices/8/bindings' &&
+  (c.body as { dry_run: boolean }).dry_run;
 const isApply = (c: Call) =>
-  c.method === 'POST' && c.url === '/api/devices/8/bindings' && !(c.body as { dry_run: boolean }).dry_run;
+  c.method === 'POST' &&
+  c.url === '/api/devices/8/bindings' &&
+  !(c.body as { dry_run: boolean }).dry_run;
 const MEMBERS = '/api/infra/sharepoint/77/members';
 
 function flow(
@@ -242,7 +292,8 @@ function flow(
       if (m === 'POST' && url === MEMBERS)
         return { status: 200, body: { linked: 1, created: 1, bound: 3, skipped: 1 } };
       if (m !== 'POST' || url !== '/api/devices/8/bindings') return undefined;
-      if ((body as { dry_run: boolean }).dry_run) return previews[Math.min(d++, previews.length - 1)];
+      if ((body as { dry_run: boolean }).dry_run)
+        return previews[Math.min(d++, previews.length - 1)];
       return apply;
     }, opts),
   );
@@ -325,8 +376,16 @@ describe('[infra-S7] S7-F1 pure', () => {
       path: '/',
     });
     // no scheme → https; the scheme's own port is left empty
-    expect(parseWebAppUrl('my.example.test:443/x')).toMatchObject({ ok: true, scheme: 'https', port: '', path: '/x' });
-    expect(parseWebAppUrl('https://user:pw@intranet.example.test/')).toEqual({ ok: false, error: 'userinfo' });
+    expect(parseWebAppUrl('my.example.test:443/x')).toMatchObject({
+      ok: true,
+      scheme: 'https',
+      port: '',
+      path: '/x',
+    });
+    expect(parseWebAppUrl('https://user:pw@intranet.example.test/')).toEqual({
+      ok: false,
+      error: 'userinfo',
+    });
     expect(parseWebAppUrl('ftp://intranet.example.test/')).toEqual({ ok: false, error: 'scheme' });
     expect(parseWebAppUrl('https://10.1.2.3/')).toEqual({ ok: false, error: 'ip' });
     expect(parseWebAppUrl('https://[::1]/')).toEqual({ ok: false, error: 'ip' });
@@ -338,10 +397,16 @@ describe('[infra-S7] S7-F1 pure', () => {
 
   it('row checks: the host as a vhost; the red bound in effect not below the yellow one (0 = the setting)', () => {
     const s = { warning: 2000, down: 10000 };
-    expect(webAppRowErrors({ host: 'a.example.test', warning_ms: '0', down_ms: '' }, s)).toEqual({});
-    expect(webAppRowErrors({ host: '10.0.0.1', warning_ms: '0', down_ms: '0' }, s)).toEqual({ host: 's7.web.err.ip' });
+    expect(webAppRowErrors({ host: 'a.example.test', warning_ms: '0', down_ms: '' }, s)).toEqual(
+      {},
+    );
+    expect(webAppRowErrors({ host: '10.0.0.1', warning_ms: '0', down_ms: '0' }, s)).toEqual({
+      host: 's7.web.err.ip',
+    });
     // own yellow 12 000 above the setting's red 10 000
-    expect(webAppRowErrors({ host: 'a.example.test', warning_ms: '12000', down_ms: '0' }, s)).toEqual({
+    expect(
+      webAppRowErrors({ host: 'a.example.test', warning_ms: '12000', down_ms: '0' }, s),
+    ).toEqual({
       down_ms: 's7.web.err.downBelowWarning',
     });
   });
@@ -356,7 +421,12 @@ describe('[infra-S7] S7-F1 pure', () => {
     const init = initialSharePointMembers(rows);
     // the proposal as is: the unmatched typed name is skipped (nothing created)
     expect(sharePointMembersBody(rows, init, 4)).toEqual([
-      { server: 'SP-APP1', action: 'link', device_id: 21, bind: ['windows_server', 'sharepoint_server'] },
+      {
+        server: 'SP-APP1',
+        action: 'link',
+        device_id: 21,
+        bind: ['windows_server', 'sharepoint_server'],
+      },
       { server: 'sp-app3.example.test', action: 'skip', bind: [] },
       { server: 'SP-WFE2', action: 'skip', bind: [] },
     ]);
@@ -376,11 +446,15 @@ describe('[infra-S7] S7-F1 pure', () => {
       group_id: 4,
       bind: ['windows_server', 'sharepoint_server'],
     });
-    expect(addNames(['a.example.test'], 'B.example.test, 10.0.0.1 a.example.test bad_name')).toEqual({
+    expect(
+      addNames(['a.example.test'], 'B.example.test, 10.0.0.1 a.example.test bad_name'),
+    ).toEqual({
       names: ['a.example.test', 'b.example.test'],
       bad: ['10.0.0.1', 'bad_name'],
     });
-    expect(addNames([], Array.from({ length: 60 }, (_, i) => `s${i}.example.test`).join(' ')).names).toHaveLength(50);
+    expect(
+      addNames([], Array.from({ length: 60 }, (_, i) => `s${i}.example.test`).join(' ')).names,
+    ).toHaveLength(50);
   });
 
   it('the content pattern in the browser: (?i) becomes the i flag; what JS cannot follow is null', () => {
@@ -411,7 +485,11 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
       target: { value: 'sp-app3.example.test 10.0.0.9' },
     });
     fireEvent.click(within(dlg).getByTestId('sp-name-add'));
-    expect(within(dlg).getAllByTestId('sp-name').map((n) => n.textContent)).toEqual(['sp-app3.example.test×']);
+    expect(
+      within(dlg)
+        .getAllByTestId('sp-name')
+        .map((n) => n.textContent),
+    ).toEqual(['sp-app3.example.test×']);
     expect(within(dlg).getByTestId('sp-name-bad')).toHaveTextContent('10.0.0.9');
     expect(within(dlg).getByTestId('sp-name-limit')).toHaveTextContent('1 of at most 50');
     // a web application from a pasted URL
@@ -419,14 +497,18 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(field(item, 'host').value).toBe('intranet.example.test');
     expect(field(item, 'port').value).toBe('8443');
     expect(field(item, 'path').value).toBe('/sites/hr');
-    expect((within(item).getByTestId('olist-field-scheme') as HTMLSelectElement).value).toBe('https');
+    expect((within(item).getByTestId('olist-field-scheme') as HTMLSelectElement).value).toBe(
+      'https',
+    );
     expect(field(item, 'id').value).toBe('intranet_example_test');
     // the SQL instance from the S5 binding picker, with the live count of the content pattern
     const picker = (await within(dlg).findByTestId('blist-picker')) as HTMLSelectElement;
     await waitFor(() => expect(picker.options.length).toBe(2));
     fireEvent.change(picker, { target: { value: '61' } });
     await waitFor(() =>
-      expect(within(dlg).getByTestId('blist-item')).toHaveTextContent('SQL1 / SQL Server (MSSQLSERVER)'),
+      expect(within(dlg).getByTestId('blist-item')).toHaveTextContent(
+        'SQL1 / SQL Server (MSSQLSERVER)',
+      ),
     );
     const live = await within(dlg).findByTestId('sp-cdb-live');
     await waitFor(() => expect(live).toHaveAttribute('data-count', '2'));
@@ -465,8 +547,12 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
       sharepoint: { seed_device_id: 21, add_by_name: ['sp-app3.example.test'] },
       dry_run: true,
     });
-    expect(within(blk).getByTestId('sp-bind-farm-id')).toHaveTextContent('6f1c2a10-1111-4222-8333-944455556666');
-    expect(within(blk).getByTestId('sp-bind-version')).toHaveTextContent('SharePoint Server Subscription Edition');
+    expect(within(blk).getByTestId('sp-bind-farm-id')).toHaveTextContent(
+      '6f1c2a10-1111-4222-8333-944455556666',
+    );
+    expect(within(blk).getByTestId('sp-bind-version')).toHaveTextContent(
+      'SharePoint Server Subscription Edition',
+    );
     expect(within(blk).getByTestId('version-badge')).toHaveAttribute('data-status', 'supported');
     // the typed name matches no device: proposed skip, and the row says so
     expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('Link 1 · create 0 · skip 2');
@@ -485,16 +571,22 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(within(blk).getByTestId('sp-bind-webapp')).toHaveTextContent(
       'intranet.example.test4 requests per pass · 2 on member servers',
     );
-    expect(within(blk).getByTestId('sp-bind-sql-row')).toHaveTextContent('2 content databases (pattern applied)');
+    expect(within(blk).getByTestId('sp-bind-sql-row')).toHaveTextContent(
+      '2 content databases (pattern applied)',
+    );
     const cap = within(blk).getByTestId('sp-bind-member-cap');
     expect(cap).toHaveAttribute('data-over', 'false');
-    expect(cap).toHaveTextContent('4 requests per pass in all, 2 of them to member servers; at most 400');
+    expect(cap).toHaveTextContent(
+      '4 requests per pass in all, 2 of them to member servers; at most 400',
+    );
     expect(within(cap).getByTestId('sp-bind-member-cap-setting')).toHaveAttribute(
       'href',
       '/settings?tab=features#infra-limit-infra_each_member_requests_max',
     );
     // the new server monitored for Windows only
-    fireEvent.click(within(rows[1]).getByLabelText('Monitor SharePoint (SharePoint server template)'));
+    fireEvent.click(
+      within(rows[1]).getByLabelText('Monitor SharePoint (SharePoint server template)'),
+    );
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await waitFor(() => expect(calls.some((c) => c.url === MEMBERS)).toBe(true));
     expect((calls.find(isApply)!.body as { sharepoint: unknown }).sharepoint).toEqual({
@@ -503,7 +595,12 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     });
     expect(calls.find((c) => c.url === MEMBERS)!.body).toEqual({
       items: [
-        { server: 'SP-APP1', action: 'link', device_id: 21, bind: ['windows_server', 'sharepoint_server'] },
+        {
+          server: 'SP-APP1',
+          action: 'link',
+          device_id: 21,
+          bind: ['windows_server', 'sharepoint_server'],
+        },
         { server: 'sp-app3.example.test', action: 'create', group_id: 4, bind: ['windows_server'] },
         { server: 'SP-WFE2', action: 'skip', bind: [] },
       ],
@@ -571,13 +668,18 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
       clipboardData: { getData: () => 'http://hr.example.test/' },
     });
     expect(field(item, 'host').value).toBe('hr.example.test');
-    expect((within(item).getByTestId('olist-field-scheme') as HTMLSelectElement).value).toBe('http');
+    expect((within(item).getByTestId('olist-field-scheme') as HTMLSelectElement).value).toBe(
+      'http',
+    );
     expect(within(item).getByTestId('sp-web-cert-http')).toHaveTextContent('only for https');
   });
 
   it('"0 = the setting": the per-URL bounds name their setting and say the value in effect', async () => {
     flow([ok(spPreview())], undefined, {
-      settings: { infra_sharepoint_web_app_warning_ms: 1500, infra_sharepoint_web_app_down_ms: 9000 },
+      settings: {
+        infra_sharepoint_web_app_warning_ms: 1500,
+        infra_sharepoint_web_app_down_ms: 9000,
+      },
     });
     render();
     const dlg = await openFarm();
@@ -594,7 +696,9 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(d).toHaveTextContent('SharePoint web application slow (red) (9,000 ms)');
     fireEvent.change(field(item, 'warning_ms'), { target: { value: '3000' } });
     expect(within(item).getAllByTestId('sp-web-bound')[0]).toHaveAttribute('data-follows', 'false');
-    expect(within(item).getAllByTestId('sp-web-bound')[0]).toHaveTextContent('now 3,000 ms for this address');
+    expect(within(item).getAllByTestId('sp-web-bound')[0]).toHaveTextContent(
+      'now 3,000 ms for this address',
+    );
     // own red below own yellow: refused at the row
     fireEvent.change(field(item, 'down_ms'), { target: { value: '2000' } });
     expect(within(item).getByTestId('olist-field-error')).toHaveTextContent(
@@ -609,7 +713,11 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
           farm_id: null,
           farm_id_note: 'unreadable',
           servers: [],
-          seed_error: { step: 'read', reason: 'access_denied', message_l10n: { en: 'Access denied', he: 'הגישה נדחתה' } },
+          seed_error: {
+            step: 'read',
+            reason: 'access_denied',
+            message_l10n: { en: 'Access denied', he: 'הגישה נדחתה' },
+          },
         }),
       ),
     ]);
@@ -620,12 +728,20 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     const n = await within(dlg).findByTestId('sp-bind-nofarm');
     expect(n).toHaveAttribute('data-note', 'unreadable');
     expect(n).toHaveTextContent('add the servers by hand');
-    expect(within(n).getByTestId('sp-bind-seed-error')).toHaveTextContent('Reading failed: Access denied');
+    expect(within(n).getByTestId('sp-bind-seed-error')).toHaveTextContent(
+      'Reading failed: Access denied',
+    );
     expect(within(dlg).getByTestId('sp-bind-noservers')).toBeInTheDocument();
   });
 
   it('member checks over the setting: the member part against the cap (bfdf4d4), with the setting', async () => {
-    flow([ok(spPreview({ web_apps: [{ id: 'a', host: 'a.example.test', checks: 500, member_checks: 450 }] }))]);
+    flow([
+      ok(
+        spPreview({
+          web_apps: [{ id: 'a', host: 'a.example.test', checks: 500, member_checks: 450 }],
+        }),
+      ),
+    ]);
     render();
     const dlg = await openFarm();
     await chooseSeed(dlg);
@@ -637,7 +753,13 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
   });
 
   it('a total over the cap with the member part under it is not a warning', async () => {
-    flow([ok(spPreview({ web_apps: [{ id: 'a', host: 'a.example.test', checks: 450, member_checks: 300 }] }))]);
+    flow([
+      ok(
+        spPreview({
+          web_apps: [{ id: 'a', host: 'a.example.test', checks: 450, member_checks: 300 }],
+        }),
+      ),
+    ]);
     render();
     const dlg = await openFarm();
     await chooseSeed(dlg);
@@ -655,7 +777,9 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(within(dlg).getByTestId('sp-probe-hint')).toHaveTextContent('no credentials');
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByTestId('sp-bind');
-    expect((calls.filter(isDry)[0].body as { sharepoint: object }).sharepoint).toEqual({ seed_device_id: 21 });
+    expect((calls.filter(isDry)[0].body as { sharepoint: object }).sharepoint).toEqual({
+      seed_device_id: 21,
+    });
     fireEvent.click(within(dlg).getByLabelText('Also check the web applications once now'));
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await waitFor(() => expect(calls.filter(isDry)).toHaveLength(2));
@@ -673,7 +797,12 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
           error: {
             code: 'validation_error',
             message: 'invalid',
-            details: [{ loc: ['body', 'sharepoint', 'seed_device_id'], msg: 'the seed cannot be the farm device' }],
+            details: [
+              {
+                loc: ['body', 'sharepoint', 'seed_device_id'],
+                msg: 'the seed cannot be the farm device',
+              },
+            ],
           },
         },
       },
@@ -682,7 +811,9 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     const dlg = await openFarm();
     await chooseSeed(dlg);
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
-    expect(await within(dlg).findByTestId('sp-seed-field-error')).toHaveTextContent('the seed cannot be the farm device');
+    expect(await within(dlg).findByTestId('sp-seed-field-error')).toHaveTextContent(
+      'the seed cannot be the farm device',
+    );
   });
 
   it('422 seed_not_sharepoint_server at the seed; 409 sharepoint_farm_bound names the device, no members', async () => {
@@ -696,38 +827,34 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
       ],
       {
         status: 409,
-        body: { error: { code: 'sharepoint_farm_bound', message: 'bound', details: [{ device_id: 55 }] } },
+        body: {
+          error: { code: 'sharepoint_farm_bound', message: 'bound', details: [{ device_id: 55 }] },
+        },
       },
     );
     render();
     const dlg = await openFarm();
     await chooseSeed(dlg);
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
-    expect(await within(dlg).findByTestId('sp-seed-error')).toHaveTextContent('Choose another server');
+    expect(await within(dlg).findByTestId('sp-seed-error')).toHaveTextContent(
+      'Choose another server',
+    );
     expect(within(dlg).queryByText('no')).toBeNull();
     await chooseSeed(dlg, '22');
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByTestId('sp-bind');
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     const b = await within(dlg).findByTestId('sp-farm-bound');
-    expect(within(b).getByRole('link', { name: 'Open that device' })).toHaveAttribute('href', '/devices/55');
+    expect(within(b).getByRole('link', { name: 'Open that device' })).toHaveAttribute(
+      'href',
+      '/devices/55',
+    );
     expect(calls.some((c) => c.url === MEMBERS)).toBe(false);
   });
 
-  it('feature OFF: nothing of S7 is requested (no binding list, no servers, no views, no SharePoint API)', async () => {
-    const calls = flow([ok(spPreview())], undefined, { on: false });
-    render();
-    const dlg = await openFarm();
-    fireEvent.click(within(dlg).getByTestId('olist-add'));
-    expect(await within(dlg).findByTestId('blist-feature-off')).toBeInTheDocument();
-    expect(within(dlg).queryByTestId('sp-seed')).toBeNull();
-    expect(within(dlg).queryByTestId('sp-cdb-live')).toBeNull();
-    // (`/api/settings` is read by the S3 list editor for its cap, as for any template: not S7's)
-    expect(
-      calls.filter((c) => c.url.startsWith('/api/bindings') || c.url.startsWith('/api/infra/')),
-    ).toEqual([]);
-  });
-
+  // [1.11 stage D] "feature OFF: nothing of S7 is requested" is gone with the Applications switch:
+  // the SharePoint template is always available (BindingListField.test.tsx: an area flag false
+  // changes nothing).
   it('Hebrew at phone width: the block and the vhost hint in Hebrew, names LTR', async () => {
     stubViewport(390);
     flow([ok(spPreview())], undefined, { lang: 'he' });
@@ -741,18 +868,26 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     const item = await addWebApp(dlg, 'https://10.0.0.1/');
     expect(within(item).getByTestId('sp-web-paste-error')).toHaveTextContent('לא בכתובת IP');
     fireEvent.change(field(item, 'host'), { target: { value: '10.0.0.1' } });
-    expect(within(item).getByTestId('olist-field-error')).toHaveTextContent('שם מארח, לא כתובת IP.');
+    expect(within(item).getByTestId('olist-field-error')).toHaveTextContent(
+      'שם מארח, לא כתובת IP.',
+    );
     fireEvent.change(field(item, 'host'), { target: { value: 'intranet.example.test' } });
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     const blk = await within(dlg).findByTestId('sp-bind');
     expect(blk).toHaveTextContent('שרתי SharePoint');
     expect(blk).toHaveTextContent('בקשות בכל סבב');
-    expect(within(blk).getAllByTestId('sp-server')[0].querySelector('bdi')).toHaveAttribute('dir', 'ltr');
-    expect(within(blk).getByTestId('sp-bind-farm-id').querySelector('bdi')).toHaveAttribute('dir', 'ltr');
-    // the unmatched typed name: skipped by default, said in Hebrew
-    expect(within(within(blk).getAllByTestId('sp-server')[1]).getByTestId('sp-skipped')).toHaveTextContent(
-      'אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”.',
+    expect(within(blk).getAllByTestId('sp-server')[0].querySelector('bdi')).toHaveAttribute(
+      'dir',
+      'ltr',
     );
+    expect(within(blk).getByTestId('sp-bind-farm-id').querySelector('bdi')).toHaveAttribute(
+      'dir',
+      'ltr',
+    );
+    // the unmatched typed name: skipped by default, said in Hebrew
+    expect(
+      within(within(blk).getAllByTestId('sp-server')[1]).getByTestId('sp-skipped'),
+    ).toHaveTextContent('אין התקן מתאים: לא יתווסף אלא אם תבחרו “יצירת התקן”.');
     expect(within(blk).getByTestId('sp-counts')).toHaveTextContent('קישור 1 · יצירה 0 · דילוג 2');
   });
 });

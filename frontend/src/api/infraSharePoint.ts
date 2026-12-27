@@ -94,7 +94,10 @@ export type SharePointPreview = {
   /** requests per pass: `checks` all of them (farm + members + certificate), `member_checks` the
    *  member part, which `infra_each_member_requests_max` limits (bfdf4d4) */
   web_apps: { id: string; host: string; checks: number; member_checks: number }[];
-  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }>;
+  counts: Record<
+    string,
+    { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }
+  >;
 };
 
 export type SharePointWebApp = {
@@ -170,7 +173,8 @@ export type SharePointBindBody = {
   probe?: boolean;
 };
 
-export type SharePointMemberBind = typeof WINDOWS_SERVER_TEMPLATE | typeof SHAREPOINT_SERVER_TEMPLATE;
+export type SharePointMemberBind =
+  typeof WINDOWS_SERVER_TEMPLATE | typeof SHAREPOINT_SERVER_TEMPLATE;
 export type SharePointMemberItem = {
   server: string;
   action: 'link' | 'create' | 'skip';
@@ -198,10 +202,8 @@ export const qkSharePoint = {
 };
 
 const farm = (b: number) => `/infra/sharepoint/${b}`;
+// [1.11 stage D] H1: the list and farm reads are removed (404); the member routes stay.
 export const sharePointApi = {
-  list: (q: { q?: string; cursor?: string; limit?: number }) =>
-    api.get<{ items: SharePointFarm[]; next_cursor: string | null }>('/infra/sharepoint', q),
-  farm: (b: number) => api.get<SharePointFarm>(farm(b)),
   /** stored `setup` rows only, no remote call; `add_by_name` is a repeatable query key */
   membersPreview: (b: number, addByName: string[] = []) =>
     api.get<{ items: SharePointServerRow[] }>(`${farm(b)}/members/preview`, {

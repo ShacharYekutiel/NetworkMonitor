@@ -282,7 +282,8 @@
     "sourceAddresses": "Other IP addresses this device sends traps or syslog from (one per line, at most {{max}}), so those messages are matched to it. Plain addresses, no prefixes.",
     "portInventory": "Whether the device's ports are read (interfaces, VLANs, MAC table, PoE). Auto (the default) reads them for switches; it needs an SNMP sensor on the device.",
     "arpCollect": "Whether the device's ARP table is read to learn the IP addresses behind MACs. Auto (the default) reads it for routers and firewalls; it needs an SNMP sensor.",
-    "autoSensors": "Sensors created together with the new device, with the default interval. More can be added later, by hand or with a template."
+    "autoSensors": "Sensors created together with the new device, with the default interval. More can be added later, by hand or with a template.",
+    "holdResume": "Resumes this link or sensor. The upgrade paused it because its area switch was removed; it collected nothing in 1.10. Collection starts at the next interval."
   },
   "credentials": {
     "mode": "Where these credentials come from: Inherit uses the group's (and follows its changes), Profile references a shared connection profile, Manual stores them on this item only.",
@@ -397,7 +398,8 @@
     "intervalNew": "How often the sensor is checked, in seconds, {{min}}–{{max}}. Empty uses the default interval from Settings → General.",
     "interval": "How often the sensor is checked, in seconds, {{min}}–{{max}}. Shorter notices problems sooner but loads the device and the server more.",
     "sortOrder": "The position among the device's sensors: lower numbers come first, equal numbers by name. Optional.",
-    "impact": "How this sensor's status affects the device's status: Critical (the device takes it), Warning (a failure makes the device at most warning) or None."
+    "impact": "How this sensor's status affects the device's status: Critical (the device takes it), Warning (a failure makes the device at most warning) or None.",
+    "riskAccept": "The Exchange management cmdlets need an account that can do more than read. Accepting the risk here lets them run on this device; withdraw it at any time."
   },
   "sensorConfig": {
     "ping": {
@@ -488,6 +490,9 @@
     "missingPolicy": "What happens to the sensor of an object the device no longer reports. Its history is kept.",
     "missingDays": "With \"Pause after a number of days\": how long an object may be missing before its sensor is paused.",
     "interval": "How often the rule checks the device. Empty: the keep-in-sync interval setting.",
-    "keepDays": "Gone objects and their sensors are kept until you remove them. Automatic removal is not available in this version."
+    "keepDays": "Keep forever (the default): gone objects and their sensors stay until you remove them. Or remove after N days: a check removes each object gone for more than N days and deletes its sensor; the sensor's history is kept. Objects you chose never to monitor are never removed."
+  },
+  "protections": {
+    "endException": "In 1.10 this area had its protection turned off, and the upgrade kept that. Ending the exception applies the protection to the area from now on. It cannot be created again."
   }
 }

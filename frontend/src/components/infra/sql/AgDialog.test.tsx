@@ -1,5 +1,6 @@
 // [infra-S5] S5-F4: the AG device offer (owner item 22; api.md § [infra-S5] `POST
-// /api/infra/sql/{binding_id}/ag/{ag}/device`), confirm-only: offered on the instance card next to an
+// /api/infra/sql/{binding_id}/ag/{ag}/device`), confirm-only: offered [1.11 stage D: in the SQL Server
+// setup of the link, after a check — there is no instance card any more] next to an
 // AG without a device (admins only), the dialog shows the AG, the listener as host and the replica's
 // group (nothing to edit), the click sends `{group_id}` only, 201 → the replicas linked; 409 conflict
 // → "already exists", the card read again; an AG without a listener cannot be created; he / en, phone.
@@ -9,7 +10,7 @@ import i18n from '../../../i18n';
 import type { SqlSource } from '../../../api/infraSql';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
-import { InstanceCards } from './InstanceCard';
+import { SqlLinkSetup } from './SqlLinkSetup';
 import { AuthResolved, waitForAuth } from '../testAuth';
 
 const src = (extra: Partial<SqlSource> = {}): SqlSource => ({
@@ -65,7 +66,8 @@ function setup(o: { viewer?: boolean; lang?: 'en' | 'he' } = {}, over?: Over) {
       };
     if (url === '/api/devices/8/bindings')
       return { status: 200, body: { items: [{ id: 5, template_id: 'mssql_instance' }] } };
-    if (url === '/api/infra/sql/5') return { status: 200, body: src() };
+    if (m === 'POST' && url === '/api/infra/sql/5/privileges/check')
+      return { status: 200, body: src() };
     if (url === '/api/devices/8')
       return { status: 200, body: { id: 8, group_id: 3, name: 'sql01' } };
     if (url === '/api/groups/3') return { status: 200, body: { id: 3, name: 'Databases' } };
@@ -77,12 +79,14 @@ function setup(o: { viewer?: boolean; lang?: 'en' | 'he' } = {}, over?: Over) {
 const show = async () => {
   const r = render(
     <DashWrap>
-      <InstanceCards deviceId={8} />
+      <SqlLinkSetup bindingId={5} />
       <AuthResolved />
     </DashWrap>,
   );
   // admin controls appear once the session is known (see ../testAuth.tsx)
   await waitForAuth();
+  // no read of the instance (H1): the panel shows the answer of "Check now"
+  fireEvent.click(await screen.findByTestId('sql-check'));
   return r;
 };
 const AG_URL = '/api/infra/sql/5/ag/AG%20Sales/device';
@@ -116,7 +120,7 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
     // nothing to edit
     expect(within(dlg).queryByRole('textbox')).toBeNull();
     expect(within(dlg).queryByRole('combobox')).toBeNull();
-    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    expect(calls.some((c) => c.url === AG_URL)).toBe(false); // only the check so far
     fireEvent.click(within(dlg).getByTestId('sql-ag-create'));
     await waitFor(() => expect(calls.some((c) => c.url === AG_URL)).toBe(true));
     expect(calls.find((c) => c.url === AG_URL)!.body).toEqual({ group_id: 3 });
@@ -124,10 +128,10 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
     expect(await screen.findByText('Device created; 2 replicas linked.')).toBeInTheDocument();
   });
 
-  it('409 conflict: "already exists", the card read again, no second try', async () => {
+  it('409 conflict: "already exists", the check run again, no second try', async () => {
     let reads = 0;
     setup({}, (m, url) => {
-      if (m === 'GET' && url === '/api/infra/sql/5') {
+      if (m === 'POST' && url === '/api/infra/sql/5/privileges/check') {
         reads++;
         return { status: 200, body: src() };
       }
@@ -160,11 +164,16 @@ describe('[infra-S5] S5-F4 AG device offer', () => {
     expect(within(dlg).getByTestId('sql-ag-create')).toBeDisabled();
   });
 
-  it('viewer: the AGs, no offer', async () => {
+  it('viewer: no setup panel at all (nothing to check or offer)', async () => {
     setup({ viewer: true });
-    await show();
+    render(
+      <DashWrap>
+        <SqlLinkSetup bindingId={5} />
+        <AuthResolved />
+      </DashWrap>,
+    );
     await waitForAuth('viewer'); // absent controls below mean "viewer", not "loading"
-    await screen.findAllByTestId('sql-ag-item');
+    expect(screen.queryByTestId('link-setup-sql')).toBeNull();
     expect(screen.queryByTestId('sql-ag-offer')).toBeNull();
   });
 

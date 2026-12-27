@@ -1,5 +1,5 @@
-// [infra-S4] S4-F4: the settings row `infra_cluster_node_retry_s` (only while `infra_servers` is ON
-// and the server has the key) and the event list's node tag on `Cluster` vendor events
+// [infra-S4] S4-F4: the settings row `infra_cluster_node_retry_s` (while infrastructure is in use —
+// [1.11 stage D] no area switch — and the server has the key) and the event list's node tag on `Cluster` vendor events
 // (`vendor.subject`), nothing on other rows; he / en.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -61,7 +61,7 @@ describe('[infra-S4] S4-F4 settings row', () => {
         <InfraFeatureSection settings={s as Settings} />
       </DashWrap>,
     );
-  it('servers ON with the key: the row with its reason; OFF or an older server: none', () => {
+  it('in use with the key: the row with its reason; an older server without it: none', () => {
     mockFetch(dashRoutes({}, () => undefined));
     const { unmount } = show({
       feature_infra_servers_enabled: true,
@@ -75,8 +75,9 @@ describe('[infra-S4] S4-F4 settings row', () => {
       300,
     );
     unmount();
+    // [1.11 stage D] no area filter: the row shows whatever area put infrastructure in use
     const b = show({ feature_infra_storage_enabled: true, infra_cluster_node_retry_s: 300 });
-    expect(limitRow('infra_cluster_node_retry_s')).toBeNull();
+    expect(limitRow('infra_cluster_node_retry_s')).not.toBeNull();
     b.unmount();
     show({ feature_infra_servers_enabled: true });
     expect(limitRow('infra_cluster_node_retry_s')).toBeNull();

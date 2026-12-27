@@ -8,17 +8,31 @@ import { DashWrap, dashRoutes } from '../../../test/dash';
 import { InfraFeatureSection } from './InfraFeatureSection';
 import { LIMITS, limitErrors } from './InfraLimits';
 
-const UNBIND = { infra_unbind_max_rounds: 3, infra_unbind_max_restarts: 3, infra_unbind_backoff_ms: 50 };
+const UNBIND = {
+  infra_unbind_max_rounds: 3,
+  infra_unbind_max_restarts: 3,
+  infra_unbind_backoff_ms: 50,
+};
 const UNBIND_KEYS = Object.keys(UNBIND);
 const SOON = { infra_soon_queue_max: 1000 };
 
 function setup(lang: 'en' | 'he' = 'en') {
   return mockFetch(
-    dashRoutes({ lang }, (m, url, body) => (m === 'PUT' && url === '/api/settings' ? { status: 200, body: body as object } : undefined)),
+    dashRoutes({ lang }, (m, url, body) =>
+      m === 'PUT' && url === '/api/settings' ? { status: 200, body: body as object } : undefined,
+    ),
   );
 }
-const show = (s: object) => render(<DashWrap><InfraFeatureSection settings={s as Settings} /></DashWrap>);
-const field = (key: string) => within(document.querySelector(`[data-limit="${key}"]`) as HTMLElement).getByRole('spinbutton') as HTMLInputElement;
+const show = (s: object) =>
+  render(
+    <DashWrap>
+      <InfraFeatureSection settings={s as Settings} />
+    </DashWrap>,
+  );
+const field = (key: string) =>
+  within(document.querySelector(`[data-limit="${key}"]`) as HTMLElement).getByRole(
+    'spinbutton',
+  ) as HTMLInputElement;
 
 beforeEach(async () => {
   await i18n.changeLanguage('en');
@@ -33,7 +47,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(sec.open).toBe(false);
     expect(sec.querySelector('summary')!.textContent).toBe('Advanced — limits and tuning');
     // a server before IT-X27 / IT.3.14 / 4fdaade (no first-collection, unbind or run-soon keys in its answer): those rows are not offered
-    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 2 - UNBIND_KEYS.length - 1);
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(
+      LIMITS.length - 2 - UNBIND_KEYS.length - 1,
+    );
     expect(sec.querySelector('[data-limit="infra_soon_queue_max"]')).toBeNull();
     const conc = sec.querySelector('[data-limit="infra_sessions_per_target"]')!;
     expect(conc.textContent).toContain('protects the monitored system');
@@ -55,7 +71,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(field('infra_query_max_rows').value).toBe('5000');
     expect(field('infra_collect_concurrency').value).toBe('');
     expect(field('infra_collect_concurrency').placeholder).toBe('automatic (16)');
-    expect(screen.getAllByTestId('limit-automatic').map((e) => e.textContent)).toEqual(['automatic (16)']);
+    expect(screen.getAllByTestId('limit-automatic').map((e) => e.textContent)).toEqual([
+      'automatic (16)',
+    ]);
     expect(field('infra_write_batch_max').value).toBe('100');
     expect(screen.getByTestId('limit-pinned').textContent).toContain('automatic: 500');
   });
@@ -67,7 +85,10 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     fireEvent.change(field('infra_sessions_per_target'), { target: { value: '2' } });
     fireEvent.click(screen.getByTestId('limits-save'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ infra_write_batch_max: null, infra_sessions_per_target: 2 });
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      infra_write_batch_max: null,
+      infra_sessions_per_target: 2,
+    });
   });
 
   it('a third automatic key is shown as automatic with no code change; no signal → plain numbers', () => {
@@ -75,9 +96,14 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const v = show({
       feature_infra_servers_enabled: true,
       ...AUTO,
-      settings_automatic: { ...AUTO.settings_automatic, infra_future_knob: { value: 7, active: true } },
+      settings_automatic: {
+        ...AUTO.settings_automatic,
+        infra_future_knob: { value: 7, active: true },
+      },
     });
-    expect(document.querySelector('[data-limit="infra_future_knob"]')!.getAttribute('data-automatic')).toBe('true');
+    expect(
+      document.querySelector('[data-limit="infra_future_knob"]')!.getAttribute('data-automatic'),
+    ).toBe('true');
     expect(field('infra_future_knob').placeholder).toBe('automatic (7)');
     v.unmount();
     show({ feature_infra_servers_enabled: true, infra_collect_concurrency: 16 });
@@ -90,21 +116,36 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     setup();
     show({ feature_infra_servers_enabled: true, ...AUTO });
     fireEvent.change(field('infra_sessions_per_target'), { target: { value: '9' } });
-    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 8']);
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual([
+      'Must be from 1 to 8',
+    ]);
     expect((screen.getByTestId('limits-save') as HTMLButtonElement).disabled).toBe(true);
     const base = Object.fromEntries(LIMITS.map((l) => [l.key, String(l.def ?? '')]));
-    expect(limitErrors({ ...base, infra_lag_warning_s: '200', infra_lag_critical_s: '120' }, AUTO.settings_automatic)).toEqual({
+    expect(
+      limitErrors(
+        { ...base, infra_lag_warning_s: '200', infra_lag_critical_s: '120' },
+        AUTO.settings_automatic,
+      ),
+    ).toEqual({
       infra_lag_critical_s: 'order',
     });
-    expect(limitErrors(base, null)).toEqual({ infra_collect_concurrency: 'required', infra_write_batch_max: 'required' });
+    expect(limitErrors(base, null)).toEqual({
+      infra_collect_concurrency: 'required',
+      infra_write_batch_max: 'required',
+    });
   });
 
   it('Hebrew; the corrected text of "Unknown when collection fails" mentions alert grouping', async () => {
     setup('he');
     await i18n.changeLanguage('he');
     show({ feature_infra_servers_enabled: true });
-    expect(screen.getByTestId('infra-limits').querySelector('summary')!.textContent).toBe('מתקדם — מגבלות וכוונון');
-    expect(document.querySelector('[data-protection="infra_unknown_on_collection_failure"]')!.textContent).toContain('קיבוץ ההתראות');
+    expect(screen.getByTestId('infra-limits').querySelector('summary')!.textContent).toBe(
+      'מתקדם — מגבלות וכוונון',
+    );
+    // [1.11 stage D] the protection rows come from GET /api/infra/protections (InfraProtections.test.tsx)
+    expect(i18n.t('infra.protect.desc.infra_unknown_on_collection_failure')).toContain(
+      'קיבוץ ההתראות',
+    );
     await i18n.changeLanguage('en');
   });
 
@@ -114,7 +155,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const calls = setup();
     show({ feature_infra_servers_enabled: true, ...AUTO, ...X27 });
     const sec = screen.getByTestId('infra-limits');
-    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - UNBIND_KEYS.length - 1);
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(
+      LIMITS.length - UNBIND_KEYS.length - 1,
+    );
     const spread = sec.querySelector('[data-limit="infra_first_collection_spread_s"]')!;
     expect(spread.textContent).toContain('First collections spread over');
     expect(spread.textContent).toContain('0 = all at once');
@@ -126,7 +169,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(burst.textContent).toContain('1–10,000');
     fireEvent.change(field('infra_first_collection_spread_s'), { target: { value: '0' } });
     fireEvent.change(field('infra_first_collection_burst'), { target: { value: '0' } });
-    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 10,000']);
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual([
+      'Must be from 1 to 10,000',
+    ]);
     fireEvent.change(field('infra_first_collection_burst'), { target: { value: '25' } });
     fireEvent.click(screen.getByTestId('limits-save'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
@@ -142,9 +187,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     show({ feature_infra_servers_enabled: true, ...AUTO, ...X27 });
     const spread = document.querySelector('[data-limit="infra_first_collection_spread_s"]')!;
     expect(spread.textContent).toContain('פיזור האיסופים הראשונים על פני');
-    expect(document.querySelector('[data-limit="infra_first_collection_burst"]')!.textContent).toContain(
-      'שיוך בודד מתבצע מיד',
-    );
+    expect(
+      document.querySelector('[data-limit="infra_first_collection_burst"]')!.textContent,
+    ).toContain('שיוך בודד מתבצע מיד');
     await i18n.changeLanguage('en');
   });
   it('IT.3.14: the three unbind-loop rows with their reasons, ranges, defaults and units', async () => {
@@ -223,7 +268,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(limitErrors({ infra_soon_queue_max: '1' }).infra_soon_queue_max).toBeUndefined();
     expect(limitErrors({ infra_soon_queue_max: '100000' }).infra_soon_queue_max).toBeUndefined();
     fireEvent.change(field('infra_soon_queue_max'), { target: { value: '0' } });
-    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 100,000']);
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual([
+      'Must be from 1 to 100,000',
+    ]);
     fireEvent.change(field('infra_soon_queue_max'), { target: { value: '5000' } });
     fireEvent.click(screen.getByTestId('limits-save'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
@@ -233,7 +280,9 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
   it('every row with every key the server has', () => {
     setup();
     show({ feature_infra_servers_enabled: true, ...AUTO, ...X27, ...UNBIND, ...SOON });
-    expect(screen.getByTestId('infra-limits').querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length);
+    expect(screen.getByTestId('infra-limits').querySelectorAll('[data-limit]')).toHaveLength(
+      LIMITS.length,
+    );
   });
 
   it('the run-soon queue row in Hebrew', async () => {
@@ -245,5 +294,32 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(row).toContain('הפיזור הרגיל של ההפעלה');
     expect(row).toContain('1–100,000');
     await i18n.changeLanguage('en');
+  });
+
+  // Owner defect (release-infra bef8545, kept from the removed area-switch sequence test): the settings
+  // answer gains rows while the page is open (in 1.11: a refetch after infrastructure came into use).
+  // The new rows must have their values, the page must stay rendered, an unsaved edit must stay.
+  it('rows that appear in a later settings answer get their values; an unsaved edit stays', async () => {
+    const calls = setup();
+    const first = { feature_infra_servers_enabled: true, ...AUTO, infra_query_max_rows: 5000 };
+    const v = render(
+      <DashWrap>
+        <InfraFeatureSection settings={first as unknown as Settings} />
+      </DashWrap>,
+    );
+    fireEvent.change(field('infra_query_max_rows'), { target: { value: '4000' } });
+    expect(document.querySelector('[data-limit="infra_vsphere_update_interval_s"]')).toBeNull();
+    v.rerender(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={{ ...first, infra_vsphere_update_interval_s: 15 } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    expect(field('infra_vsphere_update_interval_s').value).toBe('15');
+    expect(field('infra_query_max_rows').value).toBe('4000');
+    fireEvent.click(screen.getByTestId('limits-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ infra_query_max_rows: 4000 });
   });
 });

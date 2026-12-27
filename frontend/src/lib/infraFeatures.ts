@@ -5,23 +5,16 @@
 export const INFRA_FEATURE_NAMES = [
   'dashboards',
   'user_teams',
-  // [infra-F0] the five area toggles (design § 9.1; registered by F0-04b)
-  'infra_servers',
-  'infra_virtualization',
-  'infra_storage',
-  'infra_hardware',
-  'infra_applications',
-  // [infra-S6] option B: the Exchange management cmdlets (each organisation also opts in on its card)
-  'infra_mgmt_cmdlets',
+  // [1.11 stage D] the five area toggles of [infra-F0] and the management-cmdlets toggle of
+  // [infra-S6] are removed (api.md § [1.11 stage D] "What is removed"); H6: `dashboards` and
+  // `user_teams` stay two toggles
   // [1.10] AWS inventory and the cloud map (read-only towards AWS; docs/dev/aws-inventory-1.10.md)
   'aws_inventory',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 
 /** [infra-S6] a toggle that needs another one ON (shown nested under it, disabled and OFF without it). */
-export const INFRA_FEATURE_PARENT: Partial<Record<InfraFeatureName, InfraFeatureName>> = {
-  infra_mgmt_cmdlets: 'infra_applications',
-};
+export const INFRA_FEATURE_PARENT: Partial<Record<InfraFeatureName, InfraFeatureName>> = {};
 
 /** The anchor of the Settings › Features section (the feature-off page links to it). */
 export const INFRA_FEATURES_ANCHOR = 'infra-features';

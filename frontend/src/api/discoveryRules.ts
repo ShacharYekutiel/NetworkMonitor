@@ -32,8 +32,15 @@ export type SyncResult = {
   present?: number;
   baseline?: boolean;
   error?: string;
+  /** [1.11 stage C] counts, present when the rule has `keep_days` > 0 / renumbered interfaces */
+  removed?: number | unknown[];
+  moved?: number | unknown[];
   [k: string]: unknown;
 };
+
+/** [1.11 stage C] the largest `keep_days` a rule may have (setting `discovery_keep_days_max`). */
+export const KEEP_DAYS_MAX_KEY = 'discovery_keep_days_max';
+export const KEEP_DAYS_MAX_DEFAULT = 365;
 
 export type Rule = {
   rule_id: number;
@@ -61,7 +68,18 @@ export type Rule = {
   set_id: number | null;
   editable: EditableField[];
   monitor_choices: MonitorChoice[];
-  counts: { objects: number; present: number; gone: number; monitored: number; ignored: number };
+  /**
+   * [1.11 stage C] `due_for_removal`: gone objects past `keep_days` that the rule's next sync removes
+   * if they are still gone then (0 with `keep_days` 0 or the rule OFF; absent on an older server)
+   */
+  counts: {
+    objects: number;
+    present: number;
+    gone: number;
+    monitored: number;
+    ignored: number;
+    due_for_removal?: number;
+  };
 };
 
 export type AvailableRule = {
@@ -110,6 +128,11 @@ export type SyncAnswer = {
   back?: { sensor_id: number; name?: string }[] | number;
   baseline?: boolean;
   error?: string;
+  /** [1.11 stage C] keep_days: preview — what this sync would remove; run — what it removed */
+  due_for_removal?: number | { key?: unknown; name?: string; sensor_id?: number | null }[];
+  removed?: number | { key?: unknown; name: string; sensor_id: number | null }[];
+  /** [1.11 stage C] interfaces renumbered by the device: the same sensor, re-pointed */
+  moved?: number | { sensor_id: number; name: string; from: unknown; to: unknown }[];
   failed_entries?: string[];
   partial_entries?: string[];
   truncated_tables?: string[];

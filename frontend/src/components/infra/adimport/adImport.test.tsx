@@ -19,7 +19,6 @@ import { DashWrap, dashRoutes, stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
 import { InfraFeatureSection } from '../settings/InfraFeatureSection';
 import { S3_LIMITS } from '../settings/InfraLimits';
-import { S3_PROTECTIONS } from '../settings/InfraProtections';
 import { AdImportEntry } from './AdImportEntry';
 import {
   AD_FORM_DEFAULT,
@@ -796,7 +795,6 @@ describe('[infra-S3] S3-F5 settings rows', () => {
   };
   const limitRow = (key: string) =>
     document.querySelector(`[data-limit="${key}"]`) as HTMLElement | null;
-  const protRow = (key: string) => document.querySelector(`[data-protection="${key}"]`);
   const showSettings = (s: object) =>
     render(
       <DashWrap>
@@ -811,36 +809,30 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     );
   }
 
-  it('servers OFF (another area ON): no S3 row', () => {
+  // [1.11 stage D] no area switch: the S3 limits show while infrastructure is in use and the server
+  // has them; the S3 protections are among the 8 of GET /api/infra/protections (InfraProtections.test.tsx)
+  it('not in use: no S3 row', async () => {
     setupSettings();
-    showSettings({ feature_infra_storage_enabled: true, ...S3_KEYS });
-    for (const p of S3_PROTECTIONS) expect(protRow(p.key)).toBeNull();
+    showSettings({ ...S3_KEYS });
+    await new Promise((r) => setTimeout(r, 20));
     for (const l of S3_LIMITS) expect(limitRow(l.key)).toBeNull();
   });
 
-  it('servers ON: the three protections, the S3 / S4 limits, the reused keys; an older server without them shows none', () => {
+  it('in use: the S3 / S4 limits and the reused keys; an older server without them shows none', () => {
     setupSettings();
     const { unmount } = showSettings({ feature_infra_servers_enabled: true, ...S3_KEYS });
-    for (const p of S3_PROTECTIONS) expect(protRow(p.key)).not.toBeNull();
     for (const l of S3_LIMITS) expect(limitRow(l.key)).not.toBeNull();
     expect(limitRow('infra_forecast_window_days')).not.toBeNull();
     expect(limitRow('infra_vendor_events_max_per_poll')).not.toBeNull();
-    expect(limitRow('infra_vsphere_update_interval_s')).toBeNull();
     expect(limitRow('infra_collect_threads_winrm')).toHaveAttribute('data-automatic', 'true');
-    expect(protRow('infra_ntlm_allowed')).toHaveTextContent('Allow NTLM');
     unmount();
     showSettings({ feature_infra_servers_enabled: true });
-    for (const p of S3_PROTECTIONS) expect(protRow(p.key)).toBeNull();
     for (const l of S3_LIMITS) expect(limitRow(l.key)).toBeNull();
   });
 
-  it('a protection and a limit are saved through PUT /api/settings; the range is checked', async () => {
+  it('a limit is saved through PUT /api/settings; the range is checked', async () => {
     const calls = setupSettings();
     showSettings({ feature_infra_servers_enabled: true, ...S3_KEYS });
-    fireEvent.click(within(protRow('infra_ntlm_allowed') as HTMLElement).getByRole('switch'));
-    await waitFor(() =>
-      expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ infra_ntlm_allowed: true }),
-    );
     const input = within(limitRow('infra_ad_import_max')!).getByRole('spinbutton');
     fireEvent.change(input, { target: { value: '50' } });
     expect(within(limitRow('infra_ad_import_max')!).getByTestId('limit-error')).toBeInTheDocument();
@@ -857,7 +849,6 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     setupSettings('he');
     await i18n.changeLanguage('he');
     showSettings({ feature_infra_servers_enabled: true, ...S3_KEYS });
-    expect(protRow('infra_winrm_https_only')).toHaveTextContent('WinRM ב-HTTPS בלבד');
     expect(limitRow('infra_ad_import_max')).toHaveTextContent('מגבלת התצוגה המקדימה של ייבוא מ-AD');
     for (const l of S3_LIMITS)
       expect(limitRow(l.key)!.textContent).not.toMatch(/limits\.(name|why)\./);

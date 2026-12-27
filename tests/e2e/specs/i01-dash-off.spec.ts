@@ -268,7 +268,11 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           }
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
           a = (await bodyDump(today)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
-          b = withoutHelpTips(await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime); // HELP_ADDITIONS help-tips
+          // STAGE_D_ADDITIONS templates-service: [1.11 stage D] the area switches are removed, so the backend lists the
+          // schema-2 (service) templates on every install (api.md § [1.11 stage D] "What is removed"); /templates
+          // gains their cards and the all / service filter with its count. Nothing else on the page changes.
+          const stageD = route === '/templates' ? ['[data-testid=service-template]', '[data-testid=tpl-filter]', '[data-testid=tpl-service-count]'] : [];
+          b = withoutHelpTips(await bodyDump(now, ['[data-testid=infra-features]', ...stageD])).map(relTime); // HELP_ADDITIONS help-tips
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(want(a));
@@ -402,7 +406,8 @@ test('Settings › Users and the kiosk screen form are 1.8.0\'s while OFF (en 12
 
 // [infra-F0] what landed with F0 (F0-F1 server page, F0-F2 Templates page, D1-F12 Features section, the
 // binding-only sensor types): with every toggle OFF the device page of a device with `infra_kind` has no
-// server tabs, the Templates page has no service template and no Import button, the add-sensor type list
+// server tabs, the Templates page has no Import button ([1.11 stage D] its service templates are listed on every
+// install: STAGE_D_ADDITIONS templates-service), the add-sensor type list
 // has no binding-only type, and Settings › Features shows the infrastructure switches — all OFF — and
 // nothing else new (the rest of the tab is compared with 1.8.0 above).
 test('F0 pieces are invisible while OFF: server page, Templates, sensor types, Features section (he / en, 1280 / 390)', async ({ browser }) => {
@@ -427,12 +432,13 @@ test('F0 pieces are invisible while OFF: server page, Templates, sensor types, F
       await expect(page.locator('main h1')).toBeVisible();
       await expect(page.getByTestId('server-tabs')).toHaveCount(0);
       await expect(page.getByTestId('server-tab-select')).toHaveCount(0);
-      // Templates: no Import button, no service template card
+      // Templates: no Import button (shown once infrastructure is in use). STAGE_D_ADDITIONS templates-service:
+      // [1.11 stage D] the service templates are listed on every install (the area switches are removed), so their
+      // cards may be shown; each is a read-only card (no bind control on this page)
       await page.goto('/templates');
       await expect(page.locator('main h1')).toBeVisible();
       await page.waitForLoadState('networkidle');
       await expect(page.getByTestId('tpl-import-open')).toHaveCount(0);
-      await expect(page.getByTestId('service-template')).toHaveCount(0);
       // Settings › Features: exactly the registered infra switches, each OFF, nothing else in the card
       await page.goto('/settings?tab=features');
       const sec = page.getByTestId('infra-features');

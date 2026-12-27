@@ -1045,7 +1045,9 @@
       "infra_winrm_block_excess_privileges": "חסום חשבונות Windows שיכולים לשנות את השרת",
       "infra_sql_block_excess_privileges": "חסימת כניסות SQL Server שיכולות לשנות את השרת",
       "infra_mgmt_cmdlets_block_excess": "חסימת חשבונות פקודות Exchange שיכולים להריץ יותר",
-      "infra_exchange_psrp_https_only": "פקודות Exchange ב-HTTPS בלבד"
+      "infra_exchange_psrp_https_only": "פקודות Exchange ב-HTTPS בלבד",
+      "infra_block_excess_privileges": "חסימת חשבונות עם הרשאות עודפות",
+      "infra_encrypted_transport_only": "חיבורים מוצפנים בלבד"
     },
     "desc": {
       "infra_user_sql_allowed": "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד.",
@@ -1060,8 +1062,33 @@
       "infra_winrm_block_excess_privileges": "חשבון Windows שיכול לשנות את השרת (למשל חבר בקבוצת Administrators) אינו אוסף דבר בשרת עד שמנהל מקבל את הסיכון. כבוי: אזהרה בלבד. ההרשאות של החשבון עדיין נבדקות ומסומנות.",
       "infra_sql_block_excess_privileges": "כניסת SQL Server שיכולה לשנות את השרת אינה אוספת דבר עד שמנהל מקבל את הסיכון. כבוי = אזהרה בלבד.",
       "infra_mgmt_cmdlets_block_excess": "חשבון פקודות שיכול להריץ יותר מ-7 פקודות ה-Get-* המאושרות אינו אוסף דבר עד שמנהל יקבל את הסיכון. כבוי = אזהרה בלבד.",
-      "infra_exchange_psrp_https_only": "פריט בעלים 28: חיבור הפקודות משתמש ב-HTTPS, כך שזהות השרת נבדקת בתעודה שלו. כבוי מאפשר HTTP רק עם הצפנת הודעות של Kerberos."
-    }
+      "infra_exchange_psrp_https_only": "פריט בעלים 28: חיבור הפקודות משתמש ב-HTTPS, כך שזהות השרת נבדקת בתעודה שלו. כבוי מאפשר HTTP רק עם הצפנת הודעות של Kerberos.",
+      "infra_block_excess_privileges": "חשבון עם יותר הרשאות ממה שהאיסוף צריך (vCenter, אחסון, Windows, ‏SQL Server, פקודות Exchange) לא אוסף דבר עד שמנהל מקבל את הסיכון. כבוי: אזהרה בלבד.",
+      "infra_encrypted_transport_only": "שרתי Windows ‏(WinRM) ו-PowerShell של Exchange נקראים רק ב-HTTPS. כבוי: HTTP מותר עם הצפנת הודעות כשההתחברות תומכת בה."
+    },
+    "state": {
+      "on": "פעיל",
+      "partial": "פעיל, עם חריגים",
+      "off": "כבוי"
+    },
+    "appliesTo": "חל על: {{list}}",
+    "mergedFrom": "מחליף את: {{list}}",
+    "area": {
+      "vsphere": "תחום vSphere",
+      "storage": "אחסון",
+      "winrm": "Windows ‏(WinRM)",
+      "sql": "שרתי SQL Server",
+      "exchange_cmdlets": "פקודות Exchange",
+      "exchange_psrp": "PowerShell של Exchange"
+    },
+    "exceptionsTitle": "חריגים שנשמרו מ-1.10",
+    "exception": "{{area}}: כבוי (\"{{from}}\" היה כבוי ב-1.10)",
+    "exceptionSince": "מאז {{time}}",
+    "end": "סיום החריג…",
+    "endTitle": "לסיים את החריג הזה?",
+    "endBody": "\"{{name}}\" יחול מעכשיו גם על {{area}}. אי אפשר לבטל את זה: חריג אפשר רק לסיים, אף פעם לא ליצור מחדש.",
+    "endDo": "סיום החריג",
+    "endDone": "החריג הסתיים. ההגנה חלה עכשיו על התחום הזה."
   },
   "limits": {
     "title": "מתקדם — מגבלות וכוונון",
@@ -2637,6 +2664,10 @@
       "missing": "{{n}} חסרים",
       "next": "הסנכרון הבא {{when}}",
       "nextSoon": "הסנכרון הבא באיסוף הבא"
+    },
+    "setup": {
+      "title": "הגדרת SQL Server",
+      "intro": "בודקים את הרשאות ההתחברות כדי לראות מה היא יכולה לעשות, מקבלים את הסיכון אם היא יכולה יותר מקריאה, ומוסיפים את ה-listener של קבוצת זמינות כמכשיר."
     }
   },
   "s6": {
@@ -2867,6 +2898,11 @@
         "down": "תקלה",
         "off": "כבוי — מוצג בלבד, לא קובע את המצב"
       }
+    },
+    "setup": {
+      "title": "הגדרת Exchange",
+      "membersIntro": "השרתים של הארגון: מאשרים אילו מהם יהיו מכשירים וחברים.",
+      "rightsIntro": "בודקים את הרשאות החשבון של פקודות הניהול. ההרצה עצמה מתקבלת בחיישן איסוף ה-PowerShell של המכשיר."
     }
   },
   "s7": {
@@ -3099,6 +3135,10 @@
       "text_one": "פרטי כניסה לא יישלחו אל: {{devices}}: יש לו בדיקה עם שם אתר (vhost).",
       "text_other": "פרטי כניסה לא יישלחו אל: {{devices}}: יש להם בדיקה עם שם אתר (vhost).",
       "more": "{{list}} (ועוד {{n}})"
+    },
+    "setup": {
+      "title": "הגדרת SharePoint",
+      "intro": "השרתים של החווה: מאשרים אילו מהם יהיו מכשירים וחברים, או מסירים חברות (אף פעם לא את המכשיר)."
     }
   },
   "krb": {

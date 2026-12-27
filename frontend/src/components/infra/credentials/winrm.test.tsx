@@ -910,13 +910,11 @@ describe('[infra-S3] S3-F1 winrm connection test', () => {
 });
 
 describe('[infra-S3] S3-F1 profile kind and node section', () => {
-  it('the kind is offered only while infra_servers is ON', async () => {
-    const calls = mockFetch(routes({ features: { infra_storage: true } }));
+  it('[1.11 stage D] not in use: the kind is not offered and the capability is not read', async () => {
+    const calls = mockFetch(routes({ features: {} }));
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    await waitFor(() =>
-      expect(within(kinds).getByRole('radio', { name: 'Storage API' })).toBeInTheDocument(),
-    );
+    await new Promise((r) => setTimeout(r, 20));
     expect(within(kinds).queryByRole('radio', { name: 'WinRM' })).toBeNull();
     expect(calls.some((c) => c.url.startsWith('/api/infra/kinds'))).toBe(false);
   });
@@ -1005,9 +1003,11 @@ describe('[infra-S3] S3-F1 profile kind and node section', () => {
   });
 
   it('device form: OFF no winrm section; ON manual credentials PUT after the PATCH, no secret in a URL', async () => {
-    let calls = mockFetch(routes({ features: { infra_applications: true } }));
+    // [1.11 stage D] "OFF" = infrastructure not in use
+    let calls = mockFetch(routes({ features: {} }));
     const { unmount } = wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
-    await screen.findByTestId('http-api-section');
+    await screen.findByRole('button', { name: 'Save' });
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('winrm-section')).toBeNull();
     unmount();
     vi.unstubAllGlobals();

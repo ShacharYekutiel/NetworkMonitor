@@ -72,6 +72,12 @@ import {
   useServerTabs,
 } from '../components/infra/server/ServerLayout';
 import { TemplatesTab, useTemplateLinks } from '../components/links/TemplatesTab';
+import {
+  HoldsBanner,
+  RiskAcceptanceList,
+  useDeviceSections,
+} from '../components/links/DeviceSections';
+import { linkName } from '../components/links/UnlinkDialog';
 import { LinkIcon, PanelIcon } from '../components/icons';
 import { useInfraT } from '../i18n/infra';
 
@@ -347,6 +353,9 @@ export function DevicePage() {
   // [1.11 stage B] the device's template links: the Templates tab is shown when it has some
   const links = useTemplateLinks(id);
   const hasLinks = Array.isArray(links.data?.items) && links.data.items.length > 0;
+  // [1.11 stage D] what the device has (tabs with matching data, server cards by link, holds)
+  const sections = useDeviceSections(id);
+  const sec = sections.data;
   const rawTab = params.get('tab');
   const setTab = useCallback(
     (next: string) =>
@@ -382,7 +391,22 @@ export function DevicePage() {
     ...(features.timeline ? (['timeline'] as const) : []),
     ...(features.config_backup ? (['config'] as const) : []),
   ];
-  const extra: DeviceTab[] = serverKind ? serverTabs : hasLinks ? ['templates'] : [];
+  // [1.11 stage D] the Templates / Views / Windows event log tabs only when the device has matching
+  // data (`sections.tabs`); a server page keeps its Templates tab (where a template is linked). The
+  // network tabs (Ports, Logs, Config) keep their 1.10 rule: each is where its feature is started
+  // (turn on the port inventory, the first backup), so it is not hidden before there is data.
+  const extra: DeviceTab[] = sec
+    ? [
+        ...(sec.tabs.views ? (['views'] as const) : []),
+        ...(sec.tabs.templates || hasLinks || serverKind ? (['templates'] as const) : []),
+        ...(sec.tabs.winlogs ? (['winlogs'] as const) : []),
+      ]
+    : serverKind
+      ? serverTabs
+      : hasLinks
+        ? ['templates']
+        : [];
+  const cards = sec ? new Set(sec.cards.map((c) => c.card)) : null;
   const at = own.indexOf('sensors') + 1;
   const tabs: DeviceTab[] = [...own.slice(0, at), ...extra, ...own.slice(at)];
   const tab: DeviceTab =
@@ -448,17 +472,23 @@ export function DevicePage() {
               <Button variant="primary" onClick={() => setAdding(true)}>
                 <PlusIcon size={14} /> {t('sensors.add')}
               </Button>
-              <Button
-                onClick={() => {
-                  setApplyTpl(undefined);
-                  setApplying(true);
-                }}
-              >
-                <LayersIcon size={14} /> {t('templates.apply')}
-              </Button>
-              <Button busy={identify.isPending} onClick={() => identify.mutate()}>
-                <FingerprintIcon size={14} /> {t('identify.action')}
-              </Button>
+              {/* [1.11 stage D] fewer header buttons on a server page: templates are linked in
+                  its Templates tab, and SNMP identification is not for a server */}
+              {!serverKind && (
+                <Button
+                  onClick={() => {
+                    setApplyTpl(undefined);
+                    setApplying(true);
+                  }}
+                >
+                  <LayersIcon size={14} /> {t('templates.apply')}
+                </Button>
+              )}
+              {!serverKind && (
+                <Button busy={identify.isPending} onClick={() => identify.mutate()}>
+                  <FingerprintIcon size={14} /> {t('identify.action')}
+                </Button>
+              )}
               <AddMaintenanceButton defaults={{ scope: 'device', device_id: d.id, name: d.name }} />
               <SendLogLink device={d.id} name={d.name} className={buttonClass()} />
               <Button busy={toggle.isPending} onClick={() => toggle.mutate(!d.enabled)}>
@@ -482,6 +512,19 @@ export function DevicePage() {
       {d.effective_dependency?.parent_down && (
         <ParentDownBanner effective={d.effective_dependency} />
       )}
+      {/* [1.11 stage D] what the upgrade paused (resume), and the risks accepted on its sensors */}
+      <HoldsBanner
+        sections={sec}
+        deviceId={d.id}
+        nameOf={(h) =>
+          h.kind === 'binding'
+            ? ((x) => (x ? linkName(x.template_name, i18n.language) : null))(
+                links.data?.items.find((l) => l.link_id === h.id),
+              )
+            : (sensors.data?.items.find((x) => x.id === h.id)?.name ?? null)
+        }
+      />
+      <RiskAcceptanceList sections={sec} />
       {/* [grouping] the device's active incident; `?incident=12` from a notification link */}
       <DeviceIncidentBanner
         incident={d.active_device_incident}
@@ -566,7 +609,9 @@ export function DevicePage() {
         </Card>
       )}
       {/* [infra-F0] server page: header / health strips and the server's cards */}
-      {serverKind && <ServerLayout deviceId={d.id} kind={serverKind} />}
+      {(serverKind || (cards && cards.size > 0)) && (
+        <ServerLayout deviceId={d.id} kind={serverKind} cards={cards} />
+      )}
       {/* [1.11 stage B] one tab bar for every device (the server page's tabs included) */}
       {tabs.length > 1 && (
         <div

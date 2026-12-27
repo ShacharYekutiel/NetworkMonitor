@@ -1,3 +1,4 @@
+import { RiskAcceptanceCard } from '../components/infra/sensors/RiskAcceptanceCard';
 import { ExplainButton } from '../components/assistant/ExplainButton';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -411,6 +412,9 @@ export function SensorPage() {
           )}
 
           <ImpactCard sensor={s} readOnly={!isAdmin} />
+
+          {/* [1.11 stage D] the Exchange management-cmdlets risk, on the PowerShell collection sensor */}
+          <RiskAcceptanceCard sensor={s} />
 
           {/* [if-noise] an override (this sensor, its device or groups) of the noise protection */}
           {!passive && (

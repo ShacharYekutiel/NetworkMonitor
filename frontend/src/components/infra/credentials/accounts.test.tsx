@@ -255,33 +255,15 @@ describe('[idea-S9] Settings › Shared accounts', () => {
     expect(v.container.textContent).toBe('');
   });
 
-  it('only virtualization / storage ON and no account: hidden (no profile of theirs can use one)', async () => {
-    const calls = mockFetch(
-      routes({ features: { infra_virtualization: true, infra_storage: true }, accounts: [] }),
-    );
-    const v = wrap(<CredentialAccountsCard />);
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/credential-accounts')).toBe(true));
-    await waitFor(() =>
-      expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
-    );
-    expect(screen.queryByTestId('credential-accounts')).toBeNull();
-    expect(v.container.textContent).toBe('');
-  });
-
-  it('the intro names only the protocols of the areas that are ON', async () => {
-    mockFetch(routes({ features: { infra_virtualization: true, infra_applications: true } }));
-    const a = wrap(<CredentialAccountsCard />);
-    await screen.findByTestId('account-row-4');
-    const text = screen.getByTestId('account-intro').textContent ?? '';
-    expect(text).toContain('that LDAP, PowerShell (Exchange) and SQL Server profiles can use');
-    expect(text).not.toContain('WinRM');
-    a.unmount();
-    mockFetch(routes({ features: { infra_servers: true } }));
+  // [1.11 stage D] no area switch: in use (any area), every protocol that can use an account is named
+  it('in use: the intro names every protocol that can use an account', async () => {
+    mockFetch(routes({ features: { infra_virtualization: true } }));
     wrap(<CredentialAccountsCard />);
     await screen.findByTestId('account-row-4');
-    const s = screen.getByTestId('account-intro').textContent ?? '';
-    expect(s).toContain('that WinRM profiles can use');
-    expect(s).not.toMatch(/LDAP|SQL Server|PowerShell/);
+    const text = screen.getByTestId('account-intro').textContent ?? '';
+    expect(text).toContain(
+      'that WinRM, LDAP, PowerShell (Exchange) and SQL Server profiles can use',
+    );
   });
 
   it('OFF with an account: listed, the intro names no protocol', async () => {

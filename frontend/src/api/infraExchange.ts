@@ -267,11 +267,11 @@ export const qkExchange = {
     ['infra', 'exchange', 'membersPreview', bindingId] as const,
 };
 const org = (b: number) => `/infra/exchange/${b}`;
+// [1.11 stage D] H1: the list and organisation reads and the option-B opt-in (`PUT …/cmdlets`) are
+// removed (404); the cmdlets are a risk accepted on the PowerShell collection sensor
+// (api/fewerToggles.ts). What sets up or unblocks collection stays.
 export const exchangeApi = {
-  list: (q: { q?: string; cursor?: string; limit?: number }) =>
-    api.get<{ items: ExchangeOrg[]; next_cursor: string | null }>('/infra/exchange', q),
-  org: (b: number) => api.get<ExchangeOrg>(org(b)),
-  /** the organisation's current servers from the stored set, no remote call (re-confirm on the card) */
+  /** the organisation's current servers from the stored set, no remote call (re-confirm on the link) */
   membersPreview: (b: number) =>
     api.get<{ items: ExchangeServerRow[] }>(`${org(b)}/members/preview`),
   members: (b: number, items: ExchangeMemberItem[]) =>
@@ -281,12 +281,6 @@ export const exchangeApi = {
     ),
   serverOrder: (b: number, device_ids: number[]) =>
     api.put<ExchangeOrg>(`${org(b)}/server-order`, { device_ids }),
-  /** option B opt-in: enabling needs the explicit confirm */
-  setCmdlets: (b: number, enabled: boolean) =>
-    api.put<ExchangeCmdlets>(
-      `${org(b)}/cmdlets`,
-      enabled ? { enabled: true, confirm: 'enable_cmdlets' } : { enabled: false },
-    ),
   checkPrivileges: (b: number) => api.post<ExchangeCmdlets>(`${org(b)}/privileges/check`),
   acceptRisk: (b: number, digest: string) =>
     api.post<ExchangeCmdlets>(`${org(b)}/privileges/accept`, { digest, confirm: 'accept_risk' }),

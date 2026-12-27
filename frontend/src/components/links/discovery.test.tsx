@@ -489,9 +489,105 @@ describe('[1.11 stage C] discovery rules on the Templates tab', () => {
     // the state filter is a query parameter
     fireEvent.click(within(dlg).getByRole('tab', { name: 'Gone' }));
     await waitFor(() => expect(calls.some((c) => c.url.includes('state=gone'))).toBe(true));
-    // keep_days is read-only: kept forever
-    expect(within(dlg).getByTestId('rule-keep')).toHaveTextContent('Kept forever');
-    expect(within(dlg).queryByTestId('rule-save')).toBeNull();
+    // [1.11 stage D] keep_days is editable (it is in `editable`): kept forever by default, nothing to save
+    expect((within(dlg).getByTestId('rule-keep-mode') as HTMLSelectElement).value).toBe('keep');
+    expect(within(dlg).queryByTestId('rule-keep-days')).toBeNull();
+    expect(within(dlg).getByTestId('rule-save')).toBeDisabled();
+  });
+
+  it('keep_days: remove after N days (1 – discovery_keep_days_max), the warning, PATCH {keep_days}; back to 0', async () => {
+    setup({
+      over: (m, url, body) => {
+        if (m === 'GET' && url === '/api/settings/discovery-rules')
+          return {
+            status: 200,
+            body: {
+              items: [
+                {
+                  key: 'discovery_keep_days_max',
+                  value: 90,
+                  default: 365,
+                  min: 1,
+                  max: 3650,
+                  applies_to: ['snmp_table', 'snmp_interfaces', 'instance_set'],
+                },
+              ],
+            },
+          };
+        if (m === 'PATCH' && url === '/api/discovery-rules/1')
+          return {
+            status: 200,
+            body: { rule: { ...tableRule, ...(body as object) }, result: null },
+          };
+        return undefined;
+      },
+    });
+    await renderTab();
+    const table = await ruleRow('snmp_table');
+    fireEvent.click(within(table).getByTestId('rule-open'));
+    const dlg = await screen.findByTestId('rule-dialog');
+    fireEvent.change(within(dlg).getByTestId('rule-keep-mode'), { target: { value: 'remove' } });
+    const days = within(dlg).getByTestId('rule-keep-days') as HTMLInputElement;
+    expect(days.value).toBe('30');
+    expect(within(dlg).getByTestId('rule-keep-warning')).toHaveTextContent(
+      "its sensor is deleted. The sensor's history is kept.",
+    );
+    await waitFor(() => expect(within(dlg).getByText(/1 to 90 days/)).toBeInTheDocument());
+    // over the setting: not sent
+    fireEvent.change(days, { target: { value: '91' } });
+    expect(within(dlg).getByTestId('rule-save')).toBeDisabled();
+    fireEvent.change(days, { target: { value: '14' } });
+    fireEvent.click(within(dlg).getByTestId('rule-save'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ keep_days: 14 }),
+    );
+  });
+
+  it('due_for_removal in the counts; removed and moved in a run result', async () => {
+    setup({
+      rules: deviceRules({
+        rules: [
+          { ...tableRule, keep_days: 7, counts: { ...tableRule.counts, due_for_removal: 2 } },
+          { ...ifaceRule, on: true, auto_add: 'rules' },
+          setRule,
+        ],
+      }),
+      over: (m, url) => {
+        if (m === 'POST' && url === '/api/discovery-rules/2/run')
+          return {
+            status: 200,
+            body: {
+              rule_id: 2,
+              kind: 'snmp_interfaces',
+              added: [],
+              missing: [],
+              back: [],
+              capped: [],
+              moved: [{ sensor_id: 61, name: 'Gi0/1', from: 3, to: 5 }],
+              removed: [{ key: 9, name: 'Gi0/9', sensor_id: 69 }],
+              present: 8,
+            },
+          };
+        return undefined;
+      },
+    });
+    await renderTab();
+    const table = await ruleRow('snmp_table');
+    expect(within(table).getByTestId('rule-due')).toHaveTextContent(
+      '2 will be removed at the next check',
+    );
+    expect(within(table).getByTestId('rule-keep-line')).toHaveTextContent(
+      'Removed after 7 days gone',
+    );
+    const iface = await ruleRow('snmp_interfaces');
+    fireEvent.click(within(iface).getByTestId('rule-run'));
+    const res = await within(iface).findByTestId('rule-result-details');
+    expect(within(iface).getByTestId('rule-run-result')).toHaveTextContent(
+      '1 renumbered by the device, same sensor',
+    );
+    expect(within(res).getByTestId('rule-moved')).toHaveTextContent('Gi0/1 3 → 5');
+    expect(within(res).getByTestId('rule-removed')).toHaveTextContent('Gi0/9');
+    expect(within(res).getByTestId('rule-removed')).toHaveTextContent('their history is kept');
   });
 
   it('instance set settings: PATCH carries only the changed editable fields; 422 shows message_l10n', async () => {

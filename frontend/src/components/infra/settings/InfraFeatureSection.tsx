@@ -20,6 +20,8 @@ import { useToast } from '../../toast';
 import { InfraLimits } from './InfraLimits';
 import { SectionBoundary } from '../../SectionBoundary';
 import { InfraProtections, INFRA_PROTECTIONS_ANCHOR } from './InfraProtections';
+import { useInfraInUse } from '../../../hooks/infraFeatures';
+import { INFRA_AREAS } from '../../../api/infra';
 
 export function InfraFeatureSection({ settings }: { settings: Settings }) {
   const ti = useInfraT();
@@ -31,6 +33,12 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
   const [errors, setErrors] = useState<Partial<Record<InfraFeatureName, unknown>>>({});
   const ref = useRef<HTMLDivElement>(null);
   const { hash } = useLocation();
+  // [1.11 stage D] no area toggle any more: protections and limits show while infrastructure is in use
+  // (an older server still answers its area keys: one of them ON counts as in use)
+  const legacyArea = INFRA_AREAS.some(
+    (a) => (settings as unknown as Record<string, unknown>)[`feature_${a}_enabled`] === true,
+  );
+  const inUse = useInfraInUse().on || legacyArea;
 
   // the feature-off page links here (`#infra-features`)
   useEffect(() => {
@@ -147,11 +155,12 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
           onClose={() => setConfirmOff(null)}
           busy={pending === confirmOff}
         />
-        {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
-        {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && (
+        {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON; [1.11 stage D] while
+            infrastructure is in use (a network-only installation shows the card as before) */}
+        {inUse && (
           <>
             <SectionBoundary name="infra-protections">
-              <InfraProtections settings={settings} />
+              <InfraProtections />
             </SectionBoundary>
             {/* IT-X7: collapsed, admins (this page is admin-only) */}
             <SectionBoundary name="infra-limits">

@@ -464,13 +464,14 @@ describe('[infra-S1] S1-F5 connection test', () => {
 });
 
 describe('[infra-S1] S1-F5 profile kind and node section', () => {
-  it('the kind is offered only while virtualization is ON', async () => {
+  it('the kind is offered while infrastructure is in use, whatever area', async () => {
     mockFetch(routes({ infra_applications: true }));
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    // snmp, ssh, http_api, [infra-S5] db and [infra-S6] ldap (infra_applications is ON)
-    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(5));
-    expect(within(kinds).queryByRole('radio', { name: 'vSphere' })).toBeNull();
+    // [1.11 stage D] no area switch: every infrastructure kind while infrastructure is in use (any of
+    // them), none while it is not
+    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(9));
+    expect(within(kinds).getByRole('radio', { name: 'vSphere' })).toBeInTheDocument();
   });
 
   it('ON: a new vsphere profile; certificate checks off need a pin; the request', async () => {
@@ -525,9 +526,11 @@ describe('[infra-S1] S1-F5 profile kind and node section', () => {
   });
 
   it('device form: OFF no vsphere section; ON manual credentials PUT after the PATCH', async () => {
-    let calls = mockFetch(routes({ infra_applications: true }));
+    // [1.11 stage D] "OFF" = infrastructure not in use
+    let calls = mockFetch(routes({}));
     const { unmount } = wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
-    await screen.findByTestId('http-api-section');
+    await screen.findByRole('button', { name: 'Save' });
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('vsphere-section')).toBeNull();
     unmount();
     vi.unstubAllGlobals();

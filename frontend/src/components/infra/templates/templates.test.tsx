@@ -23,11 +23,15 @@ function routes(o: { areas: boolean; service?: boolean; lang?: 'en' | 'he'; more
         status: 200,
         body: { default_language: o.lang ?? 'en', features: { infra_applications: o.areas } },
       };
-    if (m === 'GET' && url === '/api/device-templates/qa_appliance') return { status: 200, body: real.serviceDetail };
+    if (m === 'GET' && url === '/api/device-templates/qa_appliance')
+      return { status: 200, body: real.serviceDetail };
     if (m === 'GET' && url === '/api/device-templates')
       return {
         status: 200,
-        body: { items: o.service ? [real.device, real.service] : [real.device], library: real.library },
+        body: {
+          items: o.service ? [real.device, real.service] : [real.device],
+          library: real.library,
+        },
       };
     return base(m, url, body);
   };
@@ -67,22 +71,40 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     const card = await screen.findByTestId('service-template');
     expect(card.textContent).toContain('Service template');
     expect(card.textContent).toContain('Your own');
-    expect(card.textContent).toContain('Needs: Applications');
+    // [1.11 stage D] an area is no switch any more: nothing is "needed"
+    expect(card.textContent).not.toContain('Needs:');
     expect(card.textContent).toContain('For: Service, Server');
     expect(within(card).getByTestId('tpl-bound').textContent).toBe('Not bound to a device yet');
     expect(card.textContent).toContain('>=2.0,<3.0');
-    expect(within(card).getAllByTestId('safety-class').map((b) => b.getAttribute('data-class'))).toEqual(['R1']);
-    expect(within(card).getByTestId('safety-hosts').textContent).toBe('Contacts only the device it is bound to');
+    expect(
+      within(card)
+        .getAllByTestId('safety-class')
+        .map((b) => b.getAttribute('data-class')),
+    ).toEqual(['R1']);
+    expect(within(card).getByTestId('safety-hosts').textContent).toBe(
+      'Contacts only the device it is bound to',
+    );
     expect(within(card).getAllByTestId('safety-read')).toHaveLength(8);
     // the version coverage comes from the detail endpoint when the details open
     fireEvent.click(within(card).getByTestId('tpl-details').querySelector('summary')!);
     fireEvent(within(card).getByTestId('tpl-details'), new Event('toggle'));
     const variants = await within(card).findAllByTestId('tpl-variant');
     expect(within(card).getAllByTestId('tpl-query')[1].textContent).toContain('Appliance health');
-    expect(variants.map((v) => v.getAttribute('data-verified'))).toEqual(['true', 'true', 'false', 'false', 'false', 'false']);
-    expect(within(card).getByTestId('tpl-export').getAttribute('href')).toBe('/api/device-templates/qa_appliance/export');
+    expect(variants.map((v) => v.getAttribute('data-verified'))).toEqual([
+      'true',
+      'true',
+      'false',
+      'false',
+      'false',
+      'false',
+    ]);
+    expect(within(card).getByTestId('tpl-export').getAttribute('href')).toBe(
+      '/api/device-templates/qa_appliance/export',
+    );
     // the filter
-    fireEvent.click(within(screen.getByTestId('tpl-filter')).getByRole('tab', { name: 'Service templates' }));
+    fireEvent.click(
+      within(screen.getByTestId('tpl-filter')).getByRole('tab', { name: 'Service templates' }),
+    );
     await waitFor(() => expect(screen.queryByText('OPNsense / pfSense firewall')).toBeNull());
     expect(screen.getByTestId('service-template')).toBeTruthy();
   });
@@ -113,7 +135,9 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     expect(screen.getByTestId('safety-byref').textContent).toContain('linux.df');
     expect(screen.getByTestId('safety-usersql')).toBeTruthy();
     expect(screen.getByTestId('safety-overrides')).toBeTruthy();
-    expect(screen.getByTestId('safety-warnings').textContent).toContain('not verified on real equipment');
+    expect(screen.getByTestId('safety-warnings').textContent).toContain(
+      'not verified on real equipment',
+    );
   });
 
   it('import: refusal messages with their paths; nothing saved', async () => {
@@ -121,17 +145,39 @@ describe('[infra-F0] F0-F2 Templates page', () => {
       ok: false,
       summary: null,
       errors: [
-        { source: 'user', file: 'x.yaml', template_id: 'x', path: 'queries[0].statement', message: 'user SQL is turned off (setting infra_user_sql_allowed)' },
-        { source: 'user', file: 'x.yaml', template_id: 'x', path: 'requires.feature', message: 'the requires.feature dashboards is not an infrastructure feature' },
+        {
+          source: 'user',
+          file: 'x.yaml',
+          template_id: 'x',
+          path: 'queries[0].statement',
+          message: 'user SQL is turned off (setting infra_user_sql_allowed)',
+        },
+        {
+          source: 'user',
+          file: 'x.yaml',
+          template_id: 'x',
+          path: 'requires.feature',
+          message: 'the requires.feature dashboards is not an infrastructure feature',
+        },
       ],
       digest: 'a'.repeat(64),
       exists: 'none',
     };
-    const calls = mockFetch(routes({ areas: true, more: (m, u) => (m === 'POST' && u === '/api/device-templates/import' ? { status: 200, body: refused } : undefined) }));
+    const calls = mockFetch(
+      routes({
+        areas: true,
+        more: (m, u) =>
+          m === 'POST' && u === '/api/device-templates/import'
+            ? { status: 200, body: refused }
+            : undefined,
+      }),
+    );
     show();
     fireEvent.click(await screen.findByTestId('tpl-import-open'));
     const dlg = await screen.findByTestId('tpl-import');
-    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), { target: { files: [new File(['schema: 2'], 'x.yaml')] } });
+    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), {
+      target: { files: [new File(['schema: 2'], 'x.yaml')] },
+    });
     const errs = await within(dlg).findAllByTestId('tpl-import-error');
     expect(errs.map((e) => e.textContent)).toEqual([
       'queries[0].statement: user SQL is turned off (setting infra_user_sql_allowed) — Allow user SQL in Settings › Features › Protections',
@@ -139,12 +185,22 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     ]);
     expect((within(dlg).getByTestId('tpl-import-save') as HTMLButtonElement).disabled).toBe(true);
     // IT-X4: the user-SQL refusal links to the switch
-    expect(within(dlg).getByTestId('tpl-import-usersql-link').getAttribute('href')).toBe('/settings?tab=features#infra-protections');
-    expect(calls.filter((c) => c.method === 'POST').map((c) => (c.body as { dry_run: boolean }).dry_run)).toEqual([true]);
+    expect(within(dlg).getByTestId('tpl-import-usersql-link').getAttribute('href')).toBe(
+      '/settings?tab=features#infra-protections',
+    );
+    expect(
+      calls.filter((c) => c.method === 'POST').map((c) => (c.body as { dry_run: boolean }).dry_run),
+    ).toEqual([true]);
   });
 
   it('import: summary, an existing user template needs "Replace it", save sends digest + replace', async () => {
-    const ok: TemplateImportPreview = { ok: true, summary: summary(), errors: [], digest: 'b'.repeat(64), exists: 'user' };
+    const ok: TemplateImportPreview = {
+      ok: true,
+      summary: summary(),
+      errors: [],
+      digest: 'b'.repeat(64),
+      exists: 'user',
+    };
     const calls = mockFetch(
       routes({
         areas: true,
@@ -159,7 +215,9 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     show();
     fireEvent.click(await screen.findByTestId('tpl-import-open'));
     const dlg = await screen.findByTestId('tpl-import');
-    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), { target: { files: [new File(['schema: 2\nid: qa'], 'qa.yaml')] } });
+    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), {
+      target: { files: [new File(['schema: 2\nid: qa'], 'qa.yaml')] },
+    });
     await within(dlg).findByTestId('safety-summary');
     const save = within(dlg).getByTestId('tpl-import-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -167,13 +225,27 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByTestId('tpl-import')).toBeNull());
-    const apply = calls.find((c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run);
-    expect(apply?.body).toEqual({ file_name: 'qa.yaml', content: 'schema: 2\nid: qa', dry_run: false, digest: 'b'.repeat(64), replace: true });
+    const apply = calls.find(
+      (c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run,
+    );
+    expect(apply?.body).toEqual({
+      file_name: 'qa.yaml',
+      content: 'schema: 2\nid: qa',
+      dry_run: false,
+      digest: 'b'.repeat(64),
+      replace: true,
+    });
   });
 
   it('import: a changed file (409 import_digest_mismatch) asks to check again; Hebrew', async () => {
     await i18n.changeLanguage('he');
-    const ok: TemplateImportPreview = { ok: true, summary: null, errors: [], digest: 'c'.repeat(64), exists: 'none' };
+    const ok: TemplateImportPreview = {
+      ok: true,
+      summary: null,
+      errors: [],
+      digest: 'c'.repeat(64),
+      exists: 'none',
+    };
     mockFetch(
       routes({
         areas: true,
@@ -182,15 +254,22 @@ describe('[infra-F0] F0-F2 Templates page', () => {
           m === 'POST' && u === '/api/device-templates/import'
             ? (b as { dry_run: boolean }).dry_run
               ? { status: 200, body: ok }
-              : { status: 409, body: { error: { code: 'import_digest_mismatch', message: 'x', details: null } } }
+              : {
+                  status: 409,
+                  body: { error: { code: 'import_digest_mismatch', message: 'x', details: null } },
+                }
             : undefined,
       }),
     );
     show();
     fireEvent.click(await screen.findByTestId('tpl-import-open'));
     const dlg = await screen.findByTestId('tpl-import');
-    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), { target: { files: [new File(['schema: 1'], 'a.yaml')] } });
-    await within(dlg).findByText('תבנית התקן (סכמה 1): אין לה סיכום בטיחות והיא נשמרת כתבנית משתמש.');
+    fireEvent.change(within(dlg).getByTestId('tpl-import-file'), {
+      target: { files: [new File(['schema: 1'], 'a.yaml')] },
+    });
+    await within(dlg).findByText(
+      'תבנית התקן (סכמה 1): אין לה סיכום בטיחות והיא נשמרת כתבנית משתמש.',
+    );
     fireEvent.click(within(dlg).getByTestId('tpl-import-save'));
     await within(dlg).findByText('הקובץ השתנה אחרי הבדיקה — יש לבדוק שוב.');
     expect(within(dlg).getByRole('button', { name: 'בדיקה חוזרת' })).toBeTruthy();

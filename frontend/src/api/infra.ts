@@ -22,6 +22,16 @@ export const INFRA_AREAS = [
   'infra_applications',
 ] as const;
 export type InfraArea = (typeof INFRA_AREAS)[number];
+/**
+ * [1.11 stage D] the removed toggles (api.md § [1.11 stage D] "What is removed"): no setting key and
+ * no API gate any more; a template's `requires.feature` may still name an area, which is always
+ * available.
+ */
+export const RETIRED_INFRA_FEATURES = [...INFRA_AREAS, 'infra_mgmt_cmdlets'] as const;
+/** [1.11 stage D] a feature name that is no switch any more (an area, or the cmdlets toggle). */
+export function isRetiredInfraFeature(name: string | null | undefined): boolean {
+  return !!name && (RETIRED_INFRA_FEATURES as readonly string[]).includes(name);
+}
 
 /** `Device.infra_kind` (api.md § [infra-F0] Type changes); the shared `Device` type is not widened. */
 export function deviceInfraKind(d: object): InfraKind | null {
@@ -100,6 +110,12 @@ export type Binding = {
    * until its first collection is asked; null otherwise (absent on an older server)
    */
   first_run?: 'waiting' | 'running' | null;
+  /**
+   * [1.11 stage D] "area_switch_removed": the upgrade paused this link because its area switch was
+   * removed (it collected nothing in 1.10); any state change by an admin ends the hold. null / absent
+   * otherwise
+   */
+  paused_reason?: 'area_switch_removed' | null;
   created_at: string;
   updated_at: string;
 };

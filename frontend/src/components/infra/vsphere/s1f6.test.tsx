@@ -132,58 +132,22 @@ describe('[infra-S1] S1-F6 settings rows', () => {
     expect(document.querySelector('[data-limit="infra_vsphere_host_device_cap"]')).toBeNull();
   });
 
-  it('another infra area ON, virtualization OFF: the S1 rows stay hidden (S1-F8)', () => {
+  // [1.11 stage D] no area filter any more: a limit the server has shows while infrastructure is in
+  // use; the vSphere protections are merged into `infra_block_excess_privileges` (InfraProtections.test.tsx)
+  it('in use: the S1 Limits rows with reason and range, whatever area served them in 1.10', () => {
     mockFetch(dashRoutes({}));
     show({
       feature_infra_servers_enabled: true,
-      feature_infra_virtualization_enabled: false,
-      infra_maintenance_follows_host: true,
-      infra_vsphere_block_excess_privileges: true,
-      infra_vsphere_host_device_cap: 200,
-    });
-    expect(screen.getByTestId('infra-protections')).toBeInTheDocument();
-    expect(
-      document.querySelector('[data-protection="infra_vsphere_block_excess_privileges"]'),
-    ).toBeNull();
-    expect(document.querySelector('[data-protection="infra_maintenance_follows_host"]')).toBeNull();
-    expect(document.querySelector('[data-limit="infra_vsphere_host_device_cap"]')).toBeNull();
-    // F0 rows unchanged
-    expect(document.querySelector('[data-protection="infra_auth_backoff_enabled"]')).not.toBeNull();
-  });
-
-  it('with the keys: both protections and the Limits rows with reason and range; a switch writes its key', async () => {
-    const calls = mockFetch(
-      dashRoutes({}, (m, url, body) =>
-        m === 'PUT' && url === '/api/settings' ? { status: 200, body: body as object } : undefined,
-      ),
-    );
-    show({
-      feature_infra_virtualization_enabled: true,
-      infra_maintenance_follows_host: true,
-      infra_vsphere_block_excess_privileges: true,
       infra_vsphere_host_device_cap: 200,
       infra_object_picker_max: 50,
       infra_support_end_notice_days: 90,
     });
-    const prot = document.querySelector(
-      '[data-protection="infra_vsphere_block_excess_privileges"]',
-    ) as HTMLElement;
-    expect(prot).toHaveTextContent('Block over-privileged vCenter accounts');
-    expect(prot).toHaveTextContent('Off: a warning only.');
-    expect(
-      document.querySelector('[data-protection="infra_maintenance_follows_host"]'),
-    ).not.toBeNull();
     const cap = document.querySelector(
       '[data-limit="infra_vsphere_host_device_cap"]',
     ) as HTMLElement;
     expect(cap).toHaveTextContent('A mistaken binding must not create a flood of devices.');
     expect(cap).toHaveTextContent('0–100,000');
     expect(document.querySelector('[data-limit="infra_object_picker_max"]')).not.toBeNull();
-    fireEvent.click(within(prot).getByRole('switch'));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
-      infra_vsphere_block_excess_privileges: false,
-    });
   });
 });
 

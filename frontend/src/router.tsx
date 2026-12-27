@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from './api/endpoints';
-import { infraFeatureOn } from './hooks/infraFeatures';
-import { INFRA_AREAS } from './api/infra'; // [idea-S4]
+import { infraFeatureOn, useInfraInUse } from './hooks/infraFeatures';
 import { Layout } from './components/Layout';
 import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
@@ -92,15 +91,16 @@ function CloudRoute() {
  * of its own, as Find across the system); otherwise it is an unknown path like `/cloud` while OFF.
  */
 function ConnHealthRoute() {
+  // [1.11 stage D] infrastructure in use (no area switch any more) or the AWS inventory ON
+  const inUse = useInfraInUse();
   const q = useQuery({
     queryKey: qk.publicSettings,
     queryFn: endpoints.publicSettings,
     staleTime: 60_000,
   });
-  const f = q.data?.features;
-  const on = INFRA_AREAS.some((a) => infraFeatureOn(f, a)) || infraFeatureOn(f, 'aws_inventory');
+  const on = inUse.on || infraFeatureOn(q.data?.features, 'aws_inventory');
   if (on) return <ConnectionHealthPage />;
-  if (q.isPending) return <Loading />;
+  if (q.isPending || !inUse.loaded) return <Loading />;
   return <NotFound />;
 }
 

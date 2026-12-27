@@ -83,8 +83,70 @@ export function ResultLine({
       {countOf(result.capped) > 0 && (
         <> · {t('links.disc.result.capped', { count: countOf(result.capped) })}</>
       )}
+      {countOf(result.moved) > 0 && (
+        <span data-testid="rule-result-moved">
+          {' · '}
+          {t('links.disc.result.moved', { count: countOf(result.moved) })}
+        </span>
+      )}
+      {countOf(result.removed) > 0 && (
+        <span data-testid="rule-result-removed">
+          {' · '}
+          {t('links.disc.result.removed', { count: countOf(result.removed) })}
+        </span>
+      )}
     </span>
   );
+}
+
+/** The lists of a run / turn-on answer: interfaces renumbered (same sensor) and objects removed. */
+export function ResultDetails({ result }: { result: SyncAnswer | null | undefined }) {
+  const { t } = useTranslation();
+  if (!result || result.error) return null;
+  const moved = Array.isArray(result.moved) ? result.moved : [];
+  const removed = Array.isArray(result.removed) ? result.removed : [];
+  if (!moved.length && !removed.length) return null;
+  return (
+    <div className="grid gap-1 text-[13px]" data-testid="rule-result-details">
+      {moved.length > 0 && (
+        <div data-testid="rule-moved">
+          <div className="font-medium">{t('links.disc.result.moved', { count: moved.length })}</div>
+          <ul className="m-0 mt-0.5 list-disc ps-5">
+            {moved.map((m) => (
+              <li key={m.sensor_id}>
+                <bdi dir="auto">{m.name}</bdi>{' '}
+                <span className="text-ink-muted">
+                  {t('links.disc.result.movedFromTo', { from: keyText(m.from), to: keyText(m.to) })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {removed.length > 0 && (
+        <div data-testid="rule-removed">
+          <div className="font-medium">
+            {t('links.disc.result.removed', { count: removed.length })}
+          </div>
+          <ul className="m-0 mt-0.5 list-disc ps-5">
+            {removed.map((r, i) => (
+              <li key={r.sensor_id ?? `k${i}`}>
+                <bdi dir="auto">{r.name}</bdi>
+              </li>
+            ))}
+          </ul>
+          <p className="m-0 text-xs text-ink-muted">{t('links.disc.result.historyKept')}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An object's key / an ifIndex as text (numbers and lists as written by the server). */
+export function keyText(k: unknown): string {
+  if (typeof k === 'string') return k;
+  if (typeof k === 'number') return String(k);
+  return JSON.stringify(k);
 }
 
 /** What a preview says the next sync would do. */
@@ -147,6 +209,28 @@ export function PreviewView({ kind, p }: { kind: Rule['kind']; p: SyncAnswer }) 
       )}
       {countOf(p.back) > 0 && (
         <p className="m-0">{t('links.disc.preview.back', { count: countOf(p.back) })}</p>
+      )}
+      {countOf(p.moved) > 0 && (
+        <p className="m-0" data-testid="rule-preview-moved">
+          {t('links.disc.preview.moved', { count: countOf(p.moved) })}
+        </p>
+      )}
+      {countOf(p.due_for_removal) > 0 && (
+        <div data-testid="rule-preview-removal">
+          <div className="font-medium text-status-warning">
+            {t('links.disc.preview.willRemove', { count: countOf(p.due_for_removal) })}
+          </div>
+          {Array.isArray(p.due_for_removal) && (
+            <ul className="m-0 mt-1 list-disc ps-5">
+              {p.due_for_removal.map((r, i) => (
+                <li key={r.sensor_id ?? `k${i}`}>
+                  <bdi dir="auto">{r.name ?? keyText(r.key)}</bdi>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="m-0 text-xs text-ink-muted">{t('links.disc.result.historyKept')}</p>
+        </div>
       )}
       {partial && (
         <p className="m-0 text-xs text-status-warning">{t('links.disc.preview.partial')}</p>

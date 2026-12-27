@@ -840,7 +840,9 @@
     "sync_off": "The rule is off. Turn it on to run it.",
     "nothing_to_discover": "The template has nothing of this kind to discover.",
     "keep_days_not_available": "Removing gone objects after a number of days is not available in this version: they are kept forever.",
-    "no_preview": "A preview is not available for this rule."
+    "no_preview": "A preview is not available for this rule.",
+    "confirm_required": "Confirm the step to continue.",
+    "risk_not_applicable": "This risk does not apply to this sensor: it is not the PowerShell collection sensor of a device with an Exchange organisation link. Nothing was changed."
   },
   "sensorType": {
     "ping": "Ping",
@@ -8255,7 +8257,13 @@
         "baseline_other": "Baseline: {{count}} objects recorded, nothing added.",
         "summary": "{{added}} added · {{missing}} no longer present (paused) · {{back}} present again",
         "capped_one": "{{count}} waits for room under the limit",
-        "capped_other": "{{count}} wait for room under the limit"
+        "capped_other": "{{count}} wait for room under the limit",
+        "moved_one": "{{count}} renumbered by the device, same sensor",
+        "moved_other": "{{count}} renumbered by the device, same sensor",
+        "movedFromTo": "{{from}} → {{to}}",
+        "removed_one": "{{count}} removed (gone too long)",
+        "removed_other": "{{count}} removed (gone too long)",
+        "historyKept": "The sensors were deleted; their history is kept."
       },
       "preview": {
         "button": "Preview",
@@ -8269,7 +8277,11 @@
         "willPause_other": "{{count}} sensors would be paused (no longer present):",
         "back_one": "{{count}} sensor would be resumed (present again).",
         "back_other": "{{count}} sensors would be resumed (present again).",
-        "partial": "Part of the device did not answer: those rows are left as they are."
+        "partial": "Part of the device did not answer: those rows are left as they are.",
+        "moved_one": "{{count}} interface was renumbered by the device: the same sensor follows it.",
+        "moved_other": "{{count}} interfaces were renumbered by the device: the same sensors follow them.",
+        "willRemove_one": "{{count}} object would be removed (gone too long):",
+        "willRemove_other": "{{count}} objects would be removed (gone too long):"
       },
       "turnOn": {
         "title": "Turn on {{name}}",
@@ -8288,7 +8300,8 @@
         "sync_interval_s": "Check every (seconds)",
         "intervalDefault": "The keep-in-sync interval setting",
         "keep_days": "Objects no longer found",
-        "rules": "Which objects"
+        "rules": "Which objects",
+        "keep_days_n": "Days gone before removal"
       },
       "keepForever": "Kept forever",
       "rulesTemplate": "The template's rules",
@@ -8344,7 +8357,51 @@
         "appliesTo": "Applies to: {{kinds}}",
         "editFeatures": "Edit in Settings › Features",
         "editApi": "No settings screen yet: set with the settings API"
-      }
+      },
+      "dueForRemoval_one": "{{count}} will be removed at the next check",
+      "dueForRemoval_other": "{{count}} will be removed at the next check",
+      "keepRemove_one": "Removed after {{count}} day gone",
+      "keepRemove_other": "Removed after {{count}} days gone",
+      "keepRemoveMode": "Remove after a number of days",
+      "keepRange": "1 to {{max}} days (setting \"discovery_keep_days_max\")",
+      "keepWarning_one": "An object gone for more than {{count}} day is removed at the next check: its sensor is deleted. The sensor's history is kept.",
+      "keepWarning_other": "An object gone for more than {{count}} days is removed at the next check: its sensor is deleted. The sensor's history is kept."
+    },
+    "hold": {
+      "title_one": "{{count}} item was paused by the upgrade",
+      "title_other": "{{count}} items were paused by the upgrade",
+      "intro": "Paused on upgrade because the area switch was removed. They collected nothing in 1.10; resume each one to start collecting.",
+      "reason": "Paused on upgrade: the area switch was removed",
+      "since": "since {{time}}",
+      "resume": "Resume",
+      "resumed": "Resumed. Collection starts at the next interval.",
+      "link": "Link {{id}}",
+      "sensor": "Sensor {{id}}",
+      "bindingNote": "Paused on upgrade because the area switch was removed. Resume to collect."
+    }
+  },
+  "risk": {
+    "title": "Accepted risk",
+    "what": "Exchange management cmdlets run on this device's PowerShell connection only while the risk is accepted here. Otherwise their sensors read \"Management cmdlets are off\".",
+    "off": "Not accepted: the management cmdlets do not run.",
+    "acceptedTitle": "Risk accepted: the management cmdlets run",
+    "byUpgrade": "Accepted by the upgrade (they ran in 1.10)",
+    "by": "Accepted by {{user}} on {{time}}",
+    "accept": "Accept the risk…",
+    "withdraw": "Withdraw…",
+    "acceptTitle": "Run the Exchange management cmdlets?",
+    "warnTitle": "This account can do more than read",
+    "warnBody": "The management cmdlets run with an Exchange account that has management rights. NetworkMonitor only runs the fixed read-only list, but anyone who gets this account can change the organisation.",
+    "warnStill": "The privilege check and \"Block over-privileged accounts\" still apply.",
+    "acceptCheck": "I accept the risk",
+    "acceptDo": "Accept the risk",
+    "withdrawTitle": "Withdraw the accepted risk?",
+    "withdrawBody": "The management cmdlets stop. Their sensors read \"Management cmdlets are off\".",
+    "withdrawDo": "Withdraw",
+    "deviceTitle_one": "{{count}} accepted risk on this device",
+    "deviceTitle_other": "{{count}} accepted risks on this device",
+    "name": {
+      "mgmt_cmdlets": "Exchange management cmdlets"
     }
   }
 }

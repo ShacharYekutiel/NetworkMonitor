@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { infraApi, type ServiceTemplateInfo } from '../../../api/infra';
+import { infraApi, isRetiredInfraFeature, type ServiceTemplateInfo } from '../../../api/infra';
 import type { ServiceTemplateListItem } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
@@ -20,19 +20,24 @@ function VersionCoverage({ id }: { id: string }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const q = useQuery({ queryKey: ['infra', 'template', id], queryFn: () => infraApi.template(id) });
-  if (q.isLoading) return <p className="m-0 text-[13px] text-ink-muted">{ti('f0.tpl.loadingCoverage')}</p>;
+  if (q.isLoading)
+    return <p className="m-0 text-[13px] text-ink-muted">{ti('f0.tpl.loadingCoverage')}</p>;
   if (q.error) return <ErrorBox error={q.error} />;
   const queries = q.data?.queries ?? [];
   if (!queries.length) return null;
   return (
     <section data-testid="tpl-queries">
-      <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.queries.title')}</h4>
+      <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">
+        {ti('f0.tpl.queries.title')}
+      </h4>
       <ul className="m-0 grid list-none gap-1.5 p-0 text-[13px]">
         {queries.map((x) => {
           const name = x.name ? l10n(x.name, i18n.language) : '';
           return (
             <li key={x.id} className="min-w-0" data-testid="tpl-query">
-              <span className="font-medium">{name ? <bdi dir="auto">{name}</bdi> : <bdi dir="ltr">{x.id}</bdi>}</span>{' '}
+              <span className="font-medium">
+                {name ? <bdi dir="auto">{name}</bdi> : <bdi dir="ltr">{x.id}</bdi>}
+              </span>{' '}
               <code dir="ltr" className="text-[12px] text-ink-subtle">
                 {name ? `${x.id} · ` : ''}
                 {x.kind ?? x.variants?.[0]?.kind ?? x.source}
@@ -51,7 +56,9 @@ function VersionCoverage({ id }: { id: string }) {
                       )}{' '}
                       ·{' '}
                       <span className={v.verified ? 'text-status-up' : 'text-ink-muted'}>
-                        {v.verified ? ti('f0.tpl.queries.verified') : ti('f0.tpl.queries.notVerified')}
+                        {v.verified
+                          ? ti('f0.tpl.queries.verified')
+                          : ti('f0.tpl.queries.notVerified')}
                       </span>
                     </li>
                   ))}
@@ -70,7 +77,9 @@ function VersionCoverage({ id }: { id: string }) {
 /** "1 Dec 2026" (a calendar date, no time of day). */
 function dateText(d: string, lang: string): string {
   const v = new Date(`${d.slice(0, 10)}T12:00:00Z`);
-  return Number.isNaN(v.getTime()) ? d : new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(v);
+  return Number.isNaN(v.getTime())
+    ? d
+    : new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(v);
 }
 
 export function ServiceTemplateCard({
@@ -122,12 +131,16 @@ export function ServiceTemplateCard({
               {ti(`f0.tpl.maturity.${maturity}`)}
             </span>
           )}
-          <span className={cx(TAG, TAG_TONE.neutral)}>
-            {ti('f0.tpl.requires', { feature: ti(`features.name.${info.requires.feature}`) })}
-          </span>
+          {/* [1.11 stage D] an area is no switch any more: only a feature that still is one is "needed" */}
+          {!isRetiredInfraFeature(info.requires.feature) && (
+            <span className={cx(TAG, TAG_TONE.neutral)}>
+              {ti('f0.tpl.requires', { feature: ti(`features.name.${info.requires.feature}`) })}
+            </span>
+          )}
           {!!info.applies_to?.infra_kind?.length && (
             <span className={cx(TAG, TAG_TONE.neutral)}>
-              {ti('f0.tpl.appliesTo')}: {info.applies_to.infra_kind.map((k) => ti(`f0.kind.${k}`)).join(', ')}
+              {ti('f0.tpl.appliesTo')}:{' '}
+              {info.applies_to.infra_kind.map((k) => ti(`f0.kind.${k}`)).join(', ')}
             </span>
           )}
         </div>
@@ -138,14 +151,18 @@ export function ServiceTemplateCard({
         )}
         <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-muted">
           <span data-testid="tpl-bound">
-            {info.bound_count ? ti('f0.tpl.bound', { count: info.bound_count }) : ti('f0.tpl.boundNone')}
+            {info.bound_count
+              ? ti('f0.tpl.bound', { count: info.bound_count })
+              : ti('f0.tpl.boundNone')}
           </span>
           {info.upgrade_available_count > 0 && (
             <span className="text-accent-ink" data-testid="tpl-upgrades">
               {ti('f0.tpl.upgrades', { count: info.upgrade_available_count })}
             </span>
           )}
-          {info.coverage_date && <span>{ti('f0.tpl.coverage', { date: dateText(info.coverage_date, lang) })}</span>}
+          {info.coverage_date && (
+            <span>{ti('f0.tpl.coverage', { date: dateText(info.coverage_date, lang) })}</span>
+          )}
         </p>
         {info.supported_versions.length > 0 && (
           <p className="m-0 text-[13px]">

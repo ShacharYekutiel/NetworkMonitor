@@ -215,10 +215,9 @@ export const qkSql = {
 };
 
 const src = (b: number) => `/infra/sql/${b}`;
+// [1.11 stage D] H1: the list and instance reads are removed (404); what sets up or unblocks
+// collection stays (the answer of a check is the instance as the server reads it).
 export const sqlApi = {
-  list: (q: { q?: string; cursor?: string; limit?: number; state?: string }) =>
-    api.get<{ items: SqlSource[]; next_cursor: string | null }>('/infra/sql', q),
-  source: (b: number) => api.get<SqlSource>(src(b)),
   checkPrivileges: (b: number) => api.post<SqlSource>(`${src(b)}/privileges/check`),
   acceptRisk: (b: number, digest: string) =>
     api.post<SqlSource>(`${src(b)}/privileges/accept`, { digest, confirm: 'accept_risk' }),

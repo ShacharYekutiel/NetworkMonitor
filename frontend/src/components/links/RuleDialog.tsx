@@ -1,12 +1,14 @@
 // [1.11 stage C] One discovery rule (api.md § [1.11 stage C] Discovery rules): its settings (an admin
-// edits exactly the fields the rule lists in `editable`; `keep_days` is always 0 = keep forever and is
-// shown read-only), its preview (SNMP rules) and its objects, paged, with present / gone, first / last
+// edits exactly the fields the rule lists in `editable`; `keep_days`: 0 = keep forever, or remove gone
+// objects after N days (1 – `discovery_keep_days_max`), read-only for a viewer), its preview (SNMP rules) and its objects, paged, with present / gone, first / last
 // seen, missing since, the sensor's status and a monitor selector limited to `monitor_choices`.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
+  KEEP_DAYS_MAX_DEFAULT,
+  KEEP_DAYS_MAX_KEY,
   editableOnly,
   qkRules,
   rulesApi,
@@ -30,6 +32,7 @@ import {
   Loading,
   Modal,
   ModalActions,
+  Notice,
   SegmentedControl,
   Select,
   TAG,
@@ -48,6 +51,28 @@ function keyText(k: unknown): string {
   return typeof k === 'string' ? k : JSON.stringify(k);
 }
 
+/** The largest `keep_days` (setting `discovery_keep_days_max`, from the discovery settings list). */
+function useKeepDaysMax(enabled: boolean): number {
+  const q = useQuery({
+    queryKey: qkRules.settings,
+    queryFn: () => rulesApi.settings(),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const v = q.data?.items.find((s) => s.key === KEEP_DAYS_MAX_KEY)?.value;
+  return typeof v === 'number' && v >= 1 ? v : KEEP_DAYS_MAX_DEFAULT;
+}
+
+/** `keep_days` as typed: 0 (keep forever) or 1..max; null when it is not a whole number in range. */
+export function parseKeepDays(mode: 'keep' | 'remove', days: string, max: number): number | null {
+  if (mode === 'keep') return 0;
+  const t = days.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= max ? n : null;
+}
+
 /** The scalar settings an admin edits here (only those in `editable`). */
 function SettingsForm({ rule, deviceId }: { rule: Rule; deviceId: number }) {
   const { t } = useTranslation();
@@ -60,12 +85,27 @@ function SettingsForm({ rule, deviceId }: { rule: Rule; deviceId: number }) {
   const [policy, setPolicy] = useState<MissingPolicy>(rule.missing_policy);
   const [days, setDays] = useState(num(rule.missing_days));
   const [interval, setInterval] = useState(num(rule.sync_interval_s));
+  const keepEd = ed('keep_days');
+  const keepMax = useKeepDaysMax(keepEd);
+  const [keepMode, setKeepMode] = useState<'keep' | 'remove'>(
+    rule.keep_days > 0 ? 'remove' : 'keep',
+  );
+  const [keepDays, setKeepDays] = useState(rule.keep_days > 0 ? String(rule.keep_days) : '30');
   useEffect(() => {
     setMax(num(rule.max_objects));
     setPolicy(rule.missing_policy);
     setDays(num(rule.missing_days));
     setInterval(num(rule.sync_interval_s));
-  }, [rule.max_objects, rule.missing_policy, rule.missing_days, rule.sync_interval_s]);
+    setKeepMode(rule.keep_days > 0 ? 'remove' : 'keep');
+    if (rule.keep_days > 0) setKeepDays(String(rule.keep_days));
+  }, [
+    rule.max_objects,
+    rule.missing_policy,
+    rule.missing_days,
+    rule.sync_interval_s,
+    rule.keep_days,
+  ]);
+  const keepValue = parseKeepDays(keepMode, keepDays, keepMax);
   const toNum = (s: string) => (s.trim() === '' ? null : Number(s));
   const body: RulePatch = {};
   if (ed('max_objects') && toNum(max) !== rule.max_objects) body.max_objects = toNum(max);
@@ -73,9 +113,12 @@ function SettingsForm({ rule, deviceId }: { rule: Rule; deviceId: number }) {
   if (ed('missing_days') && toNum(days) !== rule.missing_days) body.missing_days = toNum(days);
   if (ed('sync_interval_s') && toNum(interval) !== rule.sync_interval_s)
     body.sync_interval_s = toNum(interval);
+  if (keepEd && keepValue !== null && keepValue !== rule.keep_days) body.keep_days = keepValue;
   const send = editableOnly(rule, body);
+  const keepBad = keepEd && keepValue === null;
   const dirty = Object.keys(send).length > 0;
-  const bad = Object.values(send).some((v) => typeof v === 'number' && !Number.isFinite(v));
+  const bad =
+    keepBad || Object.values(send).some((v) => typeof v === 'number' && !Number.isFinite(v));
   const save = useMutation({
     mutationFn: () => rulesApi.patch(rule.rule_id, send),
     onSuccess: () => {
@@ -84,7 +127,11 @@ function SettingsForm({ rule, deviceId }: { rule: Rule; deviceId: number }) {
     },
   });
   const anyEditable =
-    ed('max_objects') || ed('missing_policy') || ed('missing_days') || ed('sync_interval_s');
+    ed('max_objects') ||
+    ed('missing_policy') ||
+    ed('missing_days') ||
+    ed('sync_interval_s') ||
+    keepEd;
   const showRules = rule.kind === 'instance_set';
   return (
     <section className="grid gap-3" data-testid="rule-settings">
@@ -141,16 +188,64 @@ function SettingsForm({ rule, deviceId }: { rule: Rule; deviceId: number }) {
           </Field>
         )}
       </div>
-      <dl className="m-0 grid gap-1 text-[13.5px]">
-        <div className="flex flex-wrap items-center gap-2" data-testid="rule-keep">
-          <dt className="text-ink-muted" id={`rule-keep-${rule.rule_id}`}>
-            {t('links.disc.field.keep_days')}
-          </dt>
-          <dd className="m-0 font-medium" aria-labelledby={`rule-keep-${rule.rule_id}`}>
-            {t('links.disc.keepForever')}
-          </dd>
-          <HelpTip helpKey="help.discovery.keepDays" fieldId={`rule-keep-${rule.rule_id}`} />
+      {keepEd && (
+        <div className="grid gap-2" data-testid="rule-keep-edit">
+          <Field label={t('links.disc.field.keep_days')} help="help.discovery.keepDays">
+            <Select
+              value={keepMode}
+              onChange={(e) => setKeepMode(e.target.value as 'keep' | 'remove')}
+              data-testid="rule-keep-mode"
+            >
+              <option value="keep">{t('links.disc.keepForever')}</option>
+              <option value="remove">{t('links.disc.keepRemoveMode')}</option>
+            </Select>
+          </Field>
+          {keepMode === 'remove' && (
+            <>
+              <Field
+                label={t('links.disc.field.keep_days_n')}
+                hint={
+                  <span className={keepBad ? 'text-status-down' : undefined}>
+                    {t('links.disc.keepRange', { max: keepMax })}
+                  </span>
+                }
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={keepMax}
+                  step={1}
+                  inputMode="numeric"
+                  value={keepDays}
+                  onChange={(e) => setKeepDays(e.target.value)}
+                  aria-invalid={keepBad || undefined}
+                  data-testid="rule-keep-days"
+                  className="max-w-[10rem]"
+                />
+              </Field>
+              <Notice tone="warning" className="text-[13px]">
+                <span data-testid="rule-keep-warning">
+                  {t('links.disc.keepWarning', { count: keepValue ?? 0 })}
+                </span>
+              </Notice>
+            </>
+          )}
         </div>
+      )}
+      <dl className="m-0 grid gap-1 text-[13.5px]">
+        {!keepEd && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="rule-keep">
+            <dt className="text-ink-muted" id={`rule-keep-${rule.rule_id}`}>
+              {t('links.disc.field.keep_days')}
+            </dt>
+            <dd className="m-0 font-medium" aria-labelledby={`rule-keep-${rule.rule_id}`}>
+              {rule.keep_days > 0
+                ? t('links.disc.keepRemove', { count: rule.keep_days })
+                : t('links.disc.keepForever')}
+            </dd>
+            <HelpTip helpKey="help.discovery.keepDays" fieldId={`rule-keep-${rule.rule_id}`} />
+          </div>
+        )}
         {!ed('missing_policy') && rule.kind !== 'instance_set' && (
           <div className="flex flex-wrap gap-2">
             <dt className="text-ink-muted">{t('links.disc.field.missing_policy')}</dt>

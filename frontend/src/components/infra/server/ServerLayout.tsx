@@ -4,6 +4,7 @@
 // device's own tabs, the Templates tab and the server's Views / Windows event log tabs) and the
 // bodies; this file gives the server's extra tab ids (`useServerTabs`), the remembered tab
 // (`useServerTabMemory`) and the bodies of the two server-only tabs (`ServerTabBody`).
+// [1.11 stage D] the cards follow the device's links (`GET /api/devices/{id}/sections`), not its kind.
 // Tab choice (architecture § IT.3.11, IT-X3): the account preference `infra.server.tab`; `?tab=` wins;
 // choosing a tab writes both. Without `?tab=` a remembered tab is put into the URL (replace), so the
 // device page's own tab logic keeps reading the URL only; an unknown remembered id → the first tab.
@@ -22,10 +23,6 @@ import { SourceObjectStrip } from '../vsphere/SourceObjectStrip';
 import { ClusterCards } from '../storage/ClusterCard';
 import { useWinrmHost } from '../servers/PrivilegeCard';
 import { FailoverClusterCards } from '../cluster/ClusterCard';
-import { InstanceCards } from '../sql/InstanceCard';
-import { OrgCards } from '../exchange/OrgCard';
-import { FarmCards } from '../sharepoint/FarmCard';
-import { SharePointServerSections } from '../sharepoint/ServerSections';
 import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
 import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
@@ -59,39 +56,57 @@ export function useServerKind(device: object | undefined): InfraKind | null {
   return on && device ? deviceInfraKind(device) : null;
 }
 
-export function ServerLayout({ deviceId, kind }: { deviceId: number; kind: InfraKind }) {
-  // [infra-S3] the Windows host row (asked only while infra_servers is ON, for a server)
-  const win = useWinrmHost(deviceId, kind === 'server');
+/**
+ * [1.11 stage D] the server cards of the device page, by link (api.md § [1.11 stage D]
+ * `GET /api/devices/{id}/sections` `cards`): one per schema-2 link with a card, whatever the
+ * device's kind. `null` (no answer from the server): the 1.10 rule by kind.
+ */
+export type ServerCards = ReadonlySet<string> | null;
+
+export function ServerLayout({
+  deviceId,
+  kind,
+  cards = null,
+}: {
+  deviceId: number;
+  /** null: the device has no `infra_kind` (no strips), only the cards of its links */
+  kind: InfraKind | null;
+  cards?: ServerCards;
+}) {
+  // [infra-S3] the Windows host row (asked for a server, or a device with a Windows card)
+  const winCard = cards ? cards.has('windows') : kind === 'server';
+  const win = useWinrmHost(deviceId, winCard || kind === 'server');
   // the device page's own query (same key: from the cache)
   const device = useQuery({
     queryKey: qk.device(deviceId),
     queryFn: () => endpoints.device(deviceId),
   });
+  const has = (card: string, byKind: boolean) => (cards ? cards.has(card) : byKind);
   return (
     <>
-      {/* [infra-S1] the vCenter's warning mark and the source-object strip of a promoted VM / host device */}
-      {device.data && <InfraWarningLine device={device.data} />}
-      {device.data && <SourceObjectStrip device={device.data} />}
-      <ServerStrips deviceId={deviceId} kind={kind} />
-      {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device (nothing while the feature is OFF) */}
-      {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
-      {/* [infra-S2] the NetApp ONTAP card of a cluster device (nothing while the feature is OFF) */}
-      {showsOntapCard(kind) && <ClusterCards deviceId={deviceId} />}
-      {/* [infra-S4] the failover cluster card of a cluster device (nothing while the feature is OFF) */}
-      {kind === 'service' && <FailoverClusterCards deviceId={deviceId} />}
-      {/* [infra-S3] the Windows server card (nothing while the feature is OFF or without a winrm binding) */}
-      {kind === 'server' && win.data && <WindowsCard host={win.data} />}
+      {kind && (
+        <>
+          {/* [infra-S1] the vCenter's warning mark and the source-object strip of a promoted VM / host device */}
+          {device.data && <InfraWarningLine device={device.data} />}
+          {device.data && <SourceObjectStrip device={device.data} />}
+          <ServerStrips deviceId={deviceId} kind={kind} />
+        </>
+      )}
+      {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device */}
+      {has('vmware', kind === 'service' || kind === 'hypervisor') && (
+        <VcenterCards deviceId={deviceId} />
+      )}
+      {/* [infra-S2] the NetApp ONTAP card of a cluster device */}
+      {has('ontap', showsOntapCard(kind)) && <ClusterCards deviceId={deviceId} />}
+      {/* [infra-S4] the failover cluster card of a cluster device */}
+      {has('failover_cluster', kind === 'service') && <FailoverClusterCards deviceId={deviceId} />}
+      {/* [infra-S3] the Windows server card (a winrm link with its host row) */}
+      {winCard && win.data && <WindowsCard host={win.data} />}
       {/* [infra-S4] a cluster node: its cluster, or the banner to set up cluster monitoring */}
       {kind === 'server' && win.data && <ClusterMemberStrip host={win.data} />}
       {kind === 'server' && win.data && <SetupClusterBanner host={win.data} />}
-      {/* [infra-S5] one card per SQL Server instance binding (nothing while the feature is OFF) */}
-      <InstanceCards deviceId={deviceId} />
-      {/* [infra-S7] the SharePoint server sections (nothing while the feature is OFF or unbound) */}
-      {kind === 'server' && <SharePointServerSections deviceId={deviceId} />}
-      {/* [infra-S6] the Exchange organisation card (nothing while the feature is OFF) */}
-      {kind === 'service' && <OrgCards deviceId={deviceId} />}
-      {/* [infra-S7] the SharePoint farm card (nothing while the feature is OFF) */}
-      {kind === 'service' && <FarmCards deviceId={deviceId} />}
+      {/* [1.11 stage D] H1: no SQL Server, Exchange or SharePoint card any more (their sensors are on
+          this page; their setup is on the link in the Templates tab) */}
     </>
   );
 }

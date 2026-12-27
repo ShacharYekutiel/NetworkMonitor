@@ -33,7 +33,7 @@ import {
   cx,
 } from '../ui';
 import { RuleDialog } from './RuleDialog';
-import { PreviewView, ResultLine, RuleErrorBox, ruleName } from './DiscoveryParts';
+import { PreviewView, ResultDetails, ResultLine, RuleErrorBox, ruleName } from './DiscoveryParts';
 
 export function useDeviceRules(deviceId: number, enabled = true) {
   return useQuery({
@@ -100,6 +100,7 @@ function TurnOnDialog({
               ) : (
                 <ResultLine kind={rule.kind} result={done.result} />
               )}
+              <ResultDetails result={done.result} />
             </div>
           </Notice>
         )}
@@ -247,6 +248,17 @@ function RuleRow({ rule, deviceId }: { rule: Rule; deviceId: number }) {
             ignored: c.ignored,
           })}
         </span>
+        {(c.due_for_removal ?? 0) > 0 && (
+          <span className="text-status-warning" data-testid="rule-due">
+            <span aria-hidden="true">▲ </span>
+            {t('links.disc.dueForRemoval', { count: c.due_for_removal ?? 0 })}
+          </span>
+        )}
+        {rule.keep_days > 0 && (
+          <span data-testid="rule-keep-line">
+            {t('links.disc.keepRemove', { count: rule.keep_days })}
+          </span>
+        )}
         <span data-testid="rule-last-sync" title={formatDateTime(rule.last_sync_at)}>
           {rule.last_sync_at
             ? t('links.disc.lastSync', { when: formatRelative(rule.last_sync_at) })
@@ -259,6 +271,7 @@ function RuleRow({ rule, deviceId }: { rule: Rule; deviceId: number }) {
           <span data-testid="rule-run-result">
             <ResultLine kind={rule.kind} result={run.data} />
           </span>
+          <ResultDetails result={run.data} />
         </Notice>
       )}
       <RuleErrorBox error={run.error} />

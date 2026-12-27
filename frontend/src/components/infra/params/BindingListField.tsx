@@ -10,7 +10,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
 import { endpoints, qk } from '../../../api/endpoints';
-import { infraApi, type BindingListItem, type TemplateParam } from '../../../api/infra';
+import {
+  infraApi,
+  isRetiredInfraFeature,
+  type BindingListItem,
+  type TemplateParam,
+} from '../../../api/infra';
 import { infraFeatureOn, type InfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
@@ -70,8 +75,12 @@ export function useTemplateFeatureOn(template: string | undefined): {
   const t = tpls.data?.items.find((x) => x.id === template);
   const feature = t?.requires?.feature ?? null;
   const loaded = !!tpls.data && !!pub.data;
+  // [1.11 stage D] an area is always available (no switch any more)
   const on =
-    !!t && (feature === null || infraFeatureOn(pub.data?.features, feature as InfraFeature));
+    !!t &&
+    (feature === null ||
+      isRetiredInfraFeature(feature) ||
+      infraFeatureOn(pub.data?.features, feature as InfraFeature));
   return { on: loaded && on, feature, loaded };
 }
 
@@ -203,7 +212,10 @@ export function BindingListField({
                   </button>
                 )}
                 {missing && !e && (
-                  <span className="basis-full text-xs text-status-warning" data-testid="blist-missing">
+                  <span
+                    className="basis-full text-xs text-status-warning"
+                    data-testid="blist-missing"
+                  >
                     {ti('s7.blist.missing')}
                   </span>
                 )}

@@ -354,6 +354,9 @@ export function BindDialog({
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       void qc.invalidateQueries({ queryKey: ['links'] });
       void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
+      // [1.11 stage D] the first schema-2 link puts infrastructure in use (the binding-only types)
+      void qc.invalidateQueries({ queryKey: qk.sensorTypes });
+      void qc.invalidateQueries({ queryKey: ['devices', 'sections', deviceId] });
       toast.push('success', ti('f0.bind.applied'));
       // [infra-S3] Kerberos and a short device name: said again after the apply (never blocking)
       if (hasKerberosShortHost(created))
@@ -927,6 +930,8 @@ export function BindingControls({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       void qc.invalidateQueries({ queryKey: ['links', 'links', deviceId] });
+      // [1.11 stage D] a state change ends an upgrade hold
+      void qc.invalidateQueries({ queryKey: ['devices', 'sections', deviceId] });
     },
   });
   // [infra-S6] QA8: "Re-check version" (POST /api/bindings/{id}/probe-version), a short result toast
@@ -983,10 +988,18 @@ export function BindingControls({
           <Chip tone="accent">{ti('f0.upg.available', { version: x.upgrade_available })}</Chip>
         )}
       </div>
-      {x.state === 'paused' && (
-        <p className="m-0 text-[13px] text-ink-muted" data-testid="binding-paused-note">
-          {ti('f0.bind.pausedNote')}
+      {x.state === 'paused' && x.paused_reason === 'area_switch_removed' ? (
+        // [1.11 stage D] paused by the upgrade (its area switch was removed): "Resume" below ends it
+        <p className="m-0 text-[13px] text-status-warning" data-testid="binding-held">
+          <span aria-hidden="true">▲ </span>
+          {t('links.hold.bindingNote')}
         </p>
+      ) : (
+        x.state === 'paused' && (
+          <p className="m-0 text-[13px] text-ink-muted" data-testid="binding-paused-note">
+            {ti('f0.bind.pausedNote')}
+          </p>
+        )
       )}
       {/* [infra-S5] a cap that bit, with the setting to raise (one request per row, when seen) */}
       <SetCapNotes bindingId={x.id} enabled={x.set_count > 0} />

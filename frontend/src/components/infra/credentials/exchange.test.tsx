@@ -574,13 +574,12 @@ describe('[infra-S6] S6-F1 connection tests', () => {
 });
 
 describe('[infra-S6] S6-F1 profile kinds and node sections', () => {
-  it('ldap with infra_applications; psrp only with infra_mgmt_cmdlets too', async () => {
-    mockFetch(routes({ features: { infra_applications: true } }));
+  it('[1.11 stage D] ldap and psrp while in use (no cmdlets switch any more); neither while not', async () => {
+    mockFetch(routes({ features: {} }));
     const v = wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    await waitFor(() =>
-      expect(within(kinds).getByRole('radio', { name: 'LDAP (Exchange)' })).toBeInTheDocument(),
-    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(kinds).queryByRole('radio', { name: 'LDAP (Exchange)' })).toBeNull();
     expect(within(kinds).queryByRole('radio', { name: 'Exchange PowerShell' })).toBeNull();
     v.unmount();
     vi.unstubAllGlobals();
@@ -650,9 +649,11 @@ describe('[infra-S6] S6-F1 profile kinds and node sections', () => {
   });
 
   it('device form OFF: no ldap / psrp section', async () => {
-    mockFetch(routes({ features: { infra_servers: true } }));
+    // [1.11 stage D] "OFF" = infrastructure not in use
+    mockFetch(routes({ features: {} }));
     wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
-    await screen.findByTestId('http-api-section');
+    await screen.findByRole('button', { name: 'Save' });
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('ldap-section')).toBeNull();
     expect(screen.queryByTestId('psrp-section')).toBeNull();
   });

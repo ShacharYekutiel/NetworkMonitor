@@ -1010,7 +1010,9 @@
       "infra_winrm_block_excess_privileges": "Block Windows accounts that can change the server",
       "infra_sql_block_excess_privileges": "Block SQL Server logins that can change the server",
       "infra_mgmt_cmdlets_block_excess": "Block Exchange cmdlet accounts that can run more",
-      "infra_exchange_psrp_https_only": "Exchange cmdlets over HTTPS only"
+      "infra_exchange_psrp_https_only": "Exchange cmdlets over HTTPS only",
+      "infra_block_excess_privileges": "Block over-privileged accounts",
+      "infra_encrypted_transport_only": "Encrypted connections only"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
@@ -1025,8 +1027,33 @@
       "infra_winrm_block_excess_privileges": "A Windows account that can change the server (for example a member of Administrators) collects nothing there until an administrator accepts the risk. Off: a warning only. The account's rights are still checked and marked.",
       "infra_sql_block_excess_privileges": "A SQL Server login that can change the server collects nothing until an administrator accepts the risk. Off = a warning only.",
       "infra_mgmt_cmdlets_block_excess": "A cmdlet account that can run more than the 7 approved Get-* cmdlets collects nothing until an administrator accepts the risk. Off = a warning only.",
-      "infra_exchange_psrp_https_only": "Owner item 28: the cmdlet connection uses HTTPS, so the server’s identity is checked by its certificate. Off allows HTTP only with Kerberos message encryption."
-    }
+      "infra_exchange_psrp_https_only": "Owner item 28: the cmdlet connection uses HTTPS, so the server’s identity is checked by its certificate. Off allows HTTP only with Kerberos message encryption.",
+      "infra_block_excess_privileges": "An account with more rights than collection needs (vCenter, storage, Windows, SQL Server, Exchange cmdlets) collects nothing until an administrator accepts the risk. Off: a warning only.",
+      "infra_encrypted_transport_only": "Windows servers (WinRM) and Exchange PowerShell are read only over HTTPS. Off: HTTP is allowed with message encryption where the sign-in supports it."
+    },
+    "state": {
+      "on": "On",
+      "partial": "On, with exceptions",
+      "off": "Off"
+    },
+    "appliesTo": "Applies to: {{list}}",
+    "mergedFrom": "Replaces: {{list}}",
+    "area": {
+      "vsphere": "vSphere",
+      "storage": "Storage",
+      "winrm": "Windows (WinRM)",
+      "sql": "SQL Server",
+      "exchange_cmdlets": "Exchange cmdlets",
+      "exchange_psrp": "Exchange PowerShell"
+    },
+    "exceptionsTitle": "Exceptions kept from 1.10",
+    "exception": "{{area}}: off (was \"{{from}}\" off in 1.10)",
+    "exceptionSince": "since {{time}}",
+    "end": "End exception…",
+    "endTitle": "End this exception?",
+    "endBody": "\"{{name}}\" then applies to {{area}} too, from now on. This cannot be undone: an exception can only be ended, never created again.",
+    "endDo": "End exception",
+    "endDone": "Exception ended. The protection now applies to this area."
   },
   "limits": {
     "title": "Advanced — limits and tuning",
@@ -2583,6 +2610,10 @@
       "missing": "{{n}} missing",
       "next": "next sync {{when}}",
       "nextSoon": "next sync at the next collection"
+    },
+    "setup": {
+      "title": "SQL Server setup",
+      "intro": "Check the login's rights to see what it may do, accept the risk if it can do more than read, and add an availability group's listener as a device."
     }
   },
   "s6": {
@@ -2809,6 +2840,11 @@
         "down": "down",
         "off": "off — shown only, never drives the status"
       }
+    },
+    "setup": {
+      "title": "Exchange setup",
+      "membersIntro": "The organisation's servers: confirm which ones become devices and members.",
+      "rightsIntro": "Check the management-cmdlet account's rights. Running the cmdlets at all is accepted on the device's PowerShell collection sensor."
     }
   },
   "s7": {
@@ -3041,6 +3077,10 @@
       "text_one": "Credentials won't be sent to: {{devices}}: it has a site-name (vhost) check.",
       "text_other": "Credentials won't be sent to: {{devices}}: they have a site-name (vhost) check.",
       "more": "{{list}} (+{{n}} more)"
+    },
+    "setup": {
+      "title": "SharePoint setup",
+      "intro": "The farm's servers: confirm which ones become devices and members, or remove a membership (never the device)."
     }
   },
   "krb": {

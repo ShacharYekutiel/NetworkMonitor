@@ -3,7 +3,8 @@
 // device is created with the listener's DNS name as its host, in the replica's own group, and every
 // bound replica is linked to it (`member_of`). Nothing is editable here; an AG without a listener
 // cannot be offered (no host). An AG device that already exists (409 conflict) reads the instance
-// again. Admins only; while `infra_sql_ag_device_auto` is ON the server creates it on its own.
+// again. [1.11 stage D] there is no instance read any more (H1): the panel shows the last check, so a
+// created device is written into it, and a conflict runs the check again. Admins only; while `infra_sql_ag_device_auto` is ON the server creates it on its own.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isApiError } from '../../../api/client';
 import { endpoints, qk } from '../../../api/endpoints';
@@ -47,13 +48,23 @@ export function AgDialog({
         'success',
         ti('s5.ag.created', { count: r.linked_replicas, n: formatNumber(r.linked_replicas, 0) }),
       );
-      void qc.invalidateQueries({ queryKey: qkSql.all });
+      qc.setQueryData<SqlSource | null>(qkSql.source(s.binding_id), (old) =>
+        old
+          ? {
+              ...old,
+              ag: old.ag.map((a) => (a.ag === offer.ag ? { ...a, device_id: r.device_id } : a)),
+            }
+          : old,
+      );
       void qc.invalidateQueries({ queryKey: qk.tree });
       onClose();
     },
     onError: (e) => {
       if (isApiError(e) && e.code === 'conflict')
-        void qc.invalidateQueries({ queryKey: qkSql.source(s.binding_id) });
+        void sqlApi
+          .checkPrivileges(s.binding_id)
+          .then((n) => qc.setQueryData(qkSql.source(s.binding_id), n))
+          .catch(() => undefined);
     },
   });
   const exists = isApiError(create.error) && create.error.code === 'conflict';

@@ -59,13 +59,10 @@ afterEach(async () => {
 });
 
 describe('[infra-S2] S2-F4 settings rows', () => {
-  it('storage OFF (another area ON): no S2 row, even when the server has the keys', () => {
+  it('[1.11 stage D] infrastructure not in use: no S2 row, even when the server has the keys', async () => {
     setup();
-    // [infra-S3] not `infra_servers`: the Windows line reuses the forecast and vendor-events keys
-    show({ feature_infra_hardware_enabled: true, ...S2_KEYS });
-    expect(
-      document.querySelector('[data-protection="infra_storage_block_excess_privileges"]'),
-    ).toBeNull();
+    show({ ...S2_KEYS });
+    await new Promise((r) => setTimeout(r, 20));
     for (const l of S2_LIMITS) expect(limitRow(l.key)).toBeNull();
     expect(limitRow('infra_forecast_window_days')).toBeNull();
   });
@@ -73,23 +70,12 @@ describe('[infra-S2] S2-F4 settings rows', () => {
   it('storage ON, older server without the keys: no S2 row', () => {
     setup();
     show({ feature_infra_storage_enabled: true });
-    expect(
-      document.querySelector('[data-protection="infra_storage_block_excess_privileges"]'),
-    ).toBeNull();
     for (const l of S2_LIMITS) expect(limitRow(l.key)).toBeNull();
   });
 
-  it('storage ON: the protection (default on) and every S2 limit with range and default; shared S1 rows; no vSphere-only row', () => {
+  it('in use: every S2 limit with range and default; the shared rows; [1.11 stage D] no area filter any more', () => {
     setup();
     show({ feature_infra_storage_enabled: true, ...S2_KEYS });
-    const prot = document.querySelector(
-      '[data-protection="infra_storage_block_excess_privileges"]',
-    ) as HTMLElement;
-    expect(prot).toHaveTextContent('Block storage accounts that can change the system');
-    expect(within(prot).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
-    expect(
-      document.querySelector('[data-protection="infra_vsphere_block_excess_privileges"]'),
-    ).toBeNull();
     const want: [string, string, string][] = [
       ['infra_storage_privilege_check_interval_s', '3,600–604,800', 'default 86,400'],
       ['infra_rest_page_size', '50–10,000', 'default 1,000'],
@@ -118,7 +104,9 @@ describe('[infra-S2] S2-F4 settings rows', () => {
     expect(limitRow('infra_inventory_removed_retention_days')!.textContent).toContain(
       'deleted at the source',
     );
-    expect(limitRow('infra_vsphere_update_interval_s')).toBeNull();
+    // the protections are the 8 of GET /api/infra/protections (InfraProtections.test.tsx); a limit the
+    // server has is shown whatever area it served in 1.10
+    expect(limitRow('infra_vsphere_update_interval_s')).not.toBeNull();
   });
 
   it('ranges: 0 vendor events is allowed (count only); out of range blocks saving', () => {
@@ -136,7 +124,7 @@ describe('[infra-S2] S2-F4 settings rows', () => {
     ).toBe('number');
   });
 
-  it('a changed limit and the protection are written through PUT /api/settings', async () => {
+  it('a changed limit is written through PUT /api/settings', async () => {
     const calls = setup();
     // the two keys without a fixed default need a value (or the automatic signal) to save
     show({
@@ -145,21 +133,10 @@ describe('[infra-S2] S2-F4 settings rows', () => {
       infra_collect_concurrency: 16,
       infra_write_batch_max: 100,
     });
-    fireEvent.click(
-      within(
-        document.querySelector(
-          '[data-protection="infra_storage_block_excess_privileges"]',
-        ) as HTMLElement,
-      ).getByRole('switch'),
-    );
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
-      infra_storage_block_excess_privileges: false,
-    });
     fireEvent.change(field('infra_rest_page_size'), { target: { value: '500' } });
     fireEvent.click(screen.getByTestId('limits-save'));
-    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
-    expect(calls.filter((c) => c.method === 'PUT')[1].body).toEqual({ infra_rest_page_size: 500 });
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+    expect(calls.filter((c) => c.method === 'PUT')[0].body).toEqual({ infra_rest_page_size: 500 });
   });
 
   it('a link to one limit (#infra-limit-<key>) opens the collapsed section', () => {
@@ -175,13 +152,10 @@ describe('[infra-S2] S2-F4 settings rows', () => {
     expect(document.getElementById('infra-limit-infra_set_max_instances')).not.toBeNull();
   });
 
-  it('Hebrew: the protection and a limit in Hebrew', async () => {
+  it('Hebrew: a limit in Hebrew', async () => {
     await i18n.changeLanguage('he');
     setup('he');
     show({ feature_infra_storage_enabled: true, ...S2_KEYS });
-    expect(
-      document.querySelector('[data-protection="infra_storage_block_excess_privileges"]'),
-    ).toHaveTextContent('חסימת חשבונות אחסון שיכולים לשנות את המערכת');
     expect(limitRow('infra_rest_page_size')).toHaveTextContent('רשומות לעמוד REST');
   });
 });

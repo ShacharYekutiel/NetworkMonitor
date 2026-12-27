@@ -39,36 +39,71 @@ const item = (id: number, label: string, extra: object = {}) => ({
   label,
   ...extra,
 });
-const ITEMS = [item(61, 'SQL1 / SQL Server'), item(62, 'SQL2 / SQL Server', { state: 'paused' }), item(63, 'SQL3 / SQL Server')];
+const ITEMS = [
+  item(61, 'SQL1 / SQL Server'),
+  item(62, 'SQL2 / SQL Server', { state: 'paused' }),
+  item(63, 'SQL3 / SQL Server'),
+];
 
 function routes(on = true, lang: 'en' | 'he' = 'en') {
   return (m: string, url: string) => {
-    if (url.startsWith('/api/auth/me')) return { status: 200, body: { user: { ...adminUser, language: lang } } };
+    if (url.startsWith('/api/auth/me'))
+      return { status: 200, body: { user: { ...adminUser, language: lang } } };
     const a = authRoutes(m, url);
     if (a) return a;
     if (url.startsWith('/api/settings/public'))
-      return { status: 200, body: { default_language: lang, features: { infra_applications: on } } };
+      return {
+        status: 200,
+        body: { default_language: lang, features: { infra_applications: on } },
+      };
     if (url.startsWith('/api/device-templates'))
       return {
         status: 200,
-        body: { items: [{ id: 'mssql_instance', name: 'SQL Server', schema: 2, requires: { feature: 'infra_applications' } }] },
+        body: {
+          items: [
+            {
+              id: 'mssql_instance',
+              name: 'SQL Server',
+              schema: 2,
+              requires: { feature: 'infra_applications' },
+            },
+          ],
+        },
       };
     if (url.startsWith('/api/bindings?template=mssql_instance'))
       return { status: 200, body: { items: ITEMS, total: 3, next_cursor: null } };
     if (url.startsWith('/api/bindings?ids=')) {
       const ids = decodeURIComponent(url.split('ids=')[1].split('&')[0]).split(',').map(Number);
       // 99: deleted or not visible — never in the answer
-      return { status: 200, body: { items: ITEMS.filter((b) => ids.includes(b.id)), total: 0, next_cursor: null } };
+      return {
+        status: 200,
+        body: { items: ITEMS.filter((b) => ids.includes(b.id)), total: 0, next_cursor: null },
+      };
     }
     return undefined;
   };
 }
 
-function Harness({ initial = '', error, readOnly }: { initial?: string; error?: unknown; readOnly?: boolean }) {
+function Harness({
+  initial = '',
+  error,
+  readOnly,
+}: {
+  initial?: string;
+  error?: unknown;
+  readOnly?: boolean;
+}) {
   const [v, setV] = useState(initial);
   return (
     <>
-      <BindingListField param={P} label="SQL Server instances" value={v} onChange={setV} error={error} readOnly={readOnly} />
+      <BindingListField
+        param={P}
+        label="SQL Server instances"
+        value={v}
+        onChange={setV}
+        error={error}
+        readOnly={readOnly}
+      />
       <output data-testid="value">{v}</output>
     </>
   );
@@ -104,7 +139,10 @@ describe('[infra-S7] binding_list pure', () => {
 
   it("the server's 422 per entry and for the list", () => {
     const e = new ApiError(422, 'validation_error', 'v', [
-      { loc: ['body', 'params', 'sql_instances', 1], msg: 'binding 99 is not a mssql_instance binding' },
+      {
+        loc: ['body', 'params', 'sql_instances', 1],
+        msg: 'binding 99 is not a mssql_instance binding',
+      },
       { loc: ['body', 'params', 'sql_instances'], msg: 'too many' },
       { loc: ['body', 'params', 'other', 0], msg: 'x' },
     ]);
@@ -127,12 +165,16 @@ describe('[infra-S7] BindingListField', () => {
     fireEvent.change(picker, { target: { value: '61' } });
     fireEvent.change(await within(f).findByTestId('blist-picker'), { target: { value: '62' } });
     expect(screen.getByTestId('value')).toHaveTextContent('61 62');
-    await waitFor(() => expect(within(f).getAllByTestId('blist-item')[1]).toHaveTextContent('SQL2 / SQL Server'));
+    await waitFor(() =>
+      expect(within(f).getAllByTestId('blist-item')[1]).toHaveTextContent('SQL2 / SQL Server'),
+    );
     expect(within(f).getAllByTestId('blist-item')[1]).toHaveTextContent('paused');
     expect(within(f).getByTestId('blist-count')).toHaveTextContent('(2 / 2)');
     // at the cap: no picker, the template's limit said
     expect(within(f).queryByTestId('blist-picker')).toBeNull();
-    expect(within(f).getByTestId('blist-cap')).toHaveTextContent('At most 2: the limit set by the template.');
+    expect(within(f).getByTestId('blist-cap')).toHaveTextContent(
+      'At most 2: the limit set by the template.',
+    );
     fireEvent.click(within(f).getByRole('button', { name: 'Remove SQL1 / SQL Server' }));
     expect(screen.getByTestId('value')).toHaveTextContent('62');
     expect(await within(f).findByTestId('blist-picker')).toBeInTheDocument();
@@ -141,7 +183,10 @@ describe('[infra-S7] BindingListField', () => {
   it('a held id no longer visible is said (never named); the 422 is on its entry', async () => {
     mockFetch(routes());
     const e = new ApiError(422, 'validation_error', 'v', [
-      { loc: ['body', 'params', 'sql_instances', 1], msg: 'binding 99 is not a mssql_instance binding' },
+      {
+        loc: ['body', 'params', 'sql_instances', 1],
+        msg: 'binding 99 is not a mssql_instance binding',
+      },
     ]);
     mount({ initial: '61\n99', error: e });
     const items = await screen.findAllByTestId('blist-item');
@@ -161,12 +206,13 @@ describe('[infra-S7] BindingListField', () => {
     expect(screen.queryByTestId('blist-add')).toBeNull();
   });
 
-  it("the target template's feature OFF: no binding request, said with the feature", async () => {
-    const calls = mockFetch(routes(false));
-    mount({ initial: '61' });
-    expect(await screen.findByTestId('blist-feature-off')).toHaveTextContent('is off');
-    expect(screen.queryByTestId('blist-add')).toBeNull();
-    expect(calls.some((c) => c.url.startsWith('/api/bindings'))).toBe(false);
+  // [1.11 stage D] an area is no switch any more: its template is never "off" (the area flag of an
+  // older answer reading false changes nothing)
+  it("the target template's area flag false: still available, no feature-off note", async () => {
+    mockFetch(routes(false));
+    mount();
+    expect(await screen.findByTestId('blist-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('blist-feature-off')).toBeNull();
   });
 
   it('Hebrew', async () => {
