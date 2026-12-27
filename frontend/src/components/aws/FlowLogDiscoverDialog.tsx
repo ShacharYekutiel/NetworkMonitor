@@ -1,7 +1,7 @@
 // [1.10.0] *Discover flow logs* (architecture § 15.2.15): connection + access + region → a live
 // DescribeFlowLogs (`POST /api/aws/flowlogs/discover`); unsupported rows greyed with the reason;
 // *Use* opens the source form prefilled.
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints4, qk4 } from '../../api/endpoints4';
@@ -10,6 +10,29 @@ import type { FlowLogDestination, FlowLogDiscovered, FlowLogSourceIn } from '../
 import { accessErrors, isRegion, normalizeAccess } from '../../lib/aws';
 import { Button, ErrorBox, Field, Input, Modal, Notice, Select, Table, cx, td, th } from '../ui';
 import { AwsAccessBlock, type AccessValue } from './AwsAccessBlock';
+
+/**
+ * The destination column (owner AWS retest, 1.10): an S3 bucket / ARN must never be squeezed to a
+ * couple of letters per line. The column keeps a minimum width (the table's own overflow-x wrapper
+ * scrolls when the dialog is narrower, e.g. at 400px), long values break at their natural
+ * separators first (a <wbr> after each `/` `:` `.` `_`) and only then anywhere, as a last resort;
+ * the full value is always in the title.
+ */
+const DEST_CELL = 'min-w-[14rem] max-w-[22rem]';
+const DEST_VALUE = 'block font-mono text-[11px] [overflow-wrap:anywhere]';
+
+function breakAtSeparators(value: string) {
+  return value
+    .replace(/([/:._])/g, '$1\n')
+    .split('\n')
+    .filter((part) => part !== '')
+    .map((part, i) => (
+      <Fragment key={i}>
+        {i > 0 && <wbr />}
+        {part}
+      </Fragment>
+    ));
+}
 
 export function FlowLogDiscoverDialog({
   sourceNames,
@@ -139,7 +162,7 @@ export function FlowLogDiscoverDialog({
               <tr>
                 <th className={th}>{t('awsFlow.discover.col.flowLog')}</th>
                 <th className={th}>{t('awsFlow.discover.col.resource')}</th>
-                <th className={th}>{t('awsFlow.discover.col.destination')}</th>
+                <th className={cx(th, DEST_CELL)}>{t('awsFlow.discover.col.destination')}</th>
                 <th className={th}>{t('awsFlow.discover.col.format')}</th>
                 <th className={th}>{t('awsFlow.discover.col.status')}</th>
                 <th className={th} />
@@ -164,12 +187,12 @@ export function FlowLogDiscoverDialog({
                     </bdi>
                     <span className="text-xs">{t(`awsFlow.level.${x.level}`)}</span>
                   </td>
-                  <td className={cx(td, 'max-w-[16rem]')}>
+                  <td className={cx(td, DEST_CELL)} data-testid="discover-destination">
                     <span className="block text-xs">
                       {t(`awsFlow.destination.${x.destination_type}`)}
                     </span>
-                    <bdi dir="ltr" className="block break-all font-mono text-[11px]">
-                      {x.destination}
+                    <bdi dir="ltr" className={DEST_VALUE} title={x.destination}>
+                      {breakAtSeparators(x.destination)}
                     </bdi>
                   </td>
                   <td className={cx(td, 'max-w-[14rem]')}>
