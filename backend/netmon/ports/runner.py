@@ -15,7 +15,7 @@ from sqlalchemy import text
 from netmon.links import kind as kind_svc  # [1.11 stage B]
 from netmon.models import Device
 from netmon.poller.snmp_client import SnmpError, as_text, in_subtree, snmp_get, snmp_getnext
-from netmon.ports import dns
+from netmon.ports import dns, renumber
 from netmon.ports.collect import (
     PortWalks,
     collect_arp,
@@ -24,6 +24,7 @@ from netmon.ports.collect import (
     collect_ports,
     get_uptime,
     make_walker,
+    to_text,
 )
 from netmon.ports.eligibility import DETECT_MAX_AGE_S, DeviceFlags, load_flags
 from netmon.ports.snapshot import PORT_SOURCES, build_snapshot, skipped_sources
@@ -314,6 +315,7 @@ async def _store(
     duration_ms: int,
 ) -> list[Any]:
     port_events: list[Any] = []
+    moves: dict[int, int] = {}
     async with rt.sessionmaker() as session:
         exists = (
             await session.execute(
@@ -335,6 +337,7 @@ async def _store(
         if ok:
             if flags.ports:
                 snap, port_events = await _store_ports(rt, session, device_id, walks, now)
+                moves = snap.moves
                 sources.update({k: snap.sources.get(k) for k in PORT_SOURCES})
                 sources["fdb_mib"] = snap.sources.get("fdb_mib")
                 sources["vlan_mib"] = snap.sources.get("vlan_mib")
@@ -391,6 +394,8 @@ async def _store(
             },
         )
         await session.commit()
+    if moves:
+        renumber.after_commit(rt, device_id, moves)  # [1.10 fix] in-memory flap state
     return port_events
 
 
@@ -405,7 +410,13 @@ async def _store_ports(
             )
         ).mappings()
     }
+    # [1.10 fix] the device renumbered its interfaces: what is stored on a port follows it by
+    # name (netmon.ports.renumber), and the previous rows are compared port by port
+    moves = _moves(prev, walks)
+    await renumber.apply_moves(session, device_id, moves, {i: r["name"] for i, r in prev.items()})
+    prev = renumber.rekey_prev(prev, moves)
     snap = build_snapshot(prev, walks, now)
+    snap.moves = moves
     port_events = await _port_changes(rt, session, device_id, prev, snap.rows, now)
     indexes = [r["if_index"] for r in snap.rows]
     await session.execute(
@@ -444,6 +455,21 @@ async def _store_ports(
             {"d": device_id, "now": now},
         )
     return snap, port_events
+
+
+def _moves(prev: dict[int, dict[str, Any]], walks: PortWalks) -> dict[int, int]:
+    """[1.10 fix] old ifIndex -> new ifIndex of the ports the device renumbered. Not when the
+    ifXTable (ifName) read failed: the snapshot then keeps the previous names by ifIndex, the next
+    complete run re-points."""
+    if not prev or walks.sources.get("if_xtable") == "error":
+        return {}
+    descr = walks.if_cols.get("descr", {})
+    ifname = walks.ifx_cols.get("name", {})
+    names = {
+        int(i): (to_text(ifname.get(i))[:255].strip(), to_text(descr.get(i))[:255].strip())
+        for i in descr
+    }
+    return renumber.port_moves({i: r.get("name") or "" for i, r in prev.items()}, names)
 
 
 MAX_PORT_CHANGES = 200

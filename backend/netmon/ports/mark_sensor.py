@@ -52,15 +52,13 @@ async def marked_ports(session: Any, device_id: int) -> set[int]:
     return {i for i, v in (await load_overrides(session, device_id)).items() if v}
 
 
-def _if_index(config: Any) -> int | None:
-    try:
-        return int((config or {}).get("if_index"))
-    except (TypeError, ValueError):
-        return None
-
-
 async def port_sensors(session: Any, device_id: int, if_index: int) -> list[Sensor]:
-    """The device's `snmp_interface` sensors of one ifIndex (normally one), by id."""
+    """The device's `snmp_interface` sensors of one ifIndex (normally one), by id. [1.10 fix]
+    A sensor belongs to the port it follows by name (services.if_identity, against the stored
+    port inventory), also before its next poll re-points it."""
+    from netmon.ports.read import stored_names
+    from netmon.services.if_identity import target_index
+
     rows = (
         (
             await session.execute(
@@ -72,7 +70,10 @@ async def port_sensors(session: Any, device_id: int, if_index: int) -> list[Sens
         .scalars()
         .all()
     )
-    return [s for s in rows if _if_index(s.config) == int(if_index)]
+    if not rows:
+        return []
+    names = await stored_names(session, device_id)
+    return [s for s in rows if target_index(s.config, names) == int(if_index)]
 
 
 def criteria_important(imp: DeviceImportance | None, if_index: int) -> bool:

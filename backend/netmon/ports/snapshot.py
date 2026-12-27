@@ -42,6 +42,7 @@ class Snapshot:
     rows: list[dict[str, Any]] = field(default_factory=list)
     fdb: list[FdbEntry] | None = None  # None = the FDB read failed (port_macs untouched)
     sources: dict[str, Any] = field(default_factory=dict)
+    moves: dict[int, int] = field(default_factory=dict)  # [1.10 fix] set by the runner
 
 
 def skipped_sources() -> dict[str, Any]:
