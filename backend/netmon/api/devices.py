@@ -14,7 +14,14 @@ from netmon.models import Device, Group, Sensor
 from netmon.poller.sensor_types import AUTO_SENSOR_TYPES, default_sensor_name, validate_config
 from netmon.poller.snmp_client import SnmpError
 from netmon.schemas import CopyFromProfileIn, DependencyBulkIn, DeviceCreate, DevicePatch
-from netmon.services import alert_grouping, audit, conn_profiles, device_incidents, secretbox
+from netmon.services import (
+    alert_grouping,
+    audit,
+    conn_profiles,
+    device_incidents,
+    if_identity,
+    secretbox,
+)
 from netmon.services import dependencies as deps
 from netmon.services import events as events_svc
 from netmon.services import noise_override as noise_ov
@@ -488,22 +495,26 @@ async def snmp_interfaces(device_id: int, _: Admin, rt: RT, session: DB) -> dict
     if d is None:
         raise not_found("Device")
     creds = await effective_credentials(session, d)
-    existing: dict[int, int] = {}
-    for s in (
-        await session.execute(
-            select(Sensor).where(Sensor.device_id == device_id, Sensor.type == "snmp_interface")
-        )
-    ).scalars():
-        try:
-            existing.setdefault(int(s.config.get("if_index")), s.id)
-        except (TypeError, ValueError):
-            pass
+    sensors = [
+        (s.id, dict(s.config or {}))
+        for s in (
+            await session.execute(
+                select(Sensor).where(Sensor.device_id == device_id, Sensor.type == "snmp_interface")
+            )
+        ).scalars()
+    ]
     await session.close()
     try:
         async with rt.semaphore:
             items = await enumerate_interfaces(d.host, creds)
     except SnmpError as exc:
         raise ApiError(502, "snmp_error", f"SNMP enumeration failed: {exc}") from exc
+    # [1.10 fix] "already has a sensor" only where a sensor really follows the port (by its
+    # stored name when the device renumbered its interfaces; services.if_identity)
+    existing = if_identity.sensors_by_port(
+        sensors,
+        {it["if_index"]: (it["name"], it["descr"]) for it in items},
+    )
     for it in items:
         it["existing_sensor_id"] = existing.get(it["if_index"])
     return {"items": items}

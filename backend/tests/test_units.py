@@ -85,7 +85,7 @@ def test_compute_rates_first_poll_then_delta() -> None:
     c1 = {"in_octets": 1000, "out_octets": 2000, "in_errors": 0, "out_errors": 5}
     values, state = compute_rates({}, 1000.0, c1, hc=True, speed_bps=1e6)
     assert values == {}
-    assert state == {"t": 1000.0, "hc": True, **c1}
+    assert state == {"t": 1000.0, "hc": True, "counter_bits": 64, **c1}  # [1.10 fix] counter_bits
     c2 = {
         "in_octets": 1000 + 125000 * 10,
         "out_octets": 2000 + 12500 * 10,

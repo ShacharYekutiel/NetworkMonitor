@@ -424,7 +424,7 @@ Config:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `if_index` | int | **required** | |
-| `if_name` | str | "" | Informational |
+| `if_name` | str | "" | The interface's name (ifName, else ifDescr) when it was added; **[1.10 fix]** the sensor follows its port by it (below) |
 | `speed_bps_override` | int \| null | null | When null, uses ifHighSpeed × 10⁶, else ifSpeed |
 
 Channels (primary: `in_bps`):
@@ -442,13 +442,45 @@ Channels (primary: `in_bps`):
 Counter handling:
 
 - The previous counters and their timestamp are kept in `sensors.state`:
-  `{"t": epoch_float, "in_octets": int, "out_octets": int, "in_errors": int, "out_errors": int, "hc": bool}`.
+  `{"t": epoch_float, "in_octets": int, "out_octets": int, "in_errors": int, "out_errors": int, "hc": bool,
+  "counter_bits": 64 | 32}` (**[1.10 fix]** `counter_bits`: the octet-counter width in use, 64 = ifHC*; a state
+  written before 1.10 has no `counter_bits` and is read as before, from `hc`).
 - The first poll after creation or a restart with an empty state stores the counters and writes only
   `oper_status`.
 - When a 32-bit counter wraps (Δ < 0 with `hc` false), the delta becomes Δ + 2³². A negative Δ on 64-bit
   counters is treated as a counter reset: skip that rate and store the new baseline.
 - If the device has no ifHC* (SNMP v1 or an old agent), the check falls back to ifInOctets/ifOutOctets
   (`hc: false`).
+- **[1.10 fix] A failed ifHC* request is a failed poll, not a switch to 32-bit.** The ifXTable GET is retried
+  once; when it still fails (timeout, error status) and the stored state has `hc: true`, the poll fails with
+  `SNMP: 64-bit counters (ifHC*) not answered: …` and the state (the 64-bit baseline) is kept, so the next
+  answered poll reports the rate over the whole gap. Only a sensor that has never had 64-bit counters (no
+  state, or `hc: false`) falls back to ifInOctets/ifOutOctets when the request fails; a device that answers
+  the request without ifHC* values still falls back as before.
+- **[1.10 fix] Genuine 32-bit counters on a fast port.** With `hc: false` (SNMP v1, or an agent without
+  ifHC*), when the line rate (`speed_bps_override`, else ifHighSpeed × 10⁶, else ifSpeed) / 8 × Δt exceeds
+  2³² octets, a counter may have wrapped more than once between the two polls and the delta cannot tell how
+  often. The poll then writes no `in_bps` / `out_bps` / `in_util_pct` / `out_util_pct` (they stay empty,
+  no wrong number), keeps `oper_status` and the error rates, moves the baseline on, and stays `ok` with the
+  status message `32-bit counters wrap faster than the poll interval at this speed, so no traffic rate is
+  shown; use SNMP v2c/v3 (64-bit counters) or a shorter interval`. The bound is the line rate, not the
+  measured traffic: 10 Gbit/s (or v1's capped ifSpeed 4294967295) wraps in ~3.4 s, 1 Gbit/s in ~34 s,
+  100 Mbit/s in ~344 s. Below the bound, or with no known speed, nothing changes (one wrap is corrected as
+  above). No setting: the bound follows from the counter width.
+
+**[1.10 fix] The sensor follows its port by name** (a device renumbers its interfaces when a stack member or
+module is added, after a reboot or a stack re-election). Each poll also reads ifName and ifDescr at
+`if_index` (in the GETs it already sends). When `if_name` is set and the interface there carries neither as
+its name (or the ifIndex is no longer answered), the check walks ifName and ifDescr once: when exactly one
+interface answers `if_name` (by ifName; when no ifName matches, by ifDescr), the sensor is **re-pointed**:
+`config.if_index` becomes that ifIndex (our database only; the device is only read), the poll reads that
+interface, the counters start a new baseline (no rate that poll, no spike), the status message says
+"Interface {if_name} renumbered by the device: now ifIndex {n}", no port-flap input is taken from that poll,
+and the sensor id, history and events stay. No `if_name`, a name no interface answers or several answer, or
+a port answering neither ifName nor ifDescr: the stored ifIndex is read as before; the miss is remembered in
+`sensors.state.if_name_miss` (`"<ifIndex>|<name there>"`), so the walk repeats only when the answer at that
+ifIndex changes. SNMP v1: matched by ifDescr; an ifIndex the v1 agent no longer answers fails as before.
+The interface pickers mark a port as monitored by the same rule (api.md `existing_sensor_id`).
 
 ### `http`
 Config:

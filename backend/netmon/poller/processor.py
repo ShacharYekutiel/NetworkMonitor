@@ -223,6 +223,10 @@ def _oper_transition(sensor: Sensor, by_key: dict, ev: EvaluatedResult) -> tuple
     (device_id, if_index, up, port name) or None."""
     if sensor.type != "snmp_interface" or not ev.ok:
         return None
+    if (ev.config_update or {}).get("if_index") is not None:
+        return (
+            None  # [1.10 fix] re-pointed to its renumbered port: the last value was another port's
+        )
     row = by_key.get("oper_status")
     new = next((c.value for c in ev.channels if c.key == "oper_status"), None)
     if row is None or row.last_value is None or new is None:

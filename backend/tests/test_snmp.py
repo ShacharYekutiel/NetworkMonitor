@@ -198,6 +198,7 @@ async def test_snmp_interface_counters(agent: int) -> None:
     assert r1.new_state == {
         "t": 1000.0,
         "hc": True,
+        "counter_bits": 64,  # [1.10 fix] the counter width in use
         "in_octets": IF_HC_IN_1,
         "out_octets": IF_HC_OUT_1,
         "in_errors": 0,

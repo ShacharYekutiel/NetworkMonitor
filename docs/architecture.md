@@ -878,7 +878,12 @@ Rule 2 depends on the reported speed: an SFP+ port without link may report 0 and
 (cosmetic; accepted).
 
 **Blocks:** within a member, non-uplink ports are grouped by `module` (one block each, `key` `m<member>-<module>`),
-uplink ports form one block (`key` `m<member>-uplink`, `module: null`, `uplink: true`) placed last. In a block
+uplink ports form one block (`key` `m<member>-uplink`, `module: null`, `uplink: true`) placed last.
+**[1.10 fix]** When the member's uplink ports span several modules (a stacked switch with extra modules:
+`2/2/1`–`4` and `2/3/1`–`4`, or 10G `2/1/1` next to `2/2/1`), they form one uplink block **per module**
+instead (`key` `m<member>-uplink-<module>`, `module` set, `uplink: true`, by module asc), because a cell is
+placed by `p` alone and two modules' ports would share a cell. Invariant: every physical port is drawn exactly
+once (number of non-null cells = number of physical ports). In a block
 with smallest port number `pmin`: column `= ceil(p/2) − ceil(pmin/2)`, **odd `p` → top row, even `p` → bottom
 row**; unused cells are `null`. Members are sorted ascending.
 

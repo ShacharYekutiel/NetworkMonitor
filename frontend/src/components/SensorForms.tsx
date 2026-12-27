@@ -60,6 +60,7 @@ import { rangeProps } from '../lib/settingsRanges';
 import { linksApi, qkLinks } from '../api/links';
 import { InstanceCandidates } from './links/InstanceCandidates';
 import { useKindName } from './links/DeviceKindLine';
+import { sortByPortName } from '../lib/portOrder';
 
 function parseInterval(s: string): number | undefined | 'invalid' {
   const v = s.trim();
@@ -346,7 +347,8 @@ function InterfacePicker({
   const [filter, setFilter] = useState('');
   const items = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    const all = q.data?.items ?? [];
+    // [1.10 fix] natural port-name order (the API answers in ifIndex order)
+    const all = sortByPortName(q.data?.items ?? []);
     return f
       ? all.filter((i) => [i.name, i.descr, i.alias].some((x) => x?.toLowerCase().includes(f)))
       : all;

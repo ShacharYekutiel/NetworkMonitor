@@ -379,8 +379,12 @@ Create request:
 
 - `admin_status` and `oper_status` are IF-MIB names: `up`, `down`, `testing`, `unknown`, `dormant`,
   `notPresent`, `lowerLayerDown`.
-- `existing_sensor_id` is the id of an `snmp_interface` sensor that already exists on this device with that
-  `if_index`, or null.
+- `existing_sensor_id` is the id of an `snmp_interface` sensor of this device that follows this interface
+  (lowest id), or null. **[1.10 fix]** A sensor follows the interface at its `config.if_index` when it has no
+  `if_name` or the interface's ifName / ifDescr equals it; when the device renumbered its interfaces and
+  exactly one interface answers the sensor's `if_name`, the sensor follows **that** interface instead (it is
+  re-pointed there at its next poll, see data-model § `snmp_interface`). So a port that only took over an old
+  sensor's ifIndex is not marked and can be added. The list stays in ifIndex order (the UI sorts by name).
 - To add interfaces, the frontend issues one `POST /api/sensors` per selected interface, with
   `type: "snmp_interface"` and `config: {"if_index": n, "if_name": name}`.
 
@@ -2897,8 +2901,9 @@ No generic sensor bulk endpoint existed before 1.3; this is a new endpoint.
   still none → `"missing"` and the rows come from the SNMP enumeration with `important: false` except LAG
   interfaces (`reasons: ["lag"]`). SNMP failure then → `502 snmp_error`.
 - Rows are filtered by the template's `snmp_interfaces` type / name filters (all rows when it has none), sorted
-  by ifIndex. `kind` is the 2b-2 `PortKind`. `sensor_id` = the existing `snmp_interface` sensor of that ifIndex
-  (lowest id). Unknown `template_id` → `422`; unknown device → `404`.
+  by ifIndex. `kind` is the 2b-2 `PortKind`. `sensor_id` = the `snmp_interface` sensor that follows that
+  interface (lowest id; **[1.10 fix]** by its stored name after a renumbering, as `existing_sensor_id` of
+  `GET /api/devices/{id}/snmp/interfaces`). Unknown `template_id` → `422`; unknown device → `404`.
 
 ### [template-switch] Apply template: sensors the template replaces
 Rules: [data-model § Sensors a template replaces](data-model.md#template-switch-sensors-a-template-replaces).
