@@ -6464,7 +6464,11 @@ type ServiceTemplateListItem = {                   // GET /api/device-templates,
   coverage_note: L10n | null;
   counts: { params: number; queries: number; sensors: number; instance_sets: number; rollups: number;
             views: number; dashboards: number };
-  safety: SafetySummary; bound_count: number; upgrade_available_count: number };
+  safety: SafetySummary; bound_count: number; upgrade_available_count: number;
+  // [1.11 stage D] old-SPA compatibility, additive: always [] (the list now carries the schema-2 items on every
+  // install, and an older SPA's Templates page maps `entries` / `match` of every item); a client tells the two
+  // kinds apart by `schema`, never by these
+  entries: []; match: [] };
 // GET /api/device-templates/{id} for a schema-2 template: the item above plus the full normalised template
 // (params with labels, queries with names and variants incl. `when` / `verified` — the version-coverage table —,
 // sensors, instance_sets, rollups, views, dashboards, version_probe, priority_class, instance_param).

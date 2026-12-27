@@ -247,6 +247,12 @@ async def _service_items(
         item = copy.deepcopy(t) if detail else {k: copy.deepcopy(t.get(k)) for k in LIST_ITEM_KEYS}
         if not detail:  # [infra-S1] S1 decision 6 (the detail holds the normalised template)
             item["coverage_note"] = copy.deepcopy(t.get("coverage_note"))
+            # [1.11 stage D] old-SPA compatibility (added fields, nothing removed): a schema-1
+            # page of an older release (1.8.0's Templates page) reads `entries` / `match` of
+            # every item; empty lists let it show the service template as a card without
+            # crashing. This SPA tells the kinds apart by `schema` and reads neither here.
+            item["entries"] = []
+            item["match"] = []
         item["support_phases"] = schema2.support_phases_out(t)
         item["maturity"] = maturity
         item["counts"] = {k: len(t.get(k) or []) for k in COUNTED}

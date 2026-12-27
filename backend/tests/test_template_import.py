@@ -62,6 +62,8 @@ ITEM_KEYS = {
     "safety",
     "bound_count",
     "upgrade_available_count",
+    "entries",  # [1.11 stage D] old-SPA compatibility: always []
+    "match",  # [1.11 stage D] old-SPA compatibility: always []
 }
 
 
@@ -169,6 +171,8 @@ async def test_import_dry_run_and_apply(admin: httpx.AsyncClient, rt: Runtime, l
     items = (await admin.get("/api/device-templates")).json()["items"]
     assert [t for t in items if t["id"] == "qa_appliance"] == [item]
     assert set(item) == ITEM_KEYS  # exactly ServiceTemplateListItem
+    # [1.11 stage D] an older SPA maps `entries` / `match` of every item (1.8.0's Templates page)
+    assert item["entries"] == [] and item["match"] == []
     assert item["counts"] == {
         "params": 2,
         "queries": 5,
