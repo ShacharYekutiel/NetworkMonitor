@@ -168,9 +168,12 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await expect.poll(async () => (await admin.get(`/api/infra/storage/${b.id}`)).collection?.state ?? null, { timeout: 120_000 }).toBe('blocked');
     // blocked: only the privilege check reaches the array — the cluster document (whose uuid tells a
     // cluster account from an SVM account) and the security GETs; no inventory read
+    // (by this binding's account: the read-only bindings of the tests above share the mock and keep collecting)
     await clearMockLog(mock!);
     await admin.post(`/api/infra/storage/${b.id}/privileges/check`);
-    const sent = (await mockLog(mock!)).map((e) => `${e.method} ${e.path}`);
+    const log = await mockLog(mock!);
+    const sent = log.filter((e) => e.user === mock!.user('admin')).map((e) => `${e.method} ${e.path}`);
+    test.info().annotations.push({ type: 'mock requests of other accounts meanwhile', description: log.filter((e) => e.user !== mock!.user('admin')).map((e) => `${e.user} ${e.method} ${e.path}`).join(', ') });
     const other = sent.filter((x) => x !== 'GET /api/cluster' && !x.startsWith('GET /api/security/'));
     expect(other, `only the privilege GETs: ${sent.join(', ')}`).toEqual([]);
     expect(sent).toContain('GET /api/security/accounts');
