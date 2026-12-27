@@ -4828,8 +4828,8 @@ A device template kept in sync (migration `TEMPLATE-SYNC`, `0049_template_sync`;
 | device_id | integer | PK part; FK devices ON DELETE CASCADE |
 | template_id | varchar(64) | PK part; the device template's id |
 | enabled | boolean | NOT NULL DEFAULT false |
-| known | jsonb | NOT NULL DEFAULT '[]': identity keys the sync has seen (a sensor the user deleted is never re-added) |
-| ignored | jsonb | NOT NULL DEFAULT '[]': identity keys the user excluded |
+| known | jsonb | NOT NULL DEFAULT '[]': row keys the sync has seen (a sensor the user deleted is never re-added); [1.10.0] a row key is `["row", walk_oid, percent column \| null, label]` for a row with a unique label, else the index identity key; the first element `["#row-keys", 1]` marks keys already in this form (without it, index keys of an earlier version, mapped once at the next sync; no migration) |
+| ignored | jsonb | NOT NULL DEFAULT '[]': row keys the user excluded (same form) |
 | last_sync_at, last_result | timestamptz / jsonb | NULL until the first sync |
 | created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
 
