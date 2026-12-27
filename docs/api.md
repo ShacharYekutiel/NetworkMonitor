@@ -6447,7 +6447,8 @@ type SafetySummary = { template_id: string; schema: 2; version: number; source: 
   hosts: "bound_device_only";                                     // constant: no kind has a host field
   by_reference: string[];                                         // shipped command / cmdlet ids referenced
   user_sql: number;                                               // sql_query statements (needs infra_user_sql_allowed)
-  features_required: string[]; warnings: string[] };
+  features_required: string[];                                    // [1.11 stage D] the template's `requires.feature` unless it is a retired area toggle (`infra_servers`, `infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications`, `infra_mgmt_cmdlets`: always available), so `[]` for every shipped infrastructure template
+  warnings: string[] };
 type ServiceTemplateListItem = {                   // GET /api/device-templates, schema-2 items (summary only:
   id: string; schema: 2; version: number; vendor: string | null;   //   size matters on a large library, rule (a))
   name: L10n; description: L10n; verified: boolean; verified_note: string;

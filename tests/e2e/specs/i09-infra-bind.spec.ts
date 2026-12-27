@@ -112,7 +112,8 @@ test('import: dry run shows the safety summary and writes nothing; hostile names
   expect(b.summary.hosts).toBe('bound_device_only');
   expect(b.summary.user_sql).toBe(0);
   expect(b.summary.kinds).toEqual([{ kind: 'http_get', safety_class: 'R1', queries: expect.any(Number) }]);
-  expect(b.summary.features_required).toContain('infra_applications');
+  // [1.11 stage D] the retired area toggles are not required any more (always available)
+  expect(b.summary.features_required).toEqual([]);
   // nothing written by the dry run
   expect((await admin.ctx.get('/api/device-templates/qa_appliance')).status()).toBe(404);
   // hostile file names: refused, nothing written

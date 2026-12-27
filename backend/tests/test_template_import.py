@@ -137,7 +137,7 @@ async def test_import_dry_run_and_apply(admin: httpx.AsyncClient, rt: Runtime, l
     assert s["source"] == "user" and s["overrides_builtin"] is False
     assert s["kinds"] == [{"kind": "http_get", "safety_class": "R1", "queries": 5}]
     assert s["hosts"] == "bound_device_only" and s["by_reference"] == [] and s["user_sql"] == 0
-    assert s["features_required"] == ["infra_applications"]
+    assert s["features_required"] == []  # [1.11 stage D] infra_applications is retired
     assert [x["query_id"] for x in s["reads"]] == [
         "about", "health", "health", "volumes", "volumes", "services", "services", "metrics"
     ]  # fmt: skip
@@ -389,7 +389,8 @@ def test_safety_summary_per_kind_class() -> None:
     )
     t = schema2.validate(data, "t_mixed", schema2.LoadContext(source="shipped"))
     s = safety.summary(t, "builtin")
-    assert s["source"] == "builtin" and s["features_required"] == ["infra_applications"]
+    # [1.11 stage D] the retired infra_applications toggle is not listed
+    assert s["source"] == "builtin" and s["features_required"] == []
     assert s["kinds"] == [
         {"kind": "sql_query", "safety_class": "R2", "queries": 2},
         {"kind": "ssh_command", "safety_class": "X", "queries": 1},
