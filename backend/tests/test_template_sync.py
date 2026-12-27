@@ -298,12 +298,21 @@ async def test_unreachable_device_is_a_failed_sync_manual_and_scheduled(
     psus = await _psus(rt, dev["id"])
     assert set(psus) == {"PSU 1", "PSU 2"} and all(x.enabled for x in psus.values())
     assert await known() == before and await _events(rt, dev["id"]) == []
-    # scheduled: due again, the runner records the same failure (no exception path)
+    # scheduled: due again, the runner records the same failure (no exception path). [1.11
+    # stage C] the schedule is the pair's discovery rule (the 1.10 row is written beside it)
     async with rt.sessionmaker() as s:
         await s.execute(
             text(
                 "UPDATE device_template_sync SET last_sync_at = now() - interval '2 days', "
                 "last_result = NULL WHERE device_id = :d"
+            ),
+            {"d": dev["id"]},
+        )
+        await s.execute(
+            text(
+                "UPDATE discovery_rules SET last_sync_at = now() - interval '2 days', "
+                "last_result = NULL WHERE kind = 'snmp_table' AND link_id IN "
+                "(SELECT id FROM template_bindings WHERE device_id = :d)"
             ),
             {"d": dev["id"]},
         )

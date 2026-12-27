@@ -9,4 +9,6 @@
 - `kind`: [stage B] the one device-kind field (`devices.kind`, migration 0051).
 - `catalog`: [stage B] the templates of both schemas that fit a device's kind.
 - `device_links`: [stage B] a device's links with their sensors; unlink with a preview.
-- `sensor_kinds`: [stage B] "Add sensor" by kind, candidates from the device."""
+- `sensor_kinds`: [stage B] "Add sensor" by kind, candidates from the device.
+- `discovery`: [stage C] discovery rules: SNMP tables (the keep-in-sync folded in), interfaces,
+  instance sets; one runner, one settings group; gone = paused and kept."""

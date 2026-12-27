@@ -25,6 +25,13 @@ is compared with the device's sensors:
   every automatic change is audited with actor `system`.
 
 With sync OFF (the default; no row) the device is exactly as before: nothing is read or written.
+
+[1.11 stage C] The record is the (device, template)'s `snmp_table` discovery rule and its objects
+(`netmon.links.discovery.store`): `known` and `ignored` are read from the objects; every write
+also writes the 1.10 row of `device_template_sync` exactly as 1.10 did, in the same transaction
+(the 1.10 endpoints read it, and a downgrade gets it back). A pair whose rule cannot exist (its
+template is unknown, or its id is taken by a service-template binding on the device) keeps the
+1.10 row alone, as in 1.10.
 """
 
 from __future__ import annotations
@@ -185,11 +192,51 @@ async def preview(rt: Any, device_id: int, template_id: str) -> dict[str, Any]:
     _template, plan = await _plan(rt, device_id, template_id)
     async with rt.sessionmaker() as session:
         row = await session.get(DeviceTemplateSync, (device_id, template_id))
-        known = {key_of(k) for k in (row.known if row else [])}
-        ignored = {key_of(k) for k in (row.ignored if row else [])}
+        known, ignored = await _lists(session, device_id, template_id, row)
         max_new = await _setting(session, "template_sync_max_new")
         d = diff(plan, await _sensors(session, device_id), template_id, known, ignored, max_new)
     return {"device_id": device_id, "template_id": template_id, **d.summary()}
+
+
+async def _lists(
+    session: Any, device_id: int, template_id: str, row: Any, rule: Any = None
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    """[1.11 stage C] (known, ignored): from the rule's objects, else from the 1.10 row."""
+    from netmon.links.discovery import store
+
+    if rule is None:
+        rule = await store.sync_rule(session, device_id, template_id)
+    if rule is not None:
+        return await store.lists(session, rule.id)
+    return {key_of(k) for k in (row.known if row else [])}, {
+        key_of(k) for k in (row.ignored if row else [])
+    }
+
+
+async def _rule(session: Any, device_id: int, template_id: str, row: Any) -> Any:
+    """[1.11 stage C] The pair's rule, created (and seeded from the 1.10 row) when missing."""
+    from netmon.links.discovery import store
+    from netmon.templates import registry
+
+    return await store.ensure_sync_rule(
+        session, device_id, registry.current().by_id.get(template_id), row
+    )
+
+
+def _found(plan: Any, known_now: set[tuple[Any, ...]]) -> Any:
+    """[1.11 stage C] key -> True (selected now, or its row answered: present, not selected),
+    False (its column was walked in full and no longer answers it), None (not read in full)."""
+
+    def found(key: tuple[Any, ...]) -> bool | None:
+        if key in known_now:
+            return True
+        if len(key) >= 2 and key[0] == "snmp_custom":
+            at = row_of(str(key[1] or ""), plan.present)
+            if at is not None:
+                return at[1] in plan.present[at[0]]
+        return None
+
+    return found
 
 
 def _new_sensor(device: Device, r: Any, template_id: str, sort: int, interval: int) -> Sensor:
@@ -264,16 +311,18 @@ async def _write(
             row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
                                      ignored=[], enabled=False)  # fmt: skip
             session.add(row)
+        rule = await _rule(session, device_id, template_id, row)
         if no_answer(plan):
             row.last_sync_at = now
             failed = sorted((plan.entries or {}).keys())
             row.last_result = {"at": now.isoformat(), "error": NO_ANSWER, "failed_entries": failed}
+            if rule is not None:
+                rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
             await session.commit()
             return {"device_id": device_id, "template_id": template_id, "error": NO_ANSWER,
                     "added": [], "missing": [], "back": [], "capped": [],
                     "failed_entries": failed}  # fmt: skip
-        known = {key_of(k) for k in row.known or []}
-        ignored = {key_of(k) for k in row.ignored or []}
+        known, ignored = await _lists(session, device_id, template_id, row, rule)
         max_new = await _setting(session, "template_sync_max_new")
         sensors = await _sensors(session, device_id)
         d = diff(plan, sensors, template_id, known, ignored, max_new)
@@ -323,6 +372,21 @@ async def _write(
             "truncated_tables": summary["truncated_tables"],
         }
         await session.flush()
+        if rule is not None:  # [1.11 stage C] the rule and its objects, beside the 1.10 row
+            from netmon.links.discovery import store
+            from netmon.templates.apply import identity
+
+            by_key: dict[tuple[Any, ...], Sensor] = {}
+            for s in [*sensors, *created]:
+                if s.origin == origin(template_id) and (k := identity(s.type, s.config or {})):
+                    by_key.setdefault(k, s)
+            await store.reconcile(session, rule.id, known, ignored, now,
+                                  found=_found(plan, d.known_now),
+                                  labels={r.key: r.name for r in plan.rows},
+                                  sensors=by_key)  # fmt: skip
+            rule.auto_add = "rules" if row.enabled else "off"
+            rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
+            rule.capped = bool(d.capped)
         changes = d.changes()
         event_min = await _setting(session, "template_sync_event_min")
         if changes and changes >= event_min and not first:
@@ -396,6 +460,15 @@ async def set_enabled(
         row.enabled = enabled
         if ignored is not None:
             row.ignored = [key_json(key_of(k)) for k in ignored]
+        rule = await _rule(session, device_id, template_id, row)
+        if rule is not None:  # [1.11 stage C] the rule and its objects, beside the 1.10 row
+            from netmon.links.discovery import store
+
+            known, was_ignored = await store.lists(session, rule.id)
+            now_ignored = {key_of(k) for k in row.ignored or []}
+            if now_ignored != was_ignored:
+                await store.reconcile(session, rule.id, known, now_ignored, datetime.now(UTC))
+            rule.auto_add = "rules" if enabled else "off"
         await session.commit()
 
 
@@ -429,17 +502,30 @@ async def applied_templates(session: Any, device_id: int) -> list[str]:
     return [str(r) for r in rows]
 
 
+# [1.11 stage C] the pairs due: from their rule (on, last sync), and the 1.10 rows that have no
+# rule (a pair whose rule cannot exist) as in 1.10; the same order and page as 1.10
+DUE_SQL = """
+SELECT device_id, template_id FROM (
+    SELECT b.device_id, b.template_id, r.last_sync_at
+    FROM discovery_rules r JOIN template_bindings b ON b.id = r.link_id AND b.schema = 1
+    JOIN devices d ON d.id = b.device_id
+    WHERE r.kind = 'snmp_table' AND r.legacy_source = 'template_sync' AND r.auto_add = 'rules'
+      AND d.enabled AND (r.last_sync_at IS NULL OR r.last_sync_at <= :t)
+    UNION ALL
+    SELECT s.device_id, s.template_id, s.last_sync_at FROM device_template_sync s
+    JOIN devices d ON d.id = s.device_id
+    WHERE s.enabled AND d.enabled AND (s.last_sync_at IS NULL OR s.last_sync_at <= :t)
+      AND NOT EXISTS (
+          SELECT 1 FROM template_bindings b JOIN discovery_rules r ON r.link_id = b.id
+          WHERE b.device_id = s.device_id AND b.template_id = s.template_id AND b.schema = 1
+            AND b.instance_key = '' AND r.item_key = 'snmp_table')
+) x ORDER BY last_sync_at NULLS FIRST, device_id, template_id LIMIT 50
+"""
+
+
 async def due(session: Any, now: datetime, interval_min: int) -> list[tuple[int, str]]:
     rows = (
-        await session.execute(
-            text(
-                "SELECT s.device_id, s.template_id FROM device_template_sync s "
-                "JOIN devices d ON d.id = s.device_id WHERE s.enabled AND d.enabled "
-                "AND (s.last_sync_at IS NULL OR s.last_sync_at <= :t) "
-                "ORDER BY s.last_sync_at NULLS FIRST LIMIT 50"
-            ),
-            {"t": now - timedelta(minutes=interval_min)},
-        )
+        await session.execute(text(DUE_SQL), {"t": now - timedelta(minutes=interval_min)})
     ).all()
     return [(int(r[0]), str(r[1])) for r in rows]
 
@@ -489,8 +575,22 @@ class TemplateSyncRunner:
                         row.last_sync_at = datetime.now(UTC)
                         row.last_result = {"at": row.last_sync_at.isoformat(),
                                            "error": type(exc).__name__}  # fmt: skip
-                        await session.commit()
-        return len(pairs)
+                    from netmon.links.discovery import store
+
+                    rule = await store.sync_rule(session, device_id, template_id)
+                    if rule is not None:  # [1.11 stage C] the rule beside the 1.10 row
+                        at = datetime.now(UTC)
+                        rule.last_sync_at = row.last_sync_at if row is not None else at
+                        rule.last_result = (
+                            row.last_result
+                            if row is not None
+                            else {"at": at.isoformat(), "error": type(exc).__name__}
+                        )
+                    await session.commit()
+        # [1.11 stage C] then the interface discovery rules due (the same interval setting)
+        from netmon.links.discovery import runner
+
+        return len(pairs) + await runner.tick(self.rt, interval)
 
     async def _loop(self) -> None:
         import asyncio
