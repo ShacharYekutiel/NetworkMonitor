@@ -12,7 +12,7 @@ controllable clock (`netmon.links.discovery.retention.now`), never wall time:
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -51,7 +51,21 @@ def audit_on(rt: Any) -> Iterator[None]:
 
 
 @pytest.fixture
-def clock(audit_on: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[datetime]]:
+async def no_background_sync(rt: Any) -> AsyncIterator[None]:
+    """The runtime's sync loop (a tick every `TICK_S`) is paused: the clock below is in the past,
+    so for the loop's wall-clock `due` query every pair synced here is due at once, and a tick
+    landing between two steps of a test (more likely on a loaded host, where a test outlasts
+    `TICK_S`) synced the pair first: the step's own sync then saw nothing to pause or remove.
+    The tests run the syncs themselves (`run`, `rt.template_sync.tick()`)."""
+    await rt.template_sync.stop()
+    yield
+    await rt.template_sync.start({})
+
+
+@pytest.fixture
+def clock(
+    audit_on: None, no_background_sync: None, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[list[datetime]]:
     t = [datetime(2026, 12, 1, 12, 0, tzinfo=UTC)]
     monkeypatch.setattr(retention, "now", lambda: t[0])
     yield t
@@ -247,7 +261,7 @@ async def test_table_rows_removed_after_keep_days(
     psubox: Any, clock: list[datetime],
 ) -> None:  # fmt: skip
     await psubox.serve([1, 2, 3])
-    # a partial walk removes nothing (by design): retries keep a loaded test host from flaking
+    # a failed walk removes nothing (by design): retries keep a slow agent from failing it
     creds = {"port": psubox.port, "timeout_s": 2, "retries": 2}
     dev = await make_device(admin, name="kd-psu", host=psubox.ip, snmp_credentials=creds)
     r = await admin.post(f"/api/devices/{dev['id']}/apply-template", json={"template_id": TID})

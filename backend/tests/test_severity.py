@@ -799,8 +799,10 @@ async def test_event_sensor_follows_a_new_worst_condition(
     assert await sensor_sev(admin, sid) == "critical"
     assert await status_events(rt, sid) == [("down", "minor")]  # no new event, history kept
     msgs = [box.get_nowait() for _ in range(box.qsize())]
-    assert {"id": sid, "device_id": msgs[-1]["data"]["device_id"], "severity": "critical"} in [
-        m["data"] for m in msgs if m["type"] == "sensor.severity"
+    # the frame is selected by its type (other frames of the condition may come after it)
+    dev = (await q(rt, "SELECT device_id FROM sensors WHERE id = :i", i=sid))[0]["device_id"]
+    assert {"id": sid, "device_id": dev, "severity": "critical"} in [
+        m["data"] for m in msgs if m.get("type") == "sensor.severity"
     ]
 
 
