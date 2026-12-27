@@ -19,6 +19,14 @@ sensors:
 - **gone**: a linked interface sensor whose ifIndex the walk no longer answers -> paused with
   "No longer present on the device" (`template_sync_missing`), never deleted; resumed when the
   interface is back (only a sensor this sync paused).
+- **renumbered** (`moved`): a recorded interface whose name (ifName, else ifDescr) the device
+  now answers at another ifIndex is the same interface: its object takes the new key and its
+  linked sensor is re-pointed (our `config.if_index` and `item_key`; the counters start a new
+  baseline), stays enabled (resumed if this sync's rule had paused it), and is neither gone
+  nor new. Only when unambiguous: the name is answered by exactly one interface of the device
+  and carried by exactly one of the rule's objects, and the new ifIndex is free (no other
+  object or sensor of the device keeps it). Anything else stays ifIndex identity (a name
+  changed at the same ifIndex is the same interface).
 - Flood protection: a walk that fails, times out or answers no interface is a failed sync
   (`last_result.error = "no_answer"`): nothing is added, paused or resumed.
 - One `infra_sync` event per sync with at least `template_sync_event_min` changes; every
@@ -79,10 +87,16 @@ class Diff:
     capped: list[dict[str, Any]] = field(default_factory=list)
     missing: list[Any] = field(default_factory=list)  # sensors to pause
     back: list[Any] = field(default_factory=list)  # sensors to resume
+    # renumbered interfaces: {"from": old ifIndex, "to": new, "key": stored key text,
+    # "sensor": the link's sensor or None}
+    moved: list[dict[str, Any]] = field(default_factory=list)
     seen: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
 
+    def repointed(self) -> list[dict[str, Any]]:
+        return [m for m in self.moved if m["sensor"] is not None]
+
     def changes(self) -> int:
-        return len(self.new) + len(self.missing) + len(self.back)
+        return len(self.new) + len(self.missing) + len(self.back) + len(self.repointed())
 
     def summary(self) -> dict[str, Any]:
         def it(x: Mapping[str, Any]) -> dict[str, Any]:
@@ -94,11 +108,99 @@ class Diff:
             "capped": [it(x) for x in self.capped],
             "missing": [{"sensor_id": s.id, "name": s.name} for s in self.missing],
             "back": [{"sensor_id": s.id, "name": s.name} for s in self.back],
+            "moved": [_moved(m) for m in self.repointed()],
         }
+
+
+def _moved(m: Mapping[str, Any]) -> dict[str, Any]:
+    s = m["sensor"]
+    return {"sensor_id": s.id, "name": s.name, "from": m["from"], "to": m["to"]}
 
 
 def _name(item: Mapping[str, Any]) -> str:
     return str(item.get("name") or item.get("descr") or f"Interface {item['if_index']}")[:128]
+
+
+def _match_name(item: Mapping[str, Any]) -> str | None:
+    """The name an interface is recognised by across a renumbering (ifName, else ifDescr, as
+    the object's label stores it); None without either."""
+    return _name(item) if (item.get("name") or item.get("descr")) else None
+
+
+def _index_of(key_text_: str) -> int | None:
+    from netmon.links.discovery.store import key_tuple
+
+    try:
+        k = key_tuple(key_text_)
+        return int(k[1]) if len(k) == 2 and k[0] == "snmp_interface" else None
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _object_name(o: Any, index: int) -> str | None:
+    label = str(getattr(o, "label", "") or "")
+    return None if not label or label == f"Interface {index}" else label
+
+
+def _sensor_index(s: Any) -> int | None:
+    try:
+        return int((s.config or {}).get("if_index"))
+    except (TypeError, ValueError):
+        return None
+
+
+def renumbered(
+    items: list[dict[str, Any]], stored: Mapping[str, Any], sensors: Iterable[Any], link_id: int
+) -> list[dict[str, Any]]:
+    """Pure. The recorded interfaces the device now answers at another ifIndex (see the module
+    docstring): every move is unambiguous, and its new ifIndex is free once the moves are made
+    (a swap of two ports is two moves)."""
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        n = _match_name(it)
+        if n is not None:
+            by_name.setdefault(n, []).append(it)
+    objs: dict[str, list[tuple[str, int]]] = {}
+    for t, o in stored.items():
+        idx = _index_of(t)
+        n = None if idx is None else _object_name(o, idx)
+        if n is not None:
+            objs.setdefault(n, []).append((t, idx))
+    sensors = list(sensors)
+    mine = {}
+    for s in sensors:
+        if s.link_id == link_id and s.type == "snmp_interface":
+            i = _sensor_index(s)
+            if i is not None:
+                mine.setdefault(i, s)
+    cand: dict[int, dict[str, Any]] = {}  # by old ifIndex
+    for n, its in by_name.items():
+        if len(its) != 1 or len(objs.get(n) or []) != 1:
+            continue  # ambiguous: ifIndex identity
+        (t, old), new = objs[n][0], int(its[0]["if_index"])
+        if old != new:
+            cand[old] = {"from": old, "to": new, "key": t, "sensor": mine.get(old), "item": its[0]}
+    stored_idx = {i for i in (_index_of(t) for t in stored) if i is not None}
+    sensor_idx: dict[int, set[int]] = {}
+    for s in sensors:
+        if s.type == "snmp_interface":
+            i = _sensor_index(s)
+            if i is not None:
+                sensor_idx.setdefault(i, set()).add(s.id)
+    while True:
+        leaving = set(cand)
+        moving_ids = {m["sensor"].id for m in cand.values() if m["sensor"] is not None}
+        bad = [
+            old
+            for old, m in cand.items()
+            if (m["to"] in stored_idx and m["to"] not in leaving)
+            or (sensor_idx.get(m["to"], set()) - moving_ids)
+        ]
+        if not bad:
+            break
+        for old in bad:
+            cand.pop(old)
+    return sorted(cand.values(), key=lambda m: m["from"])
 
 
 def diff(
@@ -121,13 +223,22 @@ def diff(
     out = Diff(present=len(items))
     out.seen = {if_key(it["if_index"]): it for it in items}
     sensors = list(device_sensors)
-    have = {identity(s.type, s.config or {}) for s in sensors}
+    out.moved = renumbered(items, stored, sensors, link_id)
+    moved_to = {m["sensor"].id: m["to"] for m in out.moved if m["sensor"] is not None}
+    # the keys and sensors as they are once the renumbered interfaces have moved
+    keys_now = (set(stored) - {m["key"] for m in out.moved}) | {
+        key_text(if_key(m["to"])) for m in out.moved
+    }
+    have = {
+        if_key(moved_to[s.id]) if s.id in moved_to else identity(s.type, s.config or {})
+        for s in sensors
+    }
     mine = [s for s in sensors if s.link_id == link_id and s.type == "snmp_interface"]
     limit = link_limit(ents)
     room = None if limit is None else max(0, limit - len(mine))
     if not first:
         for k, it in sorted(out.seen.items(), key=lambda kv: kv[0][1]):
-            if key_text(k) in stored or k in have:
+            if key_text(k) in keys_now or k in have:
                 continue
             entry = chosen_by(ents, it)
             if entry is None:
@@ -141,7 +252,7 @@ def diff(
                 room -= 1
     for s in mine:
         try:
-            k = if_key(int((s.config or {}).get("if_index")))
+            k = if_key(moved_to.get(s.id) or int((s.config or {}).get("if_index")))
         except (TypeError, ValueError):
             continue
         flagged = bool((s.state or {}).get(MISSING_FLAG))
@@ -221,7 +332,7 @@ async def preview(rt: Any, rule_id: int) -> dict[str, Any]:
     items = await read(rt, device_id)
     if items is None:
         return {"rule_id": rule_id, "first": first, "error": NO_ANSWER, "present": 0,
-                "new": [], "capped": [], "missing": [], "back": []}  # fmt: skip
+                "new": [], "capped": [], "missing": [], "back": [], "moved": []}  # fmt: skip
     async with rt.sessionmaker() as session:
         d = diff(items, template or {}, await _objects(session, rule_id),
                  await _sensors(session, device_id), int(link.id), first=first,
@@ -253,6 +364,38 @@ def _new_sensor(device: Device, x: Mapping[str, Any], template_id: str, sort: in
         channels=build_channels("snmp_interface", overrides, cfg),
         origin=origin(template_id),
     )
+
+
+# the counters of an interface sensor (poller state): another ifIndex starts a new baseline
+COUNTER_STATE = ("t", "hc", "in_octets", "out_octets", "in_errors", "out_errors")
+
+
+async def _move(session: Any, d: Diff, stored: dict[str, Any]) -> None:
+    """The renumbered interfaces: each object takes its new key and its sensor the new ifIndex
+    (only our config: nothing is written to the device). Two steps through a temporary key, so
+    a swap of two ports never meets the unique keys halfway."""
+    from netmon.links import keys
+    from netmon.poller.sensor_types import validate_config
+
+    if not d.moved:
+        return
+    objs = {m["from"]: stored.pop(m["key"]) for m in d.moved}
+    for m in d.moved:
+        objs[m["from"]].key = f'["snmp_interface_moving",{m["from"]}]'
+        if m["sensor"] is not None:
+            m["sensor"].item_key = f'["snmp_interface_moving",{m["sensor"].id}]'
+    await session.flush()
+    for m in d.moved:
+        t = store.key_text(if_key(m["to"]))
+        objs[m["from"]].key = t
+        stored[t] = objs[m["from"]]
+        s = m["sensor"]
+        if s is None:
+            continue
+        s.config = validate_config("snmp_interface", {**(s.config or {}), "if_index": m["to"]})
+        s.item_key = keys.schema1_item_key(s.type, s.config)
+        s.state = {k: v for k, v in (s.state or {}).items() if k not in COUNTER_STATE}
+    await session.flush()
 
 
 async def run(rt: Any, rule_id: int, *, first: bool = False) -> dict[str, Any]:
@@ -305,13 +448,14 @@ async def _write(
             rule.last_result = {"at": now.isoformat(), "error": NO_ANSWER}
             await session.commit()
             return {"rule_id": rule_id, "error": NO_ANSWER, "added": [], "missing": [],
-                    "back": [], "capped": []}  # fmt: skip
+                    "back": [], "capped": [], "moved": []}  # fmt: skip
         stored = await _objects(session, rule_id)
         sensors = await _sensors(session, device.id)
         max_new = await _setting(session, "template_sync_max_new")
         d = diff(items, template, stored, sensors, int(link.id), first=first, max_new=max_new)
         sort = max((s.sort_order for s in sensors), default=-1) + 1
         interval = await _setting(session, "default_interval_s")
+        await _move(session, d, stored)
         for x in d.new:
             s = _new_sensor(device, x, str(link.template_id), sort, interval)
             sort += 1
@@ -367,6 +511,7 @@ async def _write(
         rule.capped = bool(d.capped)
         rule.last_result = {"at": now.isoformat(), "added": len(created), "missing": len(paused),
                             "back": len(resumed), "capped": len(d.capped), "present": d.present,
+                            "moved": len(d.repointed()),
                             **({"baseline": True} if first else {})}  # fmt: skip
         await session.flush()
         changes = d.changes()
@@ -374,6 +519,9 @@ async def _write(
         tname = template_name(template, str(link.template_id))
         if changes and changes >= event_min and not first:
             parts = []
+            if d.repointed():
+                parts.append(f"{len(d.repointed())} renumbered by the device (same sensor, "
+                             "new ifIndex)")  # fmt: skip
             if created:
                 parts.append(f"{len(created)} added")
             if paused:
@@ -391,6 +539,8 @@ async def _write(
                 )
             )
         if changes:
+            repointed = [f"#{m['sensor'].id} ifIndex {m['from']} -> {m['to']}"
+                         for m in d.repointed()]  # fmt: skip
             await audit.record(
                 session,
                 audit.AuditCtx.system(rt),
@@ -407,6 +557,7 @@ async def _write(
                     "paused": [None, paused],
                     "resumed": [None, resumed],
                     "capped": [None, len(d.capped)],
+                    "repointed": [None, repointed],
                 },
             )
         summary = d.summary()
@@ -417,6 +568,7 @@ async def _write(
             "missing": [{"sensor_id": i} for i in paused],
             "back": [{"sensor_id": i} for i in resumed],
             "capped": summary["capped"],
+            "moved": summary["moved"],
             "present": d.present,
         }
     if rt.scheduler:
@@ -424,9 +576,11 @@ async def _write(
             await rt.scheduler.upsert(s.id)
         for i in resumed:
             await rt.scheduler.upsert(i)
+        for m in d.repointed():
+            await rt.scheduler.upsert(m["sensor"].id)
         for i in paused:
             rt.scheduler.remove(i)
-    if created or paused or resumed:
+    if created or paused or resumed or d.repointed():
         rt.config_changed("device", device.id, "updated")
     if events:
         events_svc.published(rt, events)
