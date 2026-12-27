@@ -209,7 +209,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
     await expect(page.getByTestId('sp-card')).toHaveCount(0);
     const w = await farmSensor('web_app', 'intranet.example.test');
     await expect(page.locator('main')).toContainText(w.name);
-    // the link set-up (Templates tab): "Confirm servers…" (its member list: DEFECT_SP_MEMBERS_LIST below)
+    // the link set-up (Templates tab): "Confirm servers…" (its member list: the last test below)
     await page.goto(`/devices/${farm}?tab=templates`);
     const el = page.getByTestId('link-setup-sharepoint');
     await expect(el).toBeVisible({ timeout: 30_000 });
@@ -308,13 +308,10 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
   });
 }
 
-// ------------------------------------------------------------------------------------------------ known defect (stage D)
-// DEFECT_SP_MEMBERS_LIST (reported, 1.11 stage D QA): the farm link's set-up lists "the servers the stored rows hold as
-// devices (the farm's members)" from GET …/members/preview (frontend SharePointLinkSetup.tsx `Members`), but that
-// preview answers the farm's servers that are NOT members yet (backend sharepoint/farm.py `members_preview`): with
-// all three servers confirmed the list is empty, and a server not yet a member would be listed with "Remove from the
-// farm". With H1 (no farm read any more) the members are then shown nowhere.
-test('the link set-up lists the farm\'s three members, each linked to its device with its role (DEFECT_SP_MEMBERS_LIST)', async ({ browser }) => {
+// ------------------------------------------------------------------------------------------------ the farm's members (stage D)
+// DEFECT_SP_MEMBERS_LIST fixed (1.11 stage D QA): the farm link's set-up lists the farm's confirmed members from the
+// `members` of GET …/members/preview (its `items` are the servers not members yet, offered by "Confirm servers…").
+test('the link set-up lists the farm\'s three members, each linked to its device with its role', async ({ browser }) => {
   const { page, errors } = await open(browser, 'en', 1280);
   await page.goto(`/devices/${farm}?tab=templates`);
   const el = page.getByTestId('link-setup-sharepoint');

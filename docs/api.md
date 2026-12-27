@@ -7635,6 +7635,8 @@ type SharePointServerRow = { device_id: number | null; name: string; farm_id: st
   version: string | null; server_role: string | null;
   action: "link" | "create" | "skip"; source: "farm_id" | "by_name";
   candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates; a typed name with no device → skip (the Exchange unmatched default; create only when chosen)
+type SharePointMemberRow = { device_id: number; name: string; server_role: string | null;
+  version: string | null };                                      // [1.11 stage D] a confirmed member (GET …/members/preview `members`)
 type SharePointPreview = {
   seed: { device_id: number; name: string } | null;
   farm_id: string | null;                       // null: not readable → membership by hand only
@@ -7687,7 +7689,7 @@ of devices the reader may not see, never names.
 | `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
 | `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
 | `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
-| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **no remote call**; `404`; `422 not_sharepoint_binding` |
+| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[], "members": SharePointMemberRow[]}`: `items` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`) that are **not members yet**, matched to today's devices (a typed name with no device → `skip`, the S6 unmatched default); **[1.11 stage D]** `members`: the farm's confirmed members (its `member_of` rows, by name), each with the role / version of its stored `setup` row (`null` without one) — what the link set-up lists with "Remove from the farm"; **no remote call**; `404`; `422 not_sharepoint_binding` |
 | `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}], "add_by_name"?: string[] (≤ 50, the typed names of the preview)}` (≤ 100 items); a `create` item's device goes to its `group_id`, **omitted = the farm device's group** (never any other group; lead's decision 2 below) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); a `create` item's group (given or default) that does not exist → `422 validation_error` at `["body","items",i,"group_id"]` (nothing written); audit `infra_sharepoint.members` (counts) |
 | `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
 

@@ -453,6 +453,33 @@ async def test_members_preview_and_confirm(rt: Any, apps: httpx.AsyncClient) -> 
 
 
 @requires_db
+async def test_members_preview_answer_lists_the_confirmed_members(
+    rt: Any, apps: httpx.AsyncClient
+) -> None:
+    """[1.11 stage D] DEFECT_SP_MEMBERS_LIST: the preview's `items` are the servers that are not
+    members yet; its `members` are the confirmed ones (with the stored role), so the link set-up
+    can list them with "Remove from the farm"."""
+    farm, bid = await _bound_farm(rt, apps, "mlist", F1)
+    a = await _server(rt, apps, "sp-ml-a", F1)
+    b = await _server(rt, apps, "sp-ml-b", F1)
+    url = f"/api/infra/sharepoint/{bid}/members/preview"
+    r = await apps.get(url)
+    assert r.status_code == 200, r.text
+    assert r.json()["members"] == []
+    assert [x["name"] for x in r.json()["items"]] == ["sp-ml-a", "sp-ml-b"]
+    r = await apps.post(f"/api/infra/sharepoint/{bid}/members", json={"items": [
+        {"server": "sp-ml-a", "action": "link", "bind": []}]})  # fmt: skip
+    assert r.status_code == 200, r.text
+    body = (await apps.get(url)).json()
+    assert body["members"] == [{"device_id": a["id"], "name": "sp-ml-a",
+                                "server_role": "WebFrontEnd", "version": SE_NEW}]  # fmt: skip
+    assert [x["device_id"] for x in body["items"]] == [b["id"]]
+    r = await apps.delete(f"/api/infra/sharepoint/{bid}/members/{a['id']}")
+    assert r.status_code == 204
+    assert (await apps.get(url)).json()["members"] == []
+
+
+@requires_db
 async def test_members_create_group_default_is_the_farm_devices_group(
     rt: Any, apps: httpx.AsyncClient
 ) -> None:

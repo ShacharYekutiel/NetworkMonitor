@@ -70,6 +70,14 @@ export type SharePointServerRow = {
   candidates: { device_id: number; name: string }[];
 };
 
+/** [1.11 stage D] a confirmed member of the farm (its `member_of` row), with its stored role */
+export type SharePointMemberRow = {
+  device_id: number;
+  name: string;
+  server_role: string | null;
+  version: string | null;
+};
+
 export type SharePointProduct = 'se' | '2019' | '2016';
 
 export type SharePointPreview = {
@@ -206,9 +214,12 @@ const farm = (b: number) => `/infra/sharepoint/${b}`;
 export const sharePointApi = {
   /** stored `setup` rows only, no remote call; `add_by_name` is a repeatable query key */
   membersPreview: (b: number, addByName: string[] = []) =>
-    api.get<{ items: SharePointServerRow[] }>(`${farm(b)}/members/preview`, {
-      ...(addByName.length ? { add_by_name: addByName } : {}),
-    }),
+    api.get<{ items: SharePointServerRow[]; members: SharePointMemberRow[] }>(
+      `${farm(b)}/members/preview`,
+      {
+        ...(addByName.length ? { add_by_name: addByName } : {}),
+      },
+    ),
   /** `addByName`: the typed names the preview was built with (ee1cc71); without them a typed
    *  name's `create` item is `422 unknown_server` */
   members: (b: number, items: SharePointMemberItem[], addByName: string[] = []) =>
