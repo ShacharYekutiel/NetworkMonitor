@@ -16,7 +16,8 @@ export type FaceplateMember = {
   member: number;
   /** "Member 2"; null when one member (the UI translates it from `member`) */
   label: string | null;
-  /** main blocks by module asc, then "other", then uplink */
+  /** main blocks by module asc, then "other", then uplink (one block per module when the
+   * uplink ports span several modules: keys `m{member}-uplink-{module}`) */
   blocks: FaceplateBlock[];
 };
 export type Faceplate = { mode: 'parsed' | 'fallback'; members: FaceplateMember[] };
@@ -206,7 +207,17 @@ export function layoutFaceplate(ports: Port[]): Faceplate {
       .sort((a, b) => a - b)
       .map((mod) => oddEvenBlock(`m${member}-${mod}`, mod, false, modules.get(mod) ?? []));
     if (mi === 0 && unparsed.length) blocks.push(positional('other', unparsed));
-    if (up.length) blocks.push(oddEvenBlock(`m${member}-uplink`, null, true, up));
+    // [1.10 fix] A cell is placed by the port number alone, so the uplink group gets one block
+    // per module: 2/2/1 and 2/3/1 (or a 10G 2/1/1 and 2/2/1) no longer share a cell. One
+    // module (an ordinary switch) keeps the single `m{member}-uplink` block.
+    const upByModule = new Map<number, Item[]>();
+    for (const x of up)
+      upByModule.set(x.parsed.module, [...(upByModule.get(x.parsed.module) ?? []), x]);
+    const upModules = [...upByModule.keys()].sort((a, b) => a - b);
+    if (upModules.length === 1) blocks.push(oddEvenBlock(`m${member}-uplink`, null, true, up));
+    else
+      for (const mod of upModules)
+        blocks.push(oddEvenBlock(`m${member}-uplink-${mod}`, mod, true, upByModule.get(mod) ?? []));
     return { member, label: single ? null : `Member ${member}`, blocks };
   });
   return { mode: 'parsed', members };

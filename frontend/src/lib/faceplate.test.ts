@@ -318,3 +318,193 @@ describe('layoutFaceplate', () => {
     expect(idx(fp.members[0].blocks[0].top)).toEqual([1]);
   });
 });
+
+// [1.10 fix] Every physical port is drawn exactly once, whatever the stack / module shape.
+describe('layoutFaceplate invariant: one cell per physical port', () => {
+  const G1 = 1_000_000_000;
+  const G10 = 10 * G1;
+  const G40 = 40 * G1;
+  type Mod = { module: number; count: number; speed: number; prefix?: string; first?: number };
+  /** Ports of `members` stack members, each with the given modules; names `${prefix}${m}/${mod}/${p}`. */
+  function stack(members: number, mods: Mod[], slot = true): ReturnType<typeof mkPort>[] {
+    const out: ReturnType<typeof mkPort>[] = [];
+    let idx = 1;
+    for (const mod of mods)
+      for (let m = 1; m <= members; m++)
+        for (let p = mod.first ?? 1; p < (mod.first ?? 1) + mod.count; p++)
+          out.push(
+            mkPort(
+              (idx += 3),
+              slot ? `${mod.prefix ?? ''}${m}/${mod.module}/${p}` : `${mod.prefix ?? ''}${m}/${p}`,
+              { speed_bps: mod.speed },
+            ),
+          );
+    return out;
+  }
+  const cells = (ports: ReturnType<typeof mkPort>[]) => {
+    const fp = layoutFaceplate(ports);
+    const drawn = fp.members.flatMap((m) =>
+      m.blocks.flatMap((b) => [...b.top, ...b.bottom].filter((c) => c !== null)),
+    );
+    return { fp, drawn: drawn.map((c) => c!.if_index) };
+  };
+  const shapes: [string, ReturnType<typeof mkPort>[]][] = [
+    [
+      'single switch, ports 1-52 (49-52 10G)',
+      Array.from({ length: 52 }, (_, i) =>
+        mkPort(i + 1, String(i + 1), { speed_bps: i >= 48 ? G10 : G1 }),
+      ),
+    ],
+    [
+      'single switch Gi1/0/1-48 + Te1/1/1-4',
+      stack(1, [
+        { module: 0, count: 48, speed: G1, prefix: 'Gi' },
+        { module: 1, count: 4, speed: G10, prefix: 'Te' },
+      ]),
+    ],
+    [
+      'single switch Gi1/0/1-48 + Te1/0/49-52 + Fo1/1/1-2',
+      stack(1, [
+        { module: 0, count: 48, speed: G1, prefix: 'Gi' },
+        { module: 0, count: 4, speed: G10, prefix: 'Te', first: 49 },
+        { module: 1, count: 2, speed: G40, prefix: 'Fo' },
+      ]),
+    ],
+    [
+      '2-member stack 1/1/1-48 + 10G modules 2 and 3 (4 each)',
+      stack(2, [
+        { module: 1, count: 48, speed: G1 },
+        { module: 2, count: 4, speed: G10 },
+        { module: 3, count: 4, speed: G10 },
+      ]),
+    ],
+    [
+      '2-member stack, module 1 has 10G ports 1-4 + 10G module 2',
+      stack(2, [
+        { module: 1, count: 4, speed: G10 },
+        { module: 1, count: 44, speed: G1, first: 5 },
+        { module: 2, count: 4, speed: G10 },
+      ]),
+    ],
+    [
+      '3-member stack GigabitEthernet m/0/1-48 + TenGigabitEthernet m/1/1-4 + m/2/1-4',
+      stack(3, [
+        { module: 0, count: 48, speed: G1, prefix: 'GigabitEthernet' },
+        { module: 1, count: 4, speed: G10, prefix: 'TenGigabitEthernet' },
+        { module: 2, count: 4, speed: G10, prefix: 'TenGigabitEthernet' },
+      ]),
+    ],
+    [
+      '4-member stack 1G + 10G + 40G modules',
+      stack(4, [
+        { module: 1, count: 24, speed: G1 },
+        { module: 2, count: 4, speed: G10 },
+        { module: 3, count: 2, speed: G40 },
+      ]),
+    ],
+    [
+      '4-member stack, uplink prefixes Te / Fo / TwentyFiveGigE on separate modules',
+      stack(4, [
+        { module: 0, count: 24, speed: G1, prefix: 'Gi' },
+        { module: 1, count: 4, speed: 0, prefix: 'Te' },
+        { module: 2, count: 2, speed: 0, prefix: 'Fo' },
+        { module: 3, count: 2, speed: 0, prefix: 'TwentyFiveGigE' },
+      ]),
+    ],
+    [
+      '2-member stack, uplink prefix only on module 1 of the main module numbers',
+      stack(2, [
+        { module: 0, count: 12, speed: G1, prefix: 'Gi' },
+        { module: 0, count: 4, speed: G1, prefix: 'Te', first: 13 },
+        { module: 1, count: 4, speed: G1, prefix: 'Te' },
+      ]),
+    ],
+    [
+      '2-member stack without slot (2/14 style)',
+      stack(2, [{ module: 0, count: 26, speed: G1 }], false),
+    ],
+    [
+      'ethernet1/1-48 (one module, R4)',
+      Array.from({ length: 48 }, (_, i) => mkPort(i + 1, `ethernet1/${i + 1}`)),
+    ],
+    [
+      'ethernet1/1-48 + ethernet2/1-4 (R4 modules, 10G)',
+      [
+        ...Array.from({ length: 48 }, (_, i) => mkPort(i + 1, `ethernet1/${i + 1}`)),
+        ...Array.from({ length: 4 }, (_, i) =>
+          mkPort(100 + i, `ethernet2/${i + 1}`, { speed_bps: G10 }),
+        ),
+      ],
+    ],
+    [
+      'mixed: names 1/0/1 and Gi1/0/1 styles on two members',
+      [
+        ...Array.from({ length: 8 }, (_, i) => mkPort(i + 1, `1/0/${i + 1}`)),
+        ...Array.from({ length: 8 }, (_, i) => mkPort(20 + i, `Gi2/0/${i + 1}`)),
+        mkPort(40, 'Te2/1/1', { speed_bps: G10 }),
+        mkPort(41, 'Te2/2/1', { speed_bps: G10 }),
+      ],
+    ],
+    [
+      'stack with 4 unparsed ports (other block)',
+      [
+        ...stack(2, [
+          { module: 1, count: 24, speed: G1 },
+          { module: 2, count: 2, speed: G10 },
+        ]),
+        ...['mgmt-x', 'p-a', 'p-b', 'p-c'].map((n, i) => mkPort(900 + i, n)),
+      ],
+    ],
+    ['fallback (names p-a ... p-j)', 'abcdefghij'.split('').map((c, i) => mkPort(i + 1, `p-${c}`))],
+  ];
+  it.each(shapes)('%s', (_, ports) => {
+    const { drawn } = cells(ports);
+    expect(drawn).toHaveLength(ports.length);
+    expect(new Set(drawn).size).toBe(ports.length);
+    expect([...drawn].sort((a, b) => a - b)).toEqual(
+      ports.map((p) => p.if_index).sort((a, b) => a - b),
+    );
+  });
+
+  it('the reported shape: 112 ports in, 112 drawn; modules 2 and 3 are separate uplink blocks', () => {
+    const ports = stack(2, [
+      { module: 1, count: 48, speed: G1 },
+      { module: 2, count: 4, speed: G10 },
+      { module: 3, count: 4, speed: G10 },
+    ]);
+    expect(ports).toHaveLength(112);
+    const { fp, drawn } = cells(ports);
+    expect(drawn).toHaveLength(112);
+    expect(fp.members.map((m) => m.blocks.map((b) => [b.key, b.module, b.uplink]))).toEqual([
+      [
+        ['m1-1', 1, false],
+        ['m1-uplink-2', 2, true],
+        ['m1-uplink-3', 3, true],
+      ],
+      [
+        ['m2-1', 1, false],
+        ['m2-uplink-2', 2, true],
+        ['m2-uplink-3', 3, true],
+      ],
+    ]);
+    const b = fp.members[1].blocks[1];
+    const byIdx = new Map(ports.map((p) => [p.if_index, p.name]));
+    expect(row(b.top)).toEqual(['1', '3']);
+    expect([...b.top, ...b.bottom].map((c) => byIdx.get(c!.if_index))).toEqual([
+      '2/2/1',
+      '2/2/3',
+      '2/2/2',
+      '2/2/4',
+    ]);
+  });
+
+  it('10G ports of the main module and another module do not share a cell (2/1/1 vs 2/2/1)', () => {
+    const ports = stack(2, [
+      { module: 1, count: 4, speed: G10 },
+      { module: 1, count: 44, speed: G1, first: 5 },
+      { module: 2, count: 4, speed: G10 },
+    ]);
+    const { fp } = cells(ports);
+    expect(fp.members[1].blocks.map((b) => b.key)).toEqual(['m2-1', 'm2-uplink-1', 'm2-uplink-2']);
+  });
+});
