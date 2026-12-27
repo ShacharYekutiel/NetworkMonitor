@@ -23,8 +23,20 @@ test.beforeAll(async () => {
   }
 });
 
+// [1.11 stage D] the area switches are removed, so GET /api/device-templates lists the schema-2 (service) templates
+// on every install too (i01 STAGE_D_ADDITIONS templates-service), sorted in by priority. This spec is about the
+// schema-1 device templates: their order is read from the items without `schema: 2`; the service ones are checked
+// to be exactly the shipped set (nothing else is added to the list).
+const SERVICE_TEMPLATES = [
+  'exchange_endpoints', 'exchange_org', 'exchange_server', 'http_paths', 'mssql_ag', 'mssql_instance', 'netapp_ontap',
+  'sharepoint_farm', 'sharepoint_server', 'vmware_esxi_host', 'vmware_vcenter', 'windows_app_generic',
+  'windows_failover_cluster', 'windows_server',
+];
+
 test('API: built-in templates, sorted by priority', async () => {
-  const t = await api.get('/api/device-templates');
+  const all = await api.get('/api/device-templates');
+  const t = { ...all, items: all.items.filter((x: any) => x.schema !== 2) };
+  expect(all.items.filter((x: any) => x.schema === 2).map((x: any) => x.id).sort()).toEqual(SERVICE_TEMPLATES);
   expect(t.items.map((x: any) => x.id)).toEqual([
     'opnsense',
     'unifi_ap',

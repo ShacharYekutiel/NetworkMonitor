@@ -62,7 +62,11 @@ test('viewer: 403 forbidden on every discovery endpoint and apply-template; temp
     expect.soft(r.status, `${m} ${p}`).toBe(403);
     expect.soft(r.body?.error?.code, `${m} ${p}`).toBe('forbidden');
   }
-  expect((await viewer.get('/api/device-templates')).items.length).toBe(22); // 7 + [2b-1] 2 HPE + [2b-2] 10 vendor templates + [1.8.1] 3 Mellanox / NVIDIA
+  // [1.11 stage D] the schema-2 (service) templates are listed on every install too (i01 STAGE_D_ADDITIONS
+  // templates-service): the viewer reads the same list as the admin, 22 of it schema-1 device templates
+  const listed = (await viewer.get('/api/device-templates')).items as { id: string; schema?: number }[];
+  expect(listed.filter((x) => x.schema !== 2).length).toBe(22); // 7 + [2b-1] 2 HPE + [2b-2] 10 vendor templates + [1.8.1] 3 Mellanox / NVIDIA
+  expect(listed.map((x) => x.id)).toEqual(((await admin.get('/api/device-templates')).items as { id: string }[]).map((x) => x.id));
   expect((await viewer.get('/api/device-templates/opnsense')).id).toBe('opnsense');
 });
 

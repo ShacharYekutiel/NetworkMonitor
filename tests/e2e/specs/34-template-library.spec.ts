@@ -36,6 +36,18 @@ function readsVendorOid(e: any): boolean {
   if (e.kind === 'snmp_table') return isVendorOid(e.walk_oid);
   return false;
 }
+// [1.11 stage D] the area switches are removed, so GET /api/device-templates lists the schema-2 (service) templates on
+// every install too (i01 STAGE_D_ADDITIONS templates-service). This spec is about the schema-1 template library (built-in
+// order, user directory, overrides, errors): its assertions read the items without `schema: 2`; the service items are
+// checked to be exactly the shipped set, never from the user directory.
+const SERVICE_TEMPLATES = ['exchange_endpoints', 'exchange_org', 'exchange_server', 'http_paths', 'mssql_ag', 'mssql_instance', 'netapp_ontap', 'sharepoint_farm', 'sharepoint_server', 'vmware_esxi_host', 'vmware_vcenter', 'windows_app_generic', 'windows_failover_cluster', 'windows_server'];
+async function deviceTemplates(): Promise<any> {
+  const all = await api.get('/api/device-templates');
+  const service = all.items.filter((t: any) => t.schema === 2);
+  expect(service.map((t: any) => t.id).sort(), 'the shipped service templates').toEqual(SERVICE_TEMPLATES);
+  for (const t of service) expect.soft(t.source, t.id).toBe('builtin');
+  return { ...all, items: all.items.filter((t: any) => t.schema !== 2) };
+}
 // the template card is the innermost <section> holding the id (the vendor group <section> contains it too)
 const card = (page: Page, id: string) => page.locator('section').filter({ has: page.locator('header code', { hasText: new RegExp(`^${id}$`) }) }).last();
 
@@ -51,7 +63,7 @@ test.afterAll(async () => {
 });
 
 test('built-in library: 22 templates, order, zero errors, verified + confidence + names', async () => {
-  const r = await api.get('/api/device-templates');
+  const r = await deviceTemplates();
   expect(r.items.map((t: any) => t.id)).toEqual(ORDER);
   expect(r.library).toMatchObject({ builtin_count: 22, user_count: 0, overridden: [], errors: [] });
   expect(r.library.user_dir).toBeTruthy();
@@ -126,7 +138,7 @@ test('user directory: 10 files -> 3 user templates, 1 override, 7 errors; reload
   expect.soft(byFile['override/generic_snmp.yaml'].msg).toBe('unknown sensor type: foo');
   expect.soft(byFile['override/generic_snmp.yaml'].id).toBe('generic_snmp');
 
-  const list = await api.get('/api/device-templates');
+  const list = await deviceTemplates();
   const by = Object.fromEntries(list.items.map((t: any) => [t.id, t]));
   expect(by.hpe_comware).toMatchObject({ source: 'user', overrides_builtin: true, priority: 55, file: 'override/hpe_comware.yaml' });
   expect(by.acme_ups).toMatchObject({ source: 'user', overrides_builtin: false, file: 'acme/acme_ups.yaml', priority: 30 });
