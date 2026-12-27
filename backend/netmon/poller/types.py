@@ -40,6 +40,8 @@ class CheckResult:
     config_update: dict[str, Any] | None = None
     # [2b-1] an ok result whose sensor status is decided by the plugin (snmp_custom enum)
     status_override: str | None = None
+    # [1.11] snmp_interface re-point: the device's ifIndex -> (ifName, ifDescr) it walked
+    if_names: dict[int, tuple[str, str]] | None = None
 
 
 @dataclass
@@ -61,6 +63,7 @@ class EvaluatedResult:
     channels: list[ChannelEval]
     new_state: dict[str, Any] | None = None
     config_update: dict[str, Any] | None = None
+    if_names: dict[int, tuple[str, str]] | None = None  # [1.11] CheckResult.if_names
 
 
 def channel_status(value: float | None, t: dict[str, float | None]) -> str:
@@ -114,6 +117,7 @@ def evaluate(
             chans,
             result.new_state,
             result.config_update,
+            result.if_names,
         )
     statuses = [c.status for c in chans if c.status != "unknown"]
     if result.status_override in ("up", "warning", "down"):
@@ -137,4 +141,5 @@ def evaluate(
         chans,
         result.new_state,
         result.config_update,
+        result.if_names,
     )

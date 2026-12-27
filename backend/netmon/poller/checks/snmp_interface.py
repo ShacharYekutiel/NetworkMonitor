@@ -163,6 +163,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     wanted = stored_name(ctx.config)
     state = ctx.state or {}
     new_index: int | None = None
+    walked: dict[int, tuple[str, str]] | None = None
     try:
         vals, hc_vals, hc_error = await _read(ctx, idx)
         present = vals.get(f"{IF_OPER}.{idx}") is not None
@@ -177,7 +178,8 @@ async def run(ctx: CheckContext) -> CheckResult:
         else:
             seen = f"{idx}|{here[0] or here[1]}" if present else f"{idx}|"
             if state.get(MISS_KEY) != seen:
-                found = resolve(wanted, await _names(ctx))
+                walked = await _names(ctx)
+                found = resolve(wanted, walked)
                 if found is not None and found != idx:
                     log.info(
                         "sensor %s: interface %r renumbered by the device, ifIndex %s -> %s",
@@ -251,5 +253,6 @@ async def run(ctx: CheckContext) -> CheckResult:
             values,
             new_state=new_state,
             config_update={"if_index": new_index},
+            if_names=walked,  # [1.11] a swap / cycle is re-pointed device-wide (if_repoint)
         )
     return CheckResult(True, message, values, new_state=new_state)

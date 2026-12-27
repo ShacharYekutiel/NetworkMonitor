@@ -7,9 +7,10 @@ per link (`["snmp_interface",N]`), next to interface discovery's own re-point (`
   the moved sensor keeps its id and history);
 - discovery then moves only the object (the sensor is already there: not `moved` again, no
   counter reset), and the poller finds its port where discovery re-pointed it (no-op);
-- when another sensor of the link holds the new ifIndex (two ports swapped), the poller refuses
-  the re-point (ifIndex and item key kept, status `unknown` with the reason, nothing stored);
-  discovery moves the swap in one sync, and the poller is then a no-op;
+- two ports that swapped ifIndex (each sensor's new key held by the other): the first poll
+  re-points both (`services.if_repoint`), discovery then only moves the objects; when the
+  holder of the new key stays (its port did not move), the poller refuses the re-point
+  (ifIndex and item key kept, status `unknown` with the reason, nothing stored);
 - keep_days removal never deletes a sensor that followed its port by name (its old object is
   gone, the sensor is not)."""
 
@@ -153,9 +154,9 @@ async def test_poller_repoint_takes_the_item_key(
     assert await _points(rt, s1.id) > before
 
 
-# ---------------------------------------------------------------- a swap: refused, then discovery
+# ---------------------------------------------------------------- a swap: one poll, then discovery
 @requires_db
-async def test_swap_refused_by_the_poller_moved_by_discovery(
+async def test_swap_moved_by_the_poller_then_discovery(
     rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, if_template: Any, ifbox: IfBox
 ) -> None:
     await ifbox.serve([(1, "eth1", ETH, UP), (2, "eth2", ETH, UP)])
@@ -169,31 +170,56 @@ async def test_swap_refused_by_the_poller_moved_by_discovery(
     rid = await _if_rule(admin, dev)
     assert (await _run(admin, s1.id))["ok"] is True
     points = await _points(rt, s1.id)
-    # the two ports swap ifIndex: each sensor's new ifIndex is the other's item
+    # the two ports swap ifIndex: each sensor's new ifIndex is the other's item. The first
+    # poll re-points both (services.if_repoint: two steps through temporary keys)
     await ifbox.serve([(1, "eth2", ETH, UP), (2, "eth1", ETH, UP)])
-    for sid, idx, to in ((s1.id, 1, 2), (s2.id, 2, 1)):
-        await _run(admin, sid)
+    assert (await _run(admin, s1.id))["ok"] is True
+    for sid, idx in ((s1.id, 2), (s2.id, 1)):
         s = await _sensor(rt, sid)
         assert s["config"]["if_index"] == idx and s["item_key"] == f'["snmp_interface",{idx}]'
-        assert s["status"] == "unknown" and s["enabled"]
-        assert s["status_message"] == snmp_interface.blocked_message(f"eth{idx}", to, idx)
-        assert s["state"][snmp_interface.BLOCKED_KEY] == to
-    assert await _points(rt, s1.id) == points  # nothing of another port stored
-    # discovery moves the swap in one sync (two steps through temporary keys)
+        assert snmp_interface.BLOCKED_KEY not in (s["state"] or {})
+    assert await _points(rt, s1.id) > points  # its own port's values (ifIndex 2)
+    # discovery: the objects follow their sensors (not `moved` again, counters kept)
     out = (await admin.post(f"/api/discovery-rules/{rid}/run")).json()
-    assert sorted((m["sensor_id"], m["from"], m["to"]) for m in out["moved"]) == sorted(
-        [(s1.id, 1, 2), (s2.id, 2, 1)]
-    )
-    assert (out["added"], out["missing"]) == ([], [])
-    # the poller: each sensor at its port, nothing to re-point, the marker goes
+    assert (out["moved"], out["added"], out["missing"]) == ([], [], [])
+    assert await _objects(viewer, rid) == [("eth1", True, s1.id), ("eth2", True, s2.id)]
     for sid, idx in ((s1.id, 2), (s2.id, 1)):
         r = await _run(admin, sid)
         assert r["ok"] is True, r
         s = await _sensor(rt, sid)
         assert s["config"]["if_index"] == idx and s["item_key"] == f'["snmp_interface",{idx}]'
-        assert snmp_interface.BLOCKED_KEY not in (s["state"] or {})
         assert s["status"] != "unknown"
-    assert await _points(rt, s1.id) > points
+
+
+# ---------------------------------------------------------------- refused: the holder stays
+@requires_db
+async def test_repoint_refused_when_the_holder_stays(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, if_template: Any, ifbox: IfBox
+) -> None:
+    await ifbox.serve([(1, "eth1", ETH, UP), (2, "eth2", ETH, UP)])
+    dev = await _if_device(admin, ifbox, "rn-held")
+    r = await admin.post(
+        f"/api/devices/{dev['id']}/apply-template", json={"template_id": TID_IF, "interfaces": [2]}
+    )
+    assert r.status_code == 200, r.text
+    ifs = await _ifs(rt, dev["id"])
+    s1, s2 = ifs[1], ifs[2]
+    rid = await _if_rule(admin, dev)
+    assert (await _run(admin, s1.id))["ok"] is True
+    points = await _points(rt, s1.id)
+    # eth1 now at ifIndex 2, eth2 answered nowhere: the sensor of eth2 stays (ifIndex
+    # identity) and holds ifIndex 2's item key: the unique index decides, eth1's is refused
+    await ifbox.serve([(1, "eth9", ETH, UP), (2, "eth1", ETH, UP)])
+    await _run(admin, s1.id)
+    s = await _sensor(rt, s1.id)
+    assert s["config"]["if_index"] == 1 and s["item_key"] == '["snmp_interface",1]'
+    assert s["status"] == "unknown" and s["enabled"]
+    assert s["status_message"] == snmp_interface.blocked_message("eth1", 2, 1)
+    assert s["state"][snmp_interface.BLOCKED_KEY] == 2
+    assert await _points(rt, s1.id) == points  # nothing of another port stored
+    s = await _sensor(rt, s2.id)
+    assert s["config"]["if_index"] == 2 and s["item_key"] == '["snmp_interface",2]'
+    assert rid
 
 
 # ---------------------------------------------------------------- keep_days

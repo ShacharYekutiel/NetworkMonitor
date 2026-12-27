@@ -483,7 +483,10 @@ ifIndex changes. SNMP v1: matched by ifDescr; an ifIndex the v1 agent no longer 
 The interface pickers mark a port as monitored by the same rule (api.md `existing_sensor_id`).
 **[1.11]** A sensor of a template link (`link_id` set, `item_key` `["snmp_interface",N]`) takes the item key of
 the new ifIndex in the same transaction as its new `config.if_index`. When another sensor of the link already
-holds that item key (e.g. two ports swapped), the re-point is refused: `if_index` and `item_key` stay, nothing
+holds that item key and moves too (two ports swapped, or a cycle), the whole chain of moves is re-pointed in that
+transaction (`services.if_repoint`, through temporary item keys `["snmp_interface_moving",<sensor id>]`; the
+other rows locked NOWAIT, a row busy elsewhere refuses for this poll). When the holder does not move (its port
+is still at its ifIndex, or its name is answered nowhere), the re-point is refused: `if_index` and `item_key` stay, nothing
 of that poll is stored, the counter baseline is kept, the status is `unknown` with the message "Interface
 {if_name} is now ifIndex {n} on the device, but another sensor of the template link holds that ifIndex: this
 sensor stays on ifIndex {m} (...)" and `sensors.state.if_repoint_blocked` = n; every poll tries again (no
@@ -491,6 +494,14 @@ sensor stays on ifIndex {m} (...)" and `sensors.state.if_repoint_blocked` = n; e
 rule (`services.if_identity`); it moves a swap in one sync, and a sensor the poller already re-pointed only
 has its object take the new key (not `moved`, counters kept). keep_days removal of a gone interface object
 never deletes a sensor no longer at that object's ifIndex.
+**[1.11 x 1.10 fix] Device-level re-point** (`services.if_repoint`, no discovery rule needed): the port
+inventory run (from its ifName / ifDescr walk; not when the ifXTable read failed) and template apply (from its
+interface walk, before the new sensors are linked) re-point every interface sensor of the device to the port it
+follows by the rule above, all at once: swaps and cycles of linked sensors move once each, the unique
+(link_id, item_key) index stays authoritative (a sensor whose new key is held by a sensor that stays does not
+move). A moved sensor keeps its id, channels and history; its counter baseline and the re-point markers are
+dropped from `state` and `state.if_moved` = the new ifIndex marks its next poll (a new baseline, no
+oper-status transition from the other port's last value). Idempotent.
 
 ### `http`
 Config:

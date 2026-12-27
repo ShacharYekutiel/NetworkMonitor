@@ -181,6 +181,8 @@ def renumbered(
         if new is None or new == old:
             continue
         s = mine.get(old)
+        if s is not None and if_identity.stored_name(s.config) not in ("", n.strip()):
+            s = None  # [1.11] another port's sensor came to this ifIndex (a swap re-pointed)
         followed = None
         if s is None:
             # the poller re-pointed the sensor already (same rule): only the object moves

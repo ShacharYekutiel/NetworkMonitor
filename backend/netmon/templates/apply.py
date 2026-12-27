@@ -83,6 +83,7 @@ def _follow_ports(ctx: _Ctx, items: list[dict[str, Any]]) -> None:
     from netmon.services.if_identity import target_index
 
     names = {int(it["if_index"]): (it.get("name") or "", it.get("descr") or "") for it in items}
+    ctx.iface_names = names
     ctx.existing -= {k for k in ctx.existing if k and k[0] == "snmp_interface"}
     for sid, cfg in ctx.ifaces:
         idx = target_index(cfg, names)
@@ -131,6 +132,7 @@ class _Ctx:
     # were walked, the ifIndex each one follows (services.if_identity)
     ifaces: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
     iface_target: dict[int, int] = field(default_factory=dict)
+    iface_names: dict[int, tuple[str, str]] = field(default_factory=dict)  # [1.11] the walk
     # [next] rows read per table column (setting snmp_template_table_max_rows) and the
     # columns that had more (ApplyTemplateResult.truncated_tables)
     table_max_rows: int = MAX_TABLE_ROWS
@@ -1075,6 +1077,18 @@ async def _apply_template(
                 ).scalars()
             ]
         await lock_device_roots(session, [device_id], dependents_of=maybe_deleted)
+        from netmon.services.if_identity import stored_index
+
+        if any(
+            sid in ctx.iface_target and ctx.iface_target[sid] != stored_index(cfg)
+            for sid, cfg in ctx.ifaces
+        ):
+            # [1.11] the interface sensors that follow a renumbered port by name take its
+            # ifIndex and item key now (services.if_repoint), so a new sensor at an ifIndex one
+            # of them left takes that ifIndex's item key (linked, not standalone)
+            from netmon.services import if_repoint
+
+            await if_repoint.apply(session, device_id, ctx.iface_names, why="template apply")
         for slot in slots:
             if slot.skip is not None:
                 skipped.append(slot.skip)

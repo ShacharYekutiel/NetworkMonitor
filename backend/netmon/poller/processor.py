@@ -224,13 +224,14 @@ async def _interface_repoint(session, sensor: Sensor, ev: EvaluatedResult) -> Ev
     """[1.11 x 1.10 fix] An `snmp_interface` sensor that follows its renumbered port by name
     (`services.if_identity`) takes the new ifIndex. A sensor of a template link takes the item
     key of the new ifIndex too (unique per link, `links.keys.schema1_item_key`), in this check's
-    transaction. When another sensor of the link already holds that key (the port is that
-    sensor's item, e.g. two ports swapped), the re-point is refused: the sensor keeps its
-    ifIndex and item key, nothing of this poll is stored (no value of a port that is not its
-    own), the old counter baseline is kept, the status is `unknown` and the message says why
-    (state `if_repoint_blocked`). The next poll tries again (the holder may have moved on;
-    interface discovery moves a swap in one sync). The rule is the one interface discovery
-    uses for its `moved` interfaces (`links.discovery.interfaces.renumbered`): whichever
+    transaction. When another sensor of the link already holds that key and moves too (two
+    ports swapped, a cycle), the chain of moves is re-pointed at once (`services.if_repoint`,
+    from the names this check walked). When the holder stays, the re-point is refused: the
+    sensor keeps its ifIndex and item key, nothing of this poll is stored (no value of a port
+    that is not its own), the old counter baseline is kept, the status is `unknown` and the
+    message says why (state `if_repoint_blocked`). The next poll tries again (the holder may
+    have moved on). The rule is the one interface discovery uses for its `moved` interfaces
+    (`links.discovery.interfaces.renumbered`): whichever
     re-points first, the other then finds the sensor at its port and changes nothing."""
     from netmon.links import keys
     from netmon.poller.checks.snmp_interface import BLOCKED_KEY, MISS_KEY, blocked_message
@@ -251,6 +252,15 @@ async def _interface_repoint(session, sensor: Sensor, ev: EvaluatedResult) -> Ev
                 .values(item_key=new_key)
             )
     except IntegrityError:
+        if ev.if_names:
+            # [1.11] a swap / cycle: the chain of moves through this sensor, in one go
+            # (services.if_repoint, the rule of the port inventory run)
+            from netmon.services import if_repoint
+
+            moves = await if_repoint.apply_chain(session, sensor.device_id, sensor.id, ev.if_names)
+            if moves and sensor.id in moves:
+                sensor.item_key = moves[sensor.id].new_key or sensor.item_key
+                return ev
         old_index = (sensor.config or {}).get("if_index")
         log.info(
             "sensor %s: interface renumbered to ifIndex %s, held by another sensor of link %s: "
@@ -279,6 +289,8 @@ def _oper_transition(sensor: Sensor, by_key: dict, ev: EvaluatedResult) -> tuple
         return (
             None  # [1.10 fix] re-pointed to its renumbered port: the last value was another port's
         )
+    if (getattr(sensor, "state", None) or {}).get("if_moved") is not None:
+        return None  # [1.11] re-pointed by the device-level re-point (services.if_repoint): idem
     row = by_key.get("oper_status")
     new = next((c.value for c in ev.channels if c.key == "oper_status"), None)
     if row is None or row.last_value is None or new is None:

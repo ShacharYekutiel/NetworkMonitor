@@ -414,6 +414,13 @@ async def _store_ports(
     # name (netmon.ports.renumber), and the previous rows are compared port by port
     moves = _moves(prev, walks)
     await renumber.apply_moves(session, device_id, moves, {i: r["name"] for i, r in prev.items()})
+    names = _walk_names(walks)
+    if names:
+        # [1.11] the interface sensors follow their ports by name too, all at once (a swap or a
+        # cycle of two linked sensors included: services.if_repoint)
+        from netmon.services import if_repoint
+
+        await if_repoint.apply(session, device_id, names, why="port inventory run")
     prev = renumber.rekey_prev(prev, moves)
     snap = build_snapshot(prev, walks, now)
     snap.moves = moves
@@ -461,15 +468,22 @@ def _moves(prev: dict[int, dict[str, Any]], walks: PortWalks) -> dict[int, int]:
     """[1.10 fix] old ifIndex -> new ifIndex of the ports the device renumbered. Not when the
     ifXTable (ifName) read failed: the snapshot then keeps the previous names by ifIndex, the next
     complete run re-points."""
-    if not prev or walks.sources.get("if_xtable") == "error":
+    names = _walk_names(walks)
+    if not prev or names is None:
         return {}
+    return renumber.port_moves({i: r.get("name") or "" for i, r in prev.items()}, names)
+
+
+def _walk_names(walks: PortWalks) -> dict[int, tuple[str, str]] | None:
+    """ifIndex -> (ifName, ifDescr) of the walk; None when the ifXTable (ifName) read failed."""
+    if walks.sources.get("if_xtable") == "error":
+        return None
     descr = walks.if_cols.get("descr", {})
     ifname = walks.ifx_cols.get("name", {})
-    names = {
+    return {
         int(i): (to_text(ifname.get(i))[:255].strip(), to_text(descr.get(i))[:255].strip())
         for i in descr
     }
-    return renumber.port_moves({i: r.get("name") or "" for i, r in prev.items()}, names)
 
 
 MAX_PORT_CHANGES = 200
