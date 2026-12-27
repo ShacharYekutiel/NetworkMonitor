@@ -37,6 +37,7 @@ from netmon.api import (  # [3]
     device_kind,  # [1.11 stage B] the one device-kind field
     devices,
     discovery,
+    discovery_rules,  # [1.11 stage C] discovery rules of template links
     events,
     find,  # [idea-S2] Find across the system
     flows,
@@ -218,6 +219,7 @@ ROUTERS = (
     device_kind.router,  # [1.11 stage B] the one device-kind field
     template_links.router,  # [1.11 stage B] viewer reads, admin writes
     sensor_catalog.router,  # [1.11 stage B] admin: add sensor by kind
+    discovery_rules.router,  # [1.11 stage C] viewer reads, admin writes
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations
