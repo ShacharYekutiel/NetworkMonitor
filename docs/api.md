@@ -7476,7 +7476,7 @@ allow-list ref and parameter count; searches by query id).
 | Type | Change |
 |---|---|
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"ldap"` and `"psrp"`; `password_set`, `keytab_set` (`psrp`); `credentials.warnings` may hold `kdc_required_with_sso` (`psrp`) |
-| `QueryKindInfo` | entries `ldap_read` (`R1`, `user_authorable: "yes"`), `probe` (`R1`, `"yes"`, source `http`), `mgmt_cmdlet` (`R2`, `"reference_only"`, `installed: false` without psrpcore; listed only while `infra_mgmt_cmdlets` is ON) |
+| `QueryKindInfo` | entries `ldap_read` (`R1`, `user_authorable: "yes"`), `probe` (`R1`, `"yes"`, source `http`), `mgmt_cmdlet` (`R2`, `"reference_only"`, `installed: false` without psrpcore; [1.11 stage D] always listed: the toggle is removed, a `mgmt_cmdlet` query runs only where the `mgmt_cmdlets` risk is accepted on the sensor (was: listed only while `infra_mgmt_cmdlets` is ON)) |
 | `PrivilegeReport` | `method` gains `"exchange_rbac"`; `excess` holds cmdlet names; `notes` may hold `missing: <cmdlet>` |
 | `BindingPreview` | **`exchange: ExchangePreview \| null`** — non-null for `exchange_org`; always present (`null`) for other schema-2 templates |
 | `ViewPage` | views of `exchange_org` may carry the columns of the matchers `exchange_db_mount` (`mount.*`), `exchange_queue` (`queue.*`), `dag_cluster` (`cluster.*`); principal visibility as S2-15 |

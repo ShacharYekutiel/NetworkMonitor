@@ -225,11 +225,19 @@ async def test_capture_of_a_db_binding_is_sanitised_and_round_trips(
         assert sorted(v.status for v in after.values()) == sorted(v.status for v in before.values())
         assert "Database db-1" in after or "Database db-2" in after
         assert st2.violations == []
-        # refused while the feature is off
+        # [1.11 stage D] the area toggles are removed (1.10: "refused while the feature is
+        # off"): a stored 1.10 `infra_applications` OFF no longer refuses the capture (the area
+        # reads "available"); the capture stays sanitised and read-only
         r = await admin.put("/api/settings", json={"feature_infra_applications_enabled": False})
         assert r.status_code == 200, r.text
-        with pytest.raises(cap.CaptureError, match="the feature infra_applications is turned off"):
-            await cap.capture_binding(rt.sessionmaker, int(b["id"]))
+        again = await cap.capture_binding(rt.sessionmaker, int(b["id"]), today="2026-12-04")
+        assert again["source"] == "db" and again["template"]["id"] == TPL
+        text = json.dumps(again)
+        for o in (*ORIGINAL_NAMES, st.password, str(st.port), st.cert_sha256):
+            assert o.lower() not in text.lower(), o
+        for frag in STATEMENT_TEXT:
+            assert frag not in text, frag
+        assert_read_only(st)
     finally:
         await admin.put("/api/settings", json={"feature_infra_applications_enabled": False})
 

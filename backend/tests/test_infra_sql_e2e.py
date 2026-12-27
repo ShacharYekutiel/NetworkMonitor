@@ -702,9 +702,20 @@ async def test_fci_owner_node_from_the_cluster_binding(
     if r.status_code == 200:
         answers.append(r.text)
         assert "QA-CL-N3" in r.text, r.text[:500]
-    # the cluster feature OFF: null
+    # [1.11 stage D] the area toggles are removed (1.10: "the cluster feature OFF: null"): a
+    # stored 1.10 `infra_servers` OFF no longer hides the owner node (the area reads
+    # "available"); what takes it away now is the cluster link itself: gone → null
     rt.features.values["infra_servers"] = False
+    assert (await source(admin, bid, answers))["fci_owner_node"] == "QA-CL-N3"
+    await x(
+        rt,
+        "DELETE FROM template_bindings WHERE id = (SELECT binding_id FROM infra_instance_sets "
+        "WHERE id = :s) RETURNING id",
+        s=sid,
+    )
     assert (await source(admin, bid, answers))["fci_owner_node"] is None
+    # still never read from SQL Server
+    assert len(st.entries("connect")) == connects
     assert_read_only(st)
     await assert_nothing_leaked(rt, guard, answers, st)
 

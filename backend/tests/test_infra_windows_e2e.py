@@ -610,22 +610,35 @@ async def test_event_log_cursor_restart_cleared_and_vendor_events(
         and sum(m.startswith("Application") for m in msgs) == 1
     ), msgs
     assert all(len(m) <= 300 for m in msgs)
-    r = await admin.get(
-        "/api/events", params={"device_id": dev, "kind": "infra_vendor_event", "log": "System"}
-    )
-    assert r.status_code == 200, r.text
-    items = r.json()["items"]
-    assert len(items) == 3 and all(i["vendor"]["channel"] == "System" for i in items), items
-    assert {i["vendor"]["source"] for i in items} == {
-        "Service Control Manager",
-        "Microsoft-Windows-Kernel-Power",
-    }
-    r = await admin.get("/api/events", params={"device_id": dev, "source": "application error"})
-    assert [i["vendor"]["name"] for i in r.json()["items"]] == ["1000"], r.json()
-    r = await admin.get("/api/events", params={"log": "System"})
-    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "log"], (
-        r.text
-    )
+    # [1.11 stage D] the `log` / `source` filters (and `vendor`) are there while infrastructure
+    # is in use: the running collector's plan has a device (`infra_in_use`, read in memory). In
+    # production the collector always runs; here the read is made with the lab's collector
+    # running (after `lab.end()` the suite's runtime has none: a network-only installation,
+    # where the parameters are ignored as in 1.10)
+    lab = WinLab(rt, monkeypatch)
+    await lab.start()
+    try:
+        await lab.c.reload()  # the plan: the device's link (no collection round)
+        r = await admin.get(
+            "/api/events", params={"device_id": dev, "kind": "infra_vendor_event", "log": "System"}
+        )
+        assert r.status_code == 200, r.text
+        assert "filters_ignored" not in r.json(), r.json()
+        items = r.json()["items"]
+        assert len(items) == 3 and all(i["vendor"]["channel"] == "System" for i in items), items
+        assert {i["vendor"]["source"] for i in items} == {
+            "Service Control Manager",
+            "Microsoft-Windows-Kernel-Power",
+        }
+        r = await admin.get("/api/events", params={"device_id": dev, "source": "application error"})
+        assert [i["vendor"]["name"] for i in r.json()["items"]] == ["1000"], r.json()
+        r = await admin.get("/api/events", params={"log": "System"})
+        assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == [
+            "query",
+            "log",
+        ], r.text
+    finally:
+        await lab.end()
     assert_read_only(sim)
 
 

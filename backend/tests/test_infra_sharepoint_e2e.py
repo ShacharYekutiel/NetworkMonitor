@@ -115,6 +115,15 @@ class SpLab:
         self.answers.append(r.text)
         return r.json() if r.content else None
 
+    async def card(self, path: str | None = None) -> Any:
+        """[1.11 stage D] owner H1 removed `GET /api/infra/sharepoint[/{binding_id}]`: the farm's
+        card facts are read through the store function the route called (`h1_cards`), and the
+        answer joins the NL-3 check like any other."""
+        r = await h1.get(self.rt, path or f"/api/infra/sharepoint/{self.farm['binding']}")
+        assert r.status_code == 200, (path, r.status_code, r.text)
+        self.answers.append(r.text)
+        return r.json()
+
     def web_apps(self) -> list[dict[str, Any]]:
         """The farm's web applications as the bind dialog sends them (the mock's ports)."""
         return [{"id": w.id, "host": w.host, "scheme": w.scheme, "keyword": w.keyword or "",
@@ -341,7 +350,16 @@ async def _step3_members(lab: SpLab) -> None:
     assert sorted((r.from_device_id, r.source) for r in rel) == sorted(
         (lab.servers[n]["id"], "winrm") for n in SERVERS
     )
-    card = await lab.api("GET", url)
+    # [1.11 stage D] the card route is gone (H1); the confirmed members are listed by the farm
+    # link set-up (`members` of the members preview, stored rows only), the version by the card
+    # facts
+    await lab.api("GET", url, want=404)
+    await lab.api("GET", "/api/infra/sharepoint", want=404)
+    setup = await lab.api("GET", f"{url}/members/preview")
+    assert sorted(m["name"] for m in setup["members"]) == SERVERS, setup
+    assert {m["version"] for m in setup["members"]} == {BUILD}, setup
+    assert setup["items"] == [], setup  # every server of the farm is a member now
+    card = await lab.card()
     assert sorted(m["name"] for m in card["members"]) == SERVERS
     assert card["version"]["build"] == BUILD and card["mixed_builds"] is False
     lab.nl()
@@ -378,9 +396,8 @@ async def _step4_web_apps(lab: SpLab) -> dict[str, Any]:
     for _ in range(3):
         assert await _farm_pass(lab) == 1
     # the farm's own reads (card, list, views) send no SQL either
-    url = f"/api/infra/sharepoint/{lab.farm['binding']}"
-    card = await lab.api("GET", url)
-    await lab.api("GET", "/api/infra/sharepoint")
+    card = await lab.card()
+    await lab.card("/api/infra/sharepoint")
     for v in ("content_dbs", "servers", "web_app_servers", "app_pools", "services"):
         await lab.api("GET", f"/api/bindings/{lab.farm['binding']}/views/{v}")
     assert lab.tds_count() == before, "the farm pass or the farm's reads reached the SQL instance"
@@ -429,7 +446,7 @@ async def _step4_web_apps(lab: SpLab) -> dict[str, Any]:
     roll_status, roll = st["Web applications failing on a server"]
     assert roll["count"] == len(want_bad) and roll_status == "warning", (roll_status, roll)
     # the card
-    card = await lab.api("GET", url)
+    card = await lab.card()
     wa = {w["id"]: w for w in card["web_apps"]}
     assert wa["intranet"]["status"] == "up" and wa["intranet"]["members_failing"] == [FAILING]
     assert wa["intranet"]["tls_ok"] is True and wa["intranet"]["health_score"] == 0
@@ -460,7 +477,7 @@ async def _step5_certificates(lab: SpLab) -> None:
         and ch["portal"][1]["chain_ok"] == 1
     )
     assert ch["legacy"][0] == "down" and ch["legacy"][1]["chain_ok"] == 0
-    card = await lab.api("GET", f"/api/infra/sharepoint/{lab.farm['binding']}")
+    card = await lab.card()
     wa = {w["id"]: w for w in card["web_apps"]}
     assert wa["my"]["cert_days_left"] <= 10 and wa["intranet"]["cert_days_left"] > 300
     # expiring: `my` only (days left within the setting); portal / legacy (wrong name /
@@ -491,7 +508,7 @@ async def _step6_content_dbs(lab: SpLab, viewer: httpx.AsyncClient) -> None:
     servers = await lab.api("GET", f"/api/bindings/{lab.farm['binding']}/views/servers")
     assert sorted(row["cells"]["device"] for row in servers["rows"]) == SERVERS
     assert {row["cells"]["attr.version"] for row in servers["rows"]} == {BUILD}
-    card = await lab.api("GET", f"/api/infra/sharepoint/{lab.farm['binding']}")
+    card = await lab.card()
     assert card["sql_instances"] == [
         {"binding_id": lab.sql["binding"], "label": FARM.sql_instance, "missing": False}
     ]
@@ -525,7 +542,7 @@ async def _step7_notices(lab: SpLab) -> None:
     r = await lab.admin.delete(f"{url}/members/{lab.servers[gone]['id']}")
     assert r.status_code == 204, r.text
     await lab.col.cycle(1)
-    card = await lab.api("GET", url)
+    card = await lab.card()
     notes = {(n["server"], n["change"]) for n in card["member_notices"]}
     assert notes == {(moved, "removed"), (gone, "new")}, card["member_notices"]
     mem = {m["name"]: m for m in card["members"]}
@@ -541,7 +558,7 @@ async def _step7_notices(lab: SpLab) -> None:
     # announced once: the next collections add no event and keep the notices
     await lab.col.cycle(1)
     assert (await _infra_sync_events(lab.rt))[len(base_events) :] == events
-    card = await lab.api("GET", url)
+    card = await lab.card()
     assert {(n["server"], n["change"]) for n in card["member_notices"]} == notes
     # the preview offers the server again (stored rows only), a confirm links it, its notice ends
     prev = await lab.api("GET", f"{url}/members/preview")
@@ -552,7 +569,7 @@ async def _step7_notices(lab: SpLab) -> None:
         json={"items": [{"server": gone, "action": "link", "device_id": lab.servers[gone]["id"]}]},
     )
     await lab.col.cycle(1)
-    card = await lab.api("GET", url)
+    card = await lab.card()
     assert {(n["server"], n["change"]) for n in card["member_notices"]} == {(moved, "removed")}
     lab.nl()
 

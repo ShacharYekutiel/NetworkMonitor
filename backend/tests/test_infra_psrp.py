@@ -268,18 +268,24 @@ def test_static_transport_uses_one_resource_and_six_actions() -> None:
 
 
 @requires_db
-async def test_kinds_listing_follows_the_cmdlets_toggle(rt: Any, admin: httpx.AsyncClient) -> None:
-    """api.md § [infra-S6]: mgmt_cmdlet is listed only while infra_mgmt_cmdlets is ON."""
+async def test_kinds_listing_lists_mgmt_cmdlet_without_a_toggle(
+    rt: Any, admin: httpx.AsyncClient
+) -> None:
+    """[1.11 stage D] (was api.md § [infra-S6] "mgmt_cmdlet is listed only while
+    infra_mgmt_cmdlets is ON"): the cmdlets toggle is removed; what decides whether a
+    `mgmt_cmdlet` query runs is the `mgmt_cmdlets` risk accepted on the device's PowerShell
+    collection sensor, so the kind is always listed, with its safety class unchanged (R2,
+    reference-only: never user-authorable), whatever the stored 1.10 toggles say."""
     old = dict(rt.features.values)
-    rt.features.values["infra_applications"] = True
     try:
-        names = {k["kind"] for k in (await admin.get("/api/infra/kinds")).json()["items"]}
-        assert {"ldap_read", "probe"} <= names and "mgmt_cmdlet" not in names
-        rt.features.values["infra_mgmt_cmdlets"] = True
-        items = {k["kind"]: k for k in (await admin.get("/api/infra/kinds")).json()["items"]}
-        m = items["mgmt_cmdlet"]
-        assert (m["source"], m["safety_class"], m["user_authorable"], m["installed"]) == (
-            "psrp", "R2", "reference_only", True,
-        )  # fmt: skip
+        for stored in (False, True):
+            rt.features.values["infra_applications"] = stored
+            rt.features.values["infra_mgmt_cmdlets"] = stored
+            items = {k["kind"]: k for k in (await admin.get("/api/infra/kinds")).json()["items"]}
+            assert {"ldap_read", "probe", "mgmt_cmdlet"} <= set(items), sorted(items)
+            m = items["mgmt_cmdlet"]
+            assert (m["source"], m["safety_class"], m["user_authorable"], m["installed"]) == (
+                "psrp", "R2", "reference_only", True,
+            )  # fmt: skip
     finally:
         rt.features.values = old
