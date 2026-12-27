@@ -19,11 +19,12 @@
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { expectReadOnly as expectWinrmReadOnly, startWinrmSim, winrmCredentials, type WinrmSim } from '../lib/winrmSim';
 import {
   ORG,
   deleteExchangeDevice,
+  orgRead,
   expectLdapReadOnly,
   ldapCredentials,
   startExchangeAd,
@@ -33,9 +34,7 @@ import {
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_servers'] as const;
 let admin: Api;
-let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
 let root = 0;
 let ad: ExchangeAd | null = null;
@@ -44,10 +43,7 @@ const devices = new Set<number>();
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
-  was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   root = await defaultGroupId(admin);
   ad = await startExchangeAd();
 });
@@ -56,7 +52,6 @@ test.afterAll(async ({ browser }) => {
   for (const d of devices) await deleteExchangeDevice(admin, d).catch(() => undefined);
   ad?.stop();
   winrm?.stop();
-  if (Object.keys(was).length) await setFeatures(admin, was);
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -198,7 +193,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     const bs = await bindings(org);
     expect(bs.map((b) => b.template_id)).toEqual(['exchange_org']);
     // DEFECT_BIND_MEMBERS fixed (B13): the apply seeds the `servers` set, so the dialog's confirm right after it links
-    const o = await admin.get(`/api/infra/exchange/${bs[0].id}`);
+    // [1.11 stage D] H1: GET /api/infra/exchange/{id} is removed (404); the kept server-order answer is the organisation
+    expect((await admin.ctx.get(`/api/infra/exchange/${bs[0].id}`)).status()).toBe(404);
+    const o = await orgRead(admin, bs[0].id);
     for (const m of o.members) devices.add(m.device_id);
     const ids = Object.fromEntries(o.members.map((m: any) => [m.device_id, m.name]));
     expect(Object.keys(ids).map(Number)).toEqual(expect.arrayContaining([ex1, amb[0]]));

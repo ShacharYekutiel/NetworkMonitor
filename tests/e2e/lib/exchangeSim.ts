@@ -376,7 +376,8 @@ export async function collectNow(api: Api, dev: number, source: string, timeout 
  * and its endpoints; an organisation device (service) with its `ldap` and `psrp` credentials, `exchange_org` bound
  * and collected; QA-EXSE-01 / -02 devices at their FQDNs (SE_HOSTS) linked as members (QA-EXSE-01 with `exchange_server` and
  * `exchange_endpoints` and a `winrm` credential; QA-EXSE-02 with nothing of its own: its queues come from the
- * cmdlets once they are on). Option B stays off. Needs infra_applications, infra_mgmt_cmdlets and infra_servers ON.
+ * cmdlets once they are on). Option B stays off (the management-cmdlets risk is not accepted). [1.11 stage D] no area
+ * toggle to turn on any more; the organisation is read through `orgRead` (GET /api/infra/exchange/{id} is removed, H1).
  */
 export async function orgLab(api: Api, groupId: number, prefix: string): Promise<OrgLab> {
   await requireLabHosts();
@@ -425,7 +426,7 @@ export async function orgLab(api: Api, groupId: number, prefix: string): Promise
           await collectNow(api, ex1, 'winrm');
           await collectNow(api, ex1, 'http');
           await collectNow(api, org.id, 'ldap');
-          seen = await api.get(`/api/infra/exchange/${b.id}`);
+          seen = await orgRead(api, b.id);
           const certs = seen.certificates_expiring.filter((c: any) => c.device_id === ex1 && c.subject_cn === CERT_CN).length;
           const ready = seen.queues.some((q: any) => q.device_id === ex1) && certs === 3 && seen.member_notices.length === 3 &&
             seen.databases_not_preferred.some((d: any) => d.database === 'DB-SE-02');
@@ -446,6 +447,29 @@ export async function orgLab(api: Api, groupId: number, prefix: string): Promise
   }
 }
 
+/**
+ * [1.11 stage D] The organisation as the 1.10 card read it (`ExchangeOrg`: members, notices, DAGs, queues, certificates,
+ * databases not preferred, cmdlets). H1 removed its read (GET /api/infra/exchange/{id} → 404); the kept
+ * `PUT …/server-order` still answers the 1.10 `ExchangeOrg` object (api.md § [1.11 stage D] "H1 routes"), so it is sent
+ * with the organisation's own order (empty unless a spec set one), which changes nothing.
+ */
+export async function orgRead(api: Api, binding: number, order: number[] = []): Promise<any> {
+  return api.put(`/api/infra/exchange/${binding}/server-order`, { device_ids: order });
+}
+
+/** [1.11 stage D] The organisation device's PowerShell collection sensor (where the management-cmdlets risk is accepted). */
+export async function psrpSensor(api: Api, dev: number): Promise<any | null> {
+  const items: any[] = (await api.get(`/api/sensors?device_id=${dev}&page_size=500`)).items ?? [];
+  return items.find((s) => s.config?.query === 'collector.status' && s.config?.source === 'psrp') ?? null;
+}
+
+/** [1.11 stage D] Accepts / withdraws the management-cmdlets risk on the organisation's PowerShell collection sensor. */
+export async function setCmdletsRisk(api: Api, dev: number, accepted: boolean): Promise<any> {
+  let s: any = null;
+  await expect.poll(async () => (s = await psrpSensor(api, dev)) !== null, { timeout: 60_000, message: 'the PowerShell collection sensor' }).toBe(true);
+  return api.put(`/api/sensors/${s.id}/risk-acceptance`, accepted ? { accepted: true, confirm: 'accept_risk' } : { accepted: false });
+}
+
 /** Deletes a device's bindings (and their sensors) and the device. */
 export async function deleteExchangeDevice(api: Api, id: number): Promise<void> {
   const bs = await api.get(`/api/devices/${id}/bindings`).catch(() => ({ items: [] }));
@@ -463,7 +487,9 @@ export async function dropOrgLab(api: Api, lab: OrgLab | null): Promise<void> {
       .then((items) => writeFileSync(out, items.map((e) => JSON.stringify(e)).join('\n') + '\n'))
       .catch(() => undefined);
   }
-  await api.call('PUT', `/api/infra/exchange/${lab.binding}/cmdlets`, { enabled: false }, [200, 404, 409, 422]).catch(() => undefined);
+  // [1.11 stage D] the management cmdlets off: the risk withdrawn on the organisation's PowerShell collection sensor
+  const s = await psrpSensor(api, lab.org).catch(() => null);
+  if (s) await api.call('PUT', `/api/sensors/${s.id}/risk-acceptance`, { accepted: false }, [200, 404, 422]).catch(() => undefined);
   for (const id of [lab.org, ...Object.values(lab.members)]) await deleteExchangeDevice(api, id).catch(() => undefined);
   lab.stop();
 }

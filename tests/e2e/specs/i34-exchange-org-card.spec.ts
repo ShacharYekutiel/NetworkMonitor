@@ -1,20 +1,28 @@
-// [infra-S6] i34 — the Exchange organisation card (plan S6-Q2; api.md § [infra-S6] `ExchangeOrg`, `ExchangeCmdlets`,
-// `…/members/preview`, `…/members`, `…/cmdlets`, `…/privileges/*`; architecture § IT.11.9 / IT.11.10). Real backend +
-// the S6 simulators (lib/exchangeSim.ts: fake AD with the synthetic organisation, PSRP stub with Kerberos, WS-Man sim
-// as QA-EXSE-01, SMTP sinks and the HTTPS endpoints at localhost), he / en at 1280 / 390:
-// - the card: organisation and versions with support, the members and the "new server" notices of the servers that
-//   are not members, the DAGs (their Windows cluster not monitored), item 24 transport queues (QA-EXSE-01's counters),
-//   item 25 certificates expiring within the warning period (the endpoints' certificate), item 26 databases not on
-//   their preferred server; the management cmdlets "not used" with the opt-in offered;
-// - the members re-confirm: "Review servers…" reads `members/preview` (no remote call) and confirms the rows chosen;
-// - the cmdlets opt-in: the fixed list of the 7 approved commands, the risk, the explicit confirm (Turn on is
-//   disabled until ticked) → on (read only); an account with more commands → "collection waits" (blocked) → accept
-//   the risk in its dialog → accepted → withdraw → blocked again → opt-out → not used, and nothing more reaches the
-//   PSRP stub;
-// - with the cmdlets on and collected: the serving server, QA-EXSE-02's queues from the cmdlets, item 27 (the server
-//   in maintenance) on the organisation's sensor;
+// [infra-S6] i34 — the Exchange organisation: its read, its link set-up and the management cmdlets (plan S6-Q2;
+// api.md § [infra-S6] `ExchangeOrg`, `ExchangeCmdlets`, `…/members/preview`, `…/members`, `…/privileges/*`;
+// architecture § IT.11.9 / IT.11.10). [1.11 stage D] (api.md § [1.11 stage D] "What is removed", "Management cmdlets:
+// risk acceptance"): the organisation card (H1) and its read GET /api/infra/exchange/{id} (404) are removed; the
+// kept `PUT …/server-order` still answers the `ExchangeOrg` object (lib/exchangeSim.ts `orgRead`); the set-up stays on
+// the organisation's link (Templates tab: "Confirm servers…", the cmdlet account's "Check now", accept / withdraw);
+// running the cmdlets at all is a risk accepted on the device's PowerShell collection sensor (replaces the 1.10
+// toggle and opt-in, H6). Real backend + the S6 simulators (lib/exchangeSim.ts: fake AD with the synthetic
+// organisation, PSRP stub with Kerberos, WS-Man sim as QA-EXSE-01, SMTP sinks and the HTTPS endpoints at localhost),
+// he / en at 1280 / 390:
+// - the organisation as read: name, versions, the members and the "new server" notices of the servers that are not
+//   members, the DAGs, item 24 transport queues (QA-EXSE-01's counters), item 25 certificates expiring within the
+//   warning period (the endpoints' certificate), item 26 databases not on their preferred server; no card on the
+//   device page; the link set-up offered; the PowerShell collection sensor: risk not accepted;
+// - the members re-confirm: "Confirm servers…" reads `members/preview` (no remote call) and confirms the rows chosen;
+// - the cmdlets: the risk accepted on the PowerShell collection sensor (warning, explicit tick, cancel changes
+//   nothing); the link's check: the fixed list of the 7 approved commands, read-only; an account with more commands
+//   → "collection waits" (blocked) → accept the privileges risk in its dialog → accepted → withdraw → blocked again →
+//   the sensor's risk withdrawn → nothing more reaches the PSRP stub;
+// - with the cmdlets accepted and collected: the serving server, QA-EXSE-02's queues from the cmdlets, item 26,
+//   item 27 (the server in maintenance) on the organisation's sensors;
 // - at every step the read-only proofs: only allow-listed `Command` objects reached the PSRP stub (never script text),
 //   no LDAP write, no mail command, no authenticated / redirected HTTP request; no password in any API answer.
+// Removed with H1 / H6 (behaviour that no longer exists by decision): the card's display (version badges, member /
+// notice / DAG / queue / certificate / not-preferred rows) and the 1.10 opt-in / opt-out dialogs and their audit.
 // No global-empty assertion: everything is scoped to this spec's organisation and members. Restores every toggle /
 // preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
@@ -34,17 +42,20 @@ import {
   expectProbesReadOnly,
   expectPsrpReadOnly,
   orgLab,
+  orgRead,
   psrpClearLog,
   psrpLog,
   psrpProfile,
   psrpRuns,
+  psrpSensor,
+  setCmdletsRisk,
   type OrgLab,
 } from '../lib/exchangeSim';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_mgmt_cmdlets', 'infra_servers', 'audit'] as const;
+const FEATURES = ['audit'] as const;
 let admin: Api;
 let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
@@ -53,21 +64,17 @@ let lab: OrgLab | null = null;
 test.beforeAll(async () => {
   test.setTimeout(600_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_mgmt_cmdlets' in f), 'the backend does not register infra_mgmt_cmdlets');
   test.skip(!process.env.KDC_DIR, 'no KDC (krb5kdc not installed): the PSRP stub is Kerberos only');
+  // [1.11 stage D] no area / cmdlets toggle any more (api.md § [1.11 stage D] "What is removed")
+  const f = await publicFeatures(admin);
   was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true, audit: true }); // audit: the opt-in rows
-  await setFeatures(admin, { infra_mgmt_cmdlets: true });
+  await setFeatures(admin, { audit: true }); // audit: the risk rows
   lab = await orgLab(admin, await defaultGroupId(admin), 'qa-i34-org');
 });
 
 test.afterAll(async ({ browser }) => {
   if (admin) await dropOrgLab(admin, lab);
-  if (Object.keys(was).length) {
-    await setFeatures(admin, { infra_mgmt_cmdlets: was.infra_mgmt_cmdlets }).catch(() => undefined);
-    await setFeatures(admin, { infra_applications: was.infra_applications, infra_servers: was.infra_servers, audit: was.audit });
-  }
+  if (Object.keys(was).length) await setFeatures(admin, { audit: was.audit });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -97,14 +104,27 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
   return { page, errors, answers, exchange };
 }
 
-const org = async (): Promise<any> => admin.get(`/api/infra/exchange/${lab!.binding}`);
+/** [1.11 stage D] H1: the organisation as read (the kept server-order answer; GET …/exchange/{id} is removed). */
+const org = async (): Promise<any> => orgRead(admin, lab!.binding);
+/** [1.11 stage D] The link's cmdlet-account check (its answer is the `ExchangeCmdlets` part). */
+const check = async (): Promise<any> => admin.post(`/api/infra/exchange/${lab!.binding}/privileges/check`);
 
-/** The organisation device's page with the card of this spec's binding. */
-async function card(page: Page) {
-  await page.goto(`/devices/${lab!.org}`);
-  const c = page.locator(`[data-testid="ex-card"][data-binding="${lab!.binding}"]`);
+/** [1.11 stage D] The Exchange set-up of the organisation's link (Templates tab of the organisation device). */
+async function setup(page: Page) {
+  await page.goto(`/devices/${lab!.org}?tab=templates`);
+  const c = page.getByTestId('link-setup-exchange');
   await expect(c).toBeVisible({ timeout: 60_000 });
   return c;
+}
+
+/** [1.11 stage D] The organisation device's PowerShell collection sensor page with its risk acceptance. */
+async function riskCard(page: Page) {
+  const sen = await psrpSensor(admin, lab!.org);
+  expect(sen, 'the PowerShell collection sensor').toBeTruthy();
+  await page.goto(`/sensors/${sen.id}`);
+  const r = page.getByTestId('risk-acceptance');
+  await expect(r).toBeVisible({ timeout: 60_000 });
+  return { r, sensor: sen };
 }
 
 async function proofs(answers: string[]): Promise<void> {
@@ -121,17 +141,19 @@ const orgSensor = async (key: string): Promise<any> =>
 
 // ------------------------------------------------------------------------------------------------ option A
 for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]] as const) {
-  test(`the card: organisation, versions, members and notices, DAGs, items 24-26, cmdlets not used — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`the organisation as read, no card, the link set-up, cmdlets not accepted — ${lang}, ${width} px`, async ({ browser }) => {
     test.setTimeout(240_000);
+    expect((await admin.ctx.get(`/api/infra/exchange/${lab!.binding}`)).status(), 'H1: the card read is removed').toBe(404);
     const o = await org();
-    // the API (the card renders exactly this)
+    // the organisation as the server reads it
     expect(o.org?.name).toBe(ORG);
     expect(o.members.map((m: any) => m.name).sort()).toEqual(['QA-EXSE-01', 'QA-EXSE-02']);
     expect(o.member_notices.map((n: any) => [n.server, n.change]).sort()).toEqual(
       ALL_SERVERS.filter((s) => !s.startsWith('QA-EXSE')).map((s) => [s, 'new']),
     );
     expect(o.dags.map((d: any) => d.name).sort()).toEqual(['QA-DAG-19', 'QA-DAG-SE']);
-    expect(o.cmdlets).toMatchObject({ feature_on: true, feature_state: 'on', opt_in: false, credential: true });
+    expect(o.cmdlets).toMatchObject({ credential: true, serving_server: null });
+    expect(o.cmdlets.risk.accepted).toBe(false);
     const ex1 = lab!.members['QA-EXSE-01'];
     expect(o.queues.map((q: any) => q.device_id)).toContain(ex1);
     const certs = o.certificates_expiring.filter((c: any) => c.device_id === ex1);
@@ -142,56 +164,31 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
       expect(c.days_left).toBeLessThanOrEqual(CERT_DAYS);
     }
 
-    const { page, errors, answers, exchange } = await open(browser, lang, width);
-    const c = await card(page);
-    await expect(page.locator('main')).toContainText(tr('infra.s6.card.title', { name: ORG }, lang));
-    const versions = c.getByTestId('ex-versions').locator('li');
-    await expect(versions).toHaveCount(o.versions.length);
-    for (const v of o.versions) {
-      const row = versions.filter({ hasText: v.version });
-      await expect(row.getByTestId('version-badge')).toHaveAttribute('data-status', v.version_status);
-      await expect(row).toContainText(tr('infra.s6.bind.servers', { count: v.servers, n: String(v.servers) }, lang));
-    }
-    // members and notices
-    const members = c.getByTestId('ex-member');
-    await expect(members).toHaveCount(2);
-    for (const n of ['QA-EXSE-01', 'QA-EXSE-02']) await expect(c.getByTestId('ex-members')).toContainText(n);
-    await expect(members.and(page.locator('[data-removed="true"]'))).toHaveCount(0);
-    const notices = c.getByTestId('ex-notices').locator('li[data-change="new"]');
-    await expect(notices).toHaveCount(3);
-    for (const n of o.member_notices) await expect(c.getByTestId('ex-notices')).toContainText(tr('infra.s6.card.notice.new', { server: n.server }, lang));
-    // DAGs: neither has its Windows cluster bound here
-    await expect(c.getByTestId('ex-dag')).toHaveCount(2);
-    for (const d of await c.getByTestId('ex-dag').all()) await expect(d).toContainText(tr('infra.s6.card.dagNoCluster', {}, lang));
     // item 26 without the cmdlets: DB-SE-02 runs on QA-EXSE-01 (its counters, joined), its preferred server is QA-EXSE-02
     const d = o.databases_not_preferred.find((x: any) => x.database === 'DB-SE-02');
     expect(d).toMatchObject({ preferred: 'QA-EXSE-02' });
     expect(d.mounted_on.toLowerCase()).toBe('qa-exse-01');
-    await expect(c.getByTestId('ex-notpreferred-row')).toHaveCount(o.databases_not_preferred.length);
-    await expect(c.getByTestId('ex-notpreferred-row').filter({ hasText: 'DB-SE-02' })).toHaveText(
-      tr('infra.s6.card.notPreferredRow', { database: 'DB-SE-02', on: d.mounted_on, preferred: d.preferred }, lang),
-    );
-    // item 24: the queues of QA-EXSE-01 (its counters)
-    const q1 = o.queues.find((q: any) => q.device_id === ex1);
-    await expect(c.getByTestId('ex-queue').filter({ hasText: 'QA-EXSE-01' })).toContainText(
-      tr('infra.s6.card.queueRow', { total: String(q1.total), poison: String(q1.poison) }, lang),
-    );
-    // item 25: the endpoints' certificate on 25 / 587 / 443, expiring within the 60-day warning
-    const rows = c.getByTestId('ex-cert');
-    await expect(rows).toHaveCount(o.certificates_expiring.length);
-    for (const port of [25, 587, 443]) {
-      const r = rows.filter({ hasText: `QA-EXSE-01:${port}` });
-      await expect(r).toHaveCount(1);
-      await expect(r).toContainText(CERT_CN);
-      const days = certs.find((x: any) => x.port === port).days_left;
-      await expect(r).toContainText(tr('infra.s6.card.certDays', { count: days, n: String(days) }, lang));
-    }
-    // the management cmdlets: not used for this organisation, the opt-in offered (a credential is set)
-    const cm = c.getByTestId('ex-cmdlets');
-    await expect(cm).toHaveAttribute('data-state', 'not_opted');
-    await expect(cm.getByTestId('ex-cmdlets-notopted')).toHaveText(tr('infra.s6.card.notOpted', {}, lang));
-    await expect(cm.getByTestId('ex-cmdlets-nocred')).toHaveCount(0);
-    await expect(cm.getByTestId('ex-optin')).toBeVisible();
+    expect(o.dags.map((x: any) => x.cluster_binding_id ?? null), 'neither DAG has its Windows cluster bound here').toEqual([null, null]);
+
+    const { page, errors, answers, exchange } = await open(browser, lang, width);
+    // the device page: no organisation card (H1), the organisation's sensors listed
+    await page.goto(`/devices/${lab!.org}`);
+    await expect(page.locator('main h1')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByTestId('ex-card')).toHaveCount(0);
+    const notPref = await orgSensor('databases_not_preferred');
+    expect(notPref, 'the item 26 rollup').toBeTruthy();
+    await expect(page.locator('main')).toContainText(notPref.name);
+    // the link set-up: members confirm and the cmdlet account check offered, nothing checked yet
+    const c = await setup(page);
+    await expect(c.getByTestId('ex-members-open')).toBeVisible();
+    await expect(c.getByTestId('ex-cmdlets')).toHaveAttribute('data-checked', 'false');
+    await expect(c.getByTestId('ex-check')).toBeVisible();
+    // the management cmdlets: not accepted on the PowerShell collection sensor
+    const { r } = await riskCard(page);
+    await expect(r).toHaveAttribute('data-accepted', 'false');
+    await expect(r.getByTestId('risk-off')).toContainText(tr('risk.off', {}, lang));
+    await expect(r.getByTestId('risk-accept')).toBeVisible();
     expect(exchange.every((r) => r.startsWith('GET '))).toBe(true);
     expect((await psrpLog(lab!.psrp)).filter((e) => e.op === 'create'), 'option B is not used: no PSRP connection').toEqual([]);
     await proofs(answers);
@@ -214,7 +211,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       'QA-EXSE-02': 'link',
     });
     const { page, errors, answers, exchange } = await open(browser, lang, width);
-    const c = await card(page);
+    const c = await setup(page);
     const before = (await psrpLog(lab!.psrp)).length;
     const searches = await expectLdapReadOnly(lab!.ad);
     await c.getByTestId('ex-members-open').click();
@@ -257,68 +254,95 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
   });
 }
 
-// ------------------------------------------------------------------------------------------------ the cmdlets opt-in
+// ------------------------------------------------------------------------------------------------ the cmdlets
+// [1.11 stage D] (H6) the 1.10 opt-in is replaced by the risk accepted on the PowerShell collection sensor; the
+// privileges accept / withdraw of the cmdlet account stay on the organisation's link.
 for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
-  test(`cmdlets: the 7 approved commands, explicit confirm → on; more commands → blocked → accept → withdraw → opt-out — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`cmdlets: risk accepted on the sensor; the 7 approved commands, read only; more commands → blocked → accept → withdraw; risk withdrawn → no PSRP — ${lang}, ${width} px`, async ({ browser }) => {
     test.setTimeout(300_000);
     await psrpProfile(lab!.psrp, 'exact');
     await psrpClearLog(lab!.psrp);
     const { page, errors, answers } = await open(browser, lang, width);
-    const c = await card(page);
-    const cm = c.getByTestId('ex-cmdlets');
-    await expect(cm).toHaveAttribute('data-state', 'not_opted');
+    let { r, sensor } = await riskCard(page);
+    await expect(r).toHaveAttribute('data-accepted', 'false');
 
-    // the opt-in dialog: the fixed list, the risk, Turn on only after the explicit tick
-    await cm.getByTestId('ex-optin').click();
-    const dlg = page.getByTestId('ex-optin-dialog');
+    // the risk dialog: the warning, "Accept" only after the explicit tick; cancel changes nothing, sends nothing
+    await r.getByTestId('risk-accept').click();
+    const dlg = page.getByTestId('risk-accept-dialog');
     await expect(dlg).toBeVisible();
-    // the fixed list as shown: each approved cmdlet with the parameter the product always sends
-    await expect(dlg.getByTestId('ex-cmdlets-list').locator('li')).toHaveText(
-      APPROVED.map((x) => (['Get-MailboxDatabase', 'Get-DatabaseAvailabilityGroup'].includes(x) ? `${x} -Status` : x)),
-    );
-    await expect(dlg.getByTestId('ex-cmdlets-list')).toContainText(tr('infra.s6.card.cmdletsFixed', {}, lang));
-    await expect(dlg.getByTestId('ex-cmdlets-list').locator('input, textarea, select')).toHaveCount(0);
-    await expect(dlg.getByTestId('ex-optin-risk')).toHaveText(tr('infra.s6.card.optInRisk', {}, lang));
-    await expect(dlg.getByTestId('ex-optin-do')).toBeDisabled();
-    // cancel: nothing changes, nothing is sent
+    await expect(dlg.getByTestId('risk-warning')).toContainText(tr('risk.warnBody', {}, lang));
+    await expect(dlg.getByTestId('risk-accept-do')).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dlg).toHaveCount(0);
-    expect((await org()).cmdlets.opt_in).toBe(false);
+    expect((await admin.get(`/api/sensors/${sensor.id}/risk-acceptance`)).accepted).toBe(false);
     expect(await psrpLog(lab!.psrp)).toEqual([]);
-    await cm.getByTestId('ex-optin').click();
+    await r.getByTestId('risk-accept').click();
     await dlg.getByRole('checkbox').check();
-    await dlg.getByTestId('ex-optin-do').click();
+    const put = page.waitForRequest((q) => q.method() === 'PUT' && new URL(q.url()).pathname === `/api/sensors/${sensor.id}/risk-acceptance`);
+    await dlg.getByTestId('risk-accept-do').click();
+    expect((await put).postDataJSON()).toEqual({ accepted: true, confirm: 'accept_risk' });
     await expect(dlg).toHaveCount(0, { timeout: 60_000 });
-    await expect(cm).toHaveAttribute('data-state', 'on');
-    await expect(cm.getByTestId('ex-cmdlets-on')).toContainText(ADMIN.username);
-    let o = await org();
-    expect(o.cmdlets).toMatchObject({ opt_in: true, opt_in_by: ADMIN.username });
-    expect(o.cmdlets.privileges.state).toBe('read_only');
-    expect((await psrpRuns(lab!.psrp))[0], 'the opt-in runs the privilege check first').toBe('Get-Command');
-    const audit = (await admin.get('/api/audit?page_size=50')).items.map((i: any) => i.action);
-    expect(audit).toContain('infra_exchange.cmdlets_on');
+    await expect(r).toHaveAttribute('data-accepted', 'true');
+    await expect(r.getByTestId('risk-accepted')).toContainText(ADMIN.username);
+    expect(await admin.get(`/api/sensors/${sensor.id}/risk-acceptance`)).toMatchObject({ accepted: true, accepted_by: ADMIN.username });
+    let audit = (await admin.get('/api/audit?page_size=50')).items.map((i: any) => i.action);
+    expect(audit).toContain('sensor.risk_accept');
+    // the accept re-plans the collector, which checks the account itself: let that pass finish first, so a check
+    // still in flight cannot store its (older) report after the ones below
+    await collectNow(admin, lab!.org, 'psrp');
+
+    // the link: "Check now" → read only, the fixed list as shown (each approved cmdlet with the parameter always sent)
+    let c = await setup(page);
+    let cm = c.getByTestId('ex-cmdlets');
+    await cm.getByTestId('ex-check').click();
+    await expect(cm).toHaveAttribute('data-checked', 'true', { timeout: 60_000 });
+    await expect(cm.getByTestId('ex-cmdlets-list').locator('li')).toHaveText(
+      APPROVED.map((x) => (['Get-MailboxDatabase', 'Get-DatabaseAvailabilityGroup'].includes(x) ? `${x} -Status` : x)),
+    );
+    await expect(cm.getByTestId('ex-cmdlets-list')).toContainText(tr('infra.s6.card.cmdletsFixed', {}, lang));
+    await expect(cm.getByTestId('ex-cmdlets-list').locator('input, textarea, select')).toHaveCount(0);
+    await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveCount(0);
+    await expect(cm.getByTestId('ex-accept')).toHaveCount(0);
+    // read without a new check (each check also asks the collector to check: no extra ones here)
+    expect((await org()).cmdlets.privileges.state).toBe('read_only');
+    expect(await psrpRuns(lab!.psrp), 'the check runs Get-Command').toContain('Get-Command');
 
     // an account with more commands: "Check now" → collection waits
     await psrpProfile(lab!.psrp, 'excess');
     await cm.getByTestId('ex-check').click();
-    await expect(cm).toHaveAttribute('data-state', 'blocked', { timeout: 60_000 });
-    await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveText(tr('infra.s6.card.blocked', {}, lang));
-    o = await org();
-    expect(o.cmdlets.privileges).toMatchObject({ state: 'excess', blocking: true });
+    await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveText(tr('infra.s6.card.blocked', {}, lang), { timeout: 60_000 });
+    await expect.poll(async () => (await org()).cmdlets.privileges.state, { timeout: 30_000 }).toBe('excess');
+    let o = (await org()).cmdlets;
+    expect(o.privileges).toMatchObject({ state: 'excess', blocking: true });
     for (const x of ['Set-Mailbox', 'New-MailboxExportRequest', 'Remove-MailboxDatabase']) await expect(cm).toContainText(x);
-    // accept the risk: its own dialog, explicit tick, the digest shown is sent
+    // accept the privileges risk: its own dialog, explicit tick, the digest shown is sent
     await cm.getByTestId('ex-accept').click();
     const acc = page.getByTestId('ex-accept-dialog');
     await expect(acc).toBeVisible();
     await expect(acc).toContainText(tr('infra.s6.card.acceptBody', {}, lang));
     await expect(acc.getByTestId('ex-accept-do')).toBeDisabled();
     await acc.getByRole('checkbox').check();
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/infra/exchange/${lab!.binding}/privileges/accept`));
-    await acc.getByTestId('ex-accept-do').click();
-    expect((await sent).postDataJSON()).toEqual({ digest: o.cmdlets.privileges.digest, confirm: 'accept_risk' });
+    // the digest shown is the one sent; a 409 (the rights read again meanwhile, e.g. by the collector's own check)
+    // shows "changed" with the fresh report in the same dialog: tick again and accept (the product's flow)
+    for (let attempt = 0; ; attempt++) {
+      const sent = page.waitForRequest((q) => q.method() === 'POST' && q.url().endsWith(`/api/infra/exchange/${lab!.binding}/privileges/accept`));
+      const answered = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/infra/exchange/${lab!.binding}/privileges/accept`));
+      await acc.getByTestId('ex-accept-do').click();
+      const body = (await sent).postDataJSON();
+      expect(body).toMatchObject({ digest: expect.any(String), confirm: 'accept_risk' });
+      if ((await answered).status() === 200 || attempt >= 2) {
+        expect((await answered).status(), 'accepted').toBe(200);
+        o = (await org()).cmdlets;
+        expect(o.risk.digest, 'the digest sent is the one stored').toBe(body.digest);
+        break;
+      }
+      await expect(acc.getByTestId('ex-accept-changed')).toBeVisible();
+      await expect(acc.getByTestId('ex-accept-do')).toBeDisabled();
+      await acc.getByRole('checkbox').check();
+    }
     await expect(acc).toHaveCount(0);
-    await expect(cm).toHaveAttribute('data-state', 'on');
     await expect(cm.getByTestId('ex-accepted')).toBeVisible();
+    await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveCount(0);
     expect((await org()).cmdlets.risk).toMatchObject({ accepted: true, current: true, accepted_by: ADMIN.username });
     // withdraw: blocked again
     await cm.getByTestId('ex-withdraw').click();
@@ -326,86 +350,31 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await expect(wd).toContainText(tr('infra.s6.card.withdrawBody', {}, lang));
     await wd.getByTestId('ex-withdraw-do').click();
     await expect(wd).toHaveCount(0);
-    await expect(cm).toHaveAttribute('data-state', 'blocked');
+    await expect(cm.getByTestId('ex-cmdlets-blocked')).toBeVisible();
     expect((await org()).cmdlets.risk.accepted).toBe(false);
 
-    // opt-out: its confirm, then nothing more reaches the PSRP stub
-    await cm.getByTestId('ex-optout').click();
-    const off = page.getByTestId('ex-optout-dialog');
-    await expect(off).toContainText(tr('infra.s6.card.optOutBody', {}, lang));
+    // the sensor's risk withdrawn (was the 1.10 opt-out): its confirm, then nothing more reaches the PSRP stub
+    ({ r, sensor } = await riskCard(page));
+    await r.getByTestId('risk-withdraw').click();
+    const off = page.getByTestId('risk-withdraw-dialog');
+    await expect(off).toContainText(tr('risk.withdrawBody', {}, lang));
     await psrpProfile(lab!.psrp, 'exact');
     await expectPsrpReadOnly(lab!.psrp);
     await psrpClearLog(lab!.psrp);
-    await off.getByTestId('ex-optout-do').click();
+    await off.getByTestId('risk-withdraw-do').click();
     await expect(off).toHaveCount(0);
-    await expect(cm).toHaveAttribute('data-state', 'not_opted');
-    o = await org();
-    expect(o.cmdlets).toMatchObject({ opt_in: false, serving_server: null });
+    await expect(r).toHaveAttribute('data-accepted', 'false');
+    expect((await admin.get(`/api/sensors/${sensor.id}/risk-acceptance`)).accepted).toBe(false);
+    expect((await org()).cmdlets.serving_server).toBeNull();
     await collectNow(admin, lab!.org, 'ldap');
-    expect(await psrpLog(lab!.psrp), 'opted out: no PSRP connection').toEqual([]);
-    const actions = (await admin.get('/api/audit?page_size=50')).items.map((i: any) => i.action);
-    for (const a of ['infra_exchange.cmdlets_off', 'infra_exchange.risk_accept', 'infra_exchange.risk_withdraw']) expect(actions).toContain(a);
+    expect(await psrpLog(lab!.psrp), 'risk withdrawn: no PSRP connection').toEqual([]);
+    audit = (await admin.get('/api/audit?page_size=50')).items.map((i: any) => i.action);
+    for (const a of ['sensor.risk_withdraw', 'infra_exchange.risk_accept', 'infra_exchange.risk_withdraw']) expect(audit).toContain(a);
     await proofs(answers);
     expect(errors).toEqual([]);
     await page.context().close();
   });
 }
-
-// ------------------------------------------------------------------------------------------------ option B collected
-test.describe('cmdlets on and collected', () => {
-  test.beforeAll(async () => {
-    test.setTimeout(420_000);
-    await psrpProfile(lab!.psrp, 'exact');
-    const c = await admin.put(`/api/infra/exchange/${lab!.binding}/cmdlets`, { enabled: true, confirm: 'enable_cmdlets' });
-    expect(c.privileges.state).toBe('read_only');
-    // `mounted_on` is confirmed by a second collection; the rollups read the stored rows on the next one
-    await expect
-      .poll(
-        async () => {
-          await collectNow(admin, lab!.org, 'psrp');
-          const o = await org();
-          return o.queues.length === 2 && o.databases_not_preferred.length > 0 && !!o.cmdlets.serving_server ? 'collected' : 'waiting';
-        },
-        { timeout: 360_000, intervals: [1000], message: 'option B collected (queues of both members, mounted-on)' },
-      )
-      .toBe('collected');
-    await collectNow(admin, lab!.org, 'psrp');
-  });
-  test.afterAll(async () => {
-    await admin.put(`/api/infra/exchange/${lab!.binding}/cmdlets`, { enabled: false });
-  });
-
-  for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
-    test(`serving server, QA-EXSE-02's queues from the cmdlets, item 26 row, item 27 sensor — ${lang}, ${width} px`, async ({ browser }) => {
-      test.setTimeout(180_000);
-      const o = await org();
-      const ex2 = lab!.members['QA-EXSE-02'];
-      expect(o.cmdlets.serving_server).toEqual({ device_id: lab!.members['QA-EXSE-01'], name: 'QA-EXSE-01' });
-      expect(o.databases_not_preferred).toEqual(expect.arrayContaining([expect.objectContaining({ database: 'DB-SE-02' })]));
-      const q2 = o.queues.find((q: any) => q.device_id === ex2);
-      expect(q2).toBeTruthy();
-      const { page, errors, answers } = await open(browser, lang, width);
-      const c = await card(page);
-      const cm = c.getByTestId('ex-cmdlets');
-      await expect(cm).toHaveAttribute('data-state', 'on');
-      await expect(cm.getByTestId('ex-serving')).toContainText('QA-EXSE-01');
-      await expect(c.getByTestId('ex-queue').filter({ hasText: 'QA-EXSE-02' })).toBeVisible();
-      const row = c.getByTestId('ex-notpreferred-row').filter({ hasText: 'DB-SE-02' });
-      const d = o.databases_not_preferred.find((x: any) => x.database === 'DB-SE-02');
-      await expect(row).toHaveText(tr('infra.s6.card.notPreferredRow', { database: 'DB-SE-02', on: d.mounted_on, preferred: d.preferred }, lang));
-      // items 26 / 27 on the organisation's rollups (defaults: warning), naming the database / server
-      const notPref = await orgSensor('databases_not_preferred');
-      expect(notPref.status).toBe('warning');
-      expect(notPref.status_message).toContain('DB-SE-02');
-      const maint = await orgSensor('servers_in_maintenance');
-      expect(maint.status).toBe('warning');
-      expect(maint.status_message).toContain('QA-EXSE-02');
-      await proofs(answers);
-      expect(errors).toEqual([]);
-      await page.context().close();
-    });
-  }
-});
 
 // ------------------------------------------------------------------------------------------------ known defects
 // DEFECT_VERSIONS (reported, S6-Q2): exchange_org.yaml has no `supported_versions`, so every version of the
@@ -453,4 +422,78 @@ test('a member bound by the confirm collects its queries and keeps its certifica
     await deleteExchangeDevice(admin, dev);
     await collectNow(admin, lab!.org, 'ldap');
   }
+});
+
+// ------------------------------------------------------------------------------------------------ option B collected
+test.describe('cmdlets on and collected', () => {
+  test.beforeAll(async () => {
+    test.setTimeout(420_000);
+    await psrpProfile(lab!.psrp, 'exact');
+    // [1.11 stage D] the risk accepted on the PowerShell collection sensor (was PUT …/cmdlets, removed)
+    expect((await setCmdletsRisk(admin, lab!.org, true)).accepted).toBe(true);
+    expect((await check()).privileges.state).toBe('read_only');
+    // `mounted_on` is confirmed by a second collection; the rollups read the stored rows on the next one
+    await expect
+      .poll(
+        async () => {
+          await collectNow(admin, lab!.org, 'psrp');
+          const o = await org();
+          // the serving server is asserted in the test itself (a defect there must not hide behind this wait)
+          return o.queues.length === 2 && o.databases_not_preferred.length > 0 ? 'collected' : 'waiting';
+        },
+        { timeout: 360_000, intervals: [1000], message: 'option B collected (queues of both members, mounted-on)' },
+      )
+      .toBe('collected');
+    await collectNow(admin, lab!.org, 'psrp');
+  });
+  test.afterAll(async () => {
+    await setCmdletsRisk(admin, lab!.org, false);
+  });
+
+  for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
+    test(`QA-EXSE-02's queues from the cmdlets, item 26 / 27 sensors — ${lang}, ${width} px`, async ({ browser }) => {
+      test.setTimeout(180_000);
+      const o = await org();
+      const ex2 = lab!.members['QA-EXSE-02'];
+      expect(o.databases_not_preferred).toEqual(expect.arrayContaining([expect.objectContaining({ database: 'DB-SE-02' })]));
+      const q2 = o.queues.find((q: any) => q.device_id === ex2);
+      expect(q2).toBeTruthy();
+      const { page, errors, answers } = await open(browser, lang, width);
+      // the link's check: not blocked (the serving server: DEFECT_SERVING_SERVER below; the card's queue /
+      // not-preferred rows are removed, H1)
+      const c = await setup(page);
+      const cm = c.getByTestId('ex-cmdlets');
+      await cm.getByTestId('ex-check').click();
+      await expect(cm).toHaveAttribute('data-checked', 'true', { timeout: 60_000 });
+      await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveCount(0);
+      // items 26 / 27 on the organisation's rollups (defaults: warning), naming the database / server
+      const notPref = await orgSensor('databases_not_preferred');
+      expect(notPref.status, notPref.status_message).toBe('warning');
+      expect(notPref.status_message).toContain('DB-SE-02');
+      // DEFECT_STALE_BLOCK (reported, 1.11 stage D QA): after the cmdlets test (risk withdrawn while the account
+      // had more commands) the exact profile is checked read-only and the cmdlets collect again (QA-EXSE-02's queues
+      // above), yet the component_state / copy_status rollups keep "Collection blocked: … (5 rights beyond read)"
+      const maint = await orgSensor('servers_in_maintenance');
+      expect(maint.status, maint.status_message).toBe('warning');
+      expect(maint.status_message).toContain('QA-EXSE-02');
+      await proofs(answers);
+      expect(errors).toEqual([]);
+      await page.context().close();
+    });
+  }
+
+  // DEFECT_SERVING_SERVER (reported, 1.11 stage D QA): with the risk accepted and the cmdlets collected, the
+  // organisation names no serving server: backend exchange/store.py `cmdlets_out` still requires the 1.10 opt-in
+  // column (`cmdlets_opt_in`), which stage D no longer writes (exchange/acceptance.py), so `serving_server` is null
+  // and the link's "Check now" says no server serves the cmdlets.
+  test('the serving server is named: QA-EXSE-01, in the API and on the link (DEFECT_SERVING_SERVER)', async ({ browser }) => {
+    expect((await org()).cmdlets.serving_server).toEqual({ device_id: lab!.members['QA-EXSE-01'], name: 'QA-EXSE-01' });
+    const { page, errors } = await open(browser, 'en', 1280);
+    const cm = (await setup(page)).getByTestId('ex-cmdlets');
+    await cm.getByTestId('ex-check').click();
+    await expect(cm).toHaveAttribute('data-checked', 'true', { timeout: 60_000 });
+    await expect(cm.getByTestId('ex-serving')).toContainText('QA-EXSE-01');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
 });

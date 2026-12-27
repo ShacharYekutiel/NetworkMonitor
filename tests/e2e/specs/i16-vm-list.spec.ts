@@ -6,7 +6,8 @@
 // hosts confirmed, one cluster VM promoted, one VM powered off and one destroyed in vCenter ("no longer exists").
 // vCenter B (the paging test only): a generated vcsim model with 450 VMs.
 //
-// Covered: feature OFF → no menu entry, the feature-off page, no infra request (he / en, 1280 / 390); the list in
+// Covered: [1.11 stage D] infrastructure not in use (no link yet; the area toggle is removed) → no menu entry, the
+// feature-off page, no infra request (he / en, 1280 / 390); the list in
 // he / en at 1280 (menu entry, the contract's first request, rows = the server's rows, power, host / cluster /
 // datastore names, condition badges as the server's conditions, promoted device link, Promote, RTL); every filter
 // → the query param the contract names and exactly the rows the server returns for it; the removed tri-state
@@ -16,14 +17,13 @@
 // (`infra_view_max_rows`), the stale banner when a vCenter stops answering.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, getPrefs, loginViaApi, menuNav, setPrefs, uid } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { infraInUse, restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { VCSIM_SKIP, startVcsim, vcenterDevice, vcsimAvailable, vim, waitInventory, type Vcsim } from '../lib/vcsim';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
 let admin: Api;
-let was: boolean | undefined;
 let state: AccountState | null = null;
 let simA: Vcsim | null = null;
 const A = { device: 0, binding: 0, promoted: '', off: '', removed: '', folder: null as string | null };
@@ -31,14 +31,10 @@ const A = { device: 0, binding: 0, promoted: '', off: '', removed: '', folder: n
 test.beforeAll(async () => {
   test.skip(!vcsimAvailable(), VCSIM_SKIP);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_virtualization' in f), 'the backend does not register infra_virtualization');
-  was = !!f.infra_virtualization;
 });
 
 test.afterAll(async ({ browser }) => {
   if (A.binding) await admin.call('DELETE', `/api/bindings/${A.binding}?sensors=delete&devices=delete`, undefined, [204, 404]).catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_virtualization: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -112,8 +108,9 @@ const last = (qs: URLSearchParams[]) => vmQueries(qs)[vmQueries(qs).length - 1];
 
 // ------------------------------------------------------------------------------------------------ OFF
 for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]] as const) {
-  test(`feature OFF: no menu entry, feature-off page, no infra request — ${lang}, ${width} px`, async ({ browser }) => {
-    await setFeatures(admin, { infra_virtualization: false });
+  test(`not in use: no menu entry, feature-off page, no infra request — ${lang}, ${width} px`, async ({ browser }) => {
+    // [1.11 stage D] no area toggle: the 1.10 OFF state is now "infrastructure not in use" (no schema-2 link yet)
+    expect(await infraInUse(admin), 'precondition: no schema-2 link on the install').toBe(false);
     const { page, errors, infraRequests } = await open(browser, { width, lang });
     const nav = await menuNav(page);
     await expect(nav.locator('a[href="/infra/vms"]')).toHaveCount(0);
@@ -124,10 +121,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
     await expect(off.getByRole('link', { name: tr('infra.s1.vms.offAdmin', {}, lang) })).toBeVisible();
     await expect(page.getByTestId('vm-list-page')).toHaveCount(0);
     await page.waitForLoadState('networkidle');
-    expect(infraRequests, 'no /api/infra request while OFF').toEqual([]);
-    const r = await admin.ctx.get('/api/infra/objects');
-    expect(r.status()).toBe(409);
-    expect((await r.json()).error.code).toBe('feature_disabled');
+    expect(infraRequests, 'no /api/infra request while not in use').toEqual([]);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -137,7 +131,6 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
 test.describe('feature ON (vCenter on vcsim)', () => {
   test.beforeAll(async () => {
     test.setTimeout(300_000);
-    await setFeatures(admin, { infra_virtualization: true });
     // the list shows every vCenter's VMs: a vCenter another spec left behind (its cleanup failed) goes first
     for (const s of (await admin.get('/api/infra/vsphere')).items) {
       test.info().annotations.push({ type: 'note', description: `left-over vSphere source ${s.binding_id} (${s.device_name}) removed` });

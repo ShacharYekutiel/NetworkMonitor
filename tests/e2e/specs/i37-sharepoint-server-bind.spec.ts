@@ -6,18 +6,20 @@
 //   version from the registry (catalog `registry.sharepoint_setup`), shows it with its support (SE: supported) and
 //   every query's result; nothing is stored before apply; apply binds it and the first collection stores the `setup`
 //   row (version, MinRole, the SE build's month, the farm identity);
-// - the server page's SharePoint card (S7-F3): the setup facts, then services, application pools and IIS sites, each
-//   with its row count and a link to the Views tab; on the failing server QA-SPSE-02 the stopped automatic
-//   `SPTimerV4` and the pool `SP-intranet` (state 6) are on the page, the pool's status follows owner item 36
-//   (`infra_sharepoint_app_pool_stopped_status`, default down; `SharePoint Web Services Root` ignored);
+// - the device's Views tab ([1.11 stage D] H1: the server page's SharePoint sections (S7-F3) are removed; the
+//   template's views stay on the Views tab): the setup facts, then services, application pools and IIS sites, each
+//   with its row count; on the failing server QA-SPSE-02 the stopped automatic `SPTimerV4` and the pool
+//   `SP-intranet` (state 6) are shown, the pool's status follows owner item 36
+//   (`infra_sharepoint_app_pool_stopped_status`, default down; `SharePoint Web Services Root` ignored); no
+//   SharePoint card on the device page;
 // - the farm identity behind a denied `Secure` key (`--sharepoint-acl secure_denied`): the setup row says
 //   `farm_id_note: "unreadable"` and the page shows no identity;
 // - the read-only proof: only read-only WS-Man operations, never the registry `dsn` value (the sim's violations), no
 //   password in any API answer.
 // No global-empty assertion. Restores every toggle / preference it changes and deletes what it creates.
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind, isLinkPost } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { type WinrmSim } from '../lib/winrmSim';
 import {
   SE,
@@ -36,9 +38,7 @@ import {
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
-const FEATURES = ['infra_applications', 'infra_servers'] as const;
 let admin: Api;
-let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
 let root = 0;
 let lab: SpLab | null = null;
@@ -48,10 +48,7 @@ const devices = new Set<number>();
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
-  was = Object.fromEntries(FEATURES.map((n) => [n, !!f[n]]));
-  await setFeatures(admin, { infra_applications: true, infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   root = await defaultGroupId(admin);
   lab = await startSpLab();
 });
@@ -60,7 +57,6 @@ test.afterAll(async ({ browser }) => {
   for (const d of devices) await deleteSpDevice(admin, d).catch(() => undefined);
   lab?.stop();
   denied?.stop();
-  if (Object.keys(was).length) await setFeatures(admin, was);
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -88,17 +84,27 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 const bindings = async (dev: number): Promise<any[]> => (await admin.get(`/api/devices/${dev}/bindings`)).items ?? [];
 const spBinding = async (dev: number): Promise<number> => (await bindings(dev)).find((b) => b.template_id === 'sharepoint_server')!.id;
 
-/** The server page's SharePoint card and its sections. */
-async function serverCard(page: Page, dev: number) {
+/** [1.11 stage D] H1: no SharePoint section on the device page any more; the template's views on the Views tab. */
+async function serverViews(page: Page, dev: number) {
   await page.goto(`/devices/${dev}`);
-  const card = page.getByTestId('sp-server-card');
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  return card;
+  await expect(page.locator('main h1')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('sp-server-card')).toHaveCount(0);
+  await page.goto(`/devices/${dev}?tab=views`);
+  const tab = page.getByTestId('views-tab');
+  await expect(tab).toBeVisible({ timeout: 30_000 });
+  return tab;
+}
+const viewTable = (tab: Locator, v: string) => tab.locator(`[data-testid="view-table"][data-view="${v}"]`);
+/** Searches a view table (the rows are paged) and expects the text in it. */
+async function findIn(table: Locator, text: string, lang: Lang) {
+  await table.getByRole('textbox', { name: tr('infra.f0.views.search', {}, lang) }).fill(text);
+  await expect(table).toContainText(text, { timeout: 30_000 });
 }
 
 // ------------------------------------------------------------------------------------------------ bind in the UI
 for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
-  test(`sharepoint_server: dry run (version, support, queries), nothing stored, apply → setup row and the page's card — ${lang}, ${width} px`, async ({ browser }) => {
+  test(`sharepoint_server: dry run (version, support, queries), nothing stored, apply → setup row and the views — ${lang}, ${width} px`, async ({ browser }) => {
     test.setTimeout(300_000);
     const sim = lab!.servers['QA-SPSE-01'];
     const dev = await spServerDevice(admin, lab!, 'QA-SPSE-01', root);
@@ -142,24 +148,23 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     });
     expect(setup['attr.build_month']).toMatch(/^\d{4}-\d{2}$/);
 
-    // the page: the setup facts, then services / pools / sites with their counts and a link to the Views tab
-    const card = await serverCard(page, dev);
-    const facts = card.getByTestId('sp-server-setup');
-    await expect(facts.locator('[data-field="attr.version"]')).toContainText(SE.build);
-    await expect(facts.locator('[data-field="attr.server_role"]')).toContainText('WebFrontEndWithDistributedCache');
-    await expect(facts.locator('[data-field="attr.farm_id"]')).toContainText(SE.farmId);
-    await expect(facts.locator('[data-field="attr.build_month"]')).toContainText(setup['attr.build_month']);
+    // the Views tab: the setup facts, then services / pools / sites with their counts
+    const tab = await serverViews(page, dev);
+    const facts = viewTable(tab, 'setup');
+    await expect(facts).toContainText(SE.build);
+    await expect(facts).toContainText('WebFrontEndWithDistributedCache');
+    await expect(facts).toContainText(SE.farmId);
+    await expect(facts).toContainText(setup['attr.build_month']);
     for (const v of ['services', 'app_pools', 'iis_sites']) {
-      const sec = card.locator(`[data-testid="sp-server-section"][data-view="${v}"]`);
+      const sec = viewTable(tab, v);
       await expect(sec, v).toBeVisible();
       const total = (await viewPage(admin, b, v)).total;
       expect(total, v).toBeGreaterThan(0);
-      await expect(sec.getByTestId('sp-server-more')).toContainText(tr('infra.f0.views.rows', { count: total }, lang));
-      await expect(sec.getByTestId('sp-server-more').getByRole('link')).toHaveAttribute('href', new RegExp(`tab=views#`));
+      await expect(sec, v).toContainText(String(total));
     }
-    await expect(card.locator('[data-view="services"]')).toContainText('SharePoint Timer Service');
-    await expect(card.locator('[data-view="app_pools"]')).toContainText('SP-intranet');
-    await expect(card.locator('[data-view="iis_sites"]')).toContainText('SharePoint - intranet.example.test');
+    await findIn(viewTable(tab, 'services'), 'SharePoint Timer Service', lang);
+    await findIn(viewTable(tab, 'app_pools'), 'SP-intranet', lang);
+    await findIn(viewTable(tab, 'iis_sites'), 'SharePoint - intranet.example.test', lang);
 
     await expectServerReadOnly(sim);
     for (const a of answers) expect(a).not.toContain(sim.password);
@@ -191,13 +196,12 @@ for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
     expect.soft(wsRoot?.status, 'SharePoint Web Services Root is ignored (infra_sharepoint_app_pools_ignore)').not.toBe('down');
 
     const { page, errors, answers } = await open(browser, lang, width);
-    const card = await serverCard(page, dev);
-    await expect(card.getByTestId('sp-server-setup').locator('[data-field="attr.version"]')).toContainText(SE.build);
-    const svc = card.locator('[data-testid="sp-server-section"][data-view="services"]');
-    await expect(svc).toContainText('SharePoint Timer Service');
+    const tab = await serverViews(page, dev);
+    await expect(viewTable(tab, 'setup')).toContainText(SE.build);
+    const svc = viewTable(tab, 'services');
+    await findIn(svc, 'SharePoint Timer Service', lang);
     await expect(svc).toContainText('Stopped');
-    const pl = card.locator('[data-testid="sp-server-section"][data-view="app_pools"]');
-    await expect(pl).toContainText('SP-intranet');
+    await findIn(viewTable(tab, 'app_pools'), 'SP-intranet', lang);
     await expectServerReadOnly(sim);
     for (const a of answers) expect(a).not.toContain(sim.password);
     expect(errors).toEqual([]);
@@ -222,8 +226,9 @@ test('Secure key denied: the setup row has no farm identity ("unreadable"), the 
   expect(row['attr.version']).toBe(SE.build);
   expect(row['attr.farm_id'] ?? null).toBeNull();
   const { page, errors } = await open(browser, 'he', 390);
-  const card = await serverCard(page, d.id);
-  await expect(card.getByTestId('sp-server-setup').locator('[data-field="attr.farm_id"]')).toContainText('—');
+  const tab = await serverViews(page, d.id);
+  await expect(viewTable(tab, 'setup')).toContainText(SE.build);
+  await expect(viewTable(tab, 'setup')).not.toContainText(SE.farmId);
   await expectServerReadOnly(denied);
   expect(errors).toEqual([]);
   await page.context().close();

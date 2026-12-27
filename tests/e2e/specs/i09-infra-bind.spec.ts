@@ -7,14 +7,15 @@
 // delete). Template params are never secrets. Instance sets (F0-05, data-model § Sync) with the fixture `qa_sets`:
 // preview and sync agree on the counts, the per-set cap bites (API and the preview in the bind dialog), an
 // attributes-only set creates no per-row sensor, a rollup over it has its value, and a disappeared instance is kept
-// with present = false and its sensor down "Instance no longer present". Turns `infra_applications` on and restores
-// it; removes the imported files and everything it creates.
+// with present = false and its sensor down "Instance no longer present". [1.11 stage D] No area toggle any more
+// (api.md § [1.11 stage D] "What is removed"): the binding endpoints are always available. Removes the imported files
+// and everything it creates.
 import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid, openServiceBind } from '../lib/helpers';
-import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type Fixture } from '../lib/dash';
+import { fixtureInventory, restoreAccount, saveAccount, setLook, tr, type Fixture } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -23,7 +24,6 @@ const tpl = (rel: string) => readFileSync(join(FIX, rel), 'utf8');
 
 let admin: Api;
 let fx: Fixture | null = null;
-let was = false;
 let sim: ChildProcess | null = null;
 let simPort = 0;
 let ctlPort = 0;
@@ -59,7 +59,6 @@ async function importTemplate(file_name: string, content: string, extra: Record<
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  was = !!(await publicFeatures(admin)).infra_applications;
   const py = process.env.PY ?? 'python3';
   const simDir = process.env.SIM_DIR ?? join(__dirname, '..', '..', 'sim');
   sim = spawn(py, [join(simDir, 'httpapp', 'appliance.py'), '--port', '0', '--control-port', '0', '--version', '2.4.1'], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -82,25 +81,26 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await setFeatures(admin, { infra_applications: true }).catch(() => undefined);
   for (const id of bindings) await admin.call('DELETE', `/api/bindings/${id}?sensors=delete`, undefined, [204, 404]).catch(() => undefined);
   if (dev) await admin.del(`/api/devices/${dev}`).catch(() => undefined);
   removeImported();
   await admin.post('/api/device-templates/reload').catch(() => undefined);
   await fx?.cleanup();
-  await setFeatures(admin, { infra_applications: was });
   sim?.kill();
 });
 
-test('OFF: binding endpoints answer 409 feature_disabled; nothing is listed', async () => {
-  await setFeatures(admin, { infra_applications: false });
+test('[1.11 stage D] no area toggle: the retired switch is ignored, the binding endpoint never answers feature_disabled', async () => {
+  // PUT /api/settings ignores the retired key (api.md § [1.11 stage D] "What is removed")
+  await admin.put('/api/settings', { feature_infra_applications_enabled: false });
+  const s = await admin.get('/api/settings');
+  expect(s, 'no area key in the settings').not.toHaveProperty('feature_infra_applications_enabled');
   const r = await admin.ctx.post(`/api/devices/${dev}/bindings`, { data: { template_id: 'qa_appliance', params: {}, dry_run: true } });
-  expect(r.status(), await r.text()).toBe(409);
-  expect((await r.json()).error.code).toBe('feature_disabled');
+  const body = await r.text();
+  expect(r.status(), body).not.toBe(409);
+  expect(body).not.toContain('feature_disabled');
 });
 
 test('import: dry run shows the safety summary and writes nothing; hostile names and a refused template write nothing', async () => {
-  await setFeatures(admin, { infra_applications: true });
   const v1 = tpl('v1/qa_appliance.yaml');
   const dry = await importTemplate('qa_appliance.yaml', v1);
   expect(dry.status, JSON.stringify(dry.body)).toBe(200);

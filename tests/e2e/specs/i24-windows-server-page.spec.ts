@@ -20,7 +20,6 @@ test.describe.configure({ mode: 'serial' });
 type Lang = 'en' | 'he';
 const COMBOS: [Lang, number][] = [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]];
 let admin: Api;
-let was: boolean | undefined;
 let sim: WinrmSim | null = null;
 let state: AccountState | null = null;
 const L = { device: 0, binding: 0 };
@@ -28,10 +27,7 @@ const L = { device: 0, binding: 0 };
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_servers' in f), 'the backend does not register infra_servers');
-  was = !!f.infra_servers;
-  await setFeatures(admin, { infra_servers: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   const missing = await windowsBackendMissing(admin, ['credential']);
   test.skip(!!missing, `S3 backend not complete: ${missing}`);
   sim = await startWinrmSim({ version: '2022' });
@@ -45,7 +41,6 @@ test.beforeAll(async () => {
 test.afterAll(async ({ browser }) => {
   if (L.binding) await admin.call('DELETE', `/api/bindings/${L.binding}?sensors=delete&devices=delete`, undefined, [204, 404]).catch(() => undefined);
   if (L.device) await admin.call('DELETE', `/api/devices/${L.device}`, undefined, [204, 404]).catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_servers: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

@@ -9,10 +9,10 @@
 // - Express: "no SQL Server Agent"; an Always On replica: the availability group and its listener;
 // - at every step: only shipped catalog statements reached the stub, LOGIN7 only inside TLS, and the run's password
 //   is in no answer.
-// Restores every toggle / preference it changes and deletes what it creates.
+// [1.11 stage D] no area toggle any more. Restores every preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { deleteSqlDevice, expectSqlReadOnly, sqlDevice, startTdsStub, stubLog, type StubOptions, type TdsStub } from '../lib/tdsSim';
 
 test.describe.configure({ mode: 'serial' });
@@ -20,7 +20,6 @@ test.describe.configure({ mode: 'serial' });
 type Lang = 'en' | 'he';
 const PRIVILEGE_READS = new Set(['server_roles', 'server_permissions', 'privilege_databases', 'db_roles', 'db_permissions', 'agent_roles', 'about', 'about#conntest', 'host#conntest']);
 let admin: Api;
-let was: boolean | undefined;
 let root = 0;
 let state: AccountState | null = null;
 const stubs: TdsStub[] = [];
@@ -28,17 +27,13 @@ const devices: number[] = [];
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
-  was = !!f.infra_applications;
-  await setFeatures(admin, { infra_applications: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   root = await defaultGroupId(admin);
 });
 
 test.afterAll(async ({ browser }) => {
   for (const d of devices) await deleteSqlDevice(admin, d).catch(() => undefined);
   for (const s of stubs) s.stop();
-  if (was !== undefined) await setFeatures(admin, { infra_applications: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -147,7 +142,10 @@ for (const [lang, width, tick] of [['en', 1280, true], ['he', 390, false]] as co
     await expect(dlg).toHaveCount(0, { timeout: 60_000 });
     const bid = (await bindings(dev))[0].id;
     await expect.poll(() => dbState(dev), { timeout: 120_000, intervals: [2000] }).toBe(tick ? 'ok' : 'blocked');
-    const src = await admin.get(`/api/infra/sql/${bid}`);
+    // [1.11 stage D] H1: no read of the instance any more (GET /api/infra/sql/{id} → 404); the kept "Check now"
+    // answers the instance as the server reads it (a privilege read only, on the binding's own credential)
+    expect((await admin.ctx.get(`/api/infra/sql/${bid}`)).status(), 'H1: the card read is removed').toBe(404);
+    const src = await admin.post(`/api/infra/sql/${bid}/privileges/check`);
     expect(src.privileges.state).toBe('excess');
     expect(src.risk.accepted).toBe(tick);
     const after = (await stubLog(s)).catalog_query_ids.slice(before);

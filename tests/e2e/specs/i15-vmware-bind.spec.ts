@@ -17,7 +17,7 @@
 // Each test unbinds with `devices=delete` and deletes its vCenter device.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid, openServiceBind } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { VCSIM_SKIP, shimProfile, startVcsim, vcenterDevice, vcsimAvailable, type Vcsim } from '../lib/vcsim';
 
 test.describe.configure({ mode: 'serial' });
@@ -25,7 +25,6 @@ test.describe.configure({ mode: 'serial' });
 type Lang = 'en' | 'he';
 let admin: Api;
 let sim: Vcsim | null = null;
-let was: boolean | undefined;
 let state: AccountState | null = null;
 let root = 0;
 let hostGroup = { id: 0, name: '' };
@@ -34,10 +33,7 @@ test.beforeAll(async () => {
   test.setTimeout(240_000);
   test.skip(!vcsimAvailable(), VCSIM_SKIP);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_virtualization' in f), 'the backend does not register infra_virtualization');
-  was = !!f.infra_virtualization;
-  await setFeatures(admin, { infra_virtualization: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   sim = await startVcsim({ version: '8.0.3', shim: 'read_only' });
   root = await defaultGroupId(admin);
   const name = uid('qa-i15-esxi');
@@ -45,7 +41,6 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async ({ browser }) => {
-  if (was !== undefined) await setFeatures(admin, { infra_virtualization: was }).catch(() => undefined);
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();

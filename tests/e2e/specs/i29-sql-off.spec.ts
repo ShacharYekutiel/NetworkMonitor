@@ -1,22 +1,26 @@
-// [infra-S5] i29 — SQL Server OFF is today (plan S5-Q2; data-model § [infra-S5] "OFF is today"; api.md § [infra-S5]
-// "Feature", Endpoints). With `infra_applications` OFF (the default; every other infra toggle OFF too, then with
-// `infra_servers` ON) nothing of S5 is visible or reachable, he / en at 1280 / 390:
-// - every [infra-S5] endpoint answers 409 feature_disabled naming infra_applications; the `db` credential kind and the
-//   `db` connection test are refused; `mssql_instance` / `mssql_ag` can be neither listed nor bound;
-// - Settings › Features: the applications switch OFF, no S5 protection / limit / settings rows; Connection profiles
-//   offer no "SQL Server" kind; the device editor has no SQL Server credential section;
-// - a server device's page shows no SQL Server instance card; the Templates page lists no SQL Server template;
+// [infra-S5] i29 — SQL Server: network-only is today (plan S5-Q2; data-model § [infra-S5] "OFF is today"; api.md
+// § [infra-S5] "Feature", Endpoints). [1.11 stage D] There is no area toggle any more and H1 removed the SQL Server card
+// (api.md § [1.11 stage D] "What is removed"): the 1.10 "every infra toggle OFF" state is now "infrastructure not in
+// use". Then nothing of S5 is visible, he / en at 1280 / 390:
+// - the H1 card reads answer 404; the kept setup routes never answer feature_disabled;
+// - Settings › Features: no applications switch (removed), no S5 protection / limit / settings rows; Connection
+//   profiles offer no "SQL Server" kind; the device editor has no SQL Server credential section;
+// - a server device's page shows no SQL Server instance card;
 // - no page makes an /api/infra/sql request.
-// Real backend, no simulator. Restores every toggle / preference it changes and deletes what it creates.
+// [1.11 stage D] removed: the 409 / `db`-kind / template refusals (see API below), the "servers ON, applications OFF"
+// case, and "the Templates page lists no SQL Server template" (service templates are listed on every install, i01
+// STAGE_D_ADDITIONS templates-service).
+// Real backend, no simulator. Restores every preference it changes and deletes what it creates.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
-import { INFRA_FEATURES, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { infraInUse, restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
 const COMBOS: [Lang, number][] = [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]];
-const S5_PROTECTIONS = ['infra_sql_block_excess_privileges'];
+// [1.11 stage D] the merged protection (was infra_sql_block_excess_privileges)
+const S5_PROTECTIONS = ['infra_block_excess_privileges'];
 const S5_LIMITS = [
   'infra_sql_statement_timeout_s',
   'infra_sql_lock_timeout_ms',
@@ -33,17 +37,12 @@ const S5_LIMITS = [
 const SQL_TEMPLATES = /SQL Server instance|מופע SQL Server|availability group|קבוצת זמינות/i;
 
 let admin: Api;
-let was: Record<string, boolean> = {};
 let state: AccountState | null = null;
 let srv = 0;
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_applications' in f), 'the backend does not register infra_applications');
-  was = Object.fromEntries(INFRA_FEATURES.filter((n) => n in f).map((n) => [n, !!f[n]]));
-  if ('infra_applications' in f) was.infra_applications = !!f.infra_applications;
-  await setFeatures(admin, Object.fromEntries(Object.keys(was).map((n) => [n, false])));
+  expect(await infraInUse(admin), 'precondition: network-only (no schema-2 link left by another spec)').toBe(false);
   const g = await defaultGroupId(admin);
   srv = (await admin.post('/api/devices', { group_id: g, name: uid('qa-i29-sql'), host: '192.0.2.90', auto_sensors: [], infra_kind: 'server' })).id;
 });
@@ -57,61 +56,40 @@ test.afterAll(async ({ browser }) => {
     await restoreAccount(p, state);
     await ctx.close();
   }
-  if (Object.keys(was).length) await setFeatures(admin, was);
 });
 
 // ------------------------------------------------------------------------------------------------ API
-const S5_ENDPOINTS: [string, string, unknown?][] = [
+// [1.11 stage D] H1 (api.md § [1.11 stage D] "What is removed"): the SQL Server card / page reads are gone (404); the
+// setup routes are kept and, like every infra route, never answer 409 feature_disabled any more.
+const H1_REMOVED: [string, string][] = [
   ['GET', '/api/infra/sql'],
   ['GET', '/api/infra/sql/999999'],
+];
+const S5_KEPT: [string, string, unknown?][] = [
   ['POST', '/api/infra/sql/999999/privileges/check'],
   ['POST', '/api/infra/sql/999999/privileges/accept', { digest: 'a'.repeat(64), confirm: 'accept_risk' }],
   ['DELETE', '/api/infra/sql/999999/privileges/accept'],
   ['POST', '/api/infra/sql/999999/ag/QA-AG1/device', { group_id: 1 }],
 ];
 
-for (const othersOn of [false, true]) {
-  test(`API: every [infra-S5] endpoint 409 (infra_applications), db kind refused, templates not bindable — ${othersOn ? 'servers ON' : 'every area OFF'}`, async () => {
-    if (othersOn) await setFeatures(admin, { infra_servers: true });
-    try {
-      for (const [method, path, data] of S5_ENDPOINTS) {
-        const r = await admin.ctx.fetch(path, { method, data });
-        expect.soft(r.status(), `${method} ${path}`).toBe(409);
-        if (r.status() === 409) {
-          const e = (await r.json()).error;
-          expect.soft(e.code, path).toBe('feature_disabled');
-          expect.soft(e.details, path).toEqual([{ feature: 'infra_applications' }]);
-        }
-      }
-      // the credential kind db and its connection test
-      const pw = `qa-${uid('pw')}`;
-      const c = await admin.ctx.fetch(`/api/devices/${srv}/node-credentials/db`, {
-        method: 'PUT',
-        data: { credentials: { auth: 'sql', username: 'qa-reader', password: pw, port: 1433, encrypt: 'mandatory', verify_tls: true } },
-      });
-      expect(c.status(), 'PUT node-credentials/db').toBe(409);
-      expect(JSON.stringify(await c.json())).toContain('infra_applications');
-      const t = await admin.ctx.fetch('/api/connection-profiles/test', { method: 'POST', data: { kind: 'db', device_id: srv } });
-      expect([409, 422], `db connection test → ${t.status()}`).toContain(t.status());
-      // the templates: not listed, not bindable (with or without the `sql` body)
-      const tl = await admin.get('/api/device-templates');
-      const ids = JSON.stringify(tl.items ?? tl);
-      expect(ids).not.toContain('"mssql_instance"');
-      expect(ids).not.toContain('"mssql_ag"');
-      for (const dry of [true, false]) {
-        for (const extra of [{ sql: { accept_risk_digest: 'a'.repeat(64) } }, {}]) {
-          const b = await admin.ctx.fetch(`/api/devices/${srv}/bindings`, { method: 'POST', data: { template_id: 'mssql_instance', dry_run: dry, ...extra } });
-          expect([404, 409, 422], `bind (dry_run ${dry}) → ${b.status()}`).toContain(b.status());
-        }
-      }
-      // no db credential kind in the kinds' capabilities
-      const k = await admin.ctx.fetch('/api/infra/kinds');
-      if (k.status() === 200) expect(JSON.stringify(await k.json())).not.toContain('db_service_identity');
-    } finally {
-      if (othersOn) await setFeatures(admin, { infra_servers: false });
-    }
-  });
-}
+// [1.11 stage D] removed (behaviour that no longer exists by decision): "every [infra-S5] endpoint 409
+// (infra_applications), db kind refused, templates not listed / bindable" with every area OFF / with servers ON — no
+// endpoint answers 409 with a removed area toggle; the `db` kind and the schema-2 templates are always available.
+test('API: H1 card reads 404; the kept setup routes answer without feature_disabled (unknown link → 404)', async () => {
+  expect(await infraInUse(admin), 'network-only').toBe(false);
+  for (const [method, path] of H1_REMOVED) {
+    const r = await admin.ctx.fetch(path, { method });
+    expect.soft(r.status(), `${method} ${path} (removed by H1)`).toBe(404);
+  }
+  for (const [method, path, data] of S5_KEPT) {
+    const r = await admin.ctx.fetch(path, { method, data });
+    const body = await r.text();
+    expect.soft(r.status(), `${method} ${path}`).not.toBe(409);
+    expect.soft(body, `${method} ${path}`).not.toContain('feature_disabled');
+  }
+  // the server device has no link
+  expect((await admin.get(`/api/devices/${srv}/bindings`)).items ?? []).toEqual([]);
+});
 
 // ------------------------------------------------------------------------------------------------ UI
 async function open(browser: Browser, lang: Lang, width: number): Promise<{ page: Page; s5: string[]; errors: string[] }> {
@@ -131,10 +109,11 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 }
 
 async function noSqlAnywhere(page: Page, lang: Lang): Promise<void> {
-  // Settings › Features: the applications switch OFF, no S5 rows
+  // Settings › Features: no applications switch ([1.11 stage D] removed), no S5 rows
   await page.goto('/settings?tab=features');
-  const row = page.getByTestId('infra-features').locator('[data-feature="infra_applications"]');
-  await expect(row.getByRole('switch')).not.toBeChecked();
+  await expect(page.getByTestId('infra-features')).toBeVisible();
+  await expect(page.locator('[data-feature="infra_applications"]')).toHaveCount(0);
+  await expect(page.getByTestId('infra-protections')).toHaveCount(0);
   for (const k of S5_PROTECTIONS) await expect(page.locator(`[data-protection="${k}"]`), k).toHaveCount(0);
   for (const k of S5_LIMITS) await expect(page.locator(`[data-limit="${k}"]`), k).toHaveCount(0);
   await expect(page.getByTestId('sql-settings')).toHaveCount(0);
@@ -168,37 +147,17 @@ async function noSqlAnywhere(page: Page, lang: Lang): Promise<void> {
     await expect(d.getByTestId('sql-bind')).toHaveCount(0);
     await page.keyboard.press('Escape');
   }
-  // Templates: no SQL Server template
-  await page.goto('/templates');
-  await expect(page.locator('main h1')).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('main')).not.toContainText(SQL_TEMPLATES);
 }
 
 for (const [lang, width] of COMBOS) {
   test(`UI: no S5 entry point anywhere — ${lang}, ${width} px`, async ({ browser }) => {
     const { page, s5, errors } = await open(browser, lang, width);
     await noSqlAnywhere(page, lang);
-    expect(s5, 'no SQL Server request from any page while OFF').toEqual([]);
+    expect(s5, 'no SQL Server request from any page while not in use').toEqual([]);
     expect(errors).toEqual([]);
     await page.context().close();
   });
 }
 
-for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
-  test(`servers ON, applications OFF: S3 visible, nothing of S5 — ${lang}, ${width} px`, async ({ browser }) => {
-    await setFeatures(admin, { infra_servers: true });
-    try {
-      const { page, s5, errors } = await open(browser, lang, width);
-      await page.goto('/settings?tab=features');
-      await expect(page.getByTestId('infra-protections')).toBeVisible();
-      await expect(page.locator('[data-protection="infra_winrm_block_excess_privileges"]')).toHaveCount(1);
-      await noSqlAnywhere(page, lang);
-      expect(s5).toEqual([]);
-      expect(errors).toEqual([]);
-      await page.context().close();
-    } finally {
-      await setFeatures(admin, { infra_servers: false });
-    }
-  });
-}
+// [1.11 stage D] removed: "servers ON, applications OFF: S3 visible, nothing of S5" — there is no per-area switch any
+// more; once infrastructure is in use every area is shown.

@@ -1,4 +1,4 @@
-// i41 — the network "Apply template" dialog with the infra areas ON (owner defect on release-infra
+// i41 — the network "Apply template" dialog with the service templates listed (owner defect on release-infra
 // bef8545: choosing "VMware vCenter Server" on a vSphere service device, or "NetApp ONTAP cluster" on a
 // storage device, there blanked the page — "TypeError: Cannot read properties of
 // undefined (reading 'some')" in hasInterfacesEntry: the schema-2 service templates GET
@@ -9,28 +9,25 @@
 // templates by kind of both schemas (GET /api/devices/{id}/templates; "Show all" = every one), the
 // service template among them; choosing it shows that it is linked with its parameters in the next step,
 // and Continue opens the bind dialog with it chosen. No pageerror, no error panel. Real backend, no
-// simulators. Restores the toggles and the account language and deletes the devices it creates.
+// simulators. [1.11 stage D] No area toggle any more: the service templates are listed on every install. Restores the
+// account language and deletes the devices it creates.
 import { expect, test } from '@playwright/test';
 import { apiAs, createDevice, defaultGroupId, loginViaApi, showTree, treeDevice, uid, type Api } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, tr } from '../lib/dash';
+import { restoreAccount, saveAccount, tr } from '../lib/dash';
 
 type Lang = 'en' | 'he';
-/** [device infra_kind, the template the owner chose, the area it needs] */
-const CASES: [string, string, string][] = [
-  ['service', 'vmware_vcenter', 'infra_virtualization'],
-  ['storage', 'netapp_ontap', 'infra_storage'],
+/** [device infra_kind, the template the owner chose] */
+const CASES: [string, string][] = [
+  ['service', 'vmware_vcenter'],
+  ['storage', 'netapp_ontap'],
 ];
 
 let admin: Api;
-let was: Record<string, boolean> = {};
 const devices: Record<string, number> = {};
 let services: { id: string; name: { en: string; he: string } }[] = [];
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  was = { infra_virtualization: !!f.infra_virtualization, infra_storage: !!f.infra_storage };
-  await setFeatures(admin, { infra_virtualization: true, infra_storage: true });
   const group_id = await defaultGroupId(admin);
   for (const [kind] of CASES)
     devices[kind] = (await createDevice(admin, { name: uid(`qa-inf-${kind}`), host: '127.0.0.1', group_id, infra_kind: kind })).id;
@@ -40,7 +37,6 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (!admin) return;
   for (const id of Object.values(devices)) await admin.call('DELETE', `/api/devices/${id}`, undefined, [200, 204, 404]);
-  await setFeatures(admin, was);
 });
 
 for (const lang of ['he', 'en'] as Lang[]) {

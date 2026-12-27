@@ -27,9 +27,13 @@ const SEVERITY_FEATURES = ['alert_severity'];
 // data-model § [infra-F0] Settings keys): OFF on a fresh install; switched on the Features tab in their own section
 // "Infrastructure and dashboards" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
 const INFRA_FEATURES = [
-  'dashboards', 'user_teams', 'infra_servers', 'infra_virtualization', 'infra_storage', 'infra_hardware', 'infra_applications',
-  'infra_mgmt_cmdlets', // [infra-S6] not an area: needs infra_applications (stored OFF on a fresh install, one switch)
+  'dashboards', 'user_teams',
   'aws_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)
+];
+// [1.11 stage D] (api.md § [1.11 stage D] "What is removed") the five area toggles and the management-cmdlets toggle
+// are no longer toggles: not in GET /api/settings, not in /api/settings/public, no switch on the Features tab
+const RETIRED_INFRA_FEATURES = [
+  'infra_servers', 'infra_virtualization', 'infra_storage', 'infra_hardware', 'infra_applications', 'infra_mgmt_cmdlets',
 ];
 
 // [1.10.0] part 2 (network line): VPC Flow Logs, OFF on a fresh install, switched on the Features tab (Network
@@ -66,7 +70,7 @@ test('fresh install: every feature OFF in settings and /api/settings/public (als
     expect.soft(s[`feature_${f}_enabled`], `settings feature_${f}_enabled`).toBe(false);
   }
   expect(FEATURES).toHaveLength(9);
-  for (const gone of ['teams', 'api_tokens']) {
+  for (const gone of [...RETIRED_INFRA_FEATURES, 'teams', 'api_tokens']) {
     expect.soft(pub, `public features has no ${gone}`).not.toHaveProperty(gone);
     expect.soft(s, `settings has no feature_${gone}_enabled`).not.toHaveProperty(`feature_${gone}_enabled`);
   }
@@ -266,7 +270,7 @@ test('UI: each feature is switched in one place (own tab, else Features); overvi
   await page.getByRole('tab', { name: tOr('settings.tab.features', 'Features') }).click();
   // Features tab: only the features without a settings tab of their own have a switch here
   const own = ['lag', 'timeline', ...SEVERITY_FEATURES];
-  for (const gone of ['teams', 'api_tokens']) await expect(page.locator(`[data-feature="${gone}"]`)).toHaveCount(0);
+  for (const gone of [...RETIRED_INFRA_FEATURES, 'teams', 'api_tokens']) await expect(page.locator(`[data-feature="${gone}"]`)).toHaveCount(0);
   const toggles = page.getByRole('switch').or(page.getByRole('checkbox'));
   // + [infra] the infrastructure section's switches (one per INFRA_FEATURES toggle, all OFF)
   // + [1.10.0] the VPC Flow Logs switch (AWS_FEATURES)

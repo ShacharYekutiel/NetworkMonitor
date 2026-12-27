@@ -3,23 +3,24 @@
 // (9.12.1), he / en at 1280 / 390:
 // - after the first collection the EMS events of severity emergency / alert / error newer than the look-back are
 //   vendor events of the cluster device (text "EMS <level> <name> on <subject>: <text>", ≤ 300 chars);
-// - the event list offers the "Vendor event" kind chip while infra_storage is ON; `?kind=infra_vendor_event`
+// - the event list offers the "Vendor event" kind chip while infrastructure is in use ([1.11 stage D]; was: while
+//   infra_storage is ON); `?kind=infra_vendor_event`
 //   shows exactly the server's rows; new EMS events added on the mock appear after the next collection, and none
 //   is written twice (the cursor); a burst above `infra_vendor_events_max_per_poll` is stored as the most severe
 //   first plus one summary event;
-// - feature OFF: the chip disappears, the stored rows stay in the plain list (OFF is today for the filter only).
+// - [1.11 stage D] network-only again (the link removed, the device kept; was: feature OFF): the chip disappears, the
+//   stored rows stay in the plain list (not in use is today for the filter only).
 // SKELETON until the S2 backend lands (S2-06 cursor + vendor events, S2-07 / S2-08): the specs skip in beforeAll
 // with the missing piece named; every step below is written against the contract.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
-import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
+import { infraInUse, restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 import { addEms, bindCluster, clusterDevice, mockLog, startOntapMock, storageBackendMissing, type OntapMock } from '../lib/ontapMock';
 
 test.describe.configure({ mode: 'serial' });
 
 type Lang = 'en' | 'he';
 let admin: Api;
-let was: boolean | undefined;
 let mock: OntapMock | null = null;
 let state: AccountState | null = null;
 const L = { device: 0, binding: 0 };
@@ -27,10 +28,7 @@ const L = { device: 0, binding: 0 };
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   admin = await apiAs();
-  const f = await publicFeatures(admin);
-  test.skip(!('infra_storage' in f), 'the backend does not register infra_storage');
-  was = !!f.infra_storage;
-  await setFeatures(admin, { infra_storage: true });
+  // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   const missing = await storageBackendMissing(admin);
   test.skip(!!missing, `S2 backend not complete: ${missing}`);
   mock = await startOntapMock({ release: '9.12.1' });
@@ -49,7 +47,6 @@ test.beforeAll(async () => {
 test.afterAll(async ({ browser }) => {
   if (L.binding) await admin.call('DELETE', `/api/bindings/${L.binding}?sensors=delete&devices=delete`, undefined, [204, 404]).catch(() => undefined);
   if (L.device) await admin.call('DELETE', `/api/devices/${L.device}`, undefined, [204, 404]).catch(() => undefined);
-  if (was !== undefined) await setFeatures(admin, { infra_storage: was });
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
     const p = await ctx.newPage();
@@ -120,17 +117,22 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
   });
 }
 
-test('feature OFF: no chip; the stored vendor events stay in the plain list', async ({ browser }) => {
+// [1.11 stage D] no area toggle: the 1.10 "feature OFF" state is now "infrastructure not in use" — the cluster's
+// link removed (its device kept), so no schema-2 link is left (last test of this serial file)
+test('network-only again (link removed): no chip; the stored vendor events stay in the plain list', async ({ browser }) => {
   const n = (await vendorEvents()).length;
-  await setFeatures(admin, { infra_storage: false });
-  try {
-    const { page, errors } = await open(browser, 'en', 1280);
-    await page.goto('/events');
-    await expect(page.getByTestId('event-kind-chips')).not.toContainText(tr('eventKind.infra_vendor_event'));
-    expect((await admin.get(`/api/events?device_id=${L.device}&page_size=200`)).items.filter((e: any) => e.kind === 'infra_vendor_event').length).toBe(n);
-    expect(errors).toEqual([]);
-    await page.context().close();
-  } finally {
-    await setFeatures(admin, { infra_storage: true });
-  }
+  expect(n, 'vendor events stored by the tests above').toBeGreaterThan(0);
+  await admin.call('DELETE', `/api/bindings/${L.binding}?sensors=delete`, undefined, [204]);
+  L.binding = 0;
+  // network-only needs no schema-2 link anywhere: a link another spec of the same run keeps leaves it in use
+  const others = ((await admin.get('/api/bindings')).items ?? []) as any[];
+  test.skip(others.length > 0, `infrastructure still in use by other links: ${others.map((b) => b.template_id).join(', ')}`);
+  await expect.poll(() => infraInUse(admin), { timeout: 30_000, message: 'not in use once the link is gone' }).toBe(false);
+  const { page, errors } = await open(browser, 'en', 1280);
+  await page.goto('/events');
+  await expect(page.getByTestId('event-kind-chips')).toBeVisible();
+  await expect(page.getByTestId('event-kind-chips')).not.toContainText(tr('eventKind.infra_vendor_event'));
+  expect((await admin.get(`/api/events?device_id=${L.device}&page_size=200`)).items.filter((e: any) => e.kind === 'infra_vendor_event').length).toBe(n);
+  expect(errors).toEqual([]);
+  await page.context().close();
 });
