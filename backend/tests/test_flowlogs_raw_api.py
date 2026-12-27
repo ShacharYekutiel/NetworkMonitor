@@ -231,7 +231,8 @@ async def test_dimension_rows_kept_for_stored_records(
         eid = await scalar(rt, "SELECT id FROM flow_exporters WHERE ext_key = :e", e=f"{ck}:accept")
         # the exporter (unseen 40 days, no source) is kept while a stored record references it
         if rawstore.state_of(rt).mode == "partitioned":
-            await rawstore.ensure_partitions(rt, [now.date()])
+            # the record is an hour old: between 00:00 and 01:00 UTC that is yesterday's partition
+            await rawstore.ensure_partitions(rt, [(now - timedelta(hours=1)).date(), now.date()])
         await execute(
             rt,
             "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, src_ip, "
